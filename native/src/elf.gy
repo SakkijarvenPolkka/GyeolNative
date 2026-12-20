@@ -1,0 +1,39 @@
+// Linux x86-64 target. Cell 39 = 1 (regular) or 2 (timed).
+// Reuse the packed user code and immutable pool offsets. The entry points,
+// errors, memory services, clocks and IO all belong to the ELF runtime.
+// The fixed template already contains the ELF header, runtime and ABI gates.
+fn elf_copy(out: i64, source: i64, count: i64) -> i64 {
+    var offset: i64 = 0;
+    while offset < count {
+        var size: i64 = count - offset;
+        if size > 65536 { size = 65536; }
+        if move_code(out + offset, source + offset, size) < 0 { return -1; }
+        offset = offset + size;
+    }
+    return 0;
+}
+
+fn link_elf() -> i64 {
+    let base: i64 = 32768;
+    let first: i64 = output_at(512);
+    let len: i64 = object_at(408);
+    if first < 1024 || first >= len || len > 4194304 || len % 512 != 0 { return -1; }
+    if object_at(412) != 1024 || object_at(404) != 4096 { return -1; }
+    let pool: i64 = object_at(572);
+    if pool < 1024 + len || object_at(612) != pool + 16384 { return -1; }
+    if object_at(564) - 4096 + base != output_at(64 + 56 * 2 + 16) { return -1; }
+    let end: i64 = base + len;
+    let data: i64 = (end + 4095) / 4096 * 4096;
+    if elf_copy(base + first, 1024 + first, len - first) != 0 { return -1; }
+    if elf_copy(data, pool, 24576) != 0 { return -1; }
+    // Four load ranges: read-only headers, RX text, constants and RW work.
+    if write_word(64 + 56 + 32, end - 4096) < 0 { return -1; }
+    if write_word(64 + 56 + 40, end - 4096) < 0 { return -1; }
+    if write_word(64 + 112 + 8, data) < 0 { return -1; }
+    if write_word(64 + 168 + 8, data + 24576) < 0 { return -1; }
+    if write_word(516, get(signature(0) + 1)) < 0 { return -1; }
+    if write_word(520, get(34)) < 0 { return -1; }
+    if write_word(524, get(37)) < 0 { return -1; }
+    if write_word(528, get(39) - 1) < 0 { return -1; }
+    return data + 24576;
+}

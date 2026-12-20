@@ -1,0 +1,348 @@
+// Statements and blocks return 1 if every path exits the block, 0 if control can
+// fall through, or a negative source diagnostic. The host validates all
+// code positions before patching a relative branch in the current slot.
+fn conditional() -> i64 {
+    let first: i64 = here();
+    let test: i64 = expression(1, 0);
+    if test < 0 { return test; }
+    if test != 2 { return fail_at(305, first); }
+    let otherwise: i64 = emit(14, 0);
+    let yes: i64 = block();
+    if yes < 0 { return yes; }
+    var ignored: i64 = 0;
+    if !take(304) {
+        ignored = fix(otherwise, pc());
+        return 0;
+    }
+    var done: i64 = 0;
+    if yes == 0 { done = emit(13, 0); }
+    ignored = fix(otherwise, pc());
+    let no: i64 = block();
+    if no < 0 { return no; }
+    if yes == 0 { ignored = fix(done, pc()); }
+    if yes == 1 && no == 1 { return 1; }
+    return 0;
+}
+
+// For a simple comparison, put the test immediately after the loop body.
+// Skip the body once on entry. Values are read afresh on every iteration.
+fn register_loop(left: i64, right: i64, op: i64) -> i64 {
+    var ignored: i64 = put(0, here() + 3);
+    let begin_test: i64 = emit(13, 0);
+    // Align the hot path without executing the padding on any iteration.
+    while pc() >= 0 && pc() % 32 != 0 { ignored = emit(927, 0); }
+    let entry: i64 = pc();
+    let body: i64 = loop_body();
+    let again: i64 = pc();
+    if body < 0 { return body; }
+    ignored = fix(begin_test, pc());
+    ignored = emit(851 + left * 7 + right, 0);
+    let back: i64 = emit(914 + operation(op) - 7, 0);
+    ignored = fix(back, entry);
+    return close_loop(again);
+}
+
+fn loop_block() -> i64 {
+    let start: i64 = here();
+    let op: i64 = tk(start + 1);
+    if kind() == 1 && tk(start + 2) == 1 && tk(start + 3) == 123 && (priority(op) == 3 || priority(op) == 4) {
+        let left: i64 = find_local(start);
+        let right: i64 = find_local(start + 2);
+        if left >= 0 && left < 7 && right >= 0 && right < 7 {
+            if get(binding(left) + 1) == 1 && get(binding(right) + 1) == 1 {
+                return register_loop(left, right, op);
+            }
+        }
+    }
+    let top: i64 = pc();
+    let test: i64 = expression(1, 0);
+    if test < 0 { return test; }
+    if test != 2 { return fail_at(305, start); }
+    let out: i64 = emit(14, 0);
+    let body: i64 = loop_body();
+    if body < 0 { return body; }
+    var ignored: i64 = 0;
+    if body == 0 {
+        let back: i64 = emit(13, 0);
+        ignored = fix(back, top);
+    }
+    ignored = fix(out, pc());
+    return close_loop(top);
+}
+
+fn declaration(mutable: i64) -> i64 {
+    let name: i64 = here();
+    if !take(1) || !take(58) { return missing(); }
+    let ty: i64 = type_name();
+    if ty < 0 { return ty; }
+    if !take(61) { return missing(); }
+    let first: i64 = here();
+    let value: i64 = expression(1, 0);
+    if value < 0 { return value; }
+    if value != ty { return fail_at(305, first); }
+    if !take(59) { return missing(); }
+    let slot: i64 = declare(name, ty, mutable);
+    if slot < 0 { return slot; }
+    let saved: i64 = bind_array(slot, ty, name, true);
+    if saved < 0 { return saved; }
+    let ignored: i64 = emit(64 + slot, 0);
+    return 0;
+}
+
+fn simple_update(slot: i64, op: i64, rhs: i64) -> i64 {
+    var ignored: i64 = 0;
+    if tk(rhs + 1) == 59 {
+        if tk(rhs) == 1 {
+            let source: i64 = find_local(rhs);
+            if source >= 0 && source < 7 && get(binding(source) + 1) == 1 {
+                ignored = emit(704 + (operation(op) - 4) * 49 + slot * 7 + source, 0);
+                ignored = put(0, rhs + 2);
+                return 1;
+            }
+        }
+        if tk(rhs) == 2 && token_end(rhs) - pos(rhs) == 1 && peek(pos(rhs)) == 49 && op != 42 {
+            var code: i64 = 900;
+            if op == 45 { code = 907; }
+            ignored = emit(code + slot, 0);
+            ignored = put(0, rhs + 2);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Called only for a mutable i64 register and a matching left operand.
+// 1 means the whole statement was handled. 0 selects the normal path.
+fn update_register(slot: i64) -> i64 {
+    let first: i64 = here();
+    if kind() != 1 || find_local(first) != slot { return 0; }
+    let op: i64 = tk(first + 1);
+    if op != 43 && op != 45 && op != 42 { return 0; }
+    let rhs: i64 = first + 2;
+    var ignored: i64 = 0;
+    if simple_update(slot, op, rhs) == 1 { return 1; }
+    // All calls are by value. A callee cannot mutate this local. Regrouping
+    // the RHS of x = x + expression preserves wrapping signed integer sums.
+    if op == 43 {
+        ignored = put(0, rhs);
+        let ty: i64 = expression(1, 0);
+        if ty < 0 { return ty; }
+        if ty != 1 { return fail_at(305, rhs); }
+        if !take(59) { return missing(); }
+        ignored = emit(920 + slot, 0);
+        return 1;
+    }
+    return 0;
+}
+
+fn assignment() -> i64 {
+    let name: i64 = here();
+    let slot: i64 = find_local(name);
+    if slot < 0 { return fail_at(303, name); }
+    if tk(name + 1) == 91 {
+        if get(binding(slot) + 1) < 4 { return fail_at(305, name + 1); }
+        return fail_at(312, name + 1);
+    }
+    if get(binding(slot) + 2) == 0 { return fail_at(304, name); }
+    var ignored: i64 = advance();
+    if kind() >= 264 && kind() <= 268 { return compound(slot, name); }
+    if !take(61) { return missing(); }
+    if slot < 7 && get(binding(slot) + 1) == 1 {
+        let handled: i64 = update_register(slot);
+        if handled < 0 { return handled; }
+        if handled == 1 { return 0; }
+    }
+    let first: i64 = here();
+    ignored = record_destination(name, slot, first);
+    let value: i64 = expression(1, 0);
+    ignored = put(31, 0);
+    if value < 0 { return value; }
+    if value != get(binding(slot) + 1) { return fail_at(305, first); }
+    if !take(59) { return missing(); }
+    if get(32) == 1 {
+        ignored = put(32, 0);
+        return 0;
+    }
+    let saved: i64 = bind_array(slot, value, name, false);
+    if saved < 0 { return saved; }
+    ignored = emit(64 + slot, 0);
+    return 0;
+}
+
+fn statement() -> i64 {
+    if take(303) { return conditional(); }
+    if take(305) { return loop_block(); }
+    if take(301) { return declaration(0); }
+    if take(302) { return declaration(1); }
+    if kind() == 1 {
+        let name: i64 = here();
+        let next: i64 = tk(name + 1);
+        if next == 59 {
+            if word_is(name, 18) { return loop_jump(21); }
+            if word_is(name, 19) { return loop_jump(22); }
+        }
+        if next == 1 && word_is(name, 20) { return range_loop(); }
+        if next == 40 { return call_statement(name); }
+        return assignment();
+    }
+    if take(306) {
+        if get(signature(get(1)) + 2) == 0 {
+            if !take(59) { return fail_at(317, here()); }
+            let done: i64 = fix(emit(13, 0), get(3));
+            return 1;
+        }
+        let first: i64 = here();
+        let value: i64 = expression(1, 0);
+        if value < 0 { return value; }
+        if value != get(signature(get(1)) + 2) { return fail_at(305, first); }
+        if !take(59) { return missing(); }
+        let site: i64 = emit(13, 0);
+        let ignored: i64 = fix(site, get(3));
+        return 1;
+    }
+    return fail_at(203, here());
+}
+
+fn block() -> i64 {
+    if !take(123) { return missing(); }
+    let saved: i64 = get(2);
+    var returns: i64 = 0;
+    while kind() != 125 {
+        let first: i64 = here();
+        if kind() == 0 { return missing(); }
+        if returns == 1 { return fail_at(310, first); }
+        returns = statement();
+        if returns < 0 { return returns; }
+        if pc() < 0 { return fail_at(405, first); }
+    }
+    var ignored: i64 = advance();
+    ignored = put(2, saved);
+    return returns;
+}
+
+fn lower(id: i64) -> i64 {
+    let base: i64 = signature(id);
+    var ignored: i64 = put(0, get(base + 3));
+    ignored = put(1, id);
+    ignored = put(2, 0);
+    let epilogue: i64 = begin_function(id);
+    if epilogue < 0 { return epilogue; }
+    ignored = put(3, epilogue);
+    ignored = put(18, 0);
+    ignored = put(31, 0);
+    ignored = put(32, 0);
+    if get(19) == 1 {
+        // Derive a stable, disjoint slice from the guarded RSP.
+        ignored = emit(1073, 0);
+        ignored = emit(1074, 0);
+    }
+    var i: i64 = 0;
+    while i < get(base + 1) {
+        let slot: i64 = declare(get(base + 4 + i * 2), get(base + 5 + i * 2), 0);
+        if slot < 0 { return slot; }
+        i = i + 1;
+    }
+    let result: i64 = block();
+    if result < 0 { return result; }
+    if get(base + 2) == 0 {
+        // Ensure even an empty procedure has a body and a defined RAX.
+        // Explicit returns bypass this instruction. No caller may read RAX.
+        ignored = emit(17, 0);
+    } else {
+        if result == 0 { return fail_at(309, get(base)); }
+    }
+    return end_function(id);
+}
+
+fn generate_pass(expand: i64) -> i64 {
+    let select: i64 = put(6, expand);
+    let clear_arrays: i64 = put(16, 0);
+    // Shape 0..4 is the original acyclic layout. 5..9 adds an R004 handler.
+    // Add 10 for the matching string layout (pool and R006 handler).
+    // Add 20 for the array layout (independent pool and R007 handler).
+    // Add 60 to enable assertion diagnostics without changing old images.
+    var shape: i64 = 60 * get(25) + get(signature(0) + 1) + 5 * get(7) + 10 * get(10) + 20 * get(11) + 20 * get(19);
+    if get(26) != 0 { shape = 120 + get(signature(0) + 1); }
+    if extended_layout() {
+        shape = 125 + get(signature(0) + 1);
+        if get(34) != 0 { shape = 130; }
+        if get(37) != 0 { shape = shape + 6; }
+        if get(38) != 0 { shape = shape + 12; }
+    }
+    if get(39) != 0 { shape = 137; }
+    if open_image(shape) != 0 { return fault(501, 0); }
+    if get(26) != 0 {
+        let first: i64 = packed_first();
+        if first < 0 { return fault(501, 0); }
+        let cursor: i64 = put(28, first);
+    }
+    var id: i64 = 0;
+    while id < get(4) {
+        let status: i64 = lower(id);
+        if status < 0 { return status; }
+        id = id + 1;
+    }
+    if (get(11) != 0 || get(26) != 0) && seal_arrays() != 0 { return fault(501, 0); }
+    if get(26) != 0 && get(27) != 0 {
+        if packed_seal(get(28), get(4)) != 0 { return fault(501, 0); }
+    }
+    return 0;
+}
+
+fn parse_program() -> i64 {
+    var status: i64 = lex();
+    if status < 0 { return status; }
+    status = collect();
+    if status < 0 { return status; }
+    if get(39) != 0 || get(4) > 8 || peek(65536) >= 0 || extended_layout() {
+        let wide: i64 = put(26, 1);
+    }
+    // Keep original diagnostics and the original capacity check even when
+    // the optimized output would fit. Check all cycles before substitution.
+    status = generate_checked();
+    // Optional layouts each activate at most once.
+    while status == -595 || status == -596 || status == -598 || status == -599 {
+        if status == -595 {
+            if get(38) != 0 { return fault(501, 0); }
+            let strings: i64 = put(38, 1);
+            let wide_text: i64 = put(26, 1);
+        }
+        if status == -596 {
+            if get(36) != 0 { return fault(501, 0); }
+            let output: i64 = put(36, 1);
+            let large: i64 = put(26, 1);
+        }
+        if status == -598 {
+            if get(25) != 0 { return fault(501, 0); }
+            let assertions: i64 = put(25, 1);
+        }
+        if status == -599 {
+            if get(19) != 0 { return fault(501, 0); }
+            let computed: i64 = put(19, 1);
+        }
+        status = generate_checked();
+    }
+    if status < 0 { return status; }
+    var expand: bool = false;
+    if has_cycle() {
+        // The validation pass is never published for a cyclic program.
+        // Guard every user call, even nonrecursive callees at the limit.
+        // Avoid inlining in this mode: the exact depth must not depend on
+        // the selected compiler profile. Never fall back to unguarded code.
+        let guarded: i64 = put(7, 1);
+        status = generate_checked();
+        if status < 0 { return status; }
+    } else {
+        if enable_leaf() { expand = mark_leaves(); }
+    }
+    if expand || get(33) != 0 {
+        status = generate(1);
+        if status < 0 && (-status) % 1000 == 405 {
+            // A speculative expansion outgrew a slot. Rebuild from a fresh
+            // image with the already validated, compact CALL instructions.
+            return generate_checked();
+        }
+        return status;
+    }
+    return 0;
+}

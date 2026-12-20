@@ -1,0 +1,48 @@
+// Contextual fallback for five text functions. Users may supply a normal
+// definition of the same name. Cell 38 requests the dynamic string ABI.
+fn text_intrinsic(name: i64) -> i64 {
+    var id: i64 = 30;
+    while id <= 34 {
+        if word_is(name, id) { return id; }
+        id = id + 1;
+    }
+    return 0;
+}
+
+// stdin_text(), str_concat(str, str), str_slice(str, i64, i64),
+// int_text(i64), char_text(i64). Every result is immutable str.
+fn dynamic_call(name: i64, level: i64, id: i64) -> i64 {
+    if get(38) == 0 { return -595; }
+    var count: i64 = 1;
+    if id == 30 { count = 0; }
+    if id == 31 { count = 2; }
+    if id == 32 { count = 3; }
+    var ignored: i64 = put(0, name + 2);
+    var i: i64 = 0;
+    while i < count {
+        if kind() == 41 { return fail_at(307, name); }
+        if i > 0 && !take(44) { return missing(); }
+        if kind() == 41 { return fail_at(307, name); }
+        let token: i64 = here();
+        let ty: i64 = expression(1, level + i + 1);
+        if ty < 0 { return ty; }
+        var expected: i64 = 1;
+        if id == 31 || (id == 32 && i == 0) { expected = 3; }
+        if ty != expected { return fail_at(305, token); }
+        ignored = emit(128 + level + i, 0);
+        i = i + 1;
+    }
+    if kind() != 41 && (count == 0 || kind() == 44) { return fail_at(307, name); }
+    if !take(41) { return missing(); }
+    // Save all arguments before assigning any volatile argument registers.
+    i = 0;
+    while i < count {
+        ignored = emit(320 + i * 96 + level + i, 0);
+        i = i + 1;
+    }
+    ignored = emit(0, location(pos(name)));
+    ignored = emit(1059, 0);
+    ignored = emit(1, id - 30);
+    ignored = fix(emit(16, 0), address(5));
+    return 3;
+}

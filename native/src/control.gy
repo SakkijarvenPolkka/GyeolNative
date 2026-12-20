@@ -1,0 +1,161 @@
+// Per-loop control-flow lists. Cells 20..22 hold nesting and the current
+// break/continue heads, 23..24 describe the body just compiled. A non-string
+// token never has a string offset. Reuse only the jump keyword's auxiliary
+// cell to hold a branch site and the previous token (0 terminates the list).
+// A generated branch always targets its final destination directly.
+fn loop_jump(list: i64) -> i64 {
+    let token: i64 = here();
+    if get(20) == 0 { return fail_at(314 + list - 21, token); }
+    let site: i64 = emit(13, 0);
+    if site < 0 { return fail_at(405, token); }
+    var ignored: i64 = put(787456 + token, site * 262144 + get(list));
+    ignored = put(list, token);
+    ignored = put(0, token + 2);
+    return 1;
+}
+
+fn loop_body() -> i64 {
+    let depth: i64 = get(20);
+    let outer_break: i64 = get(21);
+    let outer_continue: i64 = get(22);
+    var ignored: i64 = put(20, depth + 1);
+    ignored = put(21, 0);
+    ignored = put(22, 0);
+    let body: i64 = block();
+    ignored = put(23, get(21));
+    ignored = put(24, get(22));
+    ignored = put(20, depth);
+    ignored = put(21, outer_break);
+    ignored = put(22, outer_continue);
+    return body;
+}
+
+fn patch_list(first: i64, target: i64) -> i64 {
+    var token: i64 = first;
+    while token > 0 {
+        let entry: i64 = get(787456 + token);
+        let ignored: i64 = fix(entry / 262144, target);
+        token = entry % 262144;
+    }
+    return 0;
+}
+
+fn close_loop(again: i64) -> i64 {
+    let breaks: i64 = patch_list(get(23), pc());
+    return patch_list(get(24), again);
+}
+
+// Signed ascending, upper-exclusive interval. Evaluate both bounds exactly
+// once before the iteration variable exists. Slot stop has the zero-length
+// EOF token as its name, which cannot alias a user identifier.
+fn range_loop() -> i64 {
+    var ignored: i64 = advance();
+    let name: i64 = here();
+    if !take(1) || !word_is(here(), 21) { return missing(); }
+    ignored = advance();
+    let first: i64 = here();
+    let lo: i64 = expression(1, 0);
+    if lo < 0 { return lo; }
+    if lo != 1 { return fail_at(305, first); }
+    if !take(263) { return missing(); }
+    ignored = emit(128, 0);
+    let second: i64 = here();
+    let hi: i64 = expression(1, 1);
+    if hi < 0 { return hi; }
+    if hi != 1 { return fail_at(305, second); }
+    let saved: i64 = get(2);
+    let i: i64 = declare(name, 1, 0);
+    if i < 0 { return i; }
+    let stop: i64 = i + 1;
+    if stop >= 32 { return fail_at(403, name); }
+    ignored = put(binding(stop), get(5));
+    ignored = put(binding(stop) + 1, 1);
+    ignored = put(binding(stop) + 2, 0);
+    ignored = put(2, stop + 1);
+    ignored = emit(64 + stop, 0);
+    ignored = emit(224, 0);
+    ignored = emit(64 + i, 0);
+    let initial: i64 = emit(13, 0);
+    let entry: i64 = pc();
+    let body: i64 = loop_body();
+    if body < 0 { return body; }
+    // i < stop at body entry, hence i + 1 cannot overflow i64.
+    let again: i64 = pc();
+    if i < 7 {
+        ignored = emit(900 + i, 0);
+    } else {
+        ignored = emit(32 + i, 0);
+        ignored = emit(1, 1);
+        ignored = emit(4, 0);
+        ignored = emit(64 + i, 0);
+    }
+    ignored = fix(initial, pc());
+    if stop < 7 {
+        ignored = emit(851 + i * 7 + stop, 0);
+        ignored = fix(emit(916, 0), entry);
+    } else {
+        ignored = emit(32 + i, 0);
+        ignored = emit(96 + stop, 0);
+        ignored = emit(9, 0);
+        ignored = fix(emit(15, 0), entry);
+    }
+    ignored = put(2, saved);
+    return close_loop(again);
+}
+
+fn assertion() -> i64 {
+    if get(25) == 0 { return -598; }
+    let token: i64 = here();
+    var ignored: i64 = put(0, token + 2);
+    let first: i64 = here();
+    let test: i64 = expression(1, 0);
+    if test < 0 { return test; }
+    if test != 2 { return fail_at(305, first); }
+    if !take(41) || !take(59) { return missing(); }
+    let ok: i64 = emit(15, 0);
+    ignored = emit(0, location(pos(token)));
+    ignored = emit(1056, 0);
+    ignored = fix(emit(16, 0), address(12));
+    ignored = fix(ok, pc());
+    return 0;
+}
+
+// Compound assignment uses the same division checks and i64 wraparound
+// as a binary expression. Only mutable integer names reach the fast path.
+fn compound(slot: i64, name: i64) -> i64 {
+    if get(binding(slot) + 1) != 1 { return fail_at(305, name); }
+    let operator: i64 = here();
+    var op: i64 = 43;
+    if kind() == 265 { op = 45; }
+    if kind() == 266 { op = 42; }
+    if kind() == 267 { op = 47; }
+    if kind() == 268 { op = 37; }
+    var ignored: i64 = advance();
+    let first: i64 = here();
+    if tk(first + 1) == 59 && fast_division(op, slot) {
+        ignored = advance();
+        ignored = emit(64 + slot, 0);
+        return 0;
+    }
+    if slot < 7 && (op == 43 || op == 45 || op == 42) {
+        if simple_update(slot, op, first) == 1 { return 0; }
+        if op == 43 {
+            let value: i64 = expression(1, 0);
+            if value < 0 { return value; }
+            if value != 1 { return fail_at(305, first); }
+            if !take(59) { return missing(); }
+            ignored = emit(920 + slot, 0);
+            return 0;
+        }
+    }
+    ignored = emit(32 + slot, 0);
+    ignored = emit(128, 0);
+    let rhs: i64 = expression(1, 1);
+    if rhs < 0 { return rhs; }
+    if rhs != 1 { return fail_at(305, first); }
+    if !take(59) { return missing(); }
+    ignored = emit(224, 0);
+    ignored = binary_value(op, pos(operator));
+    ignored = emit(64 + slot, 0);
+    return 0;
+}

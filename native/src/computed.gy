@@ -1,0 +1,141 @@
+// Computed immutable array values. Cell 19 selects the dedicated PE mode.
+// Cell 18 tracks statically assigned qwords in one activation. The frame
+// map is disjoint across calls; the same sites are reusable inside loops.
+// Every array-valued binding gets an independent snapshot at 640 + slot.
+fn constant_tokens(first: i64) -> bool {
+    var p: i64 = first + 1;
+    if tk(p) == 93 { return true; }
+    while p < get(5) {
+        if tk(p) == 45 { p = p + 1; }
+        if tk(p) != 2 { return false; }
+        p = p + 1;
+        if tk(p) == 93 { return true; }
+        if tk(p) != 44 { return false; }
+        p = p + 1;
+    }
+    return false;
+}
+
+fn reserve_array(n: i64, site: i64) -> i64 {
+    if n < 0 || n > 1023 { return fail_at(409, site); }
+    let start: i64 = get(18);
+    if start + 1 + n > 4480 { return fail_at(410, site); }
+    let ignored: i64 = put(18, start + 1 + n);
+    return start;
+}
+
+// The count comes from the static type, never a source-level integer.
+// Source and destination are disjoint or exactly the same binding.
+// No call occurs from receiving RAX until the last word has been copied.
+fn snapshot(start: i64, ty: i64) -> i64 {
+    var ignored: i64 = emit(1075, start);
+    ignored = emit(1, ty - 3);
+    ignored = emit(1077, 0);
+    ignored = emit(1078, 0);
+    return ty;
+}
+
+fn capture_result(ty: i64, site: i64) -> i64 {
+    if ty < 4 || get(19) == 0 { return ty; }
+    let out: i64 = reserve_array(ty - 4, site);
+    if out < 0 { return out; }
+    return snapshot(out, ty);
+}
+
+fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
+    if ty < 4 || get(19) == 0 { return ty; }
+    if fresh {
+        let out: i64 = reserve_array(ty - 4, site);
+        if out < 0 { return out; }
+        let ignored: i64 = put(640 + slot, out);
+    }
+    return snapshot(get(640 + slot), ty);
+}
+
+// Count the outer commas without evaluating anything. Parenthesized calls,
+// nested arrays and index expressions may contain their own delimiters.
+// A top-level semicolon after one expression selects [value; count].
+fn initializer_shape(first: i64) -> i64 {
+    var p: i64 = first + 1;
+    var depth: i64 = 0;
+    var n: i64 = 1;
+    while p <= get(5) {
+        let t: i64 = tk(p);
+        if t == 0 || t == 123 || t == 125 { return fail_at(201, p); }
+        if depth == 0 {
+            if t == 93 { return n; }
+            if t == 44 { n = n + 1; }
+            if t == 59 {
+                if n == 1 { return 0; }
+                return fail_at(201, p);
+            }
+        }
+        if t == 91 || t == 40 { depth = depth + 1; }
+        if t == 93 || t == 41 {
+            if depth == 0 { return fail_at(201, p); }
+            depth = depth - 1;
+        }
+        p = p + 1;
+    }
+    return fail_at(201, first);
+}
+
+fn computed_element(level: i64) -> i64 {
+    let first: i64 = here();
+    let ty: i64 = expression(1, level + 1);
+    if ty < 0 { return ty; }
+    if ty != 1 { return fail_at(305, first); }
+    return 1;
+}
+
+fn repeat_array(first: i64, level: i64) -> i64 {
+    // The value expression runs exactly once, including when N is zero.
+    let ty: i64 = computed_element(level);
+    if ty < 0 { return ty; }
+    if !take(59) { return missing(); }
+    let size: i64 = here();
+    if kind() != 2 { return fail_at(409, size); }
+    let status: i64 = read_integer(false);
+    if status < 0 { return status; }
+    let n: i64 = get(17);
+    if n > 1023 { return fail_at(409, size); }
+    if !take(93) { return missing(); }
+    let out: i64 = reserve_array(n, first);
+    if out < 0 { return out; }
+    var ignored: i64 = emit(1075, out);
+    ignored = emit(1, n);
+    ignored = emit(1080, 0);
+    ignored = emit(1081, 0);
+    return 4 + n;
+}
+
+fn array_literal(level: i64) -> i64 {
+    let first: i64 = here();
+    if constant_tokens(first) { return constant_array(); }
+    // Private retry token. The top-level pass selects a fresh image with
+    // per-activation storage before generating any publishable code.
+    if get(19) == 0 { return -599; }
+    let n: i64 = initializer_shape(first);
+    if n < 0 { return n; }
+    var ignored: i64 = advance();
+    if n == 0 { return repeat_array(first, level); }
+    let out: i64 = reserve_array(n, first);
+    if out < 0 { return out; }
+    var i: i64 = 0;
+    while i < n {
+        if i > 0 && !take(44) { return missing(); }
+        let ty: i64 = computed_element(level);
+        if ty < 0 { return ty; }
+        // A later call may overwrite volatile registers. Recreate the
+        // destination only after finishing each initializer.
+        ignored = emit(1075, out + 1 + i);
+        ignored = emit(1076, 0);
+        i = i + 1;
+    }
+    if !take(93) { return missing(); }
+    // Expose the address only after all values are available.
+    ignored = emit(0, n);
+    ignored = emit(1075, out);
+    ignored = emit(1079, 0);
+    return 4 + n;
+}

@@ -1,3 +1,5 @@
+> **Native preview.14** · [Build and run the new x86-64 Linux and Windows compiler](native/README.md). The version below is the preserved preview.11 toolchain.
+
 # 결 · Gyeol 0.2.0-preview.11
 
 Gyeol is a statically typed language that compiles UTF-8 source directly to x86-64 PE32+ console programs for Windows. The compiler and compiled programs use Windows system libraries. The initial source build and test tools use Node.js 24 and its built-in modules.

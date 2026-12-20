@@ -1,0 +1,162 @@
+// Signature cells: 1049600 + id*16. Name token (0 means unused), arity,
+// result type, opening brace, then four (name,type) pairs. main is slot 0.
+// Call edges: 1053696 + caller*256 + callee. DFS colors: 1119232 + id.
+// Active bindings: 512 + index*3, with (name token, type, mutable).
+fn signature(id: i64) -> i64 { return 1049600 + id * 16; }
+fn binding(slot: i64) -> i64 { return 512 + slot * 3; }
+fn type_name() -> i64 {
+    if take(91) { return array_type(); }
+    if take(309) { return 1; }
+    if take(310) { return 2; }
+    // Contextual type: existing variables and functions named str stay legal.
+    if kind() == 1 && keyword_at(pos(here()), token_end(here()), 12) {
+        var ignored: i64 = advance();
+        ignored = put(10, 1);
+        return 3;
+    }
+    return fail_at(202, here());
+}
+
+// 347 open-addressed slots for at most 256 functions. A zero means empty.
+// Hash matches never establish identity. Compare the complete byte sequence.
+fn name_slot(name: i64) -> i64 {
+    var p: i64 = pos(name);
+    let end: i64 = token_end(name);
+    var index: i64 = 0;
+    while p < end {
+        index = (index * 131 + peek(p)) % 347;
+        p = p + 1;
+    }
+    while get(672 + index) != 0 {
+        let id: i64 = get(672 + index) - 1;
+        if same(name, get(signature(id))) { return 672 + index; }
+        index = (index + 1) % 347;
+    }
+    return 672 + index;
+}
+
+fn find_function(name: i64) -> i64 {
+    return get(name_slot(name)) - 1;
+}
+
+fn find_local(name: i64) -> i64 {
+    var n: i64 = get(2);
+    while n > 0 {
+        n = n - 1;
+        if same(name, get(binding(n))) { return n; }
+    }
+    return -1;
+}
+
+fn declare(name: i64, ty: i64, mutable: i64) -> i64 {
+    if find_local(name) >= 0 { return fail_at(302, name); }
+    let count: i64 = get(2);
+    if count >= 32 { return fail_at(403, name); }
+    let base: i64 = binding(count);
+    var ignored: i64 = put(base, name);
+    ignored = put(base + 1, ty);
+    ignored = put(base + 2, mutable);
+    ignored = put(2, count + 1);
+    return count;
+}
+
+// unit can occur only after ->. It is a control result, never a stored value.
+fn result_name() -> i64 {
+    if word_is(here(), 29) {
+        let ignored: i64 = advance();
+        return 0;
+    }
+    return type_name();
+}
+
+fn collect() -> i64 {
+    var ignored: i64 = 0;
+    var next: i64 = 1;
+    while kind() != 0 {
+        if !take(300) { return missing(); }
+        let name: i64 = here();
+        if !take(1) { return missing(); }
+        let entry: i64 = name_slot(name);
+        if get(entry) != 0 { return fail_at(301, name); }
+        var id: i64 = 0;
+        if !keyword_at(pos(name), token_end(name), 11) {
+            if next >= 256 { return fail_at(406, name); }
+            id = next;
+            next = next + 1;
+        }
+        let base: i64 = signature(id);
+        ignored = put(base, name);
+        ignored = put(entry, id + 1);
+        if !take(40) { return missing(); }
+        var count: i64 = 0;
+        if kind() != 41 {
+            var more: bool = true;
+            while more {
+                let param: i64 = here();
+                if count == 4 { return fail_at(404, param); }
+                if !take(1) || !take(58) { return missing(); }
+                let param_type: i64 = type_name();
+                if param_type < 0 { return param_type; }
+                if id == 0 && param_type != 1 {
+                    if param_type != 3 || count != 0 || kind() != 41 { return fail_at(308, name); }
+                    ignored = put(34, 1);
+                }
+                ignored = put(base + 4 + count * 2, param);
+                ignored = put(base + 5 + count * 2, param_type);
+                count = count + 1;
+                more = take(44);
+            }
+        }
+        ignored = put(base + 1, count);
+        if !take(41) || !take(256) { return missing(); }
+        let result_type: i64 = result_name();
+        if result_type < 0 { return result_type; }
+        if id == 0 {
+            if result_type == 0 { ignored = put(37, 1); }
+            if result_type > 1 { return fail_at(308, name); }
+        }
+        ignored = put(base + 2, result_type);
+        ignored = put(base + 3, here());
+        if !take(123) { return missing(); }
+        var level: i64 = 1;
+        while level != 0 {
+            if kind() == 0 { return missing(); }
+            if kind() == 123 { level = level + 1; }
+            if kind() == 125 { level = level - 1; }
+            if level > 48 { return fail_at(402, here()); }
+            ignored = advance();
+        }
+        if get(35) != 0 && source_index(pos(name - 1)) != source_index(pos(here() - 1)) {
+            return fail_at(316, name - 1);
+        }
+    }
+    if get(signature(0)) == 0 { return fail_at(308, here()); }
+    ignored = put(4, next);
+    return 0;
+}
+
+// Analyze the complete, statically resolved graph before any substitution.
+// Each DFS activation visits a new function. There are at most 256.
+fn cyclic(id: i64) -> bool {
+    if get(1119232 + id) == 1 { return true; }
+    if get(1119232 + id) == 2 { return false; }
+    var ignored: i64 = put(1119232 + id, 1);
+    var callee: i64 = 0;
+    while callee < get(4) {
+        if get(1053696 + id * 256 + callee) != 0 && cyclic(callee) {
+            return true;
+        }
+        callee = callee + 1;
+    }
+    ignored = put(1119232 + id, 2);
+    return false;
+}
+
+fn has_cycle() -> bool {
+    var id: i64 = 0;
+    while id < get(4) {
+        if cyclic(id) { return true; }
+        id = id + 1;
+    }
+    return false;
+}

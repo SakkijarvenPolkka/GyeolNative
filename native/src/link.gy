@@ -1,0 +1,74 @@
+// The Windows object carries host code and PE section metadata only.
+// This linker receives a freshly generated typed compilation unit, never
+// an executable path. All offsets here refer to bounded, disjoint buffers.
+// Native service slots and the compiler entry table are fixed by ABI 13.
+fn rel_jump(at: i64, from_rva: i64, to_rva: i64) -> i64 {
+    if write_word(at, 233) < 0 { return -1; }
+    return write_word(at + 1, to_rva - from_rva - 5);
+}
+
+fn bind_code(id: i64, raw: i64, rva: i64, entry: i64) -> i64 {
+    let symbol: i64 = output_at(704 + 4 * id);
+    if symbol < 4096 || symbol >= rva { return -1; }
+    return rel_jump(raw + entry, rva + entry, symbol);
+}
+
+fn link_platform() -> i64 {
+    let count: i64 = get(4);
+    if count < 28 || count > 256 || get(26) == 0 { return -1; }
+    // The compiler source itself uses the integer and bool ABI. No user
+    // literals, external strings, array storage or printing are linked here.
+    if get(10) != 0 || get(11) != 0 || get(19) != 0 || get(25) != 0 { return -1; }
+    if get(34) != 0 || get(36) != 0 || get(37) != 0 || get(38) != 0 { return -1; }
+    let host_count: i64 = output_at(640);
+    let unwind: i64 = output_at(644);
+    let raw: i64 = output_at(648);
+    let rva: i64 = output_at(652);
+    let trap: i64 = output_at(656);
+    if output_at(660) != 13 || raw < 1024 || raw > 3145728 { return -1; }
+    if rva != 8388608 || trap < 4096 || trap >= rva { return -1; }
+    let length: i64 = object_at(408);
+    if length < 3072 || length > 1048576 || length % 512 != 0 { return -1; }
+    if object_at(412) != 1024 || object_at(404) != 4096 { return -1; }
+    if object_at(292) != (count + 10) * 12 { return -1; }
+    let entries: i64 = object_at(492) + 120;
+    var out: i64 = output_at(492) + host_count * 12;
+    var total: i64 = host_count;
+    var previous: i64 = 2528;
+    var id: i64 = 0;
+    while id < count {
+        let slot: i64 = entries + id * 12;
+        let first: i64 = object_at(slot) - 4096;
+        let last: i64 = object_at(slot + 4) - 4096;
+        if first < previous || first % 32 != 0 || last <= first + 5 || last > length { return -1; }
+        if (id > 0 && id <= 17) || (id >= 22 && id <= 25) {
+            // A pure jump has no prologue. Its target owns an unwind record.
+            if bind_code(id, raw, rva, first) < 0 { return -1; }
+        } else {
+            if move_code(raw + first, 1024 + first, last - first) < 0 { return -1; }
+            if write_word(out, rva + first) < 0 { return -1; }
+            if write_word(out + 4, rva + last) < 0 { return -1; }
+            if write_word(out + 8, unwind) < 0 { return -1; }
+            out = out + 12;
+            total = total + 1;
+            if id == 0 || (id >= 18 && id <= 21) {
+                var gate: i64 = 0;
+                if id != 0 { gate = (id - 17) * 8; }
+                if rel_jump(raw + gate, rva + gate, rva + first) < 0 { return -1; }
+            }
+        }
+        previous = last;
+        id = id + 1;
+    }
+    // Division and recursion faults use the same entry offsets as shape 250.
+    if rel_jump(raw + 1093, rva + 1093, trap) < 0 { return -1; }
+    if rel_jump(raw + 1365, rva + 1365, trap) < 0 { return -1; }
+    // Finish the PE headers. The last section is .core, executable and read only.
+    if write_word(0, 23117) < 0 || write_word(4, 0) < 0 { return -1; }
+    if write_word(156, output_at(156) + length) < 0 { return -1; }
+    if write_word(208, rva + (length + 4095) / 4096 * 4096) < 0 { return -1; }
+    if write_word(292, total * 12) < 0 { return -1; }
+    if write_word(600, length) < 0 || write_word(608, length) < 0 { return -1; }
+    if write_word(612, raw) < 0 { return -1; }
+    return raw + length;
+}

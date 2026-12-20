@@ -1,0 +1,44 @@
+# 결 · Gyeol 0.2.0-preview.14
+
+A standalone x86-64 compiler. Its parser, type checker and program code generator
+are in Gyeol (`src/*.gy`). The OS entry points and initial bootstrap use an
+offline assembler written in Python. The generated programs and the two
+compiler binaries do not start Python, Node.js, Git or a VM.
+
+## Linux x86-64
+
+~~~sh
+cd native
+python3 -I -B -S bootstrap/assemble.py linux
+./build/gyeol-linux-x64 check examples/sum.gy
+./build/gyeol-linux-x64 build examples/sum.gy -o build/sum
+./build/sum 100
+python3 -I -B -S tests/targets.py
+~~~
+
+## Windows x64
+
+~~~powershell
+cd native
+python -I -B -S bootstrap/assemble.py all
+python -I -B -S bootstrap/assemble.py linux
+.\build\gyeol.exe check examples\sum.gy
+.\build\gyeol.exe build examples\sum.gy -o build\sum.exe
+.\build\sum.exe 100
+python -I -B -S tests\targets.py
+~~~
+
+The expected answer is `5050`. Use a new output filename. Append
+`--target linux-x64` or `--target windows-x64` to cross-compile. Linux emits
+static position-independent ELF64 with a non-executable stack. Windows emits
+PE32+. The test suite runs local outputs and compares all 40 image digests,
+including both target formats and timed variants, against a checked-in manifest.
+
+Use Python 3.11+ for the offline bootstrap and test harness. No package install.
+`all` is Windows-specific. It compiles the core twice with successive native
+compilers and checks the outputs byte for byte. The Linux compiler currently
+uses the same core via the first-stage assembler. Native Linux self-rebuild is
+not yet supported. `platform/targets.gyt` contains versioned target templates
+with an integrity check. It is input to the assembler.
+
+The older preview.11 release is preserved at the repository root.

@@ -1,0 +1,202 @@
+// UTF-8 byte positions. Arena 0..38 stores traversal and inlining state. Tokens are
+// triples (kind, start, exclusive end) at 1024 + index * 3.
+fn fault(code: i64, pos: i64) -> i64 {
+    return -(pos * 1000 + code);
+}
+
+fn digit(c: i64) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+fn word_byte(c: i64) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || digit(c) || c == 95;
+}
+
+fn skip(start: i64) -> i64 {
+    var p: i64 = start;
+    while true {
+        let c: i64 = peek(p);
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            p = p + 1;
+        } else {
+            if c == 47 && peek(p + 1) == 47 {
+                p = p + 2;
+                while peek(p) >= 0 && peek(p) != 10 && peek(p) != 13 {
+                    p = p + 1;
+                }
+            } else {
+                return p;
+            }
+        }
+    }
+    return p;
+}
+
+
+// Lazily index line starts. Locations may be requested out of order during
+// forward calls, retries, diagnostics and inlining. Each byte is scanned once.
+// Cell 29 is the first unseen byte. Cell 30 is the number of indexed lines.
+fn locate(offset: i64, scale: i64) -> i64 {
+    var p: i64 = get(29);
+    var count: i64 = get(30);
+    var ignored: i64 = 0;
+    if count == 0 {
+        if peek(0) == 239 && peek(1) == 187 && peek(2) == 191 { p = 3; }
+        ignored = put(1120512, p);
+        count = 1;
+    }
+    while p < offset {
+        let c: i64 = peek(p);
+        p = p + 1;
+        if c == 13 || c == 10 {
+            if c == 13 && peek(p) == 10 { p = p + 1; }
+            ignored = put(1120512 + count, p);
+            count = count + 1;
+        }
+    }
+    ignored = put(29, p);
+    ignored = put(30, count);
+    var lo: i64 = 0;
+    var hi: i64 = count;
+    while lo + 1 < hi {
+        let mid: i64 = (lo + hi) / 2;
+        if get(1120512 + mid) <= offset { lo = mid; } else { hi = mid; }
+    }
+    let base: i64 = get(1120512 + lo);
+    if offset < base { return scale + 1; }
+    return (lo + 1) * scale + offset - base + 1;
+}
+
+fn diagnostic_location(offset: i64) -> i64 { return local_location(offset); }
+
+fn location(offset: i64) -> i64 {
+    if get(26) != 0 { return source_index(offset) * 100000000000000 + diagnostic_location(offset); }
+    return locate(offset, 100000);
+}
+
+fn keyword_at(first: i64, end: i64, word: i64) -> bool {
+    var j: i64 = 0;
+    while first + j < end {
+        if peek(first + j) != pattern(word, j) { return false; }
+        j = j + 1;
+    }
+    return pattern(word, j) == 0;
+}
+
+fn keyword_kind(first: i64, end: i64) -> i64 {
+    var k: i64 = 0;
+    while k < 11 {
+        if keyword_at(first, end, k) { return 300 + k; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+fn paired(a: i64, b: i64) -> i64 {
+    if b == 61 {
+        if a == 43 { return 264; } // +=
+        if a == 45 { return 265; } // -=
+        if a == 42 { return 266; } // *=
+        if a == 47 { return 267; } // /=
+        if a == 37 { return 268; } // %=
+    }
+    if a == 46 && b == 46 { return 263; } // ..
+    if a == 45 && b == 62 { return 256; } // ->
+    if a == 61 && b == 61 { return 257; } // ==
+    if a == 33 && b == 61 { return 258; } // !=
+    if a == 60 && b == 61 { return 259; } // <=
+    if a == 62 && b == 61 { return 260; } // >=
+    if a == 38 && b == 38 { return 261; } // &&
+    if a == 124 && b == 124 { return 262; } // ||
+    return 0;
+}
+
+fn punctuation(c: i64) -> bool {
+    return c == 91 || c == 93 || c == 40 || c == 41 || c == 123 || c == 125 || c == 58 || c == 44 ||
+           c == 59 || c == 61 || c == 43 || c == 45 || c == 42 || c == 33 || c == 47 || c == 37 ||
+           c == 60 || c == 62;
+}
+
+fn lex() -> i64 {
+    let valid: i64 = validate_utf8();
+    if valid < 0 { return valid; }
+    var p: i64 = 0;
+    var index: i64 = 0;
+    var ignored: i64 = 0;
+    if peek(0) == 239 && peek(1) == 187 && peek(2) == 191 { p = 3; }
+    while true {
+        p = skip(p);
+        let first: i64 = p;
+        let c: i64 = peek(p);
+        var kind: i64 = 0;
+        if index >= 262144 { return fault(401, first); }
+        if c == 34 {
+            kind = 3;
+            p = read_string(first, index);
+            if p < 0 { return p; }
+        }
+        if c >= 0 && c != 34 {
+            if digit(c) {
+                kind = 2;
+                while digit(peek(p)) { p = p + 1; }
+                if word_byte(peek(p)) { return fault(103, first); }
+            } else {
+                if word_byte(c) {
+                    while word_byte(peek(p)) { p = p + 1; }
+                    if p - first > 128 { return fault(102, first); }
+                    kind = keyword_kind(first, p);
+                } else {
+                    kind = paired(c, peek(p + 1));
+                    if kind != 0 {
+                        p = p + 2;
+                    } else {
+                        if !punctuation(c) { return fault(101, first); }
+                        kind = c;
+                        p = p + 1;
+                    }
+                }
+            }
+        }
+        if kind == 91 { ignored = put(11, 1); }
+        let slot: i64 = 1024 + 3 * index;
+        ignored = put(slot, kind);
+        ignored = put(slot + 1, first);
+        ignored = put(slot + 2, p);
+        if kind == 0 {
+            ignored = put(5, index);
+            return 0;
+        }
+        index = index + 1;
+    }
+    return 0;
+}
+
+fn tk(i: i64) -> i64 { return get(1024 + 3 * i); }
+fn pos(i: i64) -> i64 {
+    if i > get(5) { return get(1025 + 3 * get(5)); }
+    return get(1025 + 3 * i);
+}
+fn token_end(i: i64) -> i64 { return get(1026 + 3 * i); }
+fn here() -> i64 { return get(0); }
+fn kind() -> i64 { return tk(here()); }
+fn advance() -> i64 { return put(0, here() + 1); }
+fn fail_at(code: i64, i: i64) -> i64 { return fault(code, pos(i)); }
+fn missing() -> i64 { return fail_at(201, here()); }
+fn take(wanted: i64) -> bool {
+    if kind() != wanted { return false; }
+    let moved: i64 = advance();
+    return true;
+}
+
+fn same(a: i64, b: i64) -> bool {
+    let first: i64 = pos(a);
+    let second: i64 = pos(b);
+    let size: i64 = token_end(a) - first;
+    if size != token_end(b) - second { return false; }
+    var i: i64 = 0;
+    while i < size {
+        if peek(first + i) != peek(second + i) { return false; }
+        i = i + 1;
+    }
+    return true;
+}

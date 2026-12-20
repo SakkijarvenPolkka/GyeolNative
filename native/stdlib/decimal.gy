@@ -1,0 +1,24 @@
+// Requires text.gy. Result [1,value] for a complete signed i64,
+// [0,bad_index] for malformed input, [-1,bad_index] for overflow.
+// Indices are zero-based scalar positions. No whitespace is stripped.
+fn decimal_digit(c: i64) -> bool { return c >= 48 && c <= 57; }
+
+fn decimal_parse(s: str) -> [i64; 2] {
+    let sign: i64 = text_at(s, 0);
+    let neg: bool = sign == 45;
+    var start: i64 = 0;
+    if neg || sign == 43 { start = 1; }
+    if start == codepoint_count(s) { return [0, start]; }
+    var acc: i64 = 0;
+    for i in start..codepoint_count(s) {
+        let c: i64 = codepoint_at(s, i);
+        if !decimal_digit(c) { return [0, i]; }
+        let d: i64 = c - 48;
+        if acc < -922337203685477580 || (acc == -922337203685477580 && (d > 8 || (d > 7 && !neg))) {
+            return [-1, i];
+        }
+        acc = acc * 10 - d;
+    }
+    if neg { return [1, acc]; }
+    return [1, -acc];
+}

@@ -1,0 +1,24 @@
+name: Gyeol native Linux x64
+on:
+  push:
+    branches: [native-next, Moblie-Codex-and-Claude-code]
+    paths: ['native/**', '.github/workflows/native-linux.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    name: Native compiler, ELF execution and PE parity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build the compiler from source
+        run: python3 -I -B -S bootstrap/assemble.py linux
+      - name: Compile, check both formats and run Linux programs
+        run: python3 -I -B -S tests/targets.py

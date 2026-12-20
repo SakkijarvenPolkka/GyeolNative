@@ -1,0 +1,92 @@
+// A fixed array of N signed integers has the distinct static type 4 + N.
+// Cell 11 selects an array-capable PE. Cell 16 counts occupied 64-bit
+// words in 1119488..1120511, after the symbol and graph tables. Cell 17
+// holds an integer just parsed, including every possible signed value.
+fn array_type() -> i64 {
+    if !take(309) { return fail_at(202, here()); }
+    if !take(59) { return missing(); }
+    let length: i64 = here();
+    if kind() != 2 { return fail_at(409, length); }
+    let status: i64 = read_integer(false);
+    if status < 0 { return status; }
+    let n: i64 = get(17);
+    if n > 1023 { return fail_at(409, length); }
+    if !take(93) { return missing(); }
+    return 4 + n;
+}
+
+// A record holds an unsigned length followed by exactly N signed i64s.
+// Fast path for the original signed-decimal lists and []. The caller
+// has checked their exact token shape. No runtime storage is consumed.
+fn constant_array() -> i64 {
+    let first: i64 = here();
+    var ignored: i64 = advance();
+    let start: i64 = get(16);
+    if start >= 1024 { return fail_at(408, first); }
+    var n: i64 = 0;
+    if kind() != 93 {
+        var more: bool = true;
+        while more {
+            let element: i64 = here();
+            let negative: bool = take(45);
+            if kind() == 3 || kind() == 307 || kind() == 308 || kind() == 91 {
+                return fail_at(305, here());
+            }
+            if kind() == 93 || kind() == 44 || kind() == 0 { return fail_at(204, here()); }
+            if kind() != 2 { return fail_at(201, element); }
+            let status: i64 = read_integer(negative);
+            if status < 0 { return status; }
+            if priority(kind()) > 0 || kind() == 91 { return fail_at(201, here()); }
+            if start + n + 1 >= 1024 { return fail_at(408, element); }
+            ignored = put(1119488 + start + 1 + n, get(17));
+            n = n + 1;
+            more = take(44);
+        }
+    }
+    if !take(93) { return missing(); }
+    ignored = put(1119488 + start, n);
+    ignored = put(16, start + 1 + n);
+    ignored = emit(1069, start);
+    return 4 + n;
+}
+
+fn array_length(name: i64, level: i64) -> i64 {
+    var ignored: i64 = put(0, name + 2);
+    if kind() == 41 { return fail_at(307, name); }
+    let first: i64 = here();
+    let ty: i64 = expression(1, level + 1);
+    if ty < 0 { return ty; }
+    if ty < 4 { return fail_at(305, first); }
+    if kind() == 44 { return fail_at(307, name); }
+    if !take(41) { return missing(); }
+    // Always evaluate the argument once, even if its type reveals N.
+    ignored = emit(1070, 0);
+    return 1;
+}
+
+// Brackets bind tighter than unary operators. The first operand survives
+// nested calls in the index expression, with RAX restored just before CMP.
+fn postfix(level: i64) -> i64 {
+    let ty: i64 = atom(level);
+    if ty < 0 { return ty; }
+    let bracket: i64 = here();
+    if !take(91) { return ty; }
+    if ty < 4 { return fail_at(305, bracket); }
+    var ignored: i64 = emit(128 + level, 0);
+    let index: i64 = here();
+    let result: i64 = expression(1, level + 1);
+    if result < 0 { return result; }
+    if result != 1 { return fail_at(305, index); }
+    if !take(93) { return missing(); }
+    if kind() == 91 { return fail_at(305, here()); }
+    ignored = emit(224 + level, 0);
+    // Unsigned comparison rejects negative indices and i >= N before
+    // scaling, pointer addition or an element load. Empty arrays always fail.
+    let safe: i64 = emit(1071, 0);
+    ignored = emit(0, location(pos(bracket)));
+    ignored = emit(1056, 0);
+    ignored = fix(emit(16, 0), address(11));
+    ignored = fix(safe, pc());
+    ignored = emit(1072, 0);
+    return 1;
+}
