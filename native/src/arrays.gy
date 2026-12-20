@@ -1,15 +1,13 @@
-// A fixed array of N signed integers has the distinct static type 4 + N.
+// Fixed arrays share checked indexing and a length word across scalar types.
 // Cell 11 selects an array-capable PE. Cell 16 counts occupied 64-bit
 // words in 1119488..1120511, after the symbol and graph tables. Cell 17
 // holds an integer just parsed, including every possible signed value.
 fn array_type() -> i64 {
-    var element:i64 = 1;
-    if !take(309) {
-        if kind() != 1 { return fail_at(202,here()); }
-        element = nominal(here());
-        if element == 0 { return fail_at(202,here()); }
-        let next:i64 = advance();
-    }
+    let at:i64 = here();
+    if kind() == 91 { return fail_at(202,at); }
+    let element:i64 = type_name();
+    if element < 0 { return element; }
+    if !scalar_type(element) && !is_record(element) { return fail_at(202,at); }
     if !take(59) { return missing(); }
     let length: i64 = here();
     if kind() != 2 { return fail_at(409, length); }
@@ -18,8 +16,8 @@ fn array_type() -> i64 {
     let n: i64 = get(C_PARSED_INTEGER);
     if n > 2048 { return fail_at(409, length); }
     if !take(93) { return missing(); }
-    if element != 1 { return array_of_record(element,n,length); }
-    return 4 + n;
+    if is_record(element) { return array_of_record(element,n,length); }
+    return array_of_scalar(element,n);
 }
 
 // A record holds an unsigned length followed by exactly N signed i64s.
@@ -29,7 +27,7 @@ fn constant_array() -> i64 {
     let first: i64 = here();
     var ignored: i64 = advance();
     let start: i64 = get(C_ARRAY_POOL_TOP);
-    if start >= 1024 { return fail_at(408, first); }
+    if start >= N_ARRAY_WORDS { return fail_at(408, first); }
     var n: i64 = 0;
     if kind() != 93 {
         var more: bool = true;
@@ -46,7 +44,7 @@ fn constant_array() -> i64 {
             let status: i64 = read_integer(negative);
             if status < 0 { return status; }
             if priority(kind()) > 0 || kind() == 91 { return fail_at(201, here()); }
-            if start + n + 1 >= 1024 { return fail_at(408, element); }
+            if start + n + 1 >= N_ARRAY_WORDS { return fail_at(408, element); }
             ignored = put(A_ARRAY_WORDS + start + 1 + n, get(C_PARSED_INTEGER));
             n = n + 1;
             more = take(44);
@@ -92,7 +90,7 @@ fn postfix(level: i64) -> i64 {
     if result < 0 { return result; }
     if result != 1 { return mismatch(index, 1, result, 0); }
     if !take(93) { return missing(); }
-    if kind() == 91 { return mismatch(here(), -1, 1, 0); }
+    if kind() == 91 { return mismatch(here(), -1, element_type(ty), 0); }
     ignored = emit(224 + level, 0);
     if record_array(ty) {
         ignored = record_address(ty,bracket);
@@ -107,5 +105,5 @@ fn postfix(level: i64) -> i64 {
     ignored = fix(emit(16, 0), address(11));
     ignored = fix(safe, pc());
     ignored = emit(1072, 0);
-    return 1;
+    return element_type(ty);
 }

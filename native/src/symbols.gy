@@ -3,12 +3,18 @@
 // +12..15 existing code metadata, +16..23 parameter pairs 4..7.
 // +24..29 hold one edge-list head, a called bit, and iterative DFS state.
 // The hash table occupies 1082368..1084420. No overlap with array data.
-fn signature(id: i64) -> i64 { return A_FUNCTIONS + id * W_FUNCTIONS; }
+fn signature(id: i64) -> i64 {
+    if id < 0 || id >= N_FUNCTIONS { return -K_INVALID_ROW; }
+    return A_FUNCTIONS + id * W_FUNCTIONS;
+}
 fn formal(base:i64, index:i64)->i64 {
     if index < 4 { return base + 4 + 2 * index; }
     return base + 8 + 2 * index;
 }
-fn binding(slot: i64) -> i64 { return A_LOCAL_BINDINGS + slot * W_LOCAL_BINDINGS; }
+fn binding(slot: i64) -> i64 {
+    if slot < 0 || slot >= N_LOCAL_BINDINGS { return -K_INVALID_ROW; }
+    return A_LOCAL_BINDINGS + slot * W_LOCAL_BINDINGS;
+}
 fn type_name() -> i64 {
     if take(91) { return array_type(); }
     if take(309) { return 1; }
@@ -38,20 +44,20 @@ fn name_slot(name:i64, space:i64) -> i64 {
     let end: i64 = token_end(name);
     var index: i64 = 0;
     while p < end {
-        index = (index * 131 + peek(p)) % 2053;
+        index = (index * 131 + peek(p)) % N_FUNCTION_NAMES;
         p = p + 1;
     }
     if space != 0 {
         p = pos(space);
         while p < token_end(space) {
-            index = (index * 131 + peek(p)) % 2053;
+            index = (index * 131 + peek(p)) % N_FUNCTION_NAMES;
             p = p + 1;
         }
     }
     while get(A_FUNCTION_NAMES + index) != 0 {
         let id: i64 = get(A_FUNCTION_NAMES + index) - 1;
         if is_namespace(space, get(signature(id) + 30)) && same(name, get(signature(id))) { return A_FUNCTION_NAMES + index; }
-        index = (index + 1) % 2053;
+        index = (index + 1) % N_FUNCTION_NAMES;
     }
     return A_FUNCTION_NAMES + index;
 }
@@ -128,7 +134,7 @@ fn collect() -> i64 {
         if get(entry) != 0 { return fail_at(301, name); }
         var id: i64 = 0;
         if space != 0 || !keyword_at(pos(name), token_end(name), 11) {
-            if next >= 1024 { return fail_at(406, name); }
+            if next >= N_FUNCTIONS { return fail_at(406, name); }
             if next == 256 {
                 // The extended PE template reserves 1024 unwind entries.
                 ignored = put(C_IMAGE_LAYOUT, 1);
@@ -219,7 +225,7 @@ fn record_call(target:i64, name:i64)->i64 {
     let at:i64 = auxiliary(name);
     if get(at) != 0 { return 0; }
     let caller:i64 = signature(get(C_ACTIVE_FN));
-    var ignored:i64 = put(at, get(caller + 24) * 1024 + target + 1);
+    var ignored:i64 = put(at, get(caller + 24) * N_FUNCTIONS + target + 1);
     ignored = put(caller + 24, name);
     return put(signature(target) + 25, 1);
 }
@@ -242,7 +248,7 @@ fn needs_guard(root:i64)->bool {
             base = get(base + 28);
         } else {
             let link:i64 = get(auxiliary(edge)) - 1;
-            let child:i64 = signature(link % 1024);
+            let child:i64 = signature(link % N_FUNCTIONS);
             let color:i64 = get(child + 26);
             if color == 1 && (base != child || get(tail_info(link % N_FUNCTIONS)) == 0) { return true; }
             if color == 0 {
@@ -253,7 +259,7 @@ fn needs_guard(root:i64)->bool {
                 if child != base { height = get(child + 29)+1; }
                 if height > 256 { return true; }
                 if height > get(base + 29) { ignored = put(base + 29, height); }
-                ignored = put(base + 27, link / 1024);
+                ignored = put(base + 27, link / N_FUNCTIONS);
             }
         }
     }

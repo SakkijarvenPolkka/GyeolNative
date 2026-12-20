@@ -5,7 +5,7 @@ import json,re,struct,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import root,cc,win,suffix,invoke,host
 sys.path.insert(0,str(root/'bootstrap'))
-from arena import validate,layout,EXTRA_FIRST,LAST
+from arena import validate,layout,EXTRA_FIRST,LAST,named_access,language_limits
 count=0
 def check(ok,report=''):
     global count
@@ -16,12 +16,19 @@ src=(root/'src/arena.gy').read_text('ascii')
 check(all(x[1]<=y[0] for x,y in zip(ranges,ranges[1:])))
 check(state.A_INFERENCE>=state.A_REVERSE_EDGES+state.W_REVERSE_EDGES*state.N_REVERSE_EDGES)
 check(state.A_LIFETIMES+state.W_LIFETIMES*state.N_LIFETIMES<=state.A_TOKENS)
+check(state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW<=state.A_CONSTANTS)
+check(state.N_SOURCE_LINES+state.N_LINE_OVERFLOW==4*1024*1024+1)
 check(state.N_LIFETIMES>48 and state.N_FUNCTIONS==1024)
-for k,v in [('A_FUNCTIONS',state.A_LOCAL_BINDINGS),('A_SELECTOR',state.A_QUERY_OUTPUT),
+for k,v in [('A_CONSTANTS',state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW-1),
+            ('A_FUNCTIONS',state.A_LOCAL_BINDINGS),('A_SELECTOR',state.A_QUERY_OUTPUT),
             ('A_INFERENCE',state.A_REVERSE_EDGES),('C_TOKEN_CURSOR',state.C_ACTIVE_FN),
             ('C_XMM_STATE',state.C_CARRY_DEFINED),('C_XMM_STATE',state.C_IMAGE_LAYOUT-1),
             ('A_OWNER_TYPES',LAST-1),('A_IR_BLOCKS',EXTRA_FIRST-1),
-            ('N_TOKENS',0),('W_MACHINE_RANGES',1000000),('C_LOOP_DEPTH',state.A_FUNCTIONS)]:
+            ('N_TOKENS',0),('W_MACHINE_RANGES',1000000),
+            ('W_STRUCTS',55),('W_FUNCTIONS',31),('W_INFERENCE',2),('W_REVERSE_EDGES',3),
+            ('N_LIFETIME_FNS',1023),('N_MODULES',64),('N_LOCAL_ARRAYS',31),
+            ('W_TOKEN_OVERFLOW',2),('N_IR_VALUES',4095),('N_IR_ANALYSIS',8191),
+            ('N_STABLE_IDS',1024),('C_QUERY_IR_FLAGS',187),('K_INVALID_ROW',17),('C_LOOP_DEPTH',state.A_FUNCTIONS)]:
     bad,n=re.subn(r'^const '+k+r' = \d+;',f'const {k} = {v};',src,flags=re.M)
     assert n==1,k
     try: layout(bad)
@@ -31,6 +38,17 @@ for case in [src+'const C_TOKEN_CURSOR = 999;\n',src.replace('const W_LOCAL_BIND
     try: layout(case)
     except ValueError: check(True)
     else: raise AssertionError('accepted duplicate or incomplete layout')
+for source in ('return get(42);','return put (\n ( 42 ),1);','v = get(-1);',
+               'selector_part(0,133)','put(A_FUNCTIONS + i*32,0)','get(A_IR_GPR+reg)'):
+    try: named_access(source,'src/new.gy')
+    except ValueError: check(True)
+    else: raise AssertionError(('accepted unnamed or unbounded addressing',source))
+named_access('// put(42,0)\nreturn get(C_ACTIVE_FN);','src/new.gy')
+limits=json.loads((root/'docs/language.json').read_text('utf8'))['limits']
+for limit in ('functions','activeSlots','constantArrayPoolBytes','tokensIncludingEOF','sourceBytes'):
+    try: language_limits(state,{**limits,limit:limits[limit]+1})
+    except ValueError: check(True)
+    else: raise AssertionError(('unchecked published limit',limit))
 binary=cc.read_bytes()
 if win:
     h=struct.unpack_from('<I',binary,60)[0]

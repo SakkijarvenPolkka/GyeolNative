@@ -1,0 +1,86 @@
+// Input is one x,y pair per UTF-8 line. No header or spaces.
+// The nearest point uses a zero-based row index. An equal distance
+// keeps the first point. Only checked integers are used in the SVG.
+import real;
+
+struct Point{x,y:i64}
+const COORD_LIMIT=1000000000;
+const POINT_LIMIT=10000;
+
+fn fits(x:i64) = x >= -COORD_LIMIT && x <= COORD_LIMIT
+
+@id("point.squared")
+@intent("Coordinate differences fit 2e9 and the sum of squares fits 8e18.")
+fn squared(a,b:Point) {
+    let dx=a.x-b.x
+    let dy=a.y-b.y
+    dx*dx+dy*dy
+}
+
+fn scale(v:i64,low,high:i64) {
+    if low==high { return 320 }
+    20+(v-low)*600/(high-low)
+}
+
+fn main(qx,qy:i64)->unit {
+    if !fits(qx)||!fits(qy) { print("error: query out of range"); return }
+    let query=Point(qx,qy)
+    var left=qx
+    var right=qx
+    var bottom=qy
+    var top=qy
+    vec points:Point
+    while true {
+        let row=read_line()
+        var end=codepoint_count(row)
+        if end==0 { break }
+        if codepoint_at(row,end-1)=='\n' { end-=1 }
+        if end>0 && codepoint_at(row,end-1)=='\r' { end-=1 }
+        let comma=text_find(row,",",0)
+        if comma<=0||comma+1>=end { print("error: expected x,y"); return }
+        let x=decimal_parse(str_slice(row,0,comma))
+        let y=decimal_parse(str_slice(row,comma+1,end))
+        if x[0]!=1||y[0]!=1||!fits(x[1])||!fits(y[1]) {
+            print("error: invalid coordinate")
+            return;
+        }
+        if vec_len(points)>=POINT_LIMIT { print("error: too many points"); return }
+        points+=Point(x[1],y[1])
+        left=min(left,x[1]); right=max(right,x[1])
+        bottom=min(bottom,y[1]); top=max(top,y[1])
+    }
+    let n=vec_len(points)
+    if n==0 { print("error: empty input"); return }
+    var best=0
+    var distance=squared(query,points[0])
+    for i in 1..n {
+        let d=squared(query,points[i])
+        if d<distance { best=i; distance=d }
+    }
+    let selected=points[best]
+    builder svg
+    append(svg,"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 640 640\">\n")
+    append(svg,"<rect width=\"640\" height=\"640\" fill=\"#101820\"/>\n")
+    append(svg,"<g fill=\"#9bcbe1\" opacity=\"0.8\">\n")
+    for i in 0..n {
+        let p=points[i]
+        append(svg,"<circle cx=\"");append(svg,int_text(scale(p.x,left,right)))
+        append(svg,"\" cy=\"");append(svg,int_text(640-scale(p.y,bottom,top)))
+        append(svg,"\" r=\"3\"/>\n")
+    }
+    append(svg,"</g>\n<circle fill=\"#f4ac46\" r=\"6\" cx=\"")
+    append(svg,int_text(scale(selected.x,left,right)))
+    append(svg,"\" cy=\"");append(svg,int_text(640-scale(selected.y,bottom,top)))
+    append(svg,"\"/>\n<circle fill=\"none\" stroke=\"#fff\" stroke-width=\"2\" r=\"10\" cx=\"")
+    append(svg,int_text(scale(qx,left,right)))
+    append(svg,"\" cy=\"");append(svg,int_text(640-scale(qy,bottom,top)))
+    append(svg,"\"/>\n</svg>\n")
+    let saved=write_file_new("nearest.svg",finish(svg))
+    write("{\"index\":");write(int_text(best))
+    write(",\"x\":");write(int_text(selected.x))
+    write(",\"y\":");write(int_text(selected.y))
+    write(",\"squared\":");write(int_text(distance))
+    write(",\"distance\":");write(real.text(sqrt_f64(to_f64(distance))))
+    write(",\"created\":")
+    if saved { print("true}") } else { print("false}") }
+}

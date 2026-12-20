@@ -47,6 +47,10 @@ def classes():
     counted=data.replace(loop,'var cnt:i64=0; for i in 0..n { x=step(x,delta,shield); cnt+=1; }')
     yield 'feedback',data,1000000,checksum,['new','stable']
     yield 'counter',counted,1000000,checksum,['new','noResident','stable']
+    # The extra scalar is observable and depends on the loop's induction value.
+    live=counted.replace('cnt+=1;', 'cnt+=i;').replace('return lo + hi * 3;', 'return lo + hi * 3 + cnt;')
+    assert live.count('cnt+=i;')==1 and live.count('+ cnt;')==1
+    yield 'live',live,1000000,lambda n:wrap(checksum(n)+n*(n-1)//2),['new','noResident','stable']
     yield 'inline','''fn blend(a,b:i64) = a*37-b
 fn main(n:i64){var v=n;for i in 0..n {v=blend(v+1,10)}v}''',3000000,leaf,['new','noInline','stable']
     yield 'divisor','''fn main(n:i64){let d=7;var q=0
@@ -140,7 +144,7 @@ def run_benchmark(args):
             item=dict(size=size,checksum=str(expected[size]),source=digest(src),
                       imageBytes=exe.stat().st_size,sha256=digest(exe),bodyBytes=len(fragment),
                       ir=functions[0]['machine'].get('ir'))
-            if title in ('feedback','counter'):
+            if title in ('feedback','counter','live'):
                 binary=inspect_loop(exe,bytes.fromhex('660ffdc1660fd9c2'))
                 item.update({k:binary[k] for k in ('loopHex','loopBytes','calls')})
                 if name=='new': assert item['loopBytes']<=32 and item['calls']==0,item

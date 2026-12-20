@@ -30,13 +30,15 @@ fn life_function(id:i64)->i64 {
 // A nested write is a root for each enclosing loop whose entry it crosses.
 // Unknown future types must retain the arena until their layout is proven.
 fn carries_text(ty:i64)->bool {
-    if ty == 1 || ty == 2 || ty == K_F64 || array_kind(ty) { return false; }
-    if ty < K_NOMINAL_BASE || ty >= K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return true; }
-    let record:i64 = row(ty);
+    var element:i64 = ty;
+    if array_kind(ty) || record_array(ty) { element = element_type(ty); }
+    if scalar_type(element) { return element == 3; }
+    if !is_record(element) { return true; }
+    let record:i64 = row(element);
     var i:i64 = 0;
     while i < get(record+1) {
         let field:i64 = get(record + 9 + 3*i);
-        if field != 1 && field != 2 { return true; }
+        if !scalar_type(field) || field == 3 { return true; }
         i = i + 1;
     }
     return false;

@@ -36,8 +36,7 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     ignored = emit(128 + level + 1, 0);
 
     let value: i64 = here();
-    var element:i64 = 1;
-    if record_array(ty) { element = record_type(ty); }
+    let element:i64 = element_type(ty);
     ignored = expect_at(value, element);
     let value_type: i64 = expression(1, level + 3);
     if value_type < 0 { return value_type; }
@@ -49,7 +48,7 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     // Even empty results charge one header, just like every array site.
     let out: i64 = reserve_array(aggregate_words(ty), name);
     if out < 0 { return out; }
-    if ty == 4 {
+    if aggregate_words(ty) == 0 {
         // No valid index. Emit no copy and no element store at all.
         ignored = replacement_error(name);
         return ty;
@@ -106,8 +105,13 @@ fn store_element(name:i64, slot:i64)->i64 {
     if op != 61 && (op < 264 || op > 268) { return fail_at(312, operator); }
     ignored = advance();
     ignored = emit(129, 0);
+    let array:i64 = get(binding(slot)+1);
+    let element:i64 = element_type(array);
     var level:i64 = 2;
     if op != 61 {
+        if element != 1 && !(element == K_F64 && f64_op(compound_op(op))) {
+            return mismatch(operator,1,element,0);
+        }
         // Read-modify-write checks the index before evaluating the RHS.
         // Save the old element across arbitrary calls. The private array
         // cannot be rebound by an expression, so one guard is sufficient.
@@ -120,18 +124,18 @@ fn store_element(name:i64, slot:i64)->i64 {
         level = 3;
     }
     let rhs:i64 = here();
-    ignored = expect_at(rhs, 1);
+    ignored = expect_at(rhs,element);
     let ty:i64 = expression(1, level);
     if ty < 0 { return ty; }
-    if ty != 1 { return mismatch(rhs, 1, ty, 0); }
+    if ty != element { return mismatch(rhs,element,ty,0); }
     if !terminator() { return missing(); }
-    if get(binding(slot) + 1) == 4 {
+    if array_words(array) == 0 {
         if op != 61 { return 0; }
         return replacement_error(bracket);
     }
     if op != 61 {
         ignored = emit(226, 0);
-        ignored = binary_value(compound_op(op),pos(operator));
+        ignored = typed_binary(element,compound_op(op),pos(operator));
     }
     ignored = emit(225, 0);
     ignored = emit(1082, 0);

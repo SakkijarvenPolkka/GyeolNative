@@ -48,6 +48,15 @@ overwrites. See [word_count.gy](../examples/word_count.gy),
 No escaping owner aliases, map deletion, nested record fields or generic
 Result parameters are supported.
 
+Fixed arrays also support i64, f64, bool and str. Use [value;0] to
+declare a typed empty array. An empty list defaults to [i64;0].
+array_find and array_contains compare scalar values, including
+independently allocated strings and IEEE comparisons. array_sum(f64)
+starts at positive zero and adds each element in order. A diagnostic
+for the first element can use a declared type or agreeing literal and
+name siblings. Ambiguous or conflicting evidence leaves compatibility
+unknown.
+
 ## Temporary text
 
 The 32 MiB text arena and 1 MiB text limit remain in force. Each loop
@@ -99,7 +108,7 @@ operation.
 ## Additional source forms
 
 * A quoted character such as '결' denotes a single Unicode scalar as i64.
-  Top-level const accepts one character or integer. Strings compare by
+  Top-level const accepts one character, integer or f64 literal. Strings compare by
   unsigned counted UTF-8 bytes, including embedded zero bytes. Canonically
   equivalent spellings remain distinct. The JSON library now uses named
   punctuation through character literals.
@@ -146,3 +155,43 @@ finite values with up to 17 significant digits. Special outputs are
 inf, -inf and nan. They are display strings, outside the literal grammar.
 See [tests/floats.py](../tests/floats.py) for independent decimal, IEEE
 and rendering tests.
+
+## Two small applications
+
+Run from a fresh native directory with the compiler already built.
+The first program reads up to 10,000 UTF-8 rows in the form x,y, with signed
+decimal integers, no header and no spaces. Coordinates and the query must
+lie between -1,000,000,000 and 1,000,000,000 inclusive. The bound keeps
+each two-dimensional squared distance within signed i64. Ties choose the
+first row, counting from zero. The second program compares Hangul lines.
+
+~~~sh
+./build/gyeol-linux-x64 build-many -o build/near examples/nearest.gy stdlib/real.gy stdlib/decimal.gy stdlib/text.gy
+printf '3,4\n1,1\n-7,2\n' | ./build/near 0 0
+./build/gyeol-linux-x64 build-many -o build/match examples/hangul_counts.gy stdlib/hangul.gy
+printf '결\n결\nㄱㅕㄹ\n결\n' | ./build/match 결
+~~~
+
+~~~powershell
+.\build\gyeol.exe build-many -o build\near.exe examples\nearest.gy stdlib\real.gy stdlib\decimal.gy stdlib\text.gy
+"3,4","1,1","-7,2" | .\build\near.exe 0 0
+.\build\gyeol.exe build-many -o build\match.exe examples\hangul_counts.gy stdlib\hangul.gy
+~~~
+
+[Nearest](../examples/nearest.gy) creates nearest.svg in the current
+directory and writes one JSON object. The minimum squared distance in
+this example is 2, at index 1. Integer comparisons select the answer.
+The displayed square root uses binary64. An existing SVG is preserved
+and created is false. Rejected input prints an error line and creates no
+file. This is an application example with a bounded text format. It does
+not read arbitrary CSV quoting or PNG files.
+
+[Hangul counts](../examples/hangul_counts.gy) prints 3. The opt-in
+[hangul module](../stdlib/hangul.gy) composes modern leading, vowel and
+optional trailing jamo, including the case where the first two have
+already formed a syllable. It decomposes all 11,172 modern syllables.
+Compatibility jamo and other scripts pass through unchanged. No implicit
+normalization is applied to strings, comparisons, map keys or byte spans.
+Use a UTF-8 pipe without a BOM. Legacy Windows PowerShell may recode text
+on a pipeline. [The application tests](../tests/practical.py) supply raw
+UTF-8 bytes on both systems and check the SVG and JSON independently.

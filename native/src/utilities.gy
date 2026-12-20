@@ -48,9 +48,16 @@ fn utility_call(name: i64, level: i64, id: i64) -> i64 {
         if id < 25 { return mismatch(first, 1, left, name * 32 + 1); }
         return mismatch(first, -1, left, name * 32 + 1);
     }
+    var element:i64 = 1;
+    if id >= 25 { element = element_type(left); }
     if id == 25 {
+        if element != 1 && element != K_F64 { return mismatch(first,-3,left,name*32+1); }
         if kind() == 44 { return arity_error(name, arity); }
         if !take(41) { return missing(); }
+        if element == K_F64 {
+            ignored = sum_f64(array_words(left));
+            return K_F64;
+        }
         if left >= 20 && fast_pass() {
             // At least 16 elements. Only complete groups of four use SSE2.
             ignored = emit(1089, 0);
@@ -66,10 +73,10 @@ fn utility_call(name: i64, level: i64, id: i64) -> i64 {
     if kind() == 41 { return arity_error(name, arity); }
     ignored = emit(128 + level, 0);
     let second: i64 = here();
-    ignored = expect_at(second, 1);
+    ignored = expect_at(second,element);
     let right: i64 = expression(1, level + 1);
     if right < 0 { return right; }
-    if right != 1 { return mismatch(second, 1, right, name * 32 + 2); }
+    if right != element { return mismatch(second,element,right,name*32+2); }
     if kind() == 44 { return arity_error(name, arity); }
     if !take(41) { return missing(); }
     ignored = emit(224 + level, 0);
@@ -77,8 +84,12 @@ fn utility_call(name: i64, level: i64, id: i64) -> i64 {
         ignored = emit(1084 + id - 23, 0);
         return 1;
     }
-    ignored = emit(1087, 0);
-    ignored = emit(1088, 0);
+    if element == 3 || element == K_F64 {
+        ignored = find_scalar(left,level);
+    } else {
+        ignored = emit(1087, 0);
+        ignored = emit(1088, 0);
+    }
     if id == 26 {
         ignored = emit(1, -1);
         ignored = emit(8, 0);

@@ -7,6 +7,7 @@ compiler binaries do not start Python, Node.js, Git or a VM.
 
 [Preview 16](docs/preview16.md) describes compiler-state checks, ownership,
 temporary storage, record sequences, bit operations, binary64 arithmetic and verified SIMD.
+Try [nearest-point search with SVG output and Hangul text matching](docs/preview16.md#two-small-applications) after the first build.
 [The backend](docs/backend.md) explains the typed loop representation,
 register allocation, inspection counters and matched comparison runs.
 See [the measurement protocol](docs/agent-pilot.md) for the costs that
@@ -96,7 +97,7 @@ Cross-building the first ELF seed on Windows alone cannot establish this.
 
 The test runner reports a count per suite, optional comparisons that
 were skipped, and any failure. Pass --vocab, --previous, --pre-fix,
---review and --peer to include local reference data. Run tests/run.py
+--review, --stable and --peer to include local reference data. Run tests/run.py
 --help for the matching revisions. The runner reports the Windows shell
 checks separately because that suite counts rebuilds and tool absence
 independently.

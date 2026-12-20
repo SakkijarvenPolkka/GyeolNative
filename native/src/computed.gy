@@ -47,15 +47,15 @@ fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
     if fresh && get(C_FRESH_STORAGE) != 0 {
         // The complete RHS was a fresh large literal evaluated into its
         // own activation record. No earlier source expression owns it.
-        let transferred:i64 = put(A_LOCAL_ARRAYS + slot, get(C_FRESH_STORAGE) - 1);
+        let transferred:i64 = put(local_array_entry(slot), get(C_FRESH_STORAGE) - 1);
         return ty;
     }
     if fresh {
         let out: i64 = reserve_array(aggregate_words(ty), site);
         if out < 0 { return out; }
-        let ignored: i64 = put(A_LOCAL_ARRAYS + slot, out);
+        let ignored: i64 = put(local_array_entry(slot), out);
     }
-    return snapshot(get(A_LOCAL_ARRAYS + slot), ty);
+    return snapshot(get(local_array_entry(slot)), ty);
 }
 
 // Count the outer commas without evaluating anything. Parenthesized calls,
@@ -86,19 +86,22 @@ fn initializer_shape(first: i64) -> i64 {
     return fail_at(201, first);
 }
 
-fn computed_element(level: i64, allow_record:bool) -> i64 {
+fn computed_element(level:i64, expected:i64) -> i64 {
     let first: i64 = here();
-    let want:i64 = expect_at(first, 1);
+    let want:i64 = expect_at(first,expected);
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if allow_record && is_record(ty) { return ty; }
-    if ty != 1 { return mismatch(first, 1, ty, 0); }
-    return 1;
+    if expected == 0 {
+        if is_record(ty) || scalar_type(ty) { return ty; }
+        return mismatch(first,1,ty,0);
+    }
+    if ty != expected { return mismatch(first,expected,ty,0); }
+    return ty;
 }
 
 fn repeat_array(first: i64, level: i64) -> i64 {
     // The value expression runs exactly once, including when N is zero.
-    let ty: i64 = computed_element(level,true);
+    let ty: i64 = computed_element(level,0);
     if ty < 0 { return ty; }
     if !take(59) { return missing(); }
     let size: i64 = here();
@@ -116,7 +119,7 @@ fn repeat_array(first: i64, level: i64) -> i64 {
     ignored = emit(1080, 0);
     ignored = emit(1081, 0);
     if first == get(C_INITIALIZER) && n > 1023 && boundary(here()) { ignored = put(C_FRESH_STORAGE, out + 1); }
-    return 4 + n;
+    return array_of_scalar(ty,n);
 }
 
 fn array_literal(level: i64) -> i64 {
@@ -133,7 +136,7 @@ fn array_literal(level: i64) -> i64 {
     if n < 0 { return n; }
     var ignored: i64 = advance();
     if n == 0 { return repeat_array(first, level); }
-    let head:i64 = computed_element(level,true);
+    let head:i64 = computed_element(level,0);
     if head < 0 { return head; }
     if is_record(head) { return record_literal(first,level,head,n); }
     let out: i64 = reserve_array(n, first);
@@ -142,7 +145,7 @@ fn array_literal(level: i64) -> i64 {
     while i < n {
         if i > 0 {
             if !take(44) { return missing(); }
-            let ty: i64 = computed_element(level,false);
+            let ty: i64 = computed_element(level,head);
             if ty < 0 { return ty; }
         }
         // A later call may overwrite volatile registers. Recreate the
@@ -157,5 +160,5 @@ fn array_literal(level: i64) -> i64 {
     ignored = emit(1075, out);
     ignored = emit(1079, 0);
     if first == get(C_INITIALIZER) && n > 1023 && boundary(here()) { ignored = put(C_FRESH_STORAGE, out + 1); }
-    return 4 + n;
+    return array_of_scalar(head,n);
 }

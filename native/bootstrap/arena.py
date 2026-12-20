@@ -1,12 +1,83 @@
 """Static checks for the native compiler memory map. Units are 64-bit cells."""
 from pathlib import Path
 from types import SimpleNamespace
-import re
+import re,json
 ROOT=Path(__file__).resolve().parents[1]
 BASE_END=2169217
 EXTRA_FIRST=2173440
 EXTRA_WORDS=6291456+16*32768
 LAST=EXTRA_FIRST+EXTRA_WORDS
+
+# Validate the consumers as well as the disjoint intervals. Shrinking a
+# row can be unsafe without moving a single region into another interval.
+# These are the minimum number of words read or written by each consumer.
+MIN_ROW={
+    'LOCAL_BINDINGS':3,'LIFETIMES':6,'FUNCTIONS':32,'STRUCTS':56,'MODULES':2,
+    'METADATA':4,'SUGGESTIONS':4,'REVERSE_EDGES':4,'MACHINE_RANGES':5,'UNITS':2,
+    'LOCAL_CONSTANTS':2,'KERNEL_METRICS':12,'IR_SCHEDULE':10,'IR_EXPANDED':10,
+    'IR_INSTRUCTIONS':12,'IR_BLOCKS':8,'IR_VALUES':8,'IR_INLINE':128,
+    'IR_ANALYSIS':8,'IR_SPANS':4,'IR_DEBUG':16,'OWNER_TYPES':4,'INFERENCE':3,
+    'LIFETIME_FNS':4,'TAIL_FUNCTIONS':2,'IR_BINDINGS':8,'IR_GPR':4,'IR_XMM':4
+}
+PER_FUNCTION=('METADATA','REVERSE_EDGES','MACHINE_RANGES','INFERENCE','IR_INLINE',
+              'IR_DEBUG','LIFETIME_FNS','KERNEL_METRICS','TAIL_FUNCTIONS')
+def consumers(f):
+    for k,n in MIN_ROW.items():
+        if f['W_'+k]<n: raise ValueError('short row '+k)
+    if any(f['N_'+k]<f['N_FUNCTIONS'] for k in PER_FUNCTION):
+        raise ValueError('short function table')
+    if any(f['N_'+k]<f['N_LOCAL_BINDINGS'] for k in ('LOCAL_ARRAYS','LOCAL_CONSTANTS','IR_BINDINGS','OWNER_TYPES')):
+        raise ValueError('short local table')
+    if (min(f['N_FUNCTION_NAMES'],f['N_STABLE_IDS'])<=f['N_FUNCTIONS'] or
+        f['N_CONSTANTS']<=1024 or f['N_MODULES']<=f['N_UNITS']):
+        raise ValueError('missing hash sentinel or module zero')
+    if (f['N_IR_VALUES']<f['N_IR_INSTRUCTIONS'] or f['N_IR_GPR']<16 or f['N_IR_XMM']<6 or
+        f['N_IR_EXPANDED']<513 or f['N_IR_SPANS']<513 or f['N_IR_ANALYSIS']&(f['N_IR_ANALYSIS']-1)):
+        raise ValueError('invalid optimizer scratch dimensions')
+    if (f['W_TOKENS']!=3 or f['W_TOKEN_OVERFLOW']!=3 or
+        f['N_TOKENS']!=f['N_TOKEN_META'] or f['N_TOKEN_OVERFLOW']!=f['N_AUX_OVERFLOW'] or
+        any(f['W_'+k]!=1 for k in ('TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW',
+            'LOCAL_ARRAYS','ARRAY_WORDS','FUNCTION_NAMES','STABLE_IDS'))):
+        raise ValueError('token, line or single-word table mismatch')
+    for group in ('NAME NAME_SIZE','MODULE MODULE_SIZE','ID ID_SIZE','INTENT INTENT_SIZE',
+                  'ITEM_NAME ITEM_SIZE','CODE_SIZE OPS STACK BRANCHES HEAP CALLS SPILLS SIMD CONTRACT',
+                  'IR_COUNT IR_BLOCKS IR_LOOPS IR_MISSES IR_SPILLS IR_INLINE IR_FOLDS IR_FLAGS'):
+        cells=[f['C_QUERY_'+key] for key in group.split()]
+        if cells!=list(range(cells[0],cells[0]+len(cells))):
+            raise ValueError('invalid query tuple '+group)
+    if f['K_INVALID_ROW']<LAST: raise ValueError('row rejection can alias state')
+
+def language_limits(state,limits):
+    # These bounds are public promises shared with the checked-in spec.
+    for key,actual in (
+        ('functions',state.N_FUNCTIONS),('activeSlots',state.N_LOCAL_BINDINGS),
+        ('sourceFiles',state.N_UNITS),('structs',state.N_STRUCTS),
+        ('blockDepth',state.N_LIFETIMES-1),('constantArrayPoolBytes',state.N_ARRAY_WORDS*8),
+        ('tokensIncludingEOF',state.N_TOKENS+state.N_TOKEN_OVERFLOW),
+        ('sourceBytes',state.N_SOURCE_LINES+state.N_LINE_OVERFLOW-1)):
+        if limits[key]!=actual: raise ValueError('language limit disagrees with table '+key)
+    if state.N_CONSTANTS<=limits['constants']: raise ValueError('no empty constant slot')
+
+def named_access(text,path):
+    # Seed source has line comments, quoted user programs are not seed input.
+    without_comments=re.sub(r'//[^\n]*','',text)
+    if re.search(r'\b(?:put|get)\s*\(\s*(?:\(\s*)*[-+]?\s*\d',without_comments):
+        raise ValueError('unnamed state cell in '+path)
+    if re.search(r'\bselector_part\s*\([^,]+,\s*[0-9]',without_comments):
+        raise ValueError('unnamed selector pair in '+path)
+    for key in re.findall(r'\bA_([A-Z0-9_]+)\s*\+',without_comments):
+        # Scalar lookup helpers with in-place checks (including one-past-end
+        # comparisons) avoid constructing a temporary record per token.
+        if key not in DIRECT.get(path,()):
+            raise ValueError('use a bounded region accessor for '+key+' in '+path)
+
+DIRECT={
+    'src/lex.gy':{'TOKENS','TOKEN_OVERFLOW','TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW'},
+    'src/arrays.gy':{'ARRAY_WORDS'},'src/constants.gy':{'CONSTANTS'},
+    'src/symbols.gy':{'FUNCTIONS','LOCAL_BINDINGS','FUNCTION_NAMES'},
+    'src/namespaces.gy':{'STABLE_IDS'},'src/inline.gy':{'IR_INLINE'},
+    'src/decimal.gy':{'DECIMAL_WORK'},'src/ir_expand.gy':{'IR_RENAME','IR_SUBSTITUTE','IR_FORMALS'}
+}
 
 def layout(text):
     pairs=re.findall(r'^const ([ANCK]_[A-Z0-9_]+) = ([0-9]+);$',text,re.M)
@@ -21,6 +92,11 @@ def layout(text):
         fields['K_RECORD_ARRAY_TAG']<=8192 or fields['K_RECORD_ARRAY_TAG']&fields['K_RECORD_ARRAY_MASK'] or
         fields['K_NOMINAL_BASE']+fields['N_STRUCTS']>=8192):
         raise ValueError('invalid type encoding')
+    array_base=fields['K_RECORD_ARRAY_TAG']+(fields['N_STRUCTS']<<fields['K_RECORD_ARRAY_SHIFT'])
+    array_mask=fields['K_SCALAR_ARRAY_MASK']
+    if array_mask!=4095 or any(fields['K_'+name+'_ARRAY']!=array_base+i*(array_mask+1)
+                               for i,name in enumerate(('BOOL','FLOAT','STR'))):
+        raise ValueError('overlapping scalar or record array tags')
     if (fields['W_IR_EXPANDED']!=fields['W_IR_SCHEDULE'] or fields['N_IR_RENAME']<513 or
         fields['N_IR_FORMALS']<8 or fields['N_IR_SUBSTITUTE']<26 or
         any(fields['W_'+k]!=1 for k in ('IR_RENAME','IR_FORMALS','IR_SUBSTITUTE'))):
@@ -55,16 +131,15 @@ def layout(text):
         for slot in range(value,value+length):
             if slot in cells: raise ValueError('overlap '+cells[slot]+' and '+k)
             cells[slot]=k
+    consumers(fields)
     return SimpleNamespace(**fields),ranges
 
 def validate(root=ROOT):
     state,ranges=layout((root/'src/arena.gy').read_text('ascii'))
     if (state.A_CONTROL,state.A_TOKENS,state.A_ARRAY_WORDS,state.A_UNITS,
-        state.A_TOKEN_OVERFLOW,state.A_CONSTANTS)!=(0,1024,1119488,2169089,EXTRA_FIRST,8464896):
+        state.A_TOKEN_OVERFLOW)!=(0,1024,1119488,2169089,EXTRA_FIRST):
         raise ValueError('host ABI displacement mismatch')
+    language_limits(state,json.loads((root/'docs/language.json').read_text('utf8'))['limits'])
     for path in (root/'platform/sources.txt').read_text('ascii').splitlines():
-        text=(root/path).read_text('utf8')
-        for line in text.splitlines():
-            if re.search(r'\b(?:put|get)\(\s*[0-9]',line.split('//')[0]):
-                raise ValueError('unnamed state cell in '+path+': '+line)
+        named_access((root/path).read_text('utf8'),path)
     return state,ranges

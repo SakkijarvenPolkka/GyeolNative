@@ -1,0 +1,78 @@
+// Scalar arrays have one eight-byte word per element. Preserve the old
+// i64 encoding, including [] as [i64;0]. Each additional tag reserves a
+// separate 12-bit count, outside all scalar, owner and record type ranges.
+fn scalar_type(ty:i64)->bool {
+    return ty == 1 || ty == 2 || ty == 3 || ty == K_F64;
+}
+fn array_kind(ty:i64)->bool {
+    if ty >= 4 && ty <= 2052 { return true; }
+    if ty < K_BOOL_ARRAY || ty > K_STR_ARRAY+2048 { return false; }
+    return (ty & K_SCALAR_ARRAY_MASK) <= 2048;
+}
+fn array_words(ty:i64)->i64 {
+    if ty < K_BOOL_ARRAY { return ty-4; }
+    return ty & K_SCALAR_ARRAY_MASK;
+}
+fn element_type(ty:i64)->i64 {
+    if record_array(ty) { return record_type(ty); }
+    if ty >= K_STR_ARRAY { return 3; }
+    if ty >= K_FLOAT_ARRAY { return K_F64; }
+    if ty >= K_BOOL_ARRAY { return 2; }
+    return 1;
+}
+fn array_of_scalar(ty:i64, n:i64)->i64 {
+    if ty == 1 { return 4+n; }
+    if ty == 2 { return K_BOOL_ARRAY+n; }
+    if ty == K_F64 { return K_FLOAT_ARRAY+n; }
+    if ty == 3 { return K_STR_ARRAY+n; }
+    return fault(501,0);
+}
+
+// Sum in source order, beginning with +0.0. No reassociation, no reads
+// from empty arrays. RAX is the base of a checked immutable snapshot.
+fn sum_f64(n:i64)->i64 {
+    var ignored:i64 = f64_code(102,0,239,192);
+    if n > 0 {
+        ignored = emit(1,n);
+        let top:i64 = pc();
+        ignored = f64_code(242,0,88,64);
+        ignored = x64_byte(8);
+        ignored = integer_imm(IR_ADD,0,8);
+        ignored = integer_imm(IR_SUB,10,1);
+        ignored = fix(emit(915,0),top);
+    }
+    return f64_result();
+}
+
+// Search uses the same equality as a scalar expression. A byte comparison
+// of binary64 would conflate NaNs and distinguish the two signed zeros.
+// A pointer comparison of str would fail on independently allocated text.
+// R11 holds i, R10 the sought word. Both comparators preserve them.
+fn find_scalar(ty:i64, level:i64)->i64 {
+    let n:i64 = array_words(ty);
+    if n == 0 { return emit(0,-1); }
+    let offset:i64 = K_FRAME_TEMP_BASE+8*level;
+    var ignored:i64 = x64_mem(137,0,4,offset);
+    ignored = x64_literal(11,0);
+    let top:i64 = pc();
+    ignored = x64_mem(139,0,4,offset);
+    // mov rax,[rax+r11*8+8]
+    ignored = x64_byte(74);
+    ignored = x64_byte(139);
+    ignored = x64_byte(68);
+    ignored = x64_byte(216);
+    ignored = x64_byte(8);
+    if element_type(ty) == K_F64 {
+        ignored = f64_binary(257);
+    } else {
+        ignored = x64_utf8_order(257);
+    }
+    let found:i64 = emit(15,0);
+    ignored = integer_imm(IR_ADD,11,1);
+    ignored = x64_rr(129,11,7);
+    ignored = x64_le(n,4);
+    ignored = fix(emit(916,0),top);
+    ignored = x64_literal(11,-1);
+    ignored = fix(found,pc());
+    return x64_rr(137,0,11);
+}

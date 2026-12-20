@@ -3,7 +3,7 @@
 // single-file index zero. Imports never open files or search a path.
 fn namespace_of(name:i64)->i64 {
     if get(C_HAS_MODULES) == 0 { return 0; }
-    return get(A_MODULES + source_index(pos(name)) * 2);
+    return get(module_entry(source_index(pos(name))));
 }
 
 fn is_namespace(a:i64,b:i64)->bool {
@@ -12,7 +12,7 @@ fn is_namespace(a:i64,b:i64)->bool {
 }
 
 fn can_use(file:i64,name:i64)->bool {
-    let space:i64 = A_MODULES + file * 2;
+    let space:i64 = module_entry(file);
     if is_namespace(get(space), name) { return true; }
     var imported:i64 = get(space + 1);
     while imported != 0 {
@@ -25,7 +25,7 @@ fn can_use(file:i64,name:i64)->bool {
 fn available_module(name:i64)->bool {
     var f:i64 = 0;
     while f <= get(C_UNIT_COUNT) {
-        if is_namespace(name, get(A_MODULES + 2 * f)) { return true; }
+        if is_namespace(name, get(module_entry(f))) { return true; }
         f = f + 1;
     }
     return false;
@@ -37,7 +37,7 @@ fn read_modules()->i64 {
     var ignored:i64 = 0;
     while i < get(C_END_TOKEN) {
         let file:i64 = source_index(pos(i));
-        let base:i64 = A_MODULES + file * 2;
+        let base:i64 = module_entry(file);
         let first:i64 = i;
         while (word_is(i, 111) || word_is(i, 112)) && source_index(pos(i)) == file {
             let name:i64 = i + 1;
@@ -63,7 +63,7 @@ fn read_modules()->i64 {
     }
     var f:i64 = 0;
     while f <= get(C_UNIT_COUNT) {
-        var imported:i64 = get(A_MODULES + 1 + f * 2);
+        var imported:i64 = get(module_entry(f) + 1);
         while imported != 0 {
             if !available_module(imported) { return fail_at(331, imported); }
             imported = get(auxiliary(imported));
@@ -124,12 +124,12 @@ fn stable_id(token:i64)->i64 {
     var hash:i64 = 0;
     var p:i64 = pos(token);
     while p < token_end(token) {
-        hash = (hash * 131 + peek(p)) % 2053;
+        hash = (hash * 131 + peek(p)) % N_STABLE_IDS;
         p = p + 1;
     }
     while get(A_STABLE_IDS + hash) != 0 {
         if same(token, get(A_STABLE_IDS + hash) - 1) { return fail_at(332, token); }
-        hash = (hash + 1) % 2053;
+        hash = (hash + 1) % N_STABLE_IDS;
     }
     return put(A_STABLE_IDS + hash, token + 1);
 }

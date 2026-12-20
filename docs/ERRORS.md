@@ -1,3 +1,5 @@
+> **Preview.11** · 이 문서는 루트의 이전 Windows 버전용입니다. [현재 컴파일러의 진단과 문법](../native/GPT.md) 및 [실행 방법](../native/README.md)을 참고하세요. 최신 버전은 가변 배열의 원소 대입을 지원합니다.
+
 # 진단 코드 53개
 
 `.\build\gyeol-seed.exe explain S305`로 같은 코드의 영어 설명을 JSON으로 확인할 수 있습니다. 현재 버전이 발행하는 코드 목록은 [진단 테이블](../win64/diagnostics.mjs)에 있습니다. 코드 번호 사이에 예약된 빈 번호가 있습니다.

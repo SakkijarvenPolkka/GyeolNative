@@ -75,7 +75,7 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
     if mode == 5 { return select_symbol(); }
     if mode == 6 { return query_graph(get(C_QUERY_ROOT)); }
     if mode == 7 && id < get(C_FUNCTION_COUNT) {
-        let flags:i64 = A_REVERSE_EDGES + 4 * id;
+        let flags:i64 = reverse_entry(id);
         ignored = put(C_DIRECT_CALLER,get(flags + 1));
         ignored = put(C_IMPACT,get(flags + 2));
         return 0;
@@ -109,9 +109,9 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
     }
     if mode != 2 || item <= 0 || item >= get(C_END_TOKEN) || tk(item) != 1 { return -1; }
     let link:i64 = get(auxiliary(item)) - 1;
-    if link < 0 || link % 1024 >= get(C_FUNCTION_COUNT) { return -1; }
-    ignored = put(C_QUERY_EDGE,link / 1024);
-    ignored = put(C_QUERY_TARGET,link % 1024);
+    if link < 0 || link % N_FUNCTIONS >= get(C_FUNCTION_COUNT) { return -1; }
+    ignored = put(C_QUERY_EDGE,link / N_FUNCTIONS);
+    ignored = put(C_QUERY_TARGET,link % N_FUNCTIONS);
     ignored = put(C_QUERY_CALL_START,local_offset(pos(item)));
     ignored = put(C_QUERY_CALL_END,local_offset(token_end(item)));
     return 0;
@@ -136,13 +136,13 @@ fn select_symbol()->i64 {
         var ignored:i64 = query_function(id);
         var match:bool = false;
         if get(C_SELECTOR_BYTES) == 64 {
-            match = get(C_SELECTOR_SIZE) == get(C_QUERY_ID_SIZE) + 1 && selector_part(1,135);
+            match = get(C_SELECTOR_SIZE) == get(C_QUERY_ID_SIZE) + 1 && selector_part(1,C_QUERY_ID);
         } else {
             if get(C_QUERY_MODULE_SIZE) == 0 {
-                match = get(C_SELECTOR_SIZE) == get(C_QUERY_NAME_SIZE) && selector_part(0,128);
+                match = get(C_SELECTOR_SIZE) == get(C_QUERY_NAME_SIZE) && selector_part(0,C_QUERY_NAME);
             } else {
                 let n:i64 = get(C_QUERY_MODULE_SIZE);
-                match = get(C_SELECTOR_SIZE) == n + 1 + get(C_QUERY_NAME_SIZE) && get(C_SELECTOR_BYTES + n) == 46 && selector_part(0,133) && selector_part(n + 1,128);
+                match = get(C_SELECTOR_SIZE) == n + 1 + get(C_QUERY_NAME_SIZE) && get(C_SELECTOR_BYTES + n) == 46 && selector_part(0,C_QUERY_MODULE) && selector_part(n + 1,C_QUERY_NAME);
             }
         }
         if match {
@@ -164,7 +164,7 @@ fn query_graph(root:i64)->i64 {
     var id:i64 = 0;
     var ignored:i64 = 0;
     while id < count {
-        let row_at:i64 = A_REVERSE_EDGES + 4 * id;
+        let row_at:i64 = reverse_entry(id);
         ignored = put(row_at, 0);
         ignored = put(row_at + 1, 0);
         ignored = put(row_at + 2, 0);
@@ -175,36 +175,36 @@ fn query_graph(root:i64)->i64 {
         var call_site:i64 = get(signature(id) + 24);
         while call_site != 0 {
             let link:i64 = get(auxiliary(call_site)) - 1;
-            let dest:i64 = link % 1024;
+            let dest:i64 = link % N_FUNCTIONS;
             if dest < 0 || dest >= count || tk(call_site + 1) != 40 { return -1; }
-            let incoming:i64 = A_REVERSE_EDGES + 4 * dest;
-            ignored = put(auxiliary(call_site + 1),get(incoming) * 1024 + id + 1);
+            let incoming:i64 = reverse_entry(dest);
+            ignored = put(auxiliary(call_site + 1),get(incoming) * N_FUNCTIONS + id + 1);
             ignored = put(incoming,call_site);
             if id == root { ignored = put(incoming + 1, 1); }
-            call_site = link / 1024;
+            call_site = link / N_FUNCTIONS;
         }
         id = id + 1;
     }
-    ignored = put(A_REVERSE_EDGES + 2 + root * 4, 2);
-    ignored = put(A_REVERSE_EDGES + 3,root);
+    ignored = put(reverse_entry(root) + 2, 2);
+    ignored = put(reverse_entry(0) + 3,root);
     var first:i64 = 0;
     var last:i64 = 1;
     while first < last {
-        let active:i64 = get(A_REVERSE_EDGES + 3 + first * 4);
+        let active:i64 = get(reverse_entry(first) + 3);
         first = first + 1;
-        var edge:i64 = get(A_REVERSE_EDGES + active * 4);
+        var edge:i64 = get(reverse_entry(active));
         while edge != 0 {
             let reverse:i64 = get(auxiliary(edge + 1)) - 1;
-            let caller:i64 = reverse % 1024;
-            let tag:i64 = A_REVERSE_EDGES + 2 + caller * 4;
+            let caller:i64 = reverse % N_FUNCTIONS;
+            let tag:i64 = reverse_entry(caller) + 2;
             if get(tag) == 0 {
                 if last >= count { return -1; }
-                ignored = put(A_REVERSE_EDGES + 3 + last * 4, caller);
+                ignored = put(reverse_entry(last) + 3, caller);
                 last = last + 1;
                 ignored = put(tag,2);
             }
             if active == root { ignored = put(tag,1); }
-            edge = reverse / 1024;
+            edge = reverse / N_FUNCTIONS;
         }
     }
     return 0;

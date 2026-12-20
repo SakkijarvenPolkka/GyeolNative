@@ -137,7 +137,7 @@ fn lex() -> i64 {
         let first: i64 = p;
         let c: i64 = peek(p);
         var kind: i64 = 0;
-        if index >= 1048576 { return fault(401, first); }
+        if index >= N_TOKENS + N_TOKEN_OVERFLOW { return fault(401, first); }
         if machine == 3 && c != 125 && c >= 0 {
             // Machine literals are unambiguous two-hex-digit tokens.
             let hi: i64 = hex_digit(c);
@@ -236,19 +236,22 @@ fn lex() -> i64 {
     return 0;
 }
 
-// Extra region: 3 * 786432 token words, 786432 auxiliary words,
-// then at most 3145728 additional line starts. No table overlaps.
+// Tokens, auxiliary data and physical lines have a primary table and
+// an overflow table. Keep hot lookups scalar and bound both sides.
 fn token_cell(i:i64)->i64 {
-    if i < 262144 { return A_TOKENS + i * W_TOKENS; }
-    return A_TOKEN_OVERFLOW + (i - 262144) * 3;
+    if i < 0 || i >= N_TOKENS + N_TOKEN_OVERFLOW { return -K_INVALID_ROW; }
+    if i < N_TOKENS { return A_TOKENS + i * W_TOKENS; }
+    return A_TOKEN_OVERFLOW + (i - N_TOKENS) * W_TOKEN_OVERFLOW;
 }
 fn auxiliary(i:i64)->i64 {
-    if i < 262144 { return A_TOKEN_META + i; }
-    return A_AUX_OVERFLOW + i - 262144;
+    if i < 0 || i >= N_TOKEN_META + N_AUX_OVERFLOW { return -K_INVALID_ROW; }
+    if i < N_TOKEN_META { return A_TOKEN_META + i; }
+    return A_AUX_OVERFLOW + i - N_TOKEN_META;
 }
 fn line_cell(i:i64)->i64 {
-    if i <= 1048576 { return A_SOURCE_LINES + i; }
-    return A_LINE_OVERFLOW + i - 1048577;
+    if i < 0 || i >= N_SOURCE_LINES + N_LINE_OVERFLOW { return -K_INVALID_ROW; }
+    if i < N_SOURCE_LINES { return A_SOURCE_LINES + i; }
+    return A_LINE_OVERFLOW + i - N_SOURCE_LINES;
 }
 fn tk(i: i64) -> i64 {
     if i < 0 || i > get(C_END_TOKEN) { return 0; }

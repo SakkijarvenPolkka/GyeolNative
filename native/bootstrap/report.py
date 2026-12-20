@@ -19,9 +19,12 @@ def json_fields(a,linux):
             a.ripAddress(C,a.literal('%I64d')); a.imported('printf')
     def type_name(cell):
         done=a.unique()
-        for i,label in [(-2,'i64|bool|str'),(-1,'[i64;N]'),(0,'unit'),(1,'i64'),(2,'bool'),(3,'str'),(MEM.K_F64,'f64'),(4096,'builder'),(4097,'Result'),(4098,'vec'),(4099,'map')]:
+        for i,label in [(-3,'[i64;N]|[f64;N]'),(-2,'i64|bool|str'),(-1,'[i64;N]'),(0,'unit'),(1,'i64'),(2,'bool'),(3,'str'),(MEM.K_F64,'f64'),(4096,'builder'),(4097,'Result'),(4098,'vec'),(4099,'map')]:
             nxt=a.unique(); get(A,cell); a.branch(A,cc.notEqual,i,nxt)
             string('"'+label+'"'); a.jump(done); a.mark(nxt)
+        for base,label in [(MEM.K_STR_ARRAY,'str'),(MEM.K_FLOAT_ARRAY,'f64'),(MEM.K_BOOL_ARRAY,'bool')]:
+            nxt=a.unique(); get(A,cell); a.branch(A,cc.less,base,nxt)
+            string('"['+label+';'); number(cell,-base); string(']"'); a.jump(done); a.mark(nxt)
         def nominal(is_array):
             get(A,cell)
             if is_array:

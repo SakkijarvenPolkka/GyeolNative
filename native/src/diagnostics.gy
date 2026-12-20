@@ -103,12 +103,52 @@ fn nearby(token:i64, start:i64, size:i64)->bool {
 // typed context. Never treat the result type of a larger expression as
 // an expected type of one of its subexpressions.
 fn expect_at(token:i64, ty:i64)->i64 {
-    if ty <= 0 || ty == 8192 || tk(token) != 1 { return 0; }
+    if ty <= 0 || ty == 8192 { return 0; }
+    if tk(token) == 91 && (array_kind(ty) || record_array(ty)) {
+        return expect_at(token+1,element_type(ty));
+    }
+    if tk(token) != 1 { return 0; }
     // A qualified call or field lookup reports the name after the dot.
     var name:i64 = token;
     if tk(token + 1) == 46 && tk(token + 2) == 1 { name = token + 2; }
     let active:i64 = put(C_EXPECTED_AT, name + 1);
     return put(C_LOOKUP_TYPE, ty);
+}
+
+// For an untyped homogeneous initializer, a failed first operand has no
+// inferred predecessor. Inspect independent scalar atoms in the rest of
+// the same list. Do not run expressions, resolve an overload by guesswork
+// or use the repetition count as an element. Only used after an error.
+fn peer_atom(at:i64)->i64 {
+    let t:i64 = tk(at);
+    if t == 2 || t == 4 { return 1; }
+    if t == 5 { return K_F64; }
+    if t == 307 || t == 308 { return 2; }
+    if t == 3 { return 3; }
+    if t != 1 { return -1; }
+    let slot:i64 = find_local(at);
+    if slot >= 0 { return get(binding(slot)+1); }
+    let named:i64 = lookup_constant(at);
+    if named >= 0 { return get(named+2); }
+    return -1;
+}
+
+fn common_element(comma:i64)->i64 {
+    var ty:i64 = -1;
+    var i:i64 = comma;
+    while tk(i) == 44 {
+        i = i+1;
+        let negative:bool = tk(i) == 45;
+        if negative { i = i+1; }
+        let item:i64 = peer_atom(i);
+        if !scalar_type(item) && !is_record(item) { return -1; }
+        if negative && item != 1 && item != K_F64 { return -1; }
+        if ty >= 0 && ty != item { return -1; }
+        ty = item;
+        i = i+1;
+    }
+    if tk(i) != 93 { return -1; }
+    return ty;
 }
 
 fn expected_name(token:i64)->i64 {
@@ -130,6 +170,9 @@ fn expected_name(token:i64)->i64 {
     var before:i64 = token - 1;
     if tk(before) == 46 { before = before - 2; }
     let left:i64 = priority(tk(before));
+    if tk(before) == 91 && t == 44 && get(C_EXPECTED_AT) != token+1 {
+        return common_element(stop);
+    }
     if get(C_EXPECTED_AT) == token + 1 && left >= right && left > 0 { return get(C_LOOKUP_TYPE); }
     if right == 4 || right == 3 || f64_op(t) {
         var value:i64 = stop+1;
@@ -183,11 +226,11 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
         if want == ty { rank = 0; }
     }
     let count:i64 = get(C_SUGGESTION_COUNT);
-    if count >= 1200 { return -1; }
+    if count >= N_SUGGESTIONS { return -1; }
     var i:i64 = 0;
     var insert:i64 = count;
     while i < count {
-        let row_at:i64 = A_SUGGESTIONS + 4 * i;
+        let row_at:i64 = suggestion_entry(i);
         let delta:i64 = spelling_order(start, size, get(row_at), get(row_at + 1));
         if delta == 0 { return 0; }
         if insert == count && (rank < get(row_at + 3) || (rank == get(row_at + 3) && delta < 0)) {
@@ -196,13 +239,15 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
         i = i + 1;
     }
     var ignored:i64 = 0;
-    var at:i64 = A_SUGGESTIONS + 4 * count;
-    while at > A_SUGGESTIONS + 4 * insert {
-        ignored = put(at, get(at - 4));
-        ignored = put(at + 1, get(at - 3));
-        ignored = put(at + 2, get(at - 2));
-        ignored = put(at + 3, get(at - 1));
-        at = at - 4;
+    var at:i64 = suggestion_entry(count);
+    let stop:i64 = suggestion_entry(insert);
+    while at > stop {
+        let previous:i64 = at - W_SUGGESTIONS;
+        ignored = put(at, get(previous));
+        ignored = put(at + 1, get(previous + 1));
+        ignored = put(at + 2, get(previous + 2));
+        ignored = put(at + 3, get(previous + 3));
+        at = previous;
     }
     ignored = put(at, start);
     ignored = put(at + 1, size);
@@ -215,7 +260,7 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
 // argument-dependent results (array_replace, vec_pop, map_get...) are
 // callable even though the suggestion ranker has no fixed result type.
 fn callable_builtin(id:i64)->bool {
-    if id == 17 || id == 118 || id == 119 || id == 124 || id == 125 { return true; }
+    if id == 17 || id == 25 || id == 118 || id == 119 || id == 124 || id == 125 { return true; }
     return builtin_result(id) >= 0;
 }
 
@@ -232,7 +277,7 @@ fn builtin_result(id:i64)->i64 {
         if id == 117 || id == 123 { return 1; }
         return -1;
     }
-    if (id >= 13 && id <= 16) || (id >= 23 && id <= 25) || id == 27 || id == 89 || id == 108 { return 1; }
+    if (id >= 13 && id <= 16) || (id >= 23 && id <= 24) || id == 27 || id == 89 || id == 108 { return 1; }
     if id == 26 || id == 92 || (id >= 94 && id <= 96) || id == 107 { return 2; }
     if (id >= 30 && id <= 34) || id == 90 || id == 91 || id == 93 || id == 100 || id == 102 || id == 109 { return 3; }
     if id == 22 || id == 28 || id == 98 || id == 99 || id == 101 { return 0; }

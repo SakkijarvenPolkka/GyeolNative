@@ -14,13 +14,11 @@ fn nominal(name:i64)->i64 {
     return 0;
 }
 
-fn array_kind(ty:i64)->bool { return ty >= 4 && ty <= 2052; }
-
 fn aggregate_words(ty:i64)->i64 {
     if record_array(ty) { return record_count(ty) * record_stride(ty); }
     if ty == 4097 { return 2; }
     if ty >= K_NOMINAL_BASE && ty < K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return get(row(ty) + 2); }
-    if array_kind(ty) { return ty - 4; }
+    if array_kind(ty) { return array_words(ty); }
     return -1;
 }
 
@@ -49,7 +47,7 @@ fn read_struct()->i64 {
         return fail_at(328, name);
     }
     let index:i64 = get(C_STRUCT_COUNT);
-    if index >= 128 || kind() == 125 { return fail_at(328, name); }
+    if index >= N_STRUCTS || kind() == 125 { return fail_at(328, name); }
     let base:i64 = row(K_NOMINAL_BASE + index);
     ignored = put(base, name);
     ignored = put(base + 3, pos(name));

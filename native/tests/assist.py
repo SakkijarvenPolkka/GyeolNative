@@ -88,6 +88,20 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
         d=check(start+'let red=false;let ref="x";'+fragment+'return 1;}')
         names(d,['ref','red'],[True,False])
         assert d['expected']=='str'
+    # Infer a missing first element only from a declared type or
+    # independent, agreeing siblings. Multiple scalar types are legal.
+    for value,ty,others in [('true','bool','true,false'),('1','i64','-1,2'),
+                            ('2.0','f64','1.0,-3.1'),('"x"','str','"",ref')]:
+        other='0' if ty!='i64' else 'false'
+        prefix=start+'let red='+other+';let ref='+value+';'
+        for suffix in ('=['+'ree,'+others+']',':['+ty+';1]=[ree]',':['+ty+';2]=[ree;2]'):
+            info=check(prefix+'let v'+suffix+';return 1;}')
+            assert info['expected']==ty,info
+            names(info,['ref','red'],[True,False])
+    for init in ('[ree]','[ree;4]','[ree,false,1]','[ree,ref==0]','[ree,missing]'):
+        info=check(start+'let red=false;let ref=7;let v='+init+';return 1;}')
+        names(info,['red','ref'],[None,None])
+    names(check(start+'let x:f64=array_sun([1.0]);return 0;}'),['array_sum'],[None])
     names(check(start+'return byte_lne("a");}'),['byte_len'],[True])
     names(check(start+'return str_slic("a",0,1);}'),['str_slice'],[False])
     names(check('fn byte_len(x:str)->bool{return true;}fn main()->i64{return byte_lne("x");}'),['byte_len'],[False])

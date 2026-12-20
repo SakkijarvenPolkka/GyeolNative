@@ -12,6 +12,9 @@
     "bool",
     "str",
     "[i64;N]",
+    "[f64;N]",
+    "[bool;N]",
+    "[str;N]",
     "[Record;N]",
     "nominal struct",
     "Result (i64 or str error)",
@@ -23,7 +26,7 @@
     "program = sourceUnit, {sourceUnit} ;",
     "function = [identity], [intent], [\"@tailrec\"], [contract], \"fn\", name, \"(\", [param,{\",\",param}], \")\", [\"->\",result], functionBody ;",
     "param = name,{\",\",name},\":\",type ;",
-    "type = scalar | \"[\", (\"i64\" | structName), \";\", uint, \"]\" | structName | \"Result\" ;",
+    "type = scalar | \"[\", (scalar | structName), \";\", uint, \"]\" | structName | \"Result\" ;",
     "result = type | \"unit\" ;",
     "block = \"{\", {stmt}, \"}\" ;",
     "stmt = \"builder\",name,terminator | \"vec\",name,[\":\",type], terminator | \"map\",name,[\":\",(\"i64\" | \"str\"),[\",\",type]],terminator | binding | update | invocation, terminator | \"return\", [expr], terminator | (\"continue\" | \"break\"), terminator | conditional | \"while\",expr,block | \"for\", name, \"in\", expr, \"..\", expr, block ;",
@@ -86,7 +89,7 @@
     "Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.",
     "Ranges ascend and exclude the upper bound. Both bounds evaluate once. Use else if or else { if ... } for nested conditions.",
     "UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream.",
-    "Arrays hold N i64 elements or N values of one nominal struct and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.",
+    "Arrays hold N values of one scalar or nominal struct type and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.",
     "A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.",
     "check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f(). Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.",
     "read_file and write_file_new accept one local basename, no separators, no leading dot, 1..240 UTF-8 bytes. Text reads are checked, existing output files are never overwritten. Creation returns false on collision. Other failures stop with R018 or R019. This restriction is not an OS sandbox.",
@@ -110,12 +113,13 @@
     "v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates accept i64 or f64 elements. Remainder requires i64. They read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fallback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.",
     "A separate 32 MiB collection arena grows buffers geometrically from 8. Clear keeps capacity. Old buffers and aggregate copies are reclaimed by function return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022. Arena exhaustion traps R023. A timed second call starts with a fresh arena.",
     "const N = 42; defines a signed i64, f64 or character literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A function cannot use the same name.",
-    "Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. Numeric array utilities require i64. A field store first checks its target. When an RHS pops the vector it checks again before storing.",
+    "Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target. When an RHS pops the vector it checks again before storing.",
     "The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.",
     "Single quotes denote one Unicode scalar as i64. Character escapes include \\', \\\", \\\\, \\n, \\r, \\t and \\0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.",
     "Use @tailrec before fn for checked direct self calls. Write an explicit i64 or bool result and use only i64/bool parameters. Include a base return. Every self call must return directly (S340). Arguments evaluate once from left to right before simultaneous rebinding. This does not guarantee termination. Other recursion retains the stack guard.",
     "f64 uses nearest-even binary64 with gradual underflow and IEEE operations + - * / and sqrt_f64. Use 2.0 or 2e0. No implicit integer conversion. Infinity or NaN can result from arithmetic, including division by zero. NaN compares unequal even to itself. All ordered comparisons involving NaN are false. Literal overflow gives S110.",
-    "to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result."
+    "to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.",
+    "For fixed arrays, T is one scalar or nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder."
   ],
   "spans": {
     "offset": "zero-based physical UTF-8 byte offset",
@@ -202,11 +206,11 @@
     "byte_len(str)->i64",
     "codepoint_count(str)->i64",
     "codepoint_at(str,i64)->i64",
-    "array_len([i64;N])->i64",
-    "array_replace([i64;N],i64,i64)->[i64;N]",
+    "array_len([T;N])->i64",
+    "array_replace([T;N],i64,T)->[T;N]",
     "array_sum([i64;N])->i64",
-    "array_contains([i64;N],i64)->bool",
-    "array_find([i64;N],i64)->i64",
+    "array_contains([S;N],S)->bool",
+    "array_find([S;N],S)->i64",
     "stdin_text()->str",
     "str_concat(str,str)->str",
     "str_slice(str,i64,i64)->str",
@@ -246,7 +250,8 @@
     "trunc_i64(f64)->i64",
     "f64_bits(f64)->i64",
     "f64_from_bits(i64)->f64",
-    "sqrt_f64(f64)->f64"
+    "sqrt_f64(f64)->f64",
+    "array_sum([f64;N])->f64"
   ],
   "machine": {
     "scope": "Leaf only. Excludes conversion, storage, calls from wrappers, implicit RET stack access and the rest of the image.",
@@ -408,6 +413,10 @@
     {
       "source": "fn main() = trunc_i64(sqrt_f64(1764.0))",
       "output": "42"
+    },
+    {
+      "source": "fn main(){var x=[0.5,1.5]; x[0]*=5.0; trunc_i64(array_sum(x))}",
+      "output": "4"
     }
   ],
   "compactExamples": [
