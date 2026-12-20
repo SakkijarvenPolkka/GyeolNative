@@ -50,7 +50,7 @@ def runtime(a,linux=False):
     a.end(frame)
 
     frame=a.begin("fn:pattern",[],0)
-    a.cmpI(C,103)
+    a.cmpI(C,115)
     a.jumpIf(cc.aboveEqual,"row-end")
     a.cmpI(D,32)
     a.jumpIf(cc.aboveEqual,"row-end")
@@ -527,7 +527,7 @@ def runtime(a,linux=False):
     # Bounded instruction table. Only typed operands can reach this emitter.
 
     frame=a.begin("fn:emit",[B,SI,DI],0)
-    a.cmpI(C,1548)
+    a.cmpI(C,1566)
     a.jumpIf(cc.aboveEqual,"R_L28")
     a.mov(SI,C)
     a.mov(DI,D)

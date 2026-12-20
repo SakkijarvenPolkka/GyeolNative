@@ -58,7 +58,7 @@ fn array_length(name: i64, level: i64) -> i64 {
     let first: i64 = here();
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if ty < 4 { return mismatch(first, -1, ty, name * 16 + 1); }
+    if !array_kind(ty) { return mismatch(first, -1, ty, name * 32 + 1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) { return missing(); }
     // Always evaluate the argument once, even if its type reveals N.
@@ -71,9 +71,10 @@ fn array_length(name: i64, level: i64) -> i64 {
 fn postfix(level: i64) -> i64 {
     let ty: i64 = atom(level);
     if ty < 0 { return ty; }
+    if kind() == 46 { return member(ty); }
     let bracket: i64 = here();
     if !take(91) { return ty; }
-    if ty < 4 { return mismatch(bracket, -1, ty, 0); }
+    if !array_kind(ty) { return mismatch(bracket, -1, ty, 0); }
     var ignored: i64 = emit(128 + level, 0);
     let index: i64 = here();
     let result: i64 = expression(1, level + 1);

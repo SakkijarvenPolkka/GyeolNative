@@ -79,7 +79,7 @@ with TemporaryDirectory(prefix='p0-',dir=root/'build') as folder:
         ('return nothing_here(2);','nothing_here',[],'S306')]:
         src=d+'fn main()->i64{'+body+'}'
         data=json.loads(invoke(cc,'check',write(src),'--json',code=1).stdout)
-        assert data['code']==code and data['symbol']==sym and data['suggestions']==suggestions,data
+        assert data['code']==code and data['symbol']==sym and [s['name'] for s in data['suggestions']]==suggestions,data
         assert src.encode()[data['span']['start']:data['span']['end']].decode()==sym
     data=json.loads(invoke(cc,'check',write('fn main(a:bool)->i64{return 1;}'),code=1).stdout)
     assert data['code']=='S308' and data['expected_signature'].startswith('fn main(')

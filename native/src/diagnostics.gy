@@ -3,14 +3,14 @@
 // except an ASCII identifier already accepted by the lexer.
 fn mismatch(at:i64, expected:i64, actual:i64, context:i64)->i64 {
     var name:i64 = get(signature(get(1)));
-    if context != 0 { name = context / 16; }
+    if context != 0 { name = context / 32; }
     var end:i64 = token_end(at);
     if here() > at { end = token_end(here() - 1); }
     var ignored:i64 = put(52, token_end(name) - pos(name));
     ignored = put(53, pos(name));
     ignored = put(54, expected);
     ignored = put(55, actual);
-    ignored = put(56, context % 16);
+    ignored = put(56, context % 32);
     ignored = put(57, local_offset(pos(at)));
     ignored = put(58, local_offset(end));
     ignored = put(59, 0);
@@ -96,9 +96,84 @@ fn nearby(token:i64, start:i64, size:i64)->bool {
         i = i + 1;
         j = j + 1;
     }
-    let address:i64 = put(77, start);
-    let length:i64 = put(78, size);
     return true;
+}
+
+// Expected types are hints only for a complete single name or call in a
+// typed context. Never treat the result type of a larger expression as
+// an expected type of one of its subexpressions.
+fn expect_at(token:i64, ty:i64)->i64 {
+    if ty <= 0 || ty == 8192 || tk(token) != 1 { return 0; }
+    let active:i64 = put(89, token + 1);
+    return put(90, ty);
+}
+
+fn expected_name(token:i64)->i64 {
+    if get(89) != token + 1 { return -1; }
+    var stop:i64 = token + 1;
+    if tk(stop) == 40 {
+        var depth:i64 = 1;
+        stop = stop + 1;
+        while depth > 0 && stop < get(5) {
+            if tk(stop) == 40 { depth = depth + 1; }
+            if tk(stop) == 41 { depth = depth - 1; }
+            stop = stop + 1;
+        }
+        if depth > 0 { return -1; }
+    }
+    let t:i64 = tk(stop);
+    if boundary(stop) || t == 41 || t == 44 || t == 123 || t == 93 { return get(90); }
+    return -1;
+}
+
+fn spelling_order(a:i64, n:i64, b:i64, m:i64)->i64 {
+    var i:i64 = 0;
+    while i < n && i < m {
+        let delta:i64 = suggestion_byte(a,i) - suggestion_byte(b,i);
+        if delta != 0 { return delta; }
+        i = i + 1;
+    }
+    return n - m;
+}
+
+// At most 32 locals or 1024 functions + 128 constructors + intrinsics.
+// Rows 1102000..1106799 each hold start, size, result type and type rank.
+// Keep every tie. A spelling is never an instruction to modify a source.
+fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
+    if !nearby(token, start, size) { return 0; }
+    let want:i64 = get(90);
+    var rank:i64 = 1;
+    if want > 0 && ty >= 0 {
+        rank = 2;
+        if want == ty { rank = 0; }
+    }
+    let count:i64 = get(88);
+    if count >= 1200 { return -1; }
+    var i:i64 = 0;
+    var insert:i64 = count;
+    while i < count {
+        let row_at:i64 = 1102000 + 4 * i;
+        let delta:i64 = spelling_order(start, size, get(row_at), get(row_at + 1));
+        if delta == 0 { return 0; }
+        if insert == count && (rank < get(row_at + 3) || (rank == get(row_at + 3) && delta < 0)) {
+            insert = i;
+        }
+        i = i + 1;
+    }
+    var ignored:i64 = 0;
+    var at:i64 = 1102000 + 4 * count;
+    while at > 1102000 + 4 * insert {
+        ignored = put(at, get(at - 4));
+        ignored = put(at + 1, get(at - 3));
+        ignored = put(at + 2, get(at - 2));
+        ignored = put(at + 3, get(at - 1));
+        at = at - 4;
+    }
+    ignored = put(at, start);
+    ignored = put(at + 1, size);
+    ignored = put(at + 2, ty);
+    ignored = put(at + 3, rank);
+    return put(88, count + 1);
 }
 
 fn name_help(code:i64, token:i64)->i64 {
@@ -108,32 +183,101 @@ fn name_help(code:i64, token:i64)->i64 {
     ignored = put(53, pos(token));
     ignored = put(57, local_offset(pos(token)));
     ignored = put(58, local_offset(token_end(token)));
-    ignored = put(78, 0);
+    ignored = put(88, 0);
+    ignored = put(90, expected_name(token));
     if code == 303 {
         ignored = put(59, 2);
         var n:i64 = get(2);
         while n > 0 {
             n = n - 1;
             let local:i64 = get(binding(n));
-            if tk(local) == 1 && nearby(token, pos(local), token_end(local) - pos(local)) { return 0; }
+            if tk(local) == 1 && get(binding(n) + 1) != 4096 {
+                ignored = suggest(token, pos(local), token_end(local) - pos(local), get(binding(n) + 1));
+            }
         }
         return 0;
     }
     ignored = put(59, 3);
+    var space:i64 = namespace_of(token);
+    var qualified_name:bool = false;
+    if token >= 2 && tk(token - 1) == 46 {
+        space = token - 2;
+        qualified_name = true;
+    }
     var i:i64 = 0;
     while i < get(4) {
         let fn_name:i64 = get(signature(i));
-        if nearby(token, pos(fn_name), token_end(fn_name) - pos(fn_name)) { return 0; }
+        if is_namespace(space, get(signature(i) + 30)) {
+            ignored = suggest(token, pos(fn_name), token_end(fn_name) - pos(fn_name), get(signature(i) + 2));
+        }
+        i = i + 1;
+    }
+    if qualified_name { return 0; }
+    i = 0;
+    while i < get(84) {
+        let r:i64 = row(5000 + i);
+        ignored = suggest(token, get(r + 3), get(r + 4), 5000 + i);
         i = i + 1;
     }
     i = 13;
-    while i <= 102 {
-        if i <= 17 || (i >= 22 && i <= 28) || (i >= 30 && i <= 34) || (i >= 89 && i != 97) {
+    while i <= 109 {
+        if i <= 17 || (i >= 22 && i <= 28) || (i >= 30 && i <= 34) || (i >= 89 && i != 97 && i != 103 && i != 104) {
             var length:i64 = 0;
             while length < 32 && pattern(i, length) != 0 { length = length + 1; }
-            if length != 0 && nearby(token, -i, length) { return 0; }
+            if length != 0 { ignored = suggest(token, -i, length, -1); }
         }
         i = i + 1;
+    }
+    return 0;
+}
+
+// Called only by an explicit checking command, after a primary failure.
+// Skip the broken function entirely. Reuse its already validated header
+// table and lower later bodies into a fresh scratch image, never a file.
+// Lexical and declaration errors have no safe recovery point.
+fn recover_body()->i64 {
+    var id:i64 = get(92);
+    if id == 0 || id >= get(4) { return 0; }
+    var ignored:i64 = put(6, 0);
+    ignored = put(7, 0);
+    ignored = put(8, 0);
+    ignored = put(11, 1);
+    ignored = put(19, 1);
+    ignored = put(20, 0);
+    ignored = put(21, 0);
+    ignored = put(22, 0);
+    ignored = put(25, 1);
+    ignored = put(26, 1);
+    ignored = put(27, 0);
+    ignored = put(36, 1);
+    ignored = put(38, 1);
+    ignored = put(70, 1);
+    ignored = put(74, 0);
+    ignored = put(80, 0);
+    ignored = put(82, 0);
+    ignored = put(83, 0);
+    ignored = put(89, 0);
+    ignored = put(52, 0);
+    ignored = put(59, 0);
+    if open_image(149) != 0 { return fault(501, 0); }
+    while id < get(4) {
+        ignored = put(16, 0);
+        ignored = put(28, packed_first());
+        ignored = put(92, id + 1);
+        let status:i64 = lower(id);
+        if status < 0 && status != -592 { return status; }
+        if status == -592 {
+            ignored = put(8, 0);
+            ignored = put(20, 0);
+            ignored = put(21, 0);
+            ignored = put(22, 0);
+            ignored = put(74, 0);
+            ignored = put(80, 0);
+            ignored = put(82, 0);
+            ignored = put(83, 0);
+            ignored = put(89, 0);
+        }
+        id = id + 1;
     }
     return 0;
 }

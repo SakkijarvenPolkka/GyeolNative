@@ -10,17 +10,17 @@ from self_link import link_services
 from seed import core_object
 from platform13 import word
 from diagnostics import DIAGNOSTICS
-from report import report_details
+from report import report_details,begin_errors,next_error,check_success
 from catalog import emit_catalog
 import json
 
-VERSION='0.2.0-preview.14'
-HELP="""Gyeol compiler 0.2.0-preview.14 / Linux x64
+VERSION='0.2.0-preview.15'
+HELP="""Gyeol compiler 0.2.0-preview.15 / Linux x64
   gyeol --version
   gyeol context --budget 2000
   gyeol spec|capabilities|stdlib --json
   gyeol examples --compact
-  gyeol check FILE [--json]
+  gyeol check FILE [--json [--fix-suggestions]]
   gyeol check-many FILE ...
   gyeol build FILE -o NEW [--timed] [--target linux-x64|windows-x64]
   gyeol build-many [--timed] -o NEW FILE ... [--target linux-x64|windows-x64]
@@ -32,6 +32,7 @@ Names are relative to the calling process, the output must be new.
 # for the internal Windows-style home area and all stack data disjoint.
 ARGC,ARGV,FIRST,END,NFILES,AT,TOTAL,RAW,DEST,TIMED,TARGET,INDEX,ERR,OFFSET,LOC,FILE,LOCAL=range(32,168,8)
 REBUILD=168
+MULTI_ERROR=176
 def setq(a,offset,value):
     a.imm(A,value); a.store(SP,offset,A)
 def option(a,index,text,miss):
@@ -47,7 +48,7 @@ def parse_args(a):
     a.lea(R15,SP,-524288)
     a.load(SI,B); a.branch(SI,cc.below,2,'usage')
     a.store(SP,ARGC,SI); a.addI(B,8); a.store(SP,ARGV,B)
-    for off in (FIRST,NFILES,TOTAL,RAW,DEST,TIMED,REBUILD): setq(a,off,0)
+    for off in (FIRST,NFILES,TOTAL,RAW,DEST,TIMED,REBUILD,MULTI_ERROR): setq(a,off,0)
     setq(a,TARGET,1)
     a.branch(SI,cc.notEqual,2,'cli-more')
     static_command(a,'--version',VERSION)
@@ -76,6 +77,9 @@ def parse_args(a):
     a.imm(SI,len(UNITS)); a.jump('multi')
     a.mark('not-rebuild')
     option(a,1,'check','not-check')
+    a.branch(SI,cc.notEqual,5,'normal-check')
+    option(a,4,'--fix-suggestions','usage'); setq(a,MULTI_ERROR,1); a.subI(SI,1)
+    a.mark('normal-check')
     a.branch(SI,cc.equal,3,'one-check'); a.branch(SI,cc.notEqual,4,'usage')
     option(a,3,'--json','usage'); a.subI(SI,1)
     a.mark('one-check'); setq(a,FIRST,2); a.store(SP,END,SI); a.jump('prepare')
@@ -103,6 +107,7 @@ def parse_args(a):
     a.load(A,SP,FIRST); a.sub(SI,A); a.branch(SI,cc.below,1,'usage'); a.branch(SI,cc.above,64,'usage')
     a.store(SP,NFILES,SI)
     a.mark('prepare'); a.ripAddress(R14,'arena-start'); a.lea(R12,R14,INPUT)
+    a.load(A,SP,MULTI_ERROR); a.store(R14,ARENA+86*8,A)
     a.load(A,SP,NFILES); a.store(R14,ARENA+35*8,A)
     a.load(A,SP,FIRST); a.store(SP,INDEX,A)
     a.load(A,SP,TIMED); a.load(C,SP,TARGET); a.zero(C,'target-pe')
@@ -169,7 +174,7 @@ def read_units(a):
 def reports(a):
     def number(off):
         a.load(C,SP,off); a.imm(R8,1); a.call('decimal')
-    a.mark('diagnostic'); a.neg(A); a.imm(R10,1000); a.divide(R10)
+    a.mark('diagnostic'); begin_errors(a,True); a.neg(A); a.imm(R10,1000); a.divide(R10)
     a.store(SP,ERR,D); a.store(SP,OFFSET,A)
     a.mov(C,A); a.call('fn:source_index'); a.store(SP,FILE,A)
     a.load(C,SP,OFFSET); a.call('fn:local_offset'); a.store(SP,LOCAL,A)
@@ -181,8 +186,9 @@ def reports(a):
     a.mark('single-error'); a.message(',"offset":'); number(LOCAL)
     a.message(',"line":'); number(LOC); a.message(',"column":'); number(OFFSET)
     report_details(a,True)
+    next_error(a,True,ERR)
     a.message('}\n'); a.quit(1)
-    a.mark('ok'); a.message('{"ok":true}\n'); a.quit(0)
+    a.mark('ok'); check_success(a,True); a.message('{"ok":true}\n'); a.quit(0)
     for label,code in [('usage','S500'),('io','S501'),('exists','S503'),('unknown','S504'),
                        ('abi-error','S507'),('too-large','S401'),('link-error','S508'),('internal-fault','S501')]:
         a.mark(label); a.message('{"ok":false,"code":"'+code+'"}\n'); a.quit(1)

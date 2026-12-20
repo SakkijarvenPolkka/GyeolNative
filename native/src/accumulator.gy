@@ -4,10 +4,12 @@
 // must never read s. Reject user-defined str_concat, extra reads and aliases.
 // Other loops keep ordinary, immutable string semantics.
 fn accumulator_candidate(start:i64)->i64 {
-    if start < 7 || tk(start - 7) != 302 || tk(start - 6) != 1 { return -1; }
-    if tk(start - 5) != 58 || !word_is(start - 4, 12) || tk(start - 3) != 61 { return -1; }
-    if tk(start - 2) != 3 || token_end(start - 2) - pos(start - 2) != 2 || tk(start - 1) != 59 { return -1; }
-    let symbol:i64 = start - 6;
+    var literal:i64 = start - 1;
+    if tk(literal) == 59 { literal = literal - 1; }
+    if literal < 3 || tk(literal) != 3 || token_end(literal) - pos(literal) != 2 || tk(literal - 1) != 61 { return -1; }
+    var symbol:i64 = literal - 2;
+    if word_is(symbol, 12) && tk(symbol - 1) == 58 { symbol = symbol - 2; }
+    if symbol < 1 || tk(symbol) != 1 || tk(symbol - 1) != 302 { return -1; }
     let slot:i64 = find_local(symbol);
     if slot < 0 || get(binding(slot) + 1) != 3 || get(binding(slot) + 2) == 0 { return -1; }
     var p:i64 = start + 1;
@@ -30,8 +32,8 @@ fn accumulator_candidate(start:i64)->i64 {
             if tk(p) == 41 { depth = depth - 1; }
             p = p + 1;
         }
-        if tk(p) != 59 { return -1; }
-        p = p + 1;
+        if !boundary(p) { return -1; }
+        if tk(p) == 59 { p = p + 1; }
     }
     if p == first || tk(p) != 125 { return -1; }
     return slot;
@@ -60,7 +62,7 @@ fn accumulate(slot:i64, at:i64)->i64 {
     let part:i64 = builder_argument(at + 2, 0, 2);
     if part < 0 { return part; }
     if kind() == 44 { return arity_error(at + 2, 2); }
-    if !take(41) || !take(59) { return missing(); }
+    if !take(41) || !terminator() { return missing(); }
     ignored = emit(1057, 0);
     ignored = emit(32 + slot, 0);
     ignored = emit(1056, 0);

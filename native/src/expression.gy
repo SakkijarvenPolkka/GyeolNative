@@ -101,9 +101,16 @@ fn string_call(name: i64, level: i64) -> i64 {
     var ignored: i64 = put(0, name + 2);
     if kind() == 41 { return arity_error(name, arity); }
     let first: i64 = here();
+    if id < 15 && level < 64 && measured_slice(first) {
+        let size:i64 = dynamic_call(first, level + 1, 35 + id - 13);
+        if size < 0 { return size; }
+        if !take(41) { return missing(); }
+        return 1;
+    }
+    ignored = expect_at(first, 3);
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if ty != 3 { return mismatch(first, 3, ty, name * 16 + 1); }
+    if ty != 3 { return mismatch(first, 3, ty, name * 32 + 1); }
     if id == 15 {
         if kind() == 41 { return arity_error(name, arity); }
         if !take(44) { return missing(); }
@@ -112,7 +119,7 @@ fn string_call(name: i64, level: i64) -> i64 {
         let index: i64 = here();
         let arg: i64 = expression(1, level + 1);
         if arg < 0 { return arg; }
-        if arg != 1 { return mismatch(index, 1, arg, name * 16 + 2); }
+        if arg != 1 { return mismatch(index, 1, arg, name * 32 + 2); }
         ignored = emit(224 + level, 0);
         // Unsigned i < count rejects every negative signed index as well.
         let in_range: i64 = emit(1067, 0);
@@ -134,6 +141,11 @@ fn call_expression(level: i64) -> i64 {
     if word_is(name, 22) { return fail_at(317, name); }
     let target: i64 = find_function(name);
     if target < 0 {
+        if name >= 2 && tk(name - 1) == 46 { return fail_at(306, name); }
+        let nominal_type:i64 = nominal(name);
+        if nominal_type != 0 { return construct(name, level, nominal_type); }
+        let result_op:i64 = word_range(name, 105, 109);
+        if result_op >= 0 { return result_call(name, level, result_op); }
         if keyword_at(pos(name), token_end(name), 16) { return array_length(name, level); }
         if keyword_at(pos(name), token_end(name), 17) { return replacement_call(name, level); }
         let utility: i64 = utility_id(name);
@@ -147,6 +159,10 @@ fn call_expression(level: i64) -> i64 {
         return string_call(name, level);
     }
     let fn_data: i64 = signature(target);
+    if pending(fn_data) {
+        if get(86) == 2 { return -592; }
+        return fail_at(333, name);
+    }
     let count: i64 = get(fn_data + 1);
     var ignored: i64 = record_call(target, name);
     ignored = advance();
@@ -169,6 +185,7 @@ fn call_expression(level: i64) -> i64 {
         while more {
             if i >= count { return arity_error(name, count); }
             let first: i64 = here();
+            ignored = expect_at(first, get(formal(fn_data, i) + 1));
             var ty: i64 = 0;
             if direct && kind() == 1 {
                 let local: i64 = find_local(first);
@@ -186,7 +203,7 @@ fn call_expression(level: i64) -> i64 {
                     ignored = emit(128 + level + i, 0);
                 }
             }
-            if ty != get(formal(fn_data, i) + 1) { return mismatch(first, get(formal(fn_data, i) + 1), ty, name * 16 + i + 1); }
+            if ty != get(formal(fn_data, i) + 1) { return mismatch(first, get(formal(fn_data, i) + 1), ty, name * 32 + i + 1); }
             i = i + 1;
             more = take(44);
         }
@@ -234,6 +251,7 @@ fn atom(level: i64) -> i64 {
         return 3;
     }
     if kind() == 1 {
+        if tk(token + 1) == 46 && tk(token + 3) == 40 { return qualified(level, 0); }
         if tk(token + 1) == 40 {
             let result: i64 = call_expression(level);
             if result == 0 { return fail_at(317, token); }
@@ -276,7 +294,7 @@ fn atom(level: i64) -> i64 {
 fn right_value(prio: i64, level: i64) -> i64 {
     // A lone local or literal can go straight into R10.
     let after: i64 = tk(here() + 1);
-    if priority(after) <= prio && after != 40 && after != 91 {
+    if priority(after) <= prio && after != 40 && after != 91 && after != 46 {
         if kind() == 1 { return local_read(1); }
         if kind() == 2 { return literal(false, 1); }
     }

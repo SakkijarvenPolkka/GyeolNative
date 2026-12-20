@@ -29,7 +29,7 @@ fn reserve_array(n: i64, site: i64) -> i64 {
 // No call occurs from receiving RAX until the last word has been copied.
 fn snapshot(start: i64, ty: i64) -> i64 {
     var ignored: i64 = emit(1075, start);
-    ignored = emit(1, ty - 3);
+    ignored = emit(1, aggregate_words(ty) + 1);
     ignored = emit(1077, 0);
     ignored = emit(1078, 0);
     return ty;
@@ -37,7 +37,7 @@ fn snapshot(start: i64, ty: i64) -> i64 {
 
 fn capture_result(ty: i64, site: i64) -> i64 {
     if ty < 4 || get(19) == 0 { return ty; }
-    let out: i64 = reserve_array(ty - 4, site);
+    let out: i64 = reserve_array(aggregate_words(ty), site);
     if out < 0 { return out; }
     return snapshot(out, ty);
 }
@@ -51,7 +51,7 @@ fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
         return ty;
     }
     if fresh {
-        let out: i64 = reserve_array(ty - 4, site);
+        let out: i64 = reserve_array(aggregate_words(ty), site);
         if out < 0 { return out; }
         let ignored: i64 = put(640 + slot, out);
     }
@@ -112,7 +112,7 @@ fn repeat_array(first: i64, level: i64) -> i64 {
     ignored = emit(1, n);
     ignored = emit(1080, 0);
     ignored = emit(1081, 0);
-    if first == get(82) && n > 1023 && kind() == 59 { ignored = put(83, out + 1); }
+    if first == get(82) && n > 1023 && boundary(here()) { ignored = put(83, out + 1); }
     return 4 + n;
 }
 
@@ -148,6 +148,6 @@ fn array_literal(level: i64) -> i64 {
     ignored = emit(0, n);
     ignored = emit(1075, out);
     ignored = emit(1079, 0);
-    if first == get(82) && n > 1023 && kind() == 59 { ignored = put(83, out + 1); }
+    if first == get(82) && n > 1023 && boundary(here()) { ignored = put(83, out + 1); }
     return 4 + n;
 }

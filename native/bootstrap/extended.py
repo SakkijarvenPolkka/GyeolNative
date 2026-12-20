@@ -9,7 +9,7 @@ from target import PROLOGUE,EPILOGUE,RAW_END,MAX_IMAGE,POOL,ARRAY
 from functools import lru_cache
 from struct import pack_into
 from elf import Linux,elf_header,put32,PAGE,TEXT,R,W,X
-from text import strings
+from text import strings,CACHE_BYTES
 import pe,program,elf
 M=1<<20
 FLOOR=524288
@@ -18,7 +18,7 @@ NARGS=FLOOR+184
 CAPACITY=1024
 FIRST=24576
 GLOBALS={'slab':16*M,'index-store':48*M,'stdin-store':52*M,'argv-store':58*M,
-         'file-store':75*M,'path-store':81*M,'argv-table':82*M,'input-chunk':83*M}
+         'file-store':75*M,'path-store':81*M,'argv-table':82*M,'input-chunk':83*M,'text-cache':83*M+65536}
 WORK_BYTES=84*M
 OPTIONS=768
 ERRORS={
@@ -72,6 +72,9 @@ def startup(a,linux):
     a.imm(A,0); a.store(SP,136,A); a.store(SP,152,A)
     # Reset the scalar offset cache. It can refer to a reused text record.
     a.store(SP,160+16,A); a.store(SP,192,A)
+    a.ripAddress(C,'text-cache'); a.imm(D,CACHE_BYTES)
+    a.mark('reset-text-index'); a.store(C,0,A); a.addI(C,8); a.subI(D,8)
+    a.jumpIf(cc.notEqual,'reset-text-index')
     if not linux:
         a.lea(C,SP,120); a.imported('QueryPerformanceFrequency'); a.zero(A,'clock-error')
     a.call('now'); a.store(SP,96,A)
@@ -233,7 +236,7 @@ def program_code(linux):
     from localio import services
     a=Linux() if linux else Windows()
     startup(a,linux); diagnostics(a); output(a,linux); input_services(a,linux)
-    program.utf8(a); strings(a); services(a,linux)
+    program.utf8(a); strings(a,indexed=True); services(a,linux)
     assert a.pos<FIRST
     return a
 

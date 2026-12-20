@@ -1,0 +1,21 @@
+struct Entry {
+    label:str @offset(16),
+    amount:i64 @offset(0),
+    enabled:bool @offset(8)
+}
+
+fn total(entry:Entry, count:i64)->Result {
+    if !entry.enabled { return Err(entry.label); }
+    if count < 0 { return Err("negative count"); }
+    return Ok(entry.amount * count);
+}
+
+fn main(n:i64)->unit {
+    let item = Entry("결", 7, true);
+    let bill = total(item, n);
+    if is_ok(bill) {
+        print(value_or(bill, 0));
+    } else {
+        print(error_or(bill, "unexpected"));
+    }
+}

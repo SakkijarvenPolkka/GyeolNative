@@ -136,10 +136,19 @@ def kernel_ops(ops):
     for slot in range(4):
         add(bytes.fromhex('488b8424')+pack('<I',1120+slot*8))
     assert len(ops)==1548*32
+    # Project one word from a statically checked record. The first
+    # qword is the private length and never a user-supplied offset.
+    for slot in range(16):
+        delta=(slot+1)*8
+        add(bytes.fromhex('488b40')+bytes([delta]) if delta<128 else bytes.fromhex('488b80')+pack('<I',delta))
+    # Select a safe payload or the eager fallback in R10.
+    for op in (0x44,0x45):
+        add(bytes.fromhex('4883780800488b4010490f')+bytes([op,0xc2]))
+    assert len(ops)==1566*32
 
 def embed(a):
     words=(PLATFORM/'words.txt').read_text('ascii').split()
-    assert len(words)==103 and all(0<len(w)<32 for w in words)
+    assert len(words)==115 and all(0<len(w)<32 for w in words)
     layout,ops=read_tables()
     kernel_ops(ops)
     from extended import extend_layout

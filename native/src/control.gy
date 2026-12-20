@@ -10,7 +10,7 @@ fn loop_jump(list: i64) -> i64 {
     if site < 0 { return fail_at(405, token); }
     var ignored: i64 = put(auxiliary(token), site * 1048576 + get(list));
     ignored = put(list, token);
-    ignored = put(0, token + 2);
+    ignored = finish_at(token + 1);
     return 1;
 }
 
@@ -115,11 +115,12 @@ fn assertion() -> i64 {
     var ignored: i64 = put(0, token + 2);
     let first: i64 = here();
     if kind() == 41 { return arity_error(token, 1); }
+    ignored = expect_at(first, 2);
     let test: i64 = expression(1, 0);
     if test < 0 { return test; }
-    if test != 2 { return mismatch(first, 2, test, token * 16 + 1); }
+    if test != 2 { return mismatch(first, 2, test, token * 32 + 1); }
     if kind() == 44 { return arity_error(token, 1); }
-    if !take(41) || !take(59) { return missing(); }
+    if !take(41) || !terminator() { return missing(); }
     let ok: i64 = emit(15, 0);
     ignored = emit(0, location(pos(token)));
     ignored = emit(1056, 0);
@@ -128,16 +129,20 @@ fn assertion() -> i64 {
     return 0;
 }
 
+fn compound_op(token:i64)->i64 {
+    if token == 265 { return 45; }
+    if token == 266 { return 42; }
+    if token == 267 { return 47; }
+    if token == 268 { return 37; }
+    return 43;
+}
+
 // Compound assignment uses the same division checks and i64 wraparound
 // as a binary expression. Only mutable integer names reach the fast path.
 fn compound(slot: i64, name: i64) -> i64 {
     if get(binding(slot) + 1) != 1 { return mismatch(name, 1, get(binding(slot) + 1), 0); }
     let operator: i64 = here();
-    var op: i64 = 43;
-    if kind() == 265 { op = 45; }
-    if kind() == 266 { op = 42; }
-    if kind() == 267 { op = 47; }
-    if kind() == 268 { op = 37; }
+    let op:i64 = compound_op(kind());
     var ignored: i64 = advance();
     let first: i64 = here();
     if tk(first + 1) == 59 && fast_division(op, slot) {
@@ -151,7 +156,7 @@ fn compound(slot: i64, name: i64) -> i64 {
             let value: i64 = expression(1, 0);
             if value < 0 { return value; }
             if value != 1 { return mismatch(first, 1, value, 0); }
-            if !take(59) { return missing(); }
+            if !terminator() { return missing(); }
             ignored = emit(920 + slot, 0);
             return 0;
         }
@@ -161,7 +166,7 @@ fn compound(slot: i64, name: i64) -> i64 {
     let rhs: i64 = expression(1, 1);
     if rhs < 0 { return rhs; }
     if rhs != 1 { return mismatch(first, 1, rhs, 0); }
-    if !take(59) { return missing(); }
+    if !terminator() { return missing(); }
     ignored = emit(224, 0);
     ignored = binary_value(op, pos(operator));
     ignored = emit(64 + slot, 0);

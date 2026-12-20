@@ -1,0 +1,131 @@
+// A module header and its import list belong to exactly one source file.
+// 1093000..1093129: (module token, first imported name) per file, including
+// single-file index zero. Imports never open files or search a path.
+fn namespace_of(name:i64)->i64 {
+    if get(87) == 0 { return 0; }
+    return get(1093000 + source_index(pos(name)) * 2);
+}
+
+fn is_namespace(a:i64,b:i64)->bool {
+    if a == 0 || b == 0 { return a == b; }
+    return same(a,b);
+}
+
+fn can_use(file:i64,name:i64)->bool {
+    let space:i64 = 1093000 + file * 2;
+    if is_namespace(get(space), name) { return true; }
+    var imported:i64 = get(space + 1);
+    while imported != 0 {
+        if same(imported, name) { return true; }
+        imported = get(auxiliary(imported));
+    }
+    return false;
+}
+
+fn available_module(name:i64)->bool {
+    var f:i64 = 0;
+    while f <= get(35) {
+        if is_namespace(name, get(1093000 + 2 * f)) { return true; }
+        f = f + 1;
+    }
+    return false;
+}
+
+fn read_modules()->i64 {
+    if get(87) == 0 { return 0; }
+    var i:i64 = 0;
+    var ignored:i64 = 0;
+    while i < get(5) {
+        let file:i64 = source_index(pos(i));
+        let base:i64 = 1093000 + file * 2;
+        let first:i64 = i;
+        while (word_is(i, 111) || word_is(i, 112)) && source_index(pos(i)) == file {
+            let name:i64 = i + 1;
+            if tk(name) != 1 || tk(i + 2) != 59 { return fail_at(331, i); }
+            if source_index(pos(i + 2)) != file { return fail_at(316, i); }
+            if word_is(i, 111) {
+                if i != first { return fail_at(331, i); }
+                ignored = put(base, name);
+            } else {
+                if can_use(file, name) { return fail_at(331, name); }
+                ignored = put(auxiliary(name), get(base + 1));
+                ignored = put(base + 1, name);
+            }
+            ignored = put(auxiliary(i), i + 3);
+            i = i + 3;
+        }
+        if file == get(35) {
+            i = get(5);
+        } else {
+            let end:i64 = get(file_cell(file + 1));
+            while i < get(5) && pos(i) < end { i = i + 1; }
+        }
+    }
+    var f:i64 = 0;
+    while f <= get(35) {
+        var imported:i64 = get(1093001 + f * 2);
+        while imported != 0 {
+            if !available_module(imported) { return fail_at(331, imported); }
+            imported = get(auxiliary(imported));
+        }
+        f = f + 1;
+    }
+    return 0;
+}
+
+// A field has no trailing call parentheses. A qualified call always
+// resolves a named module function. No implicit fallback to an intrinsic.
+fn qualified(level:i64, statement_mode:i64)->i64 {
+    let prefix:i64 = here();
+    if !can_use(source_index(pos(prefix)), prefix) { return fail_at(331, prefix); }
+    let name:i64 = prefix + 2;
+    if tk(name) != 1 { return fail_at(201, name); }
+    let progress:i64 = put(0, name);
+    if statement_mode == 1 && word_is(name, 22) { return assertion(); }
+    let value:i64 = call_expression(level);
+    if value < 0 { return value; }
+    if statement_mode == 1 {
+        if value != 0 { return fail_at(317, name); }
+        if !terminator() { return missing(); }
+    } else {
+        if value == 0 { return fail_at(317, name); }
+    }
+    return value;
+}
+
+// Attribute tokens contain only their literal metadata. They never
+// pass through read_string or consume a byte of the runtime string pool.
+fn metadata_end(start:i64, kind:i64)->i64 {
+    var first:i64 = start + 5;
+    var limit:i64 = 128;
+    if kind == 312 {
+        first = start + 9;
+        limit = 2048;
+    }
+    if peek(first - 2) != 40 || peek(first - 1) != 34 { return fault(332, start); }
+    var p:i64 = first;
+    while peek(p) != 34 {
+        let c:i64 = peek(p);
+        if c < 32 || c == 92 || c == 127 || p - first >= limit { return fault(332, p); }
+        if kind == 311 && !word_byte(c) && c != 45 && c != 46 { return fault(332, p); }
+        p = p + 1;
+    }
+    if first == p || peek(p + 1) != 41 { return fault(332, p); }
+    return p + 2;
+}
+
+// 1094000..1096052 identify unique source IDs. The attribute beginning
+// at token zero is legal, so store every token index with a one-based bias.
+fn stable_id(token:i64)->i64 {
+    var hash:i64 = 0;
+    var p:i64 = pos(token);
+    while p < token_end(token) {
+        hash = (hash * 131 + peek(p)) % 2053;
+        p = p + 1;
+    }
+    while get(1094000 + hash) != 0 {
+        if same(token, get(1094000 + hash) - 1) { return fail_at(332, token); }
+        hash = (hash + 1) % 2053;
+    }
+    return put(1094000 + hash, token + 1);
+}

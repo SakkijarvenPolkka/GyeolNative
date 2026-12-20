@@ -67,7 +67,7 @@ fn inline_vector(base:i64, name:i64)->i64 {
     var ignored:i64 = load_vectors(base);
     let result:i64 = splice_vector(base);
     if result < 0 { return result; }
-    if get(80) == name && kind() == 59 {
+    if get(80) == name && boundary(here()) {
         ignored = store_vector(ty, get(640 + get(81)));
         ignored = put(32, 1);
     } else {
@@ -88,8 +88,9 @@ fn vector_step(at:i64, counter:i64)->i64 {
         if tk(at + 1) != 264 { return 0; }
     }
     if tk(one) != 2 || token_end(one) - pos(one) != 1 || peek(pos(one)) != 49 { return 0; }
-    if tk(one + 1) != 59 { return 0; }
-    return one + 2;
+    if !boundary(one + 1) { return 0; }
+    if tk(one + 1) == 59 { return one + 2; }
+    return one + 1;
 }
 
 // Require an exact recurrence over a private mutable array. The body has
@@ -122,8 +123,9 @@ fn vector_loop(counter:i64, limit:i64, stepping:i64)->i64 {
         i = i + 1;
         p = p + 1;
     }
-    if tk(p) != 41 || tk(p + 1) != 59 { return 0; }
-    p = p + 2;
+    if tk(p) != 41 || !boundary(p + 1) { return 0; }
+    p = p + 1;
+    if tk(p) == 59 { p = p + 1; }
     if stepping == 1 {
         p = vector_step(p, counter);
         if p == 0 { return 0; }

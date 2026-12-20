@@ -12,11 +12,12 @@ fn text_intrinsic(name: i64) -> i64 {
 // stdin_text(), str_concat(str, str), str_slice(str, i64, i64),
 // int_text(i64), char_text(i64). Every result is immutable str.
 fn dynamic_call(name: i64, level: i64, id: i64) -> i64 {
+    if (id == 32 || id == 35 || id == 36) && get(70) == 0 { return -594; }
     if get(38) == 0 { return -595; }
     var count: i64 = 1;
     if id == 30 { count = 0; }
     if id == 31 { count = 2; }
-    if id == 32 { count = 3; }
+    if id == 32 || id == 35 || id == 36 { count = 3; }
     var ignored: i64 = put(0, name + 2);
     var i: i64 = 0;
     while i < count {
@@ -24,11 +25,12 @@ fn dynamic_call(name: i64, level: i64, id: i64) -> i64 {
         if i > 0 && !take(44) { return missing(); }
         if kind() == 41 { return arity_error(name, count); }
         let token: i64 = here();
+        var expected: i64 = 1;
+        if id == 31 || (count == 3 && i == 0) { expected = 3; }
+        ignored = expect_at(token, expected);
         let ty: i64 = expression(1, level + i + 1);
         if ty < 0 { return ty; }
-        var expected: i64 = 1;
-        if id == 31 || (id == 32 && i == 0) { expected = 3; }
-        if ty != expected { return mismatch(token, expected, ty, name * 16 + i + 1); }
+        if ty != expected { return mismatch(token, expected, ty, name * 32 + i + 1); }
         ignored = emit(128 + level + i, 0);
         i = i + 1;
     }
@@ -44,5 +46,21 @@ fn dynamic_call(name: i64, level: i64, id: i64) -> i64 {
     ignored = emit(1059, 0);
     ignored = emit(1, id - 30);
     ignored = fix(emit(16, 0), address(5));
+    if id >= 35 { return 1; }
     return 3;
+}
+
+// Do not fuse a nested user function, constructor or larger expression.
+// Intrinsic numbers 35/36 are internal dispatch modes, never identifiers.
+fn measured_slice(name:i64)->bool {
+    if tk(name) != 1 || tk(name + 1) != 40 || !word_is(name,32) { return false; }
+    if find_function(name) >= 0 || nominal(name) != 0 { return false; }
+    var depth:i64 = 1;
+    var at:i64 = name + 2;
+    while depth > 0 && at < get(5) {
+        if tk(at) == 40 { depth = depth + 1; }
+        if tk(at) == 41 { depth = depth - 1; }
+        at = at + 1;
+    }
+    return depth == 0 && tk(at) == 41;
 }

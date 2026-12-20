@@ -3,6 +3,7 @@
 // code positions before patching a relative branch in the current slot.
 fn conditional() -> i64 {
     let first: i64 = here();
+    let expected:i64 = expect_at(first, 2);
     let test: i64 = expression(1, 0);
     if test < 0 { return test; }
     if test != 2 { return mismatch(first, 2, test, 0); }
@@ -79,18 +80,23 @@ fn loop_block() -> i64 {
 
 fn declaration(mutable: i64) -> i64 {
     let name: i64 = here();
-    if !take(1) || !take(58) { return missing(); }
-    let ty: i64 = type_name();
-    if ty < 0 { return ty; }
+    if !take(1) { return missing(); }
+    var ty: i64 = 0;
+    if take(58) {
+        ty = type_name();
+        if ty < 0 { return ty; }
+    }
     if !take(61) { return missing(); }
     let first: i64 = here();
     var track:i64 = put(82, first);
+    track = expect_at(first, ty);
     track = put(83, 0);
     let value: i64 = expression(1, 0);
     track = put(82, 0);
     if value < 0 { return value; }
+    if ty == 0 { ty = value; }
     if value != ty { return mismatch(first, ty, value, 0); }
-    if !take(59) { return missing(); }
+    if !terminator() { return missing(); }
     let slot: i64 = declare(name, ty, mutable);
     if slot < 0 { return slot; }
     let saved: i64 = bind_array(slot, ty, name, true);
@@ -102,12 +108,12 @@ fn declaration(mutable: i64) -> i64 {
 
 fn simple_update(slot: i64, op: i64, rhs: i64) -> i64 {
     var ignored: i64 = 0;
-    if tk(rhs + 1) == 59 {
+    if tk(rhs + 1) != 40 && boundary(rhs + 1) {
         if tk(rhs) == 1 {
             let source: i64 = find_local(rhs);
             if source >= 0 && source < 7 && get(binding(source) + 1) == 1 {
                 ignored = emit(704 + (operation(op) - 4) * 49 + slot * 7 + source, 0);
-                ignored = put(0, rhs + 2);
+                ignored = finish_at(rhs + 1);
                 return 1;
             }
         }
@@ -115,7 +121,7 @@ fn simple_update(slot: i64, op: i64, rhs: i64) -> i64 {
             var code: i64 = 900;
             if op == 45 { code = 907; }
             ignored = emit(code + slot, 0);
-            ignored = put(0, rhs + 2);
+            ignored = finish_at(rhs + 1);
             return 1;
         }
     }
@@ -139,7 +145,7 @@ fn update_register(slot: i64) -> i64 {
         let ty: i64 = expression(1, 0);
         if ty < 0 { return ty; }
         if ty != 1 { return mismatch(rhs, 1, ty, 0); }
-        if !take(59) { return missing(); }
+        if !terminator() { return missing(); }
         ignored = emit(920 + slot, 0);
         return 1;
     }
@@ -151,9 +157,11 @@ fn assignment() -> i64 {
     let slot: i64 = find_local(name);
     if slot < 0 { return fail_at(303, name); }
     if get(74) == slot + 1 { return accumulate(slot, name); }
+    if tk(name + 1) == 46 { return fail_at(329, name + 1); }
     if tk(name + 1) == 91 {
-        if get(binding(slot) + 1) < 4 { return mismatch(name + 1, -1, get(binding(slot) + 1), 0); }
-        return fail_at(312, name + 1);
+        if !array_kind(get(binding(slot) + 1)) { return mismatch(name + 1, -1, get(binding(slot) + 1), 0); }
+        if get(binding(slot) + 2) == 0 { return fail_at(304, name); }
+        return store_element(name, slot);
     }
     if get(binding(slot) + 2) == 0 { return fail_at(304, name); }
     var ignored: i64 = advance();
@@ -168,12 +176,13 @@ fn assignment() -> i64 {
     ignored = record_destination(name, slot, first);
     ignored = put(80, first);
     ignored = put(81, slot);
+    ignored = expect_at(first, get(binding(slot) + 1));
     let value: i64 = expression(1, 0);
     ignored = put(31, 0);
     ignored = put(80, 0);
     if value < 0 { return value; }
     if value != get(binding(slot) + 1) { return mismatch(first, get(binding(slot) + 1), value, 0); }
-    if !take(59) { return missing(); }
+    if !terminator() { return missing(); }
     if get(32) == 1 {
         ignored = put(32, 0);
         return 0;
@@ -192,36 +201,26 @@ fn statement() -> i64 {
     if kind() == 1 {
         let name: i64 = here();
         let next: i64 = tk(name + 1);
-        if next == 59 {
+        if next == 59 || next == 125 || (next != 40 && boundary(name + 1)) {
             if word_is(name, 18) { return loop_jump(21); }
             if word_is(name, 19) { return loop_jump(22); }
         }
         if next == 1 && word_is(name, 97) { return builder_binding(); }
         if next == 1 && word_is(name, 20) { return lower_range(); }
+        if tail_value(name) { return return_value(true); }
+        if next == 46 && tk(name + 3) == 40 { return qualified(0, 1); }
         if next == 40 { return call_statement(name); }
         return assignment();
     }
-    if take(306) {
-        if get(signature(get(1)) + 2) == 0 {
-            if !take(59) { return fail_at(317, here()); }
-            let done: i64 = fix(emit(13, 0), get(3));
-            return 1;
-        }
-        let first: i64 = here();
-        let value: i64 = expression(1, 0);
-        if value < 0 { return value; }
-        if value != get(signature(get(1)) + 2) { return mismatch(first, get(signature(get(1)) + 2), value, 0); }
-        if !take(59) { return missing(); }
-        let site: i64 = emit(13, 0);
-        let ignored: i64 = fix(site, get(3));
-        return 1;
-    }
+    if take(306) { return return_value(false); }
+    if tail_value(here()) { return return_value(true); }
     return fail_at(203, here());
 }
 
 fn block() -> i64 {
     if !take(123) { return missing(); }
     let saved: i64 = get(2);
+    let depth:i64 = put(100, get(100) + 1);
     var returns: i64 = 0;
     while kind() != 125 {
         let first: i64 = here();
@@ -233,6 +232,7 @@ fn block() -> i64 {
     }
     var ignored: i64 = advance();
     ignored = put(2, saved);
+    ignored = put(100, get(100) - 1);
     return returns;
 }
 
@@ -240,6 +240,8 @@ fn lower(id: i64) -> i64 {
     let base: i64 = signature(id);
     var ignored: i64 = put(0, get(base + 3));
     ignored = put(1, id);
+    ignored = put(99, get(base + 2));
+    ignored = put(100, 0);
     ignored = put(2, 0);
     let epilogue: i64 = begin_function(id);
     if epilogue < 0 { return epilogue; }
@@ -264,10 +266,27 @@ fn lower(id: i64) -> i64 {
         }
         i = i + 1;
     }
-    let mode: i64 = kernel_mode(here() + 1);
-    if mode != 0 { return lower_kernel(id, base, mode); }
-    let result: i64 = block();
+    var result:i64 = 0;
+    if get(1097003 + id * 4) != 0 {
+        ignored = advance();
+        result = return_value(true);
+    } else {
+        let mode: i64 = kernel_mode(here() + 1);
+        if mode != 0 { return lower_kernel(id, base, mode); }
+        result = block();
+    }
     if result < 0 { return result; }
+    if pending(base) {
+        var inferred:i64 = get(99);
+        if inferred == 8192 { inferred = 0; }
+        if inferred != 0 && result == 0 { return fail_at(309, get(base)); }
+        if id == 0 {
+            if inferred > 1 { return fail_at(308, get(base)); }
+            if inferred == 0 { ignored = put(37, 1); }
+        }
+        ignored = put(base + 2, inferred);
+        return 0;
+    }
     if get(base + 2) == 0 {
         // Ensure even an empty procedure has a body and a defined RAX.
         // Explicit returns bypass this instruction. No caller may read RAX.
@@ -303,6 +322,9 @@ fn generate_pass(expand: i64) -> i64 {
     }
     var id: i64 = 0;
     while id < get(4) {
+        if get(86) == 1 {
+            let cursor:i64 = put(92, id + 1);
+        }
         let status: i64 = lower(id);
         if status < 0 { return status; }
         id = id + 1;
@@ -315,7 +337,12 @@ fn generate_pass(expand: i64) -> i64 {
 }
 
 fn parse_program() -> i64 {
+    if get(86) == 2 { return recover_body(); }
     var status: i64 = lex();
+    if status < 0 { return status; }
+    status = read_modules();
+    if status < 0 { return status; }
+    status = read_layouts();
     if status < 0 { return status; }
     status = collect();
     if status < 0 { return status; }

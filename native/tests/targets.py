@@ -7,6 +7,9 @@ root=Path(__file__).resolve().parents[1]
 build=root/'build'
 win=sys.platform=='win32'
 compiler=build/('gyeol.exe' if win else 'gyeol-linux-x64')
+previous=len(sys.argv)==3 and sys.argv[1]=='--previous'
+if previous: compiler=Path(sys.argv[2]).resolve()
+else: assert len(sys.argv)==1
 assert platform.machine().lower() in ('amd64','x86_64')
 assert win or sys.platform=='linux'
 TARGET='windows-x64' if win else 'linux-x64'
@@ -140,7 +143,7 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     work=Path(folder)
     check_elf(build/'gyeol-linux-x64',False)
     print('Host',TARGET,'compiler',digest(compiler),flush=True)
-    assert run(compiler,'--version').stdout.strip()==b'0.2.0-preview.14'
+    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15')
     assert cc('explain','S305')['code']=='S305'
     assert cc('unknown',code=1)['code']=='S500'
     hashes={}
@@ -171,9 +174,25 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
         out=work/(name+'.exe'); cc('build',src,'-o',out)
         assert cc('build',src,'-o',out,code=1)['code']=='S503'
         return out
+    legacy=json.loads((root/'docs'/'preview14-hashes.json').read_bytes())
     reference=json.loads((root/'docs'/'target-hashes.json').read_bytes())
+    assert legacy.keys()==reference.keys() and len(legacy)==40
+    assert {n for n in reference if legacy[n]!=reference[n]}=={
+        stem+flag+ext for stem in ('ledger','total','select','expressions','linebytes')
+        for flag in ('','-time') for ext in ('.elf','.exe')}
+    if previous: reference=legacy
     assert hashes==reference,[(k,v,reference.get(k)) for k,v in hashes.items() if reference.get(k)!=v]
     print('Cross-host parity: all',len(hashes),'images match the reference bytes',flush=True)
+    if previous:
+        # Older lookup preferred whichever equally close declaration was last.
+        choices=[]
+        for first,second in [('red','ref'),('ref','red')]:
+            code='fn main()->i64{let %s:i64=42;let %s:i64=7;return ree;}'%(first,second)
+            error=cc('check',source('ambiguous',code),'--json',code=1)
+            assert error['code']=='S303' and error['suggestions']==[second],error
+            choices.append(error['suggestions'])
+        print(json.dumps(dict(previous='24849fc',host=TARGET,passed=tests,programs=len(hashes),choices=choices)))
+        sys.exit(0)
     print('Contract tests',flush=True)
     wrong=source('wrong','fn main()->i64 {\n    return "str";\n}')
     wrong1=cc('check',wrong,code=1)

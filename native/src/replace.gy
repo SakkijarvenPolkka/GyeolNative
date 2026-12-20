@@ -19,7 +19,7 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     let source: i64 = here();
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if ty < 4 { return mismatch(source, -1, ty, name * 16 + 1); }
+    if !array_kind(ty) { return mismatch(source, -1, ty, name * 32 + 1); }
     if kind() == 41 { return arity_error(name, 3); }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, 3); }
@@ -28,7 +28,7 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     let index: i64 = here();
     let index_type: i64 = expression(1, level + 2);
     if index_type < 0 { return index_type; }
-    if index_type != 1 { return mismatch(index, 1, index_type, name * 16 + 2); }
+    if index_type != 1 { return mismatch(index, 1, index_type, name * 32 + 2); }
     if kind() == 41 { return arity_error(name, 3); }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, 3); }
@@ -37,7 +37,7 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     let value: i64 = here();
     let value_type: i64 = expression(1, level + 3);
     if value_type < 0 { return value_type; }
-    if value_type != 1 { return mismatch(value, 1, value_type, name * 16 + 3); }
+    if value_type != 1 { return mismatch(value, 1, value_type, name * 32 + 3); }
     if kind() == 44 { return arity_error(name, 3); }
     if !take(41) { return missing(); }
 
@@ -62,11 +62,70 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     // Mutable array locals have distinct private records in .gwork, even
     // when initialized by a constant. No caller or saved value aliases one.
     // After evaluating the new value and bounds, reuse the same destination.
-    if name == get(31) && kind() == 59 && fast_pass() {
+    if name == get(31) && boundary(here()) && fast_pass() {
         ignored = put(32, 1);
     } else {
         ignored = snapshot(out, ty);
     }
     ignored = emit(1083, 0);
     return ty;
+}
+
+// A var array owns its entire record. Evaluate the index once and then
+// the RHS once before the unsigned guard, just like array_replace. Never
+// write into a parameter, another binding, or a literal in a read-only pool.
+fn store_element(name:i64, slot:i64)->i64 {
+    if get(19) == 0 { return -599; }
+    let bracket:i64 = name + 1;
+    var ignored:i64 = put(0, name + 2);
+    ignored = emit(32 + slot, 0);
+    ignored = emit(128, 0);
+    let index:i64 = here();
+    ignored = expect_at(index, 1);
+    let it:i64 = expression(1, 1);
+    if it < 0 { return it; }
+    if it != 1 { return mismatch(index, 1, it, 0); }
+    if !take(93) { return missing(); }
+    let operator:i64 = here();
+    let op:i64 = kind();
+    if op != 61 && (op < 264 || op > 268) { return fail_at(312, operator); }
+    ignored = advance();
+    ignored = emit(129, 0);
+    var level:i64 = 2;
+    if op != 61 {
+        // Read-modify-write checks the index before evaluating the RHS.
+        // Save the old element across arbitrary calls. The private array
+        // cannot be rebound by an expression, so one guard is sufficient.
+        ignored = emit(224, 0);
+        let read_ok:i64 = emit(1071, 0);
+        ignored = replacement_error(bracket);
+        ignored = fix(read_ok, pc());
+        ignored = emit(1072, 0);
+        ignored = emit(130, 0);
+        level = 3;
+    }
+    let rhs:i64 = here();
+    ignored = expect_at(rhs, 1);
+    let ty:i64 = expression(1, level);
+    if ty < 0 { return ty; }
+    if ty != 1 { return mismatch(rhs, 1, ty, 0); }
+    if !terminator() { return missing(); }
+    if get(binding(slot) + 1) == 4 {
+        if op != 61 { return 0; }
+        return replacement_error(bracket);
+    }
+    if op != 61 {
+        ignored = emit(226, 0);
+        ignored = binary_value(compound_op(op),pos(operator));
+    }
+    ignored = emit(225, 0);
+    ignored = emit(1082, 0);
+    ignored = emit(224, 0);
+    if op == 61 {
+        let safe:i64 = emit(1071, 0);
+        ignored = replacement_error(bracket);
+        ignored = fix(safe, pc());
+    }
+    ignored = emit(1083, 0);
+    return 0;
 }

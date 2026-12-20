@@ -1,9 +1,13 @@
-# 결 · Gyeol 0.2.0-preview.14
+# 결 · Gyeol 0.2.0-preview.15
 
 A standalone x86-64 compiler. Its parser, type checker and program code generator
 are in Gyeol (`src/*.gy`). The OS entry points and initial bootstrap use an
 offline assembler written in Python. The generated programs and the two
 compiler binaries do not start Python, Node.js, Git or a VM.
+
+[Preview 15](docs/preview15.md) covers the shorter syntax, structured
+diagnostics, array updates, text indexing, modules and reproducible checks.
+[GPT.md](GPT.md) is generated from the canonical [spec](docs/language.json).
 
 ## Linux x86-64
 

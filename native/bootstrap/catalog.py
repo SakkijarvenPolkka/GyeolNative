@@ -46,7 +46,7 @@ def docs(root=ROOT):
     # of the same document. It is intentionally independent of wall-clock time.
     locked=['docs/language.json','platform/words.txt','platform/sources.txt',
             'bootstrap/catalog.py','bootstrap/report.py','win64/diagnostics.py',
-            'win64/cli.py','linux64/compiler.py','bootstrap/extended.py','bootstrap/localio.py','bootstrap/builder.py']
+            'win64/cli.py','linux64/compiler.py','bootstrap/extended.py','bootstrap/localio.py','bootstrap/builder.py','linux64/text.py']
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
     locked+=[p.relative_to(root).as_posix() for p in (root/'driver').glob('*.py')]
@@ -69,14 +69,15 @@ def snippets(s):
     yield s['name']+' '+s['version']
     yield s['examples'][0]['source']
     yield 'UTF8 .gy | '+', '.join(s['types'])
-    yield s['examples'][1]['source']
+    for i in s['compactExamples']: yield s['examples'][i]['source']
+    yield 'check FILE --json --fix-suggestions | build FILE -o NEW [--target OS] | spec --json'
+    yield 'Optional local and result types. A final outer expression returns. Annotate cycles. End statements with ; or line break. var arrays support a[i]=v.'
     yield s['semantics'][1]
     yield s['semantics'][2]
     yield s['semantics'][4]
     yield ' '.join(s['intrinsics'])
     yield s['semantics'][3]
     yield s['semantics'][6]
-    yield 'check FILE --json | build FILE -o NEW [--target OS] | spec --json'
     yield 'No '+', '.join(s['unsupported'])
     yield 'limits '+compact(s['limits'])
     yield 'spans '+compact(s['spans'])

@@ -6,7 +6,7 @@ from x64 import *
 from target import *
 from self_link import rebuild_args,require_abi,link_if_needed
 from diagnostics import explain
-from report import report_details
+from report import report_details,begin_errors,next_error,check_success
 from catalog import emit_catalog
 
 def cli(a):
@@ -241,6 +241,13 @@ def cli(a):
     a.store(SP,128,A)
     a.jump("load")
     a.mark("check-build")
+    a.branch(SI,cc.notEqual,5,'normal-check')
+    a.load(C,B,8); a.ripAddress(D,a.wide("check")); a.imported("wcscmp")
+    a.nonzero(A,'normal-check')
+    a.load(C,B,32); a.ripAddress(D,a.wide("--fix-suggestions")); a.imported("wcscmp")
+    a.nonzero(A,'usage'); a.subI(SI,1)
+    a.imm(A,1); a.store(R14,ARENA+86*8,A)
+    a.mark('normal-check')
     a.branch(SI,cc.notEqual,4,"plain-check")
     a.load(C,B,24); a.ripAddress(D,a.wide("--json")); a.imported("wcscmp")
     a.nonzero(A,"usage"); a.subI(SI,1)
@@ -758,6 +765,7 @@ def local(a):
 
 def finish(a,frame):
     a.mark("diagnostic")
+    begin_errors(a,False)
     a.neg(A)
     a.imm(R10,1000)
     a.divide(R10)
@@ -797,6 +805,7 @@ def finish(a,frame):
     a.ripAddress(C,a.literal('{"ok":false,"code":"S%I64d","offset":%I64d,"line":%I64d,"column":%I64d'))
     a.mark("diagnostic-report"); a.imported("printf")
     report_details(a,False)
+    next_error(a,False,120)
     a.ripAddress(C,a.literal('}\n')); a.imported("printf")
     a.imm(A,1)
     a.jump("finish")
@@ -841,16 +850,17 @@ def finish(a,frame):
     a.imm(A,1)
     a.jump("finish")
     a.mark("version")
-    a.ripAddress(C,a.literal("0.2.0-preview.14\n"))
+    a.ripAddress(C,a.literal("0.2.0-preview.15\n"))
     a.imported("printf")
     a.imm(A,0)
     a.jump("finish")
     a.mark("help")
-    a.ripAddress(C,a.literal("Gyeol 0.2.0-preview.14 for Windows x64\n  gyeol --version\n  gyeol context --budget 2000\n  gyeol spec|capabilities|stdlib --json\n  gyeol examples --compact\n  gyeol build FILE.gy -o OUTPUT [--timed] --target linux-x64\n  gyeol rebuild -o NEW.exe                     (from the compiler source root)\n  gyeol check FILE.gy [--json]\n  gyeol build FILE.gy -o NEW.exe [--timed]\n  gyeol run FILE.gy [i64 ...]             (0 to 4 integers)\n  gyeol run-text FILE.gy [TEXT ...]       (up to 64 via arg_text)\n  gyeol check-many FILE.gy [FILE.gy ...]\n  gyeol build-many [--timed] -o NEW.exe FILE.gy [FILE.gy ...]\n  Each many command links 1 to 64 units. fileIndex starts at 1.\n  gyeol test FILE.gy [FILE.gy ...]        (1 to 64 no-argument programs)\n  gyeol explain S305\nA failing assert(bool) stops that program with R008. Tests continue.\nstdin_text reads redirected UTF-8 input once (max 1048576 bytes).\nRun, run-text and test use a new temporary EXE in the current directory.\n"))
+    a.ripAddress(C,a.literal("Gyeol 0.2.0-preview.15 for Windows x64\n  gyeol --version\n  gyeol context --budget 2000\n  gyeol spec|capabilities|stdlib --json\n  gyeol examples --compact\n  gyeol build FILE.gy -o OUTPUT [--timed] --target linux-x64\n  gyeol rebuild -o NEW.exe                     (from the compiler source root)\n  gyeol check FILE.gy [--json [--fix-suggestions]]\n  gyeol build FILE.gy -o NEW.exe [--timed]\n  gyeol run FILE.gy [i64 ...]             (0 to 4 integers)\n  gyeol run-text FILE.gy [TEXT ...]       (up to 64 via arg_text)\n  gyeol check-many FILE.gy [FILE.gy ...]\n  gyeol build-many [--timed] -o NEW.exe FILE.gy [FILE.gy ...]\n  Each many command links 1 to 64 units. fileIndex starts at 1.\n  gyeol test FILE.gy [FILE.gy ...]        (1 to 64 no-argument programs)\n  gyeol explain S305\nA failing assert(bool) stops that program with R008. Tests continue.\nstdin_text reads redirected UTF-8 input once (max 1048576 bytes).\nRun, run-text and test use a new temporary EXE in the current directory.\n"))
     a.imported("printf")
     a.imm(A,0)
     a.jump("finish")
     a.mark("ok")
+    check_success(a,False)
     a.ripAddress(C,a.literal("{\"ok\":true}\n"))
     a.imported("printf")
     a.imm(A,0)
