@@ -10,6 +10,8 @@ temporary storage, record sequences, bit operations, binary64 arithmetic and ver
 Try [nearest-point search with SVG output and Hangul text matching](docs/preview16.md#two-small-applications) after the first build.
 [The backend](docs/backend.md) explains the typed loop representation,
 register allocation, inspection counters and matched comparison runs.
+[Verification](docs/verification16.md) gives raw timing data, memory
+samples, compile-time costs and limitations for Windows and Linux.
 See [the measurement protocol](docs/agent-pilot.md) for the costs that
 remain unknown and [decision criteria](docs/decision.md) for the limits
 of this experiment.
