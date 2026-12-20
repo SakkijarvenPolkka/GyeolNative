@@ -25,9 +25,9 @@ function save(name, bytes, marker, offset) {
   try { withFileRetry(() => renameSync(temp, file)); }
   finally { if (existsSync(temp)) withFileRetry(() => unlinkSync(temp)); }
 }
-const words = 'fn let var if else while return true false i64 bool main str byte_len codepoint_count codepoint_at array_len array_replace break continue for in assert min max array_sum array_contains array_find'.split(' ');
+const words = 'fn let var if else while return true false i64 bool main str byte_len codepoint_count codepoint_at array_len array_replace break continue for in assert min max array_sum array_contains array_find print unit'.split(' ');
 const grammar = Buffer.alloc(words.length * 16);
-assert.equal(words.length,28);
+assert.equal(words.length,30);
 words.forEach((word,i)=>{
   assert.ok(word.length < 16);
   grammar.write(word,i*16,'ascii');
@@ -40,7 +40,7 @@ const profiles = {
 const option = process.argv[2] ?? '--default';
 assert.ok(Object.hasOwn(profiles,option) && process.argv.length <= 3,'Unknown compiler profile');
 const [file,enableLeaf,borrowLeaf] = profiles[option];
-const units=["src/utf8","src/lex","src/arrays","src/computed","src/replace","src/symbols","src/inline","src/utilities","src/expression","src/control","src/packed","src/speed","src/statements"];
+const units=["src/utf8","src/lex","src/arrays","src/computed","src/replace","src/symbols","src/inline","src/utilities","src/expression","src/control","src/packed","src/io","src/speed","src/statements"];
 const core = units.map(name => readFileSync(join(root,name+'.gy'),'utf8')).join('\n') +
   '\nfn enable_leaf()->bool{return '+enableLeaf+';}\n' +
   '\nfn borrow_leaf()->bool{return '+borrowLeaf+';}\n';
@@ -68,5 +68,5 @@ const program = check(core+'\n'+host.join('\n'));
 const functions = program.functions.slice(0,-host.length);
 const image = hostCompiler(functions, targets(), grammar, instructions());
 save(file,image,'GYEOL-SEED',64);
-console.log(JSON.stringify({ok:true,version:'0.2.0-preview.10',enableLeaf,borrowLeaf,backend:'gyeol-stage0-win64',
+console.log(JSON.stringify({ok:true,version:'0.2.0-preview.11',enableLeaf,borrowLeaf,backend:'gyeol-stage0-win64',
   functions:functions.length,bytes:image.length,compiler:join(output,file)}));

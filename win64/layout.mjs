@@ -1,13 +1,13 @@
-// Compact legacy targets are preserved for small programs. Ten more templates
+// Compact legacy targets are preserved for small programs. Twenty-four I/O templates
 // use the same ABI with consecutive 32-byte-aligned functions of measured size.
 import assert from 'node:assert/strict';
 import {Assembler,A,B,BP,C,D,SI,DI,SP,R8,R9,R10,R11,R12,R13,R14,args,cc} from '../bootstrap/x64.mjs';
 import {makePE,textRoom} from './large-pe.mjs';
-import {emitEntry} from '../bootstrap/runtime.mjs';
+import {emitEntry,emitStringsEqual,emitPrint} from './io.mjs';
 import {targets as previousTargets,instructions as previousOps,SLOT_COUNT,SHAPE_SIZE,
-  SHAPES as OLD_SHAPES,OP_COUNT as PREVIOUS_OPS} from './layout-9.mjs';
+  SHAPES as OLD_SHAPES,OP_COUNT as PREVIOUS_OPS} from './layout-10.mjs';
 export {SLOT_COUNT,SHAPE_SIZE};
-export const MAX_IMAGE=textRoom+65536, SHAPES=250, OP_COUNT=1121;
+export const MAX_IMAGE=textRoom+65536, SHAPES=274, OP_COUNT=1122;
 export const MAX_FUNCS=256, MAX_BODY=65536, RAW_END=textRoom+1024;
 export const POOL_SIZE=16384, ARRAY_SIZE=8192;
 export const prologue=Buffer.from('535657415441554156554881ec200400004889cb4889d64c89c74d89cc','hex');
@@ -25,7 +25,7 @@ assert.equal(WORK_SLOT,1048);
 assert.equal(STACK_BUDGET%FRAME_STEP,128);
 assert.equal(WORK_BYTES,16*1024*1024);
 
-// RCX packs the 1-based operator position as line * 10000000 + column.
+// RCX packs [file index,] line and column in base 10,000,000.
 // Given a 1 MiB source, at most seven digits are needed for either.
 // Form one bounded message on the stack and write to standard error.
 // No format-string interpretation or extra DLL dependency.
@@ -43,6 +43,8 @@ function emitFault(a,code='R001') {
     a.store(SP,64+i,R10);
   }
   a.mov(A,C);
+  a.imm(R10,100000000000000n);
+  a.divide(R10);a.mov(R9,A);a.mov(A,D);
   a.imm(R10,10000000);
   a.divide(R10);
   a.mov(R8,A);                     // line
@@ -65,7 +67,12 @@ function emitFault(a,code='R001') {
   a.mem([0x88],D,R11,0,false);
   a.mov(A,R8);
   prependDigits();
-  a.subI(R11,5);                   // cursor is at least rsp+44
+  const simple=a.unique();
+  a.test(R9);a.jumpIf(cc.equal,simple);
+  a.subI(R11,1);a.imm(D,58);a.mem([0x88],D,R11,0,false);
+  a.mov(A,R9);prependDigits();
+  a.mark(simple);
+  a.subI(R11,5);                   // at least rsp+41 for file 64 and 7-digit coordinates
   a.imm(D,Buffer.from(code).readUInt32LE());
   a.mem([0x89],D,R11,0,false);
   a.imm(D,32);
@@ -132,9 +139,10 @@ function appendWorkSection(bytes,table,opt) {
   return rva-bytes.readUInt32LE(table+12)+bytes.readUInt32LE(table+20);
 }
 
-function largeImage(arity,timed){
+function largeImage(arity,timed,unit){
   const a=new Assembler();
-  emitEntry(a,arity,timed);
+  emitEntry(a,arity===5?1:arity,timed,arity===5,unit);
+  const io=[emitStringsEqual(a),emitPrint(a,1),emitPrint(a,2),emitPrint(a,3)];
   const traps=['R001','R004','R006','R007','R008'].map(code=>emitFault(a,code));
   while(a.pos%32) a.emit(0x90);
   const first=a.pos, helpers=a.functions.length;
@@ -149,8 +157,8 @@ function largeImage(arity,timed){
     assert.deepEqual(Buffer.from(a.bytes.slice(f.start,mid)),prologue);
     assert.deepEqual(Buffer.from(a.bytes.slice(mid)),epilogue);
   }
-  const bytes=makePE(a,timed);
-  bytes.write('GYEOL-S10\0',64,'ascii');
+  const bytes=makePE(a,timed,arity===5);
+  bytes.write('GYEOL-S11\0',64,'ascii');
   const opt=bytes.readUInt32LE(60)+24, table=opt+240;
   assert.equal(opt,152);
   assert.equal(bytes.readUInt32LE(table+8),textRoom);
@@ -171,24 +179,25 @@ function largeImage(arity,timed){
   const prefix=bytes.subarray(0,file+first),suffix=bytes.subarray(RAW_END);
   const fields={4:fullSize,8:prefix.length,132:bytes.length,136:bias,144:arrayBias,
     148:POOL_SIZE,152:bytes.length+POOL_SIZE,156:workBias,164:RAW_END,168:helpers,172:pdata};
+  [20,32,44,56].forEach((off,k)=>fields[off]=io[k]+file);
   [104,116,128,140,160].forEach((off,k)=>fields[off]=traps[k]+file);
   return {prefix,suffix,fields};
 }
 
 export function targets(){
-  assert.equal(OLD_SHAPES,240);
+  assert.equal(OLD_SHAPES,250);
   assert.equal(SHAPE_SIZE,176);
   const old=previousTargets(),header=Buffer.alloc(SHAPES*SHAPE_SIZE);
   const boundary=OLD_SHAPES*SHAPE_SIZE;
   old.copy(header,0,0,boundary);
   for(let at=0;at<boundary;at+=SHAPE_SIZE){
-    assert.equal(header.readUInt32LE(at+164),0);
+    assert.equal(header.readUInt32LE(at+164),at<240*SHAPE_SIZE?0:RAW_END);
     header.writeUInt32LE(header.readUInt32LE(at)+header.length-boundary,at);
   }
   const parts=[header,old.subarray(boundary)];
   let offset=header.length+old.length-boundary;
   for(let id=OLD_SHAPES;id<SHAPES;id++){
-    const {fields,prefix,suffix}=largeImage((id%10)>>1,!!(id&1));
+    const {fields,prefix,suffix}=largeImage(((id-OLD_SHAPES)>>1)%6,!!(id&1),id>=OLD_SHAPES+12);
     fields[0]=offset;
     for(const [at,value] of Object.entries(fields))header.writeUInt32LE(value,id*SHAPE_SIZE+Number(at));
     parts.push(prefix,suffix);
@@ -200,7 +209,7 @@ export function targets(){
 // Machine-specific optimizations. Each entry is a checked, fixed instruction
 // sequence of at most 31 bytes. No instruction address is supplied by users.
 export function instructions(){
-  assert.equal(PREVIOUS_OPS,1089);
+  assert.equal(PREVIOUS_OPS,1121);
   const old=previousOps(),table=Buffer.alloc(OP_COUNT*32);
   old.copy(table);
   function op(id,fn){
@@ -211,54 +220,7 @@ export function instructions(){
     table[id*32]=a.pos;
     table.set(a.resolve(0,new Map()),id*32+1);
   }
-  // SSE2 is part of the x64 baseline. R11 points at the header, RCX contains
-  // N/4. The type checker selects these only when there is a full group.
-  op(1089,a=>{
-    a.mov(R11,A);a.load(C,A,0);a.shiftRight(C,2);
-    a.emit(0x66,0x0f,0xef,0xc0,0x66,0x0f,0xef,0xdb); // pxor xmm0, xmm0 and xmm3, xmm3
-  });
-  op(1090,a=>{
-    a.emit(0xf3,0x41,0x0f,0x6f,0x4b,0x08); // movdqu xmm1, [r11+8]
-    a.emit(0xf3,0x41,0x0f,0x6f,0x53,0x18); // movdqu xmm2, [r11+24]
-    a.emit(0x66,0x0f,0xd4,0xc1,0x66,0x0f,0xd4,0xda); // paddq
-    a.addI(R11,32);a.emit(0x48,0xff,0xc9);
-    assert.ok(a.pos+2<128);
-    a.emit(0x75,(-a.pos-2)&255);          // jnz rel8 to the first load
-  });
-  for(let tail=0;tail<4;tail++)op(1091+tail,a=>{
-    a.emit(0x66,0x0f,0xd4,0xc3);          // paddq xmm0, xmm3
-    a.emit(0x66,0x0f,0x70,0xc8,0x4e);     // pshufd xmm1, xmm0, 0x4e
-    a.emit(0x66,0x0f,0xd4,0xc1);          // paddq xmm0, xmm1
-    a.emit(0x66,0x48,0x0f,0x7e,0xc0);     // movq rax, xmm0
-    for(let i=1;i<=tail;i++)a.mem([0x03],A,R11,8*i);
-  });
-  // Signed division truncates toward zero. For powers of two add the low
-  // bits of the sign mask before shifting, undo that bias for the remainder.
-  const sar=(a,reg,k)=>{a.rex(7,reg);a.emit(0xc1,0xf8|(reg&7),k);};
-  for(let k=1;k<=10;k++)for(let mod=0;mod<=1;mod++)op(1095+(k-1)*2+mod,a=>{
-    a.mov(R10,A);sar(a,R10,63);a.arithmetic(4,R10,(1<<k)-1);
-    a.add(A,R10);
-    if(mod){a.arithmetic(4,A,(1<<k)-1);a.sub(A,R10);}
-    else sar(a,A,k);
-  });
-  // For d in {3,5,10}, M=ceil(2^(64+s)/d) fits a positive signed i64.
-  // Compute floor(x*M/2^(64+s)) plus the unsigned sign bit of x. R11
-  // retains the original dividend until the optional remainder step.
-  for(const [id,d,shift] of [[0,3,0],[1,5,1],[2,10,2]]){
-    const divisor=BigInt(d),scale=1n<<BigInt(64+shift),m=(scale+divisor-1n)/divisor;
-    const e=m*divisor-scale;
-    assert.ok(m>0n&&m<(1n<<63n)&&e>0n&&e*(1n<<63n)<=scale);
-    op(1115+id*2,a=>{
-      a.mov(R11,A);a.imm(R10,m);
-      a.emit(0x49,0xf7,0xea);              // imul r10 -> rdx:rax
-      if(shift)sar(a,D,shift);
-      a.mov(A,R11);a.shiftRight(A,63);a.add(A,D);
-    });
-    op(1116+id*2,a=>{
-      a.mulI(A,d);a.sub(R11,A);a.mov(A,R11);
-    });
-  }
+  op(1121,a=>{a.mov(C,A);a.mov(D,R10);}); // text content equality
   assert.ok(table.subarray(0,old.length).equals(old));
-  for(let k=PREVIOUS_OPS;k<OP_COUNT;k++)assert.ok(table[k*32]);
   return table;
 }

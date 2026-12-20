@@ -1,4 +1,4 @@
-// UTF-8 byte positions. Arena 0..33 stores traversal and inlining state. Tokens are
+// UTF-8 byte positions. Arena 0..37 stores traversal and inlining state. Tokens are
 // triples (kind, start, exclusive end) at 1024 + index * 3.
 fn fault(code: i64, pos: i64) -> i64 {
     return -(pos * 1000 + code);
@@ -67,10 +67,10 @@ fn locate(offset: i64, scale: i64) -> i64 {
     return (lo + 1) * scale + offset - base + 1;
 }
 
-fn diagnostic_location(offset: i64) -> i64 { return locate(offset, 10000000); }
+fn diagnostic_location(offset: i64) -> i64 { return local_location(offset); }
 
 fn location(offset: i64) -> i64 {
-    if get(26) != 0 { return diagnostic_location(offset); }
+    if get(26) != 0 { return source_index(offset) * 100000000000000 + diagnostic_location(offset); }
     return locate(offset, 100000);
 }
 

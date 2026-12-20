@@ -13,7 +13,7 @@ const SOURCE_MAX = 1048576;
 const ctx = {cursor:0, limit:8, length:16, timed:24, shape:32, start:40, failed:48, image:64};
 const inputBase = ctx.image + MAX_IMAGE;
 const arenaBase = inputBase + Math.max(SOURCE_MAX,MAX_IMAGE), arrayWord = 1119488;
-const cells = arrayWord + ARRAY_SIZE / 8 + SOURCE_MAX + 1, arrayBase = arenaBase + arrayWord * 8;
+const cells = arrayWord + ARRAY_SIZE / 8 + SOURCE_MAX + 1 + 64*2, arrayBase = arenaBase + arrayWord * 8;
 const poolBase = arenaBase + cells * 8;
 const contextBytes = poolBase + 2 * POOL_SIZE;
 
@@ -30,7 +30,7 @@ function reader(a) {
   a.end(load);
 
   const pattern = a.begin('fn:pattern', [], 0);
-  a.cmpI(C, 28);
+  a.cmpI(C, 30);
   a.jumpIf(cc.aboveEqual, 'row-end');
   a.cmpI(D, 16);
   a.jumpIf(cc.aboveEqual, 'row-end');
@@ -445,7 +445,7 @@ export function hostCompiler(functions, layout, grammar, opcodes) {
   const a = new Assembler();
   const blobs = new Map([['layout', layout], ['grammar', grammar], ['opcodes', opcodes],
     ['packed-prologue', prologue], ['packed-epilogue', epilogue]]);
-  emitCli(a,blobs,{ctx,SOURCE_MAX,MAX_IMAGE,contextBytes,inputBase});
+  emitCli(a,blobs,{ctx,SOURCE_MAX,MAX_IMAGE,contextBytes,inputBase,arenaBase});
   reader(a);
   backend(a);
   for (const fn of functions) new Lower(a, fn, false).emit();

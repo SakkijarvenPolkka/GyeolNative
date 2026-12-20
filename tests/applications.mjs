@@ -32,8 +32,8 @@ export function applications({test,fixture,compile,program,remove,tmp,dir,report
   }
   test('profile identity and help',()=>{
     for(const cc of modes){
-      assert.equal(run(cc,['--version']).out,'0.2.0-preview.10');
-      assert.ok(run(cc,['--help']).out.includes('0.2.0-preview.10'));
+      assert.equal(run(cc,['--version']).out,'0.2.0-preview.11');
+      assert.ok(run(cc,['--help']).out.includes('0.2.0-preview.11'));
     }
   });
   test('hand-written scalar reference loops against closed forms',()=>{

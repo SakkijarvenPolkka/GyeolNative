@@ -1,4 +1,4 @@
-// Dynamic function layout for preview.10. Derived from the deterministic PE32+ image writer for one target: Windows x86-64 console.
+// Dynamic function layout for preview.11. Derived from the deterministic PE32+ image writer for one target: Windows x86-64 console.
 const page = 4096, fileAlignment = 512, textRva = page;
 const base = 0x140000000n;
 const align = (n, step) => Math.ceil(n / step) * step;
@@ -29,9 +29,12 @@ class DataSection {
   }
 }
 
-function imports(data, timed, externals, directories) {
-  const libraries = [['msvcrt.dll', ['__getmainargs', 'printf', '_write', 'exit']]];
-  if (timed) libraries.push(['KERNEL32.dll', ['QueryPerformanceCounter', 'QueryPerformanceFrequency']]);
+function imports(data, timed, externals, directories, wide) {
+  const win=['MultiByteToWideChar','GetStdHandle','GetConsoleMode','WriteConsoleW','WriteFile'];
+  if(timed)win.push('QueryPerformanceCounter','QueryPerformanceFrequency');
+  const crt=[wide?'__wgetmainargs':'__getmainargs','printf','_write','exit','calloc','free','fflush'];
+  if(wide){win.push('WideCharToMultiByte');crt.push('wcslen');}
+  const libraries=[['msvcrt.dll',crt],['KERNEL32.dll',win]];
   const descriptors = data.add(20 * (libraries.length + 1), 4);
   const size = libraries.reduce((n, [, names]) => n + (names.length + 1) * 8, 0);
   const lookup = data.add(size, 8), iat = data.add(size, 8);
@@ -68,7 +71,7 @@ function unwindInfo(data, functions) {
 }
 
 export const textRoom=4*1024*1024;
-export function makePE(asm, timed) {
+export function makePE(asm, timed, wide) {
   if (asm.pos > textRoom) throw new Error("Template too large");
   const directories = new Map(), externals = new Map();
   const data = new DataSection(textRva + textRoom);
@@ -81,7 +84,7 @@ export function makePE(asm, timed) {
   reloc.writeUInt32LE(data.rva, 0);
   reloc.writeUInt32LE(12, 4);
   reloc.writeUInt16LE(0xa000, 8); // IMAGE_REL_BASED_DIR64 at offset zero, then padding
-  imports(data, timed, externals, directories);
+  imports(data, timed, externals, directories, wide);
   for (const [text, key] of asm.data) externals.set(key, data.string(text));
   const pdata = unwindInfo(data, asm.functions);
   const pdataRva = align(data.rva + data.size, page);

@@ -213,7 +213,11 @@ fn atom(level: i64) -> i64 {
         return 3;
     }
     if kind() == 1 {
-        if tk(token + 1) == 40 { return call_expression(level); }
+        if tk(token + 1) == 40 {
+            let result: i64 = call_expression(level);
+            if result == 0 { return fail_at(317, token); }
+            return result;
+        }
         return local_read(0);
     }
     if take(307) {
@@ -290,7 +294,11 @@ fn expression(minimum: i64, level: i64) -> i64 {
                 let rhs: i64 = right_value(prio, level);
                 if rhs < 0 { return rhs; }
                 if rhs != ty { return fail_at(305, second); }
-                ignored = binary_value(op, op_pos);
+                if ty == 3 && get(34) == 1 {
+                    ignored = text_comparison(op);
+                } else {
+                    ignored = binary_value(op, op_pos);
+                }
             }
             if prio == 3 || prio == 4 { ty = 2; }
         }

@@ -1,0 +1,54 @@
+// Searches and positions are Unicode scalar offsets. No normalization.
+// -1 is a sentinel distinct from the valid scalar U+0000.
+fn text_at(s: str, i: i64) -> i64 {
+    if i < 0 || i >= codepoint_count(s) { return -1; }
+    return codepoint_at(s, i);
+}
+
+fn text_space(c: i64) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+fn text_skip_space(s: str, start: i64) -> i64 {
+    var i: i64 = start;
+    while text_space(text_at(s, i)) { i += 1; }
+    return i;
+}
+
+fn text_matches(s: str, part: str, start: i64) -> bool {
+    let n: i64 = codepoint_count(part);
+    if start < 0 || start > codepoint_count(s) - n { return false; }
+    for i in 0..n {
+        if codepoint_at(s, start + i) != codepoint_at(part, i) { return false; }
+    }
+    return true;
+}
+
+fn text_find(s: str, part: str, start: i64) -> i64 {
+    if start < 0 { return -1; }
+    for i in start..(codepoint_count(s) - codepoint_count(part) + 1) {
+        if text_matches(s, part, i) { return i; }
+    }
+    return -1;
+}
+
+fn text_starts(s: str, part: str) -> bool { return text_matches(s, part, 0); }
+
+fn text_ends(s: str, part: str) -> bool {
+    return text_matches(s, part, codepoint_count(s) - codepoint_count(part));
+}
+
+// Non-overlapping matches, including all n+1 boundaries for empty part.
+fn text_count(s: str, part: str) -> i64 {
+    let width: i64 = codepoint_count(part);
+    if width == 0 { return codepoint_count(s) + 1; }
+    var total: i64 = 0;
+    var at: i64 = 0;
+    while at <= codepoint_count(s) - width {
+        let pos: i64 = text_find(s, part, at);
+        if pos < 0 { break; }
+        total += 1;
+        at = pos + width;
+    }
+    return total;
+}

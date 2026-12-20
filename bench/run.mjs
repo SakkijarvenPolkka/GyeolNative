@@ -17,8 +17,8 @@ assert.ok(isAbsolute(python)&&existsSync(python),'Set GYEOL_PYTHON to an install
 const pyArgs=['-I','-B','-S'],bench=join(home,'bench'),script=join(bench,'python.py'),assembler=join(bench,'x64.mjs');
 const pyVersion=run(python,[...pyArgs,'-c','import sys;print(sys.implementation.name, sys.version.split()[0], sys.maxsize.bit_length()+1)']).out;
 assert.match(pyVersion,/^cpython 3\.\d+\.\d+ 64$/);
-assert.equal(run(seed,['--version']).out,'0.2.0-preview.10');
-assert.equal(run(ref,['--version']).out,'0.2.0-preview.10');
+assert.equal(run(seed,['--version']).out,'0.2.0-preview.11');
+assert.equal(run(ref,['--version']).out,'0.2.0-preview.11');
 if(previous)assert.ok(old&&isAbsolute(old)&&existsSync(old),'Set GYEOL_PREVIOUS to the absolute preview.9 executable path');
 if(previous)assert.equal(run(old,['--version']).out,'0.2.0-preview.9');
 const config=probe?{blocks:1,warmups:0,builds:1,pairs:1}:{blocks:3,warmups:1,builds:3,pairs:5};

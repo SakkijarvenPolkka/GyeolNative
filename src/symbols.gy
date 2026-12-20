@@ -60,6 +60,15 @@ fn declare(name: i64, ty: i64, mutable: i64) -> i64 {
     return count;
 }
 
+// unit can occur only after ->. It is a control result, never a stored value.
+fn result_name() -> i64 {
+    if word_is(here(), 29) {
+        let ignored: i64 = advance();
+        return 0;
+    }
+    return type_name();
+}
+
 fn collect() -> i64 {
     var ignored: i64 = 0;
     var next: i64 = 1;
@@ -88,7 +97,10 @@ fn collect() -> i64 {
                 if !take(1) || !take(58) { return missing(); }
                 let param_type: i64 = type_name();
                 if param_type < 0 { return param_type; }
-                if id == 0 && param_type != 1 { return fail_at(308, name); }
+                if id == 0 && param_type != 1 {
+                    if param_type != 3 || count != 0 || kind() != 41 { return fail_at(308, name); }
+                    ignored = put(34, 1);
+                }
                 ignored = put(base + 4 + count * 2, param);
                 ignored = put(base + 5 + count * 2, param_type);
                 count = count + 1;
@@ -97,9 +109,12 @@ fn collect() -> i64 {
         }
         ignored = put(base + 1, count);
         if !take(41) || !take(256) { return missing(); }
-        let result_type: i64 = type_name();
+        let result_type: i64 = result_name();
         if result_type < 0 { return result_type; }
-        if id == 0 && result_type != 1 { return fail_at(308, name); }
+        if id == 0 {
+            if result_type == 0 { ignored = put(37, 1); }
+            if result_type > 1 { return fail_at(308, name); }
+        }
         ignored = put(base + 2, result_type);
         ignored = put(base + 3, here());
         if !take(123) { return missing(); }
@@ -110,6 +125,9 @@ fn collect() -> i64 {
             if kind() == 125 { level = level - 1; }
             if level > 48 { return fail_at(402, here()); }
             ignored = advance();
+        }
+        if get(35) != 0 && source_index(pos(name - 1)) != source_index(pos(here() - 1)) {
+            return fail_at(316, name - 1);
         }
     }
     if get(signature(0)) == 0 { return fail_at(308, here()); }

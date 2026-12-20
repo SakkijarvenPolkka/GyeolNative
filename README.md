@@ -1,76 +1,81 @@
-# 결 · Gyeol 0.2.0-preview.10
+# 결 · Gyeol 0.2.0-preview.11
 
-**Gyeol** is a small statically typed language for Windows x64. Its native compiler reads UTF-8 source, checks types and writes a PE32+ console executable directly. Both the compiler and generated programs run using Windows system libraries. Source builds and the test harness use Node.js.
+Gyeol is a statically typed language that compiles UTF-8 source directly to x86-64 PE32+ console programs for Windows. The compiler and compiled programs use Windows system libraries. The initial source build and test tools use Node.js 24 and its built-in modules.
 
-결은 윈도우 x64용 정적 타입 언어입니다. 컴파일러는 결 소스로 작성한 프런트엔드와 자체 x64 기계어 생성기를 사용합니다. 작은 문법과 위치가 포함된 JSON 진단을 제공하며, 생성된 EXE의 실행에는 별도 언어 런타임 설치가 필요 없습니다.
+결은 Windows x64 기계어를 직접 생성하는 언어입니다. 결로 작성한 렉서와 타입 검사기, 코드 생성기를 사용합니다. 명령행으로 한글이나 식을 받아 여러 소스 파일에 나눈 로직을 실행하고 원하는 결과만 출력할 수 있습니다.
 
 ## Quick start
 
-Use Windows x64 and Node.js 24. Run these commands in the repository root. The build uses Node built-ins only.
+From the repository root on Windows x64, run these commands in PowerShell.
 
-```powershell
+~~~powershell
 node .\bootstrap.mjs
-.\build\gyeol-seed.exe --version
-.\build\gyeol-seed.exe check .\examples\histogram.gy
-.\build\gyeol-seed.exe run .\examples\histogram.gy 10
-.\build\gyeol-seed.exe build .\examples\histogram.gy -o .\build\histogram.exe
-.\build\histogram.exe 10
-node .\tests\run.mjs
-```
+$cc = '.\build\gyeol-seed.exe'
+& $cc --version
+& $cc run-text .\examples\echo.gy '결🌱'
+& $cc run .\examples\packing.gy 48 150 7
+& $cc test .\examples\selftest.gy
+~~~
 
-Both executions print `23`. The compiler creates a new destination and refuses to overwrite existing files. Choose a fresh output name for another build. Only run trusted sources and executables. Programs run as ordinary Windows processes.
+The first program prints the original text, its UTF-8 byte length `7` and its Unicode scalar count `2`. The knapsack program prints `1038`. Only run trusted sources. Generated programs are ordinary Windows processes.
 
-## New in preview.10
+## Build an expression calculator
 
-The compiler handles up to **256 functions, 1 MiB of UTF-8 source, 262,144 tokens and 65,536 generated body bytes per function**, subject to an overall 4 MiB code section. Larger inputs use a two-pass layout with forward calls and per-function Windows unwind records. The optimizer can reuse a private array destination, vectorize integer array sums with SSE2 and specialize signed division by common positive constants.
+~~~powershell
+$files = @('examples\calc.gy', 'stdlib\text.gy', 'stdlib\decimal.gy', 'stdlib\expression.gy')
+& $cc check-many @files
+& $cc build-many -o .\build\calc.exe @files
+.\build\calc.exe '2 + 3 * (9 - 4)'
+~~~
 
-| Example | Run from the repository root | Output |
-|---|---|---:|
-| [Expression parser](examples/parser.gy) | `.\build\gyeol-seed.exe run .\examples\parser.gy 2` | 13 |
-| [0/1 knapsack](examples/packing.gy) | `.\build\gyeol-seed.exe run .\examples\packing.gy 48 150 7` | 1038 |
-| [Minimum grid cost](examples/route.gy) | `.\build\gyeol-seed.exe run .\examples\route.gy 70 120 11` | 1397 |
+The result is `17`. The executable accepts further expressions without recompiling. The compiler always creates a new file. Choose an unused name for another build. The [calculator](examples/calc.gy) calls a [recursive parser](stdlib/expression.gy) with explicit error positions and a depth bound. It evaluates integer operators only.
 
-[Implementation details](docs/IMPLEMENTATION.md) · [Next steps](docs/NEXT.md) · [Raw data and benchmark methodology](bench/RESULTS.md)
+## Language
 
-On one Windows x64 laptop the eight tested workloads took 2.30–5.93 times as long in the CPython implementations as in the generated executables, based on median end-to-end process time. Compilation is measured separately. For 120 million iterations, median compute times were 77.57 ms for Gyeol and 80.42 ms for a hand-written scalar x64 sum. For the square sum the corresponding times were 80.82 ms and 74.85 ms. These results describe the linked programs, inputs and hardware. They do not predict a general speed ranking.
-
-## A program
-
-```text
-fn main(n: i64) -> i64 {
-    var counts: [i64; 4] = [0; 4];
-    for i in 0..n {
-        let k: i64 = i % 4;
-        counts = array_replace(counts, k, counts[k] + 1);
-    }
-    assert(array_sum(counts) == max(0, n));
-    return counts[0];
+~~~text
+fn show(s: str) -> unit {
+    print(s);
+    print(codepoint_count(s));
 }
-```
 
-The upper endpoint is excluded. With input `10`, the result is `3`. Array lengths participate in the type. Replacement has value semantics, so previously assigned values remain independent. Signed integer addition, subtraction and multiplication wrap to 64 bits.
+fn main(s: str) -> unit {
+    if s == "" { return; }
+    show(s);
+}
+~~~
 
-## Compiler and tools
+- `main` accepts a single `str` or zero to four `i64` arguments. Its result is `i64` for a final decimal line or `unit` for explicit output only. Procedures can return early with `return;`.
+- Values include signed wrapping 64-bit integers, booleans, immutable UTF-8 strings and fixed-length integer arrays. Functions, loops, short-circuit conditions, bounded recursion and checked access are supported.
+- `check-many` and `build-many` combine up to 64 explicit source files in one function namespace. The limit is 1 MiB including boundary bytes, 262,144 tokens, 256 functions and a 4 MiB code section. Errors include the one-based input file index, original file byte offset, line and byte column.
+- The source library provides [text search](stdlib/text.gy), [checked decimal parsing](stdlib/decimal.gy) and [integer expressions](stdlib/expression.gy). See the [library guide](docs/LIBRARY.md) and [examples](examples).
 
-| Path | Contents |
+[Grammar](docs/grammar.ebnf) · [Machine-readable examples and limits](docs/language.json) · [Language guide](docs/COMPATIBILITY.md) · [CLI](docs/CLI.md) · [Diagnostics](docs/ERRORS.md)
+
+## Verify
+
+~~~powershell
+node .\tests\run.mjs
+node .\bench\verify-multiply.mjs
+node .\bench\verify.mjs
+~~~
+
+The first command builds three compiler profiles, runs the language and source library tests, inspects native images and checks independent processes in two shells without Node on PATH. The benchmark verifiers check stored observations and generated code. The [current multiplication experiment](bench/MULTIPLY.md) kept the default code generator because the change fell within the variation of an unchanged control. The [preview.10 Python and x64 comparison](bench/RESULTS.md) is historical data for its listed workloads, inputs and laptop.
+
+## Project map
+
+| Directory | Purpose |
 |---|---|
-| [src](src) | Lexer, signatures, type checking, control flow and code generation written in Gyeol |
-| [bootstrap](bootstrap) | Stage-zero parser, x64 instruction encoder and Windows image support |
-| [win64](win64) | Native compiler host, PE layouts and machine instruction templates |
-| [examples](examples) | Small executable programs |
-| [tests](tests) | Source diagnostics, executable results and cross-profile checks |
-| [editor](editor) | Optional TextMate syntax and snippets for VS Code |
+| [src](src) | Lexer, type checking, lowering and code generation written in Gyeol |
+| [bootstrap](bootstrap) | Stage-zero parser, x64 assembler and Windows image support |
+| [win64](win64) | Windows host, console, calling convention and PE layouts |
+| [stdlib](stdlib) | Source library units linked from the command line |
+| [tests](tests) | Execution, differential, boundary and diagnostic checks |
+| [editor](editor) | Optional TextMate grammar and VS Code snippets |
 
-See the [grammar](docs/grammar.ebnf), [machine-readable language description](docs/language.json), [Korean language guide](docs/COMPATIBILITY.md), [CLI](docs/CLI.md) and [diagnostics](docs/ERRORS.md). The JSON file includes runnable examples. The tests compile and execute those examples on Windows.
+## Limits and contributing
 
-## Scope
+This preview targets Windows x64. Namespaced imports, user-defined structures, variable-size collections, general file I/O and complete self-hosting are still open work. See [implementation notes](docs/IMPLEMENTATION.md) and [next steps](docs/NEXT.md).
 
-This is a preview compiler for local arithmetic and data processing. It supports signed `i64`, `bool`, immutable UTF-8 strings, fixed-size integer arrays, branches, loops, functions and bounded recursion. Its entry point accepts zero to four integer arguments and prints one signed integer. The compiler checks array and text accesses, stack depth and division by zero. It does not yet provide modules, user-defined structures, variable-sized collections, general file I/O or other CPU targets. Full self-hosting remains a project goal.
-
-## Contributing
-
-Build and run the tests above before submitting changes. Include a small reproducer and the expected result or diagnostic. For performance changes, compare equivalent output, separate compilation from execution and record the machine and sample counts. Keep compiled binaries and personal machine reports out of commits.
-
-## License
+Run the tests before contributing. Include a small reproducer with expected results or diagnostics. For performance changes, record equivalent output, the machine, input and sample counts, and separate compilation, whole-process execution and computation. Keep binaries and personal machine reports out of commits.
 
 [MIT](LICENSE) © 2026 Gyeol contributors.

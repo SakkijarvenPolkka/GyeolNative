@@ -19,12 +19,14 @@ export const diagnostics={
   "S305": "Type mismatch. Check argument, operand and return types, array lengths, and bool conditions.",
   "S306": "Unknown function. Check spelling and add a declaration if needed.",
   "S307": "Wrong argument count. Check the function signature.",
-  "S308": "Define one main function with zero to four i64 parameters and an i64 return value.",
+  "S308": "Define one main function with zero to four i64 parameters or one str parameter. Return i64 or unit.",
   "S309": "A function can reach its end without returning. Add a return on every path.",
   "S310": "Unreachable statement after return, break, continue or a terminal conditional.",
   "S312": "Indexed assignment is unsupported. Use xs = array_replace(xs, index, value) on a var binding.",
   "S314": "break must appear inside a for or while loop.",
   "S315": "continue must appear inside a for or while loop.",
+  "S316": "A function cannot span source files. Keep the full declaration and body in one file.",
+  "S317": "A unit procedure yields no value. Call it as a statement. Only unit procedures allow a bare return.",
   "S401": "Source or token limit exceeded. Use at most 1048576 bytes and 262144 tokens including end of file.",
   "S402": "Nesting is too deep. Split the expression or nested blocks into smaller pieces.",
   "S403": "Too many live locals. The 32 slots include parameters and two slots per active for loop.",
@@ -42,23 +44,29 @@ export const diagnostics={
   "S505": "The local runner could not verify or start its newly built program. Check the working directory.",
   "S506": "The local runner could not remove its temporary executable. Check the path in the diagnostic.",
   "R001": "Division or remainder by zero. Validate the divisor before using it.",
-  "R002": "Wrong number of command line integers. Match the main signature.",
+  "R002": "Wrong number of command line arguments. Match the main signature.",
   "R003": "Expected a signed i64 decimal integer. Check the digits and range.",
   "R004": "Call stack limit reached. Reduce recursion or use an iterative algorithm.",
   "R005": "The Windows performance counter is unavailable. Try an untimed build.",
   "R006": "Code point index out of range. Use 0 <= i < codepoint_count(s), in Unicode scalars.",
   "R007": "Array index out of range. Use 0 <= i < array_len(xs) for reads and replacements.",
-  "R008": "Assertion failed. Inspect the bool expression at the indicated line and UTF-8 byte column."
+  "R008": "Assertion failed. Inspect the bool expression at the indicated line and UTF-8 byte column.",
+  "R009": "Invalid Windows UTF-16 text argument or insufficient input storage.",
+  "R010": "Could not write program output. Check standard output and available memory."
 };
 
 export const help=[
-  'Gyeol 0.2.0-preview.10 for Windows x64',
+  'Gyeol 0.2.0-preview.11 for Windows x64',
   '  gyeol-seed --version',
   '  gyeol-seed check FILE.gy',
   '  gyeol-seed build FILE.gy -o NEW.exe [--timed]',
   '  gyeol-seed run FILE.gy [i64 ...]             (0 to 4 integers)',
+  '  gyeol-seed run-text FILE.gy TEXT             (one Unicode argument)',
+  '  gyeol-seed check-many FILE.gy [FILE.gy ...]',
+  '  gyeol-seed build-many [--timed] -o NEW.exe FILE.gy [FILE.gy ...]',
+  '  Each many command links 1 to 64 units. fileIndex starts at 1.',
   '  gyeol-seed test FILE.gy [FILE.gy ...]        (1 to 64 no-argument programs)',
   '  gyeol-seed explain S305',
   'A failing assert(bool) stops that program with R008. Tests continue.',
-  'Run and test use a new temporary EXE in the current directory.'
+  'Run, run-text and test use a new temporary EXE in the current directory.'
 ].join('\n');

@@ -1,7 +1,8 @@
-(* Gyeol 0.2.0-preview.10. Validate the entire source as UTF-8 before lexing.
+(* Gyeol 0.2.0-preview.11. Validate the entire source as UTF-8 before lexing.
    Outside string tokens, whitespace and // line comments separate tokens. *)
 program     = { function } ;
-function    = "fn", name, "(", [ parameters ], ")", "->", type, block ;
+function    = "fn", name, "(", [ parameters ], ")", "->", result, block ;
+result      = type | "unit" ;
 parameters  = parameter, { ",", parameter } ;
 parameter   = name, ":", type ;
 type        = "i64" | "bool" | "str" | array_type ;
@@ -11,7 +12,7 @@ array       = "[", [ expression, ( { ",", expression } | ";", number ) ], "]" ;
    [] has type [i64; 0]. [value; N] evaluates value once even for N=0.
    Decimal lists with an optional minus on each item retain the static pool. *)
 block       = "{", { statement }, "}" ;
-statement   = declaration | assignment | condition | loop | range | jump | assertion | return ;
+statement   = declaration | assignment | condition | loop | range | jump | assertion | output | procedure | return ;
 declaration = ("let" | "var"), name, ":", type, "=", expression, ";" ;
 assignment  = name, ("=" | "+=" | "-=" | "*=" | "/=" | "%="), expression, ";" ;
 condition   = "if", expression, block, [ "else", block ] ;
@@ -19,10 +20,15 @@ loop        = "while", expression, block ;
 range       = "for", name, "in", expression, "..", expression, block ;
 jump        = ("break" | "continue"), ";" ;
 assertion   = "assert", "(", expression, ")", ";" ;
-(* Only the five new statement words above are contextual, not globally reserved.
+output      = "print", "(", expression, ")", ";" ;
+procedure   = name, "(", [ arguments ], ")", ";" ;
+(* A standalone procedure call requires a unit result. A user procedure
+   named print or assert supersedes the corresponding statement.
+   print accepts i64, bool or str. unit occurs only as a result type.
    The range endpoints are signed i64. The upper value is excluded.
    The iteration variable does not exist in either endpoint. *)
-return      = "return", expression, ";" ;
+return      = "return", [ expression ], ";" ;
+(* unit permits a bare return or fall-through. Other functions return a value on every path. *)
 expression  = or ;
 or          = and, { "||", and } ;
 and         = equality, { "&&", equality } ;

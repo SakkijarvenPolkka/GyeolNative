@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {prologue,epilogue} from '../win64/layout.mjs';
 // Inspect the on-disk PE independently from the compiler's offset calculations.
-export function inspectPacked(bytes,count,arity,timed){
+export function inspectPacked(bytes,count,arity,timed,io=false){
   const u16=p=>bytes.readUInt16LE(p),u32=p=>bytes.readUInt32LE(p);
   const pe=u32(60),opt=pe+24,table=opt+u16(pe+20);
-  assert.equal(bytes.toString('ascii',64,73),'GYEOL-S10');
+  assert.equal(bytes.toString('ascii',64,73),io?'GYEOL-S11':'GYEOL-S10');
   assert.equal(bytes.toString('ascii',pe,pe+4),'PE\0\0');
   assert.equal(u16(pe+4),0x8664);assert.equal(u16(opt),0x20b);
   assert.equal(u16(pe+6),7);assert.equal(u32(opt+32),4096);assert.equal(u32(opt+36),512);
@@ -34,7 +34,7 @@ export function inspectPacked(bytes,count,arity,timed){
   assert.equal(u32(opt+12),work.virtual);
   assert.equal(u32(opt+136),pdata.rva);
   assert.equal(u32(opt+152),reloc.rva);
-  const helpers=arity===0?6:7, records=helpers+count;
+  const helpers=(arity===0?6:7)+(io?4:0), records=helpers+count;
   assert.equal(u32(opt+140),12*records);
   assert.ok(bytes.subarray(pdata.raw+12*records,pdata.raw+pdata.size).every(x=>x===0));
   assert.ok(bytes.includes(Buffer.from('QueryPerformanceCounter\0'))===timed);

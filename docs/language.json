@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0-preview.10",
+  "version": "0.2.0-preview.11",
   "name": "Gyeol",
   "displayName": "결",
   "target": "windows-x86_64-pe32+",
@@ -40,6 +40,8 @@
       "S312",
       "S314",
       "S315",
+      "S316",
+      "S317",
       "S401",
       "S402",
       "S403",
@@ -63,21 +65,41 @@
       "R005",
       "R006",
       "R007",
-      "R008"
-    ]
+      "R008",
+      "R009",
+      "R010"
+    ],
+    "fileIndex": "one based argument order in check-many and build-many for source diagnostics",
+    "runtimeLocation": "Rnnn [fileIndex:]line:column for annotated traps, on stderr"
   },
   "entry": {
     "name": "main",
-    "parameters": "i64",
-    "arity": [
-      0,
-      1,
-      2,
-      3,
-      4
+    "parameters": [
+      {
+        "type": "i64",
+        "arity": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "type": "str",
+        "arity": [
+          1
+        ]
+      }
     ],
-    "returns": "i64",
-    "output": "signed decimal line",
+    "returns": [
+      "i64",
+      "unit"
+    ],
+    "output": {
+      "i64": "signed decimal line after explicit prints",
+      "unit": "explicit prints only"
+    },
     "successExit": 0,
     "toolFailureExit": 1,
     "runtimeFailureExit": 2
@@ -108,7 +130,32 @@
       "test",
       "SOURCE.gy"
     ],
-    "testBatchMax": 64
+    "testBatchMax": 64,
+    "run-text": [
+      "run-text",
+      "SOURCE.gy",
+      "TEXT"
+    ],
+    "check-many": [
+      "check-many",
+      "A.gy",
+      "B.gy"
+    ],
+    "build-many": [
+      "build-many",
+      "-o",
+      "OUTPUT.exe",
+      "A.gy",
+      "B.gy"
+    ],
+    "build-many-timed": [
+      "build-many",
+      "--timed",
+      "-o",
+      "OUTPUT.exe",
+      "A.gy",
+      "B.gy"
+    ]
   },
   "limits": {
     "sourceBytes": 1048576,
@@ -128,7 +175,10 @@
     "userFrameBytes": 1120,
     "callBudgetBytes": 524288,
     "codeSectionBytes": 4194304,
-    "codeSectionIncludesRuntime": true
+    "codeSectionIncludesRuntime": true,
+    "sourceUnits": 64,
+    "combinedBytes": "Sum of raw source file sizes plus one LF per boundary",
+    "quotedRunTextUnitsWithTerminator": 32600
   },
   "types": {
     "i64": {
@@ -153,6 +203,12 @@
       "valueSemantics": true,
       "indexBase": 0,
       "replacement": "array_replace"
+    },
+    "unit": {
+      "resultOnly": true,
+      "implicitFallThrough": true,
+      "allowBareReturn": true,
+      "allowStorage": false
     }
   },
   "keywords": [
@@ -174,9 +230,11 @@
     "in",
     "break",
     "continue",
-    "assert"
+    "assert",
+    "print",
+    "unit"
   ],
-  "builtinResolution": "user function first, then builtin fallback",
+  "builtinResolution": "Expressions resolve a declared function before a builtin. Standalone calls must return unit. A user procedure named print or assert takes precedence over the corresponding statement.",
   "builtins": {
     "byte_len": {
       "params": [
@@ -351,8 +409,8 @@
     "element assignment",
     "user-defined structs",
     "enums",
-    "modules",
-    "heap strings",
+    "namespaces and imports",
+    "user allocated strings",
     "variable-length arrays",
     "user file I/O",
     "pointers",
@@ -373,12 +431,63 @@
       "functionAlignment": 32,
       "fileAlignment": 512,
       "privateFrameWords": 4480,
-      "exprPasses": 2
+      "exprPasses": 2,
+      "alwaysFor": [
+        "str main input",
+        "unit main",
+        "print statement",
+        "explicit multi-file link"
+      ]
     }
   },
   "valueSemantics": {
     "integers": "signed wrapping i64, division truncates toward zero, remainder has the dividend sign",
     "arrays": "immutable records, independent bindings, replacement returns a new value",
     "strings": "immutable UTF-8, Unicode scalars, no normalization"
+  },
+  "procedureContracts": [
+    {
+      "name": "print",
+      "source": "fn main(s:str)->unit{print(s);print(s==\"결\");print(7);}",
+      "args": [
+        "결"
+      ],
+      "stdout": "결\ntrue\n7\n"
+    },
+    {
+      "name": "early-return",
+      "source": "fn say(n:i64)->unit{if n==0{return;}print(n);}fn main()->unit{say(0);say(-2);}",
+      "args": [],
+      "stdout": "-2\n"
+    },
+    {
+      "name": "text",
+      "source": "fn main(s:str)->i64{return byte_len(s)*10+codepoint_count(s);}",
+      "args": [
+        "결🙂"
+      ],
+      "stdout": "72\n"
+    }
+  ],
+  "library": {
+    "sourceOnly": true,
+    "text": [
+      "text_at",
+      "text_space",
+      "text_skip_space",
+      "text_matches",
+      "text_find",
+      "text_starts",
+      "text_ends",
+      "text_count"
+    ],
+    "decimal": [
+      "decimal_digit",
+      "decimal_parse"
+    ],
+    "expression": [
+      "calculate",
+      "calc_reason"
+    ]
   }
 }
