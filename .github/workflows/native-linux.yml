@@ -36,80 +36,42 @@ jobs:
           ref: db9ebfcc55d6dfce42ff842c5608f60305c4fd10
           path: review
           persist-credentials: false
-      - name: Build the compiler from source
-        run: python3 -I -B -S bootstrap/assemble.py linux
-      - name: Relink both native compilers from a single checked compiler core
-        run: python3 -I -B -S bootstrap/portable.py --write
-      - name: Reproduce the arena limit and span with the baseline compiler
-        run: |
-          python3 -I -B -S ../baseline/native/bootstrap/assemble.py linux
-          python3 -I -B -S tests/reproduction.py "$GITHUB_WORKSPACE/baseline/native/build/gyeol-linux-x64"
-      - name: Check all preview 14 images and reproduce suggestion ambiguity
-        run: |
-          python3 -I -B -S ../previous/native/bootstrap/assemble.py linux
-          python3 -I -B -S tests/targets.py --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64"
-      - name: Reproduce shadowing, compatibility and incomplete error recovery
-        run: |
-          python3 -I -B -S ../review/native/bootstrap/assemble.py linux
-          python3 -I -B -S tests/review.py --baseline "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64"
-          python3 -I -B -S tests/review.py
-      - name: Rebuild twice with an empty PATH and test a grammar change
-        run: python3 -I -B -S tests/isolated_linux.py
-      - name: Compile, check both formats and run Linux programs
-        run: python3 -I -B -S tests/targets.py
-      - name: Verify assertions, UTF-8 spans and machine contracts
-        run: |
-          python3 -I -B -S tests/spec.py
-          python3 -I -B -S tests/diagnostics.py
-          python3 -I -B -S tests/assist.py
-          python3 -I -B -S tests/kernels.py
-      - name: Exercise OS services, string storage and diagnostic boundaries
-        run: |
-          python3 -I -B -S tests/services.py
-          python3 -I -B -S tests/reproduction.py
-          python3 -I -B -S tests/builders.py
-          python3 -I -B -S tests/textindex.py
-      - name: Check the calling convention and the register-resident loop
-        run: python3 -I -B -S tests/residency.py
-      - name: Verify extended inputs, stack limits and unwind data
-        run: |
-          python3 -I -B -S tests/scale.py
-          python3 -I -B -S tests/pages.py
-          python3 -I -B -S tests/records.py
-          python3 -I -B -S tests/modules.py
-          python3 -I -B -S tests/compact.py
-          python3 -I -B -S tests/query.py
-          python3 -I -B -S tests/transactions.py
-          python3 -I -B -S bench/tokens.py
-      - name: Check reproducible archives and bootstrap from a fresh source ZIP
-        run: python3 -I -B -S tests/packages.py
-      - name: Measure identical UTF-8 inputs against preview 14
-        run: python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64" --repeat 21
       - name: Get the indexed slice implementation for a single-scalar A/B
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: d94f2d64300f69246c76c1d6beedb143ac25b546
           path: peer
           persist-credentials: false
-      - name: Measure the single-scalar shortcut with a two-scalar control
-        run: |
-          python3 -I -B -S ../peer/native/bootstrap/assemble.py linux
-          python3 -I -B -S bench/replay.py --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
-          python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin stdin_direct stdin_window
-      - name: Measure fixed work across eight and nine interleaved streams
-        run: python3 -I -B -S bench/cursors.py --previous "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" --repeat 21
       - name: Get the indexed implementation before small copy specialization
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: 379783763f9f86a64496a47ad89f273ed1f122ab
           path: cursor
           persist-credentials: false
-      - name: Compare short ranges with identical input streams
+      - name: Build the compiler from source
+        run: python3 -I -B -S bootstrap/assemble.py linux
+      - name: Relink both native compilers from a single checked compiler core
+        run: python3 -I -B -S bootstrap/portable.py --write
+      - name: Build the pinned reference compilers
         run: |
-          python3 -I -B -S ../cursor/native/bootstrap/assemble.py linux
-          python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/cursor/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin_window stdin
-      - name: Check benchmark outputs and clocks
-        run: python3 -I -B -S bench/feedback.py --repeat 1 --size 65537
+          for tree in baseline previous review peer cursor
+          do
+            python3 -I -B -S "../$tree/native/bootstrap/assemble.py" linux
+          done
+      - name: Run regressions, defect replays, portable archives and rebuilds
+        run: |
+          python3 -I -B -S tests/run.py \
+            --pre-fix "$GITHUB_WORKSPACE/baseline/native/build/gyeol-linux-x64" \
+            --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64" \
+            --review "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" \
+            --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
+      - name: Measure identical UTF-8 inputs against preview 14
+        run: python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64" --repeat 21
+      - name: Compare indexed slices with the updated runtime
+        run: python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin stdin_direct stdin_window
+      - name: Measure fixed work across eight and nine interleaved streams
+        run: python3 -I -B -S bench/cursors.py --previous "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" --repeat 21
+      - name: Compare short ranges with identical input streams
+        run: python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/cursor/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin_window stdin
       - name: Compare native, C++ and assembly on one runner
-        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/Moblie-Codex-and-Claude-code'
         run: python3 -I -B -S bench/feedback.py --cpp --repeat 21

@@ -49,3 +49,55 @@ Gyeol core from source. The Windows host uses a pinned separate platform object.
 with an integrity check. It is input to the assembler.
 
 The older preview.11 release is preserved at the repository root.
+
+## Offline release builds
+
+In a portable ZIP, start in the included native directory. The compiler is
+ready to run. On Linux, extract with an archive tool that preserves Unix
+executable mode. On Windows, keep platform/windows-x64.gyl alongside the
+sources when using rebuild. The CLI itself is in build.
+
+~~~sh
+./build/gyeol-linux-x64 --version
+./build/gyeol-linux-x64 context --budget 2000
+./build/gyeol-linux-x64 check examples/compact.gy --json --fix-suggestions
+./build/gyeol-linux-x64 build examples/compact.gy -o build/compact
+./build/compact 100
+~~~
+
+The half-open loop sums 0 through 99 and prints 4950. Use
+`.\build\gyeol.exe` and an output path ending in .exe on Windows.
+
+After a native bootstrap on either host, the following commands run
+without downloading packages. Use python on Windows.
+
+~~~sh
+python3 -I -B -S bootstrap/catalog.py --check
+python3 -I -B -S bootstrap/portable.py
+python3 -I -B -S tests/run.py
+python3 -I -B -S bootstrap/package.py --write
+~~~
+
+The portable linker compiles platform/sources.txt with the host Gyeol
+compiler, links that same checked core to both platform prefixes and
+requires byte identity with the current host compiler. The release test
+compares repeated packaging runs, extracts fresh source and portable
+trees, rebuilds and exercises the host CLI with an empty PATH. The
+independent Windows and Linux runs must agree on the archive digests.
+Cross-building the first ELF seed on Windows alone cannot establish this.
+
+The test runner reports a count per suite, optional comparisons that
+were skipped, and any failure. Pass --vocab, --previous, --pre-fix,
+--review and --peer to include local reference data. Run tests/run.py
+--help for the matching revisions. The runner reports the Windows shell
+checks separately because that suite counts rebuilds and tool absence
+independently.
+
+The ZIP files under build/packages use the allowlist in
+platform/distribution.txt and contain SHA256SUMS. Source archives have
+no compiler executable. The initial assembler, release scripts, optional
+project driver and test harness still use Python. The native core can
+rebuild itself using the fixed platform components. The platform layer
+does not yet bootstrap fully from Gyeol.
+
+See [verification](docs/verification.md) and [next work](docs/next.md).

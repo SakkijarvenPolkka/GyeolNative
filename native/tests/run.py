@@ -1,0 +1,61 @@
+"""Run the offline suite locally and print machine-readable results."""
+from pathlib import Path
+from time import perf_counter_ns
+import argparse,json,subprocess,sys
+ROOT=Path(__file__).resolve().parents[1]
+WIN=sys.platform=='win32'
+
+def main():
+    cli=argparse.ArgumentParser(description=__doc__)
+    for opt,helptext in [('previous','24849fc host compiler'),('pre-fix','e3df2bb host compiler'),
+                         ('review','db9ebfc host compiler'),('peer','d94f2d6 host compiler'),
+                         ('vocab','local o200k_base vocabulary')]:
+        cli.add_argument('--'+opt,type=Path,help=helptext)
+    args=cli.parse_args()
+    if not (ROOT/'build'/('gyeol.exe' if WIN else 'gyeol-linux-x64')).is_file():
+        cli.error('bootstrap the native compiler first')
+    start=perf_counter_ns()
+    counted={};verified=[];failed=[];skipped=[]
+    def execute(name,script,*opts,category='current'):
+        try:
+            p=subprocess.run([sys.executable,'-I','-B','-S',ROOT/script,*opts],cwd=ROOT,
+                             capture_output=True,timeout=300)
+            if p.returncode or p.stderr:
+                print(json.dumps(dict(suite=name,ok=False,exit=p.returncode,
+                                      log=(p.stdout+p.stderr)[-2500:].decode('utf8','replace'))),flush=True)
+                failed.append(name)
+                return
+            row=json.loads(p.stdout.splitlines()[-1])
+            print(json.dumps(dict(suite=name,category=category,report=row)),flush=True)
+            if category!='current' or name=='isolated':
+                verified.append(name)
+            else:
+                count=row.get('passed',row.get('historyChecks'))
+                if type(count)!=int or count<1: raise ValueError('expected a positive check count')
+                counted[name]=count
+        except (ValueError,OSError,subprocess.SubprocessError,IndexError) as e:
+            failed.append(name)
+            print(json.dumps(dict(suite=name,ok=False,error=str(e))),flush=True)
+    if WIN and not (ROOT/'build'/'gyeol-linux-x64').exists():
+        subprocess.run([sys.executable,'-I','-B','-S',ROOT/'bootstrap/assemble.py','linux'],
+                       cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
+    tests=['targets','isolated' if WIN else 'isolated_linux','spec','diagnostics','assist','review',
+           'kernels','services','reproduction','builders','textindex','residency','scale','pages',
+           'records','modules','compact','query','transactions','packages','evidence']
+    if WIN: tests.append('history')
+    for name in tests: execute(name,'tests/'+name+'.py')
+    vocab=['--vocab',args.vocab.resolve()] if args.vocab else []
+    if not vocab: skipped.append('sourceTokenCounts')
+    execute('tokens','bench/tokens.py',*vocab)
+    for name,path,script,opts in [('previous',args.previous,'tests/targets.py',['--previous']),
+                                  ('preFix',args.pre_fix,'tests/reproduction.py',[]),
+                                  ('reviewBaseline',args.review,'tests/review.py',['--baseline'])]:
+        if path: execute(name,script,*opts,path.resolve(),category='baseline')
+        else: skipped.append(name)
+    if args.peer: execute('replay','bench/replay.py','--peer',args.peer.resolve(),*vocab,category='replay')
+    else: skipped.append('replay')
+    print(json.dumps(dict(ok=not failed,host=sys.platform,checks=sum(counted.values()),suites=counted,
+                          separate=verified,failed=failed,optionalSkipped=skipped,elapsedNs=perf_counter_ns()-start)))
+    return int(bool(failed))
+
+if __name__=='__main__': raise SystemExit(main())
