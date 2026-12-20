@@ -95,21 +95,23 @@ fn string_call(name: i64, level: i64) -> i64 {
         id = id + 1;
     }
     if id > 15 { return fail_at(306, name); }
+    var arity:i64 = 1;
+    if id == 15 { arity = 2; }
     var ignored: i64 = put(0, name + 2);
-    if kind() == 41 { return fail_at(307, name); }
+    if kind() == 41 { return arity_error(name, arity); }
     let first: i64 = here();
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if ty != 3 { return fail_at(305, first); }
+    if ty != 3 { return mismatch(first, 3, ty, name * 8 + 1); }
     if id == 15 {
-        if kind() == 41 { return fail_at(307, name); }
+        if kind() == 41 { return arity_error(name, arity); }
         if !take(44) { return missing(); }
-        if kind() == 41 { return fail_at(307, name); }
+        if kind() == 41 { return arity_error(name, arity); }
         ignored = emit(128 + level, 0);
         let index: i64 = here();
         let arg: i64 = expression(1, level + 1);
         if arg < 0 { return arg; }
-        if arg != 1 { return fail_at(305, index); }
+        if arg != 1 { return mismatch(index, 1, arg, name * 8 + 2); }
         ignored = emit(224 + level, 0);
         // Unsigned i < count rejects every negative signed index as well.
         let in_range: i64 = emit(1067, 0);
@@ -121,13 +123,14 @@ fn string_call(name: i64, level: i64) -> i64 {
     } else {
         ignored = emit(1065 + id - 13, 0);
     }
-    if kind() == 44 { return fail_at(307, name); }
+    if kind() == 44 { return arity_error(name, arity); }
     if !take(41) { return missing(); }
     return 1;
 }
 
 fn call_expression(level: i64) -> i64 {
     let name: i64 = here();
+    if word_is(name, 22) { return fail_at(317, name); }
     let target: i64 = find_function(name);
     if target < 0 {
         if keyword_at(pos(name), token_end(name), 16) { return array_length(name, level); }
@@ -159,7 +162,7 @@ fn call_expression(level: i64) -> i64 {
     if kind() != 41 {
         var more: bool = true;
         while more {
-            if i >= count { return fail_at(307, name); }
+            if i >= count { return arity_error(name, count); }
             let first: i64 = here();
             var ty: i64 = 0;
             if direct && kind() == 1 {
@@ -177,13 +180,13 @@ fn call_expression(level: i64) -> i64 {
                     ignored = emit(128 + level + i, 0);
                 }
             }
-            if ty != get(fn_data + 5 + i * 2) { return fail_at(305, first); }
+            if ty != get(fn_data + 5 + i * 2) { return mismatch(first, get(fn_data + 5 + i * 2), ty, name * 8 + i + 1); }
             i = i + 1;
             more = take(44);
         }
     }
     if !take(41) { return missing(); }
-    if i != count { return fail_at(307, name); }
+    if i != count { return arity_error(name, count); }
     i = 0;
     while !direct && i < count {
         ignored = emit(320 + i * 96 + level + i, 0);
@@ -240,14 +243,14 @@ fn atom(level: i64) -> i64 {
         if kind() == 2 { return literal(true, 0); }
         let inner: i64 = expression(7, level + 1);
         if inner < 0 { return inner; }
-        if inner != 1 { return fail_at(305, token + 1); }
+        if inner != 1 { return mismatch(token + 1, 1, inner, 0); }
         ignored = emit(2, 0);
         return 1;
     }
     if take(33) {
         let inner: i64 = expression(7, level + 1);
         if inner < 0 { return inner; }
-        if inner != 2 { return fail_at(305, token + 1); }
+        if inner != 2 { return mismatch(token + 1, 2, inner, 0); }
         ignored = emit(3, 0);
         return 2;
     }
@@ -280,22 +283,22 @@ fn expression(minimum: i64, level: i64) -> i64 {
         var ignored: i64 = advance();
         let second: i64 = here();
         if prio <= 2 {
-            if ty != 2 { return fail_at(305, start); }
+            if ty != 2 { return mismatch(start, 2, ty, 0); }
             var branch: i64 = 14;
             if prio == 1 { branch = 15; }
             let skip_other: i64 = emit(branch, 0);
             let next: i64 = expression(prio + 1, level + 1);
             if next < 0 { return next; }
-            if next != 2 { return fail_at(305, second); }
+            if next != 2 { return mismatch(second, 2, next, 0); }
             ignored = fix(skip_other, pc());
         } else {
             // No array comparison until value equality is explicitly defined.
-            if ty >= 4 { return fail_at(305, start); }
-            if prio != 3 && ty != 1 { return fail_at(305, start); }
+            if ty >= 4 { return mismatch(start, -2, ty, 0); }
+            if prio != 3 && ty != 1 { return mismatch(start, 1, ty, 0); }
             if !fast_division(op, -1) {
                 let rhs: i64 = right_value(prio, level);
                 if rhs < 0 { return rhs; }
-                if rhs != ty { return fail_at(305, second); }
+                if rhs != ty { return mismatch(second, ty, rhs, 0); }
                 if ty == 3 && (get(34) == 1 || get(38) == 1) {
                     ignored = text_comparison(op);
                 } else {

@@ -28,16 +28,19 @@ fn utility_id(name: i64) -> i64 {
 
 // 23 min, 24 max, 25 array_sum, 26 array_contains, 27 array_find.
 fn utility_call(name: i64, level: i64, id: i64) -> i64 {
+    var arity:i64 = 2;
+    if id == 25 { arity = 1; }
     var ignored: i64 = put(0, name + 2);
-    if kind() == 41 { return fail_at(307, name); }
+    if kind() == 41 { return arity_error(name, arity); }
     let first: i64 = here();
     let left: i64 = expression(1, level + 1);
     if left < 0 { return left; }
     if (id < 25 && left != 1) || (id >= 25 && left < 4) {
-        return fail_at(305, first);
+        if id < 25 { return mismatch(first, 1, left, name * 8 + 1); }
+        return mismatch(first, -1, left, name * 8 + 1);
     }
     if id == 25 {
-        if kind() == 44 { return fail_at(307, name); }
+        if kind() == 44 { return arity_error(name, arity); }
         if !take(41) { return missing(); }
         if left >= 20 && fast_pass() {
             // At least 16 elements. Only complete groups of four use SSE2.
@@ -49,15 +52,15 @@ fn utility_call(name: i64, level: i64, id: i64) -> i64 {
         }
         return 1;
     }
-    if kind() == 41 { return fail_at(307, name); }
+    if kind() == 41 { return arity_error(name, arity); }
     if !take(44) { return missing(); }
-    if kind() == 41 { return fail_at(307, name); }
+    if kind() == 41 { return arity_error(name, arity); }
     ignored = emit(128 + level, 0);
     let second: i64 = here();
     let right: i64 = expression(1, level + 1);
     if right < 0 { return right; }
-    if right != 1 { return fail_at(305, second); }
-    if kind() == 44 { return fail_at(307, name); }
+    if right != 1 { return mismatch(second, 1, right, name * 8 + 2); }
+    if kind() == 44 { return arity_error(name, arity); }
     if !take(41) { return missing(); }
     ignored = emit(224 + level, 0);
     if id < 25 {

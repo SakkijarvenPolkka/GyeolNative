@@ -94,12 +94,37 @@ def read_tables():
     assert [header[250][n] for n in (2,26,29,42)]==[3552,2117,2389,10]
     return layout,ops
 
+def kernel_ops(ops):
+    # IDs after 1121 are an extension of the immutable template table.
+    # No compiler operation copies arbitrary source bytes into executable code.
+    def add(raw):
+        assert 1<=len(raw)<=31
+        ops.extend(bytes([len(raw)])+raw+bytes(31-len(raw)))
+    addresses=[b'\x41',b'\x4a',b'\x50',b'\x59']  # xmm0..3, rcx/rdx/r8/r9 + disp8
+    for i,m in enumerate(addresses):
+        add(b'\xf3'+(b'\x41' if i>=2 else b'')+b'\x0f\x6f'+m+b'\x08')
+    for i,m in enumerate(addresses):
+        for lane in range(8):
+            add(b'\x66'+(b'\x41' if i>=2 else b'')+b'\x0f\xc4'+m+bytes([8+lane*8,lane]))
+    for lane in range(8):
+        add(bytes.fromhex('660fc5c8')+bytes([lane])+bytes.fromhex('49894b')+bytes([8+lane*8]))
+    for raw in ('f3410f7f4308','c3','89df','31c0','29f7','0f43c7','89f8','89f0',
+                '01f0','29f0','0fafc6','21f0','09f0','31f0'):
+        add(bytes.fromhex(raw))
+    assert len(ops)==1180*32
+    for opcode in (0xd9,0xdd,0xf9,0xfd,0xd5,0xdb,0xeb,0xef,0x75,0x6f):
+        for dst in range(6):
+            for src in range(6):
+                add(bytes([0x66,0x0f,opcode,0xc0+8*dst+src]))
+    assert len(ops)==1540*32
+
 def embed(a):
     words=(PLATFORM/'words.txt').read_text('ascii').split()
-    assert len(words)==35 and all(0<len(w)<16 for w in words)
+    assert len(words)==89 and all(0<len(w)<32 for w in words)
     layout,ops=read_tables()
+    kernel_ops(ops)
     a.blob('layout',layout)
-    a.blob('grammar',b''.join(w.encode().ljust(16,b'\0') for w in words))
+    a.blob('grammar',b''.join(w.encode().ljust(32,b'\0') for w in words))
     a.blob('opcodes',ops)
     a.blob('packed-prologue',PROLOGUE)
     a.blob('packed-epilogue',EPILOGUE)

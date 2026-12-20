@@ -1,0 +1,67 @@
+// Extra data is written only on the terminal error path. The reported
+// interval is half-open in physical UTF-8 bytes. No source text is emitted
+// except an ASCII identifier already accepted by the lexer.
+fn mismatch(at:i64, expected:i64, actual:i64, context:i64)->i64 {
+    var name:i64 = get(signature(get(1)));
+    if context != 0 { name = context / 8; }
+    var end:i64 = token_end(at);
+    if here() > at { end = token_end(here() - 1); }
+    var ignored:i64 = put(52, token_end(name) - pos(name));
+    ignored = put(53, pos(name));
+    ignored = put(54, expected);
+    ignored = put(55, actual);
+    ignored = put(56, context % 8);
+    ignored = put(57, local_offset(pos(at)));
+    ignored = put(58, local_offset(end));
+    ignored = put(59, 0);
+    return fail_at(305, at);
+}
+
+// Count the complete argument list, including unparsed arguments. Nested
+// calls and array literals cannot increment the outer argument count.
+fn arity_error(name:i64, expected:i64)->i64 {
+    var i:i64 = name + 2;
+    var depth:i64 = 0;
+    var actual:i64 = 0;
+    var first:i64 = i;
+    var bad:i64 = -1;
+    var end:i64 = 0;
+    while i <= get(5) {
+        let t:i64 = tk(i);
+        if t == 0 || t == 125 || t == 123 { return fail_at(201, i); }
+        if depth == 0 && (t == 44 || t == 41) {
+            if i != first {
+                actual = actual + 1;
+                if actual == expected + 1 {
+                    bad = first;
+                    end = token_end(i - 1);
+                }
+            } else {
+                if t == 44 || first != name + 2 { return fail_at(204, i); }
+            }
+            if t == 41 {
+                if bad < 0 {
+                    bad = i;
+                    end = pos(i);
+                }
+                var arg:i64 = actual + 1;
+                if actual > expected { arg = expected + 1; }
+                var ignored:i64 = put(52, token_end(name) - pos(name));
+                ignored = put(53, pos(name));
+                ignored = put(54, expected);
+                ignored = put(55, actual);
+                ignored = put(56, arg);
+                ignored = put(57, local_offset(pos(bad)));
+                ignored = put(58, local_offset(end));
+                ignored = put(59, 1);
+                return fail_at(307, bad);
+            }
+            first = i + 1;
+        }
+        if t == 40 || t == 91 { depth = depth + 1; }
+        if t == 41 || t == 93 { depth = depth - 1; }
+        if depth < 0 { return fail_at(201, i); }
+        i = i + 1;
+    }
+    return fail_at(201, get(5));
+}

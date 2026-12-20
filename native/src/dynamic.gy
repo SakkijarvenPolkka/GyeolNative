@@ -20,19 +20,19 @@ fn dynamic_call(name: i64, level: i64, id: i64) -> i64 {
     var ignored: i64 = put(0, name + 2);
     var i: i64 = 0;
     while i < count {
-        if kind() == 41 { return fail_at(307, name); }
+        if kind() == 41 { return arity_error(name, count); }
         if i > 0 && !take(44) { return missing(); }
-        if kind() == 41 { return fail_at(307, name); }
+        if kind() == 41 { return arity_error(name, count); }
         let token: i64 = here();
         let ty: i64 = expression(1, level + i + 1);
         if ty < 0 { return ty; }
         var expected: i64 = 1;
         if id == 31 || (id == 32 && i == 0) { expected = 3; }
-        if ty != expected { return fail_at(305, token); }
+        if ty != expected { return mismatch(token, expected, ty, name * 8 + i + 1); }
         ignored = emit(128 + level + i, 0);
         i = i + 1;
     }
-    if kind() != 41 && (count == 0 || kind() == 44) { return fail_at(307, name); }
+    if kind() != 41 && (count == 0 || kind() == 44) { return arity_error(name, count); }
     if !take(41) { return missing(); }
     // Save all arguments before assigning any volatile argument registers.
     i = 0;

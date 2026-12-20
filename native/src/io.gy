@@ -6,6 +6,9 @@ fn extended_layout() -> bool {
 }
 
 fn call_statement(name: i64) -> i64 {
+    // An unqualified assertion is always the checked intrinsic. Preserve
+    // old declarations for source compatibility, never call a shadow.
+    if word_is(name, 22) { return assertion(); }
     let target: i64 = find_function(name);
     if target >= 0 && get(signature(target) + 2) == 0 {
         let result: i64 = call_expression(0);
@@ -13,7 +16,6 @@ fn call_statement(name: i64) -> i64 {
         if !take(59) { return missing(); }
         return 0;
     }
-    if word_is(name, 22) { return assertion(); }
     if word_is(name, 28) { return emit_print(); }
     if target < 0 { return fail_at(306, name); }
     return fail_at(317, name);
@@ -23,12 +25,12 @@ fn emit_print() -> i64 {
     if get(36) == 0 { return -596; }
     let name: i64 = here();
     var ignored: i64 = put(0, name + 2);
-    if kind() == 41 { return fail_at(307, name); }
+    if kind() == 41 { return arity_error(name, 1); }
     let arg: i64 = here();
     let ty: i64 = expression(1, 0);
     if ty < 0 { return ty; }
-    if ty >= 4 { return fail_at(305, arg); }
-    if kind() == 44 { return fail_at(307, name); }
+    if ty >= 4 { return mismatch(arg, -2, ty, name * 8 + 1); }
+    if kind() == 44 { return arity_error(name, 1); }
     if !take(41) || !take(59) { return missing(); }
     ignored = emit(1056, 0);
     ignored = fix(emit(16, 0), address(1 + ty));

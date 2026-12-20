@@ -1,0 +1,25 @@
+// 125000 iterations check 1000000 lanes independently against scalar i64.
+// Return a negative one-based lane number at the first mismatch.
+fn main(rounds:i64)->i64 {
+    var state:i64 = 42;
+    var total:i64 = 0;
+    for k in 0..rounds {
+        var a:[i64;8] = [0;8];
+        var b:[i64;8] = [0;8];
+        var c:[i64;8] = [0;8];
+        for l in 0..8 {
+            state = state * 48271 % 2147483647;
+            a = array_replace(a, l, state % 65536);
+            state = state * 48271 % 2147483647;
+            b = array_replace(b, l, state % 65536);
+            state = state * 48271 % 2147483647;
+            c = array_replace(c, l, state % 65536);
+        }
+        let result:[i64;8] = damage(a, b, c);
+        for i in 0..8 {
+            if result[i] != max(0, a[i] - b[i] - c[i]) { return -(k * 8 + i + 1); }
+            total += result[i];
+        }
+    }
+    return total;
+}

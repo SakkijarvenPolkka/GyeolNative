@@ -122,6 +122,7 @@ fn lex() -> i64 {
     if valid < 0 { return valid; }
     var p: i64 = 0;
     var index: i64 = 0;
+    var machine: i64 = 0;
     var ignored: i64 = 0;
     if peek(0) == 239 && peek(1) == 187 && peek(2) == 191 { p = 3; }
     while true {
@@ -130,12 +131,24 @@ fn lex() -> i64 {
         let c: i64 = peek(p);
         var kind: i64 = 0;
         if index >= 262144 { return fault(401, first); }
+        if machine == 3 && c != 125 && c >= 0 {
+            // Machine literals are unambiguous two-hex-digit tokens.
+            let hi: i64 = hex_digit(c);
+            let lo: i64 = hex_digit(peek(p + 1));
+            if hi < 0 || lo < 0 || word_byte(peek(p + 2)) { return fault(322, p); }
+            kind = 1000 + hi * 16 + lo;
+            p = p + 2;
+        }
         if c == 34 {
             kind = 3;
             p = read_string(first, index);
             if p < 0 { return p; }
         }
-        if c >= 0 && c != 34 {
+        if c == 64 && keyword_at(p + 1, p + 17, 67) && !word_byte(peek(p + 17)) {
+            kind = 64;
+            p = p + 1;
+        }
+        if c >= 0 && kind == 0 {
             if digit(c) {
                 kind = 2;
                 while digit(peek(p)) { p = p + 1; }
@@ -154,6 +167,20 @@ fn lex() -> i64 {
                         kind = c;
                         p = p + 1;
                     }
+                }
+            }
+        }
+        if machine == 3 {
+            if kind == 125 { machine = 0; }
+        } else {
+            if machine == 2 && kind == 123 {
+                machine = 3;
+            } else {
+                if machine == 1 && kind == 1 && keyword_at(first, p, 39) {
+                    machine = 2;
+                } else {
+                    machine = 0;
+                    if kind == 1 && keyword_at(first, p, 37) { machine = 1; }
                 }
             }
         }

@@ -73,6 +73,12 @@ fn collect() -> i64 {
     var ignored: i64 = 0;
     var next: i64 = 1;
     while kind() != 0 {
+        var contract: i64 = 0;
+        if take(64) {
+            contract = here();
+            let checked: i64 = read_contract();
+            if checked < 0 { return checked; }
+        }
         if !take(300) { return missing(); }
         let name: i64 = here();
         if !take(1) { return missing(); }
@@ -117,7 +123,20 @@ fn collect() -> i64 {
         }
         ignored = put(base + 2, result_type);
         ignored = put(base + 3, here());
+        ignored = put(base + 15, contract);
         if !take(123) { return missing(); }
+        if kernel_mode(here()) != 0 {
+            ignored = put(26, 1);
+            if result_type >= 4 {
+                ignored = put(11, 1);
+                ignored = put(19, 1);
+            }
+        } else {
+            if contract != 0 { return fail_at(324, contract); }
+        }
+        if contract != 0 && get(35) != 0 && source_index(pos(contract)) != source_index(pos(name)) {
+            return fail_at(316, contract);
+        }
         var level: i64 = 1;
         while level != 0 {
             if kind() == 0 { return missing(); }

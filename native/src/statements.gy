@@ -5,7 +5,7 @@ fn conditional() -> i64 {
     let first: i64 = here();
     let test: i64 = expression(1, 0);
     if test < 0 { return test; }
-    if test != 2 { return fail_at(305, first); }
+    if test != 2 { return mismatch(first, 2, test, 0); }
     let otherwise: i64 = emit(14, 0);
     let yes: i64 = block();
     if yes < 0 { return yes; }
@@ -57,7 +57,7 @@ fn loop_block() -> i64 {
     let top: i64 = pc();
     let test: i64 = expression(1, 0);
     if test < 0 { return test; }
-    if test != 2 { return fail_at(305, start); }
+    if test != 2 { return mismatch(start, 2, test, 0); }
     let out: i64 = emit(14, 0);
     let body: i64 = loop_body();
     if body < 0 { return body; }
@@ -79,7 +79,7 @@ fn declaration(mutable: i64) -> i64 {
     let first: i64 = here();
     let value: i64 = expression(1, 0);
     if value < 0 { return value; }
-    if value != ty { return fail_at(305, first); }
+    if value != ty { return mismatch(first, ty, value, 0); }
     if !take(59) { return missing(); }
     let slot: i64 = declare(name, ty, mutable);
     if slot < 0 { return slot; }
@@ -127,7 +127,7 @@ fn update_register(slot: i64) -> i64 {
         ignored = put(0, rhs);
         let ty: i64 = expression(1, 0);
         if ty < 0 { return ty; }
-        if ty != 1 { return fail_at(305, rhs); }
+        if ty != 1 { return mismatch(rhs, 1, ty, 0); }
         if !take(59) { return missing(); }
         ignored = emit(920 + slot, 0);
         return 1;
@@ -140,7 +140,7 @@ fn assignment() -> i64 {
     let slot: i64 = find_local(name);
     if slot < 0 { return fail_at(303, name); }
     if tk(name + 1) == 91 {
-        if get(binding(slot) + 1) < 4 { return fail_at(305, name + 1); }
+        if get(binding(slot) + 1) < 4 { return mismatch(name + 1, -1, get(binding(slot) + 1), 0); }
         return fail_at(312, name + 1);
     }
     if get(binding(slot) + 2) == 0 { return fail_at(304, name); }
@@ -157,7 +157,7 @@ fn assignment() -> i64 {
     let value: i64 = expression(1, 0);
     ignored = put(31, 0);
     if value < 0 { return value; }
-    if value != get(binding(slot) + 1) { return fail_at(305, first); }
+    if value != get(binding(slot) + 1) { return mismatch(first, get(binding(slot) + 1), value, 0); }
     if !take(59) { return missing(); }
     if get(32) == 1 {
         ignored = put(32, 0);
@@ -194,7 +194,7 @@ fn statement() -> i64 {
         let first: i64 = here();
         let value: i64 = expression(1, 0);
         if value < 0 { return value; }
-        if value != get(signature(get(1)) + 2) { return fail_at(305, first); }
+        if value != get(signature(get(1)) + 2) { return mismatch(first, get(signature(get(1)) + 2), value, 0); }
         if !take(59) { return missing(); }
         let site: i64 = emit(13, 0);
         let ignored: i64 = fix(site, get(3));
@@ -242,6 +242,8 @@ fn lower(id: i64) -> i64 {
         if slot < 0 { return slot; }
         i = i + 1;
     }
+    let mode: i64 = kernel_mode(here() + 1);
+    if mode != 0 { return lower_kernel(id, base, mode); }
     let result: i64 = block();
     if result < 0 { return result; }
     if get(base + 2) == 0 {

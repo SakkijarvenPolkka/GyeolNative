@@ -1,0 +1,162 @@
+// Verified x86-64 leaf functions. The private ABI contains only registers.
+// The normal wrapper owns saved registers, argument conversion and result storage.
+// Contract state 40..51 and register liveness 60..69 are local to lowering one leaf.
+fn hex_digit(c:i64)->i64 {
+    if c >= 48 && c <= 57 { return c - 48; }
+    if c >= 65 && c <= 70 { return c - 55; }
+    if c >= 97 && c <= 102 { return c - 87; }
+    return -1;
+}
+
+fn word_range(token:i64, first:i64, last:i64)->i64 {
+    var i:i64 = first;
+    while i <= last {
+        if word_is(token, i) { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn kernel_mode(at:i64)->i64 {
+    if tk(at + 1) != 1 { return 0; }
+    if word_is(at, 35) || word_is(at, 88) { return 1; }
+    if word_is(at, 36) { return 2; }
+    if word_is(at, 37) { return 3; }
+    return 0;
+}
+
+fn read_contract()->i64 {
+    let start:i64 = here();
+    if !word_is(start, 67) { return fail_at(323, start); }
+    var ignored:i64 = advance();
+    if !take(123) { return fail_at(323, here()); }
+    var i:i64 = 44;
+    while i < 52 {
+        ignored = put(i, 0);
+        i = i + 1;
+    }
+    ignored = put(41, 65536);
+    ignored = put(42, 0);
+    if kind() == 125 { return fail_at(323, here()); }
+    while !take(125) {
+        let key:i64 = word_range(here(), 68, 75);
+        if key < 0 || get(key - 24) != 0 { return fail_at(323, here()); }
+        ignored = put(key - 24, 1);
+        ignored = advance();
+        if !take(58) { return fail_at(323, here()); }
+        if key == 68 {
+            if !word_is(here(), 39) { return fail_at(324, here()); }
+            ignored = advance();
+        } else {
+            if key <= 71 {
+                if kind() != 2 { return fail_at(323, here()); }
+                let status:i64 = read_integer(false);
+                if status < 0 { return status; }
+                if key == 69 { ignored = put(41, get(17)); }
+            } else {
+                if kind() != 307 && kind() != 308 { return fail_at(323, here()); }
+                if key == 75 && kind() == 307 { ignored = put(42, 1); }
+                ignored = advance();
+            }
+        }
+        if take(44) { ignored = 0; }
+    }
+    return 0;
+}
+
+// The wrapper loads array arguments in left-to-right order. For [i64;2],
+// each word already contains four lanes. For [i64;8], take low 16 bits
+// independently and zero-extend each result. No read beyond an array.
+fn kernel_wrapper(id:i64, base:i64, ty:i64)->i64 {
+    let count:i64 = get(base + 1);
+    if count < 1 || (ty != 6 && ty != 12 && ty != 1) || (ty == 1 && count != 2) {
+        return fail_at(320, get(base));
+    }
+    var i:i64 = 0;
+    var ignored:i64 = 0;
+    while i < count {
+        if get(base + 5 + i * 2) != ty { return fail_at(320, get(base + 4 + i * 2)); }
+        if ty == 6 { ignored = emit(1122 + i, 0); }
+        if ty == 12 {
+            var lane:i64 = 0;
+            while lane < 8 {
+                ignored = emit(1126 + 8 * i + lane, 0);
+                lane = lane + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if ty == 1 { ignored = emit(1168, 0); }
+    // The leaf begins immediately after the fixed 18-byte epilogue.
+    // First pass measures. The second pass binds this checked rel32.
+    ignored = fix(emit(16, 0), get(3) + 18);
+    if ty != 1 {
+        let out:i64 = reserve_array(ty - 4, get(base));
+        if out < 0 { return out; }
+        ignored = emit(1075, out);
+        if ty == 6 {
+            ignored = emit(1166, 0);
+        } else {
+            i = 0;
+            while i < 8 {
+                ignored = emit(1158 + i, 0);
+                i = i + 1;
+            }
+        }
+        ignored = emit(0, ty - 4);
+        ignored = emit(1079, 0);
+    }
+    return end_function(id);
+}
+
+fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
+    let ty:i64 = get(base + 2);
+    let count:i64 = get(base + 1);
+    let contract:i64 = get(base + 15);
+    var ignored:i64 = 0;
+    if contract != 0 {
+        ignored = put(0, contract);
+        let checked:i64 = read_contract();
+        if checked < 0 { return checked; }
+    }
+    ignored = put(0, get(base + 3) + 2);
+    if mode == 3 {
+        if !word_is(here(), 39) { return fail_at(324, here()); }
+    } else {
+        if ty == 1 {
+            if !word_is(here(), 76) { return fail_at(320, here()); }
+        } else {
+            if !word_is(here(), 38) { return fail_at(320, here()); }
+        }
+    }
+    ignored = advance();
+    if !take(123) { return missing(); }
+    let wrapper:i64 = kernel_wrapper(id, base, ty);
+    if wrapper < 0 { return wrapper; }
+    let start:i64 = pc();
+    if start < 0 { return fail_at(405, get(base)); }
+    if get(27) != 0 && start != get(3) + 18 { return fault(501, 0); }
+    var i:i64 = 60;
+    while i < 70 {
+        ignored = put(i, 0);
+        if mode != 1 && i >= 64 && i < 64 + count { ignored = put(i, 1); }
+        i = i + 1;
+    }
+    var result:i64 = 0;
+    if mode == 1 {
+        result = value_kernel(ty);
+    } else {
+        result = register_kernel(mode, ty);
+    }
+    if result < 0 { return result; }
+    if !take(125) || !take(125) { return fail_at(322, here()); }
+    let end:i64 = emit(1167, 0);
+    if end <= start { return fail_at(405, get(base)); }
+    if contract != 0 {
+        if end - start > get(41) { return fail_at(324, contract); }
+        if get(42) != 0 && (ty == 1 || end == start + 1) { return fail_at(324, contract); }
+    }
+    // Keep leaf code outside wrapper unwind entries and subsequent functions.
+    ignored = put(28, (end + 31) / 32 * 32);
+    return 0;
+}

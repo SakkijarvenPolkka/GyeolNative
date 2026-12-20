@@ -17,12 +17,12 @@ def runtime(a):
     a.end(frame)
 
     frame=a.begin("fn:pattern",[],0)
-    a.cmpI(C,35)
+    a.cmpI(C,89)
     a.jumpIf(cc.aboveEqual,"row-end")
-    a.cmpI(D,16)
+    a.cmpI(D,32)
     a.jumpIf(cc.aboveEqual,"row-end")
     a.ripAddress(R10,"grammar")
-    a.mulI(C,16)
+    a.mulI(C,32)
     a.add(C,D)
     a.add(C,R10)
     a.loadByte(A,C)
@@ -357,6 +357,8 @@ def runtime(a):
     a.imported("memcpy")
     a.mov(A,B)
     a.addI(A,18)
+    # A private, register-only leaf may follow the wrapper, outside its unwind range.
+    a.store(R14,0,A)
     a.addI(A,31)
     a.shiftRight(A,5)
     a.mulI(A,32)
@@ -475,7 +477,7 @@ def runtime(a):
     # Bounded instruction table. Only typed operands can reach this emitter.
 
     frame=a.begin("fn:emit",[B,SI,DI],0)
-    a.cmpI(C,1122)
+    a.cmpI(C,1540)
     a.jumpIf(cc.aboveEqual,"R_L28")
     a.mov(SI,C)
     a.mov(DI,D)

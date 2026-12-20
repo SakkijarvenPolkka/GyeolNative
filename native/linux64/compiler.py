@@ -10,6 +10,7 @@ from self_link import link_services
 from seed import core_object
 from platform13 import word
 from diagnostics import DIAGNOSTICS
+from report import report_details
 import json
 
 VERSION='0.2.0-preview.14'
@@ -171,6 +172,7 @@ def reports(a):
     a.message(',"fileIndex":'); number(FILE)
     a.mark('single-error'); a.message(',"offset":'); number(LOCAL)
     a.message(',"line":'); number(LOC); a.message(',"column":'); number(OFFSET)
+    report_details(a,True)
     a.message('}\n'); a.quit(1)
     a.mark('ok'); a.message('{"ok":true}\n'); a.quit(0)
     for label,code in [('usage','S500'),('io','S501'),('exists','S503'),('unknown','S504'),

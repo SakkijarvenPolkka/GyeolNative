@@ -1,0 +1,68 @@
+"""The native CLI, not a source emulator, produces every diagnostic here."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import run
+import json,sys
+root=Path(__file__).resolve().parents[1]
+win=sys.platform=='win32'
+cc=root/'build'/('gyeol.exe' if win else 'gyeol-linux-x64')
+n=0
+def invoke(*args,code=0):
+    global n
+    p=run(args,cwd=tmp,input=b'',capture_output=True,timeout=15)
+    assert p.returncode==code,(args,p.returncode,p.stdout,p.stderr)
+    n+=1
+    return p
+with TemporaryDirectory(prefix='p0-',dir=root/'build') as folder:
+    tmp=Path(folder)
+    def write(body,file='main.gy'):
+        p=tmp/file
+        p.write_bytes(body.encode())
+        return p
+    for i,helper in enumerate(['','fn assert(ok:bool)->unit{}','fn assert(ok:bool)->bool{return true;}']):
+        a=write('fn main()->unit{assert(false);}')
+        out=tmp/(str(i)+'.exe')
+        if i:
+            b=write(helper,'lib.gy')
+            invoke(cc,'build-many','-o',out,a,b)
+        else: invoke(cc,'build',a,'-o',out)
+        p=invoke(out,code=2)
+        assert p.stderr.startswith(b'R008 ') and not p.stdout
+    s='fn assert(x:bool)->bool{return true;} fn main()->i64{if assert(false) {return 1;} return 0;}'
+    assert json.loads(invoke(cc,'check',write(s),code=1).stdout)['code']=='S317'
+    def inspect(src,symbol,index,want,got,span,code='S305',lib=None):
+        path=write(src)
+        args=['check-many',write(lib,'rules.gy'),path] if lib else ['check',path,'--json']
+        p=invoke(cc,*args,code=1)
+        assert not p.stderr
+        data=json.loads(p.stdout)
+        assert data['code']==code and data['symbol']==symbol and data['argIndex']==index,data
+        assert data['expected']==want and data['actual']==got and data['hint'],data
+        if lib: assert data['fileIndex']==2
+        r=data['span']
+        assert r['start']==data['offset'] and r['start']<=r['end']<=len(src.encode()),data
+        assert src.encode()[r['start']:r['end']].decode()==span,(data,span)
+        return data
+    d='fn double(n: i64) -> i64 {\n    return n * 2;\n}\n\n'
+    main='fn main() -> i64 {\n    return double(false);\n}'
+    example=inspect(d+main,'double',1,'i64','bool','false')
+    assert (example['line'],example['column'])==(6,19)
+    bom='\ufeff// 결🌱\r\n'
+    nested=inspect(bom+main.replace('false','str_concat("결", "🌱")'),'double',1,'i64','str','str_concat("결", "🌱")',lib=d)
+    assert (nested['line'],nested['column'])==(3,19)
+    inspect(d+main.replace('false',''), 'double',1,1,0,'','S307')
+    inspect(d+main.replace('false','1,max(1,2),[7,8]'), 'double',2,1,3,'max(1,2)','S307')
+    inspect('fn main()->unit{print(true,2);}','print',2,1,2,'2','S307')
+    inspect('fn main()->unit{assert();}','assert',1,1,0,'','S307')
+    inspect('fn main()->unit{assert(123);}','assert',1,'bool','i64','123')
+    inspect('fn main()->i64{return array_len(false);}','array_len',1,'[i64;N]','bool','false')
+    inspect('fn main()->i64{return codepoint_at("👋",false);}','codepoint_at',2,'i64','bool','false')
+    inspect('fn main()->i64{return max(1,false);}','max',2,'i64','bool','false')
+    inspect('fn main()->i64{return true;}','main',None,'i64','bool','true')
+    inspect('fn main()->i64{let a:[i64;2]=[1,2,3];return 0;}','main',None,'[i64;2]','[i64;3]','[1,2,3]')
+    inspect('fn main()->unit{let a:str=str_slice("결",0);}','str_slice',3,3,2,'','S307')
+    inspect('fn main()->unit{let a:str=stdin_text(42);}','stdin_text',1,0,1,'42','S307')
+    longer='q'*128
+    inspect((d+main).replace('double',longer),longer,1,'i64','bool','false')
+    assert json.loads(invoke(cc,'check',write(d+main.replace('false','21')),'--json').stdout)=={'ok':True}
+    print(json.dumps(dict(passed=n,shadowedAssertion='R008',example=example,nested=nested)))
