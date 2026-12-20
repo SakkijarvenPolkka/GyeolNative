@@ -1,8 +1,8 @@
 # Preview 16 verification
 
-Measurements use commit 03d09254429648a80a0f9530004114f46c113feb and the released
+Measurements use commit 26f2e434654ee37d0a8ac6852412beed35401a90 and the released
 Preview 15 control f420e85. The Linux measurements come from GitHub
-Actions run 50629791003. The Windows measurements use a separate
+Actions run 50631581034. The Windows measurements use a separate
 local x64 machine. The later evidence and documentation commit must
 reproduce both native compiler hashes. No result here establishes a
 general speed ratio against another language or an agent cost advantage.
@@ -46,39 +46,39 @@ leave end-to-end time unchanged on short programs.
 ## Windows x86-64
 
 On Windows 11 with AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD.
-Compiler SHA-256 is 1f8e6c603a332ac01bfee36fad6ce2aae673d1ae6996686b7555c49741deb40a.
+Compiler SHA-256 is 80dbd1e55fef6c2c92f387d0d9b60527287f35604f5c0675ffceeeeb1d41bbe7.
 See [body bytes, inputs, hashes and raw clocks](windows-backend.json) and
 [raw stream cases](windows-stream.json).
 
 | Case and compiler | Build | Process | Compute |
 |---|---:|---:|---:|
-| feedback_new | 20.3816 / 20.8092 / 22.4748 | 43.7024 / 44.8638 / 48.6733 | 0.8052 / 0.8579 / 0.8837 |
-| feedback_stable | 18.3639 / 19.3638 / 20.5299 | 43.0351 / 44.5206 / 50.3533 | 0.8143 / 0.8502 / 0.8889 |
-| counter_new | 20.2784 / 21.4359 / 23.6704 | 43.7595 / 47.1268 / 52.1681 | 0.8072 / 0.8524 / 0.9119 |
-| counter_noResident | 21.0440 / 22.3382 / 23.2620 | 52.5081 / 54.3654 / 58.8878 | 9.0371 / 9.4891 / 9.8120 |
-| counter_stable | 19.0226 / 19.9219 / 20.4835 | 52.2374 / 55.7998 / 58.2001 | 9.1180 / 9.6310 / 9.8080 |
-| live_new | 19.7176 / 21.5350 / 22.4578 | 42.0053 / 43.9175 / 45.4081 | 0.7975 / 0.8584 / 0.8843 |
-| live_noResident | 20.1162 / 21.7059 / 22.4896 | 50.7420 / 55.1417 / 57.2975 | 9.0867 / 9.7181 / 10.0403 |
-| live_stable | 18.6511 / 19.3992 / 20.2643 | 52.5529 / 55.6548 / 58.3227 | 9.0700 / 9.6255 / 9.9388 |
-| inline_new | 18.8687 / 19.7350 / 20.9489 | 49.8293 / 51.3557 / 52.9860 | 5.7062 / 6.0207 / 6.1647 |
-| inline_noInline | 19.6264 / 20.9695 / 21.9646 | 56.7319 / 60.2371 / 69.0088 | 11.7536 / 12.2568 / 12.5905 |
-| inline_stable | 17.9660 / 18.3977 / 19.2383 | 56.6712 / 58.1937 / 68.0490 | 11.9428 / 12.5716 / 15.0447 |
-| divisor_new | 19.0303 / 19.9615 / 22.5592 | 50.1333 / 55.1123 / 58.5676 | 5.5791 / 5.9140 / 6.5819 |
-| divisor_noLoop | 19.0509 / 19.9421 / 20.9322 | 50.1058 / 54.2037 / 56.1887 | 5.5907 / 5.6788 / 6.5273 |
-| divisor_noLoopDiv | 18.8365 / 19.5916 / 21.0952 | 56.3393 / 57.2445 / 60.3841 | 11.1086 / 11.2564 / 11.3680 |
-| divisor_stable | 17.5402 / 18.6609 / 19.3589 | 56.1883 / 57.9024 / 61.7200 | 10.7209 / 11.2410 / 11.3206 |
-| late_new | 19.5174 / 20.3470 / 21.9284 | 47.5905 / 50.5833 / 54.1364 | 2.4727 / 2.6000 / 4.5779 |
-| late_noPromote | 19.5056 / 20.2166 / 21.6680 | 51.8736 / 54.8378 / 56.9240 | 6.8597 / 7.2491 / 7.5797 |
-| late_stable | 18.4042 / 19.4609 / 20.1539 | 53.6580 / 57.9221 / 63.8434 | 9.2835 / 9.8019 / 11.7321 |
-| invariant_new | 18.7492 / 19.6858 / 21.1935 | 46.2457 / 48.1842 / 52.8086 | 4.0536 / 4.1524 / 4.4028 |
-| invariant_noHoist | 19.3430 / 20.0897 / 22.2601 | 48.5810 / 51.8626 / 55.7111 | 4.1249 / 4.2178 / 4.7063 |
-| invariant_stable | 18.0891 / 19.3707 / 19.7503 | 51.2801 / 55.7369 / 58.6579 | 6.0762 / 6.1206 / 6.7545 |
-| scaled_new | 19.0701 / 20.4411 / 21.5995 | 48.3484 / 49.9305 / 53.9526 | 1.6302 / 1.6608 / 3.3334 |
-| scaled_noHoist | 19.2453 / 20.3638 / 22.0002 | 52.5776 / 57.5365 / 60.8993 | 8.3122 / 8.4288 / 8.6587 |
-| scaled_stable | 18.1945 / 18.9747 / 19.5825 | 57.2079 / 59.8152 / 66.1867 | 11.3709 / 11.8362 / 14.8759 |
-| conditional_new | 20.9672 / 22.8010 / 24.0473 | 48.7732 / 51.1051 / 61.6414 | 0.0475 / 0.0689 / 0.0975 |
-| conditional_noBuilder | 20.8307 / 21.2233 / 22.9860 | 50.1335 / 51.9311 / 56.1497 | 2.3585 / 2.6317 / 2.6955 |
-| conditional_stable | 19.1538 / 19.8227 / 21.8905 | 50.2360 / 53.9813 / 58.2670 | 2.3912 / 2.5944 / 2.7844 |
+| feedback_new | 19.8199 / 20.5979 / 21.5313 | 43.3285 / 44.8083 / 47.8840 | 0.8022 / 0.8266 / 0.8994 |
+| feedback_stable | 18.7582 / 19.4667 / 19.7027 | 42.7599 / 44.2878 / 45.7332 | 0.8076 / 0.8503 / 0.8800 |
+| counter_new | 19.7851 / 20.4004 / 20.8046 | 41.6924 / 42.4281 / 44.3705 | 0.8039 / 0.8546 / 0.8903 |
+| counter_noResident | 20.0947 / 20.4365 / 21.7192 | 51.4007 / 53.7547 / 55.5949 | 9.5592 / 9.6544 / 9.7509 |
+| counter_stable | 18.0666 / 19.4305 / 20.2240 | 52.5759 / 53.6095 / 54.9005 | 9.5280 / 9.6036 / 9.9835 |
+| live_new | 19.8548 / 20.8751 / 21.9522 | 42.7034 / 43.8256 / 47.1184 | 0.8075 / 0.8401 / 0.8727 |
+| live_noResident | 19.4453 / 20.1224 / 21.0023 | 50.9061 / 52.5969 / 54.7101 | 9.4957 / 9.6177 / 9.7328 |
+| live_stable | 18.3156 / 18.6732 / 20.2312 | 51.1819 / 54.2258 / 55.7867 | 9.2637 / 9.5859 / 9.7673 |
+| inline_new | 18.3753 / 19.2885 / 20.5311 | 50.5349 / 51.6405 / 53.0708 | 5.9913 / 6.0360 / 6.1419 |
+| inline_noInline | 18.4435 / 19.0476 / 20.3654 | 55.0504 / 57.9668 / 64.1379 | 12.1418 / 12.4309 / 12.7540 |
+| inline_stable | 17.5278 / 18.2101 / 19.1375 | 56.8068 / 59.0188 / 61.0620 | 12.2569 / 12.3962 / 12.7624 |
+| divisor_new | 18.7795 / 19.5448 / 20.2398 | 48.7432 / 51.4516 / 54.0104 | 5.5356 / 5.7587 / 6.1321 |
+| divisor_noLoop | 18.6321 / 19.2887 / 20.2727 | 49.6528 / 51.9572 / 53.9089 | 5.5699 / 5.7280 / 5.9281 |
+| divisor_noLoopDiv | 19.2908 / 19.8433 / 20.3594 | 54.8537 / 55.8151 / 57.4780 | 11.0935 / 11.2787 / 11.3804 |
+| divisor_stable | 16.8676 / 17.7691 / 18.5160 | 55.9557 / 56.5838 / 57.8699 | 11.0525 / 11.2356 / 11.2805 |
+| late_new | 18.3748 / 19.4945 / 20.1375 | 46.0308 / 47.7584 / 49.5651 | 2.5028 / 3.3972 / 5.0378 |
+| late_noPromote | 18.9744 / 20.8753 / 21.6202 | 50.4265 / 51.6627 / 55.4996 | 6.7835 / 6.9161 / 7.0801 |
+| late_stable | 16.7607 / 17.8771 / 18.5807 | 53.5621 / 57.7698 / 59.6728 | 9.6700 / 9.7086 / 10.3815 |
+| invariant_new | 17.9816 / 18.6030 / 19.5360 | 45.8815 / 46.6830 / 50.4019 | 4.0986 / 4.1901 / 4.5050 |
+| invariant_noHoist | 19.1490 / 19.8529 / 20.1907 | 48.2749 / 51.1879 / 53.2965 | 4.0663 / 4.2147 / 4.6511 |
+| invariant_stable | 17.6934 / 18.5327 / 18.9266 | 50.7197 / 52.2711 / 53.7629 | 6.0580 / 6.1536 / 6.5631 |
+| scaled_new | 19.0338 / 19.3532 / 19.8996 | 45.2967 / 46.4862 / 48.3609 | 1.6671 / 1.7713 / 2.6950 |
+| scaled_noHoist | 18.6803 / 19.5394 / 20.3545 | 52.9526 / 54.4204 / 55.1402 | 7.9409 / 8.3342 / 8.6693 |
+| scaled_stable | 17.8628 / 18.0781 / 18.8414 | 54.6713 / 55.5546 / 57.3452 | 10.9592 / 11.3534 / 11.6649 |
+| conditional_new | 21.2986 / 21.9625 / 22.7489 | 48.3953 / 49.8830 / 51.9981 | 0.0472 / 0.0474 / 0.0904 |
+| conditional_noBuilder | 20.2740 / 21.1005 / 21.5792 | 48.4583 / 49.3023 / 50.7307 | 2.3056 / 2.3574 / 2.4304 |
+| conditional_stable | 18.6758 / 18.9824 / 20.4599 | 48.2925 / 49.8085 / 52.2521 | 2.3131 / 2.4256 / 2.4945 |
 
 The emitted counter loop changed from 273 to 25 bytes.
 The live loop changed from 272 to 24 bytes.
@@ -88,47 +88,47 @@ contain fixed startup code, the wrapper and an independently checked leaf.
 | Streaming case | Planned bytes | Exit or output | Resident KiB after writes |
 |---|---:|---|---|
 | status-baseline | 67500000 | R014 | 100000 rows → 18032 |
-| status | 67500000 | old / new / 1500000 / 67500000 | 100000 rows → 4020, 1000000 rows → 47564, 3000000 rows → 126892 |
+| status | 67500000 | old / new / 1500000 / 67500000 | 100000 rows → 4028, 1000000 rows → 16064, 3000000 rows → 94132 |
 | status-repeat | 67500000 | old / new / 1500000 / 67500000 | 100000 rows → 3584, 1000000 rows → 3584, 3000000 rows → 3584 |
-| wide | 74000000 | 10000000 | 100000 rows → 4016, 1000000 rows → 126892 |
-| table | 67500000 | 3000000 / 1500000 / 67500000 | 100000 rows → 4020, 1000000 rows → 76976, 3000000 rows → 126896 |
+| wide | 74000000 | 10000000 | 100000 rows → 4020, 1000000 rows → 94128 |
+| table | 67500000 | 3000000 / 1500000 / 67500000 | 100000 rows → 4008, 1000000 rows → 39076, 3000000 rows → 126884 |
 
 ## Linux x86-64
 
-On Linux 7.0.0-1018-aws with Intel(R) Xeon(R) 6975P-C.
-Compiler SHA-256 is 6251a9ec0b26ea54b44ee82ac19e8d2913c77bce09dc8d6b75c0d14716fcfce2.
+On Linux 7.0.0-1020-azure with AMD EPYC 9V74 80-Core Processor.
+Compiler SHA-256 is 9f76ebbbc33b8df1cbb3035037c71e052750aab859aad0e26631f7bbe105042b.
 See [body bytes, inputs, hashes and raw clocks](linux-backend.json) and
 [raw stream cases](linux-stream.json).
 
 | Case and compiler | Build | Process | Compute |
 |---|---:|---:|---:|
-| feedback_new | 2.2778 / 2.3012 / 2.3209 | 0.6728 / 0.6911 / 0.6960 | 0.5231 / 0.5250 / 0.5270 |
-| feedback_stable | 2.1102 / 2.1269 / 2.1514 | 0.6825 / 0.6869 / 0.7001 | 0.5130 / 0.5217 / 0.5273 |
-| counter_new | 2.3042 / 2.3199 / 2.3430 | 0.6830 / 0.6942 / 0.6977 | 0.5149 / 0.5228 / 0.5263 |
-| counter_noResident | 2.3129 / 2.3418 / 2.3797 | 5.4058 / 5.4195 / 5.4370 | 5.2471 / 5.2559 / 5.2642 |
-| counter_stable | 2.1216 / 2.1378 / 2.1815 | 5.4167 / 5.4254 / 5.4379 | 5.2359 / 5.2499 / 5.2592 |
-| live_new | 2.3013 / 2.3192 / 2.3617 | 0.6888 / 0.6929 / 0.7045 | 0.5236 / 0.5248 / 0.5275 |
-| live_noResident | 2.2980 / 2.3188 / 2.3458 | 5.4057 / 5.4133 / 5.4218 | 5.2354 / 5.2443 / 5.2555 |
-| live_stable | 2.1342 / 2.1475 / 2.1590 | 5.4097 / 5.4185 / 5.4292 | 5.2368 / 5.2434 / 5.2540 |
-| inline_new | 2.2183 / 2.2488 / 2.2930 | 4.0790 / 4.0841 / 4.0894 | 3.8978 / 3.9041 / 3.9091 |
-| inline_noInline | 1.9040 / 1.9251 / 1.9635 | 5.6394 / 5.6509 / 5.6593 | 5.4631 / 5.4743 / 5.4941 |
-| inline_stable | 2.0857 / 2.1028 / 2.1329 | 5.6339 / 5.6479 / 5.6651 | 5.4622 / 5.4686 / 5.4808 |
-| divisor_new | 2.1907 / 2.2167 / 2.2287 | 2.9192 / 2.9947 / 3.0437 | 2.6801 / 2.7649 / 2.8086 |
-| divisor_noLoop | 2.2114 / 2.2317 / 2.2579 | 3.1134 / 3.1254 / 3.1343 | 2.9482 / 2.9549 / 2.9600 |
-| divisor_noLoopDiv | 1.8761 / 1.8939 / 1.9328 | 10.5550 / 10.5798 / 10.5891 | 10.3665 / 10.3780 / 10.3834 |
-| divisor_stable | 1.7653 / 1.7863 / 1.8159 | 10.5560 / 10.5663 / 10.5828 | 10.3688 / 10.3743 / 10.3892 |
-| late_new | 2.2787 / 2.2983 / 2.3489 | 2.2504 / 2.4827 / 2.5829 | 1.9873 / 2.2691 / 2.3601 |
-| late_noPromote | 2.3235 / 2.3391 / 2.3644 | 10.0960 / 10.9190 / 11.2715 | 10.0228 / 10.9737 / 11.2186 |
-| late_stable | 1.8115 / 1.8317 / 1.8511 | 11.4511 / 11.4607 / 11.4779 | 11.2638 / 11.2742 / 11.2871 |
-| invariant_new | 2.2021 / 2.2279 / 2.2466 | 1.7155 / 2.0131 / 2.1680 | 1.6709 / 1.7634 / 1.9128 |
-| invariant_noHoist | 2.2061 / 2.2511 / 2.2695 | 2.7696 / 2.7790 / 2.7846 | 2.6006 / 2.6084 / 2.6168 |
-| invariant_stable | 1.7681 / 1.7816 / 1.8052 | 4.0719 / 4.0791 / 4.0879 | 3.8991 / 3.9107 / 3.9138 |
-| scaled_new | 2.2343 / 2.2546 / 2.2706 | 1.6954 / 1.7562 / 1.7716 | 1.3015 / 1.4771 / 1.5788 |
-| scaled_noHoist | 2.2479 / 2.2648 / 2.3069 | 3.8354 / 3.8420 / 3.8505 | 3.6611 / 3.6686 / 3.6754 |
-| scaled_stable | 1.7687 / 1.7854 / 1.8100 | 10.5609 / 10.5712 / 10.5868 | 10.3708 / 10.3807 / 10.3946 |
-| conditional_new | 2.8199 / 2.8455 / 2.8708 | 0.1853 / 0.1929 / 0.2081 | 0.0244 / 0.0248 / 0.0253 |
-| conditional_noBuilder | 2.4584 / 2.5110 / 2.5345 | 7.3167 / 7.8012 / 7.8977 | 0.9614 / 1.0752 / 1.1347 |
-| conditional_stable | 2.2915 / 2.3169 / 2.3527 | 7.0526 / 7.4818 / 7.8664 | 0.8707 / 1.0264 / 1.0791 |
+| feedback_new | 2.9919 / 3.1041 / 3.2025 | 1.0772 / 1.0856 / 1.1051 | 0.8231 / 0.8251 / 0.8286 |
+| feedback_stable | 2.7274 / 2.8547 / 2.9019 | 1.0680 / 1.0772 / 1.0913 | 0.8195 / 0.8222 / 0.8271 |
+| counter_new | 2.9348 / 3.1187 / 3.2027 | 1.0744 / 1.0861 / 1.0974 | 0.8160 / 0.8242 / 0.8269 |
+| counter_noResident | 2.8920 / 2.9729 / 3.1305 | 6.9726 / 6.9858 / 6.9992 | 6.6949 / 6.7061 / 6.7115 |
+| counter_stable | 2.7692 / 2.8983 / 2.9865 | 6.9697 / 6.9816 / 6.9949 | 6.6923 / 6.7035 / 6.7135 |
+| live_new | 2.9540 / 3.1435 / 3.2843 | 1.0770 / 1.0854 / 1.0968 | 0.8196 / 0.8208 / 0.8233 |
+| live_noResident | 2.9900 / 3.1958 / 3.2697 | 6.9697 / 6.9913 / 7.0136 | 6.6895 / 6.6993 / 6.7150 |
+| live_stable | 2.7536 / 2.8282 / 2.9537 | 6.9515 / 6.9664 / 6.9910 | 6.6926 / 6.7048 / 6.7144 |
+| inline_new | 2.7737 / 2.9026 / 3.0482 | 4.3596 / 4.3718 / 4.3833 | 4.1039 / 4.1105 / 4.1183 |
+| inline_noInline | 2.6257 / 2.6625 / 2.8480 | 8.4849 / 8.5228 / 8.5448 | 8.2077 / 8.2233 / 8.2400 |
+| inline_stable | 2.6361 / 2.7669 / 2.8553 | 8.4752 / 8.4996 / 8.5460 | 8.2043 / 8.2328 / 8.2594 |
+| divisor_new | 2.7070 / 2.8126 / 3.0273 | 3.9811 / 3.9939 / 4.0411 | 3.7277 / 3.7423 / 3.7537 |
+| divisor_noLoop | 2.7988 / 2.9490 / 3.0136 | 3.9851 / 3.9945 / 4.0054 | 3.7348 / 3.7458 / 3.7488 |
+| divisor_noLoopDiv | 2.6162 / 2.7348 / 2.9257 | 7.9271 / 7.9449 / 7.9790 | 7.6545 / 7.6610 / 7.6735 |
+| divisor_stable | 2.4780 / 2.5749 / 2.7449 | 7.9302 / 7.9553 / 7.9717 | 7.6566 / 7.6614 / 7.6797 |
+| late_new | 2.8262 / 2.9352 / 3.0855 | 1.8900 / 1.9017 / 1.9448 | 1.6345 / 1.6494 / 1.6592 |
+| late_noPromote | 2.8210 / 2.9448 / 3.0509 | 4.6224 / 4.6492 / 4.6610 | 4.3736 / 4.3811 / 4.3993 |
+| late_stable | 2.5599 / 2.6955 / 2.8008 | 6.0860 / 6.0960 / 6.1496 | 5.8262 / 5.8358 / 5.8513 |
+| invariant_new | 2.7557 / 2.8987 / 2.9607 | 1.6162 / 1.6282 / 1.6419 | 1.3646 / 1.3699 / 1.3810 |
+| invariant_noHoist | 2.7984 / 2.9665 / 3.0738 | 2.9952 / 3.0147 / 3.0379 | 2.7402 / 2.7507 / 2.7683 |
+| invariant_stable | 2.5107 / 2.6318 / 2.7233 | 4.3584 / 4.3705 / 4.3965 | 4.1131 / 4.1209 / 4.1346 |
+| scaled_new | 2.8951 / 2.9835 / 3.0451 | 1.3360 / 1.3635 / 1.3843 | 1.0941 / 1.1036 / 1.1087 |
+| scaled_noHoist | 2.8309 / 2.9909 / 3.1166 | 5.8556 / 5.8736 / 5.9265 | 5.5808 / 5.6161 / 5.6414 |
+| scaled_stable | 2.5286 / 2.5952 / 2.6950 | 7.9401 / 7.9640 / 7.9901 | 7.6656 / 7.6722 / 7.6842 |
+| conditional_new | 3.0975 / 3.1638 / 3.3640 | 0.2849 / 0.2953 / 0.3210 | 0.0324 / 0.0324 / 0.0325 |
+| conditional_noBuilder | 2.8875 / 2.9702 / 3.1438 | 11.8146 / 11.9246 / 11.9687 | 1.3211 / 1.4052 / 1.4885 |
+| conditional_stable | 2.7455 / 2.8116 / 2.9897 | 11.7712 / 11.8744 / 12.0741 | 1.3437 / 1.4557 / 1.5502 |
 
 The emitted counter loop changed from 273 to 25 bytes.
 The live loop changed from 272 to 24 bytes.
@@ -137,11 +137,11 @@ contain fixed startup code, the wrapper and an independently checked leaf.
 
 | Streaming case | Planned bytes | Exit or output | Resident KiB after writes |
 |---|---:|---|---|
-| status-baseline | 67500000 | R014 | 100000 rows → 13796 |
+| status-baseline | 67500000 | R014 | 100000 rows → 13708 |
 | status | 67500000 | old / new / 1500000 / 67500000 | 100000 rows → 116, 1000000 rows → 116, 3000000 rows → 116 |
-| status-repeat | 67500000 | old / new / 1500000 / 67500000 | 100000 rows → 112, 1000000 rows → 112, 3000000 rows → 112 |
-| wide | 74000000 | 10000000 | 100000 rows → 120, 1000000 rows → 120 |
-| table | 67500000 | 3000000 / 1500000 / 67500000 | 100000 rows → 88, 1000000 rows → 88, 3000000 rows → 88 |
+| status-repeat | 67500000 | old / new / 1500000 / 67500000 | 100000 rows → 120, 1000000 rows → 120, 3000000 rows → 120 |
+| wide | 74000000 | 10000000 | 100000 rows → 116, 1000000 rows → 116 |
+| table | 67500000 | 3000000 / 1500000 / 67500000 | 100000 rows → 92, 1000000 rows → 92, 3000000 rows → 92 |
 
 ## Reading the stream results
 
@@ -163,57 +163,90 @@ reported separately. The cause of any increase remains unresolved.
 The text arena is still 32 MiB. The owner arena is separate. A possible
 escaping value can keep the whole region alive and eventually raise R014.
 
-## What the measurements support
+## Reading the matched measurements
 
-* Adding a scalar update to the same million-iteration loop exposed the
-  original slowdown. On Linux, the old counter case took 5.250 ms to
-  compute. The new version took 0.523 ms, and disabling residency made it
-  5.256 ms. The live sum also changed from 5.243 to 0.525 ms. The Windows
-  live sum changed from 9.626 to 0.858 ms. An unused counter alone would
-  have been a weak test for preserving an observable side effect.
-* Moving a fixed quotient out of the scaled loop helped on both hosts.
-  The smaller Windows invariant case has overlapping compute intervals.
-  A change in this table does not justify hoisting operations which could
-  trap before the loop runs. A loop with no iterations must remain safe.
-* The cost of compilation increased across these paired workloads.
-  For example, median counter build time went from 2.138 to 2.320 ms on
-  Linux and 19.922 to 21.436 ms on Windows. These values include startup.
-  The same source without the extra counter shows no clear compute gain.
-* The first Windows status process rose from 4,020 to 126,892 KiB.
-  The second stayed at 3,584 KiB. Linux status and status-repeat stayed at
-  116 and 112 KiB respectively at the sample points. Successful completion
-  within the original arena budget is reproducible. A claim of constant
-  memory use for the full process across platforms would be unwarranted.
+* Compare the same 1,000,000-iteration source across the stable compiler,
+  current compiler and a build with register residency disabled. On Linux
+  the counter case changed from 6.704 to 0.824 ms of computation.
+  Disabling residency gave 6.706 ms. The live sum changed from
+  6.705 to 0.821 ms on Linux and 9.586 to 0.840 ms on Windows.
+  That second test consumes the counter in its result.
+* The scaled case isolates a loop-invariant quotient. The medians with
+  hoisting disabled and enabled were 5.616 and 1.104 ms on
+  Linux and 8.334 and 1.771 ms on Windows.
+  The smaller Windows invariant case has overlapping intervals.
+  Even when hoisting helps, a loop with zero iterations must never
+  evaluate a possibly trapping expression from a skipped body.
+* Building also has a cost. Median counter build time changed from
+  2.898 to 3.119 ms on Linux and 19.430 to 20.400 ms on Windows.
+  These include compiler startup. Of the nine paired cases, the median
+  build time increased in 9 on Linux and 9 on Windows. No improvement
+  in compilation latency is claimed. The control without any extra scalar
+  work took 0.822 and 0.825 ms to compute on Linux.
+
+## Windows working set with no rows
+
+[The idle control](../bench/idle.py) uses the exact status program
+with a row count of zero. The target is left waiting on an empty pipe.
+After 14 samples over 2.5 seconds, the harness sends only the old and
+new sentinels, checks both, and verifies zero counts. Each compiler builds
+at three new paths with balanced order. Each path runs twice. The table
+shows medians of the three final samples for each launch in KiB. Inspect
+[the complete traces](windows-idle.json) for the sample times, page
+fault counts, process private bytes, image layouts and hashes.
+
+| Compiler | Writable .gwork MiB | First working set KiB | Second working set KiB | First private KiB |
+|---|---:|---:|---:|---:|
+| Preview 15 | 84 | 94132 | 3560 | 86768 |
+| Build 1c0935d | 116 | 126904 | 3564 | 119600 |
+| Preview 16 | 84 | 94132 | 3564 | 86768 |
+
+The intermediate compiler linked an unused 32 MiB owner arena just to
+rewind temporary text. It also included the associated collection code.
+The current compiler selects the ordinary extended image for text-only
+scopes and includes the rewind service there. The Windows PE section
+and Linux ELF writable segment are checked in [lifetime tests](../tests/lifetimes.py)
+for text, vectors and maps, with and without timing. The separate limits
+on individual strings and text allocation are unchanged.
+
+The first Windows process can still grow while receiving no input at
+all. The measurement rules out the number of rows as a necessary cause.
+It does not identify what causes those pages to become resident. Even a
+small working set can coexist with a much larger private commitment.
+The idle controls used the same laptop during regression testing. These
+samples are evidence of memory use and do not measure speed. Reproduce
+with `python -I -B -S bench/idle.py --stable OLD --prior CANDIDATE`
+using Windows binaries built from f420e85 and 1c0935d respectively.
 
 ## Eight-lane reference on Linux
 
 The separate [reference comparison](linux-simd16.json) repeats 3,000,000
 eight-lane updates, returning 4765111716953519800. The input, CPU and
 21-round timing protocol are shared within this comparison. The C++ and
-assembly controls use g++ 13.3.0 with `-std=c++20 -O3 -march=x86-64
--fwrapv -fno-lto` for the reference executables only. The Gyeol build uses
-the native compiler. To repeat on Linux with the reference compiler
-available, run `python3 -I -B -S bench/feedback.py --cpp --repeat 21`.
+assembly controls use g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0 with
+`-std=c++20 -O3 -march=x86-64 -fwrapv -fno-lto` for the reference executables only.
+The Gyeol build uses the native compiler. To repeat on Linux with the
+reference compiler available, run
+`python3 -I -B -S bench/feedback.py --cpp --repeat 21`.
 
 | Implementation | Build | Process | Compute |
 |---|---:|---:|---:|
-| feedback_abi | 2.0257 / 2.0413 / 2.0767 | 31.3987 / 31.4396 / 31.5139 | 31.0226 / 31.1215 / 31.1890 |
-| feedback_inline | 2.4053 / 2.5035 / 2.8925 | 16.2755 / 16.3270 / 16.4084 | 16.0294 / 16.0692 / 16.1124 |
-| feedback_resident | 2.4739 / 2.5492 / 2.8266 | 1.7535 / 1.7589 / 1.7728 | 1.5555 / 1.5587 / 1.5713 |
-| packed_abi | 1.8927 / 1.9676 / 2.2571 | 23.8852 / 23.9318 / 23.9846 | 23.6443 / 23.6523 / 23.6879 |
-| packed_inline | 2.2651 / 2.3894 / 2.6572 | 6.1486 / 6.1594 / 6.1804 | 5.9383 / 5.9514 / 5.9583 |
-| packed_resident | 2.3077 / 2.3671 / 2.4297 | 1.7557 / 1.7639 / 1.7723 | 1.5583 / 1.5670 / 1.5770 |
-| scalar_resident | 2.4878 / 2.5651 / 2.6179 | 23.4416 / 23.4695 / 23.5073 | 23.1559 / 23.1734 / 23.1909 |
-| cpp | 594.4361 / 599.9440 / 605.7949 | 2.0951 / 2.1019 / 2.1199 | 1.5538 / 1.5631 / 1.5669 |
-| asm_call | 560.6082 / 563.4493 / 568.8021 | 2.0960 / 2.1029 / 2.1130 | 1.5660 / 1.5719 / 1.5880 |
-| asm_inline | 560.4782 / 564.9106 / 569.8828 | 2.1037 / 2.1168 / 2.1255 | 1.5612 / 1.5684 / 1.5768 |
+| feedback_abi | 2.8229 / 2.9165 / 2.9671 | 43.3733 / 43.6065 / 43.7856 | 42.8017 / 42.8920 / 43.2505 |
+| feedback_inline | 3.1270 / 3.2571 / 3.3830 | 20.3679 / 20.4082 / 20.4576 | 19.9804 / 19.9987 / 20.0153 |
+| feedback_resident | 3.2102 / 3.3203 / 3.3482 | 2.7395 / 2.7644 / 2.7925 | 2.4573 / 2.4662 / 2.4834 |
+| packed_abi | 2.8656 / 2.9050 / 2.9725 | 31.6968 / 31.8404 / 32.0027 | 31.1893 / 31.2720 / 31.5195 |
+| packed_inline | 3.0607 / 3.1596 / 3.2270 | 10.1653 / 10.1973 / 10.2150 | 9.8309 / 9.8448 / 9.8551 |
+| packed_resident | 2.9568 / 3.0709 / 3.1500 | 2.7343 / 2.7590 / 2.7954 | 2.4661 / 2.4738 / 2.4860 |
+| scalar_resident | 3.1192 / 3.2649 / 3.3901 | 27.8407 / 27.8711 / 27.9275 | 27.4085 / 27.4637 / 27.5854 |
+| cpp | 766.4744 / 781.6530 / 791.9973 | 3.1300 / 3.1807 / 3.2122 | 2.4615 / 2.4692 / 2.4739 |
+| asm_call | 721.3244 / 731.7857 / 746.2522 | 4.7820 / 4.8279 / 4.8824 | 4.1061 / 4.1181 / 4.1315 |
+| asm_inline | 729.0822 / 747.1152 / 765.1516 | 3.1376 / 3.1755 / 3.2383 | 2.4625 / 2.4692 / 2.4830 |
 
 The two resident representations generate the same 21-byte inner loop.
 Their wrappers take 336 and 134 bytes respectively and both leaf bodies
-take 9 bytes. The compute intervals for the resident, C++ and inlined
-assembly implementations overlap. These results describe this one
-recurrence. They cannot resolve a ranking among those implementations
-or substitute for a full application benchmark.
+take 9 bytes. The compute intervals for feedback_resident, cpp and
+asm_inline overlap. These results describe one recurrence on one processor.
+They do not establish a ranking for full applications.
 
 ## Reproduce from native
 

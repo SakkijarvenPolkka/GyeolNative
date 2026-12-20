@@ -19,9 +19,11 @@ failures and charges. Do not reuse the now public pilot as blind evidence.
 1. A differential mismatch, incorrect diagnostic or lost live value blocks
    adoption of a new optimization. Keep checked controls for every change.
    Test aliases, early exits, functions, nested ownership and repeated reuse.
-2. Investigate the Windows first-launch working set separately from the
-   allocation cursor. Retain the 32 MiB text and owner limits. A memory
-   observation after a pipe write does not prove exact live allocation size.
+2. The [idle control](verification16.md#windows-working-set-with-no-rows)
+   reproduces Windows first-launch growth without input. Text-only loops
+   no longer reserve collection space, but the first and second working
+   sets still differ. Investigate that difference separately from live bytes.
+   Retain the 32 MiB text and owner limits.
 3. Continue replacing internal row offsets with checked, typed accessors.
    A layout-valid column can still be the wrong one. The initial platform
    assembler, host prefixes and preassembled tables remain trusted inputs.

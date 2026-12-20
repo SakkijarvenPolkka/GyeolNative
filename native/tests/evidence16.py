@@ -7,7 +7,7 @@ from random import Random
 import argparse,json,re,sys
 root=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(root/'bench'),str(root/'tests')]
-from backend import classes
+from backend import classes,checksum
 from variants import cc,host
 from streaming import status,wide,ascii_pair,unicode_pair
 
@@ -129,7 +129,7 @@ assert simd['measurement']==dict(bench['measurement'],source='bench/feedback.py'
 assert meta['hash']==info['compilers']['new'] and meta['target']==info['target']=='linux-x64'
 assert meta['columns']==info['columns'] and meta['repeat']==len(simd['order'])==21
 assert meta['cpu']==info['cpu'] and meta['iterations']==3000000 and meta['lanes']==8
-assert int(meta['checksum'])==4765111716953519800
+assert int(meta['checksum'])==checksum(meta['iterations'])==4765111716953519800
 assert meta['flags']==['-std=c++20','-O3','-march=x86-64','-fwrapv','-fno-lto']
 names=[s+'_'+profile for s in ('feedback','packed') for profile in ('abi','inline','resident')]
 names+=['scalar_resident','cpp','asm_call','asm_inline']
@@ -151,5 +151,36 @@ for name in names:
             assert item['loopHex']=='660ffdc1660fd9c24983c5014d39f50f8cebffffff'
     rows+=len(raw)
     checks+=1
+idle=read('windows-idle')
+control=read('windows-stream')
+assert idle['measurement']==dict(control['measurement'],source='bench/idle.py')
+assert idle['statusSourceSHA256']==digest(status)
+assert idle['fields']==['sinceCreateNs','workingKiB','peakKiB','faults','commitKiB','privateKiB']
+references={r['case']:r for r in control['observations']}
+for n,entry in [('current','status'),('stable','status-baseline')]:
+    assert idle['compilers'][n]==references[entry]['compilerSHA256']
+    assert idle['programs'][n]['sha256']==references[entry]['programSHA256']
+assert idle['compilers']['prior']=='1f8e6c603a332ac01bfee36fad6ce2aae673d1ae6996686b7555c49741deb40a'
+assert idle['programs']['prior']['sha256']=='9202053bad309792e5a8d6ec8edf199e5a23a10cdf7abdc750f5df1be0db6d46'
+for name,size in [('prior',116),('stable',84),('current',84)]:
+    image=idle['programs'][name]['layout']
+    section,=[s for s in image['sections'] if s['name']=='.gwork']
+    assert 0<image['fileBytes']<image['imageBytes'] and image['imageBytes']>=size<<20
+    assert section['virtualBytes']==size<<20 and section['rawBytes']==0
+samples=idle['observations']
+assert len(samples)==9
+for pos in range(3):
+    assert {s['version'] for s in samples[pos::3]}=={'stable','prior','current'}
+    assert {s['version'] for s in samples[3*pos:3*pos+3]}=={'stable','prior','current'}
+for k,s in enumerate(samples):
+    assert s['trial']==k
+    for launch in ('first','second'):
+        data=s[launch]
+        assert len(data)==14 and all(len(row)==6 and all(type(i) is int and i>=0 for i in row)
+                                     and row[1]<=row[2] for row in data)
+        for column in (0,2,3):
+            assert all(p[column]<=q[column] for p,q in zip(data,data[1:]))
+        assert data[-1][0]>=2500000000
+    checks+=1
 assert len(heads)==1
-print(json.dumps(dict(passed=checks,pairedCases=len(tags),clockRows=rows,streamChecks=2*len(expected))))
+print(json.dumps(dict(passed=checks,pairedCases=len(tags),clockRows=rows,streamChecks=2*len(expected),idleLaunches=2*len(samples))))
