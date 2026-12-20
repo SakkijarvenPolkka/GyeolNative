@@ -1,0 +1,129 @@
+// The contract covers the leaf bytes, including RET. The normal ABI wrapper
+// and any inlined callers have different machine ranges. Unknown bytes fail.
+// These two value records and the predicate also run in isolation in tests.
+struct LeafLimits { bytes:i64, stack:i64, branches:i64, heap:bool, calls:bool, spills:bool, simd:bool }
+struct LeafProof { bytes:i64, ops:i64, stack:i64, branches:i64, heap:i64, calls:i64, spills:i64, simd:i64 }
+fn meets_limits(rule:LeafLimits, fact:LeafProof)->bool {
+    if fact.bytes < 1 || fact.ops < 1 || fact.stack < 0 || fact.branches < 0 { return false; }
+    if fact.heap < 0 || fact.calls < 0 || fact.spills < 0 || fact.simd < 0 { return false; }
+    if fact.bytes > rule.bytes || fact.stack > rule.stack || fact.branches > rule.branches { return false; }
+    if (!rule.heap && fact.heap != 0) || (!rule.calls && fact.calls != 0) { return false; }
+    if !rule.spills && fact.spills != 0 { return false; }
+    return !rule.simd || fact.simd > 0;
+}
+
+fn current_limits()->LeafLimits {
+    return LeafLimits(get(C_CONTRACT_BYTES),get(C_LIMIT_STACK),get(C_LIMIT_BRANCHES),
+        get(C_ALLOW_HEAP) != 0,get(C_ALLOW_CALLS) != 0,get(C_ALLOW_SPILL) != 0,get(C_CONTRACT_SIMD) != 0);
+}
+fn kernel_metrics(id:i64)->i64 {
+    return region_row(Region(A_KERNEL_METRICS,N_KERNEL_METRICS,W_KERNEL_METRICS),id);
+}
+fn save_proof(id:i64, fact:LeafProof, fields:i64)->i64 {
+    let m:i64 = kernel_metrics(id);
+    var ignored:i64 = put(m,fact.bytes);
+    ignored = put(m+1,fact.ops);
+    ignored = put(m+2,fact.stack);
+    ignored = put(m+3,fact.branches);
+    ignored = put(m+4,fact.heap);
+    ignored = put(m+5,fact.calls);
+    ignored = put(m+6,fact.spills);
+    ignored = put(m+7,fact.simd);
+    return put(m+8,fields);
+}
+fn proof_query(id:i64)->i64 {
+    let m:i64 = kernel_metrics(id);
+    var i:i64 = 0;
+    while i <= C_QUERY_CONTRACT-C_QUERY_CODE_SIZE {
+        let ignored:i64 = put(C_QUERY_CODE_SIZE+i,get(m+i));
+        i = i+1;
+    }
+    return 0;
+}
+
+fn emitted_byte(offset:i64)->i64 { return emit(K_FETCH_BYTE,offset); }
+
+// Decode the final instruction stream independently of the source form.
+// The accepted instructions have only register operands and imm8 data.
+// Thus each has zero stack, branch, heap, call and spill effects. RET is
+// counted as one instruction, excluded from branch/stack usage by definition.
+fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
+    let info:FunctionInfo = function_info(id);
+    var at:i64 = first;
+    var live:i64 = (1 << info.arity)-1;
+    var carry:bool = false;
+    var eax:bool = false;
+    var count:i64 = 0;
+    var vectors:i64 = 0;
+    if end <= first || emitted_byte(end-1) != 195 { return fail_at(324,info.name); }
+    let stop:i64 = end-1;
+    while at < stop {
+        if at+2 > stop { return fail_at(324,info.name); }
+        let a:i64 = emitted_byte(at);
+        let b:i64 = emitted_byte(at+1);
+        if info.result == 1 {
+            if a == 15 {
+                if at+3 > stop || !eax { return fail_at(324,info.name); }
+                let c:i64 = emitted_byte(at+2);
+                if b == 67 && c == 199 && carry {
+                    at = at+3;
+                } else {
+                    if b != 175 || c != 198 { return fail_at(324,info.name); }
+                    carry = false;
+                    at = at+3;
+                }
+            } else {
+                if a == 41 && b == 247 {
+                    carry = true;
+                } else {
+                    if a == 137 && (b == 248 || b == 240) {
+                        eax = true;
+                    } else {
+                        if a == 49 && b == 192 {
+                            eax = true;
+                        } else {
+                            if !eax || b != 240 || (a != 1 && a != 41 && a != 33 && a != 9 && a != 49) {
+                                return fail_at(324,info.name);
+                            }
+                        }
+                        carry = false;
+                    }
+                }
+                at = at+2;
+            }
+        } else {
+            if a != 102 || b != 15 || at+4 > stop { return fail_at(324,info.name); }
+            let op:i64 = emitted_byte(at+2);
+            let mr:i64 = emitted_byte(at+3);
+            if mr < 192 { return fail_at(324,info.name); }
+            let reg:i64 = (mr >> 3) & 7;
+            let rm:i64 = mr & 7;
+            if rm >= 6 { return fail_at(324,info.name); }
+            if op == 113 {
+                if at+5 > stop || (reg != 2 && reg != 4 && reg != 6) || (live & (1 << rm)) == 0 {
+                    return fail_at(324,info.name);
+                }
+                at = at+5;
+            } else {
+                if reg >= 6 || vector_opcode(op) < 0 { return fail_at(324,info.name); }
+                if op != 239 || reg != rm {
+                    if (live & (1 << rm)) == 0 { return fail_at(324,info.name); }
+                    if op != 111 && (live & (1 << reg)) == 0 { return fail_at(324,info.name); }
+                }
+                live = live | (1 << reg);
+                at = at+4;
+            }
+            vectors = vectors+1;
+        }
+        count = count+1;
+    }
+    if at != stop || (info.result == 1 && !eax) { return fail_at(324,info.name); }
+    let fact:LeafProof = LeafProof(end-first,count+1,0,0,0,0,0,vectors);
+    var mask:i64 = 0;
+    if contract != 0 {
+        if !meets_limits(current_limits(),fact) { return fail_at(324,contract); }
+        mask = get(C_CONTRACT_FLAGS);
+    }
+    let ignored:i64 = save_proof(id,fact,mask);
+    return 0;
+}

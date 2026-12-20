@@ -2,7 +2,7 @@
 // Cell 34 selects the Unicode entry point. Cell 35 is the explicit unit
 // count (zero in legacy single-file mode). Cell 36 enables print statements and 37 selects unit main.
 fn extended_layout() -> bool {
-    return get(34) != 0 || get(35) != 0 || get(36) != 0 || get(37) != 0 || get(38) != 0;
+    return get(C_TEXT_ENTRY) != 0 || get(C_UNIT_COUNT) != 0 || get(C_USE_OUTPUT) != 0 || get(C_UNIT_ENTRY) != 0 || get(C_EXTENDED_TEXT) != 0;
 }
 
 fn call_statement(name: i64) -> i64 {
@@ -11,7 +11,7 @@ fn call_statement(name: i64) -> i64 {
     if word_is(name, 22) { return assertion(); }
     let target: i64 = find_function(name);
     if target >= 0 {
-        if get(86) == 2 && pending(signature(target)) { return -592; }
+        if get(C_DIAGNOSTIC_MODE) == 2 && pending(signature(target)) { return -592; }
         if get(signature(target) + 2) != 0 { return fail_at(317, name); }
         let result: i64 = call_expression(0);
         if result < 0 { return result; }
@@ -27,13 +27,21 @@ fn call_statement(name: i64) -> i64 {
         if !terminator() { return missing(); }
         return 0;
     }
+    let owner_op:i64 = word_range(name,117,128);
+    if owner_op >= 0 {
+        if !collection_mutator(owner_op) { return fail_at(317,name); }
+        let stored:i64 = collection_call(name,0,owner_op);
+        if stored < 0 { return stored; }
+        if !terminator() { return missing(); }
+        return 0;
+    }
     return fail_at(306, name);
 }
 
 fn emit_print() -> i64 {
-    if get(36) == 0 { return -596; }
+    if get(C_USE_OUTPUT) == 0 { return -596; }
     let name: i64 = here();
-    var ignored: i64 = put(0, name + 2);
+    var ignored: i64 = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 1); }
     let arg: i64 = here();
     let ty: i64 = expression(1, 0);
@@ -56,17 +64,17 @@ fn text_comparison(op: i64) -> i64 {
 // File numbers are one-based in the precise order of CLI arguments.
 // The virtual source inserts one newline between adjacent files. The host
 // records both the normalized beginning and the stripped BOM length.
-fn file_cell(index: i64) -> i64 { return 2169089 + 2 * (index - 1); }
+fn file_cell(index: i64) -> i64 { return A_UNITS + 2 * (index - 1); }
 
 fn source_index(offset: i64) -> i64 {
-    var f: i64 = get(35);
+    var f: i64 = get(C_UNIT_COUNT);
     while f > 1 && offset < get(file_cell(f)) { f = f - 1; }
     return f;
 }
 
 // Synthetic separators behave as end-of-input inside a broken sequence.
 fn separator(offset: i64) -> bool {
-    if get(35) < 2 || peek(offset) != 10 { return false; }
+    if get(C_UNIT_COUNT) < 2 || peek(offset) != 10 { return false; }
     let f: i64 = source_index(offset + 1);
     return f > 1 && get(file_cell(f)) == offset + 1;
 }

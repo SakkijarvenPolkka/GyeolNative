@@ -4,8 +4,8 @@
 // must be discarded in full. The other profiles remain independent controls.
 fn fast_pass() -> bool {
     if !borrow_leaf() { return false; }
-    if get(6) == 1 { return true; }
-    let request: i64 = put(33, 1);
+    if get(C_OPTIMIZE_PASS) == 1 { return true; }
+    let request: i64 = put(C_WANT_OPTIMIZE, 1);
     return false;
 }
 
@@ -57,11 +57,11 @@ fn fast_division(op: i64, slot: i64) -> bool {
 // exact closing delimiter and absence of a postfix before the last store.
 // The same record budget is charged on every profile, including this one.
 fn record_destination(name: i64, slot: i64, first: i64) -> i64 {
-    let reset: i64 = put(32, 0);
+    let reset: i64 = put(C_STORED_DIRECT, 0);
     if array_kind(get(binding(slot) + 1)) && builtin_call(first, 17) {
         if tk(first + 2) == 1 && tk(first + 3) == 44 && same(first + 2, name) {
-            return put(31, first);
+            return put(C_REPLACE_SITE, first);
         }
     }
-    return put(31, 0);
+    return put(C_REPLACE_SITE, 0);
 }

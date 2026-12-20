@@ -1,0 +1,68 @@
+// Private compiler encoder. The emission gate bounds-checks both byte
+// value and remaining function capacity. No user opcode bypasses a verifier.
+fn x64_byte(b:i64)->i64 { return emit(K_APPEND_BYTE, b); }
+
+// REX.W and register ModRM, r/m operand first. A group instruction
+// supplies its three-bit extension in the reg field.
+fn x64_rr(op:i64, dst:i64, src:i64)->i64 {
+    if dst < 0 || dst >= 16 || src < 0 || src >= 16 { return x64_byte(-1); }
+    var ignored:i64 = x64_byte(72 | ((src >> 3) << 2) | (dst >> 3));
+    ignored = x64_byte(op);
+    return x64_byte(192 | ((src & 7) << 3) | (dst & 7));
+}
+
+fn x64_bits(op:i64)->i64 {
+    if op == 38 { return x64_rr(33,0,10); }
+    if op == 124 { return x64_rr(9,0,10); }
+    if op == 94 { return x64_rr(49,0,10); }
+    // CL supplies the low six count bits for all 64-bit shifts.
+    let moved:i64 = x64_rr(137,1,10);
+    if op == 269 { return x64_rr(211,0,4); }
+    if op == 270 { return x64_rr(211,0,7); }
+    if op == 271 { return x64_rr(211,0,5); }
+    return x64_byte(-1);
+}
+
+// Write low bytes little-endian. Signed immediates already have the
+// desired two's-complement representation. Reject an unsupported width.
+fn x64_le(value:i64, width:i64)->i64 {
+    if width < 1 || width > 8 { return x64_byte(-1); }
+    var i:i64 = 0;
+    var end:i64 = 0;
+    while i < width {
+        end = x64_byte((value >>> (i * 8)) & 255);
+        i = i + 1;
+    }
+    return end;
+}
+
+// MOV r64,[base+disp32] (139) and MOV [base+disp32],r64 (137).
+// RSP and R12 require the no-index SIB even with displacement.
+fn x64_mem(op:i64, reg:i64, base:i64, displacement:i64)->i64 {
+    if (op != 137 && op != 139) || reg < 0 || reg >= 16 || base < 0 || base >= 16 ||
+       displacement < -2147483648 || displacement > 2147483647 { return x64_byte(-1); }
+    var ignored:i64 = x64_byte(72 | ((reg >> 3) << 2) | (base >> 3));
+    ignored = x64_byte(op);
+    ignored = x64_byte(128 | ((reg & 7) << 3) | (base & 7));
+    if (base & 7) == 4 { ignored = x64_byte(36); }
+    return x64_le(displacement,4);
+}
+
+// Compiler-controlled fields in an owner descriptor. The checked
+// initializer has just placed its frame address in RAX.
+fn x64_field(offset:i64, value:i64)->i64 {
+    if (offset != 24 && offset != 32) || value < 0 || value > 2049 { return x64_byte(-1); }
+    var ignored:i64 = x64_byte(72);
+    ignored = x64_byte(199);
+    ignored = x64_byte(64);
+    ignored = x64_byte(offset);
+    return x64_le(value,4);
+}
+
+// Pack verified aggregate copy size and logical header separately. A
+// nominal array's length is its element count, not its physical word count.
+fn x64_shape(words:i64, header:i64)->i64 {
+    if words < 1 || words > 2049 || header < 0 || header >= words { return x64_byte(-1); }
+    let loaded:i64 = emit(1,words | (header << 32));
+    return x64_mem(137,10,0,32);
+}

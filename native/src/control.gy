@@ -5,7 +5,8 @@
 // A generated branch always targets its final destination directly.
 fn loop_jump(list: i64) -> i64 {
     let token: i64 = here();
-    if get(20) == 0 { return fail_at(314 + list - 21, token); }
+    if get(C_LOOP_DEPTH) == 0 { return fail_at(314 + list - C_BREAK_HEAD, token); }
+    let released:i64 = life_leave(get(C_LOOP_DEPTH));
     let site: i64 = emit(13, 0);
     if site < 0 { return fail_at(405, token); }
     var ignored: i64 = put(auxiliary(token), site * 1048576 + get(list));
@@ -15,18 +16,24 @@ fn loop_jump(list: i64) -> i64 {
 }
 
 fn loop_body() -> i64 {
-    let depth: i64 = get(20);
-    let outer_break: i64 = get(21);
-    let outer_continue: i64 = get(22);
-    var ignored: i64 = put(20, depth + 1);
-    ignored = put(21, 0);
-    ignored = put(22, 0);
-    let body: i64 = block();
-    ignored = put(23, get(21));
-    ignored = put(24, get(22));
-    ignored = put(20, depth);
-    ignored = put(21, outer_break);
-    ignored = put(22, outer_continue);
+    let depth: i64 = get(C_LOOP_DEPTH);
+    let outer_break: i64 = get(C_BREAK_HEAD);
+    let outer_continue: i64 = get(C_CONTINUE_HEAD);
+    var ignored: i64 = put(C_LOOP_DEPTH, depth + 1);
+    ignored = put(C_BREAK_HEAD, 0);
+    ignored = put(C_CONTINUE_HEAD, 0);
+    let check:i64 = life_enter(depth+1,here());
+    if check < 0 { return check; }
+    var body: i64 = block();
+    if body >= 0 {
+        let finish:i64 = life_finish(depth+1,body == 0);
+        if finish < 0 { body = finish; }
+    }
+    ignored = put(C_CLOSED_BREAKS, get(C_BREAK_HEAD));
+    ignored = put(C_CLOSED_CONTINUES, get(C_CONTINUE_HEAD));
+    ignored = put(C_LOOP_DEPTH, depth);
+    ignored = put(C_BREAK_HEAD, outer_break);
+    ignored = put(C_CONTINUE_HEAD, outer_continue);
     return body;
 }
 
@@ -41,8 +48,8 @@ fn patch_list(first: i64, target: i64) -> i64 {
 }
 
 fn close_loop(again: i64) -> i64 {
-    let breaks: i64 = patch_list(get(23), pc());
-    return patch_list(get(24), again);
+    let breaks: i64 = patch_list(get(C_CLOSED_BREAKS), pc());
+    return patch_list(get(C_CLOSED_CONTINUES), again);
 }
 
 // Signed ascending, upper-exclusive interval. Evaluate both bounds exactly
@@ -65,21 +72,21 @@ fn range_loop() -> i64 {
     let hi: i64 = expression(1, 1);
     if hi < 0 { return hi; }
     if hi != 1 { return mismatch(second, 1, hi, 0); }
-    let saved: i64 = get(2);
+    let saved: i64 = get(C_ACTIVE_LOCALS);
     let i: i64 = declare(name, 1, 0);
     if i < 0 { return i; }
     let stop: i64 = i + 1;
     if stop >= 32 { return fail_at(403, name); }
-    ignored = put(binding(stop), get(5));
+    ignored = put(binding(stop), get(C_END_TOKEN));
     ignored = put(binding(stop) + 1, 1);
     ignored = put(binding(stop) + 2, 0);
-    ignored = put(2, stop + 1);
+    ignored = put(C_ACTIVE_LOCALS, stop + 1);
     ignored = emit(64 + stop, 0);
     ignored = emit(224, 0);
     ignored = emit(64 + i, 0);
     let vector:i64 = vector_loop(i, stop, 0);
     if vector != 0 {
-        ignored = put(2, saved);
+        ignored = put(C_ACTIVE_LOCALS, saved);
         if vector < 0 { return vector; }
         return 0;
     }
@@ -107,14 +114,14 @@ fn range_loop() -> i64 {
         ignored = emit(9, 0);
         ignored = fix(emit(15, 0), entry);
     }
-    ignored = put(2, saved);
+    ignored = put(C_ACTIVE_LOCALS, saved);
     return close_loop(again);
 }
 
 fn assertion() -> i64 {
-    if get(25) == 0 { return -598; }
+    if get(C_CHECK_ASSERT) == 0 { return -598; }
     let token: i64 = here();
-    var ignored: i64 = put(0, token + 2);
+    var ignored: i64 = put(C_TOKEN_CURSOR, token + 2);
     let first: i64 = here();
     if kind() == 41 { return arity_error(token, 1); }
     ignored = expect_at(first, 2);

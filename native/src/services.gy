@@ -1,13 +1,18 @@
 // Extended services are statically selected. Cell 70 chooses the extended
 // image, 71 permits main() to read argv, 73 reflects the Windows timer flag.
 fn service_call(name:i64, level:i64, id:i64)->i64 {
-    if get(70) == 0 { return -594; }
-    if (id == 3 || id == 4) && (get(39) == 2 || get(73) != 0) {
+    let uses_runtime:i64 = put(C_NEEDS_SERVICES, 1);
+    if get(C_IMAGE_LAYOUT) == 0 { return -594; }
+    if (id == 3 || id == 4) && (get(C_ELF_MODE) == 2 || get(C_HOST_TIMER) != 0) {
         return fail_at(326, name);
     }
-    var ignored:i64 = put(0, name + 2);
+    var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
+    if id == 2 || id == 4 {
+        ignored = put(C_REGION_STREAM,1);
+        ignored = life_effect(REGION_TEXT,-1,0);
+    }
     if (id == 0 || id == 1) && get(signature(0) + 1) == 0 {
-        ignored = put(71, 1);
+        ignored = put(C_ARGV_ENTRY, 1);
     }
     var n:i64 = 0;
     if id == 1 || id == 2 { n = 1; }

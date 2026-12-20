@@ -12,13 +12,15 @@ fn text_intrinsic(name: i64) -> i64 {
 // stdin_text(), str_concat(str, str), str_slice(str, i64, i64),
 // int_text(i64), char_text(i64). Every result is immutable str.
 fn dynamic_call(name: i64, level: i64, id: i64) -> i64 {
-    if (id == 32 || id == 35 || id == 36) && get(70) == 0 { return -594; }
-    if get(38) == 0 { return -595; }
+    let uses_runtime:i64 = put(C_NEEDS_SERVICES, 1);
+    if (id == 32 || id == 35 || id == 36) && get(C_IMAGE_LAYOUT) == 0 { return -594; }
+    if get(C_EXTENDED_TEXT) == 0 { return -595; }
     var count: i64 = 1;
     if id == 30 { count = 0; }
     if id == 31 { count = 2; }
     if id == 32 || id == 35 || id == 36 { count = 3; }
-    var ignored: i64 = put(0, name + 2);
+    var ignored: i64 = put(C_TOKEN_CURSOR, name + 2);
+    if id >= 31 && id <= 34 { ignored = life_effect(REGION_TEXT,-1,0); }
     var i: i64 = 0;
     while i < count {
         if kind() == 41 { return arity_error(name, count); }
@@ -56,7 +58,7 @@ fn measured_slice(name:i64)->bool {
     if !builtin_call(name,32) { return false; }
     var depth:i64 = 1;
     var at:i64 = name + 2;
-    while depth > 0 && at < get(5) {
+    while depth > 0 && at < get(C_END_TOKEN) {
         if tk(at) == 40 { depth = depth + 1; }
         if tk(at) == 41 { depth = depth - 1; }
         at = at + 1;

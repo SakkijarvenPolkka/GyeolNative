@@ -1,0 +1,82 @@
+"""Check arena geometry, barriers, named cells, fixed structures and full graph limits."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json,re,struct,sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from variants import root,cc,win,suffix,invoke,host
+sys.path.insert(0,str(root/'bootstrap'))
+from arena import validate,layout,EXTRA_FIRST,LAST
+count=0
+def check(ok,report=''):
+    global count
+    assert ok,report
+    count+=1
+state,ranges=validate()
+src=(root/'src/arena.gy').read_text('ascii')
+check(all(x[1]<=y[0] for x,y in zip(ranges,ranges[1:])))
+check(state.A_INFERENCE>=state.A_REVERSE_EDGES+state.W_REVERSE_EDGES*state.N_REVERSE_EDGES)
+check(state.A_LIFETIMES+state.W_LIFETIMES*state.N_LIFETIMES<=state.A_TOKENS)
+check(state.N_LIFETIMES>48 and state.N_FUNCTIONS==1024)
+for k,v in [('A_FUNCTIONS',state.A_LOCAL_BINDINGS),('A_SELECTOR',state.A_QUERY_OUTPUT),
+            ('A_INFERENCE',state.A_REVERSE_EDGES),('C_TOKEN_CURSOR',state.C_ACTIVE_FN),
+            ('C_XMM_STATE',state.C_CARRY_DEFINED),('C_XMM_STATE',state.C_IMAGE_LAYOUT-1),
+            ('A_OWNER_TYPES',LAST-1),('A_IR_BLOCKS',EXTRA_FIRST-1),
+            ('N_TOKENS',0),('W_MACHINE_RANGES',1000000),('C_LOOP_DEPTH',state.A_FUNCTIONS)]:
+    bad,n=re.subn(r'^const '+k+r' = \d+;',f'const {k} = {v};',src,flags=re.M)
+    assert n==1,k
+    try: layout(bad)
+    except ValueError: check(True)
+    else: raise AssertionError(('accepted corrupted state map',k,v))
+for case in [src+'const C_TOKEN_CURSOR = 999;\n',src.replace('const W_LOCAL_BINDINGS = 3;','')]:
+    try: layout(case)
+    except ValueError: check(True)
+    else: raise AssertionError('accepted duplicate or incomplete layout')
+binary=cc.read_bytes()
+if win:
+    h=struct.unpack_from('<I',binary,60)[0]
+    n=struct.unpack_from('<H',binary,h+6)[0]
+    off=h+24+struct.unpack_from('<H',binary,h+20)[0]
+    sections={}
+    for i in range(n):
+        p=off+i*40
+        size,base=struct.unpack_from('<II',binary,p+8)
+        sections[binary[p:p+8].rstrip(b'\0')]=(base,base+size,struct.unpack_from('<I',binary,p+36)[0])
+    code,storage=sections[b'.core'],sections[b'.records']
+    check(code[1]<=storage[0] and code[2]>>29==3 and storage[2]>>29==6,sections)
+    check(storage[1]-storage[0]==16<<20)
+else:
+    h=struct.unpack_from('<Q',binary,32)[0]
+    size,n=struct.unpack_from('<HH',binary,54)
+    loads=[struct.unpack_from('<IIQQQQQQ',binary,h+i*size) for i in range(n)]
+    check(all((row[1]&3)!=3 for row in loads))
+    check(any(row[0]==1 and row[1]==6 and row[6]-row[5]>=16<<20 for row in loads))
+with TemporaryDirectory(dir=root/'build') as d:
+    w=Path(d); path=w/'layout.gy'
+    def save(program): path.write_bytes(program.encode())
+    def reject(program,err):
+        save(program)
+        diag=json.loads(invoke([cc,'check',path,'--json'],w,1).stdout)
+        check(diag['code']==err,diag)
+    def run(program,expected):
+        save(program)
+        exe=w/(str(count)+suffix)
+        invoke([cc,'build',path,'-o',exe],w)
+        check(invoke([exe],w).stdout.splitlines()==[str(expected).encode()])
+    run('const A=12; fn main(){let A=7; A*B} const B=6;',42)
+    run('const LOW=-9223372036854775808; fn main()=LOW',-2**63)
+    constants=''.join(f'const K{i}={i};\n' for i in range(1024))
+    run(constants+'fn main()=K1023+K0',1023)
+    reject(constants+'const KX=7; fn main()=K1','S335')
+    reject('const X=7; const X=8; fn main()=X','S335')
+    reject('const X=7; fn X()=7; fn main()=X','S335')
+    reject('const X=7; fn main(){X=8;X}','S304')
+    reject('const X=true; fn main()=X','S335')
+    reject('const X=7+1; fn main()=X','S201')
+    source='fn main()=f1()\n'+''.join(f'fn f{i}()=f{i+1}()\n' for i in range(1,1023))+'fn f1023()=1\n'
+    save(source)
+    graph=json.loads(invoke([cc,'query',path,'--function','f1023'],w).stdout)
+    check(len(graph['impact'])==1024 and graph['callers'][0]['name']=='f1022')
+    full=json.loads(invoke([cc,'inspect',path,'--symbols'],w).stdout)
+    check([f['result'] for f in full['functions']]==['i64']*1024)
+    check([f['calls'][0]['target'] for f in full['functions'][:-1]]==list(range(1,1024)))
+print(json.dumps(dict(passed=count,host=host,regions=len(ranges),stateWords=LAST,functions=1024)))

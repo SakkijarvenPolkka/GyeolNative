@@ -28,7 +28,7 @@ fn conditional() -> i64 {
 // For a simple comparison, put the test immediately after the loop body.
 // Skip the body once on entry. Values are read afresh on every iteration.
 fn register_loop(left: i64, right: i64, op: i64) -> i64 {
-    var ignored: i64 = put(0, here() + 3);
+    var ignored: i64 = put(C_TOKEN_CURSOR, here() + 3);
     if op == 60 {
         let vector:i64 = vector_loop(left, right, 1);
         if vector != 0 {
@@ -89,11 +89,11 @@ fn declaration(mutable: i64) -> i64 {
     }
     if !take(61) { return missing(); }
     let first: i64 = here();
-    var track:i64 = put(82, first);
+    var track:i64 = put(C_INITIALIZER, first);
     track = expect_at(first, ty);
-    track = put(83, 0);
+    track = put(C_FRESH_STORAGE, 0);
     let value: i64 = expression(1, 0);
-    track = put(82, 0);
+    track = put(C_INITIALIZER, 0);
     if value < 0 { return value; }
     if ty == 0 { ty = value; }
     if value != ty { return mismatch(first, ty, value, 0); }
@@ -101,7 +101,7 @@ fn declaration(mutable: i64) -> i64 {
     let slot: i64 = declare(name, ty, mutable);
     if slot < 0 { return slot; }
     let saved: i64 = bind_array(slot, ty, name, true);
-    track = put(83, 0);
+    track = put(C_FRESH_STORAGE, 0);
     if saved < 0 { return saved; }
     let ignored: i64 = emit(64 + slot, 0);
     return 0;
@@ -140,9 +140,10 @@ fn update_register(slot: i64) -> i64 {
     var ignored: i64 = 0;
     if simple_update(slot, op, rhs) == 1 { return 1; }
     // All calls are by value. A callee cannot mutate this local. Regrouping
-    // the RHS of x = x + expression preserves wrapping signed integer sums.
-    if op == 43 {
-        ignored = put(0, rhs);
+    // the RHS of x = x + expression preserves wrapping sums only when a
+    // lower-precedence integer operator cannot bind to the whole sum.
+    if op == 43 && get(C_HAS_BIT_OPERATORS) == 0 {
+        ignored = put(C_TOKEN_CURSOR, rhs);
         ignored = expect_at(rhs, 1);
         let ty: i64 = expression(1, 0);
         if ty < 0 { return ty; }
@@ -157,10 +158,24 @@ fn update_register(slot: i64) -> i64 {
 fn assignment() -> i64 {
     let name: i64 = here();
     let slot: i64 = find_local(name);
-    if slot < 0 { return fail_at(303, name); }
-    if get(74) == slot + 1 { return accumulate(slot, name); }
-    if tk(name + 1) == 46 { return fail_at(329, name + 1); }
+    if slot < 0 {
+        if lookup_constant(name) >= 0 { return fail_at(304, name); }
+        return fail_at(303, name);
+    }
+    let effect:i64 = life_write(slot);
+    if collection_owner(get(binding(slot) + 1)) { return owner_update(slot, name); }
+    if get(C_TEXT_ACCUMULATOR) == slot + 1 { return accumulate(slot, name); }
+    if tk(name + 1) == 46 {
+        if get(binding(slot)+2) == 0 { return fail_at(304,name); }
+        var selected:i64 = advance();
+        selected = emit(32+slot,0);
+        return edit_field(get(binding(slot)+1),0,-1);
+    }
     if tk(name + 1) == 91 {
+        if record_array(get(binding(slot)+1)) {
+            if get(binding(slot)+2) == 0 { return fail_at(304,name); }
+            return store_record(name,slot);
+        }
         if !array_kind(get(binding(slot) + 1)) { return mismatch(name + 1, -1, get(binding(slot) + 1), 0); }
         if get(binding(slot) + 2) == 0 { return fail_at(304, name); }
         return store_element(name, slot);
@@ -176,17 +191,17 @@ fn assignment() -> i64 {
     }
     let first: i64 = here();
     ignored = record_destination(name, slot, first);
-    ignored = put(80, first);
-    ignored = put(81, slot);
+    ignored = put(C_VECTOR_ASSIGNMENT, first);
+    ignored = put(C_VECTOR_DESTINATION, slot);
     ignored = expect_at(first, get(binding(slot) + 1));
     let value: i64 = expression(1, 0);
-    ignored = put(31, 0);
-    ignored = put(80, 0);
+    ignored = put(C_REPLACE_SITE, 0);
+    ignored = put(C_VECTOR_ASSIGNMENT, 0);
     if value < 0 { return value; }
     if value != get(binding(slot) + 1) { return mismatch(first, get(binding(slot) + 1), value, 0); }
     if !terminator() { return missing(); }
-    if get(32) == 1 {
-        ignored = put(32, 0);
+    if get(C_STORED_DIRECT) == 1 {
+        ignored = put(C_STORED_DIRECT, 0);
         return 0;
     }
     let saved: i64 = bind_array(slot, value, name, false);
@@ -204,10 +219,12 @@ fn statement() -> i64 {
         let name: i64 = here();
         let next: i64 = tk(name + 1);
         if next == 59 || next == 125 || (next != 40 && boundary(name + 1)) {
-            if word_is(name, 18) { return loop_jump(21); }
-            if word_is(name, 19) { return loop_jump(22); }
+            if word_is(name, 18) { return loop_jump(C_BREAK_HEAD); }
+            if word_is(name, 19) { return loop_jump(C_CONTINUE_HEAD); }
         }
-        if next == 1 && word_is(name, 97) { return builder_binding(); }
+        if next == 1 && word_is(name, 97) { return owner_binding(4096); }
+        if next == 1 && word_is(name, 115) { return owner_binding(4098); }
+        if next == 1 && word_is(name, 116) { return owner_binding(4099); }
         if next == 1 && word_is(name, 20) { return lower_range(); }
         if tail_value(name) { return return_value(true); }
         if next == 46 && tk(name + 3) == 40 { return qualified(0, 1); }
@@ -221,13 +238,13 @@ fn statement() -> i64 {
 
 fn block() -> i64 {
     if !take(123) { return missing(); }
-    let saved: i64 = get(2);
-    let depth:i64 = put(100, get(100) + 1);
+    let saved: i64 = get(C_ACTIVE_LOCALS);
+    let depth:i64 = put(C_BLOCK_DEPTH, get(C_BLOCK_DEPTH) + 1);
     let returns:i64 = block_contents();
     if returns < 0 { return returns; }
     var ignored: i64 = advance();
-    ignored = put(2, saved);
-    ignored = put(100, get(100) - 1);
+    ignored = put(C_ACTIVE_LOCALS, saved);
+    ignored = put(C_BLOCK_DEPTH, get(C_BLOCK_DEPTH) - 1);
     return returns;
 }
 
@@ -236,13 +253,13 @@ fn block_contents()->i64 {
     while kind() != 125 {
         let first: i64 = here();
         if kind() == 0 { return missing(); }
-        if get(86) != 0 && get(100) == 1 {
-            var saved:i64 = put(107,0);
+        if get(C_DIAGNOSTIC_MODE) != 0 && get(C_BLOCK_DEPTH) == 1 {
+            var saved:i64 = put(C_STATEMENT_START,0);
             if returns != 1 {
-                saved = put(102, get(2));
-                saved = put(103, get(18));
-                saved = put(104, get(99));
-                saved = put(107, first + 1);
+                saved = put(C_SAVED_LOCALS, get(C_ACTIVE_LOCALS));
+                saved = put(C_SAVED_WORDS, get(C_FRAME_WORDS_USED));
+                saved = put(C_SAVED_RESULT, get(C_CURRENT_RESULT));
+                saved = put(C_STATEMENT_START, first + 1);
             }
         }
         if returns == 1 { return fail_at(310, first); }
@@ -255,23 +272,25 @@ fn block_contents()->i64 {
 
 fn lower(id: i64) -> i64 {
     let base: i64 = signature(id);
-    var ignored: i64 = put(0, get(base + 3));
-    ignored = put(1, id);
-    ignored = put(99, get(base + 2));
-    ignored = put(100, 0);
-    ignored = put(107, 0);
-    ignored = put(2, 0);
+    var ignored: i64 = put(C_TOKEN_CURSOR, get(base + 3));
+    ignored = put(C_ACTIVE_FN, id);
+    ignored = life_function(id);
+    ignored = put(C_CURRENT_RESULT, get(base + 2));
+    ignored = put(C_BLOCK_DEPTH, 0);
+    ignored = put(C_STATEMENT_START, 0);
+    ignored = put(C_ACTIVE_LOCALS, 0);
     let epilogue: i64 = begin_function(id);
     if epilogue < 0 { return epilogue; }
-    ignored = put(3, epilogue);
-    if get(101) != 0 { ignored = put(1111000 + 6 * id, pc()); }
-    ignored = put(18, 0);
-    ignored = put(31, 0);
-    ignored = put(32, 0);
-    if get(19) == 1 {
+    ignored = put(C_RETURN_TARGET, epilogue);
+    if get(C_QUERY_MODE) != 0 { ignored = put(code_entry(id), pc()); }
+    ignored = put(C_FRAME_WORDS_USED, 0);
+    ignored = put(C_REPLACE_SITE, 0);
+    ignored = put(C_STORED_DIRECT, 0);
+    if get(C_HAS_FRAME_STORAGE) == 1 {
         // Derive a stable, disjoint slice from the guarded RSP.
         ignored = emit(1073, 0);
         ignored = emit(1074, 0);
+        ignored = owner_checkpoint(true);
     }
     var i: i64 = 0;
     while i < get(base + 1) {
@@ -280,13 +299,13 @@ fn lower(id: i64) -> i64 {
         if slot < 0 { return slot; }
         if i >= 4 {
             // Copy the four possible home words before any further call.
-            ignored = emit(1544 + i - 4, 0);
+            ignored = emit(K_OP_IN_ARG + i - 4, 0);
             ignored = emit(64 + i, 0);
         }
         i = i + 1;
     }
     var result:i64 = 0;
-    if get(1097003 + id * 4) != 0 {
+    if get(metadata(id) + 3) != 0 {
         ignored = advance();
         result = return_value(true);
     } else {
@@ -296,12 +315,12 @@ fn lower(id: i64) -> i64 {
     }
     if result < 0 { return result; }
     if pending(base) {
-        var inferred:i64 = get(99);
+        var inferred:i64 = get(C_CURRENT_RESULT);
         if inferred == 8192 { inferred = 0; }
         if inferred != 0 && result == 0 { return fail_at(309, get(base)); }
         if id == 0 {
             if inferred > 1 { return fail_at(308, get(base)); }
-            if inferred == 0 { ignored = put(37, 1); }
+            if inferred == 0 { ignored = put(C_UNIT_ENTRY, 1); }
         }
         ignored = put(base + 2, inferred);
         return 0;
@@ -309,6 +328,7 @@ fn lower(id: i64) -> i64 {
     if get(base + 2) == 0 {
         // Ensure even an empty procedure has a body and a defined RAX.
         // Explicit returns bypass this instruction. No caller may read RAX.
+        ignored = owner_checkpoint(false);
         ignored = emit(17, 0);
     } else {
         if result == 0 { return fail_at(309, get(base)); }
@@ -317,46 +337,50 @@ fn lower(id: i64) -> i64 {
 }
 
 fn generate_pass(expand: i64) -> i64 {
-    let select: i64 = put(6, expand);
-    let clear_arrays: i64 = put(16, 0);
+    let select: i64 = put(C_OPTIMIZE_PASS, expand);
+    if get(C_REGION_MODE) == 0 {
+        var resets:i64 = put(C_REGION_POSSIBLE,0);
+        resets = put(C_REGION_STREAM,0);
+    }
+    let clear_arrays: i64 = put(C_ARRAY_POOL_TOP, 0);
     // Shape 0..4 is the original acyclic layout. 5..9 adds an R004 handler.
     // Add 10 for the matching string layout (pool and R006 handler).
     // Add 20 for the array layout (independent pool and R007 handler).
     // Add 60 to enable assertion diagnostics without changing old images.
-    var shape: i64 = 60 * get(25) + get(signature(0) + 1) + 5 * get(7) + 10 * get(10) + 20 * get(11) + 20 * get(19);
-    if get(26) != 0 { shape = 120 + get(signature(0) + 1); }
+    var shape: i64 = 60 * get(C_CHECK_ASSERT) + get(signature(0) + 1) + 5 * get(C_STACK_GUARD) + 10 * get(C_USE_TEXT) + 20 * get(C_USE_ARRAYS) + 20 * get(C_HAS_FRAME_STORAGE);
+    if get(C_PACKED_IMAGE) != 0 { shape = 120 + get(signature(0) + 1); }
     if extended_layout() {
         shape = 125 + get(signature(0) + 1);
-        if get(34) != 0 { shape = 130; }
-        if get(37) != 0 { shape = shape + 6; }
-        if get(38) != 0 { shape = shape + 12; }
+        if get(C_TEXT_ENTRY) != 0 { shape = 130; }
+        if get(C_UNIT_ENTRY) != 0 { shape = shape + 6; }
+        if get(C_EXTENDED_TEXT) != 0 { shape = shape + 12; }
     }
-    if get(39) != 0 { shape = 137; }
-    if get(70) != 0 { shape = 149; }
+    if get(C_ELF_MODE) != 0 { shape = 137; }
+    if get(C_IMAGE_LAYOUT) != 0 { shape = 148 + get(C_IMAGE_LAYOUT); }
     if open_image(shape) != 0 { return fault(501, 0); }
-    if get(26) != 0 {
+    if get(C_PACKED_IMAGE) != 0 {
         let first: i64 = packed_first();
         if first < 0 { return fault(501, 0); }
-        let cursor: i64 = put(28, first);
+        let cursor: i64 = put(C_NEXT_ENTRY, first);
     }
     var id: i64 = 0;
-    while id < get(4) {
-        if get(86) == 1 {
-            let cursor:i64 = put(92, id + 1);
+    while id < get(C_FUNCTION_COUNT) {
+        if get(C_DIAGNOSTIC_MODE) == 1 {
+            let cursor:i64 = put(C_RECOVER_FN, id + 1);
         }
         let status: i64 = lower(id);
         if status < 0 { return status; }
         id = id + 1;
     }
-    if (get(11) != 0 || get(26) != 0) && seal_arrays() != 0 { return fault(501, 0); }
-    if get(26) != 0 && get(27) != 0 {
-        if packed_seal(get(28), get(4)) != 0 { return fault(501, 0); }
+    if (get(C_USE_ARRAYS) != 0 || get(C_PACKED_IMAGE) != 0) && seal_arrays() != 0 { return fault(501, 0); }
+    if get(C_PACKED_IMAGE) != 0 && get(C_RESOLVE_PASS) != 0 {
+        if packed_seal(get(C_NEXT_ENTRY), get(C_FUNCTION_COUNT)) != 0 { return fault(501, 0); }
     }
     return 0;
 }
 
 fn parse_program() -> i64 {
-    if get(86) == 2 { return recover_body(); }
+    if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
     var status: i64 = lex();
     if status < 0 { return status; }
     status = read_modules();
@@ -365,40 +389,49 @@ fn parse_program() -> i64 {
     if status < 0 { return status; }
     status = collect();
     if status < 0 { return status; }
-    if get(39) != 0 || get(4) > 8 || peek(65536) >= 0 || extended_layout() {
-        let wide: i64 = put(26, 1);
+    if get(C_ELF_MODE) != 0 || get(C_FUNCTION_COUNT) > 8 || peek(65536) >= 0 || extended_layout() {
+        let wide: i64 = put(C_PACKED_IMAGE, 1);
     }
     // Keep original diagnostics and the original capacity check even when
     // the optimized output would fit. Check all cycles before substitution.
     status = generate_checked();
     // Optional layouts each activate at most once.
-    while status == -594 || status == -595 || status == -596 || status == -598 || status == -599 {
+    while status == -591 || status == -594 || status == -595 || status == -596 || status == -598 || status == -599 {
+        if status == -591 {
+            if get(C_IMAGE_LAYOUT) == 2 { return fault(501, 0); }
+            var owned:i64 = put(C_IMAGE_LAYOUT, 2);
+            owned = put(C_EXTENDED_TEXT, 1);
+            owned = put(C_PACKED_IMAGE, 1);
+            owned = put(C_HAS_FRAME_STORAGE, 1);
+        }
         if status == -594 {
-            if get(70) != 0 { return fault(501, 0); }
-            let services: i64 = put(70, 1);
-            let wide_services: i64 = put(26, 1);
-            let dynamic_services: i64 = put(38, 1);
+            if get(C_IMAGE_LAYOUT) != 0 { return fault(501, 0); }
+            let services: i64 = put(C_IMAGE_LAYOUT, 1);
+            let wide_services: i64 = put(C_PACKED_IMAGE, 1);
+            let dynamic_services: i64 = put(C_EXTENDED_TEXT, 1);
         }
         if status == -595 {
-            if get(38) != 0 { return fault(501, 0); }
-            let strings: i64 = put(38, 1);
-            let wide_text: i64 = put(26, 1);
+            if get(C_EXTENDED_TEXT) != 0 { return fault(501, 0); }
+            let strings: i64 = put(C_EXTENDED_TEXT, 1);
+            let wide_text: i64 = put(C_PACKED_IMAGE, 1);
         }
         if status == -596 {
-            if get(36) != 0 { return fault(501, 0); }
-            let output: i64 = put(36, 1);
-            let large: i64 = put(26, 1);
+            if get(C_USE_OUTPUT) != 0 { return fault(501, 0); }
+            let output: i64 = put(C_USE_OUTPUT, 1);
+            let large: i64 = put(C_PACKED_IMAGE, 1);
         }
         if status == -598 {
-            if get(25) != 0 { return fault(501, 0); }
-            let assertions: i64 = put(25, 1);
+            if get(C_CHECK_ASSERT) != 0 { return fault(501, 0); }
+            let assertions: i64 = put(C_CHECK_ASSERT, 1);
         }
         if status == -599 {
-            if get(19) != 0 { return fault(501, 0); }
-            let computed: i64 = put(19, 1);
+            if get(C_HAS_FRAME_STORAGE) != 0 { return fault(501, 0); }
+            let computed: i64 = put(C_HAS_FRAME_STORAGE, 1);
         }
         status = generate_checked();
     }
+    if status < 0 { return status; }
+    status = install_lifetimes();
     if status < 0 { return status; }
     var expand: bool = false;
     if guarded_graph() {
@@ -406,13 +439,13 @@ fn parse_program() -> i64 {
         // Guard every user call, even nonrecursive callees at the limit.
         // Avoid inlining in this mode: the exact depth must not depend on
         // the selected compiler profile. Never fall back to unguarded code.
-        let guarded: i64 = put(7, 1);
+        let guarded: i64 = put(C_STACK_GUARD, 1);
         status = generate_checked();
         if status < 0 { return status; }
     } else {
         if enable_leaf() { expand = mark_leaves(); }
     }
-    if expand || get(33) != 0 {
+    if expand || get(C_WANT_OPTIMIZE) != 0 {
         status = generate(1);
         if status < 0 && (-status) % 1000 == 405 {
             // A speculative expansion outgrew a slot. Rebuild from a fresh

@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "model": "gpt-6.3-astra",
+  "effort": "xhigh",
+  "budget": 4096,
+  "attempts": 2,
+  "armOrder": [
+    "bins-gy",
+    "bins-py",
+    "loads-py",
+    "loads-gy",
+    "labels-gy",
+    "labels-py"
+  ],
+  "instructions": "Independent blind authoring trial. No tools, files, shell, browsing or delegation. Reply ONLY with one complete ASCII source file as raw text, no markdown or explanation. One CLI program, stdout one decimal integer and newline. No external packages, no filesystem or network. Shared cap 4096 o200k visible tokens including this prompt and at most one repair if a public test fails. Unseen tests are withheld.",
+  "guides": {
+    "gy": "Language Gyeol 0.2.0-preview.15. Syntax: fn main(s:str)->i64 { let n=codepoint_count(s); var x=0; for i in 0..n { let c=codepoint_at(s,i); if c==65 { x+=1; } else { x-=1; } } return x; } A returned i64 prints automatically. Numeric entry fn main(n,seed:i64)->i64. Parameters and let immutable. Signed i64, + - * / % with truncation toward zero, comparisons, && || !, min(a,b), max(a,b). for i in lo..hi excludes hi. while condition { ... }. break; continue; if condition { ... } else { ... }. var a=[0;26]; a[k]+=1; let z=a[k]; checked zero-based i64. Unicode scalar counts/indices, codepoint_at returns i64. No char literals, use decimal. No ++, bitwise operators or ternary.",
+    "py": "Language Python 3.14. Use import sys and sys.argv[1:] for arguments, int(s) to read decimal numbers, print(x) for output. Standard library only. Unicode strings, ord(c) for a scalar."
+  },
+  "tasks": {
+    "bins": "Warehouse CLI. Input one argument of 0..10000 ASCII letters. Each uppercase A..Z adds one unit to its own bin. Each lowercase a..z removes one from the corresponding bin, or increments a missed count if that bin is empty. Start empty. Print missed*10000000 + finalLargestStock*100 + lowest zero-based bin index achieving that final stock. Example aBBbA -> 10000100.",
+    "loads": "Load monitor CLI. Two decimal arguments n (0..3000000), seed (1..2147483646). Start state=seed, load=0, alarms=0. Repeat n times: state=(state*48271)%2147483647, then load=clamp(load+(state%201)-100,0,1000). Count an alarm on each crossing from load below 800 to load >=800. Print alarms*1001+finalLoad. Example 0 1 -> 0.",
+    "labels": "Label scanner CLI. One Unicode argument of 0..9000 scalar values, split on vertical bar (codepoint 124). Discard empty labels. Count nonempty labels and find the start index and length in Unicode scalar values of the longest label (first on ties, start zero-based in the original argument). All three numbers are zero if none. Print count*100000000+start*10000+length. Example |ab||cd| -> 200010002."
+  },
+  "public": {
+    "bins": [
+      [
+        "aBBbA"
+      ],
+      [
+        "Bb"
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "loads": [
+      [
+        "0",
+        "1"
+      ],
+      [
+        "1",
+        "1"
+      ],
+      [
+        "42",
+        "99"
+      ]
+    ],
+    "labels": [
+      [
+        "|ab||cd|"
+      ],
+      [
+        "|"
+      ],
+      [
+        "abc"
+      ]
+    ]
+  },
+  "seed": 735117,
+  "repetitions": 21
+}

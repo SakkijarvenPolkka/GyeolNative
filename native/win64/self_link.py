@@ -44,13 +44,13 @@ def rebuild_args(a):
 def require_abi(a):
     a.ripLoad(A,'self'); a.zero(A,'ordinary-source')
     # The ABI unit is the first physical file, with a synthetic LF after it.
-    a.load(A,R14,ARENA+2169091*8)
+    a.load(A,R14,ARENA+(MEM.A_UNITS+MEM.W_UNITS)*8)
     a.branch(A,cc.notEqual,len(ABI)+1,'abi-error')
     a.mov(C,R12); a.ripAddress(D,'abi-source'); a.imm(R8,len(ABI))
     a.imported('memcmp'); a.nonzero(A,'abi-error')
     a.mark('ordinary-source')
     a.ripLoad(A,'linux'); a.zero(A,'parse-native')
-    a.load(D,R14,24); a.add(A,D); a.store(R14,ARENA+39*8,A)
+    a.load(D,R14,24); a.add(A,D); a.store(R14,ARENA+MEM.C_ELF_MODE*8,A)
     a.imm(A,0); a.store(R14,24,A)
     a.mark('parse-native')
 

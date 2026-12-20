@@ -5,7 +5,7 @@
 fn constant_tokens(first: i64) -> bool {
     var p: i64 = first + 1;
     if tk(p) == 93 { return true; }
-    while p < get(5) {
+    while p < get(C_END_TOKEN) {
         if tk(p) == 45 { p = p + 1; }
         if tk(p) != 2 { return false; }
         p = p + 1;
@@ -18,9 +18,9 @@ fn constant_tokens(first: i64) -> bool {
 
 fn reserve_array(n: i64, site: i64) -> i64 {
     if n < 0 || n > 2048 { return fail_at(409, site); }
-    let start: i64 = get(18);
+    let start: i64 = get(C_FRAME_WORDS_USED);
     if start + 1 + n > 4480 { return fail_at(410, site); }
-    let ignored: i64 = put(18, start + 1 + n);
+    let ignored: i64 = put(C_FRAME_WORDS_USED, start + 1 + n);
     return start;
 }
 
@@ -36,26 +36,26 @@ fn snapshot(start: i64, ty: i64) -> i64 {
 }
 
 fn capture_result(ty: i64, site: i64) -> i64 {
-    if ty < 4 || get(19) == 0 { return ty; }
+    if ty < 4 || get(C_HAS_FRAME_STORAGE) == 0 { return ty; }
     let out: i64 = reserve_array(aggregate_words(ty), site);
     if out < 0 { return out; }
     return snapshot(out, ty);
 }
 
 fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
-    if ty < 4 || get(19) == 0 { return ty; }
-    if fresh && get(83) != 0 {
+    if ty < 4 || get(C_HAS_FRAME_STORAGE) == 0 { return ty; }
+    if fresh && get(C_FRESH_STORAGE) != 0 {
         // The complete RHS was a fresh large literal evaluated into its
         // own activation record. No earlier source expression owns it.
-        let transferred:i64 = put(640 + slot, get(83) - 1);
+        let transferred:i64 = put(A_LOCAL_ARRAYS + slot, get(C_FRESH_STORAGE) - 1);
         return ty;
     }
     if fresh {
         let out: i64 = reserve_array(aggregate_words(ty), site);
         if out < 0 { return out; }
-        let ignored: i64 = put(640 + slot, out);
+        let ignored: i64 = put(A_LOCAL_ARRAYS + slot, out);
     }
-    return snapshot(get(640 + slot), ty);
+    return snapshot(get(A_LOCAL_ARRAYS + slot), ty);
 }
 
 // Count the outer commas without evaluating anything. Parenthesized calls,
@@ -65,7 +65,7 @@ fn initializer_shape(first: i64) -> i64 {
     var p: i64 = first + 1;
     var depth: i64 = 0;
     var n: i64 = 1;
-    while p <= get(5) {
+    while p <= get(C_END_TOKEN) {
         let t: i64 = tk(p);
         if t == 0 || t == 123 || t == 125 { return fail_at(201, p); }
         if depth == 0 {
@@ -86,34 +86,36 @@ fn initializer_shape(first: i64) -> i64 {
     return fail_at(201, first);
 }
 
-fn computed_element(level: i64) -> i64 {
+fn computed_element(level: i64, allow_record:bool) -> i64 {
     let first: i64 = here();
     let want:i64 = expect_at(first, 1);
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
+    if allow_record && is_record(ty) { return ty; }
     if ty != 1 { return mismatch(first, 1, ty, 0); }
     return 1;
 }
 
 fn repeat_array(first: i64, level: i64) -> i64 {
     // The value expression runs exactly once, including when N is zero.
-    let ty: i64 = computed_element(level);
+    let ty: i64 = computed_element(level,true);
     if ty < 0 { return ty; }
     if !take(59) { return missing(); }
     let size: i64 = here();
     if kind() != 2 { return fail_at(409, size); }
     let status: i64 = read_integer(false);
     if status < 0 { return status; }
-    let n: i64 = get(17);
+    let n: i64 = get(C_PARSED_INTEGER);
     if n > 2048 { return fail_at(409, size); }
     if !take(93) { return missing(); }
+    if is_record(ty) { return repeat_records(first,ty,n); }
     let out: i64 = reserve_array(n, first);
     if out < 0 { return out; }
     var ignored: i64 = emit(1075, out);
     ignored = emit(1, n);
     ignored = emit(1080, 0);
     ignored = emit(1081, 0);
-    if first == get(82) && n > 1023 && boundary(here()) { ignored = put(83, out + 1); }
+    if first == get(C_INITIALIZER) && n > 1023 && boundary(here()) { ignored = put(C_FRESH_STORAGE, out + 1); }
     return 4 + n;
 }
 
@@ -126,18 +128,23 @@ fn array_literal(level: i64) -> i64 {
     }
     // Private retry token. The top-level pass selects a fresh image with
     // per-activation storage before generating any publishable code.
-    if get(19) == 0 { return -599; }
+    if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
     let n: i64 = initializer_shape(first);
     if n < 0 { return n; }
     var ignored: i64 = advance();
     if n == 0 { return repeat_array(first, level); }
+    let head:i64 = computed_element(level,true);
+    if head < 0 { return head; }
+    if is_record(head) { return record_literal(first,level,head,n); }
     let out: i64 = reserve_array(n, first);
     if out < 0 { return out; }
     var i: i64 = 0;
     while i < n {
-        if i > 0 && !take(44) { return missing(); }
-        let ty: i64 = computed_element(level);
-        if ty < 0 { return ty; }
+        if i > 0 {
+            if !take(44) { return missing(); }
+            let ty: i64 = computed_element(level,false);
+            if ty < 0 { return ty; }
+        }
         // A later call may overwrite volatile registers. Recreate the
         // destination only after finishing each initializer.
         ignored = emit(1075, out + 1 + i);
@@ -149,6 +156,6 @@ fn array_literal(level: i64) -> i64 {
     ignored = emit(0, n);
     ignored = emit(1075, out);
     ignored = emit(1079, 0);
-    if first == get(82) && n > 1023 && boundary(here()) { ignored = put(83, out + 1); }
+    if first == get(C_INITIALIZER) && n > 1023 && boundary(here()) { ignored = put(C_FRESH_STORAGE, out + 1); }
     return 4 + n;
 }

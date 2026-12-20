@@ -40,8 +40,8 @@ def main():
         subprocess.run([sys.executable,'-I','-B','-S',ROOT/'bootstrap/assemble.py','linux'],
                        cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
     tests=['targets','isolated' if WIN else 'isolated_linux','spec','diagnostics','assist','review',
-           'kernels','services','reproduction','builders','textindex','residency','scale','pages',
-           'records','modules','compact','query','transactions','packages','evidence']
+           'kernels','contracts','services','reproduction','builders','textindex','residency','scale','pages',
+           'records','record_values','state_layout','bits','owners','lifetimes','usage','modules','compact','query','transactions','packages','evidence']
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')
     vocab=['--vocab',args.vocab.resolve()] if args.vocab else []

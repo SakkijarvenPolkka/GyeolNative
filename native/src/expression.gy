@@ -7,8 +7,12 @@ fn priority(op: i64) -> i64 {
     if op == 261 { return 2; }
     if op == 257 || op == 258 { return 3; }
     if op == 60 || op == 62 || op == 259 || op == 260 { return 4; }
-    if op == 43 || op == 45 { return 5; }
-    if op == 42 || op == 47 || op == 37 { return 6; }
+    if op == 124 { return 5; }
+    if op == 94 { return 6; }
+    if op == 38 { return 7; }
+    if op >= 269 && op <= 271 { return 8; }
+    if op == 43 || op == 45 { return 9; }
+    if op == 42 || op == 47 || op == 37 { return 10; }
     return 0;
 }
 
@@ -41,14 +45,14 @@ fn read_integer(negative: bool) -> i64 {
     }
     if !negative { n = -n; }
     var ignored: i64 = advance();
-    ignored = put(17, n);
+    ignored = put(C_PARSED_INTEGER, n);
     return 1;
 }
 
 fn literal(negative: bool, destination: i64) -> i64 {
     let status: i64 = read_integer(negative);
     if status < 0 { return status; }
-    let n: i64 = get(17);
+    let n: i64 = get(C_PARSED_INTEGER);
     var ignored: i64 = 0;
     if destination == 0 && n == 0 {
         ignored = emit(17, 0);
@@ -64,8 +68,15 @@ fn literal(negative: bool, destination: i64) -> i64 {
 
 fn local_read(destination: i64) -> i64 {
     let slot: i64 = value_slot(here());
-    if slot < 0 { return fail_at(303, here()); }
+    if slot < 0 {
+        let row_index:i64 = lookup_constant(here());
+        if row_index < 0 { return fail_at(303, here()); }
+        let next:i64 = advance();
+        let loaded:i64 = emit(destination, get(row_index + 1));
+        return 1;
+    }
     if get(binding(slot) + 1) == 4096 { return fail_at(327, here()); }
+    if collection_owner(get(binding(slot) + 1)) { return fail_at(334, here()); }
     var ignored: i64 = advance();
     ignored = emit(32 + destination * 64 + slot, 0);
     return get(binding(slot) + 1);
@@ -79,6 +90,7 @@ fn simple_arguments(first: i64) -> bool {
     while n < 4 {
         let t: i64 = tk(p);
         if t != 1 && t != 2 && t != 307 && t != 308 { return false; }
+        if t == 1 && get(C_CONSTANT_COUNT) > 0 && lookup_constant(p) >= 0 { return false; }
         if tk(p + 1) == 41 { return true; }
         if tk(p + 1) != 44 { return false; }
         p = p + 2;
@@ -98,7 +110,7 @@ fn string_call(name: i64, level: i64) -> i64 {
     if id > 15 { return fail_at(306, name); }
     var arity:i64 = 1;
     if id == 15 { arity = 2; }
-    var ignored: i64 = put(0, name + 2);
+    var ignored: i64 = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, arity); }
     let first: i64 = here();
     if id < 15 && level < 64 && measured_slice(first) {
@@ -157,11 +169,16 @@ fn call_expression(level: i64) -> i64 {
         if word_is(name, 102) { return string_join(name, level); }
         let service: i64 = word_range(name, 89, 96);
         if service >= 0 { return service_call(name, level, service - 89); }
+        let owner_op:i64 = word_range(name,117,128);
+        if owner_op >= 0 {
+            if collection_mutator(owner_op) { return fail_at(317,name); }
+            return collection_call(name,level,owner_op);
+        }
         return string_call(name, level);
     }
     let fn_data: i64 = signature(target);
     if pending(fn_data) {
-        if get(86) == 2 { return -592; }
+        if get(C_DIAGNOSTIC_MODE) == 2 { return -592; }
         return fail_at(333, name);
     }
     let count: i64 = get(fn_data + 1);
@@ -193,6 +210,7 @@ fn call_expression(level: i64) -> i64 {
                 if local < 0 { return fail_at(303, first); }
                 ty = get(binding(local) + 1);
                 if ty == 4096 { return fail_at(327, first); }
+                if collection_owner(ty) { return fail_at(334, first); }
                 ignored = advance();
                 ignored = emit(928 + i * 32 + local, 0);
             } else {
@@ -219,14 +237,14 @@ fn call_expression(level: i64) -> i64 {
             // Private Gyeol ABI. Arguments 5..8 reuse the caller's four
             // home words after all nested expressions have returned.
             ignored = emit(224 + level + i, 0);
-            ignored = emit(1540 + i - 4, 0);
+            ignored = emit(K_OP_OUT_ARG + i - 4, 0);
         }
         i = i + 1;
     }
-    if get(6) == 1 && get(7) == 0 && get(fn_data + 12) < 0 {
+    if get(C_OPTIMIZE_PASS) == 1 && get(C_STACK_GUARD) == 0 && get(fn_data + 12) < 0 {
         return inline_vector(fn_data, name);
     }
-    if get(7) == 1 {
+    if get(C_STACK_GUARD) == 1 {
         // Arguments have been evaluated left to right. The fast path changes
         // only volatile R11 and flags, leaving RCX/RDX/R8/R9 untouched.
         let enough: i64 = emit(1063, 0);
@@ -252,6 +270,10 @@ fn atom(level: i64) -> i64 {
         return 3;
     }
     if kind() == 1 {
+        if tk(token + 1) == 91 {
+            let local:i64 = find_local(token);
+            if local >= 0 && collection_owner(get(binding(local) + 1)) { return owner_read(local,level); }
+        }
         if tk(token + 1) == 46 && tk(token + 3) == 40 { return qualified(level, 0); }
         if tk(token + 1) == 40 {
             let result: i64 = call_expression(level);
@@ -277,15 +299,23 @@ fn atom(level: i64) -> i64 {
     if take(45) {
         ignored = expect_at(here(), 1);
         if kind() == 2 { return literal(true, 0); }
-        let inner: i64 = expression(7, level + 1);
+        let inner: i64 = expression(11, level + 1);
         if inner < 0 { return inner; }
         if inner != 1 { return mismatch(token + 1, 1, inner, 0); }
         ignored = emit(2, 0);
         return 1;
     }
+    if take(126) {
+        ignored = expect_at(here(), 1);
+        let inner: i64 = expression(11, level + 1);
+        if inner < 0 { return inner; }
+        if inner != 1 { return mismatch(token + 1, 1, inner, 0); }
+        ignored = x64_rr(247, 0, 2);
+        return 1;
+    }
     if take(33) {
         ignored = expect_at(here(), 2);
-        let inner: i64 = expression(7, level + 1);
+        let inner: i64 = expression(11, level + 1);
         if inner < 0 { return inner; }
         if inner != 2 { return mismatch(token + 1, 2, inner, 0); }
         ignored = emit(3, 0);
@@ -341,7 +371,7 @@ fn expression(minimum: i64, level: i64) -> i64 {
                 let rhs: i64 = right_value(prio, level);
                 if rhs < 0 { return rhs; }
                 if rhs != ty { return mismatch(second, ty, rhs, 0); }
-                if ty == 3 && (get(34) == 1 || get(38) == 1) {
+                if ty == 3 && (get(C_TEXT_ENTRY) == 1 || get(C_EXTENDED_TEXT) == 1) {
                     ignored = text_comparison(op);
                 } else {
                     ignored = binary_value(op, op_pos);

@@ -2,8 +2,8 @@
 // 1093000..1093129: (module token, first imported name) per file, including
 // single-file index zero. Imports never open files or search a path.
 fn namespace_of(name:i64)->i64 {
-    if get(87) == 0 { return 0; }
-    return get(1093000 + source_index(pos(name)) * 2);
+    if get(C_HAS_MODULES) == 0 { return 0; }
+    return get(A_MODULES + source_index(pos(name)) * 2);
 }
 
 fn is_namespace(a:i64,b:i64)->bool {
@@ -12,7 +12,7 @@ fn is_namespace(a:i64,b:i64)->bool {
 }
 
 fn can_use(file:i64,name:i64)->bool {
-    let space:i64 = 1093000 + file * 2;
+    let space:i64 = A_MODULES + file * 2;
     if is_namespace(get(space), name) { return true; }
     var imported:i64 = get(space + 1);
     while imported != 0 {
@@ -24,20 +24,20 @@ fn can_use(file:i64,name:i64)->bool {
 
 fn available_module(name:i64)->bool {
     var f:i64 = 0;
-    while f <= get(35) {
-        if is_namespace(name, get(1093000 + 2 * f)) { return true; }
+    while f <= get(C_UNIT_COUNT) {
+        if is_namespace(name, get(A_MODULES + 2 * f)) { return true; }
         f = f + 1;
     }
     return false;
 }
 
 fn read_modules()->i64 {
-    if get(87) == 0 { return 0; }
+    if get(C_HAS_MODULES) == 0 { return 0; }
     var i:i64 = 0;
     var ignored:i64 = 0;
-    while i < get(5) {
+    while i < get(C_END_TOKEN) {
         let file:i64 = source_index(pos(i));
-        let base:i64 = 1093000 + file * 2;
+        let base:i64 = A_MODULES + file * 2;
         let first:i64 = i;
         while (word_is(i, 111) || word_is(i, 112)) && source_index(pos(i)) == file {
             let name:i64 = i + 1;
@@ -54,16 +54,16 @@ fn read_modules()->i64 {
             ignored = put(auxiliary(i), i + 3);
             i = i + 3;
         }
-        if file == get(35) {
-            i = get(5);
+        if file == get(C_UNIT_COUNT) {
+            i = get(C_END_TOKEN);
         } else {
             let end:i64 = get(file_cell(file + 1));
-            while i < get(5) && pos(i) < end { i = i + 1; }
+            while i < get(C_END_TOKEN) && pos(i) < end { i = i + 1; }
         }
     }
     var f:i64 = 0;
-    while f <= get(35) {
-        var imported:i64 = get(1093001 + f * 2);
+    while f <= get(C_UNIT_COUNT) {
+        var imported:i64 = get(A_MODULES + 1 + f * 2);
         while imported != 0 {
             if !available_module(imported) { return fail_at(331, imported); }
             imported = get(auxiliary(imported));
@@ -80,7 +80,7 @@ fn qualified(level:i64, statement_mode:i64)->i64 {
     if !can_use(source_index(pos(prefix)), prefix) { return fail_at(331, prefix); }
     let name:i64 = prefix + 2;
     if tk(name) != 1 { return fail_at(201, name); }
-    let progress:i64 = put(0, name);
+    let progress:i64 = put(C_TOKEN_CURSOR, name);
     if statement_mode == 1 && word_is(name, 22) { return assertion(); }
     let value:i64 = call_expression(level);
     if value < 0 { return value; }
@@ -123,9 +123,9 @@ fn stable_id(token:i64)->i64 {
         hash = (hash * 131 + peek(p)) % 2053;
         p = p + 1;
     }
-    while get(1094000 + hash) != 0 {
-        if same(token, get(1094000 + hash) - 1) { return fail_at(332, token); }
+    while get(A_STABLE_IDS + hash) != 0 {
+        if same(token, get(A_STABLE_IDS + hash) - 1) { return fail_at(332, token); }
         hash = (hash + 1) % 2053;
     }
-    return put(1094000 + hash, token + 1);
+    return put(A_STABLE_IDS + hash, token + 1);
 }

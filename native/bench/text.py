@@ -14,7 +14,7 @@ parser.add_argument('--previous',type=Path,required=True)
 parser.add_argument('--repeat',type=int,default=21)
 parser.add_argument('--size',type=int,default=8000)
 parser.add_argument('--save',type=Path)
-parser.add_argument('--peer',action='store_true',help='both compilers are preview 15')
+parser.add_argument('--peer',action='store_true',help='compare to a preview 15 peer')
 parser.add_argument('--only',nargs='+',help='named modes, e.g. stdin stdin_direct')
 args=parser.parse_args()
 if not 1<=args.repeat<=100 or not 1<=args.size<=30000: parser.error('size 1..30000 and repeat 1..100')
@@ -69,7 +69,7 @@ with TemporaryDirectory(prefix='text-bench-',dir=root/'build') as folder:
     info={}
     for k,exe in compilers.items():
         version=invoke(exe,'--version')[0][0].decode()
-        assert version=='0.2.0-preview.'+('14' if k=='old' and not args.peer else '15'),version
+        assert version=='0.2.0-preview.'+('16' if k=='new' else '15' if args.peer else '14'),version
         info[k]=dict(version=version,sha256=digest(exe))
     tags=[k+':'+m for m in sources for k in compilers]
     traces={t:[] for t in tags}

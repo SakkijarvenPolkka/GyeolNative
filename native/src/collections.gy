@@ -1,0 +1,179 @@
+// The function and machine ABIs do not expose these block-local owners.
+// Only an exact local name in argument one can supply a descriptor.
+// Words 117..128 correspond to service indices 13..24.
+fn collection_owner(ty:i64)->bool {
+    return ty == 4098 || ty == 4099;
+}
+
+fn collection_mutator(id:i64)->bool {
+    return (id >= 120 && id <= 122) || id == 127 || id == 128;
+}
+
+fn collection_call(name:i64, level:i64, id:i64)->i64 {
+    var count:i64 = 2;
+    if id == 117 || id == 119 || id == 122 || id == 123 || id == 128 { count = 1; }
+    if id == 121 || id == 125 || id == 127 { count = 3; }
+    var expected:i64 = 4098;
+    if id >= 123 { expected = 4099; }
+    var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
+    if kind() == 41 { return arity_error(name, count); }
+    let start:i64 = here();
+    if kind() != 1 || (tk(start + 1) != 44 && tk(start + 1) != 41) {
+        return fail_at(334, start);
+    }
+    let local:i64 = find_local(start);
+    if local < 0 {
+        ignored = expect_at(start, expected);
+        return fail_at(303, start);
+    }
+    let actual:i64 = get(binding(local) + 1);
+    if actual != expected { return mismatch(start, expected, actual, name * 32 + 1); }
+    if get(C_IMAGE_LAYOUT) != 2 { return fault(501, 0); }
+    let types:OwnerTypes = owner_types(local);
+    if collection_mutator(id) { ignored = life_write(local); }
+    ignored = advance();
+    ignored = emit(32 + local, 0);
+    ignored = emit(128 + level, 0);
+    // Keep the descriptor itself across nested calls. Read the current
+    // payload only after evaluating all operands from left to right.
+    var i:i64 = 1;
+    while i < count {
+        if kind() == 41 { return arity_error(name, count); }
+        if !take(44) { return missing(); }
+        if kind() == 41 { return arity_error(name, count); }
+        let at:i64 = here();
+        var wanted:i64 = types.key;
+        if i == 2 || id == 120 { wanted = types.element; }
+        ignored = expect_at(at, wanted);
+        let value:i64 = expression(1, level + i + 1);
+        if value < 0 { return value; }
+        if value != wanted { return mismatch(at, wanted, value, name * 32 + i + 1); }
+        ignored = emit(128 + level + i, 0);
+        i = i + 1;
+    }
+    if kind() == 44 { return arity_error(name, count); }
+    if !take(41) { return missing(); }
+    i = 0;
+    while i < count {
+        ignored = emit(320 + i * 96 + level + i, 0);
+        i = i + 1;
+    }
+    ignored = service_invoke(id - 104, name);
+    if id == 118 || id == 119 || id == 124 || id == 125 {
+        return capture_result(types.element, name);
+    }
+    return builtin_result(id);
+}
+
+struct OwnerTypes { key:i64, element:i64, table:bool }
+fn owner_row(slot:i64)->i64 {
+    return region_row(Region(A_OWNER_TYPES,N_OWNER_TYPES,W_OWNER_TYPES),slot);
+}
+fn owner_types(slot:i64)->OwnerTypes {
+    let at:i64 = owner_row(slot);
+    return OwnerTypes(get(at),get(at + 1),get(binding(slot) + 1) == 4099);
+}
+
+// The cursor belongs to a function activation. Values crossing a return
+// have already been copied into ordinary frame storage. Text always lives
+// in the independent text arena, an argument, or a read-only literal.
+// RSP+1040 is temporary word 94, above the expression-depth limit and
+// below the reserved aggregate pointer. R10 is volatile, RAX is preserved.
+fn owner_checkpoint(enter:bool)->i64 {
+    if get(C_IMAGE_LAYOUT) != 2 { return 0; }
+    if enter {
+        let read:i64 = x64_mem(139,10,15,K_OWNER_CURSOR_OFFSET);
+        return x64_mem(137,10,4,1040);
+    }
+    let saved:i64 = x64_mem(139,10,4,1040);
+    return x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
+}
+
+// Materialize an index exactly once, preserving its descriptor across calls.
+fn owner_index(slot:i64, level:i64, expected:i64)->i64 {
+    var ignored:i64 = put(C_TOKEN_CURSOR, here() + 2);
+    ignored = emit(32 + slot,0);
+    ignored = emit(128 + level,0);
+    let index:i64 = here();
+    ignored = expect_at(index,expected);
+    let ty:i64 = expression(1, level + 1);
+    if ty < 0 { return ty; }
+    if ty != expected { return mismatch(index,expected,ty,0); }
+    if !take(93) { return missing(); }
+    ignored = emit(129 + level,0);
+    return 0;
+}
+fn owner_fetch(level:i64, site:i64, table:bool, zero:bool)->i64 {
+    var ignored:i64 = emit(320 + level,0);
+    ignored = emit(417 + level,0);
+    if !table { return service_invoke(14,site); }
+    if !zero { return service_invoke(20,site); }
+    ignored = emit(17,0);
+    ignored = emit(1058,0);
+    return service_invoke(21,site);
+}
+fn owner_read(slot:i64, level:i64)->i64 {
+    let site:i64 = here() + 1;
+    let types:OwnerTypes = owner_types(slot);
+    let status:i64 = owner_index(slot,level,types.key);
+    if status < 0 { return status; }
+    let read:i64 = owner_fetch(level,site,types.table,false);
+    return capture_result(types.element,site);
+}
+
+// Vector += appends a single typed element. A map's indexed compound
+// update uses zero for an absent integer entry. Plain reads still trap.
+fn owner_update(slot:i64, name:i64)->i64 {
+    let types:OwnerTypes = owner_types(slot);
+    let site:i64 = here() + 1;
+    var ignored:i64 = 0;
+    if tk(site) == 264 && !types.table {
+        ignored = put(C_TOKEN_CURSOR,name + 2);
+        let start:i64 = here();
+        ignored = expect_at(start,types.element);
+        let actual:i64 = expression(1,0);
+        if actual < 0 { return actual; }
+        if actual != types.element { return mismatch(start,types.element,actual,0); }
+        if !terminator() { return missing(); }
+        ignored = emit(1057,0);
+        ignored = emit(928 + slot,0);
+        ignored = service_invoke(16,site);
+        return 0;
+    }
+    if tk(site) != 91 { return fail_at(334,name); }
+    let status:i64 = owner_index(slot,0,types.key);
+    if status < 0 { return status; }
+    if kind() == 46 {
+        ignored = owner_fetch(0,site,types.table,false);
+        if types.table { return edit_field(types.element,2,-1); }
+        return edit_field(types.element,2,site);
+    }
+    let operator:i64 = here();
+    let op:i64 = kind();
+    if op != 61 && (op < 264 || op > 268) { return fail_at(312,operator); }
+    ignored = advance();
+    if op != 61 {
+        if types.element != 1 { return mismatch(operator,1,types.element,0); }
+        ignored = owner_fetch(0,site,types.table,true);
+        ignored = emit(130,0);
+    }
+    let rhs:i64 = here();
+    ignored = expect_at(rhs, types.element);
+    let value:i64 = expression(1,3);
+    if value < 0 { return value; }
+    if value != types.element { return mismatch(rhs,types.element,value,0); }
+    if !terminator() { return missing(); }
+    if op != 61 {
+        ignored = emit(226,0);
+        ignored = binary_value(compound_op(op),pos(operator));
+    }
+    ignored = emit(1058,0);
+    ignored = emit(320,0);
+    ignored = emit(417,0);
+    if types.table {
+        ignored = service_invoke(23,site);
+    } else {
+        ignored = service_invoke(17,site);
+    }
+    return 0;
+}

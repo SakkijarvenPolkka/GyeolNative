@@ -12,7 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from tokens import vocabulary,encode
 from variants import root,cc,host,win,suffix
 
-def replay(compiler,cases,ranks,work):
+def replay(compiler,cases,ranks,work,current):
     env={'PATH':''}
     if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
     def run(cmd):
@@ -22,7 +22,7 @@ def replay(compiler,cases,ranks,work):
         assert p.returncode in (0,1) and not p.stderr,(p.returncode,p.stderr[:128])
         return p.returncode,p.stdout.decode('utf8').replace('\r\n','\n'),duration
     status,version,_=run([compiler,'--version'])
-    assert status==0 and version.strip()=='0.2.0-preview.15'
+    assert status==0 and version.strip()==('0.2.0-preview.16' if current else '0.2.0-preview.15')
     def count(text): return len(encode(text,ranks)) if ranks else None
     started=perf_counter_ns()
     rows=[]
@@ -77,7 +77,7 @@ def main():
     result=dict(host=host,blind=False,modelInvocations=0,scope='fixed submission replay',peerRevision='d94f2d6')
     for key,compiler in [('peer',args.peer.resolve()),('current',cc)]:
         with TemporaryDirectory(dir=root/'build',prefix='replay-') as folder:
-            result[key]=replay(compiler,cases,ranks,Path(folder))
+            result[key]=replay(compiler,cases,ranks,Path(folder),key=='current')
     peer=result['peer']; current=result['current']
     failed=[(r['id'],a['code'],a['span']) for r in peer['rows'] for a in r['attempts'] if not a['compiled']]
     assert failed==[('coordinates','S201',{'start':16,'end':17})],failed

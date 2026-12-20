@@ -1,12 +1,51 @@
 // A bounded expression allocator. Each pending use owns one reference.
 // Reuse the left operand when its last use dies. A copy never clobbers the
 // right operand. Do not silently generate a spill when all six XMMs are live.
+fn sse_code(op:i64)->i64 {
+    if op == 0 { return 217; }
+    if op == 1 { return 221; }
+    if op == 2 { return 249; }
+    if op == 3 { return 253; }
+    if op == 4 { return 213; }
+    if op == 5 { return 219; }
+    if op == 6 { return 235; }
+    if op == 7 { return 239; }
+    if op == 8 { return 117; }
+    if op == 9 { return 111; }
+    return -1;
+}
+
 fn vector_emit(op:i64, dst:i64, src:i64)->i64 {
     if op < 0 || op >= 10 || dst < 0 || dst >= 6 || src < 0 || src >= 6 { return -1; }
     if dst != 0 {
-        let changed:i64 = put(75, 1);
+        let changed:i64 = put(C_OTHER_XMM_WRITES, 1);
     }
-    return emit(1180 + 36 * op + 6 * dst + src, 0);
+    var ignored:i64 = x64_byte(102);
+    ignored = x64_byte(15);
+    ignored = x64_byte(sse_code(op));
+    return x64_byte(192 | (dst << 3) | src);
+}
+
+// Packed shifts have an opcode extension in the ModRM reg field.
+// All three source forms share the immediate and liveness checks.
+fn shift_word(group:i64, dst:i64, count:i64)->i64 {
+    if dst < 0 || dst >= 6 || (group != 2 && group != 4 && group != 6) || count < 0 || count > 255 { return -1; }
+    var ignored:i64 = 0;
+    if dst != 0 { ignored = put(C_OTHER_XMM_WRITES,1); }
+    ignored = x64_byte(102);
+    ignored = x64_byte(15);
+    ignored = x64_byte(113);
+    ignored = x64_byte(192 | (group << 3) | dst);
+    return x64_byte(count);
+}
+
+fn shift_count()->i64 {
+    let t:i64 = here();
+    if kind() != 2 { return fail_at(322,t); }
+    let ok:i64 = read_integer(false);
+    if ok < 0 { return ok; }
+    if get(C_PARSED_INTEGER) > 255 { return fail_at(322,t); }
+    return get(C_PARSED_INTEGER);
 }
 
 fn vector_expr(depth:i64)->i64 {
@@ -19,24 +58,41 @@ fn vector_expr(depth:i64)->i64 {
         return reg;
     }
     let op:i64 = word_range(name, 57, 65);
-    if op < 0 { return fail_at(306, name); }
+    let shift:i64 = word_range(name,K_WORD_SHIFT_EXPR,K_WORD_SHIFT_EXPR+2);
+    if op < 0 && shift < 0 { return fail_at(306, name); }
     let left:i64 = vector_expr(depth + 1);
     if left < 0 { return left; }
     if !take(44) { return missing(); }
+    if shift >= 0 {
+        let imm:i64 = shift_count();
+        if imm < 0 { return imm; }
+        if !take(41) { return missing(); }
+        var result:i64 = left;
+        var changes:i64 = put(xmm_live(left),get(xmm_live(left))-1);
+        if get(xmm_live(left)) != 0 {
+            result = 0;
+            while result < 6 && get(xmm_live(result)) != 0 { result = result+1; }
+            if result >= 6 { return fail_at(325,name); }
+            changes = vector_emit(9,result,left);
+        }
+        if shift_word(2*(shift-K_WORD_SHIFT_EXPR+1),result,imm) < 0 { return fail_at(405,name); }
+        changes = put(xmm_live(result),1);
+        return result;
+    }
     let right:i64 = vector_expr(depth + 1);
     if right < 0 { return right; }
     if !take(41) { return missing(); }
-    var ignored:i64 = put(64 + left, get(64 + left) - 1);
-    ignored = put(64 + right, get(64 + right) - 1);
+    var ignored:i64 = put(xmm_live(left), get(xmm_live(left)) - 1);
+    ignored = put(xmm_live(right), get(xmm_live(right)) - 1);
     var dst:i64 = left;
-    if get(64 + left) != 0 {
+    if get(xmm_live(left)) != 0 {
         dst = 0;
-        while dst < 6 && (dst == right || get(64 + dst) != 0) { dst = dst + 1; }
+        while dst < 6 && (dst == right || get(xmm_live(dst)) != 0) { dst = dst + 1; }
         if dst >= 6 { return fail_at(325, name); }
         ignored = vector_emit(9, dst, left);
     }
     ignored = vector_emit(op - 57, dst, right);
-    ignored = put(64 + dst, 1);
+    ignored = put(xmm_live(dst), 1);
     return dst;
 }
 
@@ -58,7 +114,7 @@ fn value_kernel(ty:i64)->i64 {
             if tk(k) == 1 && tk(k + 1) != 40 {
                 let reg:i64 = value_slot(k);
                 if reg < 0 { return fail_at(303, k); }
-                ignored = put(64 + reg, get(64 + reg) + 1);
+                ignored = put(xmm_live(reg), get(xmm_live(reg)) + 1);
             }
             k = k + 1;
         }
@@ -91,17 +147,39 @@ fn vector_instruction(mode:i64)->i64 {
     var src:i64 = 0;
     var ignored:i64 = 0;
     if mode == 2 {
+        let shift:i64 = word_range(at,K_WORD_SHIFT_ASM,K_WORD_SHIFT_ASM+2);
         op = word_range(at, 47, 56) - 47;
-        if op < 0 { return fail_at(322, at); }
+        if op < 0 && shift < 0 { return fail_at(322, at); }
         ignored = advance();
         dst = word_range(here(), 41, 46) - 41;
         if dst < 0 || !take(1) { return fail_at(321, here()); }
         if !take(44) { return missing(); }
+        if shift >= 0 {
+            let immediate:i64 = shift_count();
+            if immediate < 0 { return immediate; }
+            if get(xmm_live(dst)) == 0 { return fail_at(321,at); }
+            if shift_word(2*(shift-K_WORD_SHIFT_ASM+1),dst,immediate) < 0 { return fail_at(405,at); }
+            return 0;
+        }
         src = word_range(here(), 41, 46) - 41;
         if src < 0 || !take(1) { return fail_at(321, here()); }
     } else {
         // Decode, check, then re-encode. Only mod=11 register operands.
         if !take(1102) || !take(1015) { return fail_at(322, at); }
+        if take(1113) {
+            let encoded:i64 = kind()-1000;
+            if encoded < 192 || encoded > 255 { return fail_at(322,here()); }
+            let group:i64 = (encoded >> 3) & 7;
+            if group != 2 && group != 4 && group != 6 { return fail_at(322,here()); }
+            dst = encoded & 7;
+            if dst >= 6 || get(xmm_live(dst)) == 0 { return fail_at(321,here()); }
+            ignored = advance();
+            let amount:i64 = kind()-1000;
+            if amount < 0 || amount > 255 { return fail_at(322,here()); }
+            ignored = advance();
+            if shift_word(group,dst,amount) < 0 { return fail_at(405,at); }
+            return 0;
+        }
         op = vector_opcode(kind() - 1000);
         if op < 0 { return fail_at(322, here()); }
         ignored = advance();
@@ -113,9 +191,9 @@ fn vector_instruction(mode:i64)->i64 {
         ignored = advance();
     }
     if !(op == 7 && dst == src) {
-        if (op != 9 && get(64 + dst) == 0) || get(64 + src) == 0 { return fail_at(321, at); }
+        if (op != 9 && get(xmm_live(dst)) == 0) || get(xmm_live(src)) == 0 { return fail_at(321, at); }
     }
-    ignored = put(64 + dst, 1);
+    ignored = put(xmm_live(dst), 1);
     if vector_emit(op, dst, src) < 0 { return fail_at(405, at); }
     return 0;
 }
@@ -171,15 +249,15 @@ fn scalar_instruction(mode:i64)->i64 {
     if op < 0 { return fail_at(322, first); }
     var ignored:i64 = 0;
     if op == 1169 || op == 1172 || op == 1173 {
-        ignored = put(60, 1);
+        ignored = put(C_EAX_DEFINED, 1);
     } else {
-        if op != 1170 && get(60) == 0 { return fail_at(321, first); }
+        if op != 1170 && get(C_EAX_DEFINED) == 0 { return fail_at(321, first); }
     }
-    if op == 1171 && get(61) == 0 { return fail_at(321, first); }
+    if op == 1171 && get(C_CARRY_DEFINED) == 0 { return fail_at(321, first); }
     if op == 1170 {
-        ignored = put(61, 1);
+        ignored = put(C_CARRY_DEFINED, 1);
     } else {
-        if op < 1171 || op > 1173 { ignored = put(61, 0); }
+        if op < 1171 || op > 1173 { ignored = put(C_CARRY_DEFINED, 0); }
     }
     if emit(op, 0) < 0 { return fail_at(405, first); }
     return 0;
@@ -191,11 +269,11 @@ fn register_kernel(mode:i64, ty:i64)->i64 {
         if mode == 2 && word_is(here(), 40) {
             status = advance();
             if take(59) { status = 0; }
-            if ty == 1 && get(60) == 0 { return fail_at(321, here()); }
+            if ty == 1 && get(C_EAX_DEFINED) == 0 { return fail_at(321, here()); }
             return 0;
         }
         if mode == 3 && take(1195) {
-            if ty == 1 && get(60) == 0 { return fail_at(321, here()); }
+            if ty == 1 && get(C_EAX_DEFINED) == 0 { return fail_at(321, here()); }
             return 0;
         }
         if kind() == 125 || kind() == 0 { return fail_at(322, here()); }

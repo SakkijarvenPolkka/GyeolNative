@@ -8,14 +8,14 @@ from program import template
 from runtime import runtime
 from self_link import link_services
 from seed import core_object
-from platform13 import word
+from platform13 import word,core_work
 from diagnostics import DIAGNOSTICS
 from report import report_details,begin_errors,next_error,check_success,inspect_symbols,selector
 from catalog import emit_catalog
 import json
 
-VERSION='0.2.0-preview.15'
-HELP="""Gyeol compiler 0.2.0-preview.15 / Linux x64
+VERSION='0.2.0-preview.16'
+HELP="""Gyeol compiler 0.2.0-preview.16 / Linux x64
   gyeol --version
   gyeol context --budget 2000
   gyeol spec|capabilities|stdlib --json
@@ -125,20 +125,20 @@ def parse_args(a):
     a.load(A,SP,FIRST); a.sub(SI,A); a.branch(SI,cc.below,1,'usage'); a.branch(SI,cc.above,64,'usage')
     a.store(SP,NFILES,SI)
     a.mark('prepare'); a.ripAddress(R14,'arena-start'); a.lea(R12,R14,INPUT)
-    a.load(A,SP,MULTI_ERROR); a.store(R14,ARENA+86*8,A)
-    a.load(A,SP,INSPECT); a.store(R14,ARENA+101*8,A)
+    a.load(A,SP,MULTI_ERROR); a.store(R14,ARENA+MEM.C_DIAGNOSTIC_MODE*8,A)
+    a.load(A,SP,INSPECT); a.store(R14,ARENA+MEM.C_QUERY_MODE*8,A)
     a.load(D,SP,SELECTOR); a.zero(D,'no-selector')
     selector(a,True); a.mark('no-selector')
-    a.load(A,SP,NFILES); a.store(R14,ARENA+35*8,A)
+    a.load(A,SP,NFILES); a.store(R14,ARENA+MEM.C_UNIT_COUNT*8,A)
     a.load(A,SP,FIRST); a.store(SP,INDEX,A)
     a.load(A,SP,TIMED); a.load(C,SP,TARGET); a.zero(C,'target-pe')
-    a.addI(A,1); a.store(R14,ARENA+39*8,A); a.jump('read-unit')
+    a.addI(A,1); a.store(R14,ARENA+MEM.C_ELF_MODE*8,A); a.jump('read-unit')
     a.mark('target-pe'); a.store(R14,24,A)
 
 def read_units(a):
     a.mark('read-unit')
     a.load(A,SP,INDEX); a.load(C,SP,FIRST); a.mov(D,A); a.sub(D,C); a.mulI(D,16)
-    a.add(D,R14); a.addI(D,ARENA+2169089*8); a.store(SP,AT,D)
+    a.add(D,R14); a.addI(D,ARENA+MEM.A_UNITS*8); a.store(SP,AT,D)
     a.load(B,SP,TOTAL); a.store(D,0,B)
     a.load(C,SP,ARGV); a.mulI(A,8); a.add(C,A); a.load(SI,C)
     a.imm(DI,-100); a.imm(D,0xa0800); a.imm(R10,0); a.syscall(257)
@@ -165,7 +165,7 @@ def read_units(a):
     a.addI(SI,1); a.store(SP,TOTAL,SI); a.jump('read-unit')
     a.mark('joined'); a.mov(R13,SI)
     a.load(A,SP,REBUILD); a.zero(A,'checked-input')
-    a.load(A,R14,ARENA+2169091*8); a.branch(A,cc.notEqual,len(ABI)+1,'abi-error')
+    a.load(A,R14,ARENA+(MEM.A_UNITS+MEM.W_UNITS)*8); a.branch(A,cc.notEqual,len(ABI)+1,'abi-error')
     a.mov(SI,R12); a.ripAddress(DI,'abi-source'); a.imm(C,len(ABI))
     a.emit(0xf3,0xa6); a.jumpIf(cc.notEqual,'abi-error')
     a.mark('checked-input')
@@ -176,7 +176,7 @@ def read_units(a):
     # The assembler and OS services are immutable. Copy only their mapped
     # prefix, never any previous compiler function or guest entry stub.
     a.ripAddress(C,'payload'); a.ripStore('workspace',C)
-    a.ripAddress(D,'prefix'); a.load32(R8,D,648); a.branch(R8,cc.above,3145728,'link-error')
+    a.ripAddress(D,'prefix'); a.load32(R8,D,680); a.branch(R8,cc.above,3145728,'link-error')
     a.ripStore('library-size',R8); a.call('os:memcpy'); a.jump('link')
     a.mark('normal-build')
     a.load(A,SP,TARGET); a.zero(A,'write-pe')
@@ -247,7 +247,9 @@ def compiler_image(core=None):
     raw=a.data_section(data,ext)
     prefix=align(data+len(raw),PAGE)
     assert prefix<=3145728
-    bss=16*1024*1024
+    data_start=core_work()
+    bss=32*1024*1024
+    assert data_start+16*1024*1024<=bss
     ext.update({'ctx':bss,'input':bss+8,'size':bss+16,'workspace':bss+24,
                 'library-size':bss+32,'sources':bss+128,'prefix':0,
                 'arena-start':bss+4096,'payload':bss+4096+26*1024*1024,
@@ -255,9 +257,10 @@ def compiler_image(core=None):
     h=elf_header(PAGE,[(0,0,PAGE,PAGE,R),(PAGE,PAGE,data-PAGE,data-PAGE,R|X),
                       (data,data,prefix-data,prefix-data,R),
                       (CORE_RVA,prefix,len(guest),len(guest),R|X),
-                      (bss,0,0,32*1024*1024+EXTRA_CELLS*8,R|W)])
+                      (data_start,0,0,bss-data_start+32*1024*1024+EXTRA_CELLS*8,R|W)])
     for i,n in enumerate((0,0,prefix,CORE_RVA,PAGE+a.symbols['internal-fault'],14)):
-        put32(h,640+4*i,n)
+        put32(h,672+4*i,n)
+    put32(h,696,data_start)
     for slot,name in HOST.items(): put32(h,704+slot*4,PAGE+a.symbols['gate:'+name])
     machine=h+a.resolve(PAGE,ext)
     machine.extend(bytes(data-len(machine))); machine.extend(raw)

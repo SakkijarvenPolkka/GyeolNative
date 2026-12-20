@@ -73,21 +73,21 @@ def decimal(a):
 
 def load_object(a,core,lib,bridge,exports):
     """Link precisely the generated compiler object, with fixed host imports."""
-    from platform13 import word
-    n=word(core,292)//12-10
-    assert 28<=n<=256
+    from platform13 import word,core_layout
+    n,entries,lower,traps=core_layout(core)
     raw=bytearray(word(core,408))
     def jmp(off,dest):
         raw[off]=0xe9
         put32(raw,off+1,dest-bridge-off-5)
     for i in range(n):
-        p=word(core,492)+120+i*12
+        p=entries+i*12
         first=word(core,p)-4096; last=word(core,p+4)-4096
-        assert 2528<=first<last<=len(raw) and first%32==0
+        assert lower<=first<last<=len(raw) and first%32==0
+        lower=last
         if i in lib:
             jmp(first,PAGE+a.symbols['gate:'+lib[i]])
         else:
             raw[first:last]=core[1024+first:1024+last]
             if i in exports: jmp(list(exports).index(i)*8,bridge+first)
-    for off in [1093,1365]: jmp(off,PAGE+a.symbols['internal-fault'])
+    for off in traps: jmp(off,PAGE+a.symbols['internal-fault'])
     return raw

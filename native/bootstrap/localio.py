@@ -103,11 +103,17 @@ def features(a):
     a.mark('feature-present'); a.imm(A,1); a.jump('result-feature')
     a.mark('no-feature'); a.imm(A,0); a.mark('result-feature'); a.end(f)
 
-def services(a,linux):
+def services(a,linux,owners=False):
+    from collection import OPS,collections
     f=a.begin('host')
     a.store(R15,POS,R9)
-    for i,key in enumerate(('argc','argv','file-read','file-new','read-line','sse2','sse41','avx2',
-                            'builder-start','builder-put','builder-join','builder-finish','write-no-lf')):
+    services=('argc','argv','file-read','file-new','read-line','sse2','sse41','avx2',
+                            'builder-start','builder-put','builder-join','builder-finish','write-no-lf')
+    if owners:
+        from target import MEM
+        assert len(services)+len(OPS)==MEM.K_REWIND_SERVICE
+        services+=OPS+('rewind-temporaries',)
+    for i,key in enumerate(services):
         nxt=a.unique(); a.branch(R10,cc.notEqual,i,nxt)
         if key=='argc': a.load(A,R15,FLOOR+184)
         elif key=='argv':
@@ -120,3 +126,4 @@ def services(a,linux):
     a.mark('host-end'); a.end(f)
     from builder import builders
     features(a); file_services(a,linux); builders(a)
+    if owners: collections(a)

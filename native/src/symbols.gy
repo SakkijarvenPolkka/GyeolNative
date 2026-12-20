@@ -3,12 +3,12 @@
 // +12..15 existing code metadata, +16..23 parameter pairs 4..7.
 // +24..29 hold one edge-list head, a called bit, and iterative DFS state.
 // The hash table occupies 1082368..1084420. No overlap with array data.
-fn signature(id: i64) -> i64 { return 1049600 + id * 32; }
+fn signature(id: i64) -> i64 { return A_FUNCTIONS + id * W_FUNCTIONS; }
 fn formal(base:i64, index:i64)->i64 {
     if index < 4 { return base + 4 + 2 * index; }
     return base + 8 + 2 * index;
 }
-fn binding(slot: i64) -> i64 { return 512 + slot * 3; }
+fn binding(slot: i64) -> i64 { return A_LOCAL_BINDINGS + slot * W_LOCAL_BINDINGS; }
 fn type_name() -> i64 {
     if take(91) { return array_type(); }
     if take(309) { return 1; }
@@ -16,7 +16,7 @@ fn type_name() -> i64 {
     // Contextual type: existing variables and functions named str stay legal.
     if kind() == 1 && keyword_at(pos(here()), token_end(here()), 12) {
         var ignored: i64 = advance();
-        ignored = put(10, 1);
+        ignored = put(C_USE_TEXT, 1);
         return 3;
     }
     if kind() == 1 {
@@ -47,12 +47,12 @@ fn name_slot(name:i64, space:i64) -> i64 {
             p = p + 1;
         }
     }
-    while get(1082368 + index) != 0 {
-        let id: i64 = get(1082368 + index) - 1;
-        if is_namespace(space, get(signature(id) + 30)) && same(name, get(signature(id))) { return 1082368 + index; }
+    while get(A_FUNCTION_NAMES + index) != 0 {
+        let id: i64 = get(A_FUNCTION_NAMES + index) - 1;
+        if is_namespace(space, get(signature(id) + 30)) && same(name, get(signature(id))) { return A_FUNCTION_NAMES + index; }
         index = (index + 1) % 2053;
     }
-    return 1082368 + index;
+    return A_FUNCTION_NAMES + index;
 }
 
 fn find_function(name: i64) -> i64 {
@@ -62,7 +62,7 @@ fn find_function(name: i64) -> i64 {
 }
 
 fn find_local(name: i64) -> i64 {
-    var n: i64 = get(2);
+    var n: i64 = get(C_ACTIVE_LOCALS);
     while n > 0 {
         n = n - 1;
         if same(name, get(binding(n))) { return n; }
@@ -72,13 +72,13 @@ fn find_local(name: i64) -> i64 {
 
 fn declare(name: i64, ty: i64, mutable: i64) -> i64 {
     if find_local(name) >= 0 { return fail_at(302, name); }
-    let count: i64 = get(2);
+    let count: i64 = get(C_ACTIVE_LOCALS);
     if count >= 32 { return fail_at(403, name); }
     let base: i64 = binding(count);
     var ignored: i64 = put(base, name);
     ignored = put(base + 1, ty);
     ignored = put(base + 2, mutable);
-    ignored = put(2, count + 1);
+    ignored = put(C_ACTIVE_LOCALS, count + 1);
     return count;
 }
 
@@ -118,6 +118,7 @@ fn collect() -> i64 {
         let name: i64 = here();
         if !take(1) { return missing(); }
         if nominal(name) != 0 { return fail_at(328, name); }
+        if lookup_constant(name) >= 0 { return fail_at(335,name); }
         let space:i64 = namespace_of(name);
         let entry: i64 = name_slot(name, space);
         if get(entry) != 0 { return fail_at(301, name); }
@@ -126,9 +127,9 @@ fn collect() -> i64 {
             if next >= 1024 { return fail_at(406, name); }
             if next == 256 {
                 // The extended PE template reserves 1024 unwind entries.
-                ignored = put(70, 1);
-                ignored = put(38, 1);
-                ignored = put(26, 1);
+                ignored = put(C_IMAGE_LAYOUT, 1);
+                ignored = put(C_EXTENDED_TEXT, 1);
+                ignored = put(C_PACKED_IMAGE, 1);
             }
             id = next;
             next = next + 1;
@@ -136,9 +137,9 @@ fn collect() -> i64 {
         let base: i64 = signature(id);
         ignored = put(base, name);
         ignored = put(base + 30, space);
-        ignored = put(1097000 + id * 4, declaration_start);
-        ignored = put(1097001 + id * 4, stable);
-        ignored = put(1097002 + id * 4, intent);
+        ignored = put(metadata(id), declaration_start);
+        ignored = put(metadata(id) + 1, stable);
+        ignored = put(metadata(id) + 2, intent);
         ignored = put(entry, id + 1);
         if !take(40) { return missing(); }
         let count:i64 = read_formals(base, id);
@@ -151,10 +152,10 @@ fn collect() -> i64 {
             if result_type < 0 { return result_type; }
         } else {
             if kind() != 123 && kind() != 61 { return missing(); }
-            ignored = put(97, 1);
+            ignored = put(C_INFER_RESULTS, 1);
         }
         if id == 0 {
-            if result_type == 0 { ignored = put(37, 1); }
+            if result_type == 0 { ignored = put(C_UNIT_ENTRY, 1); }
             if result_type != 8192 && result_type > 1 { return fail_at(308, name); }
         }
         ignored = put(base + 2, result_type);
@@ -164,21 +165,21 @@ fn collect() -> i64 {
             if contract != 0 { return fail_at(324, contract); }
             let stop:i64 = equation_end(name);
             if stop < 0 { return stop; }
-            ignored = put(0, stop);
-            ignored = put(1097003 + id * 4, 1);
+            ignored = put(C_TOKEN_CURSOR, stop);
+            ignored = put(metadata(id) + 3, 1);
         } else {
             if !take(123) { return missing(); }
             if kernel_mode(here()) != 0 {
                 if result_type == 8192 { return fail_at(333, name); }
-                ignored = put(26, 1);
+                ignored = put(C_PACKED_IMAGE, 1);
                 if result_type >= 4 {
-                    ignored = put(11, 1);
-                    ignored = put(19, 1);
+                    ignored = put(C_USE_ARRAYS, 1);
+                    ignored = put(C_HAS_FRAME_STORAGE, 1);
                 }
             } else {
                 if contract != 0 { return fail_at(324, contract); }
             }
-            if contract != 0 && get(35) != 0 && source_index(pos(contract)) != source_index(pos(name)) {
+            if contract != 0 && get(C_UNIT_COUNT) != 0 && source_index(pos(contract)) != source_index(pos(name)) {
                 return fail_at(316, contract);
             }
             var level: i64 = 1;
@@ -191,12 +192,12 @@ fn collect() -> i64 {
             }
         }
         ignored = put(base + 31, here() - 1);
-        if get(35) != 0 && source_index(pos(declaration_start)) != source_index(pos(here() - 1)) {
+        if get(C_UNIT_COUNT) != 0 && source_index(pos(declaration_start)) != source_index(pos(here() - 1)) {
             return fail_at(316, name - 1);
         }
     }
     if get(signature(0)) == 0 { return fail_at(308, here()); }
-    ignored = put(4, next);
+    ignored = put(C_FUNCTION_COUNT, next);
     return 0;
 }
 
@@ -204,9 +205,12 @@ fn collect() -> i64 {
 // one-based callee plus a link to the preceding call in the same body.
 // Recording an already validated site is idempotent across layout retries.
 fn record_call(target:i64, name:i64)->i64 {
+    // A user call can allocate text transitively. Arguments cannot expose
+    // a mutable alias, so this is an allocation effect without a store.
+    let allocated:i64 = life_effect(REGION_TEXT,-1,0);
     let at:i64 = auxiliary(name);
     if get(at) != 0 { return 0; }
-    let caller:i64 = signature(get(1));
+    let caller:i64 = signature(get(C_ACTIVE_FN));
     var ignored:i64 = put(at, get(caller + 24) * 1024 + target + 1);
     ignored = put(caller + 24, name);
     return put(signature(target) + 25, 1);
@@ -249,7 +253,7 @@ fn needs_guard(root:i64)->bool {
 
 fn guarded_graph() -> bool {
     var id: i64 = 0;
-    while id < get(4) {
+    while id < get(C_FUNCTION_COUNT) {
         let base:i64 = signature(id);
         if get(base + 26) == 0 && needs_guard(base) { return true; }
         id = id + 1;

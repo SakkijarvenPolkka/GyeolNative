@@ -5,12 +5,12 @@ services differ between the Windows and Linux variants. No dynamic loader
 or language runtime is added to ordinary programs.
 """
 from x64 import *
-from target import PROLOGUE,EPILOGUE,RAW_END,MAX_IMAGE,POOL,ARRAY
+from target import PROLOGUE,EPILOGUE,RAW_END,MAX_IMAGE,POOL,ARRAY,LEGACY_ROWS,LAYOUT_ROWS,ROW_BYTES
 from functools import lru_cache
 from struct import pack_into
 from elf import Linux,elf_header,put32,PAGE,TEXT,R,W,X
 from text import strings,CACHE_BYTES
-import pe,program,elf
+import pe,program,elf,collection
 M=1<<20
 FLOOR=524288
 POS=FLOOR+168
@@ -35,7 +35,7 @@ class Windows(Assembler):
         self.ripAddress(C,self.literal_bytes(raw)); self.imm(D,len(raw)); self.imm(R8,fd); self.call('write')
     def quit(self,code): self.imm(C,code); self.imported('ExitProcess'); self.emit(0xcc)
 
-def startup(a,linux):
+def startup(a,linux,owners):
     if linux:
         a.mark('entry'); a.mov(B,SP); a.subI(SP,384)
         a.load(R12,B); a.addI(B,16)
@@ -70,6 +70,7 @@ def startup(a,linux):
     a.mark('ready'); a.load32(A,SI,12); a.zero(A,'measure')
     a.imm(A,1); a.store(SP,136,A); main()
     a.imm(A,0); a.store(SP,136,A); a.store(SP,152,A)
+    if owners: a.store(SP,collection.USED-FLOOR,A)
     # Reset the scalar offset cache. It can refer to a reused text record.
     a.store(SP,160+16,A); a.store(SP,192,A)
     a.ripAddress(C,'text-cache'); a.imm(D,CACHE_BYTES)
@@ -126,9 +127,10 @@ def startup(a,linux):
     a.mov(A,SI); a.nonzero(DI,'num-finish'); a.neg(A)
     a.mark('num-finish'); a.end(f)
 
-def diagnostics(a):
+def diagnostics(a,owners):
     # Non-returning branches use an ordinary aligned frame before system calls.
-    for code,msg in ERRORS.items():
+    errors=ERRORS | collection.ERRORS if owners else ERRORS
+    for code,msg in errors.items():
         f=a.begin('fault-'+code,[B,SI,DI])
         a.mov(B,C); a.message(code+' ',2)
         a.mov(A,B); a.imm(R10,100000000000000); a.divide(R10)
@@ -232,20 +234,21 @@ def input_services(a,linux):
                        ('stream-conflict','R021')]:
         a.mark(label); a.load(C,R15,POS); a.call('fault-'+code); a.emit(0xcc)
 
-def program_code(linux):
+def program_code(linux,owners=False):
     from localio import services
     a=Linux() if linux else Windows()
-    startup(a,linux); diagnostics(a); output(a,linux); input_services(a,linux)
-    program.utf8(a); strings(a,indexed=True); services(a,linux)
+    startup(a,linux,owners); diagnostics(a,owners); output(a,linux); input_services(a,linux)
+    program.utf8(a); strings(a,indexed=True); services(a,linux,owners)
     assert a.pos<FIRST
     return a
 
 LABELS={5:'equal',8:'print-int',11:'print-bool',14:'print-str',17:'dynamic-text',
         20:'host',26:'fault-R001',29:'fault-R004',32:'fault-R006',35:'fault-R007',40:'fault-R008'}
 
-@lru_cache(maxsize=1)
-def windows_template():
-    a=program_code(False)
+@lru_cache(maxsize=2)
+def windows_template(owners=False):
+    a=program_code(False,owners)
+    space=WORK_BYTES + (collection.BYTES if owners else 0)
     # The normal linker will shrink file size and exception directory after
     # lowering. Constant sections retain fixed addresses across both passes.
     helpers=len(a.functions)
@@ -265,7 +268,8 @@ def windows_template():
         rva=align(align(data.rva+len(data.raw),PAGE)+len(pdata),PAGE)+PAGE
         extra['sections']=[('.gstr',rva,bytes(POOL),0x40000040,0),
             ('.garr',rva+POOL,bytes(ARRAY),0x40000040,0),
-            ('.gwork',rva+POOL+ARRAY,b'',0xc0000080,WORK_BYTES)]
+            ('.gwork',rva+POOL+ARRAY,b'',0xc0000080,space)]
+        if owners: ext['collection-store']=rva+POOL+ARRAY+WORK_BYTES
         for key,off in GLOBALS.items(): ext[key]=rva+POOL+ARRAY+off
     def finish(h,body,ext,prva):
         # Only the extended application format uses these slots.
@@ -285,29 +289,40 @@ def windows_template():
     return shape,image[:shape[2]]+image[RAW_END:]
 
 def extend_layout(layout):
-    old=298*176
-    shape,raw=windows_template()
-    out=bytearray(layout[:old])+bytearray(2*176)+layout[old:]
-    for i in range(298):
-        off=176*i; put32(out,off,int.from_bytes(out[off:off+4],'little')+352)
-    for i in range(2):
-        for j,v in enumerate(shape): put32(out,old+176*i+4*j,v if j else len(out))
-    out.extend(raw)
+    # Two timer selectors for each of shape 149 (ordinary extended I/O)
+    # and shape 150 (private collection storage). No collection code or
+    # extra reserved bytes in any previously supported program.
+    old=LEGACY_ROWS*ROW_BYTES
+    extra=(LAYOUT_ROWS-LEGACY_ROWS)*ROW_BYTES
+    assert extra==4*ROW_BYTES
+    out=bytearray(layout[:old])+bytearray(extra)+layout[old:]
+    for i in range(LEGACY_ROWS):
+        off=ROW_BYTES*i; put32(out,off,int.from_bytes(out[off:off+4],'little')+extra)
+    for owner in (False,True):
+        shape,raw=windows_template(owner)
+        for i in range(2):
+            start=old+ROW_BYTES*(2*int(owner)+i)
+            for j,v in enumerate(shape): put32(out,start+4*j,v if j else len(out))
+        out.extend(raw)
+    shared=int.from_bytes(layout[:4],'little')
+    assert out[old+extra:shared+extra]==layout[old:shared]
     return out
 
-@lru_cache(maxsize=1)
-def linux_template():
-    shape,_=windows_template()
+@lru_cache(maxsize=2)
+def linux_template(owners=False):
+    shape,_=windows_template(owners)
     ro=TEXT+shape[34]-1024; work=TEXT+shape[39]-1024
     assert work==ro+24576 and ro%4096==0
-    a=program_code(True)
+    a=program_code(True,owners)
+    space=WORK_BYTES + (collection.BYTES if owners else 0)
     ext={'options':516,'user-main':TEXT+FIRST}
     ext.update({k:work+v for k,v in GLOBALS.items()})
+    if owners: ext['collection-store']=work+WORK_BYTES
     data=a.data_section(PAGE+a.pos,ext)
     raw=a.resolve(PAGE,ext)+data
     assert PAGE+len(raw)<=TEXT
     h=elf_header(PAGE,[(0,0,PAGE,PAGE,R),(PAGE,PAGE,0,0,R|X),
-                         (ro,0,24576,24576,R),(work,0,0,WORK_BYTES,R|W)])
+                         (ro,0,24576,24576,R),(work,0,0,space,R|W)])
     put32(h,512,FIRST)
     out=h+raw+bytearray(TEXT+FIRST-PAGE-len(raw))
     for k,label in LABELS.items():
@@ -319,9 +334,12 @@ def linux_template():
 def select_elf_template(a):
     # Only a program that requested extended system services uses this ABI.
     from target import ARENA
-    old=program.template(); new=linux_template()
-    regular=a.unique(); ready=a.unique()
+    old=program.template(); new=linux_template(False); owned=linux_template(True)
+    regular=a.unique(); extended=a.unique(); ready=a.unique()
     a.load(A,R14,ARENA+70*8); a.zero(A,regular)
+    a.branch(A,cc.notEqual,2,extended)
+    a.ripAddress(D,a.blob('collection-elf-runtime',owned)); a.imm(R8,len(owned)); a.jump(ready)
+    a.mark(extended)
     a.ripAddress(D,a.blob('extended-elf-runtime',new)); a.imm(R8,len(new)); a.jump(ready)
     a.mark(regular); a.ripAddress(D,a.blob('elf-runtime',old)); a.imm(R8,len(old))
     a.mark(ready); a.imported('memcpy')

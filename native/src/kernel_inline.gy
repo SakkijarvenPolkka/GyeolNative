@@ -43,17 +43,17 @@ fn splice_vector(base:i64)->i64 {
     let restore:i64 = here();
     let start:i64 = get(base + 3) + 1;
     let mode:i64 = kernel_mode(start);
-    if get(8) != 0 || mode == 0 { return fault(501, 0); }
-    var ignored:i64 = put(8, base);
+    if get(C_INLINE_BASE) != 0 || mode == 0 { return fault(501, 0); }
+    var ignored:i64 = put(C_INLINE_BASE, base);
     var i:i64 = 0;
     while i < get(base + 1) {
-        ignored = put(12 + i, i);
+        ignored = put(C_INLINE_ARGUMENTS + i, i);
         i = i + 1;
     }
-    ignored = put(0, start + 3);
+    ignored = put(C_TOKEN_CURSOR, start + 3);
     let result:i64 = kernel_body(base, mode);
-    ignored = put(8, 0);
-    ignored = put(0, restore);
+    ignored = put(C_INLINE_BASE, 0);
+    ignored = put(C_TOKEN_CURSOR, restore);
     return result;
 }
 
@@ -67,9 +67,9 @@ fn inline_vector(base:i64, name:i64)->i64 {
     var ignored:i64 = load_vectors(base);
     let result:i64 = splice_vector(base);
     if result < 0 { return result; }
-    if get(80) == name && boundary(here()) {
-        ignored = store_vector(ty, get(640 + get(81)));
-        ignored = put(32, 1);
+    if get(C_VECTOR_ASSIGNMENT) == name && boundary(here()) {
+        ignored = store_vector(ty, get(A_LOCAL_ARRAYS + get(C_VECTOR_DESTINATION)));
+        ignored = put(C_STORED_DIRECT, 1);
     } else {
         ignored = store_vector(ty, out);
         ignored = emit(0, ty - 4);
@@ -98,7 +98,7 @@ fn vector_step(at:i64, counter:i64)->i64 {
 // another argument. Acyclic code only. The first pass has already checked
 // the whole block. All other shapes retain ordinary per-call lowering.
 fn vector_loop(counter:i64, limit:i64, stepping:i64)->i64 {
-    if get(6) == 0 || get(7) != 0 || kernel_policy() < 2 || kind() != 123 { return 0; }
+    if get(C_OPTIMIZE_PASS) == 0 || get(C_STACK_GUARD) != 0 || kernel_policy() < 2 || kind() != 123 { return 0; }
     let left:i64 = here() + 1;
     if tk(left) != 1 || tk(left + 1) != 61 || tk(left + 2) != 1 || tk(left + 3) != 40 { return 0; }
     let slot:i64 = find_local(left);
@@ -154,9 +154,9 @@ fn vector_loop(counter:i64, limit:i64, stepping:i64)->i64 {
         ignored = emit(64 + counter, 0);
     }
     ignored = fix(vector_branch(counter, limit, 1), entry);
-    ignored = store_vector(ty, get(640 + slot));
+    ignored = store_vector(ty, get(A_LOCAL_ARRAYS + slot));
     ignored = fix(skip, pc());
-    ignored = put(0, p + 1);
+    ignored = put(C_TOKEN_CURSOR, p + 1);
     return 1;
 }
 

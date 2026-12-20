@@ -1,4 +1,4 @@
-# 결 / Gyeol 0.2.0-preview.15 · GPT
+# 결 / Gyeol 0.2.0-preview.16 · GPT
 
 Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -13,9 +13,10 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - Exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. Every value path must return.
 - let and parameters are immutable. var enables assignment. Local types can be inferred from the initializer. Conditions require bool. && and || short-circuit. Arguments evaluate once left to right.
 - i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.
+- Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.
 - Ranges ascend and exclude the upper bound. Both bounds evaluate once. Use else { if ... } for a nested condition.
 - UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream.
-- Arrays hold N i64 elements and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
+- Arrays hold N i64 elements or N values of one nominal struct and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
 - A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.
 - check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f(). Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.
 - read_file and write_file_new accept one local basename, no separators, no leading dot, 1..240 UTF-8 bytes. Text reads are checked, existing output files are never overwritten. Creation returns false on collision. Other failures stop with R018 or R019. This restriction is not an OS sandbox.
@@ -25,7 +26,7 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - The compiler recognizes a fresh empty var s immediately followed by a for loop containing only s = str_concat(s, part); with no other uses of s and no function or struct overriding str_concat. Arbitrary concatenations retain immutable copies. All text uses the same 32 MiB arena and 1 MiB result limit.
 - Ordinary functions take up to eight parameters. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.
 - Source indexing grows on demand above 262144 tokens or 1048576 newlines. Fixed arrays up to 2048 elements use checked frame storage for large literals. The separate 4480-word activation, constant pool and emitted code limits still apply.
-- Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Fields are immutable. Assign a complete replacement value. Nominal types never convert implicitly.
+- Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Use var for direct field writes. Parameters and let stay immutable. A checked collection element or a mutable fixed array element supports field writes. Nominal types never convert implicitly.
 - Each struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. A group shares its type and occupies successive words from its first offset. Default offset is declaration index times eight. Padding is zeroed.
 - Result holds either Ok(i64) or Err(str). Check is_ok(r) and read value_or(r,defaultNumber) or error_or(r,defaultText). Fallbacks evaluate eagerly. There is no unchecked payload access.
 - An optional @id("unique.name") before fn remains stable across renames and moves. Follow it with optional @intent("description"). IDs are 1..128 ASCII identifier, dot or hyphen bytes. Intents are one-line UTF-8, 1..2048 bytes without control characters, quotes or backslashes. Neither enters the executable string pool.
@@ -35,6 +36,12 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - xs[i] = v is supported on var arrays. Evaluate the index then the value exactly once, check unsigned bounds, and update the private snapshot. The ordering and R007 trap match array_replace. Fields and parameters remain immutable.
 - Adjacent parameters can share their type, e.g. fn add(a,b:i64) = a+b. A single expression can follow = instead of a function block. End with a semicolon or on a new declaration line. All parameter types stay explicit.
 - A compound update like a[f()] += g() evaluates and checks f() once, then reads the old element, evaluates g() once, applies i64 arithmetic and stores. An invalid index traps before evaluating g().
+- Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, bool, str, fixed array, struct or Result. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied, passed to user functions or returned. Retrieved values are independent snapshots.
+- v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates require i64 elements. They read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fallback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.
+- A separate 32 MiB collection arena grows buffers geometrically from 8. Clear keeps capacity. Old buffers and aggregate copies are reclaimed by function return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022. Arena exhaustion traps R023. A timed second call starts with a fresh arena.
+- const N = 42; defines a signed i64 literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A function cannot use the same name.
+- Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. Numeric array utilities require i64. A field store first checks its target. When an RHS pops the vector it checks again before storing.
+- The compiler tracks writes across loop boundaries for programs with streams, file reads or collections. It can release non-escaping temporary text and local owner storage on normal iteration exit, break and continue. Returning text bypasses the release. A possible escaping write can retain the entire region and still cause R014. There is no manual release operation. Cache entries for discarded text are invalidated before reuse.
 
 ## CLI
 
@@ -87,6 +94,7 @@ query returns direct dependencies, direct callers and transitive impact includin
 - `suggestions` S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Independent inferred results are resolved before reporting. Compatibility is null for unresolved or unknown types. Multiple candidates are ambiguous. auto_fix is always false.
 - `recovery` check and check-many with --json --fix-suggestions report up to 16 errors. Recover after an independent semicolon-delimited outer statement or move to another body. Lexing and header errors stop recovery. complete:false on failure. No writes.
 - `inspect` Function, body and call spans use physical UTF-8 byte offsets. Functions have zero-based indices with main at 0. Names, module, optional id and intent, inferred types, fields, resolved call sites and ordinary host image offsets come from a complete check.
+- `lifetimes` machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime memory readings.
 
 ## Limits
 
@@ -113,7 +121,12 @@ query returns direct dependencies, direct callers and transitive impact includin
   "mainArguments": 4,
   "kernelArguments": 4,
   "structs": 128,
-  "fields": 16
+  "fields": 16,
+  "vectorElements": 1048576,
+  "mapEntries": 196608,
+  "collectionArenaBytes": 33554432,
+  "constants": 1024,
+  "recordArrayPayloadWords": 2048
 }
 ~~~
 
@@ -123,23 +136,23 @@ query returns direct dependencies, direct callers and transitive impact includin
 program = sourceUnit, {sourceUnit} ;
 function = [identity], [intent], [contract], "fn", name, "(", [param,{",",param}], ")", ["->",result], functionBody ;
 param = name,{",",name},":",type ;
-type = scalar | "[", "i64", ";", uint, "]" | structName | "Result" ;
+type = scalar | "[", ("i64" | structName), ";", uint, "]" | structName | "Result" ;
 result = type | "unit" ;
 block = "{", {stmt}, "}" ;
-stmt = "builder",name,terminator | binding | update | invocation, terminator | "return", [expr], terminator | ("continue" | "break"), terminator | "if", expr, block, ["else",block] | "while",expr,block | "for", name, "in", expr, "..", expr, block ;
+stmt = "builder",name,terminator | "vec",name,[":",type], terminator | "map",name,[":",("i64" | "str"),[",",type]],terminator | binding | update | invocation, terminator | "return", [expr], terminator | ("continue" | "break"), terminator | "if", expr, block, ["else",block] | "while",expr,block | "for", name, "in", expr, "..", expr, block ;
 binding = ("let" | "var"),name,[":",type],"=",expr,terminator ;
-update = name, ["[",expr,"]"], ("=" | "+=" | "-=" | "*=" | "/=" | "%="), expr, terminator ;
+update = name, ["[",expr,"]"], [".",name], ("=" | "+=" | "-=" | "*=" | "/=" | "%="), expr, terminator ;
 expr = operand, { binop, operand } ;
-operand = { "!" | "-" }, primary, [ ("[",expr,"]") | (".",name) ] ;
+operand = { "!" | "-" | "~" }, primary, [ ("[",expr,"]",[".",name]) | (".",name) ] ;
 primary = name | uint | string | "true" | "false" | invocation | array | "(",expr,")" ;
 invocation = [moduleName,"."], name, "(", [expr,{",",expr}], ")" ;
 array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
-binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "+" | "-" | "*" | "/" | "%" ;
+binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
 contract = "@machine_contract","{",field,{ [","],field },[","],"}" ;
 field = name,":",(uint | name | "true" | "false") ;
 kernel = ("kernel" | "simd"),lane,"{","return",expr,";","}" | "asm",lane,"{",{instruction},"ret",[";"],"}" | "machine","x86_64","{",{hexbyte},"C3","}" ;
 lane = "u16x8" | "u32" ;
-instruction = name,name,",",name,(";" | newline) ;
+instruction = name,name,",",(name | uint),(";" | newline) ;
 name = asciiLetterOrUnderscore, {asciiLetterOrUnderscore | digit} ;
 uint = digit,{digit} ;
 hexbyte = hexDigit,hexDigit ;
@@ -148,7 +161,7 @@ scalar = "i64" | "bool" | "str" ;
 struct = "struct", structName, "{", member, {",",member}, [","], "}" ;
 structName = name ;
 member = name,{",",name},":",scalar, ["@offset","(",uint,")"] ;
-sourceUnit = ["module",moduleName,";"], {"import",moduleName,";"}, {struct | function} ;
+sourceUnit = ["module",moduleName,";"], {"import",moduleName,";"}, {constant | struct | function} ;
 moduleName = name ;
 identity = "@id(", doubleQuote, stableName, doubleQuote, ")" ;
 intent = "@intent(", doubleQuote, intentText, doubleQuote, ")" ;
@@ -158,9 +171,10 @@ intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;
 functionBody = ("{", ( {stmt}, [expr] | kernel ), "}") | ("=",expr,equationEnd) ;
 terminator = ";" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;
 equationEnd = ";" | endOfFile | newlineBeforeNextDeclaration ;
+constant = "const",name,"=",["-"],uint,";" ;
 ~~~
 
-Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `+ -`, `* / %`, `unary ! -`, `index`.
+Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >> >>>`, `+ -`, `* / %`, `unary ! - ~`, `index`.
 
 ## Intrinsics
 
@@ -200,6 +214,18 @@ Err(str)->Result
 is_ok(Result)->bool
 value_or(Result,i64)->i64
 error_or(Result,str)->str
+vec_len(vec)->i64
+vec_get(vec,i64)->T
+vec_pop(vec)->T
+vec_push(vec,T)->unit
+vec_set(vec,i64,T)->unit
+vec_clear(vec)->unit
+map_len(map)->i64
+map_get(map,K)->T
+map_get_or(map,K,T)->T
+map_has(map,K)->bool
+map_put(map,K,T)->unit
+map_clear(map)->unit
 ~~~
 
 ## Source libraries for build-many
@@ -281,7 +307,10 @@ text_count(s: str, part: str) -> i64
     "por",
     "pxor",
     "pcmpeqw",
-    "movdqa"
+    "movdqa",
+    "psrlw",
+    "psraw",
+    "psllw"
   ],
   "expressions": [
     "sub_sat",
@@ -292,7 +321,10 @@ text_count(s: str, part: str) -> i64
     "and_bits",
     "or_bits",
     "xor_bits",
-    "eq_words"
+    "eq_words",
+    "shr_words",
+    "sar_words",
+    "shl_words"
   ],
   "constraints": [
     "target",
@@ -304,7 +336,9 @@ text_count(s: str, part: str) -> i64
     "allow_spill",
     "require_simd"
   ],
-  "lowering": "Acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI."
+  "lowering": "Acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
+  "immediate": "Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits.",
+  "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction. inspect reports machine.proof for each leaf. checkedFields is a bit mask in constraints order, least significant first."
 }
 ~~~
 
@@ -388,6 +422,37 @@ fn main(){var a=[21];a[0]*=2;a[0]}
 ~~~
 {"output":"42"}
 
+~~~text
+fn main(){vec v;vec_push(v,21);vec_set(v,0,42);vec_pop(v)}
+~~~
+{"output":"42"}
+
+~~~text
+fn main(){map m;map_put(m,-1,42);map_get_or(m,-1,0)}
+~~~
+{"output":"42"}
+
+~~~text
+fn main() = (5 << 3) | 2
+~~~
+{"output":"42"}
+
+~~~text
+const MASK=255; fn main()=298&MASK
+~~~
+{"output":"42"}
+
+~~~text
+fn main(){vec v:str;v+="결";map m:str;m[v[0]]+=42;m["결"]}
+~~~
+{"output":"42"}
+
+~~~text
+struct Row{x:i64}
+fn main(){var v=[Row(1);2];v[1].x+=41;v[1].x}
+~~~
+{"output":"42"}
+
 ## Unsupported by the core
 
-f64, unrestricted assembly, dynamic arrays, network, OS sandbox, ARM64, WASM
+f64, unrestricted assembly, network, OS sandbox, ARM64, WASM, collection aliases and transfer, map deletion

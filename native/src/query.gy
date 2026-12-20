@@ -13,92 +13,98 @@ fn query_text(cell:i64, token:i64, prefix:i64)->i64 {
 
 fn query_span(first:i64, last:i64)->i64 {
     let file:i64 = source_index(pos(first));
-    var ignored:i64 = put(130, local_offset(pos(first)));
-    ignored = put(131, local_offset(token_end(last)));
-    if file == 0 { return put(132, 1); }
-    return put(132, file);
+    var ignored:i64 = put(C_QUERY_START, local_offset(pos(first)));
+    ignored = put(C_QUERY_END, local_offset(token_end(last)));
+    if file == 0 { return put(C_QUERY_FILE, 1); }
+    return put(C_QUERY_FILE, file);
 }
 
 fn query_code(raw:i64)->i64 {
-    if raw > 0 && get(39) != 0 { return raw + 32768 - 1024; }
+    if raw > 0 && get(C_ELF_MODE) != 0 { return raw + 32768 - 1024; }
     return raw;
 }
 
 fn query_function(id:i64)->i64 {
     let base:i64 = signature(id);
-    let meta:i64 = 1097000 + 4 * id;
-    var ignored:i64 = query_text(128,get(base),0);
-    ignored = query_span(get(meta),get(base + 31));
-    ignored = put(157,pos(get(meta)));
-    ignored = put(158,token_end(get(base + 31)) - get(157));
+    let meta:FunctionMeta = function_meta(id);
+    let fn_info:FunctionInfo = function_info(id);
+    var ignored:i64 = query_text(C_QUERY_NAME,fn_info.name,0);
+    ignored = query_span(meta.first,fn_info.finish);
+    ignored = put(C_EXTRACT_AT,pos(meta.first));
+    ignored = put(C_EXTRACT_SIZE,token_end(fn_info.finish) - get(C_EXTRACT_AT));
     if get(base + 30) == 0 {
-        ignored = put(134,0);
+        ignored = put(C_QUERY_MODULE_SIZE,0);
     } else {
-        ignored = query_text(133,get(base + 30),0);
+        ignored = query_text(C_QUERY_MODULE,get(base + 30),0);
     }
-    ignored = query_text(135,get(meta + 1) - 1,5);
-    ignored = query_text(137,get(meta + 2) - 1,9);
-    ignored = put(139,local_offset(pos(get(base + 3))));
-    ignored = put(140,get(meta + 3));
-    ignored = put(141,get(base + 2));
-    ignored = put(142,get(base + 1));
-    ignored = put(143,get(base + 24));
-    let body:i64 = 1111000 + 6 * id;
-    ignored = put(144,query_code(get(body)));
-    ignored = put(145,query_code(get(body + 1)));
-    ignored = put(146,query_code(get(body + 2)));
-    ignored = put(147,query_code(get(body + 3)));
-    ignored = put(148,get(body + 4));
+    ignored = query_text(C_QUERY_ID,meta.identity - 1,5);
+    ignored = query_text(C_QUERY_INTENT,meta.intent - 1,9);
+    ignored = put(C_QUERY_BODY_START,local_offset(pos(fn_info.body)));
+    ignored = put(C_QUERY_EQUATION,meta.equation);
+    ignored = put(C_QUERY_RESULT,fn_info.result);
+    ignored = put(C_QUERY_ARITY,fn_info.arity);
+    ignored = put(C_QUERY_EDGE,get(base + 24));
+    let body:CodeRange = code_range(id);
+    ignored = put(C_QUERY_BODY,query_code(body.first));
+    ignored = put(C_QUERY_BODY_LIMIT,query_code(body.last));
+    ignored = put(C_QUERY_LEAF,query_code(body.leaf));
+    ignored = put(C_QUERY_LEAF_LIMIT,query_code(body.limit));
+    ignored = put(C_QUERY_WORDS,body.words);
+    if body.leaf > 0 { ignored = proof_query(id); }
+    let lifetime:i64 = life_stats(id);
+    ignored = put(C_QUERY_REGIONS,get(lifetime));
+    ignored = put(C_QUERY_RETAINED,get(lifetime+1));
+    ignored = put(C_QUERY_LOCAL_OWNERS,get(lifetime+2));
     return 0;
 }
 
 // 0 function, 1 parameter, 2 call, 3 struct, 4 field. IDs, argument
 // indices and endpoint offsets originate in the validated compiler.
 fn query_node(id:i64, mode:i64, item:i64)->i64 {
-    if get(101) == 0 || id < 0 || item < 0 { return -1; }
+    if get(C_QUERY_MODE) == 0 || id < 0 || item < 0 { return -1; }
     var ignored:i64 = 0;
     if mode == 5 { return select_symbol(); }
-    if mode == 6 { return query_graph(get(159)); }
-    if mode == 7 && id < get(4) {
-        let flags:i64 = 1106800 + 4 * id;
-        ignored = put(160,get(flags + 1));
-        ignored = put(161,get(flags + 2));
+    if mode == 6 { return query_graph(get(C_QUERY_ROOT)); }
+    if mode == 7 && id < get(C_FUNCTION_COUNT) {
+        let flags:i64 = A_REVERSE_EDGES + 4 * id;
+        ignored = put(C_DIRECT_CALLER,get(flags + 1));
+        ignored = put(C_IMPACT,get(flags + 2));
         return 0;
     }
     if mode >= 3 {
-        if id >= get(84) { return -1; }
-        let layout:i64 = row(5000 + id);
+        if id >= get(C_STRUCT_COUNT) { return -1; }
+        let layout:i64 = row(K_NOMINAL_BASE + id);
         if mode == 3 {
-            ignored = query_text(128,get(layout),0);
+            ignored = query_text(C_QUERY_NAME,get(layout),0);
             ignored = query_span(get(layout) - 1,get(layout + 5));
-            ignored = put(142,get(layout + 1));
-            ignored = put(148,get(layout + 2) * 8);
+            ignored = put(C_QUERY_ARITY,get(layout + 1));
+            ignored = put(C_QUERY_WORDS,get(layout + 2) * 8);
             return 0;
         }
         if mode != 4 || item >= get(layout + 1) { return -1; }
         let field:i64 = layout + 8 + item * 3;
-        ignored = query_text(150,get(field),0);
-        ignored = put(152,get(field + 1));
-        ignored = put(153,get(field + 2) * 8);
+        ignored = query_text(C_QUERY_ITEM_NAME,get(field),0);
+        ignored = put(C_QUERY_ITEM_TYPE,get(field + 1));
+        ignored = put(C_QUERY_OFFSET,get(field + 2) * 8);
         return 0;
     }
-    if id >= get(4) { return -1; }
+    if id >= get(C_FUNCTION_COUNT) { return -1; }
     if mode == 0 { return query_function(id); }
     if mode == 1 {
         let base:i64 = signature(id);
         if item >= get(base + 1) { return -1; }
         let pair:i64 = formal(base,item);
-        ignored = query_text(150,get(pair),0);
-        ignored = put(152,get(pair + 1));
+        ignored = query_text(C_QUERY_ITEM_NAME,get(pair),0);
+        ignored = put(C_QUERY_ITEM_TYPE,get(pair + 1));
         return 0;
     }
-    if mode != 2 || item <= 0 || item >= get(5) || tk(item) != 1 { return -1; }
+    if mode != 2 || item <= 0 || item >= get(C_END_TOKEN) || tk(item) != 1 { return -1; }
     let link:i64 = get(auxiliary(item)) - 1;
-    if link < 0 || link % 1024 >= get(4) { return -1; }
-    ignored = put(143,link / 1024);
-    ignored = put(154,link % 1024);
-    ignored = put(155,local_offset(pos(item)));
-    ignored = put(156,local_offset(token_end(item)));
+    if link < 0 || link % 1024 >= get(C_FUNCTION_COUNT) { return -1; }
+    ignored = put(C_QUERY_EDGE,link / 1024);
+    ignored = put(C_QUERY_TARGET,link % 1024);
+    ignored = put(C_QUERY_CALL_START,local_offset(pos(item)));
+    ignored = put(C_QUERY_CALL_END,local_offset(token_end(item)));
     return 0;
 }
 
@@ -106,10 +112,10 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
 // IDs begin with @. Named modules always require qualification.
 fn selector_part(offset:i64, cell:i64)->bool {
     let n:i64 = get(cell + 1);
-    if n <= 0 || offset + n > get(200) { return false; }
+    if n <= 0 || offset + n > get(C_SELECTOR_SIZE) { return false; }
     var i:i64 = 0;
     while i < n {
-        if peek(get(cell) + i) != get(201 + offset + i) { return false; }
+        if peek(get(cell) + i) != get(C_SELECTOR_BYTES + offset + i) { return false; }
         i = i + 1;
     }
     return true;
@@ -117,21 +123,21 @@ fn selector_part(offset:i64, cell:i64)->bool {
 
 fn select_symbol()->i64 {
     var id:i64 = 0;
-    while id < get(4) {
+    while id < get(C_FUNCTION_COUNT) {
         var ignored:i64 = query_function(id);
         var match:bool = false;
-        if get(201) == 64 {
-            match = get(200) == get(136) + 1 && selector_part(1,135);
+        if get(C_SELECTOR_BYTES) == 64 {
+            match = get(C_SELECTOR_SIZE) == get(C_QUERY_ID_SIZE) + 1 && selector_part(1,135);
         } else {
-            if get(134) == 0 {
-                match = get(200) == get(129) && selector_part(0,128);
+            if get(C_QUERY_MODULE_SIZE) == 0 {
+                match = get(C_SELECTOR_SIZE) == get(C_QUERY_NAME_SIZE) && selector_part(0,128);
             } else {
-                let n:i64 = get(134);
-                match = get(200) == n + 1 + get(129) && get(201 + n) == 46 && selector_part(0,133) && selector_part(n + 1,128);
+                let n:i64 = get(C_QUERY_MODULE_SIZE);
+                match = get(C_SELECTOR_SIZE) == n + 1 + get(C_QUERY_NAME_SIZE) && get(C_SELECTOR_BYTES + n) == 46 && selector_part(0,133) && selector_part(n + 1,128);
             }
         }
         if match {
-            ignored = put(159,id);
+            ignored = put(C_QUERY_ROOT,id);
             return 0;
         }
         id = id + 1;
@@ -141,15 +147,15 @@ fn select_symbol()->i64 {
 
 // Reverse the resolved edges into unused auxiliary words of their open
 // parentheses. The original edges, source and code remain intact. The
-// inference workspace can now hold four words per function, ending at
+// separate reverse-edge table holds four words per function, ending at
 // 1110895. Queue each affected node once, even for a recursive component.
 fn query_graph(root:i64)->i64 {
-    let count:i64 = get(4);
+    let count:i64 = get(C_FUNCTION_COUNT);
     if root < 0 || root >= count { return -1; }
     var id:i64 = 0;
     var ignored:i64 = 0;
     while id < count {
-        let row_at:i64 = 1106800 + 4 * id;
+        let row_at:i64 = A_REVERSE_EDGES + 4 * id;
         ignored = put(row_at, 0);
         ignored = put(row_at + 1, 0);
         ignored = put(row_at + 2, 0);
@@ -162,7 +168,7 @@ fn query_graph(root:i64)->i64 {
             let link:i64 = get(auxiliary(call_site)) - 1;
             let dest:i64 = link % 1024;
             if dest < 0 || dest >= count || tk(call_site + 1) != 40 { return -1; }
-            let incoming:i64 = 1106800 + 4 * dest;
+            let incoming:i64 = A_REVERSE_EDGES + 4 * dest;
             ignored = put(auxiliary(call_site + 1),get(incoming) * 1024 + id + 1);
             ignored = put(incoming,call_site);
             if id == root { ignored = put(incoming + 1, 1); }
@@ -170,21 +176,21 @@ fn query_graph(root:i64)->i64 {
         }
         id = id + 1;
     }
-    ignored = put(1106802 + root * 4, 2);
-    ignored = put(1106803,root);
+    ignored = put(A_REVERSE_EDGES + 2 + root * 4, 2);
+    ignored = put(A_REVERSE_EDGES + 3,root);
     var first:i64 = 0;
     var last:i64 = 1;
     while first < last {
-        let active:i64 = get(1106803 + first * 4);
+        let active:i64 = get(A_REVERSE_EDGES + 3 + first * 4);
         first = first + 1;
-        var edge:i64 = get(1106800 + active * 4);
+        var edge:i64 = get(A_REVERSE_EDGES + active * 4);
         while edge != 0 {
             let reverse:i64 = get(auxiliary(edge + 1)) - 1;
             let caller:i64 = reverse % 1024;
-            let tag:i64 = 1106802 + caller * 4;
+            let tag:i64 = A_REVERSE_EDGES + 2 + caller * 4;
             if get(tag) == 0 {
                 if last >= count { return -1; }
-                ignored = put(1106803 + last * 4, caller);
+                ignored = put(A_REVERSE_EDGES + 3 + last * 4, caller);
                 last = last + 1;
                 ignored = put(tag,2);
             }

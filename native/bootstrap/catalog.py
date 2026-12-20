@@ -6,6 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 if __name__=='__main__':
     sys.path[:0]=[str(ROOT/'bootstrap'),str(ROOT/'win64')]
 from diagnostics import DIAGNOSTICS
+from arena import validate as validate_memory
 from x64 import A,B,C,D,SI,DI,R8,R10,R11,cc
 
 def compact(o): return json.dumps(o,separators=(',',':'),ensure_ascii=True)
@@ -45,8 +46,8 @@ def docs(root=ROOT):
     # A reviewed generation locks the actual API sources, not just two copies
     # of the same document. It is intentionally independent of wall-clock time.
     locked=['docs/language.json','platform/words.txt','platform/sources.txt',
-            'bootstrap/catalog.py','bootstrap/report.py','win64/diagnostics.py',
-            'win64/cli.py','linux64/compiler.py','bootstrap/extended.py','bootstrap/localio.py','bootstrap/builder.py','linux64/text.py']
+            'bootstrap/arena.py','bootstrap/catalog.py','bootstrap/seed.py','bootstrap/platform13.py','bootstrap/portable.py','linux64/elf.py','bootstrap/report.py','win64/diagnostics.py',
+            'win64/cli.py','win64/target.py','win64/runtime.py','linux64/compiler.py','bootstrap/extended.py','bootstrap/localio.py','bootstrap/builder.py','bootstrap/collection.py','linux64/text.py']
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
     locked+=[p.relative_to(root).as_posix() for p in (root/'driver').glob('*.py')]
@@ -55,6 +56,9 @@ def docs(root=ROOT):
             'docs/spec-lock.json':json.dumps(digest,indent=2)+'\n'}
 
 def validate(root=ROOT,write=False):
+    try: validate_memory(root)
+    except ValueError as exc:
+        raise SystemExit(compact(dict(ok=False,code='ARENA_LAYOUT',reason=str(exc))))
     failures=[]
     for path,content in docs(root).items():
         out=root/path
@@ -72,6 +76,7 @@ def snippets(s):
     for i in s['compactExamples']: yield s['examples'][i]['source']
     yield 'check FILE --json --fix-suggestions | build FILE -o NEW [--target OS] | spec --json'
     yield 'Optional local and result types. A final outer expression returns. Annotate cycles. End statements with ; or line break. var arrays support a[i]=v.'
+    yield 'Local vec and map owners never escape. Use vec_len/vec_get/vec_push/vec_pop/vec_set, map_len/map_get/map_has/map_get_or/map_put. Clear reuses storage. See stdlib --json.'
     yield s['semantics'][1]
     yield s['semantics'][2]
     yield s['semantics'][4]
@@ -90,7 +95,7 @@ def contents():
     caps={k:s[k] for k in ('version','targets','types','cli','limits','unsupported','machine')}
     return {('spec','--json'):compact(s),('capabilities','--json'):compact(caps),
             ('stdlib','--json'):compact(lib),('examples','--compact'):compact(s['examples']),
-            ('explain','array'):s['semantics'][6]+' '+s['examples'][3]['source']}
+            ('explain','array'):next(row for row in s['semantics'] if row.startswith('Arrays hold'))+' '+s['examples'][3]['source']}
 
 def emit_catalog(a,linux):
     # Both hosts retain argc in RSI and argv in RBX. Each branch either exits

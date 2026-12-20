@@ -1,16 +1,16 @@
 """Independent stage zero for trusted compiler sources.
 
-Accepts the narrow integer/boolean subset used by src/*.gy. It emits deliberately
+Accepts the integer, boolean and immutable record subset used by src/*.gy. It emits deliberately
 plain stack code; the installed compiler replaces it with Gyeol-generated code.
 This file does not execute source text as Python or call another compiler.
 """
 from x64 import *
 from target import *
-from platform13 import link,dword
+from platform13 import link,dword,core_work
 import re
-TOKEN=re.compile(r'\s+|//[^\r\n]*|[a-zA-Z_][a-zA-Z_0-9]*|[0-9]+|->|==|!=|<=|>=|&&|\|\||[(){}:;,=<>+*/%!-]')
+TOKEN=re.compile(r'\s+|//[^\r\n]*|[a-zA-Z_][a-zA-Z_0-9]*|[0-9]+|->|==|!=|<=|>=|&&|\|\||>>>|<<|>>|[.(){}:;,=<>+*/%!&|^~-]')
 NAME=re.compile(r'[a-zA-Z_][a-zA-Z_0-9]*')
-ORDER={'||':1,'&&':2,'==':3,'!=':3,'<':4,'>':4,'<=':4,'>=':4,'+':5,'-':5,'*':6,'/':6,'%':6}
+ORDER={'||':1,'&&':2,'==':3,'!=':3,'<':4,'>':4,'<=':4,'>=':4,'|':5,'^':6,'&':7,'<<':8,'>>':8,'>>>':8,'+':9,'-':9,'*':10,'/':10,'%':10}
 COMPARE={'==':cc.equal,'!=':cc.notEqual,'<':cc.less,'>':cc.greater,'<=':cc.lessEqual,'>=':cc.greaterEqual}
 SAVED=[B,SI,DI,R12,R13,R14,BP]
 
@@ -26,7 +26,9 @@ def tokens(path):
         at=found.end()
 
 class Parser:
-    def __init__(self,toks,label):
+    def __init__(self,toks,label,records,constants):
+        self.constants=constants
+        self.records=records
         self.toks=toks+['']
         self.label=label
         self.pos=0
@@ -43,10 +45,33 @@ class Parser:
     def name(self):
         t=self.pop(); self.need(NAME.fullmatch(t),'expected identifier'); return t
     def type(self):
-        ty=self.pop(); self.need(ty in ('i64','bool'),'unsupported type'); return ty
+        ty=self.pop(); self.need(ty in ('i64','bool') or ty in self.records,'unsupported type'); return ty
     def functions(self,decls):
         while self.peek():
+            if self.take('const'):
+                name=self.name(); self.require('=')
+                sign=-1 if self.take('-') else 1
+                token=self.pop(); self.require(';')
+                self.need(token.isdigit() and name not in self.constants,'invalid constant')
+                value=int(token)*sign
+                self.need(-(1<<63)<=value<(1<<63),'constant too large')
+                self.constants[name]=value
+                continue
+            if self.take('struct'):
+                name=self.name()
+                self.need(name not in decls and name not in self.records,'duplicate record')
+                self.require('{')
+                fields={}
+                while True:
+                    key=self.name(); self.require(':'); field=self.type()
+                    self.need(field in ('i64','bool') and key not in fields and len(fields)<16,'bad record field')
+                    fields[key]=(len(fields)+1,field)
+                    if self.take('}'): break
+                    self.require(',')
+                self.records[name]=fields
+                continue
             self.require('fn'); name=self.name(); self.require('(')
+            self.need(name not in self.records,'record/function conflict')
             self.need(name not in decls,'duplicate function '+name)
             params={}
             if not self.take(')'):
@@ -69,14 +94,20 @@ def stack(index):
 def temp(index): return stack(32+index)
 
 class Emitter(Parser):
-    def __init__(self,a,decls,name):
+    def __init__(self,a,decls,name,records,constants):
         params,self.ty,toks=decls[name]
-        super().__init__(toks,name)
+        super().__init__(toks,name,records,constants)
+        self.words=0
         self.a=a; self.decls=decls; self.env={}
         self.exit=a.unique()
         while a.pos%32: a.emit(0x90)
         f=a.begin('gy:'+name,SAVED,128)
         for dst,src in zip(SAVED,args): a.mov(dst,src)
+        # Word 127 is outside the temporary range. A checked stack delta of
+        # at most 512 KiB maps to a private slice in 16 MiB of RW storage.
+        a.ripAddress(A,'seed-work')
+        a.mov(R10,SP); a.sub(R10,R15); a.mulI(R10,32); a.add(A,R10)
+        a.store(SP,stack(127),A)
         for i,(n,ty) in enumerate(params.items()):
             self.env[n]=(i,ty,False)
             a.store(SP,stack(i),args[i])
@@ -102,6 +133,7 @@ class Emitter(Parser):
             mutable=self.pop()=='var'; n=self.name()
             self.need(n not in self.env and len(self.env)<32,'invalid binding')
             self.require(':'); ty=self.type(); self.require('=')
+            self.need(not mutable or ty not in self.records,'seed records are immutable')
             self.need(self.expr()==ty,'initializer type mismatch')
             self.require(';'); index=len(self.env)
             a.store(SP,stack(index),A); self.env[n]=(index,ty,mutable)
@@ -124,15 +156,32 @@ class Emitter(Parser):
             self.require(';'); a.store(SP,stack(index),A)
         return False
 
+    def reserve(self,ty):
+        first=self.words
+        self.words+=1+len(self.records[ty])
+        self.need(self.words<=FRAME_WORDS,'record area exhausted')
+        return first*8
+
     def term(self,d):
+        ty=self.atom(d)
+        if self.take('.'):
+            key=self.name()
+            self.need(ty in self.records and key in self.records[ty],'unknown field')
+            index,ty=self.records[ty][key]
+            self.a.load(A,A,8*index)
+        return ty
+
+    def atom(self,d):
         self.need(d<90,'expression too deep')
         a=self.a; t=self.pop()
         if t=='(':
             ty=self.expr(1,d+1); self.require(')'); return ty
-        if t in ('-','!'):
+        if t in ('-','!','~'):
             ty=self.term(d+1)
             if t=='-':
                 self.need(ty=='i64','unary integer expected'); a.neg(A)
+            elif t=='~':
+                self.need(ty=='i64','integer expected'); a.emit(0x48,0xf7,0xd0)
             else:
                 self.need(ty=='bool','boolean expected'); a.test(A); a.boolean(cc.equal)
             return ty
@@ -142,6 +191,15 @@ class Emitter(Parser):
             self.need(int(t)<2**63,'literal outside seed range')
             a.imm(A,int(t)); return 'i64'
         if self.take('('):
+            if t in self.records:
+                first=self.reserve(t)
+                for i,field in self.records[t].values():
+                    if i>1: self.require(',')
+                    self.need(self.expr(1,d+1)==field,'record field type')
+                    a.load(R11,SP,stack(127)); a.store(R11,first+8*i,A)
+                self.require(')')
+                a.imm(A,len(self.records[t])); a.store(R11,first,A); a.lea(A,R11,first)
+                return t
             self.need(t in self.decls,'unknown function '+t)
             params,ty,_=self.decls[t]
             for i,expected in enumerate(params.values()):
@@ -151,7 +209,17 @@ class Emitter(Parser):
             self.require(')')
             for i in range(len(params)): a.load(args[i],SP,temp(d+i))
             a.lea(R10,SP,-1120); a.cmp(R10,R15); a.jumpIf(cc.below,'stack-fault')
-            a.call('gy:'+t); return ty
+            a.call('gy:'+t)
+            if ty in self.records:
+                # A callee slice can be reused by the very next call.
+                first=self.reserve(ty)
+                a.load(R11,SP,stack(127))
+                for i in range(1+len(self.records[ty])):
+                    a.load(R10,A,8*i); a.store(R11,first+8*i,R10)
+                a.lea(A,R11,first)
+            return ty
+        if t not in self.env and t in self.constants:
+            a.imm(A,self.constants[t]); return 'i64'
         self.need(t in self.env,'unknown name '+t)
         index,ty,_=self.env[t]; a.load(A,SP,stack(index)); return ty
 
@@ -171,6 +239,10 @@ class Emitter(Parser):
             a.mov(R10,A); a.load(A,SP,temp(d))
             if op in COMPARE:
                 a.cmp(A,R10); a.boolean(COMPARE[op]); ty='bool'
+            elif op in ('&','|','^'):
+                a.rr({'&':0x21,'|':0x09,'^':0x31}[op],A,R10)
+            elif op in ('<<','>>','>>>'):
+                a.mov(C,R10); a.emit(0x48,0xd3,{'<<':0xe0,'>>':0xf8,'>>>':0xe8}[op])
             elif op in ('+','-','*'):
                 {'+':a.add,'-':a.sub,'*':a.mul}[op](A,R10)
             else:
@@ -185,10 +257,10 @@ class Emitter(Parser):
 
 def core_object():
     """Assemble only the compiler core, then link the checked platform ABI."""
-    decls={}
-    for unit in UNITS: Parser(list(tokens(ROOT/unit)),unit).functions(decls)
+    decls={}; records={}; constants={}
+    for unit in UNITS: Parser(list(tokens(ROOT/unit)),unit,records,constants).functions(decls)
     names=list(decls)
-    if len(names)>256 or names[0]!='main': raise ValueError('invalid compiler interface')
+    if len(names)>1024 or names[0]!='main': raise ValueError('invalid compiler interface')
     for i,expected in HOST.items():
         if names[i]!=expected: raise ValueError('platform slot mismatch')
     if [names[i] for i in EXPORTS]!=['main','unit_of','byte_of','where_at','link_self','describe']:
@@ -196,13 +268,13 @@ def core_object():
     a=Assembler()
     a.bytes.extend(bytes(2528))
     a.symbols['zero-fault']=1093; a.symbols['stack-fault']=1365
-    for name in names: Emitter(a,decls,name)
+    for name in names: Emitter(a,decls,name,records,constants)
     length=align(a.pos,512)
     # Internal object with just the fields consumed by the reference linker.
     obj=bytearray(1024+length+120+12*len(names))
     for off,n in [(408,length),(404,4096),(412,1024),(492,1024+length),(292,12*(len(names)+10))]:
         dword(obj,off,n)
-    obj[1024:1024+a.pos]=a.resolve(0,{})
+    obj[1024:1024+a.pos]=a.resolve(0,{'seed-work':core_work()-CORE_RVA})
     for i,f in enumerate(a.functions):
         pack_into('<III',obj,1024+length+120+12*i,4096+f.start,4096+f.end,0)
     return obj

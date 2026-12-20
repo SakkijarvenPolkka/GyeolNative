@@ -1,9 +1,15 @@
-# 결 · Gyeol 0.2.0-preview.15
+# 결 · Gyeol 0.2.0-preview.16
 
-A standalone x86-64 compiler. Its parser, type checker and program code generator
+An experimental standalone x86-64 compiler. Its parser, type checker and program code generator
 are in Gyeol (`src/*.gy`). The OS entry points and initial bootstrap use an
 offline assembler written in Python. The generated programs and the two
 compiler binaries do not start Python, Node.js, Git or a VM.
+
+[Preview 16](docs/preview16.md) describes compiler-state checks, ownership,
+temporary storage, record sequences, bit operations and verified SIMD.
+See [the measurement protocol](docs/agent-pilot.md) for the costs that
+remain unknown and [decision criteria](docs/decision.md) for the limits
+of this experiment.
 
 [Preview 15](docs/preview15.md) covers the shorter syntax, structured
 diagnostics, array updates, text indexing, modules and reproducible checks.
@@ -100,4 +106,4 @@ project driver and test harness still use Python. The native core can
 rebuild itself using the fixed platform components. The platform layer
 does not yet bootstrap fully from Gyeol.
 
-See [verification](docs/verification.md) and [next work](docs/next.md).
+See [Preview 15 measurements](docs/verification.md) and [next work](docs/next.md).

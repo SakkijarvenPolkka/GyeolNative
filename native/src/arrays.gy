@@ -3,15 +3,22 @@
 // words in 1119488..1120511, after the symbol and graph tables. Cell 17
 // holds an integer just parsed, including every possible signed value.
 fn array_type() -> i64 {
-    if !take(309) { return fail_at(202, here()); }
+    var element:i64 = 1;
+    if !take(309) {
+        if kind() != 1 { return fail_at(202,here()); }
+        element = nominal(here());
+        if element == 0 { return fail_at(202,here()); }
+        let next:i64 = advance();
+    }
     if !take(59) { return missing(); }
     let length: i64 = here();
     if kind() != 2 { return fail_at(409, length); }
     let status: i64 = read_integer(false);
     if status < 0 { return status; }
-    let n: i64 = get(17);
+    let n: i64 = get(C_PARSED_INTEGER);
     if n > 2048 { return fail_at(409, length); }
     if !take(93) { return missing(); }
+    if element != 1 { return array_of_record(element,n,length); }
     return 4 + n;
 }
 
@@ -21,7 +28,7 @@ fn array_type() -> i64 {
 fn constant_array() -> i64 {
     let first: i64 = here();
     var ignored: i64 = advance();
-    let start: i64 = get(16);
+    let start: i64 = get(C_ARRAY_POOL_TOP);
     if start >= 1024 { return fail_at(408, first); }
     var n: i64 = 0;
     if kind() != 93 {
@@ -40,25 +47,25 @@ fn constant_array() -> i64 {
             if status < 0 { return status; }
             if priority(kind()) > 0 || kind() == 91 { return fail_at(201, here()); }
             if start + n + 1 >= 1024 { return fail_at(408, element); }
-            ignored = put(1119488 + start + 1 + n, get(17));
+            ignored = put(A_ARRAY_WORDS + start + 1 + n, get(C_PARSED_INTEGER));
             n = n + 1;
             more = take(44);
         }
     }
     if !take(93) { return missing(); }
-    ignored = put(1119488 + start, n);
-    ignored = put(16, start + 1 + n);
+    ignored = put(A_ARRAY_WORDS + start, n);
+    ignored = put(C_ARRAY_POOL_TOP, start + 1 + n);
     ignored = emit(1069, start);
     return 4 + n;
 }
 
 fn array_length(name: i64, level: i64) -> i64 {
-    var ignored: i64 = put(0, name + 2);
+    var ignored: i64 = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 1); }
     let first: i64 = here();
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if !array_kind(ty) { return mismatch(first, -1, ty, name * 32 + 1); }
+    if !array_kind(ty) && !record_array(ty) { return mismatch(first, -1, ty, name * 32 + 1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) { return missing(); }
     // Always evaluate the argument once, even if its type reveals N.
@@ -74,7 +81,7 @@ fn postfix(level: i64) -> i64 {
     if kind() == 46 { return member(ty); }
     let bracket: i64 = here();
     if !take(91) { return ty; }
-    if !array_kind(ty) { return mismatch(bracket, -1, ty, 0); }
+    if !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
     var ignored: i64 = emit(128 + level, 0);
     let index: i64 = here();
     ignored = expect_at(index, 1);
@@ -84,6 +91,11 @@ fn postfix(level: i64) -> i64 {
     if !take(93) { return missing(); }
     if kind() == 91 { return mismatch(here(), -1, 1, 0); }
     ignored = emit(224 + level, 0);
+    if record_array(ty) {
+        ignored = record_address(ty,bracket);
+        if kind() == 46 { return member(record_type(ty)); }
+        return record_type(ty);
+    }
     // Unsigned comparison rejects negative indices and i >= N before
     // scaling, pointer addition or an element load. Empty arrays always fail.
     let safe: i64 = emit(1071, 0);

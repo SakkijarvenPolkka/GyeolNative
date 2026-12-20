@@ -3,6 +3,7 @@ The .gyt source contains shape records, shared byte ranges and individual opcode
 A shape defines entry ABI, constant sections, trap positions and jump targets.
 """
 from x64 import *
+from arena import layout,EXTRA_FIRST,EXTRA_WORDS,BASE_END
 from hashlib import sha256
 from pathlib import Path
 from struct import pack,unpack_from
@@ -10,8 +11,14 @@ ROOT=Path(__file__).resolve().parents[1]
 PLATFORM=ROOT/'platform'
 SOURCE_MAX=1048576  # runtime text, separate from compiler input
 SOURCE_CAP=4194304
-EXTRA_FIRST=2173440
-EXTRA_CELLS=6291456
+# Each image shape has two rows, normal and timed. The immutable shared
+# range for pre-packed images immediately follows the entire directory.
+LEGACY_ROWS=298
+LAYOUT_ROWS=LEGACY_ROWS+2*2
+ROW_BYTES=44*4
+KEYWORDS=136
+MEM,_=layout((ROOT/'src/arena.gy').read_text('ascii'))
+EXTRA_CELLS=EXTRA_WORDS
 PAGE_SHIFT=15
 PAGE_WORDS=1<<PAGE_SHIFT
 PAGE_COUNT=EXTRA_CELLS//PAGE_WORDS
@@ -21,7 +28,7 @@ MAX_IMAGE=4259840
 INPUT=MAX_IMAGE+64
 ARENA=INPUT+MAX_IMAGE
 assert SOURCE_CAP+1<=MAX_IMAGE
-assert ARENA+2169217*8+32768==PAGE_TABLE and CONTEXT_BYTES<26*1024*1024
+assert ARENA+BASE_END*8+32768==PAGE_TABLE and CONTEXT_BYTES<26*1024*1024
 assert PAGE_COUNT*PAGE_WORDS==EXTRA_CELLS
 POOL=16384
 ARRAY=8192
@@ -93,7 +100,7 @@ def read_tables():
             names.add(n)
             ops[32*n]=len(op); ops[32*n+1:32*n+1+len(op)]=op
         else: raise ValueError('unknown directive '+kind)
-    assert len(header)==298 and len(blocks)==299
+    assert len(header)==LEGACY_ROWS and len(blocks)==LEGACY_ROWS+1
     layout=bytearray(b''.join(pack('<44I',*row) for row in header))
     layout.extend(blocks[-1])
     for i,row in enumerate(header):
@@ -122,12 +129,8 @@ def kernel_ops(ops):
     for raw in ('f3410f7f4308','c3','89df','31c0','29f7','0f43c7','89f8','89f0',
                 '01f0','29f0','0fafc6','21f0','09f0','31f0'):
         add(bytes.fromhex(raw))
-    assert len(ops)==1180*32
-    for opcode in (0xd9,0xdd,0xf9,0xfd,0xd5,0xdb,0xeb,0xef,0x75,0x6f):
-        for dst in range(6):
-            for src in range(6):
-                add(bytes([0x66,0x0f,opcode,0xc0+8*dst+src]))
-    assert len(ops)==1540*32
+    # Gyeol now encodes the SIMD register pairs without 360 prebuilt rows.
+    assert len(ops)==MEM.K_OP_OUT_ARG*32
     # Extra user argument words are copied to the outgoing home area,
     # then read at incoming RSP + 7 pushes + 1056 bytes + return address.
     assert len(PROLOGUE)==29 and PROLOGUE[10:17]==bytes.fromhex('4881ec20040000')
@@ -135,7 +138,7 @@ def kernel_ops(ops):
         add(bytes.fromhex('48894424')+bytes([slot*8]))
     for slot in range(4):
         add(bytes.fromhex('488b8424')+pack('<I',1120+slot*8))
-    assert len(ops)==1548*32
+    assert len(ops)==MEM.K_OP_FIELD*32
     # Project one word from a statically checked record. The first
     # qword is the private length and never a user-supplied offset.
     for slot in range(16):
@@ -144,11 +147,11 @@ def kernel_ops(ops):
     # Select a safe payload or the eager fallback in R10.
     for op in (0x44,0x45):
         add(bytes.fromhex('4883780800488b4010490f')+bytes([op,0xc2]))
-    assert len(ops)==1566*32
+    assert len(ops)==MEM.K_OP_COUNT*32
 
 def embed(a):
     words=(PLATFORM/'words.txt').read_text('ascii').split()
-    assert len(words)==115 and all(0<len(w)<32 for w in words)
+    assert len(words)==KEYWORDS and all(0<len(w)<32 for w in words)
     layout,ops=read_tables()
     kernel_ops(ops)
     from extended import extend_layout

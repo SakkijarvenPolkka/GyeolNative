@@ -1,4 +1,4 @@
-> **Native preview.15** · [Build and run the new x86-64 Linux and Windows compiler](native/README.md). The version below is the preserved preview.11 toolchain.
+> **Native preview.16** · [Build and run the new x86-64 Linux and Windows compiler](native/README.md). The version below is the preserved preview.11 toolchain.
 
 # 결 · Gyeol 0.2.0-preview.11
 

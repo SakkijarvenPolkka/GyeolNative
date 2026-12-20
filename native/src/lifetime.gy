@@ -1,0 +1,153 @@
+// Lifetime facts come from resolved operations in the checked pass. The
+// only writeable roots outside a loop are locals that dominate its entry.
+// Arguments and aggregate returns are values. A builder or collection
+// descriptor cannot cross a call. There are no user globals or pointers.
+// Store each loop's proof on its opening brace, unused by calls and strings.
+const REGION_TEXT = 1;
+const REGION_OWNERS = 2;
+
+struct LoopFacts { active:i64, created:i64, kept:i64, site:i64, frame:i64, release:i64 }
+fn life_base(depth:i64)->i64 {
+    return region_row(Region(A_LIFETIMES,N_LIFETIMES,W_LIFETIMES),depth);
+}
+fn life_stats(id:i64)->i64 {
+    return region_row(Region(A_LIFETIME_FNS,N_LIFETIME_FNS,W_LIFETIME_FNS),id);
+}
+fn loop_facts(at:i64)->LoopFacts {
+    return LoopFacts(get(at),get(at+1),get(at+2),get(at+3),get(at+4),get(at+5));
+}
+fn life_function(id:i64)->i64 {
+    let at:i64 = life_stats(id);
+    var ignored:i64 = put(at,0);
+    ignored = put(at+1,0);
+    ignored = put(at+2,0);
+    return put(C_LOOP_DEPTH,0);
+}
+
+// A nested write is a root for each enclosing loop whose entry it crosses.
+// Unknown future types must retain the arena until their layout is proven.
+fn carries_text(ty:i64)->bool {
+    if ty == 1 || ty == 2 || array_kind(ty) { return false; }
+    if ty < K_NOMINAL_BASE || ty >= K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return true; }
+    let record:i64 = row(ty);
+    var i:i64 = 0;
+    while i < get(record+1) {
+        let field:i64 = get(record + 9 + 3*i);
+        if field != 1 && field != 2 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+fn life_effect(created:i64, slot:i64, kept:i64)->i64 {
+    var depth:i64 = get(C_LOOP_DEPTH);
+    var ignored:i64 = 0;
+    while depth > 0 {
+        let at:i64 = life_base(depth);
+        if created != 0 { ignored = put(at+1,get(at+1) | created); }
+        if slot >= 0 && slot < get(at) { ignored = put(at+2,get(at+2) | kept); }
+        depth = depth - 1;
+    }
+    return 0;
+}
+fn life_write(slot:i64)->i64 {
+    if get(C_LOOP_DEPTH) == 0 { return 0; }
+    let ty:i64 = get(binding(slot)+1);
+    if collection_owner(ty) {
+        let types:OwnerTypes = owner_types(slot);
+        // String keys are copied once on insertion. Only values can retain
+        // text pointers. A growing outer owner pins its collection arena.
+        var keep:i64 = REGION_OWNERS;
+        if carries_text(types.element) { keep = keep | REGION_TEXT; }
+        return life_effect(REGION_OWNERS,slot,keep);
+    }
+    if carries_text(ty) { return life_effect(0,slot,REGION_TEXT); }
+    return 0;
+}
+
+fn life_enter(depth:i64, site:i64)->i64 {
+    if depth <= 0 || depth >= N_LIFETIMES { return fail_at(402,site); }
+    if tk(site) != 123 { return missing(); }
+    let at:i64 = life_base(depth);
+    var ignored:i64 = put(at,get(C_ACTIVE_LOCALS));
+    ignored = put(at+1,0);
+    ignored = put(at+2,0);
+    ignored = put(at+3,site);
+    ignored = put(at+4,0);
+    ignored = put(at+5,0);
+    if get(C_REGION_MODE) == 0 { return 0; }
+    let mask:i64 = get(auxiliary(site)) & get(C_REGION_MODE);
+    if mask == 0 { return 0; }
+    if get(C_IMAGE_LAYOUT) != 2 || get(C_HAS_FRAME_STORAGE) == 0 { return fault(501,0); }
+    // One private word per live cursor. R11 receives the current activation
+    // base plus the checked, compile-time word displacement.
+    var more:i64 = 0;
+    if mask == 3 { more = 1; }
+    let frame:i64 = reserve_array(more,site);
+    if frame < 0 { return frame; }
+    ignored = put(at+4,frame);
+    ignored = put(at+5,mask);
+    ignored = emit(1075,frame);
+    if (mask & REGION_TEXT) != 0 {
+        ignored = x64_mem(139,10,15,K_TEXT_CURSOR_OFFSET);
+        ignored = x64_mem(137,10,11,0);
+    }
+    if (mask & REGION_OWNERS) != 0 {
+        ignored = x64_mem(139,10,15,K_OWNER_CURSOR_OFFSET);
+        ignored = x64_mem(137,10,11,more*8);
+    }
+    return 0;
+}
+
+// Emit on fallthrough, break and continue. A return bypasses this block.
+// Returning a freshly allocated str or a record containing it remains safe.
+fn life_leave(depth:i64)->i64 {
+    if get(C_REGION_MODE) == 0 { return 0; }
+    let facts:LoopFacts = loop_facts(life_base(depth));
+    let mask:i64 = facts.release;
+    if mask == 0 { return 0; }
+    var ignored:i64 = emit(1075,facts.frame);
+    if (mask & REGION_OWNERS) != 0 {
+        var offset:i64 = 0;
+        if mask == 3 { offset = 8; }
+        ignored = x64_mem(139,10,11,offset);
+        ignored = x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
+    }
+    if (mask & REGION_TEXT) != 0 {
+        ignored = x64_mem(139,1,11,0);
+        ignored = service_invoke(K_REWIND_SERVICE,facts.site);
+    }
+    return 0;
+}
+
+fn life_finish(depth:i64, fallthrough:bool)->i64 {
+    let facts:LoopFacts = loop_facts(life_base(depth));
+    let allowed:i64 = facts.created & (3 ^ facts.kept);
+    let stats:i64 = life_stats(get(C_ACTIVE_FN));
+    var ignored:i64 = 0;
+    if get(C_REGION_MODE) == 0 {
+        ignored = put(auxiliary(facts.site),allowed);
+        ignored = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | allowed);
+    } else {
+        // Reject any disagreement on escaping stores during final emission.
+        if (facts.release & facts.kept) != 0 { return fault(501,0); }
+        if (facts.release & REGION_TEXT) != 0 { ignored = put(stats,get(stats)+1); }
+        if (facts.release & REGION_OWNERS) != 0 { ignored = put(stats+2,get(stats+2)+1); }
+        if fallthrough { ignored = life_leave(depth); }
+    }
+    if (facts.created & facts.kept & REGION_TEXT) != 0 { ignored = put(stats+1,get(stats+1)+1); }
+    return 0;
+}
+
+fn install_lifetimes()->i64 {
+    let possible:i64 = get(C_REGION_POSSIBLE);
+    if possible == 0 { return 0; }
+    // Streaming programs and local collections use the checked region
+    // services. Ordinary text-only and scalar applications keep their ABI.
+    if get(C_REGION_STREAM) == 0 && get(C_IMAGE_LAYOUT) != 2 { return 0; }
+    var ignored:i64 = put(C_REGION_MODE,possible);
+    ignored = put(C_IMAGE_LAYOUT,2);
+    ignored = put(C_HAS_FRAME_STORAGE,1);
+    ignored = put(C_EXTENDED_TEXT,1);
+    ignored = put(C_PACKED_IMAGE,1);
+    return generate(0);
+}

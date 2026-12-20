@@ -112,7 +112,7 @@ fn main()->unit{print(value_or(Ok(99),eager(42)));print(error_or(Err("x"),"y"));
         ('S330','struct C{x:i64 @offset(3)}'),('S330','struct C{x:i64 @offset(128)}'),
         ('S330','struct C{x:i64 @offset(8),y:bool}'),('S330','struct C{x:i64 @offset(0),z:str @offset(0)}')]:
         make(prefix+bad+'fn main()->i64{return 0;}',error)
-    for body in ['let x=A(2).nope;','let x=Ok(1).value;','let x=1.x;','var a=A(1);a.x=3;']:
+    for body in ['let x=A(2).nope;','let x=Ok(1).value;','let x=1.x;','var a=A(1);a.unknown=3;']:
         make(prefix+'fn main()->unit{'+body+'}','S329')
     full='struct Full{'+','.join('n%d:i64'%i for i in range(16))+'}'
     ctor='Full('+','.join(map(str,range(16)))+')'

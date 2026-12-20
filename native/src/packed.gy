@@ -3,17 +3,17 @@
 // Signature cells 13 and 14 are the entry and return target (file offsets).
 // No speculative pass can reach the file writer until the second pass agrees.
 fn user_address(id: i64) -> i64 {
-    if get(26) == 0 { return address(id); }
-    if get(27) == 0 { return packed_first(); }
+    if get(C_PACKED_IMAGE) == 0 { return address(id); }
+    if get(C_RESOLVE_PASS) == 0 { return packed_first(); }
     return get(signature(id) + 13);
 }
 
 fn begin_function(id: i64) -> i64 {
-    if get(26) == 0 { return select_fn(id); }
-    let entry: i64 = get(28);
+    if get(C_PACKED_IMAGE) == 0 { return select_fn(id); }
+    let entry: i64 = get(C_NEXT_ENTRY);
     let base: i64 = signature(id);
     if packed_begin(entry) < 0 { return fail_at(405, get(base)); }
-    if get(27) == 0 {
+    if get(C_RESOLVE_PASS) == 0 {
         let recorded: i64 = put(base + 13, entry);
         return entry;
     }
@@ -22,47 +22,47 @@ fn begin_function(id: i64) -> i64 {
 }
 
 fn end_function(id: i64) -> i64 {
-    if get(101) != 0 {
-        let saved:i64 = put(1111001 + 6 * id, pc());
-        let words:i64 = put(1111004 + 6 * id, get(18));
+    if get(C_QUERY_MODE) != 0 {
+        let saved:i64 = put(code_entry(id) + 1, pc());
+        let words:i64 = put(code_entry(id) + 4, get(C_FRAME_WORDS_USED));
     }
-    if get(26) == 0 { return 0; }
+    if get(C_PACKED_IMAGE) == 0 { return 0; }
     let base: i64 = signature(id);
     let end: i64 = pc();
     if end < 0 { return fail_at(405, get(base)); }
-    if get(27) == 0 {
+    if get(C_RESOLVE_PASS) == 0 {
         let recorded: i64 = put(base + 14, end);
     } else {
         if get(base + 14) != end { return fault(501, 0); }
     }
     let next: i64 = packed_end(id);
     if next < 0 { return fault(501, 0); }
-    let cursor: i64 = put(28, next);
+    let cursor: i64 = put(C_NEXT_ENTRY, next);
     return 0;
 }
 
 fn generate(expand: i64) -> i64 {
-    var ignored: i64 = put(27, 0);
+    var ignored: i64 = put(C_RESOLVE_PASS, 0);
     let result: i64 = generate_pass(expand);
-    if result < 0 || get(26) == 0 { return result; }
-    ignored = put(27, 1);
+    if result < 0 || get(C_PACKED_IMAGE) == 0 { return result; }
+    ignored = put(C_RESOLVE_PASS, 1);
     return generate_pass(expand);
 }
 
 // A compact program can outgrow a 4096-byte slot after adding the guards.
 // An optional optimization may instead fall back to the unexpanded version.
 fn generate_checked() -> i64 {
-    if get(97) != 0 {
-        let original:i64 = get(26);
-        var ignored:i64 = put(26, 1);
+    if get(C_INFER_RESULTS) != 0 {
+        let original:i64 = get(C_PACKED_IMAGE);
+        var ignored:i64 = put(C_PACKED_IMAGE, 1);
         let status:i64 = infer_results();
-        ignored = put(26, original);
+        ignored = put(C_PACKED_IMAGE, original);
         if status < 0 { return status; }
-        if extended_layout() { ignored = put(26, 1); }
+        if extended_layout() { ignored = put(C_PACKED_IMAGE, 1); }
     }
     let result: i64 = generate(0);
-    if get(26) == 0 && result < 0 && (-result) % 1000 == 405 {
-        let wide: i64 = put(26, 1);
+    if get(C_PACKED_IMAGE) == 0 && result < 0 && (-result) % 1000 == 405 {
+        let wide: i64 = put(C_PACKED_IMAGE, 1);
         return generate(0);
     }
     return result;

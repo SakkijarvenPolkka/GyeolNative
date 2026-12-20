@@ -50,7 +50,8 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
     names(check(src.replace('return ree;', 'let ok:bool=ree;return 0;')),['red','ref'],[True,False])
     names(check(src.replace('return ree;', 'if ree {return 1;}return 0;')),['red','ref'],[True,False])
     names(check('fn test(v:bool)->i64{return 1;}'+src[src.index('fn '):].replace('return ree;', 'return test(ree);')),['red','ref'],[True,False])
-    names(check(src.replace('return ree;', 'return ree+ref;')),['red','ref'],[None,None])
+    names(check(src.replace('return ree;', 'return ree+ref;')),['ref','red'],[True,False])
+    names(check(src.replace('return ree;', 'return ree==ref;')),['red','ref'],[None,None])
     names(check(start+'if false {'+a+'}'+b+'return ree;}'),['ref'],[True])
     names(check(start+'return zeee;}'),[])
     names(check(start+'return byte_lne("a");}'),['byte_len'])
@@ -66,7 +67,7 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
     for unit in (one+two,two+one):
         d=check('import xx;fn main()->i64{return xx.ree();}',units=['module xx;'+unit])
         names(d,['ref','red'],[True,False])
-    for fragment in ('return 1+ree;', 'return -ree;', 'return max(ree,0);',
+    for fragment in ('return ree<<2;', 'return ree & 1;', 'return ~ree;', 'return 1+ree;', 'return -ree;', 'return max(ree,0);',
                      'return max(1,ree);', 'return codepoint_at("a",ree);',
                      'return [0,1][ree];', 'let v=[ree,1];return v[0];',
                      'let v=array_replace([3],0,ree);return v[0];',
@@ -97,8 +98,7 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
         src=decl+'// 한글\nfn main()->i64{let k=Row(false,4);'+clause+'}'
         d=check(src,True)['diagnostics'][0]
         assert d['code']=='S329' and d['symbol']=='ree' and span(src,d)=='ree',d
-        if '+' in clause: names(d,['red','ref'],[None,None])
-        else: names(d,['ref','red'],[True,False])
+        names(d,['ref','red'],[True,False])
     assert 'suggestions' not in check(start+'return 0.ree;}')
     src=('fn a()->i64{let n:i64=;return n;}\n'
          'fn b()->i64{return true + 1;}\n'

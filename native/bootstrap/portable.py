@@ -12,7 +12,7 @@ import argparse,json,os,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/d) for d in ('bootstrap','win64','linux64')]
 from catalog import validate
-from platform13 import platform,link,word
+from platform13 import platform,link,core_layout
 from compiler import compiler_image
 from target import UNITS
 
@@ -34,9 +34,7 @@ def pair():
         if p.returncode or p.stderr or json.loads(p.stdout)!={'ok':True}:
             raise RuntimeError((p.returncode,p.stdout[:256],p.stderr[:256]))
         core=obj.read_bytes()
-    if word(core,292)%12 or word(core,292)//12-10!=sum(
-            sum(line.startswith(b'fn ') for line in (ROOT/f).read_bytes().splitlines()) for f in UNITS):
-        raise ValueError('compiler function table mismatch')
+    core_layout(core)
     lib=platform()
     pe=link(lib,core)
     elf=compiler_image(core)

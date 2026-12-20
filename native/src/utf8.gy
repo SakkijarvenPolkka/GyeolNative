@@ -62,7 +62,7 @@ fn record_length(p: i64) -> i64 {
 
 fn find_record(size: i64) -> i64 {
     var p: i64 = 0;
-    while p < get(9) {
+    while p < get(C_TEXT_POOL_TOP) {
         let bytes: i64 = record_length(p);
         if bytes == size {
             var i: i64 = 0;
@@ -81,7 +81,7 @@ fn find_record(size: i64) -> i64 {
 fn intern(first: i64, size: i64, count: i64) -> i64 {
     let found: i64 = find_record(size);
     if found >= 0 { return found; }
-    let record: i64 = get(9);
+    let record: i64 = get(C_TEXT_POOL_TOP);
     let end: i64 = record + 8 + size + 4 * count;
     if end > 16384 { return fault(407, first); }
     var ignored: i64 = store32(record, size);
@@ -108,7 +108,7 @@ fn intern(first: i64, size: i64, count: i64) -> i64 {
         out = out + 4;
     }
     if out != end { return fault(501, first); }
-    ignored = put(9, end);
+    ignored = put(C_TEXT_POOL_TOP, end);
     return record;
 }
 
@@ -139,7 +139,7 @@ fn read_string(first: i64, index: i64) -> i64 {
     }
     let offset: i64 = intern(first, size, count);
     if offset < 0 { return offset; }
-    ignored = put(10, 1);
+    ignored = put(C_USE_TEXT, 1);
     ignored = put(auxiliary(index), offset);
     return p + 1;
 }

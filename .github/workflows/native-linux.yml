@@ -1,7 +1,7 @@
 name: Gyeol native Linux x64
 on:
   push:
-    branches: [native-next, Moblie-Codex-and-Claude-code]
+    branches: [native-next, preview16-verify]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -42,11 +42,11 @@ jobs:
           ref: d94f2d64300f69246c76c1d6beedb143ac25b546
           path: peer
           persist-credentials: false
-      - name: Get the indexed implementation before small copy specialization
+      - name: Use the released Preview 15 as the matched streaming control
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 379783763f9f86a64496a47ad89f273ed1f122ab
-          path: cursor
+          ref: f420e85eed9223ae01ab482e6c97eb7309af7aec
+          path: stable
           persist-credentials: false
       - name: Build the compiler from source
         run: python3 -I -B -S bootstrap/assemble.py linux
@@ -54,7 +54,7 @@ jobs:
         run: python3 -I -B -S bootstrap/portable.py --write
       - name: Build the pinned reference compilers
         run: |
-          for tree in baseline previous review peer cursor
+          for tree in baseline previous review peer stable
           do
             python3 -I -B -S "../$tree/native/bootstrap/assemble.py" linux
           done
@@ -65,13 +65,9 @@ jobs:
             --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64" \
             --review "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" \
             --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
-      - name: Measure identical UTF-8 inputs against preview 14
-        run: python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64" --repeat 21
-      - name: Compare indexed slices with the updated runtime
-        run: python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin stdin_direct stdin_window
-      - name: Measure fixed work across eight and nine interleaved streams
+      - name: Check stream retention, text reuse and the old R014 failure
+        run: python3 -I -B -S bench/streaming.py --baseline "$GITHUB_WORKSPACE/stable/native/build/gyeol-linux-x64"
+      - name: Check interleaved streams on matched inputs
         run: python3 -I -B -S bench/cursors.py --previous "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" --repeat 21
-      - name: Compare short ranges with identical input streams
-        run: python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/cursor/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin_window stdin
-      - name: Compare native, C++ and assembly on one runner
+      - name: Measure native SIMD against a separate independent reference
         run: python3 -I -B -S bench/feedback.py --cpp --repeat 21

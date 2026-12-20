@@ -11,7 +11,7 @@ fn leaf_start(id: i64) -> i64 {
     var p:i64 = value;
     while p < value + 25 {
         let t:i64 = tk(p);
-        if get(1097003 + id * 4) != 0 {
+        if get(metadata(id) + 3) != 0 {
             if p == get(base + 31) + 1 || (p == get(base + 31) && t == 59) { return value; }
         }
         if t == 125 && p == get(base + 31) { return value; }
@@ -35,7 +35,7 @@ fn leaf_start(id: i64) -> i64 {
 fn mark_leaves() -> bool {
     var any: bool = false;
     var id: i64 = 1;
-    while id < get(4) {
+    while id < get(C_FUNCTION_COUNT) {
         let start: i64 = leaf_start(id);
         if start != 0 && get(signature(id) + 25) != 0 {
             let ignored: i64 = put(signature(id) + 12, start);
@@ -47,11 +47,11 @@ fn mark_leaves() -> bool {
 }
 
 fn value_slot(name: i64) -> i64 {
-    let base: i64 = get(8);
+    let base: i64 = get(C_INLINE_BASE);
     if base == 0 { return find_local(name); }
     var i: i64 = 0;
     while i < get(base + 1) {
-        if same(name, get(base + 4 + 2 * i)) { return get(12 + i); }
+        if same(name, get(base + 4 + 2 * i)) { return get(C_INLINE_ARGUMENTS + i); }
         i = i + 1;
     }
     return -1;
@@ -63,7 +63,7 @@ fn value_slot(name: i64) -> i64 {
 // entire argument list qualifies.
 fn try_leaf(base: i64, level: i64) -> i64 {
     let start: i64 = get(base + 12);
-    if get(6) == 0 || start <= 0 || get(8) != 0 || level > 36 { return 0; }
+    if get(C_OPTIMIZE_PASS) == 0 || start <= 0 || get(C_INLINE_BASE) != 0 || level > 36 { return 0; }
     var p: i64 = here();
     var i: i64 = 0;
     var ignored: i64 = 0;
@@ -75,15 +75,15 @@ fn try_leaf(base: i64, level: i64) -> i64 {
         if tk(p) != 1 { return 0; }
         let slot: i64 = find_local(p);
         if slot < 0 { return 0; }
-        ignored = put(12 + i, slot);
+        ignored = put(C_INLINE_ARGUMENTS + i, slot);
         p = p + 1;
         i = i + 1;
     }
     if tk(p) != 41 { return 0; }
-    ignored = put(8, base);
-    ignored = put(0, start);
+    ignored = put(C_INLINE_BASE, base);
+    ignored = put(C_TOKEN_CURSOR, start);
     let ty: i64 = expression(1, level);
-    ignored = put(8, 0);
-    ignored = put(0, p + 1);
+    ignored = put(C_INLINE_BASE, 0);
+    ignored = put(C_TOKEN_CURSOR, p + 1);
     return ty;
 }

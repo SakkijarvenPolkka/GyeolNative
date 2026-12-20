@@ -3,12 +3,12 @@
 // words, absolute name offset, name length, end token, module and flags.
 // Each following triple holds a field token, its static type and word slot.
 // Payloads contain only integers, booleans and immutable string references.
-fn row(ty:i64)->i64 { return 1085000 + (ty - 5000) * 56; }
+fn row(ty:i64)->i64 { return region_row(Region(A_STRUCTS,N_STRUCTS,W_STRUCTS),ty-K_NOMINAL_BASE); }
 
 fn nominal(name:i64)->i64 {
     var i:i64 = 0;
-    while i < get(84) {
-        if same(name, get(row(5000 + i))) { return 5000 + i; }
+    while i < get(C_STRUCT_COUNT) {
+        if same(name, get(row(K_NOMINAL_BASE + i))) { return K_NOMINAL_BASE + i; }
         i = i + 1;
     }
     return 0;
@@ -17,8 +17,9 @@ fn nominal(name:i64)->i64 {
 fn array_kind(ty:i64)->bool { return ty >= 4 && ty <= 2052; }
 
 fn aggregate_words(ty:i64)->i64 {
+    if record_array(ty) { return record_count(ty) * record_stride(ty); }
     if ty == 4097 { return 2; }
-    if ty >= 5000 && ty < 5000 + get(84) { return get(row(ty) + 2); }
+    if ty >= K_NOMINAL_BASE && ty < K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return get(row(ty) + 2); }
     if array_kind(ty) { return ty - 4; }
     return -1;
 }
@@ -47,9 +48,9 @@ fn read_struct()->i64 {
        word_is(name, 104) || word_is(name, 105) || word_is(name, 106) || word_is(name, 97) {
         return fail_at(328, name);
     }
-    let index:i64 = get(84);
+    let index:i64 = get(C_STRUCT_COUNT);
     if index >= 128 || kind() == 125 { return fail_at(328, name); }
-    let base:i64 = row(5000 + index);
+    let base:i64 = row(K_NOMINAL_BASE + index);
     ignored = put(base, name);
     ignored = put(base + 3, pos(name));
     ignored = put(base + 4, token_end(name) - pos(name));
@@ -78,8 +79,8 @@ fn read_struct()->i64 {
             let at:i64 = here();
             let status:i64 = read_integer(false);
             if status < 0 { return status; }
-            if get(17) > 120 || get(17) % 8 != 0 { return fail_at(330, at); }
-            slot = get(17) / 8;
+            if get(C_PARSED_INTEGER) > 120 || get(C_PARSED_INTEGER) % 8 != 0 { return fail_at(330, at); }
+            slot = get(C_PARSED_INTEGER) / 8;
             if !take(41) { return missing(); }
         }
         // An explicit offset places the first member only. Check every
@@ -103,20 +104,21 @@ fn read_struct()->i64 {
     ignored = put(base + 5, here());
     ignored = advance();
     ignored = put(auxiliary(keyword), here());
-    ignored = put(84, index + 1);
-    ignored = put(11, 1);
-    ignored = put(19, 1);
+    ignored = put(C_STRUCT_COUNT, index + 1);
+    ignored = put(C_USE_ARRAYS, 1);
+    ignored = put(C_HAS_FRAME_STORAGE, 1);
     return 0;
 }
 
 // Predeclare layouts, including those in later explicitly supplied files.
 fn read_layouts()->i64 {
-    if get(85) == 0 { return 0; }
+    if get(C_SCAN_DECLS) == 0 { return 0; }
     var depth:i64 = 0;
     var ignored:i64 = 0;
     while kind() != 0 {
-        if depth == 0 && word_is(here(), 103) && tk(here() + 1) == 1 {
-            let status:i64 = read_struct();
+        if depth == 0 && (word_is(here(),103) || word_is(here(),129)) && tk(here() + 1) == 1 {
+            var status:i64 = 0;
+            if word_is(here(),129) { status = read_constant(); } else { status = read_struct(); }
             if status < 0 { return status; }
         } else {
             if kind() == 123 { depth = depth + 1; }
@@ -124,21 +126,21 @@ fn read_layouts()->i64 {
             ignored = advance();
         }
     }
-    return put(0, 0);
+    return put(C_TOKEN_CURSOR, 0);
 }
 
 fn another_function()->bool {
-    while word_is(here(), 103) || word_is(here(), 111) || word_is(here(), 112) {
+    while word_is(here(), 103) || word_is(here(), 111) || word_is(here(), 112) || word_is(here(),129) {
         let next:i64 = get(auxiliary(here()));
         if next <= here() { return true; }
-        let ignored:i64 = put(0, next);
+        let ignored:i64 = put(C_TOKEN_CURSOR, next);
     }
     return kind() != 0;
 }
 
-fn member(ty:i64)->i64 {
+fn resolve_member(ty:i64)->i64 {
     let dot:i64 = here();
-    if ty < 5000 || ty >= 5000 + get(84) { return fail_at(329, dot); }
+    if ty < K_NOMINAL_BASE || ty >= K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return fail_at(329, dot); }
     let base:i64 = row(ty);
     var ignored:i64 = advance();
     let name:i64 = here();
@@ -147,13 +149,62 @@ fn member(ty:i64)->i64 {
     while i < get(base + 1) {
         let field:i64 = base + 8 + i * 3;
         if same(name, get(field)) {
-            // Fixed displacement, checked at layout construction time.
-            ignored = emit(1548 + get(field + 2), 0);
-            return get(field + 1);
+            return field;
         }
         i = i + 1;
     }
     return member_help(name, base);
+}
+
+struct FieldInfo { name:i64, kind_id:i64, word:i64 }
+fn field_info(at:i64)->FieldInfo { return FieldInfo(get(at),get(at+1),get(at+2)); }
+fn member(ty:i64)->i64 {
+    let at:i64 = resolve_member(ty);
+    if at < 0 { return at; }
+    let field:FieldInfo = field_info(at);
+    let read:i64 = emit(K_OP_FIELD + field.word,0);
+    return field.kind_id;
+}
+
+// RAX is a private record. Fixed arrays and owner values expose only
+// snapshots on reads. There is no way to acquire a mutable alias.
+fn edit_field(ty:i64, level:i64, vector_site:i64)->i64 {
+    let at:i64 = resolve_member(ty);
+    if at < 0 { return at; }
+    let field:FieldInfo = field_info(at);
+    let site:i64 = here();
+    let op:i64 = kind();
+    if op != 61 && (op < 264 || op > 268) { return fail_at(312,site); }
+    var ignored:i64 = advance();
+    ignored = emit(128+level,0);
+    if op != 61 {
+        if field.kind_id != 1 { return mismatch(site,1,field.kind_id,0); }
+        ignored = emit(K_OP_FIELD+field.word,0);
+        ignored = emit(129+level,0);
+    }
+    let first:i64 = here();
+    ignored = expect_at(first,field.kind_id);
+    let value:i64 = expression(1,level+2);
+    if value < 0 { return value; }
+    if value != field.kind_id { return mismatch(first,field.kind_id,value,0); }
+    if !terminator() { return missing(); }
+    if op != 61 {
+        ignored = emit(225+level,0);
+        ignored = binary_value(compound_op(op),pos(site));
+    }
+    let delta:i64 = (field.word+1)*8;
+    if vector_site >= 0 {
+        // vec_pop on the RHS may have removed this element. Recheck
+        // the saved index before storing. Never reevaluate the index.
+        ignored = emit(128+level,0);
+        ignored = owner_fetch(0,vector_site,false,false);
+        ignored = emit(224+level,0);
+        ignored = x64_mem(137,0,10,delta);
+    } else {
+        ignored = emit(224+level,0);
+        ignored = x64_mem(137,10,0,delta);
+    }
+    return 0;
 }
 
 fn construct(name:i64, level:i64, ty:i64)->i64 {
@@ -162,7 +213,7 @@ fn construct(name:i64, level:i64, ty:i64)->i64 {
     let count:i64 = get(base + 1);
     let out:i64 = reserve_array(size, name);
     if out < 0 { return out; }
-    var ignored:i64 = put(0, name + 2);
+    var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
     // Explicit holes in the payload must be deterministic as well.
     if size > count {
         ignored = emit(17, 0);
@@ -196,9 +247,9 @@ fn construct(name:i64, level:i64, ty:i64)->i64 {
 // Result = Ok(i64) | Err(str). The tag and payload never escape separately.
 // Both fallback arguments are ordinary eager source expressions.
 fn result_call(name:i64, level:i64, op:i64)->i64 {
-    var ignored:i64 = put(11, 1);
-    if get(19) == 0 { return -599; }
-    ignored = put(0, name + 2);
+    var ignored:i64 = put(C_USE_ARRAYS, 1);
+    if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
+    ignored = put(C_TOKEN_CURSOR, name + 2);
     var arity:i64 = 1;
     if op >= 108 { arity = 2; }
     if kind() == 41 { return arity_error(name, arity); }
@@ -214,7 +265,7 @@ fn result_call(name:i64, level:i64, op:i64)->i64 {
         if kind() == 44 { return arity_error(name, arity); }
         if !take(41) { return missing(); }
         if op == 107 {
-            ignored = emit(1548, 0);
+            ignored = emit(K_OP_FIELD, 0);
             return 2;
         }
         let out:i64 = reserve_array(2, name);
@@ -242,6 +293,6 @@ fn result_call(name:i64, level:i64, op:i64)->i64 {
     if kind() == 44 { return arity_error(name, arity); }
     if !take(41) { return missing(); }
     ignored = emit(224 + level, 0);
-    ignored = emit(1564 + op - 108, 0);
+    ignored = emit(K_OP_RESULT + op - 108, 0);
     return expected;
 }
