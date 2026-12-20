@@ -67,6 +67,9 @@ returning an integer or another text-free value can release its private
 temporary text when region tracking is active. A return carrying text
 keeps the storage. The runtime drops stale UTF-8 indices before address
 reuse. Text and owner storage have separate lifetime proofs.
+Text-only scopes reuse the ordinary extended image. The extended
+writable range is 84 MiB. Declaring a vector or map adds 32 MiB.
+These virtual sizes differ from the working set sampled by the OS.
 See machine.lifetimes in inspect. A write to an outer string, text-bearing
 record, Result, builder or text-valued collection can retain the region.
 Exhaustion still reports R014. There is no manual release API.

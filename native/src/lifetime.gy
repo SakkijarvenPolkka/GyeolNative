@@ -82,7 +82,8 @@ fn life_enter(depth:i64, site:i64)->i64 {
     if get(C_REGION_MODE) == 0 { return 0; }
     let mask:i64 = get(auxiliary(site)) & get(C_REGION_MODE);
     if mask == 0 { return 0; }
-    if get(C_IMAGE_LAYOUT) != 2 || get(C_HAS_FRAME_STORAGE) == 0 { return fault(501,0); }
+    if get(C_IMAGE_LAYOUT) == 0 || get(C_HAS_FRAME_STORAGE) == 0 { return fault(501,0); }
+    if (mask & REGION_OWNERS) != 0 && get(C_IMAGE_LAYOUT) != 2 { return fault(501,0); }
     // One private word per live cursor. R11 receives the current activation
     // base plus the checked, compile-time word displacement.
     var more:i64 = 0;
@@ -149,8 +150,11 @@ fn install_lifetimes()->i64 {
     // A pure user call alone cannot require a text arena. At least one
     // resolved allocation or local owner must exist in the program.
     if get(C_ALLOCATES_TEXT) == 0 && get(C_IMAGE_LAYOUT) != 2 { return 0; }
+    // Only resolved vector or map declarations select the owner image.
+    // Both extended images can rewind a text scope and its UTF-8 cursors.
+    if (possible & REGION_OWNERS) != 0 && get(C_IMAGE_LAYOUT) != 2 { return fault(501,0); }
     var ignored:i64 = put(C_REGION_MODE,possible);
-    ignored = put(C_IMAGE_LAYOUT,2);
+    if get(C_IMAGE_LAYOUT) == 0 { ignored = put(C_IMAGE_LAYOUT,1); }
     ignored = put(C_HAS_FRAME_STORAGE,1);
     ignored = put(C_EXTENDED_TEXT,1);
     ignored = put(C_PACKED_IMAGE,1);

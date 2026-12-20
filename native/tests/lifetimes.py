@@ -30,6 +30,40 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
         check(p.returncode==(2 if err else 0),(src,p.returncode,p.stderr))
         check(p.stderr.startswith(err.encode()+b' ') if err else not p.stderr,(src,p.stderr))
         check(p.stdout.replace(b'\r\n',b'\n')==out,(src,p.stdout[:180],out[:180]))
+    # The cache rewind service occupies the same ABI slot with or without
+    # collection operations. Check the real writable reservation, not just
+    # output file size or a process working-set sample.
+    def work_bytes(data,osname):
+        import struct
+        if osname=='linux-x64':
+            slots=[struct.unpack_from('<IIQQQQQQ',data,64+i*56) for i in range(5)]
+            work,=[row for row in slots if row[:2]==(1,6)]
+            assert work[5]==0 and work[3]%4096==0
+            return work[6]
+        pe=int.from_bytes(data[60:64],'little')
+        start=pe+24+int.from_bytes(data[pe+20:pe+22],'little')
+        count=int.from_bytes(data[pe+6:pe+8],'little')
+        pos,=[i for i in range(start,start+40*count,40) if data[i:i+8]==b'.gwork\0\0']
+        size,addr,raw=struct.unpack_from('<III',data,pos+8)
+        assert raw==0 and addr%4096==0
+        assert addr+size==int.from_bytes(data[pe+80:pe+84],'little')
+        return size
+    for local,term,expected,size in [
+        ('','0',15,84),
+        ('vec x;x+=i;','x[0]',25,116),
+        ('map x:str;x[t]=i;','x[t]',25,116)]:
+        src=('fn main(){var sum=0;for i in 0..5{let t=str_concat("결",int_text(i));'
+             +local+'let part=str_slice(t,0,1);sum+=byte_len(part)+'+term+'}sum}')
+        path.write_bytes(src.encode())
+        for system in ('windows-x64','linux-x64'):
+            for timed in (False,True):
+                out=w/('reservation'+str(count)+('.exe' if system=='windows-x64' else '.elf'))
+                invoke([cc,'build',path,'-o',out]+(['--timed'] if timed else [])+['--target',system],w)
+                reserved=work_bytes(out.read_bytes(),system)
+                check(reserved==size<<20,(system,timed,local,reserved))
+                if system==host:
+                    result=invoke([out],w).stdout.splitlines()
+                    check(len(result)==1+int(timed) and int(result[0])==expected,result)
     # A caller cannot ask for a raw arena cursor or increment the epoch.
     for op in ('mark_tmp','free_tmp','rewind_temporaries','life_leave'):
         path.write_bytes(('fn main()='+op+'()').encode())
