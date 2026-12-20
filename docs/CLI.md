@@ -6,7 +6,7 @@
 
 | 명령 | 표준 출력 | 종료 |
 |---|---|---|
-| `gyeol-seed --version` | `0.2.0-preview.9` | 0 |
+| `gyeol-seed --version` | `0.2.0-preview.10` | 0 |
 | `gyeol-seed --help` | 명령 요약 | 0 |
 | `gyeol-seed check FILE.gy` | 성공 또는 진단 JSON | 0 또는 1 |
 | `gyeol-seed build FILE.gy -o NEW.exe [--timed]` | 컴파일 결과 JSON | 0 또는 1 |
@@ -18,16 +18,16 @@
 
 ```powershell
 $cc = '.\build\gyeol-seed.exe'
-& $cc check .\examples\steps.gy
-& $cc run .\examples\steps.gy 5
-& $cc run .\examples\guard.gy 4
+& $cc check .\examples\parser.gy
+& $cc run .\examples\parser.gy 2
+& $cc run .\examples\route.gy 0 3 7
 & $cc explain R008
 ```
 
-두 번째 명령은 `40`을 출력합니다. 세 번째 명령은 표준 오류에 `R008 3:5 assertion failed`를 출력하고 코드 2로 끝납니다. PowerShell에서는 다음 네이티브 명령을 호출하기 전에 `$LASTEXITCODE`를 확인할 수 있습니다. `explain`은 대소문자를 구분하지 않으며 ASCII 영어 JSON을 출력합니다.
+두 번째 명령은 `13`을 출력합니다. 세 번째 명령은 표준 오류에 `R008 7:5 assertion failed`를 출력하고 코드 2로 끝납니다. PowerShell에서는 다음 네이티브 명령을 호출하기 전에 `$LASTEXITCODE`를 확인할 수 있습니다. `explain`은 대소문자를 구분하지 않으며 ASCII 영어 JSON을 출력합니다.
 
 - `check`도 함수 본문을 검사하고 코드 및 배열 예산을 계산합니다. 출력 파일을 만들지 않습니다.
-- `build`는 `.exe`로 끝나는 새 파일에만 기록합니다. `--timed`를 붙이면 첫 main 호출로 예열하고 두 번째 호출을 측정합니다. 성공한 프로그램은 결과, 경과 틱, 초당 틱을 공백으로 구분해 출력합니다. 밀리초는 `경과 틱 × 1000 / 초당 틱`입니다.
+- `build`는 `.exe`로 끝나는 새 파일에만 기록합니다. `--timed`를 붙이면 첫 main 호출로 예열하고 두 번째 호출을 측정합니다. 성공한 프로그램은 첫 줄에 정수 결과, 다음 줄에 경과 틱과 초당 틱을 공백으로 구분해 출력합니다. 밀리초는 `경과 틱 × 1000 / 초당 틱`입니다.
 - `run`은 0~4개의 십진 정수 인자를 허용합니다. 앞에 ASCII 마이너스 기호를 하나 붙일 수 있습니다. 공백·빈 인자·플러스 기호·십진점은 프로그램을 시작하기 전에 S500으로 거부합니다. main에 맞지 않는 인자 개수는 R002, i64 범위를 넘는 숫자는 R003입니다. EXE를 직접 호출할 때 형식 오류도 R003입니다.
 
 ## 테스트 실행
@@ -35,7 +35,7 @@ $cc = '.\build\gyeol-seed.exe'
 한 번에 1~64개 소스를 지정합니다. 각 파일은 인자 없는 `fn main() -> i64`를 정의합니다. 성공 여부는 프로세스의 종료 코드로 판정합니다. main의 정수 반환값은 프로그램 출력이며 0 이외의 값도 성공할 수 있습니다. 기대 결과는 `assert(조건);`으로 검사하세요.
 
 ```powershell
-.\build\gyeol-seed.exe test .\examples\check.gy .\examples\bounds.gy
+.\build\gyeol-seed.exe test .\examples\invariants.gy .\examples\invariants.gy
 ```
 
 ```jsonl
@@ -43,7 +43,7 @@ $cc = '.\build\gyeol-seed.exe'
 0
 {"test":1,"exit":0}
 {"test":2}
-4
+0
 {"test":2,"exit":0}
 {"ok":true,"total":2,"failed":0}
 ```

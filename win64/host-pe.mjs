@@ -33,7 +33,7 @@ class DataSection {
 function imports(data, timed, externals, directories) {
   const libraries = [
     ['msvcrt.dll', ['__wgetmainargs', 'printf', '_write', 'exit', 'calloc', 'memcpy',
-      'wcscmp', '_wcsicmp', 'wcslen', '_snwprintf', '_wspawnv', 'memcmp', 'memset', 'fflush']],
+      'wcscmp', '_wcsicmp', 'wcslen', '_snwprintf', '_wspawnv', 'memcmp', 'memset', 'memmove', 'fflush']],
     ['KERNEL32.dll', ['CreateFileW', 'ReadFile', 'WriteFile', 'CloseHandle', 'GetFileType', 'GetFileSizeEx',
       'GetCurrentProcessId', 'GetTickCount64', 'GetFileInformationByHandle',
       'SetFileInformationByHandle', 'GetLastError', 'Sleep']]

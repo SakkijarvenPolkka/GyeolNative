@@ -8,7 +8,7 @@ fn loop_jump(list: i64) -> i64 {
     if get(20) == 0 { return fail_at(314 + list - 21, token); }
     let site: i64 = emit(13, 0);
     if site < 0 { return fail_at(405, token); }
-    var ignored: i64 = put(25600 + token, site * 8192 + get(list));
+    var ignored: i64 = put(787456 + token, site * 262144 + get(list));
     ignored = put(list, token);
     ignored = put(0, token + 2);
     return 1;
@@ -33,9 +33,9 @@ fn loop_body() -> i64 {
 fn patch_list(first: i64, target: i64) -> i64 {
     var token: i64 = first;
     while token > 0 {
-        let entry: i64 = get(25600 + token);
-        let ignored: i64 = fix(entry / 8192, target);
-        token = entry % 8192;
+        let entry: i64 = get(787456 + token);
+        let ignored: i64 = fix(entry / 262144, target);
+        token = entry % 262144;
     }
     return 0;
 }
@@ -132,6 +132,11 @@ fn compound(slot: i64, name: i64) -> i64 {
     if kind() == 268 { op = 37; }
     var ignored: i64 = advance();
     let first: i64 = here();
+    if tk(first + 1) == 59 && fast_division(op, slot) {
+        ignored = advance();
+        ignored = emit(64 + slot, 0);
+        return 0;
+    }
     if slot < 7 && (op == 43 || op == 45 || op == 42) {
         if simple_update(slot, op, first) == 1 { return 0; }
         if op == 43 {

@@ -1,4 +1,4 @@
-# 결 · Gyeol
+# 결 · Gyeol 0.2.0-preview.10
 
 **Gyeol** is a small statically typed language for Windows x64. Its native compiler reads UTF-8 source, checks types and writes a PE32+ console executable directly. Both the compiler and generated programs run using Windows system libraries. Source builds and the test harness use Node.js.
 
@@ -19,6 +19,20 @@ node .\tests\run.mjs
 ```
 
 Both executions print `23`. The compiler creates a new destination and refuses to overwrite existing files. Choose a fresh output name for another build. Only run trusted sources and executables. Programs run as ordinary Windows processes.
+
+## New in preview.10
+
+The compiler handles up to **256 functions, 1 MiB of UTF-8 source, 262,144 tokens and 65,536 generated body bytes per function**, subject to an overall 4 MiB code section. Larger inputs use a two-pass layout with forward calls and per-function Windows unwind records. The optimizer can reuse a private array destination, vectorize integer array sums with SSE2 and specialize signed division by common positive constants.
+
+| Example | Run from the repository root | Output |
+|---|---|---:|
+| [Expression parser](examples/parser.gy) | `.\build\gyeol-seed.exe run .\examples\parser.gy 2` | 13 |
+| [0/1 knapsack](examples/packing.gy) | `.\build\gyeol-seed.exe run .\examples\packing.gy 48 150 7` | 1038 |
+| [Minimum grid cost](examples/route.gy) | `.\build\gyeol-seed.exe run .\examples\route.gy 70 120 11` | 1397 |
+
+[Implementation details](docs/IMPLEMENTATION.md) · [Next steps](docs/NEXT.md) · [Raw data and benchmark methodology](bench/RESULTS.md)
+
+On one Windows x64 laptop the eight tested workloads took 2.30–5.93 times as long in the CPython implementations as in the generated executables, based on median end-to-end process time. Compilation is measured separately. For 120 million iterations, median compute times were 77.57 ms for Gyeol and 80.42 ms for a hand-written scalar x64 sum. For the square sum the corresponding times were 80.82 ms and 74.85 ms. These results describe the linked programs, inputs and hardware. They do not predict a general speed ranking.
 
 ## A program
 

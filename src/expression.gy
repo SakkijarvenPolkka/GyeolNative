@@ -138,7 +138,7 @@ fn call_expression(level: i64) -> i64 {
     }
     let fn_data: i64 = signature(target);
     let count: i64 = get(fn_data + 1);
-    var ignored: i64 = put(320 + get(1) * 8 + target, name);
+    var ignored: i64 = put(1053696 + get(1) * 256 + target, name);
     ignored = advance();
     ignored = advance();
     let expanded: i64 = try_leaf(fn_data, level);
@@ -198,7 +198,7 @@ fn call_expression(level: i64) -> i64 {
         ignored = fix(enough, pc());
     }
     let site: i64 = emit(16, 0);
-    ignored = fix(site, address(target));
+    ignored = fix(site, user_address(target));
     return capture_result(get(fn_data + 2), name);
 }
 
@@ -209,7 +209,7 @@ fn atom(level: i64) -> i64 {
     if kind() == 2 { return literal(false, 0); }
     if take(3) {
         // RIP-relative pointer to the unique immutable record for this value.
-        ignored = emit(1064, get(25600 + token));
+        ignored = emit(1064, get(787456 + token));
         return 3;
     }
     if kind() == 1 {
@@ -286,10 +286,12 @@ fn expression(minimum: i64, level: i64) -> i64 {
             // No array comparison until value equality is explicitly defined.
             if ty >= 4 { return fail_at(305, start); }
             if prio != 3 && ty != 1 { return fail_at(305, start); }
-            let rhs: i64 = right_value(prio, level);
-            if rhs < 0 { return rhs; }
-            if rhs != ty { return fail_at(305, second); }
-            ignored = binary_value(op, op_pos);
+            if !fast_division(op, -1) {
+                let rhs: i64 = right_value(prio, level);
+                if rhs < 0 { return rhs; }
+                if rhs != ty { return fail_at(305, second); }
+                ignored = binary_value(op, op_pos);
+            }
             if prio == 3 || prio == 4 { ty = 2; }
         }
         if pc() < 0 { return fail_at(405, start); }

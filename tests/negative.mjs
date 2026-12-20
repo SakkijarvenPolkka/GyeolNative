@@ -84,6 +84,6 @@ export function negative({test,reject}){
   bad('array_contains returns bool','S305',expr('array_contains([4],4)'),'array_contains');
   bad('array_find returns i64','S305',body('assert(array_find([4],4));'),'array_find');
   bad('expression limit','S402',expr('min(1,'.repeat(66)+'1'+')'.repeat(66)));
-  bad('assertion slot budget','S405',body('assert(true);'.repeat(160)));
+  bad('assertion slot budget','S405',body('assert(true);'.repeat(2048)));
   bad('loop nesting','S402',body('while true{'.repeat(48)+'break;'+'}'.repeat(48)));
 }

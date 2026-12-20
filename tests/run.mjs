@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {home,seed,ref,copy,run,session} from './harness.mjs';
+import {scale} from './scale.mjs';
+import {arithmetic,replacements,vectors} from './speed.mjs';
+import {applications,differential} from './applications.mjs';
 import {language} from './language.mjs';
 import {negative} from './negative.mjs';
 
@@ -53,5 +56,14 @@ session('checks',s=>{
   language(ctx);
   negative(ctx);
 });
+console.log('Base language tests',stats.passed);
+Object.assign(stats,{divisionCases:0,arithmeticEdges:0,copiesAvoided:0,rebindInvocations:0,vectorRuns:0,vectorChecks:0,lengths:0,
+  packed:0,unwind:0,maxFile:0,scaleRuns:0,scaleRejected:0,reproduced:0,bodyBoundaries:[],
+  handRuns:0,demos:0,parserRuns:0,gridRuns:0,packingRuns:0,differentialRuns:0,previousRuns:0});
+for(const fn of [applications,scale,arithmetic,replacements,vectors,differential]){
+  const before=stats.passed;
+  session(fn.name,s=>fn({...s,test,report:stats}));
+  console.log(fn.name,stats.passed-before,'passed, cumulative failures',stats.failed);
+}
 console.log(JSON.stringify(stats));
 if(stats.failed)process.exitCode=1;

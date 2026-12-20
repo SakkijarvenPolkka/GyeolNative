@@ -25,12 +25,12 @@ export const diagnostics={
   "S312": "Indexed assignment is unsupported. Use xs = array_replace(xs, index, value) on a var binding.",
   "S314": "break must appear inside a for or while loop.",
   "S315": "continue must appear inside a for or while loop.",
-  "S401": "Source or token limit exceeded. Use at most 65536 bytes and 8192 tokens including end of file.",
+  "S401": "Source or token limit exceeded. Use at most 1048576 bytes and 262144 tokens including end of file.",
   "S402": "Nesting is too deep. Split the expression or nested blocks into smaller pieces.",
   "S403": "Too many live locals. The 32 slots include parameters and two slots per active for loop.",
   "S404": "Too many function parameters. Use at most four.",
-  "S405": "Function code exceeds 4096 bytes. Split the function or use [value; N] for repeated elements.",
-  "S406": "Too many functions. There are eight function slots including main.",
+  "S405": "Function code exceeds 65536 bytes or the 4 MiB code section is full. Split or reduce generated code.",
+  "S406": "Too many functions. Use at most 256 functions including main.",
   "S407": "The 16 KiB UTF-8 string pool is full. Shorten the literals.",
   "S408": "The 8 KiB constant array pool is full. Reuse a binding or use a computed initializer.",
   "S409": "Use a literal integer from 0 through 1023 for array lengths or repetition counts.",
@@ -52,7 +52,7 @@ export const diagnostics={
 };
 
 export const help=[
-  'Gyeol 0.2.0-preview.9 for Windows x64',
+  'Gyeol 0.2.0-preview.10 for Windows x64',
   '  gyeol-seed --version',
   '  gyeol-seed check FILE.gy',
   '  gyeol-seed build FILE.gy -o NEW.exe [--timed]',

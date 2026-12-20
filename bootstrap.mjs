@@ -40,7 +40,7 @@ const profiles = {
 const option = process.argv[2] ?? '--default';
 assert.ok(Object.hasOwn(profiles,option) && process.argv.length <= 3,'Unknown compiler profile');
 const [file,enableLeaf,borrowLeaf] = profiles[option];
-const units=["src/utf8","src/lex","src/arrays","src/computed","src/replace","src/symbols","src/inline","src/utilities","src/expression","src/control","src/statements"];
+const units=["src/utf8","src/lex","src/arrays","src/computed","src/replace","src/symbols","src/inline","src/utilities","src/expression","src/control","src/packed","src/speed","src/statements"];
 const core = units.map(name => readFileSync(join(root,name+'.gy'),'utf8')).join('\n') +
   '\nfn enable_leaf()->bool{return '+enableLeaf+';}\n' +
   '\nfn borrow_leaf()->bool{return '+borrowLeaf+';}\n';
@@ -54,6 +54,10 @@ const host = [
   'fn open_image(shape:i64)->i64{return 0;}',
   'fn seal_arrays()->i64{return 0;}',
   'fn address(id:i64)->i64{return 0;}',
+  'fn packed_first()->i64{return 0;}',
+  'fn packed_begin(at:i64)->i64{return 0;}',
+  'fn packed_end(id:i64)->i64{return 0;}',
+  'fn packed_seal(at:i64,count:i64)->i64{return 0;}',
   'fn select_fn(id:i64)->i64{return 0;}',
   'fn pc()->i64{return 0;}',
   'fn emit(op:i64, v:i64)->i64{return 0;}',
@@ -64,5 +68,5 @@ const program = check(core+'\n'+host.join('\n'));
 const functions = program.functions.slice(0,-host.length);
 const image = hostCompiler(functions, targets(), grammar, instructions());
 save(file,image,'GYEOL-SEED',64);
-console.log(JSON.stringify({ok:true,version:'0.2.0-preview.9',enableLeaf,borrowLeaf,backend:'gyeol-stage0-win64',
+console.log(JSON.stringify({ok:true,version:'0.2.0-preview.10',enableLeaf,borrowLeaf,backend:'gyeol-stage0-win64',
   functions:functions.length,bytes:image.length,compiler:join(output,file)}));

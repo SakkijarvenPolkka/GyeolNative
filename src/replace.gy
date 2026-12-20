@@ -59,9 +59,14 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     ignored = replacement_error(name);
     ignored = fix(safe, pc());
 
-    // Copy the complete typed record before updating its payload.
-    // snapshot leaves the destination, not the source, in RAX.
-    ignored = snapshot(out, ty);
+    // Mutable array locals have distinct private records in .gwork, even
+    // when initialized by a constant. No caller or saved value aliases one.
+    // After evaluating the new value and bounds, reuse the same destination.
+    if name == get(31) && kind() == 59 && fast_pass() {
+        ignored = put(32, 1);
+    } else {
+        ignored = snapshot(out, ty);
+    }
     ignored = emit(1083, 0);
     return ty;
 }

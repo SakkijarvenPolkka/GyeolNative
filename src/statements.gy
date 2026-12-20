@@ -153,10 +153,16 @@ fn assignment() -> i64 {
         if handled == 1 { return 0; }
     }
     let first: i64 = here();
+    ignored = record_destination(name, slot, first);
     let value: i64 = expression(1, 0);
+    ignored = put(31, 0);
     if value < 0 { return value; }
     if value != get(binding(slot) + 1) { return fail_at(305, first); }
     if !take(59) { return missing(); }
+    if get(32) == 1 {
+        ignored = put(32, 0);
+        return 0;
+    }
     let saved: i64 = bind_array(slot, value, name, false);
     if saved < 0 { return saved; }
     ignored = emit(64 + slot, 0);
@@ -214,8 +220,12 @@ fn lower(id: i64) -> i64 {
     var ignored: i64 = put(0, get(base + 3));
     ignored = put(1, id);
     ignored = put(2, 0);
-    ignored = put(3, select_fn(id));
+    let epilogue: i64 = begin_function(id);
+    if epilogue < 0 { return epilogue; }
+    ignored = put(3, epilogue);
     ignored = put(18, 0);
+    ignored = put(31, 0);
+    ignored = put(32, 0);
     if get(19) == 1 {
         // Derive a stable, disjoint slice from the guarded RSP.
         ignored = emit(1073, 0);
@@ -230,25 +240,34 @@ fn lower(id: i64) -> i64 {
     let result: i64 = block();
     if result < 0 { return result; }
     if result == 0 { return fail_at(309, get(base)); }
-    return 0;
+    return end_function(id);
 }
 
-fn generate(expand: i64) -> i64 {
+fn generate_pass(expand: i64) -> i64 {
     let select: i64 = put(6, expand);
     let clear_arrays: i64 = put(16, 0);
     // Shape 0..4 is the original acyclic layout. 5..9 adds an R004 handler.
     // Add 10 for the matching string layout (pool and R006 handler).
     // Add 20 for the array layout (independent pool and R007 handler).
     // Add 60 to enable assertion diagnostics without changing old images.
-    let shape: i64 = 60 * get(25) + get(signature(0) + 1) + 5 * get(7) + 10 * get(10) + 20 * get(11) + 20 * get(19);
+    var shape: i64 = 60 * get(25) + get(signature(0) + 1) + 5 * get(7) + 10 * get(10) + 20 * get(11) + 20 * get(19);
+    if get(26) != 0 { shape = 120 + get(signature(0) + 1); }
     if open_image(shape) != 0 { return fault(501, 0); }
+    if get(26) != 0 {
+        let first: i64 = packed_first();
+        if first < 0 { return fault(501, 0); }
+        let cursor: i64 = put(28, first);
+    }
     var id: i64 = 0;
     while id < get(4) {
         let status: i64 = lower(id);
         if status < 0 { return status; }
         id = id + 1;
     }
-    if get(11) != 0 && seal_arrays() != 0 { return fault(501, 0); }
+    if (get(11) != 0 || get(26) != 0) && seal_arrays() != 0 { return fault(501, 0); }
+    if get(26) != 0 && get(27) != 0 {
+        if packed_seal(get(28), get(4)) != 0 { return fault(501, 0); }
+    }
     return 0;
 }
 
@@ -257,9 +276,12 @@ fn parse_program() -> i64 {
     if status < 0 { return status; }
     status = collect();
     if status < 0 { return status; }
+    if get(4) > 8 || peek(65536) >= 0 {
+        let wide: i64 = put(26, 1);
+    }
     // Keep original diagnostics and the original capacity check even when
     // the optimized output would fit. Check all cycles before substitution.
-    status = generate(0);
+    status = generate_checked();
     // The two independent optional layouts each activate at most once.
     while status == -598 || status == -599 {
         if status == -598 {
@@ -269,23 +291,27 @@ fn parse_program() -> i64 {
             if get(19) != 0 { return fault(501, 0); }
             let computed: i64 = put(19, 1);
         }
-        status = generate(0);
+        status = generate_checked();
     }
     if status < 0 { return status; }
+    var expand: bool = false;
     if has_cycle() {
         // The validation pass is never published for a cyclic program.
         // Guard every user call, even nonrecursive callees at the limit.
         // Avoid inlining in this mode: the exact depth must not depend on
         // the selected compiler profile. Never fall back to unguarded code.
         let guarded: i64 = put(7, 1);
-        return generate(0);
+        status = generate_checked();
+        if status < 0 { return status; }
+    } else {
+        if enable_leaf() { expand = mark_leaves(); }
     }
-    if enable_leaf() && mark_leaves() {
+    if expand || get(33) != 0 {
         status = generate(1);
         if status < 0 && (-status) % 1000 == 405 {
             // A speculative expansion outgrew a slot. Rebuild from a fresh
             // image with the already validated, compact CALL instructions.
-            return generate(0);
+            return generate_checked();
         }
         return status;
     }

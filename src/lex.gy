@@ -1,4 +1,4 @@
-// UTF-8 byte positions. Arena 0..24 stores traversal and inlining state. Tokens are
+// UTF-8 byte positions. Arena 0..33 stores traversal and inlining state. Tokens are
 // triples (kind, start, exclusive end) at 1024 + index * 3.
 fn fault(code: i64, pos: i64) -> i64 {
     return -(pos * 1000 + code);
@@ -33,25 +33,45 @@ fn skip(start: i64) -> i64 {
 }
 
 
-fn location(offset: i64) -> i64 {
-    var line: i64 = 1;
-    var base: i64 = 0;
-    var p: i64 = 0;
-    if peek(0) == 239 && peek(1) == 187 && peek(2) == 191 {
-        base = 3;
-        p = 3;
+// Lazily index line starts. Locations may be requested out of order during
+// forward calls, retries, diagnostics and inlining. Each byte is scanned once.
+// Cell 29 is the first unseen byte. Cell 30 is the number of indexed lines.
+fn locate(offset: i64, scale: i64) -> i64 {
+    var p: i64 = get(29);
+    var count: i64 = get(30);
+    var ignored: i64 = 0;
+    if count == 0 {
+        if peek(0) == 239 && peek(1) == 187 && peek(2) == 191 { p = 3; }
+        ignored = put(1120512, p);
+        count = 1;
     }
     while p < offset {
-        if peek(p) == 10 || peek(p) == 13 {
-            if peek(p) == 13 && peek(p + 1) == 10 {
-                p = p + 1;
-            }
-            line = line + 1;
-            base = p + 1;
-        }
+        let c: i64 = peek(p);
         p = p + 1;
+        if c == 13 || c == 10 {
+            if c == 13 && peek(p) == 10 { p = p + 1; }
+            ignored = put(1120512 + count, p);
+            count = count + 1;
+        }
     }
-    return line * 100000 + offset - base + 1;
+    ignored = put(29, p);
+    ignored = put(30, count);
+    var lo: i64 = 0;
+    var hi: i64 = count;
+    while lo + 1 < hi {
+        let mid: i64 = (lo + hi) / 2;
+        if get(1120512 + mid) <= offset { lo = mid; } else { hi = mid; }
+    }
+    let base: i64 = get(1120512 + lo);
+    if offset < base { return scale + 1; }
+    return (lo + 1) * scale + offset - base + 1;
+}
+
+fn diagnostic_location(offset: i64) -> i64 { return locate(offset, 10000000); }
+
+fn location(offset: i64) -> i64 {
+    if get(26) != 0 { return diagnostic_location(offset); }
+    return locate(offset, 100000);
 }
 
 fn keyword_at(first: i64, end: i64, word: i64) -> bool {
@@ -109,7 +129,7 @@ fn lex() -> i64 {
         let first: i64 = p;
         let c: i64 = peek(p);
         var kind: i64 = 0;
-        if index >= 8192 { return fault(401, first); }
+        if index >= 262144 { return fault(401, first); }
         if c == 34 {
             kind = 3;
             p = read_string(first, index);

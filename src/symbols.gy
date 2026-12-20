@@ -1,8 +1,8 @@
-// Signature cells: 128 + id*16. Name token (0 means unused), arity,
+// Signature cells: 1049600 + id*16. Name token (0 means unused), arity,
 // result type, opening brace, then four (name,type) pairs. main is slot 0.
-// Call edges: 320 + caller*8 + callee. DFS colors: 400 + id.
+// Call edges: 1053696 + caller*256 + callee. DFS colors: 1119232 + id.
 // Active bindings: 512 + index*3, with (name token, type, mutable).
-fn signature(id: i64) -> i64 { return 128 + id * 16; }
+fn signature(id: i64) -> i64 { return 1049600 + id * 16; }
 fn binding(slot: i64) -> i64 { return 512 + slot * 3; }
 fn type_name() -> i64 {
     if take(91) { return array_type(); }
@@ -17,14 +17,26 @@ fn type_name() -> i64 {
     return fail_at(202, here());
 }
 
-fn find_function(name: i64) -> i64 {
-    var id: i64 = 0;
-    while id < 8 {
-        let tok: i64 = get(signature(id));
-        if tok != 0 && same(name, tok) { return id; }
-        id = id + 1;
+// 347 open-addressed slots for at most 256 functions. A zero means empty.
+// Hash matches never establish identity. Compare the complete byte sequence.
+fn name_slot(name: i64) -> i64 {
+    var p: i64 = pos(name);
+    let end: i64 = token_end(name);
+    var index: i64 = 0;
+    while p < end {
+        index = (index * 131 + peek(p)) % 347;
+        p = p + 1;
     }
-    return -1;
+    while get(672 + index) != 0 {
+        let id: i64 = get(672 + index) - 1;
+        if same(name, get(signature(id))) { return 672 + index; }
+        index = (index + 1) % 347;
+    }
+    return 672 + index;
+}
+
+fn find_function(name: i64) -> i64 {
+    return get(name_slot(name)) - 1;
 }
 
 fn find_local(name: i64) -> i64 {
@@ -55,15 +67,17 @@ fn collect() -> i64 {
         if !take(300) { return missing(); }
         let name: i64 = here();
         if !take(1) { return missing(); }
-        if find_function(name) >= 0 { return fail_at(301, name); }
+        let entry: i64 = name_slot(name);
+        if get(entry) != 0 { return fail_at(301, name); }
         var id: i64 = 0;
         if !keyword_at(pos(name), token_end(name), 11) {
-            if next >= 8 { return fail_at(406, name); }
+            if next >= 256 { return fail_at(406, name); }
             id = next;
             next = next + 1;
         }
         let base: i64 = signature(id);
         ignored = put(base, name);
+        ignored = put(entry, id + 1);
         if !take(40) { return missing(); }
         var count: i64 = 0;
         if kind() != 41 {
@@ -104,19 +118,19 @@ fn collect() -> i64 {
 }
 
 // Analyze the complete, statically resolved graph before any substitution.
-// Each DFS activation visits a new function. There are at most eight.
+// Each DFS activation visits a new function. There are at most 256.
 fn cyclic(id: i64) -> bool {
-    if get(400 + id) == 1 { return true; }
-    if get(400 + id) == 2 { return false; }
-    var ignored: i64 = put(400 + id, 1);
+    if get(1119232 + id) == 1 { return true; }
+    if get(1119232 + id) == 2 { return false; }
+    var ignored: i64 = put(1119232 + id, 1);
     var callee: i64 = 0;
     while callee < get(4) {
-        if get(320 + id * 8 + callee) != 0 && cyclic(callee) {
+        if get(1053696 + id * 256 + callee) != 0 && cyclic(callee) {
             return true;
         }
         callee = callee + 1;
     }
-    ignored = put(400 + id, 2);
+    ignored = put(1119232 + id, 2);
     return false;
 }
 

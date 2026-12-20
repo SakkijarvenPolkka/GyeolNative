@@ -6,7 +6,7 @@ import { A, B, C, D, SP, SI, DI, R8, R9, R10, R11, R12, R13, R14, R15, cc } from
 import {diagnostics,help} from './diagnostics.mjs';
 
 export function emitCli(a,blobs,{ctx,SOURCE_MAX,MAX_IMAGE,contextBytes,inputBase}) {
-  assert.ok(MAX_IMAGE<=SOURCE_MAX);
+  assert.ok(inputBase>=MAX_IMAGE && contextBytes>=inputBase+Math.max(MAX_IMAGE,SOURCE_MAX));
   const frame=a.begin('entry',[B,SI,DI,R12,R13,R14,R15],72);
   // Stack offsets 0..55 are reserved for Windows calls. name is an
   // 80-WCHAR buffer, args contains the program, 0..4 integers and NULL.
@@ -234,7 +234,7 @@ export function emitCli(a,blobs,{ctx,SOURCE_MAX,MAX_IMAGE,contextBytes,inputBase
   // the in-memory PE. Keep this handle open while the child executes.
   open('lock');size();
   a.load(A,R14,ctx.length);a.cmp(A,R13);a.jumpIf(cc.notEqual,runner);
-  a.cmpI(R13,SOURCE_MAX);a.jumpIf(cc.above,runner);
+  a.cmpI(R13,MAX_IMAGE);a.jumpIf(cc.above,runner);
   transfer(false,true);
   a.mov(C,R12);a.lea(D,R14,ctx.image);a.mov(R8,R13);
   a.imported('memcmp');a.test(A);a.jumpIf(cc.notEqual,runner);
@@ -248,13 +248,13 @@ export function emitCli(a,blobs,{ctx,SOURCE_MAX,MAX_IMAGE,contextBytes,inputBase
   a.mark('diagnostic');
   a.neg(A);a.imm(R10,1000);a.divide(R10);
   a.store(SP,s.code,D);a.store(SP,s.pos,A);
-  a.mov(C,A);a.call('fn:location');
-  a.imm(R10,100000);a.divide(R10);
+  a.mov(C,A);a.call('fn:diagnostic_location');
+  a.imm(R10,10000000);a.divide(R10);
   a.store(SP,32,D);a.mov(R9,A);a.load(R8,SP,s.pos);a.load(D,SP,s.code);
   report('source-failure','{"ok":false,"code":"S%I64d","offset":%I64d,"line":%I64d,"column":%I64d}',1);
   for(const [name,code] of [[invalid,'S500'],[failure,'S501'],[output,'S503'],['unknown','S504'],
     [runner,'S505'],['too-large','S401']])report(name,JSON.stringify({ok:false,code}),1);
-  report('version','0.2.0-preview.9',0);
+  report('version','0.2.0-preview.10',0);
   report('help',help,0);
   report('ok','{"ok":true}',0);
 
