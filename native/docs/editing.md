@@ -61,6 +61,12 @@ or an equation. It preserves the surrounding bytes and checks the signature
 and replacement boundaries using the new native index. For a chosen fix,
 run `fix PROJECT --dry-run`, read every candidate, then pass `--choose N`
 and `--expect REVISION`. An ambiguous spelling is never selected implicitly.
+Repeat `--choose N` to fix distinct byte spans of the same file in one
+transaction. Choices are interpreted against the original revision.
+Overlapping candidates, duplicate choices and edits across files fail
+before writing. An empty test suite fails test and verify with noTests.
+The comparison reports changed output, exit status or stderr, newly
+failing or repaired tests and byte size changes when both builds exist.
 The driver builds the baseline and the candidate and runs all declared tests.
 A successful test suite is evidence for those inputs only. A project with
 no tests cannot authorize a write.

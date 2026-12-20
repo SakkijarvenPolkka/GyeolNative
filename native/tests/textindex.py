@@ -104,6 +104,49 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
     }''',True)
     vals=''.join(str(len(v[:-1].encode()))+'\n'+v[7:9]+'\n' for v in args)
     test(exe,*args,want=(vals*3).encode(),timed=True)
+    # Keep 64 distinct streams resident. Exhaust the separate eight
+    # checkpoint pages between short forward/backward movements. Every
+    # prefix sum and printed substring has a Python UTF-8 oracle.
+    alphabet='In결중ß🌱a\u007f\u0080\u07ff\u0800\U00010000\U0010ffff'
+    deck=[(alphabet[i%len(alphabet):]+alphabet[:i%len(alphabet)])*4+chr(65+i%26) for i in range(64)]
+    body='''fn main()->unit{
+        for j in 0..6{
+            for i in 0..arg_count(){
+                let s=arg_text(i);
+                print(byte_len(str_slice(s,0,j+1)));
+                print(byte_len(str_slice(s,0,j+17)));
+                print(byte_len(str_slice(s,0,j+1)));
+                print(str_slice(s,j+1,j+3));
+                print(str_slice(s,2,j+30));
+                print(byte_len(str_slice(s,0,3)));
+                print(str_slice(s,4,5));
+            }
+        }
+    }'''
+    exe=make(body,True)
+    for width in (8,9,17,64):
+        expected=[]
+        for j in range(6):
+            for s in deck[:width]:
+                expected.extend([str(len(s[:i].encode())) for i in (j+1,j+17,j+1)])
+                expected.extend([s[j+1:j+3],s[2:j+30],str(len(s[:3].encode())),s[4:5]])
+        test(exe,*deck[:width],want=('\n'.join(expected)+'\n').encode(),timed=True)
+    # A sequence longer than the cursor table must not use an evicted
+    # pointer's byte offset. Timed entry reuses arena addresses.
+    body='''fn main(s:str)->i64{
+        var total=0;
+        for i in 0..600 {
+            let t=str_concat(int_text(i),s);
+            total+=byte_len(str_slice(t,0,23));
+            total+=byte_len(str_slice(t,0,17));
+            print(str_slice(t,5,12));
+        }
+        return total;
+    }'''
+    sample=alphabet*4; records=[str(i)+sample for i in range(600)]
+    total=sum(len(t[:k].encode()) for t in records for k in (23,17))
+    want='\n'.join([t[5:12] for t in records]+[str(total)])+'\n'
+    test(make(body,True),sample,want=want.encode(),timed=True)
     # Full 1 MiB, maximally sparse non-ASCII, high and low checkpoints.
     exe=make('''fn main()->unit{
         let s=stdin_text();let n=codepoint_count(s);

@@ -56,6 +56,15 @@ prefers a compatible result in a known type context, then unknown, then
 incompatible. Ties use ASCII order. Suggestions are advisory. Type fit
 means the result type alone. It cannot validate a call's arguments or
 choose the intended operation. A null fit represents unknown information.
+A failed inferred body defers its diagnostic until the compiler has
+resolved independent return types. A missing or cyclic dependency never
+contributes a guessed result. Recovery revisits previously unchecked bodies,
+including explicit signatures declared before the first inference error.
+
+Before specializing an unqualified intrinsic, the compiler rules out
+both visible user functions and nominal constructors. In particular a
+struct named str_concat cannot turn a type error into a builder append.
+A constructor used where a procedure is required now gives S317.
 
 ~~~json
 {"symbol":"ree","expected":"i64","suggestions":[{"name":"red","distance":1,"compatible":true},{"name":"ref","distance":1,"compatible":true}],"ambiguous":true,"auto_fix":false}
@@ -76,9 +85,12 @@ source. File indices and argument numbers start at one. Preserve the BOM.
   order and assignment copies the complete record. Struct names are global.
 * Result holds an i64 success or str error. Both defaults in value_or and
   error_or are evaluated normally. It is a specialized tagged value.
-* UTF-8 slicing uses eight bounded cursor slots with lazy checkpoints every
-  eight scalars in a reserved 4 MiB range. A resident sequential scan takes
-  linear time. Round-robin eviction can require rescanning. Direct length
+* UTF-8 slicing separates 256 small cursors (4 KiB, at most 64 probes)
+  from eight random-access index pages (4 MiB total, lazy checkpoints
+  every eight scalars). A move of up to 16 scalars in either direction
+  uses a resident cursor without touching a page. A ninth interleaved
+  stream no longer evicts another stream's sequential position. Long
+  jumps or cursor replacement can still require rescanning. Direct length
   queries avoid copying a slice and still validate both endpoints. Other
   slices can consume arena space. The arena and single text limits stay at
   32 MiB and 1 MiB. A timed warmup invalidates every cursor.

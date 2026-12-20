@@ -139,6 +139,7 @@ def strings(a,indexed=False):
     a.end(frame)
 
     if indexed:
+        cursor_offset(a)
         indexed_offset(a)
         measure_slice(a)
     else:
@@ -346,11 +347,62 @@ SLOTS=8
 STRIDE=8
 ROW=32
 TABLE=(1<<20)//STRIDE*4
-CACHE_BYTES=SLOTS*ROW+8
+# Decouple the last scalar position of a stream from its large random
+# access index. Short movements never allocate or evict an index page.
+# A cursor stores a full pointer and two u32 values. Full pointer equality
+# is mandatory after hashing. The arena is monotone within an invocation.
+CURSOR_START=SLOTS*ROW+8
+CURSOR_COUNT=256
+CURSOR_ROW=16
+CURSOR_PROBES=64
+CURSOR_STEP=16
+CACHE_BYTES=CURSOR_START+CURSOR_COUNT*CURSOR_ROW
 assert TABLE*SLOTS==4<<20
+assert CURSOR_PROBES<=CURSOR_COUNT and not CURSOR_COUNT&(CURSOR_COUNT-1)
+assert CACHE_BYTES%8==0 and CACHE_BYTES<=65536
+
+def cursor_offset(a):
+    # All indices were checked by str-slice or measure-slice. An exact
+    # endpoint or ASCII string must not displace another stream.
+    f=a.begin('text-offset',[],2)
+    a.load32(A,C); a.load32(R8,C,4); a.cmp(D,R8); a.jumpIf(cc.equal,'cur-done')
+    a.cmp(A,R8); a.jumpIf(cc.equal,'cur-identity'); a.zero(D,'cur-identity')
+    a.mov(R10,C); a.shiftRight(R10,3); a.mov(R8,C); a.shiftRight(R8,12)
+    a.xor(R10,R8); a.andI(R10,CURSOR_COUNT-1); a.mulI(R10,CURSOR_ROW)
+    a.ripAddress(R9,'text-cache'); a.addI(R9,CURSOR_START); a.imm(R8,CURSOR_PROBES)
+    a.mark('cur-probe'); a.mov(R11,R9); a.add(R11,R10); a.load(A,R11)
+    a.cmp(A,C); a.jumpIf(cc.equal,'cur-found'); a.zero(A,'cur-init')
+    a.subI(R8,1); a.jumpIf(cc.equal,'cur-init')
+    a.addI(R10,CURSOR_ROW); a.andI(R10,CURSOR_COUNT*CURSOR_ROW-1); a.jump('cur-probe')
+    a.mark('cur-init'); a.store(R11,0,C); a.imm(A,0); a.store(R11,8,A)
+    a.mark('cur-found'); a.load32(A,R11,12); a.load32(R8,R11,8)
+    a.cmp(R8,D); a.jumpIf(cc.equal,'cur-done'); a.jumpIf(cc.above,'cur-back')
+    # Forward starts at the current scalar. Backward subtracts each
+    # preceding scalar's width, so neither direction reads index count.
+    for reverse in (False,True):
+        if reverse:
+            a.mark('cur-back'); a.mov(R10,R8); a.sub(R10,D)
+        else:
+            a.mov(R10,D); a.sub(R10,R8)
+        a.branch(R10,cc.above,CURSOR_STEP,'cur-page')
+        a.mulI(R8,4); a.add(R8,C); a.load32(R9,C); a.add(R8,R9)
+        loop,done=a.unique(),a.unique()
+        a.mark(loop); a.load32(R9,R8,4 if reverse else 8)
+        step=a.subI if reverse else a.addI
+        step(R8,4)
+        for threshold in (128,2048,65536):
+            step(A,1); a.branch(R9,cc.below,threshold,done)
+        step(A,1); a.mark(done); a.subI(R10,1)
+        a.jumpIf(cc.notEqual,loop); a.jump('cur-save')
+    # Large jumps use the existing independently evicted checkpoint pages.
+    a.mark('cur-page'); a.store(SP,32,R11); a.store(SP,40,D)
+    a.call('indexed-offset'); a.load(R11,SP,32); a.load(D,SP,40)
+    a.mark('cur-save'); a.store32(R11,8,D); a.store32(R11,12,A); a.jump('cur-done')
+    a.mark('cur-identity'); a.mov(A,D)
+    a.mark('cur-done'); a.end(f)
 
 def indexed_offset(a):
-    f=a.begin('text-offset',[B,SI,DI,R12,R13,R14])
+    f=a.begin('indexed-offset',[B,SI,DI,R12,R13,R14])
     # RCX is a validated immutable record, RDX is in 0..=scalar_count.
     a.load32(A,C); a.load32(R8,C,4); a.cmp(D,R8); a.jumpIf(cc.equal,'ix-done')
     a.cmp(A,R8); a.jumpIf(cc.equal,'ix-identity'); a.zero(D,'ix-identity')
