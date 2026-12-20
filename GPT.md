@@ -25,6 +25,8 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - has_sse2, has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.
 - Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned, indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.
 - The compiler recognizes a fresh empty var s:str immediately followed by a for loop containing only s = str_concat(s, part); with no other uses of s and no overridden str_concat. Arbitrary concatenations retain immutable copies. All text uses the same 32 MiB arena and 1 MiB result limit.
+- Ordinary functions take up to eight parameters. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.
+- Source indexing grows on demand above 262144 tokens or 1048576 newlines. Fixed arrays up to 2048 elements use checked frame storage for large literals. The separate 4480-word activation, constant pool and emitted code limits still apply.
 
 ## CLI
 
@@ -74,14 +76,14 @@ context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They ar
 
 ~~~json
 {
-  "sourceBytes": 1048576,
+  "sourceBytes": 4194304,
   "sourceFiles": 64,
-  "tokensIncludingEOF": 262144,
-  "functions": 256,
-  "arguments": 4,
+  "tokensIncludingEOF": 1048576,
+  "functions": 1024,
+  "arguments": 8,
   "activeSlots": 32,
   "identifierBytes": 128,
-  "arrayElements": 1023,
+  "arrayElements": 2048,
   "constantArrayPoolBytes": 8192,
   "stringLiteralPoolBytes": 16384,
   "computedArrayWordsPerFrame": 4480,
@@ -91,7 +93,9 @@ context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They ar
   "codeBytes": 4194304,
   "textBytes": 1048576,
   "textArenaBytes": 33554432,
-  "commandLineArgs": 64
+  "commandLineArgs": 64,
+  "mainArguments": 4,
+  "kernelArguments": 4
 }
 ~~~
 

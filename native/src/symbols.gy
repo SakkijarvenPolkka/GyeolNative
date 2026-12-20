@@ -1,8 +1,13 @@
-// Signature cells: 1049600 + id*16. Name token (0 means unused), arity,
-// result type, opening brace, then four (name,type) pairs. main is slot 0.
-// Call edges: 1053696 + caller*256 + callee. DFS colors: 1119232 + id.
-// Active bindings: 512 + index*3, with (name token, type, mutable).
-fn signature(id: i64) -> i64 { return 1049600 + id * 16; }
+// Cells 1049600..1082367 contain 1024 signatures, 32 words each.
+// +0 name, +1 arity, +2 result, +3 brace, +4..11 parameter pairs 0..3,
+// +12..15 existing code metadata, +16..23 parameter pairs 4..7.
+// +24..29 hold one edge-list head, a called bit, and iterative DFS state.
+// The hash table occupies 1082368..1084420. No overlap with array data.
+fn signature(id: i64) -> i64 { return 1049600 + id * 32; }
+fn formal(base:i64, index:i64)->i64 {
+    if index < 4 { return base + 4 + 2 * index; }
+    return base + 8 + 2 * index;
+}
 fn binding(slot: i64) -> i64 { return 512 + slot * 3; }
 fn type_name() -> i64 {
     if take(91) { return array_type(); }
@@ -17,22 +22,22 @@ fn type_name() -> i64 {
     return fail_at(202, here());
 }
 
-// 347 open-addressed slots for at most 256 functions. A zero means empty.
+// 2053 open-addressed slots for at most 1024 functions. A zero means empty.
 // Hash matches never establish identity. Compare the complete byte sequence.
 fn name_slot(name: i64) -> i64 {
     var p: i64 = pos(name);
     let end: i64 = token_end(name);
     var index: i64 = 0;
     while p < end {
-        index = (index * 131 + peek(p)) % 347;
+        index = (index * 131 + peek(p)) % 2053;
         p = p + 1;
     }
-    while get(672 + index) != 0 {
-        let id: i64 = get(672 + index) - 1;
-        if same(name, get(signature(id))) { return 672 + index; }
-        index = (index + 1) % 347;
+    while get(1082368 + index) != 0 {
+        let id: i64 = get(1082368 + index) - 1;
+        if same(name, get(signature(id))) { return 1082368 + index; }
+        index = (index + 1) % 2053;
     }
-    return 672 + index;
+    return 1082368 + index;
 }
 
 fn find_function(name: i64) -> i64 {
@@ -86,7 +91,13 @@ fn collect() -> i64 {
         if get(entry) != 0 { return fail_at(301, name); }
         var id: i64 = 0;
         if !keyword_at(pos(name), token_end(name), 11) {
-            if next >= 256 { return fail_at(406, name); }
+            if next >= 1024 { return fail_at(406, name); }
+            if next == 256 {
+                // The extended PE template reserves 1024 unwind entries.
+                ignored = put(70, 1);
+                ignored = put(38, 1);
+                ignored = put(26, 1);
+            }
             id = next;
             next = next + 1;
         }
@@ -99,7 +110,8 @@ fn collect() -> i64 {
             var more: bool = true;
             while more {
                 let param: i64 = here();
-                if count == 4 { return fail_at(404, param); }
+                if id == 0 && count == 4 { return fail_at(308, name); }
+                if count == 8 { return fail_at(404, param); }
                 if !take(1) || !take(58) { return missing(); }
                 let param_type: i64 = type_name();
                 if param_type < 0 { return param_type; }
@@ -111,8 +123,9 @@ fn collect() -> i64 {
                         if count > 0 { ignored = put(70, 1); }
                     }
                 }
-                ignored = put(base + 4 + count * 2, param);
-                ignored = put(base + 5 + count * 2, param_type);
+                let cell:i64 = formal(base, count);
+                ignored = put(cell, param);
+                ignored = put(cell + 1, param_type);
                 count = count + 1;
                 more = take(44);
             }
@@ -158,27 +171,58 @@ fn collect() -> i64 {
     return 0;
 }
 
-// Analyze the complete, statically resolved graph before any substitution.
-// Each DFS activation visits a new function. There are at most 256.
-fn cyclic(id: i64) -> bool {
-    if get(1119232 + id) == 1 { return true; }
-    if get(1119232 + id) == 2 { return false; }
-    var ignored: i64 = put(1119232 + id, 1);
-    var callee: i64 = 0;
-    while callee < get(4) {
-        if get(1053696 + id * 256 + callee) != 0 && cyclic(callee) {
-            return true;
+// Only call-name tokens have edges. Each auxiliary cell holds one
+// one-based callee plus a link to the preceding call in the same body.
+// Recording an already validated site is idempotent across layout retries.
+fn record_call(target:i64, name:i64)->i64 {
+    let at:i64 = auxiliary(name);
+    if get(at) != 0 { return 0; }
+    let caller:i64 = signature(get(1));
+    var ignored:i64 = put(at, get(caller + 24) * 1024 + target + 1);
+    ignored = put(caller + 24, name);
+    return put(signature(target) + 25, 1);
+}
+
+// Iterative DFS consumes no native frames per graph level. Propagate a
+// height over the acyclic suffixes as well. Very deep DAGs need the same
+// checked RSP floor as cycles, even if no edge points back to an ancestor.
+fn needs_guard(root:i64)->bool {
+    var base:i64 = root;
+    var ignored:i64 = 0;
+    while base != 0 {
+        if get(base + 26) == 0 {
+            ignored = put(base + 26, 1);
+            ignored = put(base + 27, get(base + 24));
+            ignored = put(base + 29, 1);
         }
-        callee = callee + 1;
+        let edge:i64 = get(base + 27);
+        if edge == 0 {
+            ignored = put(base + 26, 2);
+            base = get(base + 28);
+        } else {
+            let link:i64 = get(auxiliary(edge)) - 1;
+            let child:i64 = signature(link % 1024);
+            let color:i64 = get(child + 26);
+            if color == 1 { return true; }
+            if color == 0 {
+                ignored = put(child + 28, base);
+                base = child;
+            } else {
+                let height:i64 = get(child + 29) + 1;
+                if height > 256 { return true; }
+                if height > get(base + 29) { ignored = put(base + 29, height); }
+                ignored = put(base + 27, link / 1024);
+            }
+        }
     }
-    ignored = put(1119232 + id, 2);
     return false;
 }
 
-fn has_cycle() -> bool {
+fn guarded_graph() -> bool {
     var id: i64 = 0;
     while id < get(4) {
-        if cyclic(id) { return true; }
+        let base:i64 = signature(id);
+        if get(base + 26) == 0 && needs_guard(base) { return true; }
         id = id + 1;
     }
     return false;

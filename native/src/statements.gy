@@ -84,13 +84,17 @@ fn declaration(mutable: i64) -> i64 {
     if ty < 0 { return ty; }
     if !take(61) { return missing(); }
     let first: i64 = here();
+    var track:i64 = put(82, first);
+    track = put(83, 0);
     let value: i64 = expression(1, 0);
+    track = put(82, 0);
     if value < 0 { return value; }
     if value != ty { return mismatch(first, ty, value, 0); }
     if !take(59) { return missing(); }
     let slot: i64 = declare(name, ty, mutable);
     if slot < 0 { return slot; }
     let saved: i64 = bind_array(slot, ty, name, true);
+    track = put(83, 0);
     if saved < 0 { return saved; }
     let ignored: i64 = emit(64 + slot, 0);
     return 0;
@@ -250,8 +254,14 @@ fn lower(id: i64) -> i64 {
     }
     var i: i64 = 0;
     while i < get(base + 1) {
-        let slot: i64 = declare(get(base + 4 + i * 2), get(base + 5 + i * 2), 0);
+        let pair:i64 = formal(base, i);
+        let slot: i64 = declare(get(pair), get(pair + 1), 0);
         if slot < 0 { return slot; }
+        if i >= 4 {
+            // Copy the four possible home words before any further call.
+            ignored = emit(1544 + i - 4, 0);
+            ignored = emit(64 + i, 0);
+        }
         i = i + 1;
     }
     let mode: i64 = kernel_mode(here() + 1);
@@ -345,8 +355,8 @@ fn parse_program() -> i64 {
     }
     if status < 0 { return status; }
     var expand: bool = false;
-    if has_cycle() {
-        // The validation pass is never published for a cyclic program.
+    if guarded_graph() {
+        // The validation pass is never published for a cyclic or deep program.
         // Guard every user call, even nonrecursive callees at the limit.
         // Avoid inlining in this mode: the exact depth must not depend on
         // the selected compiler profile. Never fall back to unguarded code.

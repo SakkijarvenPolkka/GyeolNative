@@ -4,7 +4,40 @@ R12=input. R13=length. R14=context. Invalid operations fail the current pass.
 from x64 import *
 from target import *
 
-def runtime(a):
+def runtime(a,linux=False):
+    # Extra lexical cells are cold. Windows allocates 256 KiB pages on
+    # the first write. Linux uses a disjoint demand-zero ELF BSS range.
+    # Neither user code nor the compiler source can address page pointers.
+    def extended(write,fail,done):
+        low=a.unique()
+        a.branch(C,cc.below,2169217,low)
+        a.subI(C,EXTRA_FIRST)
+        a.branch(C,cc.aboveEqual,EXTRA_CELLS,fail)
+        if linux:
+            a.ripAddress(R10,'extra-rows')
+            a.mulI(C,8); a.add(R10,C)
+            if write: a.store(R10,0,D); a.mov(A,D)
+            else: a.load(A,R10)
+        elif write:
+            a.call('extra-store')
+        else:
+            a.mov(R10,C); a.shiftRight(R10,PAGE_SHIFT); a.mulI(R10,8); a.add(R10,R14)
+            a.load(A,R10,PAGE_TABLE); a.zero(A,done)
+            a.andI(C,PAGE_WORDS-1); a.mulI(C,8); a.add(A,C); a.load(A,A)
+        a.jump(done)
+        a.mark(low)
+    if not linux:
+        grow=a.begin('extra-store',[B,SI,DI])
+        a.mov(SI,D); a.mov(DI,C); a.andI(DI,PAGE_WORDS-1); a.mulI(DI,8)
+        a.shiftRight(C,PAGE_SHIFT); a.mulI(C,8); a.lea(B,R14,PAGE_TABLE); a.add(B,C)
+        a.load(A,B); a.nonzero(A,'extra-ready')
+        a.imm(C,PAGE_WORDS); a.imm(D,8); a.imported('calloc')
+        a.zero(A,'extra-error'); a.store(B,0,A)
+        a.mark('extra-ready'); a.add(A,DI); a.store(A,0,SI); a.mov(A,SI)
+        a.jump('extra-end')
+        a.mark('extra-error'); a.imm(A,-1); a.store(R14,48,A)
+        a.mark('extra-end'); a.end(grow)
+
     frame=a.begin("fn:peek",[],0)
     a.cmp(C,R13)
     a.jumpIf(cc.aboveEqual,"eof")
@@ -36,8 +69,7 @@ def runtime(a):
     a.branch(C,cc.notEqual,73,'arena-value')
     a.load(A,R14,24); a.jump('R_L2')
     a.mark('arena-value')
-    a.cmpI(C,2169217)
-    a.jumpIf(cc.aboveEqual,"R_L1")
+    extended(False,"R_L1","R_L2")
     a.mulI(C,8)
     a.add(C,R14)
     a.load(A,C,ARENA)
@@ -49,8 +81,7 @@ def runtime(a):
     a.end(frame)
 
     frame=a.begin("fn:put",[],0)
-    a.cmpI(C,2169217)
-    a.jumpIf(cc.aboveEqual,"R_L3")
+    extended(True,"R_L3","R_L4")
     a.mulI(C,8)
     a.add(C,R14)
     a.store(C,ARENA,D)
@@ -337,8 +368,11 @@ def runtime(a):
     a.load(R11,R14,48)
     a.test(R11)
     a.jumpIf(cc.notEqual,"R_L22")
-    a.cmpI(C,256)
-    a.jumpIf(cc.aboveEqual,"R_L22")
+    a.load(R11,R14,ARENA+70*8)
+    a.nonzero(R11,'large-pdata-index')
+    a.branch(C,cc.aboveEqual,256,'R_L22')
+    a.mark('large-pdata-index')
+    a.branch(C,cc.aboveEqual,1024,'R_L22')
     a.load32(D,R10,172)
     a.cmpI(D,RAW_END)
     a.jumpIf(cc.below,"R_L22")
@@ -397,8 +431,14 @@ def runtime(a):
     a.jumpIf(cc.above,"R_L24")
     a.cmpI(D,1)
     a.jumpIf(cc.below,"R_L24")
-    a.cmpI(D,256)
+    a.imm(R8,256)
+    a.load(R11,R14,ARENA+70*8)
+    a.zero(R11,'pdata-capacity')
+    a.imm(R8,1024)
+    a.mark('pdata-capacity')
+    a.cmp(D,R8)
     a.jumpIf(cc.above,"R_L24")
+    a.mulI(R8,12)
     a.mov(B,C)
     a.addI(B,511)
     a.shiftRight(B,9)
@@ -442,7 +482,8 @@ def runtime(a):
     a.load32(C,R10,172)
     a.cmpI(C,RAW_END)
     a.jumpIf(cc.below,"R_L24")
-    a.lea(A,C,3072)
+    a.mov(A,C)
+    a.add(A,R8)
     a.load32(R11,R10,132)
     a.cmp(A,R11)
     a.jumpIf(cc.above,"R_L24")
@@ -451,7 +492,6 @@ def runtime(a):
     a.add(C,R14)
     a.addI(C,64)
     a.imm(D,0)
-    a.imm(R8,3072)
     a.sub(R8,SI)
     a.imported("memset")
     a.lea(C,R14,64)
@@ -487,7 +527,7 @@ def runtime(a):
     # Bounded instruction table. Only typed operands can reach this emitter.
 
     frame=a.begin("fn:emit",[B,SI,DI],0)
-    a.cmpI(C,1540)
+    a.cmpI(C,1548)
     a.jumpIf(cc.aboveEqual,"R_L28")
     a.mov(SI,C)
     a.mov(DI,D)

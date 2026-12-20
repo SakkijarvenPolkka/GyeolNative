@@ -103,7 +103,7 @@ fn string_call(name: i64, level: i64) -> i64 {
     let first: i64 = here();
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if ty != 3 { return mismatch(first, 3, ty, name * 8 + 1); }
+    if ty != 3 { return mismatch(first, 3, ty, name * 16 + 1); }
     if id == 15 {
         if kind() == 41 { return arity_error(name, arity); }
         if !take(44) { return missing(); }
@@ -112,7 +112,7 @@ fn string_call(name: i64, level: i64) -> i64 {
         let index: i64 = here();
         let arg: i64 = expression(1, level + 1);
         if arg < 0 { return arg; }
-        if arg != 1 { return mismatch(index, 1, arg, name * 8 + 2); }
+        if arg != 1 { return mismatch(index, 1, arg, name * 16 + 2); }
         ignored = emit(224 + level, 0);
         // Unsigned i < count rejects every negative signed index as well.
         let in_range: i64 = emit(1067, 0);
@@ -148,7 +148,7 @@ fn call_expression(level: i64) -> i64 {
     }
     let fn_data: i64 = signature(target);
     let count: i64 = get(fn_data + 1);
-    var ignored: i64 = put(1053696 + get(1) * 256 + target, name);
+    var ignored: i64 = record_call(target, name);
     ignored = advance();
     ignored = advance();
     let expanded: i64 = try_leaf(fn_data, level);
@@ -163,7 +163,7 @@ fn call_expression(level: i64) -> i64 {
         return capture_result(expanded, name);
     }
     var i: i64 = 0;
-    let direct: bool = simple_arguments(here());
+    let direct: bool = count <= 4 && simple_arguments(here());
     if kind() != 41 {
         var more: bool = true;
         while more {
@@ -186,7 +186,7 @@ fn call_expression(level: i64) -> i64 {
                     ignored = emit(128 + level + i, 0);
                 }
             }
-            if ty != get(fn_data + 5 + i * 2) { return mismatch(first, get(fn_data + 5 + i * 2), ty, name * 8 + i + 1); }
+            if ty != get(formal(fn_data, i) + 1) { return mismatch(first, get(formal(fn_data, i) + 1), ty, name * 16 + i + 1); }
             i = i + 1;
             more = take(44);
         }
@@ -195,7 +195,14 @@ fn call_expression(level: i64) -> i64 {
     if i != count { return arity_error(name, count); }
     i = 0;
     while !direct && i < count {
-        ignored = emit(320 + i * 96 + level + i, 0);
+        if i < 4 {
+            ignored = emit(320 + i * 96 + level + i, 0);
+        } else {
+            // Private Gyeol ABI. Arguments 5..8 reuse the caller's four
+            // home words after all nested expressions have returned.
+            ignored = emit(224 + level + i, 0);
+            ignored = emit(1540 + i - 4, 0);
+        }
         i = i + 1;
     }
     if get(6) == 1 && get(7) == 0 && get(fn_data + 12) < 0 {
@@ -223,7 +230,7 @@ fn atom(level: i64) -> i64 {
     if kind() == 2 { return literal(false, 0); }
     if take(3) {
         // RIP-relative pointer to the unique immutable record for this value.
-        ignored = emit(1064, get(787456 + token));
+        ignored = emit(1064, get(auxiliary(token)));
         return 3;
     }
     if kind() == 1 {

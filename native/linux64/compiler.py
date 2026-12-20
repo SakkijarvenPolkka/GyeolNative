@@ -120,9 +120,9 @@ def read_units(a):
     a.lea(SI,SP,192); a.syscall(5); a.nonzero(A,'io')
     a.load32(A,SP,216); a.andI(A,0xf000); a.branch(A,cc.notEqual,0x8000,'io')
     a.mov(SI,R12); a.add(SI,B); a.load(R13,SP,RAW)
-    a.mark('read-n'); a.imm(D,SOURCE_MAX+1); a.sub(D,R13); a.syscall(0)
+    a.mark('read-n'); a.imm(D,SOURCE_CAP+1); a.sub(D,R13); a.syscall(0)
     a.branch(A,cc.equal,-4,'read-n'); a.branch(A,cc.less,0,'io'); a.zero(A,'unit-eof')
-    a.add(R13,A); a.branch(R13,cc.above,SOURCE_MAX,'too-large')
+    a.add(R13,A); a.branch(R13,cc.above,SOURCE_CAP,'too-large')
     a.add(SI,A); a.jump('read-n')
     a.mark('unit-eof'); a.syscall(3); a.nonzero(A,'io')
     a.store(SP,RAW,R13); a.sub(SI,R12); a.zero(B,'keep-bom')
@@ -134,7 +134,7 @@ def read_units(a):
     a.lea(D,C,3); a.subI(SI,3); a.mov(R8,SI); a.sub(R8,B); a.call('os:memmove')
     a.mark('keep-bom'); a.load(A,SP,INDEX); a.addI(A,1); a.store(SP,INDEX,A)
     a.load(C,SP,END); a.cmp(A,C); a.jumpIf(cc.aboveEqual,'joined')
-    a.addI(R13,1); a.branch(R13,cc.above,SOURCE_MAX,'too-large'); a.store(SP,RAW,R13)
+    a.addI(R13,1); a.branch(R13,cc.above,SOURCE_CAP,'too-large'); a.store(SP,RAW,R13)
     a.mov(C,R12); a.add(C,SI); a.imm(A,10); a.storeByte(C,0,A)
     a.addI(SI,1); a.store(SP,TOTAL,SI); a.jump('read-unit')
     a.mark('joined'); a.mov(R13,SI)
@@ -211,7 +211,7 @@ def compiler_image():
     # The ordinary executable needs only its own mapped text, data and BSS.
     # Use the same system-independent core as the Windows bootstrap.
     a=Linux(); embed(a)
-    parse_args(a); read_units(a); reports(a); abi(a); runtime(a); link_services(a)
+    parse_args(a); read_units(a); reports(a); abi(a); runtime(a,linux=True); link_services(a)
     memory(a); output(a)
     core=core_object()
     guest=load_object(a,core,HOST,CORE_RVA,EXPORTS)
@@ -223,11 +223,12 @@ def compiler_image():
     bss=16*1024*1024
     ext.update({'ctx':bss,'input':bss+8,'size':bss+16,'workspace':bss+24,
                 'library-size':bss+32,'sources':bss+128,'prefix':0,
-                'arena-start':bss+4096,'payload':bss+4096+26*1024*1024})
+                'arena-start':bss+4096,'payload':bss+4096+26*1024*1024,
+                'extra-rows':bss+32*1024*1024})
     h=elf_header(PAGE,[(0,0,PAGE,PAGE,R),(PAGE,PAGE,data-PAGE,data-PAGE,R|X),
                       (data,data,prefix-data,prefix-data,R),
                       (CORE_RVA,prefix,len(guest),len(guest),R|X),
-                      (bss,0,0,32*1024*1024,R|W)])
+                      (bss,0,0,32*1024*1024+EXTRA_CELLS*8,R|W)])
     for i,n in enumerate((0,0,prefix,CORE_RVA,PAGE+a.symbols['internal-fault'],14)):
         put32(h,640+4*i,n)
     for slot,name in HOST.items(): put32(h,704+slot*4,PAGE+a.symbols['gate:'+name])

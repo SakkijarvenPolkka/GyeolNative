@@ -17,7 +17,7 @@ fn constant_tokens(first: i64) -> bool {
 }
 
 fn reserve_array(n: i64, site: i64) -> i64 {
-    if n < 0 || n > 1023 { return fail_at(409, site); }
+    if n < 0 || n > 2048 { return fail_at(409, site); }
     let start: i64 = get(18);
     if start + 1 + n > 4480 { return fail_at(410, site); }
     let ignored: i64 = put(18, start + 1 + n);
@@ -44,6 +44,12 @@ fn capture_result(ty: i64, site: i64) -> i64 {
 
 fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
     if ty < 4 || get(19) == 0 { return ty; }
+    if fresh && get(83) != 0 {
+        // The complete RHS was a fresh large literal evaluated into its
+        // own activation record. No earlier source expression owns it.
+        let transferred:i64 = put(640 + slot, get(83) - 1);
+        return ty;
+    }
     if fresh {
         let out: i64 = reserve_array(ty - 4, site);
         if out < 0 { return out; }
@@ -98,7 +104,7 @@ fn repeat_array(first: i64, level: i64) -> i64 {
     let status: i64 = read_integer(false);
     if status < 0 { return status; }
     let n: i64 = get(17);
-    if n > 1023 { return fail_at(409, size); }
+    if n > 2048 { return fail_at(409, size); }
     if !take(93) { return missing(); }
     let out: i64 = reserve_array(n, first);
     if out < 0 { return out; }
@@ -106,12 +112,17 @@ fn repeat_array(first: i64, level: i64) -> i64 {
     ignored = emit(1, n);
     ignored = emit(1080, 0);
     ignored = emit(1081, 0);
+    if first == get(82) && n > 1023 && kind() == 59 { ignored = put(83, out + 1); }
     return 4 + n;
 }
 
 fn array_literal(level: i64) -> i64 {
     let first: i64 = here();
-    if constant_tokens(first) { return constant_array(); }
+    if constant_tokens(first) {
+        // The immutable static pool retains its original 1024-word layout.
+        // Larger single literals must use a private, checked frame record.
+        if initializer_shape(first) <= 1023 { return constant_array(); }
+    }
     // Private retry token. The top-level pass selects a fresh image with
     // per-activation storage before generating any publishable code.
     if get(19) == 0 { return -599; }
@@ -137,5 +148,6 @@ fn array_literal(level: i64) -> i64 {
     ignored = emit(0, n);
     ignored = emit(1075, out);
     ignored = emit(1079, 0);
+    if first == get(82) && n > 1023 && kind() == 59 { ignored = put(83, out + 1); }
     return 4 + n;
 }
