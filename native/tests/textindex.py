@@ -69,6 +69,25 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
     }''')
     for txt in [sample*100, '결'*8000, 'a'*255, '', 'x']:
         test(windows,txt,want=(str(sum(len(txt[i:i+2].encode()) for i in range(len(txt)-1)))+'\n').encode())
+    # Head/tail overlap, exact 2/4/8/16-byte cuts, unaligned scalar
+    # lanes, NUL, empty endpoints, and the large-copy transition.
+    boundary=make('''fn main()->unit{
+        let s=stdin_text();let n=codepoint_count(s);
+        for width in 0..20{
+            for i in 0..n-width+1{
+                let piece=str_slice(s,i,i+width);
+                assert(codepoint_count(piece)==width);
+                assert(byte_len(str_slice(s,i,i+width))==byte_len(piece));
+                for j in 0..width{
+                    assert(codepoint_at(piece,j)==codepoint_at(s,i+j));
+                }
+                write(piece);
+            }
+        }
+    }''')
+    for txt in ['a'*25,'é'*25,'결'*25,'🌱'*25,'a\0ß결🌱'*6,sample*3]:
+        expected=''.join(txt[i:i+k] for k in range(20) for i in range(len(txt)-k+1))
+        test(boundary,raw=txt.encode(),want=expected.encode())
     rng=random.Random(15)
     s=sample*77
     lines=[]; want=[]

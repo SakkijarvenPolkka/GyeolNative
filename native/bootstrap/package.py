@@ -1,0 +1,105 @@
+"""Create deterministic source and portable archives from an explicit allowlist."""
+from pathlib import Path
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile,ZipInfo,ZIP_STORED
+import argparse,json,re,stat,sys
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'bootstrap'))
+from portable import pair
+from catalog import validate,canonical
+from history_cli import history_image
+
+def sha(raw): return sha256(raw).hexdigest()
+def encoded(obj): return (json.dumps(obj,sort_keys=True,indent=2,ensure_ascii=False)+'\n').encode()
+
+def source_files():
+    if not __debug__: raise RuntimeError('verification requires assertions')
+    validate()
+    names=(ROOT/'platform'/'distribution.txt').read_text('ascii').splitlines()
+    if names!=sorted(set(names)) or len({v.casefold() for v in names})!=len(names):
+        raise ValueError('duplicate or unsorted distribution manifest')
+    required={'LICENSE','README.md','GPT.md','docs/language.json','docs/spec-lock.json',
+              'platform/targets.gyt','platform/distribution.txt','bootstrap/package.py'}
+    required.update((ROOT/'platform'/'sources.txt').read_text('ascii').splitlines())
+    if not required.issubset(names): raise ValueError('incomplete distribution manifest')
+    rows={}
+    for name in names:
+        if name not in {'.gitignore','.gitattributes','LICENSE','README.md','GPT.md','project.py'}:
+            if not re.fullmatch(r'(?:bench|bootstrap|docs|examples|linux64|platform|src|stdlib|tests|win64)/'
+                                r'[A-Za-z0-9][A-Za-z0-9_-]*\.(?:gy|gyt|py|txt|json|md|ebnf|cpp|S)',name):
+                raise ValueError('disallowed path '+name)
+        path=ROOT/name
+        if path.resolve()!=path or not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size>2<<20:
+            raise ValueError('unsafe distribution source '+name)
+        raw=path.read_bytes()
+        if b'\0' in raw or b'\r' in raw: raise ValueError('expected LF text '+name)
+        raw.decode('utf8')
+        rows['native/'+name]=raw
+    return rows
+
+def manifest(files):
+    return ''.join(sha(v)+'  '+k+'\n' for k,v in sorted(files.items())).encode()
+
+def encode_zip(name,files):
+    # Stored entries make the exact bytes independent of platform zlib.
+    buf=BytesIO()
+    with ZipFile(buf,'w',compression=ZIP_STORED) as archive:
+        for k,raw in sorted(files.items()):
+            info=ZipInfo(name+'/'+k,date_time=(1980,1,1,0,0,0))
+            info.create_system=3
+            mode=0o755 if k=='native/build/gyeol-linux-x64' else 0o644
+            info.external_attr=(stat.S_IFREG|mode)<<16
+            archive.writestr(info,raw)
+    return buf.getvalue()
+
+def packages(source_only=False):
+    sources=source_files()
+    version=canonical()['version']
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+',version):
+        raise ValueError('unexpected version')
+    payloads={'src':{}}
+    if not source_only:
+        products=pair()
+        payloads['win64']={'native/build/gyeol.exe':products['gyeol.exe'],
+                           'native/build/gyeol-history.exe':history_image(),
+                           'native/platform/windows-x64.gyl':products['windows-x64.gyl']}
+        payloads['linux-x64']={'native/build/gyeol-linux-x64':products['gyeol-linux-x64']}
+    for platform,extra in payloads.items():
+        label='Gyeol-'+version+'-'+platform
+        files={**sources,**extra}
+        files['RELEASE.json']=encoded(dict(version=version,edition=platform,license='MIT',directory='native',
+                                          sourceManifestSHA256=sha(manifest(sources)),sourceCount=len(sources),
+                                          binaries={k:sha(v) for k,v in extra.items()}))
+        intro='# Gyeol '+version+' / '+platform+'\n\nOpen the native directory and read README.md and GPT.md.\n'
+        command={'src':'python3 -I -B -S bootstrap/assemble.py linux',
+                 'win64':r'.\build\gyeol.exe --version','linux-x64':'./build/gyeol-linux-x64 --version'}[platform]
+        intro+='\n~~~\ncd native\n'+command+'\n~~~\n'
+        if platform=='src': intro+='\nOn Windows use python -I -B -S bootstrap/assemble.py all.\n'
+        else: intro+='\nThe native CLI is ready. The optional Python tooling is separate.\n'
+        files['README.md']=intro.encode()
+        files['SHA256SUMS']=manifest(files)
+        yield label+'.zip',encode_zip(label,files)
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--source-only',action='store_true')
+    ap.add_argument('--write',action='store_true',help='create new files under build/packages')
+    args=ap.parse_args()
+    summary={}
+    out=ROOT/'build'/'packages'
+    if args.write:
+        out.mkdir(exist_ok=True,parents=True)
+        if out.resolve()!=out or out.is_symlink(): raise ValueError('unexpected package destination')
+    for name,raw in packages(args.source_only):
+        summary[name]=dict(sha256=sha(raw),bytes=len(raw))
+        if args.write:
+            dest=out/name
+            if dest.exists():
+                if dest.is_symlink() or not dest.is_file() or dest.read_bytes()!=raw:
+                    raise FileExistsError('archive already exists with different contents')
+            else:
+                with dest.open('xb') as f: f.write(raw)
+    print(json.dumps(dict(packages=summary,written=args.write)))
+
+if __name__=='__main__': main()

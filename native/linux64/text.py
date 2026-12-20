@@ -197,7 +197,8 @@ def strings(a,indexed=False):
     a.lea(D,B,8)
     a.add(D,R12)
     a.mov(R8,R13)
-    a.imported("memcpy")
+    if indexed: slice_copy(a,2)
+    else: a.imported("memcpy")
     a.lea(C,R14,8)
     a.add(C,R13)
     a.load32(D,B,0)
@@ -207,7 +208,8 @@ def strings(a,indexed=False):
     a.add(D,SI)
     a.mov(R8,DI)
     a.mulI(R8,4)
-    a.imported("memcpy")
+    if indexed: slice_copy(a,8)
+    else: a.imported("memcpy")
     a.mov(A,R14)
     a.jump("S_L27")
     a.mark("S_L25")
@@ -369,6 +371,25 @@ CACHE_BYTES=CURSOR_START+CURSOR_COUNT*CURSOR_ROW
 assert TABLE*SLOTS==4<<20
 assert CURSOR_PROBES<=CURSOR_COUNT and not CURSOR_COUNT&(CURSOR_COUNT-1)
 assert CACHE_BYTES%8==0 and CACHE_BYTES<=65536
+
+def slice_copy(a,minimum):
+    # A nonempty materialized slice here has at least two scalars.
+    # Copy small disjoint byte ranges with head/tail loads bounded by
+    # R8. Only destination bytes in the intersection are written twice.
+    # RCX = destination, RDX = source, R8 = exact number of bytes.
+    assert minimum in (2,8)
+    large,done=a.unique(),a.unique()
+    a.branch(R8,cc.above,16,large)
+    sizes=[(8,a.load,a.store),(4,a.load32,a.store32),(2,a.load16,a.store16)]
+    for size,read,write in sizes:
+        if size<minimum: break
+        smaller=a.unique()
+        if size>minimum: a.branch(R8,cc.below,size,smaller)
+        read(R9,D,0); a.add(D,R8); read(R10,D,-size)
+        write(C,0,R9); a.add(C,R8); write(C,-size,R10)
+        a.jump(done); a.mark(smaller)
+    a.mark(large); a.imported('memcpy')
+    a.mark(done)
 
 def short_width(a,record,start,output):
     # R10 holds a validated count no larger than STRIDE, including zero.
