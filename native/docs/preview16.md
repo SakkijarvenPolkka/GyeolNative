@@ -50,16 +50,17 @@ Result parameters are supported.
 
 ## Temporary text
 
-The 32 MiB text arena and 1 MiB text limit remain in force. For streams,
-file reads and collections the checker records which writes can outlive
-a loop body. It can rewind temporary allocations at normal exit, break
-and continue when the corresponding region has no such write. Text
-and owner storage have independent lifetime checks. A function returning
-text bypasses the loop rewind. The runtime invalidates UTF-8 state before
-reuse. inspect exposes counts in machine.lifetimes. A write to an outer
-string, text-bearing record, Result, builder or text-valued collection
-can keep the region live. Inputs read in a loop condition can also remain
-live. Exhaustion still reports R014. There is no manual release API.
+The 32 MiB text arena and 1 MiB text limit remain in force. Each loop
+records which writes can outlive an iteration. Fallthrough, break and
+continue rewind a region only when no value in it can escape. While tests
+have their own lifetime, including the last false evaluation. A function
+returning an integer or another text-free value can release its private
+temporary text when region tracking is active. A return carrying text
+keeps the storage. The runtime drops stale UTF-8 indices before address
+reuse. Text and owner storage have separate lifetime proofs.
+See machine.lifetimes in inspect. A write to an outer string, text-bearing
+record, Result, builder or text-valued collection can retain the region.
+Exhaustion still reports R014. There is no manual release API.
 See [counterexamples](../tests/lifetimes.py) and
 [the streaming harness](../bench/streaming.py).
 
@@ -94,3 +95,27 @@ at top level. See [layout checks](../tests/state_layout.py).
 Existing indexed table storage is still in use. This is an incremental
 migration and does not turn every internal table access into a type-safe
 operation.
+
+## Additional source forms
+
+* A quoted character such as '결' denotes a single Unicode scalar as i64.
+  Top-level const accepts one character or integer. Strings compare by
+  unsigned counted UTF-8 bytes, including embedded zero bytes. Canonically
+  equivalent spellings remain distinct. The JSON library now uses named
+  punctuation through character literals.
+* Use else if chains, subject to the ordinary nesting budget. A new line
+  starting with an array after an integer binding can be a return value.
+  A valid subscript still binds across newlines. For a negative final value
+  following a binding use return or a semicolon. S338 flags the ambiguous
+  ending. S339 points from let mut to var. S308 describes both results
+  and inputs accepted by main.
+* [A checked tail call](../examples/tail_sum.gy) uses @tailrec and an
+  explicit scalar signature. This is an opt-in language change for
+  direct self calls with i64 and bool arguments and result. Nested
+  arithmetic, non-tail calls or an absent base return fail with S340.
+  One frame is reused. Argument values are evaluated left to right,
+  independently saved, then rebound together. Recursive roots with
+  aggregates, mutual recursion and unannotated calls retain their
+  existing behavior. The annotation cannot prove termination.
+* See [the bounded IR and register allocator](backend.md) for where
+  machine lowering changed and what remains outside that path.

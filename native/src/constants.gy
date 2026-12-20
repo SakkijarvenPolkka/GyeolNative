@@ -33,9 +33,14 @@ fn read_constant()->i64 {
     let name:i64 = here();
     if !take(1) || !take(61) { return missing(); }
     let negative:bool = take(45);
-    if kind() != 2 { return fail_at(335, here()); }
-    let status:i64 = read_integer(negative);
-    if status < 0 { return status; }
+    if kind() == 4 && !negative {
+        ignored = put(C_PARSED_INTEGER,get(auxiliary(here())));
+        ignored = advance();
+    } else {
+        if kind() != 2 { return fail_at(335, here()); }
+        let status:i64 = read_integer(negative);
+        if status < 0 { return status; }
+    }
     if source_index(pos(keyword)) != source_index(pos(here())) { return fail_at(316, name); }
     if !take(59) { return missing(); }
     let slot:i64 = constant_slot(name);

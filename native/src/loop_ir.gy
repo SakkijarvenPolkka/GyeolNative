@@ -1,0 +1,177 @@
+// A schedule is a typed snapshot of one straight-line natural loop.
+// Recognition only consumes resolved operand IDs, types, def-use edges and
+// block adjacency. Delimiters, spellings and statement count are irrelevant.
+// The general checked path remains available for unsupported effects.
+const LOOP_IMMEDIATE = 16;
+const LOOP_UNKNOWN = 17;
+const LOOP_INVARIANT = 1;
+const LOOP_PREHEADER = 2;
+const LOOP_MAX_NODES = 512;
+struct LoopHeader {
+    counter:i64, limit:i64, step:i64, active:i64, count:i64,
+    resume:i64, written:i64, vectors:i64, outputs:i64, depth:i64
+}
+struct LoopOp { op:i64, left:i64, right:i64, data:i64, ty:i64, site:i64, uses:i64, last:i64 }
+fn loop_policy()->bool { return true; }
+fn promote_policy()->bool { return true; }
+fn hoist_policy()->bool { return true; }
+
+fn loop_row(id:i64)->i64 {
+    return region_row(Region(A_IR_SCHEDULE,N_IR_SCHEDULE,W_IR_SCHEDULE),id);
+}
+fn loop_header(key:i64)->LoopHeader {
+    let at:i64 = loop_row(key);
+    return LoopHeader(get(at),get(at+1),get(at+2),get(at+3),get(at+4),
+                      get(at+5),get(at+6),get(at+7),get(at+8),get(at+9));
+}
+fn loop_op(id:i64)->LoopOp {
+    let at:i64 = loop_row(id);
+    return LoopOp(get(at),get(at+1),get(at+2),get(at+3),get(at+4),get(at+5),get(at+6),get(at+7));
+}
+fn loop_place(id:i64)->i64 { return get(loop_row(id)+8); }
+fn loop_flags(id:i64)->i64 { return get(loop_row(id)+9); }
+fn loop_assign(id:i64, where:i64)->i64 { return put(loop_row(id)+8,where); }
+fn loop_adjust(edge:i64, first:i64, key:i64)->i64 {
+    if edge == 0 { return 0; }
+    return key+(edge-first);
+}
+
+// Every vector call must be a verified, non-spilling leaf. The allocation
+// can remap several independent recurrences. Overwriting a non-first
+// operand would change a loop-carried value, so it is never speculated.
+fn ir_vector_proof(index:i64, active:i64)->bool {
+    if kernel_policy() < 2 || get(C_STACK_GUARD) != 0 { return false; }
+    let ins:IRInst = ir_node(index);
+    let use:IRInfo = ir_info(index);
+    if (ins.ty != 6 && ins.ty != 12) || use.uses != 1 || use.last != index+1 { return false; }
+    let store:IRInst = ir_node(use.last);
+    if store.op != IR_STORE || store.left != index || store.ty != ins.ty || store.data >= active { return false; }
+    let base:i64 = signature(ins.data);
+    if get(base+12) != -1 || get(base+2) != ins.ty { return false; }
+    var args:i64 = ins.left;
+    var i:i64 = get(base+1);
+    while i > 0 {
+        if args == 0 { return false; }
+        i = i-1;
+        let arg:IRInst = ir_node(args);
+        if arg.op != IR_ARG || arg.data != i || arg.ty != ins.ty { return false; }
+        let value:IRInst = ir_node(arg.right);
+        if value.op != IR_READ || value.ty != ins.ty || value.data >= active { return false; }
+        if (value.data == store.data) != (i == 0) { return false; }
+        args = arg.left;
+    }
+    return args == 0;
+}
+fn ir_scalar_proof(ins:IRInst)->bool {
+    if ins.op == IR_CONST || ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE { return true; }
+    if ins.op == IR_DIV || ins.op == IR_REM {
+        let fact:IRConst = ir_known(ins.right);
+        return divide_policy() && fact.known == 1 && fact.value != 0;
+    }
+    return ins.op == IR_NEG || ins.op == IR_INVERT || (ins.op >= IR_ADD && ins.op <= IR_SHR);
+}
+
+fn ir_schedule_item(index:i64, begin:i64, key:i64)->i64 {
+    let at:i64 = loop_row(key+index-begin);
+    let ins:IRInst = ir_node(index);
+    let info:IRInfo = ir_info(index);
+    let fact:IRConst = ir_known(index);
+    var ignored:i64 = put(at,ins.op);
+    ignored = put(at+1,loop_adjust(ins.left,begin,key));
+    ignored = put(at+2,loop_adjust(ins.right,begin,key));
+    ignored = put(at+3,ins.data);
+    ignored = put(at+4,ins.ty);
+    ignored = put(at+5,info.site);
+    ignored = put(at+6,info.uses);
+    ignored = put(at+7,loop_adjust(info.last,begin,key));
+    ignored = put(at+8,LOOP_UNKNOWN);
+    ignored = put(at+9,0);
+    if fact.known != 0 && ins.ty == 1 && ins.op != IR_STORE && ins.op != IR_BIND {
+        ignored = put(at,IR_CONST);
+        ignored = put(at+3,fact.value);
+    }
+    return 0;
+}
+
+fn ir_plan_loop(begin:i64)->i64 {
+    let aux:i64 = ir_value(begin);
+    let end:i64 = get(aux+6);
+    let length:i64 = end-begin-1;
+    let key:i64 = get(C_IR_SCHEDULE_TOP)+1;
+    if length <= 0 || length > LOOP_MAX_NODES || key+length >= N_IR_SCHEDULE { return 0; }
+    let head:IRInst = ir_node(begin);
+    if head.data < 0 { return 0; }
+    let info:IRInfo = ir_info(begin);
+    let header:IRBlock = ir_block_info(info.block);
+    if header.yes == 0 || header.no == 0 { return 0; }
+    let body:IRBlock = ir_block_info(header.yes);
+    if body.first != begin+1 || body.end != end || body.yes == 0 || body.no != 0 { return 0; }
+    let latch:IRBlock = ir_block_info(body.yes);
+    if latch.yes != info.block || latch.first != end { return 0; }
+    let active:i64 = get(aux+5);
+    let step:i64 = get(aux+4);
+    var writes:i64 = 0;
+    var vectors:i64 = 0;
+    var outputs:i64 = 0;
+    if step == 0 { writes = 1 << head.data; }
+    var i:i64 = begin+1;
+    while i < end {
+        let ins:IRInst = ir_node(i);
+        let use:IRInfo = ir_info(i);
+        if use.block != header.yes || use.last >= end { return 0; }
+        if (ins.left > 0 && ins.left <= begin) || (ins.right > 0 && ins.right <= begin) { return 0; }
+        if ins.ty == 1 {
+            if !ir_scalar_proof(ins) { return 0; }
+            if ins.op == IR_STORE || ins.op == IR_BIND { writes = writes | (1 << ins.data); }
+        } else {
+            if ins.ty != 6 && ins.ty != 12 { return 0; }
+            if ins.op == IR_READ {
+                if ins.data >= active || use.uses != 1 || get(ir_addr(use.last)) != IR_ARG { return 0; }
+                vectors = vectors | (1 << ins.data);
+            } else {
+                if ins.op == IR_CALL {
+                    if !ir_vector_proof(i,active) { return 0; }
+                } else {
+                    if ins.op == IR_STORE {
+                        if ins.left != i-1 || get(ir_addr(ins.left)) != IR_CALL { return 0; }
+                        outputs = outputs | (1 << ins.data);
+                    } else {
+                        if ins.op != IR_ARG { return 0; }
+                    }
+                }
+            }
+        }
+        i = i+1;
+    }
+    if vectors == 0 && !loop_policy() { return 0; }
+    // The ABI-only and inline-only profiles are real independent controls.
+    if vectors != 0 && (kernel_policy() < 2 || outputs == 0) { return 0; }
+    var bits:i64 = vectors;
+    var lanes:i64 = 0;
+    while bits != 0 {
+        bits = bits & (bits-1);
+        lanes = lanes+1;
+    }
+    if lanes > N_IR_XMM { return 0; }
+    let plan:i64 = ir_lookup(info.site,PLAN_LOOP,true);
+    if plan == 0 { return 0; }
+    let at:i64 = loop_row(key);
+    var ignored:i64 = put(at,head.data);
+    ignored = put(at+1,get(aux+3));
+    ignored = put(at+2,step);
+    ignored = put(at+3,active);
+    ignored = put(at+4,length);
+    ignored = put(at+5,get(aux+7));
+    ignored = put(at+6,writes);
+    ignored = put(at+7,vectors);
+    ignored = put(at+8,outputs);
+    ignored = put(at+9,body.depth);
+    i = begin+1;
+    while i < end {
+        ignored = ir_schedule_item(i,begin,key);
+        i = i+1;
+    }
+    ignored = put(C_IR_SCHEDULE_TOP,key+length);
+    ignored = put(plan+4,key);
+    return put(C_WANT_OPTIMIZE,1);
+}

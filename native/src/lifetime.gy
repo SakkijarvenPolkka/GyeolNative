@@ -21,6 +21,9 @@ fn life_function(id:i64)->i64 {
     var ignored:i64 = put(at,0);
     ignored = put(at+1,0);
     ignored = put(at+2,0);
+    ignored = put(C_REGION_CONDITION,0);
+    ignored = put(C_RELEASE_RESULT,0);
+    if get(C_REGION_MODE) == 0 { ignored = put(at+3,0); }
     return put(C_LOOP_DEPTH,0);
 }
 
@@ -114,7 +117,7 @@ fn life_leave(depth:i64)->i64 {
     }
     if (mask & REGION_TEXT) != 0 {
         ignored = x64_mem(139,1,11,0);
-        ignored = service_invoke(K_REWIND_SERVICE,facts.site);
+        ignored = restore_text(facts.site);
     }
     return 0;
 }
@@ -141,9 +144,9 @@ fn life_finish(depth:i64, fallthrough:bool)->i64 {
 fn install_lifetimes()->i64 {
     let possible:i64 = get(C_REGION_POSSIBLE);
     if possible == 0 { return 0; }
-    // Streaming programs and local collections use the checked region
-    // services. Ordinary text-only and scalar applications keep their ABI.
-    if get(C_REGION_STREAM) == 0 && get(C_IMAGE_LAYOUT) != 2 { return 0; }
+    // A pure user call alone cannot require a text arena. At least one
+    // resolved allocation or local owner must exist in the program.
+    if get(C_ALLOCATES_TEXT) == 0 && get(C_IMAGE_LAYOUT) != 2 { return 0; }
     var ignored:i64 = put(C_REGION_MODE,possible);
     ignored = put(C_IMAGE_LAYOUT,2);
     ignored = put(C_HAS_FRAME_STORAGE,1);

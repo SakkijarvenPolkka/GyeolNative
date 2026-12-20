@@ -131,7 +131,17 @@ fn expected_name(token:i64)->i64 {
     if tk(before) == 46 { before = before - 2; }
     let left:i64 = priority(tk(before));
     if get(C_EXPECTED_AT) == token + 1 && left >= right && left > 0 { return get(C_LOOKUP_TYPE); }
-    if right >= 4 { return 1; }
+    if right == 4 {
+        let next:i64 = tk(stop + 1);
+        if next == 3 { return 3; }
+        if next == 2 || next == 4 || next == 45 { return 1; }
+        if next == 1 && tk(stop+2) != 40 && priority(tk(stop+2)) <= right {
+            let slot:i64 = find_local(stop+1);
+            if slot >= 0 { return get(binding(slot)+1); }
+        }
+        return -1;
+    }
+    if right > 4 { return 1; }
     if right > 0 && right <= 2 { return 2; }
     if get(C_EXPECTED_AT) != token + 1 { return -1; }
     if boundary(stop) || t == 41 || t == 44 || t == 123 || t == 93 || t == 263 { return get(C_LOOKUP_TYPE); }
@@ -188,8 +198,18 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
     return put(C_SUGGESTION_COUNT, count + 1);
 }
 
-// Every callable intrinsic has a fixed result except array_replace, whose
-// array length is derived from its first argument. Unknown stays unranked.
+// Shared by diagnostics and the newline disambiguator. Intrinsics with
+// argument-dependent results (array_replace, vec_pop, map_get...) are
+// callable even though the suggestion ranker has no fixed result type.
+fn callable_builtin(id:i64)->bool {
+    if id == 17 || id == 118 || id == 119 || id == 124 || id == 125 { return true; }
+    return builtin_result(id) >= 0;
+}
+
+fn callable_name(token:i64)->bool {
+    if find_function(token) >= 0 || nominal(token) != 0 { return true; }
+    return callable_builtin(word_range(token,13,128));
+}
 fn builtin_result(id:i64)->i64 {
     if id >= 117 && id <= 128 {
         if collection_mutator(id) { return 0; }
@@ -273,7 +293,7 @@ fn name_help(code:i64, token:i64)->i64 {
     }
     i = 13;
     while i <= 128 {
-        if i <= 17 || (i >= 22 && i <= 28) || (i >= 30 && i <= 34) || (i >= 89 && i <= 109 && i != 97 && i != 103 && i != 104) || i >= 117 {
+        if callable_builtin(i) {
             var length:i64 = 0;
             while length < 32 && pattern(i, length) != 0 { length = length + 1; }
             if length != 0 { ignored = suggest(token, -i, length, builtin_result(i)); }
@@ -287,11 +307,15 @@ fn name_help(code:i64, token:i64)->i64 {
 // signatures, the source and the host's layout selection intact.
 fn reset_scratch()->i64 {
     var ignored:i64 = put(C_INLINE_BASE, 0);
+    ignored = put(C_IR_MODE,0);
     ignored = put(C_ARRAY_POOL_TOP, 0);
     ignored = put(C_LOOP_DEPTH, 0);
     ignored = put(C_BREAK_HEAD, 0);
     ignored = put(C_CONTINUE_HEAD, 0);
     ignored = put(C_TEXT_ACCUMULATOR, 0);
+    ignored = put(C_TAIL_ENABLED,0);
+    ignored = put(C_TAIL_CALL,0);
+    ignored = put(C_TAIL_PENDING,0);
     ignored = put(C_VECTOR_ASSIGNMENT, 0);
     ignored = put(C_INITIALIZER, 0);
     ignored = put(C_FRESH_STORAGE, 0);
@@ -362,6 +386,10 @@ fn lexical_span(code:i64, at:i64)->i64 {
     if code == 102 || code == 103 {
         while word_byte(peek(end)) { end = end + 1; }
     }
+    if code == 109 {
+        while peek(end) >= 32 && peek(end) != 39 { end = end+1; }
+        if peek(end) == 39 { end = end+1; }
+    }
     if code == 106 {
         while peek(end) >= 0 && !separator(end) { end = end + 1; }
     }
@@ -371,6 +399,7 @@ fn lexical_span(code:i64, at:i64)->i64 {
     }
     var ignored:i64 = put(C_SPAN_START,local_offset(at));
     ignored = put(C_SPAN_END,local_offset(end));
+    ignored = put(C_QUERY_HINT,code);
     return put(C_ERROR_FORM,5);
 }
 

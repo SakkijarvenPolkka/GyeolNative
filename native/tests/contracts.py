@@ -97,9 +97,9 @@ with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
         copyfile(root/path,tree/path)
     reg=tree/'src/registers.gy'
     buf=reg.read_bytes()
-    needle=b'x64_byte(192 | (group << 3) | dst)'
+    needle=b'x64_byte(192 | (group << 3) | physical_xmm(dst))'
     check(buf.count(needle)==1,needle)
-    reg.write_bytes(buf.replace(needle,b'x64_byte(192 | dst)'))
+    reg.write_bytes(buf.replace(needle,b'x64_byte(192 | physical_xmm(dst))'))
     variant=tree/('bad-encoder'+suffix)
     invoke([cc,'rebuild','-o',variant],tree)
     build(source(form),exe=variant,err='S324')

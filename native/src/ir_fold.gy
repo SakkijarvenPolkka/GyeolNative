@@ -1,0 +1,93 @@
+// Constants flow through immutable bindings and pure integer operations.
+// An unknown result, dynamic divisor, short circuit or potential trap never
+// becomes a compile-time value. In particular, multiplying a call by zero
+// cannot erase the call. The target and compiler both wrap at 64 bits.
+fn ir_integer_op(op:i64)->i64 {
+    if op == 43 { return IR_ADD; }
+    if op == 45 { return IR_SUB; }
+    if op == 42 { return IR_MUL; }
+    if op == 47 { return IR_DIV; }
+    if op == 37 { return IR_REM; }
+    if op == 38 { return IR_AND; }
+    if op == 124 { return IR_OR; }
+    if op == 94 { return IR_XOR; }
+    if op == 269 { return IR_SHL; }
+    if op == 270 { return IR_SAR; }
+    if op == 271 { return IR_SHR; }
+    return IR_UNKNOWN;
+}
+fn ir_evaluate(op:i64, x:i64, y:i64)->i64 {
+    if op == IR_ADD { return x+y; }
+    if op == IR_SUB { return x-y; }
+    if op == IR_MUL { return x*y; }
+    if op == IR_DIV { return x/y; }
+    if op == IR_REM { return x%y; }
+    if op == IR_AND { return x & y; }
+    if op == IR_OR { return x | y; }
+    if op == IR_XOR { return x ^ y; }
+    if op == IR_SHL { return x << y; }
+    if op == IR_SAR { return x >> y; }
+    return x >>> y;
+}
+
+fn ir_unary(op:i64, site:i64, ty:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let arg:i64 = get(C_IR_LAST);
+    let id:i64 = ir_emit(IRInst(op,arg,0,0,ty),site,site);
+    let operand:IRConst = ir_known(arg);
+    if operand.known != 0 {
+        if op == IR_NEG { return ir_fact(id,-operand.value); }
+        if op == IR_INVERT { return ir_fact(id,~operand.value); }
+        if op == IR_NOT { return ir_fact(id,operand.value ^ 1); }
+    }
+    return id;
+}
+
+fn ir_div_plan(site:i64, rhs:i64, divisor:i64, op:i64)->i64 {
+    if divisor == 0 || !divide_policy() { return 0; }
+    let info:IRInfo = ir_info(rhs);
+    if info.first != site+1 || info.end != here() { return 0; }
+    let at:i64 = ir_lookup(site,PLAN_DIVISOR,true);
+    if at == 0 { return 0; }
+    var ignored:i64 = put(at+4,here());
+    ignored = put(at+5,divisor);
+    ignored = put(at+6,op);
+    return put(C_WANT_OPTIMIZE,1);
+}
+
+fn ir_binary(op:i64, site:i64, left:i64, right:i64)->i64 {
+    if get(C_IR_MODE) != 1 || left == 0 || right == 0 { return 0; }
+    let first:i64 = get(ir_addr(left)+5);
+    let ty:i64 = get(ir_addr(left)+4);
+    if priority(op) <= 2 { return ir_opaque(first,2); }
+    if priority(op) <= 4 { return ir_emit(IRInst(IR_CMP,left,right,op,2),first,site); }
+    let kind_id:i64 = ir_integer_op(op);
+    if ty != 1 || kind_id == IR_UNKNOWN { return ir_opaque(first,ty); }
+    let id:i64 = ir_emit(IRInst(kind_id,left,right,op,ty),first,site);
+    let b:IRConst = ir_known(right);
+    if b.known == 0 || id == 0 { return id; }
+    if kind_id == IR_DIV || kind_id == IR_REM {
+        if b.value == 0 { return id; }
+        let planned:i64 = ir_div_plan(site,right,b.value,op);
+    }
+    let a:IRConst = ir_known(left);
+    if a.known != 0 {
+        let fact:i64 = ir_fact(id,ir_evaluate(kind_id,a.value,b.value));
+    }
+    return id;
+}
+
+fn ir_update(slot:i64, op:i64, rhs:i64, left:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let value:i64 = ir_binary(op,rhs-1,left,get(C_IR_LAST));
+    return ir_store(slot,rhs-2);
+}
+
+fn ir_quick_update(slot:i64, op:i64, rhs:i64, other:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let left:i64 = ir_read(rhs-2,slot);
+    var ignored:i64 = 0;
+    if other < 0 { ignored = ir_constant(rhs,1,1); }
+    else { ignored = ir_read(rhs,other); }
+    return ir_update(slot,op,rhs,left);
+}

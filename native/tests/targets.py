@@ -8,7 +8,8 @@ build=root/'build'
 win=sys.platform=='win32'
 compiler=build/('gyeol.exe' if win else 'gyeol-linux-x64')
 previous=len(sys.argv)==3 and sys.argv[1]=='--previous'
-if previous: compiler=Path(sys.argv[2]).resolve()
+stable=len(sys.argv)==3 and sys.argv[1]=='--stable'
+if previous or stable: compiler=Path(sys.argv[2]).resolve()
 else: assert len(sys.argv)==1
 assert platform.machine().lower() in ('amd64','x86_64')
 assert win or sys.platform=='linux'
@@ -143,13 +144,15 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     work=Path(folder)
     check_elf(build/'gyeol-linux-x64',False)
     print('Host',TARGET,'compiler',digest(compiler),flush=True)
-    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.16')
+    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.16')
     assert cc('explain','S305')['code']=='S305'
     assert cc('unknown',code=1)['code']=='S500'
     hashes={}
     for name,(libs,args,source,want) in cases.items():
         print('Example',name,flush=True)
         units=[root/'examples'/(name+'.gy')]+[root/'stdlib'/(n+'.gy') for n in libs]
+        if previous or stable:
+            units=[root/'tests'/'preview15-json.gy' if u.name=='json.gy' else u for u in units]
         cc('check-many' if libs else 'check',*units)
         for timed in (False,True):
             for system in ['linux-x64','windows-x64']:
@@ -176,13 +179,18 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
         return out
     legacy=json.loads((root/'docs'/'preview14-hashes.json').read_bytes())
     reference=json.loads((root/'docs'/'target-hashes.json').read_bytes())
-    assert legacy.keys()==reference.keys() and len(legacy)==40
-    assert {n for n in reference if legacy[n]!=reference[n]}=={
+    prior=json.loads((root/'docs'/'preview15-hashes.json').read_bytes())
+    assert legacy.keys()==prior.keys()==reference.keys() and len(legacy)==40
+    assert {n for n in prior if legacy[n]!=prior[n]}=={
         stem+flag+ext for stem in ('ledger','total','select','expressions','linebytes')
         for flag in ('','-time') for ext in ('.elf','.exe')}
+    if stable: reference=prior
     if previous: reference=legacy
     assert hashes==reference,[(k,v,reference.get(k)) for k,v in hashes.items() if reference.get(k)!=v]
     print('Cross-host parity: all',len(hashes),'images match the reference bytes',flush=True)
+    if stable:
+        print(json.dumps(dict(previous='f420e85',host=TARGET,passed=tests,programs=len(hashes))))
+        sys.exit(0)
     if previous:
         # Older lookup preferred whichever equally close declaration was last.
         choices=[]

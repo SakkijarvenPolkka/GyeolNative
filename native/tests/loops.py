@@ -1,0 +1,167 @@
+"""Generated data-flow, liveness and escape tests with independent oracles."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from random import Random
+import json,sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from variants import root,cc,host,suffix,invoke,policies,inspect_loop
+
+count=0
+serial=0
+def check(ok,detail=''):
+    global count
+    assert ok,detail
+    count+=1
+def build(compiler,source):
+    global serial
+    path=work/'case.gy'
+    path.write_bytes(source.encode())
+    serial+=1
+    out=work/(str(serial)+suffix)
+    invoke([compiler,'build',path,'-o',out],work)
+    index=json.loads(invoke([compiler,'inspect',path,'--symbols'],work).stdout)
+    return out,{f['name']:f['machine']['ir'] for f in index['functions']}
+def run(out,*args,code=0):
+    done=invoke([out,*map(str,args)],work,code)
+    return done.stdout.replace(b'\r\n',b'\n'),done.stderr
+def wrap(x): return (x+2**63)%2**64-2**63
+def calc(x,op,y):
+    if op=='/': return (-1 if (x<0)!=(y<0) else 1)*(abs(x)//abs(y))
+    if op=='%': return x-calc(x,'/',y)*y
+    return wrap({'+':x+y,'-':x-y,'*':x*y,'&':x&y,'|':x|y,'^':x^y,
+                 '<<':x<<(y&63),'>>':x>>(y&63),'>>>':(x%(2**64))>>(y&63)}[op])
+def dump(values):
+    return b''.join(str(v).encode()+b'\n' for v in values)
+
+def generate(rng,name,size):
+    # Observe every home after leaving the loop, including evicted locals.
+    # Bodies contain carries, repeated reads and reordered operands.
+    initial=[rng.randrange(-2**63,2**63) for _ in range(size)]
+    mutations=[];expressions=[]
+    for _ in range(9):
+        dst,a,b,c=[rng.randrange(size) for _ in range(4)]
+        if rng.randrange(3)==0: b=dst
+        op1=rng.choice(['+','-','*','^','&','|','<<','>>','>>>','/','%'])
+        op2=rng.choice(['+','-','*','^','&','|','<<','>>','>>>'])
+        d=rng.choice([3,7,-13,127,128,512,1000003,2**62+1,-2**63])
+        rhs=str(d) if op1 in ('/','%') else f'a{b}'
+        mutations.append((dst,a,b,c,op1,op2,d))
+        expressions.append(f'a{dst}=(a{a}{op1}{rhs}){op2}(a{c}+(n*17+3));')
+    def reference(n):
+        a=initial[:]
+        for _ in range(n):
+            for dst,left,b,c,op1,op2,d in mutations:
+                right=d if op1 in ('/','%') else a[b]
+                intermediate=wrap(calc(a[left],op1,right))
+                a[dst]=calc(intermediate,op2,wrap(a[c]+n*17+3))
+        return a+[max(0,n)]
+    init=''.join(f'var a{i}={x};' for i,x in enumerate(initial))
+    body=''.join(expressions)
+    show=''.join(f'print(a{i});' for i in range(size))+'print(it);'
+    if rng.randrange(2): loop='while (it<n){'+body+'it+=1;}'
+    else: loop='for i in 0..n{'+body+'it+=1;}'
+    return 'fn '+name+'(n:i64){'+init+'var it=0;'+loop+show+'}',reference
+
+with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
+    work=Path(name)
+    prof=policies(work,dict(plain=['loop'],noHoist=['hoist'],noPromote=['promote'],immutable=['builder']))
+    rng=Random(711001)
+    records=0
+    for batch in range(4):
+        cases=[generate(rng,f'f{i}',rng.randint(3,19)) for i in range(14)]
+        sizes=[-1,0,1,2,5,13]
+        source='\n'.join(p[0] for p in cases)+'\nfn main(){'
+        expected=[]
+        for n in sizes:
+            for i,(_,model) in enumerate(cases):
+                expected.extend(model(n))
+                source+=f'f{i}({n});'
+        source+='}'
+        records+=len(expected)
+        for compiler in [cc,prof['plain'],prof['noHoist'],prof['noPromote']]:
+            out,index=build(compiler,source)
+            for i in range(len(cases)):
+                stats=index[f'f{i}']
+                check(stats['scheduledLoops']==int(compiler!=prof['plain']),(i,stats,cases[i][0]))
+                if compiler==cc: check(stats['flags']&8,stats)
+            result,stderr=run(out)
+            actual=list(map(int,result.splitlines()))
+            if actual!=expected:
+                j=next((j for j,(a,b) in enumerate(zip(actual,expected)) if a!=b),-1)
+                raise AssertionError((batch,compiler.name,j,actual[j],expected[j]))
+            check(not stderr)
+    fb=(root/'bench/feedback.gy').read_text('utf8')
+    needle='for i in 0..n { x = step(x, delta, shield); }'
+    assert fb.count(needle)==1
+    original,_=build(cc,fb)
+    inputs=[-1,0,1,3,5003,1000000]
+    expected={n:int(run(original,n)[0]) for n in inputs}
+    check(expected[1000000]==7739537090569611174)
+    for body in ['x = step(x, delta, shield);cnt+=1;',
+                 'cnt=cnt+1;x=(step((x),delta,(shield)));',
+                 'let q=i+1;x=step(x,delta,shield);cnt=q;',
+                 'cnt+=1;x=step(x, delta, shield);']:
+        text=fb.replace(needle,'var cnt=0; for i in 0..n{'+body+'} assert(cnt==max(0,n));')
+        out,index=build(cc,text)
+        info=inspect_loop(out,bytes.fromhex('660ffdc1660fd9c2'))
+        check(index['main']['scheduledLoops']==1 and index['main']['flags']&4,index)
+        check(info['calls']==0 and info['loopBytes']<=45,info)
+        for n in inputs: check(int(run(out,n)[0])==expected[n])
+    other=fb.replace(needle,'var a=0; var k=0;while n>a {k+=3; x=step(x,delta,shield);a+=2;} assert(k==3*((max(n,0)+1)/2));')
+    app,index=build(cc,other)
+    check(index['main']['flags']&4,index)
+    for n in (0,1,3,100): check(run(app,n)==run(original,(n+1)//2))
+    # Two independent verified register leaves, four immutable operands and
+    # two accumulators. Different physical XMM assignments, all outputs live.
+    source=fb[:fb.index('fn main')]+'''
+fn main(n:i64){
+    var x=[70000;8];var y=[-9;8]
+    let a=[3;8];let b=[1;8];let c=[17;8];let d=[5;8]
+    for j in 0..n{x=step(x,a,b);y=step(y,c,d)}
+    print(x[3]);print(y[0])
+}'''
+    out,index=build(cc,source)
+    check(index['main']['flags']&4,index)
+    for n in [-3,0,1,2,97,5000]:
+        x,y=70000,-9
+        for i in range(n):
+            x=max(0,(x+3)%65536-1);y=max(0,(y+17)%65536-5)
+        check(run(out,n)[0]==dump([x,y]),(n,x,y))
+    # Use the scalar result of an input array and verify true fallback.
+    for change in ('x=step(x,x,shield);','x=step(x,delta,shield);print(x[0]);',
+                   'x=step(x,delta,shield);if i==2{break;}',
+                   'x=step(x,delta,shield);let z=x[i];'):
+        out,index=build(cc,fb.replace(needle,'for i in 0..n{'+change+'}'))
+        check(not index['main']['flags']&4,index)
+        if 'x[i]' in change: check(run(out,10,code=2)[1].startswith(b'R007 '))
+    # Invariant prefix, unrelated statements, conditions and a later write.
+    text='''fn main(n:i64){
+        var s="시작"
+        let old=s
+        var k=0
+        for i in 0..n{
+            if i%3==0{continue}
+            if i%2==0{s=(str_concat((s),"a"))}else{s=str_concat(s,"🙂")}
+            k+=1
+        }
+        print(old);print(k);print(codepoint_count(s));print(byte_len(s))
+    }'''
+    out,index=build(cc,text)
+    check(index['main']['flags']&2,index)
+    plain,ref=build(prof['immutable'],text)
+    check(not ref['main']['flags']&2,ref)
+    for n in (-1,0,1,2,13,43,200000):
+        v='시작'+''.join('a' if i%2==0 else '🙂' for i in range(n) if i%3)
+        want='시작\n'.encode()+dump([len(v)-2,len(v),len(v.encode())])
+        check(run(out,n)[0]==want)
+        if n<100: check(run(plain,n)==run(out,n))
+    check(run(plain,200000,code=2)[1].startswith(b'R014 '))
+    for test in ['let old=s;','if s=="a"{break;}','print(s);','let k=byte_len(s);',
+                 'if i==2{s="earlier"}','let saved=box(s);','let d=str_concat(s,s);',
+                 'if true{let t=s;}','if i==1{return s}']:
+        fn='struct Box{v:str} fn box(x:str)=Box(x);fn build(n:i64)->str{var s="a";for i in 0..n{'+test+'s=str_concat(s,"b");}s}fn main(){print(build(4))}'
+        out,index=build(cc,fn)
+        ref,_=build(prof['immutable'],fn)
+        check(not index['build']['flags']&2,(test,index))
+        check(run(out)==run(ref))
+    print(json.dumps(dict(host=host,passed=count,generatedValues=records,seed=711001)))

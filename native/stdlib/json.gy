@@ -12,8 +12,8 @@ fn json_quad(s: str, start: i64) -> [i64; 2] {
         let c: i64 = text_at(s, i);
         var digit: i64 = -1;
         if decimal_digit(c) { digit = c - 48; }
-        if c >= 65 && c <= 70 { digit = c - 55; }
-        if c >= 97 && c <= 102 { digit = c - 87; }
+        if c >= 'A' && c <= 'F' { digit = c - 'A' + 10; }
+        if c >= 'a' && c <= 'f' { digit = c - 'a' + 10; }
         if digit == -1 { return [-1, i]; }
         value = 16 * value + digit;
     }
@@ -25,23 +25,23 @@ fn json_string(s: str, start: i64) -> [i64; 4] {
     var length: i64 = 0;
     while pos < codepoint_count(s) {
         let c: i64 = codepoint_at(s, pos);
-        if c == 34 { return [0, pos + 1, 4, length]; }
+        if c == '"' { return [0, pos + 1, 4, length]; }
         if c < 32 { return json_error(5, pos); }
         pos += 1;
         length += 1;
-        if c != 92 { continue; }
+        if c != '\\' { continue; }
         let e: i64 = text_at(s, pos);
-        if e == 34 || e == 92 || e == 47 || e == 98 || e == 102 || e == 110 || e == 114 || e == 116 {
+        if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
             pos += 1;
             continue;
         }
-        if e != 117 { return json_error(6, pos); }
+        if e != 'u' { return json_error(6, pos); }
         let first: [i64; 2] = json_quad(s, pos + 1);
         if first[0] < 0 { return json_error(7, first[1]); }
         if first[0] >= 56320 && first[0] <= 57343 { return json_error(7, pos - 1); }
         pos = first[1];
         if first[0] >= 55296 && first[0] < 56320 {
-            if text_at(s, pos) != 92 || text_at(s, pos + 1) != 117 { return json_error(7, pos); }
+            if text_at(s, pos) != '\\' || text_at(s, pos + 1) != 'u' { return json_error(7, pos); }
             let second: [i64; 2] = json_quad(s, pos + 2);
             if second[0] < 0 { return json_error(7, second[1]); }
             if second[0] < 56320 || second[0] > 57343 { return json_error(7, pos); }
@@ -59,22 +59,22 @@ fn json_digits(s: str, start: i64) -> i64 {
 
 fn json_number(s: str, start: i64) -> [i64; 4] {
     var p: i64 = start;
-    if text_at(s, p) == 45 { p += 1; }
+    if text_at(s, p) == '-' { p += 1; }
     if !decimal_digit(text_at(s, p)) { return json_error(8, p); }
-    if text_at(s, p) == 48 {
+    if text_at(s, p) == '0' {
         p += 1;
         if decimal_digit(text_at(s, p)) { return json_error(8, p); }
     } else {
         p = json_digits(s, p);
     }
-    if text_at(s, p) == 46 {
+    if text_at(s, p) == '.' {
         p += 1;
         if !decimal_digit(text_at(s, p)) { return json_error(8, p); }
         p = json_digits(s, p);
     }
-    if text_at(s, p) == 101 || text_at(s, p) == 69 {
+    if text_at(s, p) == 'e' || text_at(s, p) == 'E' {
         p += 1;
-        if text_at(s, p) == 43 || text_at(s, p) == 45 { p += 1; }
+        if text_at(s, p) == '+' || text_at(s, p) == '-' { p += 1; }
         if !decimal_digit(text_at(s, p)) { return json_error(8, p); }
         p = json_digits(s, p);
     }
@@ -90,19 +90,19 @@ fn json_literal(s: str, start: i64, word: str, kind: i64) -> [i64; 4] {
 
 fn json_container(s: str, start: i64, depth: i64, object: bool) -> [i64; 4] {
     if depth >= 64 { return json_error(10, start); }
-    var stop: i64 = 93;
+    var stop: i64 = ']';
     var kind: i64 = 5;
-    if object { stop = 125; kind = 6; }
+    if object { stop = '}'; kind = 6; }
     var p: i64 = text_skip_space(s, start + 1);
     var count: i64 = 0;
     if text_at(s, p) == stop { return [0, p + 1, kind, 0]; }
     while true {
         if object {
-            if text_at(s, p) != 34 { return json_error(2, p); }
+            if text_at(s, p) != '"' { return json_error(2, p); }
             let key: [i64; 4] = json_string(s, p);
             if key[0] != 0 { return key; }
             p = text_skip_space(s, key[1]);
-            if text_at(s, p) != 58 { return json_error(3, p); }
+            if text_at(s, p) != ':' { return json_error(3, p); }
             p += 1;
         }
         let item: [i64; 4] = json_value(s, p, depth + 1);
@@ -111,7 +111,7 @@ fn json_container(s: str, start: i64, depth: i64, object: bool) -> [i64; 4] {
         p = text_skip_space(s, item[1]);
         let c: i64 = text_at(s, p);
         if c == stop { return [0, p + 1, kind, count]; }
-        if c != 44 { return json_error(4, p); }
+        if c != ',' { return json_error(4, p); }
         p = text_skip_space(s, p + 1);
     }
     return json_error(4, p);
@@ -120,12 +120,12 @@ fn json_container(s: str, start: i64, depth: i64, object: bool) -> [i64; 4] {
 fn json_value(s: str, start: i64, depth: i64) -> [i64; 4] {
     let p: i64 = text_skip_space(s, start);
     let c: i64 = text_at(s, p);
-    if c == 123 || c == 91 { return json_container(s, p, depth, c == 123); }
-    if c == 34 { return json_string(s, p); }
-    if c == 45 || decimal_digit(c) { return json_number(s, p); }
-    if c == 110 { return json_literal(s, p, "null", 1); }
-    if c == 116 { return json_literal(s, p, "true", 2); }
-    if c == 102 { return json_literal(s, p, "false", 2); }
+    if c == '{' || c == '[' { return json_container(s, p, depth, c == '{'); }
+    if c == '"' { return json_string(s, p); }
+    if c == '-' || decimal_digit(c) { return json_number(s, p); }
+    if c == 'n' { return json_literal(s, p, "null", 1); }
+    if c == 't' { return json_literal(s, p, "true", 2); }
+    if c == 'f' { return json_literal(s, p, "false", 2); }
     return json_error(1, p);
 }
 

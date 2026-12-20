@@ -1,0 +1,148 @@
+// Direct encoding of allocated integer operations. Scratch registers
+// are disjoint from the linear-scan bank. Frame locations have explicit
+// limits. No index is ever accepted from application source as an address.
+fn frame_displacement(place:i64)->i64 {
+    if place >= 0 || place < -123 { return -1; }
+    return 32+(-place-1)*8;
+}
+
+fn x64_literal(reg:i64, value:i64)->i64 {
+    if reg < 0 || reg > 15 { return x64_byte(-1); }
+    if value == 0 { return x64_rr(49,reg,reg); }
+    var ignored:i64 = x64_byte(72 | (reg >> 3));
+    ignored = x64_byte(184 | (reg & 7));
+    return x64_le(value,8);
+}
+
+fn loop_move(dst:i64, src:i64, constant:i64)->i64 {
+    if dst > 15 || src > LOOP_IMMEDIATE || dst < -123 || src < -123 { return x64_byte(-1); }
+    if dst == src { return pc(); }
+    var ignored:i64 = 0;
+    if dst < 0 {
+        var reg:i64 = src;
+        if src == LOOP_IMMEDIATE { ignored = x64_literal(0,constant); reg = 0; }
+        if src < 0 { ignored = x64_mem(139,0,4,frame_displacement(src)); reg = 0; }
+        return x64_mem(137,reg,4,frame_displacement(dst));
+    }
+    if src < 0 { return x64_mem(139,dst,4,frame_displacement(src)); }
+    if src == LOOP_IMMEDIATE { return x64_literal(dst,constant); }
+    return x64_rr(137,dst,src);
+}
+
+fn integer_rr(op:i64, dst:i64, src:i64)->i64 {
+    if op == IR_ADD { return x64_rr(1,dst,src); }
+    if op == IR_SUB { return x64_rr(41,dst,src); }
+    if op == IR_AND { return x64_rr(33,dst,src); }
+    if op == IR_XOR { return x64_rr(49,dst,src); }
+    if op == IR_OR { return x64_rr(9,dst,src); }
+    if op != IR_MUL { return x64_byte(-1); }
+    // IMUL r64,r/m64 uses the opposite ModRM operand direction.
+    var ignored:i64 = x64_byte(72 | ((dst >> 3) << 2) | (src >> 3));
+    ignored = x64_byte(15);
+    ignored = x64_byte(175);
+    return x64_byte(192 | ((dst & 7) << 3) | (src & 7));
+}
+
+fn integer_imm(op:i64, dst:i64, value:i64)->i64 {
+    if value < -2147483648 || value > 2147483647 {
+        let ready:i64 = x64_literal(10,value);
+        return integer_rr(op,dst,10);
+    }
+    var width:i64 = 4;
+    var code:i64 = 129;
+    if value >= -128 && value <= 127 { width = 1; code = 131; }
+    var group:i64 = 0;
+    if op == IR_SUB { group = 5; }
+    if op == IR_AND { group = 4; }
+    if op == IR_XOR { group = 6; }
+    if op == IR_OR { group = 1; }
+    if op == IR_MUL { code = code-24; group = dst; }
+    let encoded:i64 = x64_rr(code,dst,group);
+    return x64_le(value,width);
+}
+
+fn encoded_right(op:i64, dst:i64, right:i64)->i64 {
+    let where:i64 = loop_place(right);
+    let data:i64 = get(loop_row(right)+3);
+    if op >= IR_SHL && op <= IR_SHR {
+        var group:i64 = 4;
+        if op == IR_SAR { group = 7; }
+        if op == IR_SHR { group = 5; }
+        if where == LOOP_IMMEDIATE { return x64_shift(dst,group,data & 63); }
+        let count:i64 = loop_move(1,where,0);
+        return x64_rr(211,dst,group);
+    }
+    if where == LOOP_IMMEDIATE { return integer_imm(op,dst,data); }
+    if where < 0 {
+        let loaded:i64 = loop_move(10,where,0);
+        return integer_rr(op,dst,10);
+    }
+    return integer_rr(op,dst,where);
+}
+
+fn scalar_inst(id:i64)->i64 {
+    let ins:LoopOp = loop_op(id);
+    if ins.op == IR_READ || ins.op == IR_CONST { return 0; }
+    let out:i64 = loop_place(id);
+    let lhs:i64 = loop_place(ins.left);
+    let data:i64 = get(loop_row(ins.left)+3);
+    if ins.op == IR_STORE || ins.op == IR_BIND { return loop_move(out,lhs,data); }
+    var dst:i64 = out;
+    // x = y - x needs the original right operand up to the subtraction,
+    // even if the allocator can expire it at this instruction.
+    if out < 0 || (ins.right != 0 && out == loop_place(ins.right) && out != lhs) { dst = 0; }
+    if ins.op == IR_DIV || ins.op == IR_REM { dst = 0; }
+    var ignored:i64 = loop_move(dst,lhs,data);
+    if ins.op == IR_NEG { ignored = x64_rr(247,dst,3); }
+    else {
+        if ins.op == IR_INVERT { ignored = x64_rr(247,dst,2); }
+        else {
+            if ins.op == IR_DIV || ins.op == IR_REM {
+                ignored = divide_constant(ins.data,get(loop_row(ins.right)+3));
+                ignored = ir_note(6,1);
+            } else {
+                ignored = encoded_right(ins.op,dst,ins.right);
+            }
+        }
+    }
+    return loop_move(out,dst,0);
+}
+
+// Late hot locals may displace an early declaration. Its ordinary stack
+// home is unused while it lives in a register. Save and restore just the
+// displaced homes. Preserve every outside local across the parallel move.
+fn loop_homes(header:LoopHeader, preload:bool)->i64 {
+    var i:i64 = 0;
+    var ignored:i64 = 0;
+    while i < 7 {
+        let reg:i64 = reg_home(i);
+        let late:i64 = get(alloc_reg(reg))-1;
+        if late >= 7 {
+            if preload {
+                if i < header.active { ignored = loop_move(-1-i,reg,0); }
+                if late < header.active { ignored = loop_move(reg,-1-late,0); }
+            } else {
+                if late < header.active && (header.written & (1 << late)) != 0 {
+                    ignored = loop_move(-1-late,reg,0);
+                }
+                if i < header.active { ignored = loop_move(reg,-1-i,0); }
+            }
+        }
+        i = i+1;
+    }
+    return 0;
+}
+fn loop_backedge(header:LoopHeader, entry:i64)->i64 {
+    let counter:i64 = slot_place(header.counter);
+    var left:i64 = counter;
+    var right:i64 = slot_place(header.limit);
+    var ignored:i64 = 0;
+    if left < 0 { ignored = loop_move(0,left,0); left = 0; }
+    if header.step == 0 {
+        ignored = integer_imm(IR_ADD,left,1);
+        ignored = loop_move(counter,left,0);
+    }
+    if right < 0 { ignored = loop_move(10,right,0); right = 10; }
+    ignored = x64_rr(57,left,right);
+    return fix(emit(916,0),entry);
+}

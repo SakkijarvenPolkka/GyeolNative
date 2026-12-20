@@ -1,71 +1,165 @@
-// A small loop idiom. There is no observable intermediate version of s:
-// it is freshly declared empty, not used by a bound, and the entire body is
-// one or more s = str_concat(s, expression) statements. The appended part
-// must never read s. Reject shadowed str_concat, extra reads and aliases.
-// Other loops keep ordinary, immutable string semantics.
-fn accumulator_candidate(start:i64)->i64 {
-    var literal:i64 = start - 1;
-    if tk(literal) == 59 { literal = literal - 1; }
-    if literal < 3 || tk(literal) != 3 || token_end(literal) - pos(literal) != 2 || tk(literal - 1) != 61 { return -1; }
-    var symbol:i64 = literal - 2;
-    if word_is(symbol, 12) && tk(symbol - 1) == 58 { symbol = symbol - 2; }
-    if symbol < 1 || tk(symbol) != 1 || tk(symbol - 1) != 302 { return -1; }
-    let slot:i64 = find_local(symbol);
-    if slot < 0 || get(binding(slot) + 1) != 3 || get(binding(slot) + 2) == 0 { return -1; }
-    var p:i64 = start + 1;
-    while p < get(C_END_TOKEN) && tk(p) != 123 {
-        if tk(p) == 1 && same(p, symbol) { return -1; }
-        p = p + 1;
-    }
-    p = p + 1;
-    let first:i64 = p;
-    while p < get(C_END_TOKEN) && tk(p) != 125 {
-        if p + 7 > get(C_END_TOKEN) || tk(p) != 1 || !same(p, symbol) || tk(p + 1) != 61 { return -1; }
-        if !builtin_call(p + 2, 31) { return -1; }
-        if tk(p + 4) != 1 || !same(p + 4, symbol) || tk(p + 5) != 44 { return -1; }
-        p = p + 6;
-        var depth:i64 = 1;
-        while p < get(C_END_TOKEN) && depth != 0 {
-            if tk(p) == 1 && same(p, symbol) { return -1; }
-            if tk(p) == 123 || tk(p) == 125 { return -1; }
-            if tk(p) == 40 { depth = depth + 1; }
-            if tk(p) == 41 { depth = depth - 1; }
-            p = p + 1;
+// A local may be represented by a builder only between two loop edges
+// where no intermediate text value is observable. The proof consumes
+// resolved IR, including uses hidden in arguments and short-circuit arms.
+// A constructor, qualified call or user override never becomes IR_CONCAT.
+fn builder_policy()->bool { return true; }
+
+fn ir_appended(id:i64, slot:i64)->bool {
+    let store:IRInst = ir_node(id);
+    if store.op != IR_STORE || store.ty != 3 || store.data != slot || store.left == 0 { return false; }
+    let concat:IRInst = ir_node(store.left);
+    if concat.op != IR_CONCAT || concat.left == 0 { return false; }
+    let source:IRInst = ir_node(concat.left);
+    return source.op == IR_READ && source.data == slot && source.ty == 3;
+}
+
+// Match definitions to uses, not source text. Every store needs exactly
+// one distinct read of the same binding, exclusively as the concat prefix.
+// The RHS may allocate, print, branch, or call arbitrary checked functions.
+fn ir_accumulator(begin:i64, end:i64, slot:i64)->bool {
+    var reads:i64 = 0;
+    var writes:i64 = 0;
+    var i:i64 = begin+1;
+    while i < end {
+        let ins:IRInst = ir_node(i);
+        if ins.op == IR_LOOP { return false; }
+        if ins.data == slot {
+            if ins.op == IR_READ {
+                let use:IRInfo = ir_info(i);
+                if use.uses != 1 || use.last >= end { return false; }
+                let parent:IRInst = ir_node(use.last);
+                if parent.op != IR_CONCAT || parent.left != i { return false; }
+                reads = reads+1;
+            }
+            if ins.op == IR_STORE {
+                if !ir_appended(i,slot) { return false; }
+                let observed:IRInfo = ir_info(ins.left);
+                if observed.uses != 1 || observed.last != i { return false; }
+                writes = writes+1;
+            }
         }
-        if !boundary(p) { return -1; }
-        if tk(p) == 59 { p = p + 1; }
+        i = i+1;
     }
-    if p == first || tk(p) != 125 { return -1; }
-    return slot;
+    return reads == writes && writes > 0;
 }
 
-fn lower_range()->i64 {
-    let start:i64 = here();
-    let slot:i64 = accumulator_candidate(start);
-    if slot < 0 { return range_loop(); }
-    let status:i64 = start_builder(start);
-    if status < 0 { return status; }
-    var ignored:i64 = emit(64 + slot, 0);
-    ignored = put(C_TEXT_ACCUMULATOR, slot + 1);
-    let loop_result:i64 = range_loop();
-    ignored = put(C_TEXT_ACCUMULATOR, 0);
-    if loop_result < 0 { return loop_result; }
-    ignored = emit(32 + slot, 0);
-    ignored = emit(1056, 0);
-    ignored = service_invoke(11, start);
-    ignored = emit(64 + slot, 0);
-    return loop_result;
+fn ir_install_builder(begin:i64, end:i64, slot:i64)->i64 {
+    let head:IRInfo = ir_info(begin);
+    var i:i64 = begin+1;
+    var ignored:i64 = 0;
+    // Install the loop key last. A saturated table cannot authorize a
+    // partial transformation or a single append outside its parent loop.
+    while i < end {
+        let ins:IRInst = ir_node(i);
+        if ins.op == IR_STORE && ins.data == slot {
+            let concat:IRInfo = ir_info(ins.left);
+            let append_at:i64 = ir_lookup(concat.site,PLAN_APPEND,true);
+            if append_at == 0 { return 0; }
+            ignored = put(append_at+4,head.site);
+        }
+        i = i+1;
+    }
+    let loop_key:i64 = ir_lookup(head.site,PLAN_BUILDER,true);
+    if loop_key == 0 { return 0; }
+    ignored = put(loop_key+4,slot+1);
+    ignored = put(C_IR_BUILDER_NEED,1);
+    ignored = put(C_WANT_OPTIMIZE,1);
+    return 1;
 }
-
-fn accumulate(slot:i64, at:i64)->i64 {
-    var ignored:i64 = put(C_TOKEN_CURSOR, at + 6);
-    let part:i64 = builder_argument(at + 2, 0, 2);
-    if part < 0 { return part; }
-    if kind() == 44 { return arity_error(at + 2, 2); }
-    if !take(41) || !terminator() { return missing(); }
-    ignored = emit(1057, 0);
-    ignored = emit(32 + slot, 0);
-    ignored = emit(1056, 0);
-    ignored = service_invoke(9, at + 2);
+fn ir_text_loop(begin:i64, words:i64)->i64 {
+    if !builder_policy() || words+5 > 4480 { return 0; }
+    let aux:i64 = ir_value(begin);
+    // A for loop evaluates both bounds before installing the descriptor.
+    // A general while loop may inspect the accumulated string in its test.
+    if get(aux+4) != 0 { return 0; }
+    let end:i64 = get(aux+6);
+    let active:i64 = get(aux+5);
+    var i:i64 = begin+1;
+    var tried:i64 = 0;
+    while i < end {
+        let ins:IRInst = ir_node(i);
+        if ins.op == IR_STORE && ins.ty == 3 && ins.data < active {
+            let bit:i64 = 1 << ins.data;
+            if (tried & bit) == 0 {
+                if ir_accumulator(begin,end,ins.data) { return ir_install_builder(begin,end,ins.data); }
+                tried = tried | bit;
+            }
+        }
+        i = i+1;
+    }
     return 0;
+}
+
+fn ir_loops()->i64 {
+    var i:i64 = 1;
+    var words:i64 = get(C_FRAME_WORDS_USED);
+    while i <= get(C_IR_COUNT) {
+        if get(ir_addr(i)) == IR_LOOP {
+            let attempts:i64 = ir_note(9,1);
+            let scheduled:i64 = ir_plan_loop(i);
+            words = words+5*ir_text_loop(i,words);
+        }
+        i = i+1;
+    }
+    return 0;
+}
+fn install_builder_layout()->i64 {
+    if get(C_IR_BUILDER_NEED) == 0 { return 0; }
+    if get(C_IMAGE_LAYOUT) != 0 && get(C_HAS_FRAME_STORAGE) != 0 { return 0; }
+    var ignored:i64 = 0;
+    if get(C_IMAGE_LAYOUT) == 0 { ignored = put(C_IMAGE_LAYOUT,1); }
+    ignored = put(C_HAS_FRAME_STORAGE,1);
+    ignored = put(C_PACKED_IMAGE,1);
+    ignored = put(C_EXTENDED_TEXT,1);
+    return generate(0);
+}
+
+fn accumulator_begin(site:i64)->i64 {
+    if get(C_IR_MODE) != 2 || get(C_IR_ACC_SITE) != 0 { return 0; }
+    let key:i64 = ir_lookup(site,PLAN_BUILDER,false);
+    if key == 0 || get(key+4) == 0 { return 0; }
+    let frame:i64 = get(C_FRAME_WORDS_USED);
+    let status:i64 = start_builder(site);
+    if status < 0 { return status; }
+    var ignored:i64 = put(C_IR_ACC_SITE,site);
+    ignored = put(C_TEXT_ACCUMULATOR,frame+1);
+    return key;
+}
+
+// Keep the original immutable value in the variable until exit. Copy it
+// exactly once, at the first actual append, after evaluating both operands.
+// The descriptor counts puts even for empty strings.
+fn accumulator_append(name:i64, level:i64)->bool {
+    if get(C_IR_ACC_SITE) == 0 { return false; }
+    let link:i64 = ir_lookup(name,PLAN_APPEND,false);
+    if link == 0 || get(link+4) != get(C_IR_ACC_SITE) { return false; }
+    let frame:i64 = get(C_TEXT_ACCUMULATOR)-1;
+    var ignored:i64 = emit(1075,frame);
+    ignored = x64_mem(139,0,11,24);
+    let exists:i64 = emit(15,0);
+    ignored = x64_rr(137,1,11);
+    ignored = emit(416+level,0);
+    ignored = service_invoke(9,name);
+    ignored = fix(exists,pc());
+    ignored = emit(1075,frame);
+    ignored = x64_rr(137,1,11);
+    ignored = emit(416+level+1,0);
+    ignored = service_invoke(9,name);
+    ignored = emit(224+level,0);
+    return true;
+}
+
+fn accumulator_end(key:i64)->i64 {
+    if key == 0 { return 0; }
+    var ignored:i64 = emit(1075,get(C_TEXT_ACCUMULATOR)-1);
+    ignored = x64_mem(139,0,11,24);
+    let empty:i64 = emit(14,0);
+    ignored = x64_rr(137,1,11);
+    ignored = service_invoke(11,get(C_IR_ACC_SITE));
+    ignored = emit(64+get(key+4)-1,0);
+    ignored = fix(empty,pc());
+    ignored = put(C_IR_ACC_SITE,0);
+    ignored = put(C_TEXT_ACCUMULATOR,0);
+    let at:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
+    return put(at,get(at) | 2);
 }

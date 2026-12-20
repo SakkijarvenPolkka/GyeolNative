@@ -59,11 +59,22 @@ def report_details(a,linux):
     other=a.unique()
     get(A,MEM.C_ERROR_FORM); a.branch(A,cc.notEqual,5,other)
     string(',"span":{"start":'); number(MEM.C_SPAN_START); string(',"end":'); number(MEM.C_SPAN_END); string('}')
+    for code,helptext in [
+        (109,'Quote exactly one Unicode scalar or one escape in single quotes.'),
+        (201,'Check punctuation, braces and separators at this position.'),
+        (203,'Start a statement or return the final expression.'),
+        (204,'Supply an expression here.'),
+        (329,'Use a named field of a record.'),
+        (338,'End the binding with a semicolon before a negative result, or place subtraction on the preceding line.'),
+        (340,'Use direct self calls as entire returns and include a base case, or remove @tailrec.'),
+        (339,'Replace let mut with var. A let binding is immutable.')]:
+        nxt=a.unique(); get(A,MEM.C_QUERY_HINT); a.branch(A,cc.notEqual,code,nxt)
+        string(',"hint":"'+helptext+'"'); a.jump(done); a.mark(nxt)
     a.jump(done); a.mark(other)
     get(A,MEM.C_ERROR_FORM); a.branch(A,cc.notEqual,4,have_name)
     string(',"span":{"start":'); number(MEM.C_SPAN_START); string(',"end":'); number(MEM.C_SPAN_END); string('}')
     string(',"symbol":"main","expected_signature":"fn main([0..4 i64 | 1..4 str]) -> i64 | unit"')
-    string(',"hint":"Use homogeneous arguments, or main() with arg_count() and arg_text(i)."')
+    string(',"hint":"Return i64 for decimal output or unit for explicit output. Use homogeneous i64 or str arguments, or main() with arg_count() and arg_text(i)."')
     a.jump(done); a.mark(have_name)
     get(A,MEM.C_ERROR_WIDTH); a.zero(A,done); a.branch(A,cc.above,128,done)
     get(C,MEM.C_ERROR_NAME); a.add(C,A); a.cmp(C,R13); a.jumpIf(cc.above,done)
@@ -259,6 +270,16 @@ def inspect_symbols(a,linux):
         string(',"checkedFields":'); number(MEM.C_QUERY_CONTRACT)
         string('}'); a.jump(done); a.mark(skip); string('null'); a.mark(done)
         string(',"reservedWords":'); number(MEM.C_QUERY_WORDS)
+        string(',"tailTransfers":'); number(MEM.C_QUERY_TAIL)
+        string(',"ir":{"instructions":'); number(MEM.C_QUERY_IR_COUNT)
+        string(',"blocks":'); number(MEM.C_QUERY_IR_BLOCKS)
+        string(',"scheduledLoops":'); number(MEM.C_QUERY_IR_LOOPS)
+        string(',"unscheduledLoops":'); number(MEM.C_QUERY_IR_MISSES)
+        string(',"spillSlots":'); number(MEM.C_QUERY_IR_SPILLS)
+        string(',"inlinedCalls":'); number(MEM.C_QUERY_IR_INLINE)
+        string(',"constantDivisions":'); number(MEM.C_QUERY_IR_FOLDS)
+        string(',"flags":'); number(MEM.C_QUERY_IR_FLAGS)
+        string('}')
         string(',"lifetimes":{"textLoops":'); number(MEM.C_QUERY_REGIONS)
         string(',"retainingLoops":'); number(MEM.C_QUERY_RETAINED)
         string(',"ownerLoops":'); number(MEM.C_QUERY_LOCAL_OWNERS)

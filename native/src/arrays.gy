@@ -80,6 +80,9 @@ fn postfix(level: i64) -> i64 {
     if ty < 0 { return ty; }
     if kind() == 46 { return member(ty); }
     let bracket: i64 = here();
+    // A scalar cannot be indexed. A new line can begin a returned array.
+    // Keep multi-line subscripts valid for actual array values.
+    if kind() == 91 && !array_kind(ty) && !record_array(ty) && newline_before(here()) { return ty; }
     if !take(91) { return ty; }
     if !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
     var ignored: i64 = emit(128 + level, 0);

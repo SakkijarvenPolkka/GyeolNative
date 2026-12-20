@@ -23,6 +23,10 @@ def layout(text):
         raise ValueError('invalid type encoding')
     if fields['K_TEXT_CURSOR_OFFSET']!=524288+152 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232:
         raise ValueError('invalid cursor ABI')
+    scratch=[fields[k] for k in ('K_SAVED_RESULT','K_CALL_TEXT_MARK','K_TEST_TEXT_MARK',
+                                   'K_CALL_OWNER_MARK','K_RECORD_AREA')]
+    if fields['K_FRAME_TEMP_BASE']!=288 or scratch!=list(range(1016,1056,8)):
+        raise ValueError('overlapping or invalid activation ABI')
     ranges=[]
     for key in regions:
         start=fields['A_'+key]
@@ -38,7 +42,7 @@ def layout(text):
     for k,value in fields.items():
         if not k.startswith('C_'): continue
         length={'C_XMM_STATE':6,'C_CONTRACT_SEEN':8,'C_INLINE_ARGUMENTS':4,'C_SELECTOR_BYTES':257}.get(k,1)
-        if not any(start<=value and value+length<=end and name in ('CONTROL','QUERY_OUTPUT','SELECTOR')
+        if not any(start<=value and value+length<=end and name in ('CONTROL','QUERY_OUTPUT','SELECTOR','OPT_STATE')
                    for start,end,name in ranges):
             raise ValueError('invalid state cell '+k)
         for slot in range(value,value+length):

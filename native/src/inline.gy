@@ -1,47 +1,72 @@
-// The first complete pass validates the original program and its call graph.
-// During a second pass, signature + 12 refers to an eligible return expression.
-// Cell 8 holds the active signature; 12..15 map formals to caller local slots.
-// No accepted expression can call another function or observe an argument update.
-fn leaf_start(id: i64) -> i64 {
-    let base: i64 = signature(id);
-    if get(base + 1) == 0 || get(base + 1) > 4 || get(base + 2) == 0 { return 0; }
-    let first: i64 = get(base + 3) + 1;
-    var value:i64 = first;
-    if tk(first) == 306 { value = first + 1; }
-    var p:i64 = value;
-    while p < value + 25 {
-        let t:i64 = tk(p);
-        if get(metadata(id) + 3) != 0 {
-            if p == get(base + 31) + 1 || (p == get(base + 31) && t == 59) { return value; }
+// The complete checked control flow must reduce to one pure value tree.
+// Store the small IR in a per-function row. Later callers can pass any
+// evaluated arguments. No source is reparsed in the caller's namespace.
+const INLINE_CAP = 25;
+const INLINE_WIDTH = 5;
+fn inline_policy()->bool { return true; }
+fn ir_inline_row(id:i64)->i64 {
+    return region_row(Region(A_IR_INLINE,N_IR_INLINE,W_IR_INLINE),id);
+}
+fn inline_addr(base:i64, index:i64)->i64 {
+    if index <= 0 || index > INLINE_CAP { return -2147483648; }
+    return base+3+(index-1)*INLINE_WIDTH;
+}
+fn ir_scalar_leaf(id:i64)->i64 {
+    if !inline_policy() || id == 0 || get(C_IR_BLOCKS) != 1 || get(tail_info(id)) != 0 { return 0; }
+    let count:i64 = get(C_IR_COUNT);
+    if count < 2 || count > INLINE_CAP+1 { return 0; }
+    let last:IRInst = ir_node(count);
+    if last.op != IR_RETURN || last.left != count-1 || (last.ty != 1 && last.ty != 2) { return 0; }
+    let base:i64 = ir_inline_row(id);
+    let arity:i64 = get(signature(id)+1);
+    var ignored:i64 = 0;
+    var i:i64 = 1;
+    while i < count {
+        let ins:IRInst = ir_node(i);
+        let use:IRInfo = ir_info(i);
+        if use.uses != 1 || (ins.ty != 1 && ins.ty != 2) { return 0; }
+        if ins.op == IR_READ {
+            if ins.data < 0 || ins.data >= arity { return 0; }
+        } else {
+            if ins.op != IR_CONST && (ins.op < IR_NEG || ins.op > IR_CMP) { return 0; }
         }
-        if t == 125 && p == get(base + 31) { return value; }
-        if t == 59 {
-            if value != first && p + 1 == get(base + 31) { return value; }
-            return 0;
+        // Division is pure only when it cannot trap.
+        var arg:i64 = ins.data;
+        if ins.op == IR_DIV || ins.op == IR_REM {
+            let d:IRConst = ir_known(ins.right);
+            if d.known == 0 || d.value == 0 || !divide_policy() { return 0; }
+            arg = d.value;
         }
-        if t == 123 || t == 125 || t == 61 || (t >= 264 && t <= 268) || (t >= 300 && t <= 306) { return 0; }
-        // Keep each array record at one source site per pass. Indexing
-        // also has an observable trap and must stay in its original body.
-        if t == 91 { return 0; }
-        if t == 0 || (t == 1 && tk(p + 1) == 40) { return 0; }
-        if t == 47 || t == 37 {
-            if !borrow_leaf() || divisor_op(p + 1) == 0 { return 0; }
-        }
-        p = p + 1;
+        let dst:i64 = inline_addr(base,i);
+        ignored = put(dst,ins.op);
+        ignored = put(dst+1,ins.left);
+        ignored = put(dst+2,ins.right);
+        ignored = put(dst+3,arg);
+        ignored = put(dst+4,ins.ty);
+        i = i+1;
     }
-    return 0;
+    ignored = put(base,count-1);
+    ignored = put(base+1,arity);
+    return put(base+2,last.ty);
 }
 
-fn mark_leaves() -> bool {
-    var any: bool = false;
-    var id: i64 = 1;
+fn ir_summarize(id:i64)->i64 {
+    let closed:i64 = ir_close_block();
+    let plans:i64 = ir_loops();
+    return ir_scalar_leaf(id);
+}
+fn mark_leaves()->bool {
+    if !borrow_leaf() { return false; }
+    var any:bool = false;
+    var id:i64 = 1;
     while id < get(C_FUNCTION_COUNT) {
-        let start: i64 = leaf_start(id);
-        if start != 0 && get(signature(id) + 25) != 0 {
-            let ignored: i64 = put(signature(id) + 12, start);
+        let base:i64 = signature(id);
+        let summary:i64 = ir_inline_row(id);
+        if get(summary) > 0 && get(base+12) == 0 && get(base+25) != 0 {
+            let changed:i64 = put(base+12,summary);
             any = true;
         }
-        id = id + 1;
+        id = id+1;
     }
     return any;
 }
@@ -57,33 +82,32 @@ fn value_slot(name: i64) -> i64 {
     return -1;
 }
 
-// Actuals must all be bare, already bound names. In particular, never drop
-// or duplicate a call, trap, loop, literal expression or short-circuit operand.
-// Return zero to keep the ordinary ABI path. No code is emitted before the
-// entire argument list qualifies.
-fn try_leaf(base: i64, level: i64) -> i64 {
-    let start: i64 = get(base + 12);
-    if get(C_OPTIMIZE_PASS) == 0 || start <= 0 || get(C_INLINE_BASE) != 0 || level > 36 { return 0; }
-    var p: i64 = here();
-    var i: i64 = 0;
-    var ignored: i64 = 0;
-    while i < get(base + 1) {
-        if i > 0 {
-            if tk(p) != 44 { return 0; }
-            p = p + 1;
-        }
-        if tk(p) != 1 { return 0; }
-        let slot: i64 = find_local(p);
-        if slot < 0 { return 0; }
-        ignored = put(C_INLINE_ARGUMENTS + i, slot);
-        p = p + 1;
-        i = i + 1;
-    }
-    if tk(p) != 41 { return 0; }
-    ignored = put(C_INLINE_BASE, base);
-    ignored = put(C_TOKEN_CURSOR, start);
-    let ty: i64 = expression(1, level);
-    ignored = put(C_INLINE_BASE, 0);
-    ignored = put(C_TOKEN_CURSOR, p + 1);
-    return ty;
+// Arguments are captured in distinct expression words before entering
+// this routine. Unused arguments still run. Reloading a repeated argument
+// never replays an input operation, a trap or a side effect.
+fn inline_value(base:i64, id:i64, level:i64, temp:i64)->i64 {
+    if id < 1 || id > get(base) || temp >= 91 { return x64_byte(-1); }
+    let at:i64 = inline_addr(base,id);
+    let op:i64 = get(at);
+    let data:i64 = get(at+3);
+    if op == IR_CONST { return emit(0,data); }
+    if op == IR_READ { return emit(224+level+data,0); }
+    var ignored:i64 = inline_value(base,get(at+1),level,temp);
+    if op == IR_NEG { return emit(2,0); }
+    if op == IR_NOT { return emit(3,0); }
+    if op == IR_INVERT { return x64_rr(247,0,2); }
+    if op == IR_DIV { return divide_constant(47,data); }
+    if op == IR_REM { return divide_constant(37,data); }
+    ignored = emit(128+temp,0);
+    ignored = inline_value(base,get(at+2),level,temp+1);
+    ignored = emit(224+temp,0);
+    return binary_value(data,0);
+}
+fn inline_target(base:i64, level:i64)->i64 {
+    if get(C_IR_MODE) != 2 || get(C_STACK_GUARD) != 0 { return 0; }
+    let row_index:i64 = get(base+12);
+    if row_index < A_IR_INLINE || row_index >= A_IR_INLINE+W_IR_INLINE*N_IR_INLINE { return 0; }
+    if get(row_index) < 1 || get(row_index)>INLINE_CAP || get(row_index+1) != get(base+1) { return 0; }
+    if level+get(base+1)+get(row_index) > 91 { return 0; }
+    return row_index;
 }

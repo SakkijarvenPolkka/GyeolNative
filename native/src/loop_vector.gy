@@ -1,0 +1,142 @@
+// Loop-carried vector bindings are live across every backedge. Initialize
+// each unique value in order of first use, not declaration order. Their
+// intervals all overlap, so allocation fails closed above six distinct
+// vectors. Only XMM0..5 are volatile on both supported hosts.
+fn xmm_binding(index:i64)->i64 {
+    return region_row(Region(A_IR_XMM,N_IR_XMM,W_IR_XMM),index);
+}
+fn physical_xmm(index:i64)->i64 {
+    if get(C_IR_XMM_ACTIVE) == 0 { return index; }
+    return get(xmm_binding(index)+3);
+}
+
+fn load_xmm(index:i64, slot:i64, ty:i64)->i64 {
+    var ignored:i64 = emit(32+slot,0);
+    if ty == 6 {
+        // MOVDQU xmm,[rax+8]. The language record is not necessarily aligned.
+        ignored = x64_byte(243);
+        ignored = x64_byte(15);
+        ignored = x64_byte(111);
+        ignored = x64_byte(64 | (index << 3));
+        return x64_byte(8);
+    }
+    // PINSRW xmm,word [rax+8*(lane+1)],lane. No speculative high read.
+    var lane:i64 = 0;
+    while lane < 8 {
+        ignored = x64_byte(102);
+        ignored = x64_byte(15);
+        ignored = x64_byte(196);
+        ignored = x64_byte(64 | (index << 3));
+        ignored = x64_byte(8+8*lane);
+        ignored = x64_byte(lane);
+        lane = lane+1;
+    }
+    return 0;
+}
+fn pin_vectors(key:i64, header:LoopHeader)->i64 {
+    if header.vectors == 0 { return 0; }
+    var i:i64 = key+1;
+    var n:i64 = 0;
+    var ignored:i64 = 0;
+    while i <= key+header.count {
+        let ins:LoopOp = loop_op(i);
+        if ins.op == IR_READ && ins.ty != 1 && get(alloc_slot(ins.data)+5) == 0 {
+            if n >= N_IR_XMM { return fault(501,0); }
+            let at:i64 = xmm_binding(n);
+            ignored = put(at,ins.data);
+            ignored = put(at+1,ins.ty);
+            ignored = put(alloc_slot(ins.data)+5,n+1);
+            ignored = load_xmm(n,ins.data,ins.ty);
+            n = n+1;
+        }
+        i = i+1;
+    }
+    ignored = put(C_IR_XMM_TOTAL,n);
+    return 0;
+}
+
+fn loop_kernel(ins:LoopOp)->i64 {
+    let base:i64 = signature(ins.data);
+    if get(base+12) != -1 { return fault(501,0); }
+    // Keep the same conservative array budget as the checked call path.
+    let charged:i64 = reserve_array(ins.ty-4,ins.site);
+    if charged < 0 { return charged; }
+    var arg:i64 = ins.left;
+    var ignored:i64 = 0;
+    while arg > 0 {
+        let pair:LoopOp = loop_op(arg);
+        let actual:LoopOp = loop_op(pair.right);
+        let physical:i64 = get(alloc_slot(actual.data)+5)-1;
+        if physical < 0 || physical >= get(C_IR_XMM_TOTAL) { return fault(501,0); }
+        ignored = put(xmm_binding(pair.data)+3,physical);
+        arg = pair.left;
+    }
+    ignored = put(C_IR_XMM_ACTIVE,1);
+    let status:i64 = splice_vector(base);
+    ignored = put(C_IR_XMM_ACTIVE,0);
+    if status < 0 { return status; }
+    ignored = ir_note(5,1);
+    return 0;
+}
+
+fn write_vectors(header:LoopHeader)->i64 {
+    // Store XMM0 first. It can then serve as a scratch register when the
+    // existing checked unpacker writes back any other modified bindings.
+    var i:i64 = 0;
+    var ignored:i64 = 0;
+    while i < get(C_IR_XMM_TOTAL) {
+        let at:i64 = xmm_binding(i);
+        let slot:i64 = get(at);
+        if (header.outputs & (1 << slot)) != 0 {
+            if i != 0 { ignored = vector_emit(9,0,i); }
+            ignored = store_vector(get(at+1),get(A_LOCAL_ARRAYS+slot));
+        }
+        i = i+1;
+    }
+    return 0;
+}
+
+// The preheader is guarded. Zero-trip loops must preserve all 64 bits of
+// an original lane. No checked instruction may observe a truncated value
+// unless the corresponding kernel really executed in the source.
+fn emit_schedule(site:i64)->i64 {
+    if get(C_IR_MODE) != 2 { return 0; }
+    let plan:i64 = ir_lookup(site,PLAN_LOOP,false);
+    if plan == 0 || get(plan+4) <= 0 { return 0; }
+    let key:i64 = get(plan+4);
+    let header:LoopHeader = loop_header(key);
+    if get(C_ACTIVE_LOCALS) != header.active || header.resume <= site { return fault(501,0); }
+    if !allocate_loop(key) { return 0; }
+    let skip:i64 = vector_branch(header.counter,header.limit,0);
+    let preload:i64 = pin_vectors(key,header);
+    if preload < 0 { return preload; }
+    var ignored:i64 = loop_homes(header,true);
+    var i:i64 = key+1;
+    while i <= key+header.count {
+        if (loop_flags(i) & LOOP_PREHEADER) != 0 { ignored = scalar_inst(i); }
+        i = i+1;
+    }
+    let entry:i64 = pc();
+    i = key+1;
+    while i <= key+header.count {
+        let ins:LoopOp = loop_op(i);
+        if ins.op == IR_CALL {
+            let status:i64 = loop_kernel(ins);
+            if status < 0 { return status; }
+        } else {
+            if ins.ty == 1 && (loop_flags(i) & LOOP_PREHEADER) == 0 { ignored = scalar_inst(i); }
+        }
+        i = i+1;
+    }
+    ignored = loop_backedge(header,entry);
+    ignored = loop_homes(header,false);
+    ignored = write_vectors(header);
+    ignored = fix(skip,pc());
+    ignored = put(C_TOKEN_CURSOR,header.resume);
+    ignored = ir_note(2,1);
+    ignored = ir_note(4,get(C_IR_MAX_SPILL));
+    let flags:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
+    if header.vectors != 0 { ignored = put(flags,get(flags) | 4); }
+    if get(C_IR_LIFTED) != 0 { ignored = put(flags,get(flags) | 8); }
+    return 1;
+}

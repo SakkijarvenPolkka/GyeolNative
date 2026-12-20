@@ -141,7 +141,7 @@ fn boundary(index:i64)->bool {
     let next:i64 = tk(index);
     if next == 59 || next == 125 { return true; }
     if next != 1 && next != 301 && next != 302 && next != 303 && next != 305 && next != 306 &&
-            next != 2 && next != 3 && next != 307 && next != 308 && next != 40 && next != 33 && next != 126 { return false; }
+            next != 2 && next != 3 && next != 4 && next != 91 && next != 307 && next != 308 && next != 40 && next != 33 && next != 126 { return false; }
     return newline_before(index);
 }
 
@@ -158,7 +158,7 @@ fn finish_at(token:i64)->i64 {
 fn tail_value(first:i64)->bool {
     if get(C_BLOCK_DEPTH) != 1 { return false; }
     let t:i64 = tk(first);
-    if t != 1 && t != 2 && t != 3 && t != 307 && t != 308 && t != 40 && t != 91 && t != 33 && t != 45 && t != 126 { return false; }
+    if t != 1 && t != 2 && t != 3 && t != 4 && t != 307 && t != 308 && t != 40 && t != 91 && t != 33 && t != 45 && t != 126 { return false; }
     if t == 1 {
         var name:i64 = first;
         if tk(first + 1) == 46 && tk(first + 3) == 40 { name = first + 2; }
@@ -191,6 +191,7 @@ fn return_value(tail:bool)->i64 {
     let want:i64 = get(C_CURRENT_RESULT);
     var ty:i64 = 0;
     var ignored:i64 = 0;
+    if get(C_TAIL_ENABLED) != 0 { ignored = put(C_TAIL_PENDING,first); }
     if tail || (kind() != 59 && kind() != 125) {
         if want == 0 { return fail_at(317, first); }
         if want != 8192 { ignored = expect_at(first, want); }
@@ -215,6 +216,13 @@ fn return_value(tail:bool)->i64 {
     } else {
         if !terminator() { return missing(); }
     }
+    ignored = ir_return(first,ty);
+    if get(C_TAIL_ENABLED) != 0 {
+        ignored = put(C_TAIL_PENDING,0);
+        if get(C_TAIL_CALL) != 0 { return tail_transfer(); }
+        ignored = put(C_TAIL_BASES,get(C_TAIL_BASES)+1);
+    }
+    ignored = function_text_end();
     ignored = owner_checkpoint(false);
     ignored = fix(emit(13, 0), get(C_RETURN_TARGET));
     return 1;
@@ -279,7 +287,7 @@ fn equation_end(name:i64)->i64 {
             if p == first { return fail_at(204, p); }
             return p + 1;
         }
-        if t == 300 || t == 311 || t == 312 || t == 64 || (t == 1 && (word_is(p,103) || word_is(p,129)) && tk(p + 1) == 1) {
+        if t == 300 || t == 311 || t == 312 || t == 313 || t == 64 || (t == 1 && (word_is(p,103) || word_is(p,129)) && tk(p + 1) == 1) {
             if p == first || !newline_before(p) { return fail_at(201, p); }
             return p;
         }

@@ -7,7 +7,7 @@ WIN=sys.platform=='win32'
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
-    for opt,helptext in [('previous','24849fc host compiler'),('pre-fix','e3df2bb host compiler'),
+    for opt,helptext in [('stable','f420e85 host compiler'),('previous','24849fc host compiler'),('pre-fix','e3df2bb host compiler'),
                          ('review','db9ebfc host compiler'),('peer','d94f2d6 host compiler'),
                          ('vocab','local o200k_base vocabulary')]:
         cli.add_argument('--'+opt,type=Path,help=helptext)
@@ -41,13 +41,14 @@ def main():
                        cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
     tests=['targets','isolated' if WIN else 'isolated_linux','spec','diagnostics','assist','review',
            'kernels','contracts','services','reproduction','builders','textindex','residency','scale','pages',
-           'records','record_values','state_layout','bits','owners','lifetimes','usage','modules','compact','query','transactions','packages','evidence']
+           'records','record_values','language16','ir','loops','state_layout','bits','owners','lifetimes','usage','modules','compact','query','transactions','packages','evidence']
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')
     vocab=['--vocab',args.vocab.resolve()] if args.vocab else []
     if not vocab: skipped.append('sourceTokenCounts')
     execute('tokens','bench/tokens.py',*vocab)
     for name,path,script,opts in [('previous',args.previous,'tests/targets.py',['--previous']),
+                                  ('stable',args.stable,'tests/targets.py',['--stable']),
                                   ('preFix',args.pre_fix,'tests/reproduction.py',[]),
                                   ('reviewBaseline',args.review,'tests/review.py',['--baseline'])]:
         if path: execute(name,script,*opts,path.resolve(),category='baseline')

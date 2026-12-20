@@ -1,0 +1,118 @@
+// Basic blocks describe structured control flow. A block owns the half-open
+// instruction interval [first,end). Edges are fall-through, alternate, and
+// structured loop backedges. Opaque control transfers exclude a region from
+// instruction scheduling. They do not disable unrelated expression facts.
+struct IRBlock { first:i64, end:i64, yes:i64, no:i64, depth:i64, parent:i64 }
+fn ir_block_addr(id:i64)->i64 {
+    return region_row(Region(A_IR_BLOCKS,N_IR_BLOCKS,W_IR_BLOCKS),id);
+}
+fn ir_block_info(id:i64)->IRBlock {
+    let at:i64 = ir_block_addr(id);
+    return IRBlock(get(at),get(at+1),get(at+2),get(at+3),get(at+4),get(at+5));
+}
+fn ir_close_block()->i64 {
+    if get(C_IR_MODE) != 1 || get(C_IR_TRUNCATED) != 0 { return 0; }
+    return put(ir_block_addr(get(C_IR_BLOCK))+1,get(C_IR_COUNT)+1);
+}
+fn ir_open_block()->i64 {
+    if get(C_IR_MODE) != 1 || get(C_IR_TRUNCATED) != 0 { return 0; }
+    if get(C_IR_BLOCKS) != 0 { let closed:i64 = ir_close_block(); }
+    let block_id:i64 = get(C_IR_BLOCKS)+1;
+    if block_id >= N_IR_BLOCKS { return ir_give_up(); }
+    let at:i64 = ir_block_addr(block_id);
+    var ignored:i64 = put(at,get(C_IR_COUNT)+1);
+    ignored = put(at+1,get(C_IR_COUNT)+1);
+    ignored = put(at+2,0);
+    ignored = put(at+3,0);
+    ignored = put(at+4,get(C_LOOP_DEPTH));
+    ignored = put(at+5,get(C_IR_LOOP));
+    ignored = put(C_IR_BLOCKS,block_id);
+    ignored = put(C_IR_BLOCK,block_id);
+    return block_id;
+}
+fn ir_edge(from:i64, direction:i64, dest:i64)->i64 {
+    if from == 0 || dest == 0 || get(C_IR_MODE) != 1 { return 0; }
+    return put(ir_block_addr(from)+2+direction,dest);
+}
+fn ir_test(site:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let current:i64 = get(C_IR_BLOCK);
+    let branch:i64 = ir_emit(IRInst(IR_TEST,get(C_IR_LAST),0,0,2),site,site);
+    let yes:i64 = ir_edge(current,0,ir_open_block());
+    return current;
+}
+fn ir_else(test:i64, returns:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    var last:i64 = get(C_IR_BLOCK);
+    if returns != 0 { last = 0; }
+    let no:i64 = ir_edge(test,1,ir_open_block());
+    return last;
+}
+fn ir_join(test:i64, then_end:i64, returns:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let last:i64 = get(C_IR_BLOCK);
+    let join:i64 = ir_open_block();
+    var ignored:i64 = 0;
+    if returns == 0 { ignored = ir_edge(last,0,join); }
+    if test > 0 { ignored = ir_edge(test,1,join); }
+    ignored = ir_edge(then_end,0,join);
+    return ir_emit(IRInst(IR_JOIN,0,0,0,0),here(),here());
+}
+
+// Counter and limit identify already-resolved bindings. -1 marks a
+// condition with effects or a predicate not proved by the scheduler.
+struct LoopBounds { left:i64, right:i64 }
+fn ir_bounds(start:i64)->LoopBounds {
+    let id:i64 = get(C_IR_LAST);
+    if id == 0 { return LoopBounds(-1,-1); }
+    let test:IRInst = ir_node(id);
+    let span:IRInfo = ir_info(id);
+    if span.first != start || span.end != here() || test.op != IR_CMP { return LoopBounds(-1,-1); }
+    let left:IRInst = ir_node(test.left);
+    let right:IRInst = ir_node(test.right);
+    if left.op != IR_READ || right.op != IR_READ || left.ty != 1 || right.ty != 1 { return LoopBounds(-1,-1); }
+    if test.data == 60 { return LoopBounds(left.data,right.data); }
+    if test.data == 62 { return LoopBounds(right.data,left.data); }
+    return LoopBounds(-1,-1);
+}
+fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    var lhs:i64 = counter;
+    var rhs:i64 = limit;
+    if step == 1 {
+        let bounds:LoopBounds = ir_bounds(key);
+        lhs = bounds.left;
+        rhs = bounds.right;
+    }
+    let pre:i64 = get(C_IR_BLOCK);
+    let head:i64 = ir_open_block();
+    let entry:i64 = ir_edge(pre,0,head);
+    let site:i64 = here();
+    let loop_id:i64 = ir_emit(IRInst(IR_LOOP,0,0,lhs,1),site,key);
+    if loop_id == 0 { return 0; }
+    let aux:i64 = ir_value(loop_id);
+    var ignored:i64 = put(aux+2,get(C_IR_LOOP));
+    ignored = put(aux+3,rhs);
+    ignored = put(aux+4,step);
+    ignored = put(aux+5,get(C_ACTIVE_LOCALS));
+    ignored = put(C_IR_LOOP,loop_id);
+    ignored = ir_edge(head,0,ir_open_block());
+    return loop_id;
+}
+
+fn ir_leave_loop(loop_id:i64, terminal:i64)->i64 {
+    if loop_id == 0 || get(C_IR_TRUNCATED) != 0 { return 0; }
+    let aux:i64 = ir_value(loop_id);
+    let info:IRInfo = ir_info(loop_id);
+    let last:i64 = get(C_IR_BLOCK);
+    let latch:i64 = ir_open_block();
+    var ignored:i64 = 0;
+    if terminal == 0 { ignored = ir_edge(last,0,latch); }
+    let end:i64 = ir_emit(IRInst(IR_NEXT,0,0,loop_id,0),here(),here());
+    ignored = ir_edge(latch,0,info.block);
+    ignored = put(aux+6,end);
+    ignored = put(aux+7,here());
+    ignored = put(C_IR_LOOP,get(aux+2));
+    ignored = ir_edge(info.block,1,ir_open_block());
+    return end;
+}

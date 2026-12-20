@@ -78,3 +78,33 @@ def release_executable(path):
             if not win or exc.winerror not in (5,32): raise
             sleep(delay)
     path.unlink()
+
+def policies(work, profiles):
+    """Rebuild each requested compiler with explicit, verified switches."""
+    names=(root/'platform/sources.txt').read_text('ascii').splitlines()
+    if win: names.append('platform/windows-x64.gyl')
+    originals={name:(root/name).read_bytes() for name in names}
+    trees={}
+    for label,switches in profiles.items():
+        assert label.isidentifier() and len(set(switches))==len(switches)
+        folder=work/label
+        folder.mkdir()
+        remaining=set(switches)
+        for name,data in originals.items():
+            out=folder/name
+            out.parent.mkdir(exist_ok=True)
+            for switch in switches:
+                assert switch.isidentifier()
+                signature=('fn '+switch+'_policy()->bool { return true; }').encode()
+                if switch=='resident': signature=b'fn kernel_policy()->i64 { return 2; }'
+                if signature not in data: continue
+                assert data.count(signature)==1
+                data=data.replace(signature,signature.replace(b'true',b'false').replace(b'return 2;',b'return 1;'))
+                remaining.remove(switch)
+            out.write_bytes(data)
+        assert not remaining,remaining
+        exe=folder/('compiler'+suffix)
+        assert json.loads(invoke([cc,'rebuild','-o',exe],folder).stdout)=={'ok':True}
+        if not switches: assert exe.read_bytes()==cc.read_bytes()
+        trees[label]=exe
+    return trees

@@ -50,6 +50,15 @@ fn query_function(id:i64)->i64 {
     ignored = put(C_QUERY_LEAF,query_code(body.leaf));
     ignored = put(C_QUERY_LEAF_LIMIT,query_code(body.limit));
     ignored = put(C_QUERY_WORDS,body.words);
+    ignored = put(C_QUERY_TAIL,get(tail_info(id)+1));
+    let metrics:i64 = ir_metrics(id);
+    var col:i64 = 0;
+    while col < 8 {
+        ignored = put(C_QUERY_IR_COUNT+col,get(metrics+col));
+        col = col+1;
+    }
+    ignored = put(C_QUERY_IR_FLAGS,get(metrics+7) | get(metrics+8));
+    ignored = put(C_QUERY_IR_MISSES,get(metrics+9)-get(metrics+2));
     if body.leaf > 0 { ignored = proof_query(id); }
     let lifetime:i64 = life_stats(id);
     ignored = put(C_QUERY_REGIONS,get(lifetime));

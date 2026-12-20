@@ -1,0 +1,277 @@
+// Flat checked IR. Instruction numbers are value names. Zero is never a
+// usable value. Tables are scratch for one function. Only bounded summaries,
+// constant-divisor decisions and verified loop schedules survive a reset.
+const IR_UNKNOWN = 1;
+const IR_CONST = 2;
+const IR_READ = 3;
+const IR_BIND = 4;
+const IR_STORE = 5;
+const IR_NEG = 6;
+const IR_NOT = 7;
+const IR_INVERT = 8;
+const IR_ADD = 9;
+const IR_SUB = 10;
+const IR_MUL = 11;
+const IR_DIV = 12;
+const IR_REM = 13;
+const IR_AND = 14;
+const IR_OR = 15;
+const IR_XOR = 16;
+const IR_SHL = 17;
+const IR_SAR = 18;
+const IR_SHR = 19;
+const IR_CMP = 20;
+const IR_ARG = 21;
+const IR_CALL = 22;
+const IR_RETURN = 23;
+const IR_CONCAT = 24;
+const IR_TEST = 25;
+const IR_LOOP = 26;
+const IR_NEXT = 27;
+const IR_EXIT = 28;
+const IR_EFFECT = 29;
+const IR_JOIN = 30;
+
+struct IRInst { op:i64, left:i64, right:i64, data:i64, ty:i64 }
+struct IRInfo { first:i64, end:i64, site:i64, block:i64, uses:i64, last:i64 }
+struct IRConst { known:i64, value:i64 }
+
+fn ir_addr(id:i64)->i64 {
+    return region_row(Region(A_IR_INSTRUCTIONS,N_IR_INSTRUCTIONS,W_IR_INSTRUCTIONS),id);
+}
+fn ir_node(id:i64)->IRInst {
+    let at:i64 = ir_addr(id);
+    return IRInst(get(at),get(at+1),get(at+2),get(at+3),get(at+4));
+}
+fn ir_info(id:i64)->IRInfo {
+    let at:i64 = ir_addr(id);
+    return IRInfo(get(at+5),get(at+6),get(at+7),get(at+8),get(at+9),get(at+10));
+}
+fn ir_metrics(id:i64)->i64 {
+    return region_row(Region(A_IR_DEBUG,N_IR_DEBUG,W_IR_DEBUG),id);
+}
+fn ir_local(slot:i64)->i64 {
+    return region_row(Region(A_LOCAL_CONSTANTS,N_LOCAL_CONSTANTS,W_LOCAL_CONSTANTS),slot);
+}
+fn ir_value(id:i64)->i64 {
+    return region_row(Region(A_IR_VALUES,N_IR_VALUES,W_IR_VALUES),id);
+}
+fn ir_known(id:i64)->IRConst {
+    let at:i64 = ir_value(id);
+    if id == 0 { return IRConst(0,0); }
+    return IRConst(get(at),get(at+1));
+}
+fn ir_fact(id:i64, value:i64)->i64 {
+    if id == 0 { return 0; }
+    let at:i64 = ir_value(id);
+    let saved:i64 = put(at+1,value);
+    return put(at,1);
+}
+fn ir_note(col:i64, value:i64)->i64 {
+    let at:i64 = ir_metrics(get(C_ACTIVE_FN))+col;
+    return put(at,get(at)+value);
+}
+
+// A site key is a token index from the checked tree, never a spelling.
+// Bounded probing, exact site and epoch checks. A collision that cannot
+// be resolved leaves the ordinary lowering in place.
+const PLAN_DIVISOR = 1;
+const PLAN_LOOP = 2;
+const PLAN_BUILDER = 3;
+const PLAN_APPEND = 4;
+fn ir_lookup(site:i64, mode:i64, install:bool)->i64 {
+    var index:i64 = (site*7919) % N_IR_ANALYSIS;
+    var n:i64 = 0;
+    while n < 16 {
+        let at:i64 = region_row(Region(A_IR_ANALYSIS,N_IR_ANALYSIS,W_IR_ANALYSIS),index);
+        if get(at) != get(C_TABLE_EPOCH) {
+            if !install { return 0; }
+            var ignored:i64 = put(at,get(C_TABLE_EPOCH));
+            ignored = put(at+1,site);
+            ignored = put(at+2,mode);
+            ignored = put(at+3,get(C_ACTIVE_FN));
+            ignored = put(at+4,0);
+            ignored = put(at+5,0);
+            ignored = put(at+6,0);
+            ignored = put(at+7,0);
+            return at;
+        }
+        if get(at+1) == site && get(at+2) == mode && get(at+3) == get(C_ACTIVE_FN) { return at; }
+        index = (index+1) % N_IR_ANALYSIS;
+        n = n+1;
+    }
+    return 0;
+}
+
+fn ir_pass(expand:i64)->i64 {
+    var ignored:i64 = put(C_IR_MODE,0);
+    ignored = put(C_IR_LAST,0);
+    ignored = put(C_IR_XMM_ACTIVE,0);
+    ignored = put(C_IR_ACC_SITE,0);
+    ignored = put(C_TEXT_ACCUMULATOR,0);
+    if !borrow_leaf() { return 0; }
+    if expand == 1 { return put(C_IR_MODE,2); }
+    if get(C_PACKED_IMAGE) != 0 && get(C_RESOLVE_PASS) == 0 { return 0; }
+    ignored = put(C_TABLE_EPOCH,get(C_TABLE_EPOCH)+1);
+    ignored = put(C_IR_SCHEDULE_TOP,0);
+    ignored = put(C_IR_BUILDER_NEED,0);
+    return put(C_IR_MODE,1);
+}
+
+fn ir_begin(id:i64)->i64 {
+    let metrics:i64 = ir_metrics(id);
+    var i:i64 = 0;
+    var ignored:i64 = 0;
+    if get(C_IR_MODE) == 2 {
+        // Clear application counters for each replay, never double count.
+        i = 2;
+        while i < 8 {
+            ignored = put(metrics+i,0);
+            i = i+1;
+        }
+        return 0;
+    }
+    if get(C_IR_MODE) == 0 { return 0; }
+    while i < W_IR_DEBUG {
+        ignored = put(metrics+i,0);
+        i = i+1;
+    }
+    ignored = put(ir_inline_row(id),0);
+    ignored = put(C_IR_COUNT,0);
+    ignored = put(C_IR_BLOCKS,0);
+    ignored = put(C_IR_LOOP,0);
+    ignored = put(C_IR_LAST,0);
+    ignored = put(C_IR_TRUNCATED,0);
+    ignored = put(C_IR_FN,id);
+    return ir_open_block();
+}
+
+fn ir_give_up()->i64 {
+    var ignored:i64 = put(C_IR_TRUNCATED,1);
+    ignored = put(C_IR_LAST,0);
+    return 0;
+}
+
+fn ir_use(id:i64, user:i64)->i64 {
+    if id == 0 { return 0; }
+    let base:i64 = ir_addr(id);
+    let counted:i64 = put(base+9,get(base+9)+1);
+    return put(base+10,user);
+}
+
+fn ir_emit(ins:IRInst, first:i64, site:i64)->i64 {
+    if get(C_IR_MODE) != 1 || get(C_IR_TRUNCATED) != 0 { return 0; }
+    let id:i64 = get(C_IR_COUNT)+1;
+    if id >= N_IR_INSTRUCTIONS || ins.left >= id || ins.right >= id { return ir_give_up(); }
+    let at:i64 = ir_addr(id);
+    var ignored:i64 = put(at,ins.op);
+    ignored = put(at+1,ins.left);
+    ignored = put(at+2,ins.right);
+    ignored = put(at+3,ins.data);
+    ignored = put(at+4,ins.ty);
+    ignored = put(at+5,first);
+    ignored = put(at+6,here());
+    ignored = put(at+7,site);
+    ignored = put(at+8,get(C_IR_BLOCK));
+    ignored = put(at+9,0);
+    ignored = put(at+10,id);
+    ignored = put(ir_value(id),0);
+    ignored = ir_use(ins.left,id);
+    ignored = ir_use(ins.right,id);
+    ignored = put(C_IR_COUNT,id);
+    ignored = put(C_IR_LAST,id);
+    return id;
+}
+
+fn ir_opaque(first:i64, ty:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    return ir_emit(IRInst(IR_UNKNOWN,0,0,0,ty),first,first);
+}
+
+fn ir_effect(site:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    return ir_emit(IRInst(IR_EFFECT,0,0,0,0),site,site);
+}
+
+// Enforce coverage on the result, including calls to unmodelled intrinsics,
+// postfix accesses and checked traps. A subexpression can never masquerade
+// as the complete outer expression just because it was lowered last.
+fn ir_result(first:i64, ty:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let id:i64 = get(C_IR_LAST);
+    if id != 0 {
+        let at:i64 = ir_addr(id);
+        if get(at+5) == first && get(at+6) == here() && get(at+4) == ty { return id; }
+    }
+    return ir_opaque(first,ty);
+}
+
+fn ir_parent(first:i64)->i64 {
+    let id:i64 = get(C_IR_LAST);
+    if get(C_IR_MODE) != 1 || id == 0 { return 0; }
+    let at:i64 = ir_addr(id);
+    let ignored:i64 = put(at+5,first);
+    return put(at+6,here());
+}
+
+fn ir_constant(site:i64, value:i64, ty:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let id:i64 = ir_emit(IRInst(IR_CONST,0,0,value,ty),site,site);
+    if ty == 1 || ty == 2 { return ir_fact(id,value); }
+    return 0;
+}
+
+fn ir_read(site:i64, slot:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let name:i64 = binding(slot);
+    let id:i64 = ir_emit(IRInst(IR_READ,0,0,slot,get(name+1)),site,site);
+    let info:i64 = ir_local(slot);
+    if get(info) == get(name)+1 { let saved:i64 = ir_fact(id,get(info+1)); }
+    return id;
+}
+
+fn ir_clear_local(slot:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    return put(ir_local(slot),0);
+}
+
+fn ir_bind(slot:i64, site:i64, mutable:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let id:i64 = get(C_IR_LAST);
+    let ty:i64 = get(binding(slot)+1);
+    if mutable == 0 && ty == 1 && id > 0 {
+        let fact:IRConst = ir_known(id);
+        if fact.known != 0 {
+            var saved:i64 = put(ir_local(slot),site+1);
+            saved = put(ir_local(slot)+1,fact.value);
+        }
+    }
+    return ir_emit(IRInst(IR_BIND,id,0,slot,ty),site,site);
+}
+fn ir_store(slot:i64, site:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    return ir_emit(IRInst(IR_STORE,get(C_IR_LAST),0,slot,get(binding(slot)+1)),site,site);
+}
+fn ir_argument(args:i64, item:i64, ty:i64, site:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    return ir_emit(IRInst(IR_ARG,args,get(C_IR_LAST),item,ty),site,site);
+}
+fn ir_call(site:i64, target:i64, args:i64, ty:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    return ir_emit(IRInst(IR_CALL,args,0,target,ty),site,site);
+}
+fn ir_return(site:i64, ty:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    var value:i64 = get(C_IR_LAST);
+    if ty == 0 { value = 0; }
+    return ir_emit(IRInst(IR_RETURN,value,0,0,ty),site,site);
+}
+fn ir_end(id:i64)->i64 {
+    if get(C_IR_MODE) != 1 { return 0; }
+    let at:i64 = ir_metrics(id);
+    var ignored:i64 = put(at,get(C_IR_COUNT));
+    ignored = put(at+1,get(C_IR_BLOCKS));
+    ignored = put(at+8,get(C_IR_TRUNCATED));
+    if get(C_IR_TRUNCATED) == 0 { return ir_summarize(id); }
+    return 0;
+}

@@ -20,8 +20,10 @@ fn dynamic_call(name: i64, level: i64, id: i64) -> i64 {
     if id == 31 { count = 2; }
     if id == 32 || id == 35 || id == 36 { count = 3; }
     var ignored: i64 = put(C_TOKEN_CURSOR, name + 2);
-    if id >= 31 && id <= 34 { ignored = life_effect(REGION_TEXT,-1,0); }
+    if id == 32 || id == 35 || id == 36 { ignored = put(C_HAS_UTF8_CACHE,1); }
+    if id >= 31 && id <= 34 { ignored = allocate_text(); }
     var i: i64 = 0;
+    var lhs:i64 = 0;
     while i < count {
         if kind() == 41 { return arity_error(name, count); }
         if i > 0 && !take(44) { return missing(); }
@@ -33,11 +35,16 @@ fn dynamic_call(name: i64, level: i64, id: i64) -> i64 {
         let ty: i64 = expression(1, level + i + 1);
         if ty < 0 { return ty; }
         if ty != expected { return mismatch(token, expected, ty, name * 32 + i + 1); }
+        if i == 0 { lhs = get(C_IR_LAST); }
         ignored = emit(128 + level + i, 0);
         i = i + 1;
     }
     if kind() != 41 && (count == 0 || kind() == 44) { return arity_error(name, count); }
     if !take(41) { return missing(); }
+    if id == 31 && get(C_IR_MODE) == 1 {
+        ignored = ir_emit(IRInst(IR_CONCAT,lhs,get(C_IR_LAST),0,3),name,name);
+    }
+    if id == 31 && accumulator_append(name,level) { return 3; }
     // Save all arguments before assigning any volatile argument registers.
     i = 0;
     while i < count {

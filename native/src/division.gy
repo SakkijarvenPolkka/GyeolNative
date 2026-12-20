@@ -1,0 +1,88 @@
+// Compile-time signed division by a proved, nonzero i64 constant.
+// Independent policy switch for differential and timing experiments.
+fn divide_policy()->bool { return true; }
+struct Reciprocal { multiplier:i64, shift:i64, power:bool }
+
+fn reciprocal(d:i64)->Reciprocal {
+    var k:i64 = 0;
+    var floor:i64 = 1;
+    while floor <= d/2 {
+        floor = floor*2;
+        k = k+1;
+    }
+    if floor == d { return Reciprocal(0,k,true); }
+    // Compute ceil(2^p / d) by long division. Start at 2^63 even
+    // though that numerator does not fit in a positive signed word.
+    var m:i64 = 9223372036854775807/d;
+    var r:i64 = 9223372036854775807%d+1;
+    if r == d { r = 0; m = m+1; }
+    var i:i64 = 0;
+    while i < k || (i == k && d-r > floor) {
+        // r+r can overflow. Compare r with d-r instead.
+        m = m*2;
+        if r >= d-r { r = r-(d-r); m = m+1; }
+        else { r = r+r; }
+        i = i+1;
+    }
+    // p=63+i. Excess m*d-2^p after rounding up is <=2^(p-63).
+    // Thus the error in the quotient is <=1/d for every signed x.
+    // Correct the downward rounding of negative products after shifting.
+    return Reciprocal(m+1,i-1,false);
+}
+
+fn x64_shift(reg:i64, extension:i64, count:i64)->i64 {
+    if count == 0 { return 0; }
+    let header:i64 = x64_rr(193,reg,extension);
+    return x64_byte(count);
+}
+
+fn x64_quotient(d:i64)->i64 {
+    // R11 contains the original dividend. RAX is the unsigned
+    // magnitude-divisor quotient with the original dividend's sign.
+    let plan:Reciprocal = reciprocal(d);
+    var ignored:i64 = 0;
+    if plan.power {
+        ignored = x64_shift(0,7,63);
+        ignored = x64_shift(0,5,64-plan.shift);
+        ignored = x64_rr(1,0,11);
+        return x64_shift(0,7,plan.shift);
+    }
+    ignored = emit(1,plan.multiplier);
+    ignored = x64_rr(247,10,5);
+    if plan.multiplier < 0 { ignored = x64_rr(1,2,11); }
+    ignored = x64_shift(2,7,plan.shift);
+    ignored = x64_rr(137,0,11);
+    ignored = x64_shift(0,5,63);
+    return x64_rr(1,0,2);
+}
+
+fn divide_constant(op:i64, divisor:i64)->i64 {
+    if divisor == 0 { return x64_byte(-1); }
+    if divisor == 1 || divisor == -1 {
+        if op == 37 { return emit(17,0); }
+        if divisor == -1 { return emit(2,0); }
+        return pc();
+    }
+    var ignored:i64 = x64_rr(137,11,0);
+    var d:i64 = divisor;
+    if d < 0 { d = -d; }
+    if d < 0 {
+        // The magnitude 2^63 has no positive i64 representation.
+        ignored = emit(1,d);
+        ignored = emit(7,0);
+    } else {
+        ignored = x64_quotient(d);
+        if op == 47 && divisor < 0 { ignored = emit(2,0); }
+    }
+    if op == 47 { return pc(); }
+    // n - trunc(n/d)*d is independent of the sign of d.
+    if d > 0 && d < 128 {
+        ignored = x64_rr(107,0,0);
+        ignored = x64_byte(d);
+    } else {
+        ignored = emit(1,d);
+        ignored = emit(6,0);
+    }
+    ignored = x64_rr(41,11,0);
+    return x64_rr(137,0,11);
+}

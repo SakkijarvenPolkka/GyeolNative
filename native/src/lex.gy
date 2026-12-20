@@ -3,7 +3,7 @@
 // first 1048577 line starts keep the small-program layout. Higher cells
 // grow on demand. All limits count the EOF token and the first line.
 fn fault(code: i64, pos: i64) -> i64 {
-    if code >= 101 && code <= 108 {
+    if code >= 101 && code <= 109 {
         let detail:i64 = lexical_span(code,pos);
     }
     return -(pos * 1000 + code);
@@ -146,6 +146,11 @@ fn lex() -> i64 {
             kind = 1000 + hi * 16 + lo;
             p = p + 2;
         }
+        if c == 39 {
+            kind = 4;
+            p = read_character(first,index);
+            if p < 0 { return p; }
+        }
         if c == 34 {
             kind = 3;
             p = read_string(first, index);
@@ -156,6 +161,10 @@ fn lex() -> i64 {
             if peek(p + 1) == 105 && peek(p + 2) == 110 { kind = 312; }
             p = metadata_end(first, kind);
             if p < 0 { return p; }
+        }
+        if c == 64 && kind == 0 && keyword_at(p+1,p+8,K_WORD_TAILREC) && !word_byte(peek(p+8)) {
+            kind = 313;
+            p = p+8;
         }
         if c == 64 && kind == 0 && ((keyword_at(p + 1, p + 17, 67) && !word_byte(peek(p + 17))) ||
               (keyword_at(p + 1, p + 7, 110) && !word_byte(peek(p + 7)))) {
@@ -257,6 +266,7 @@ fn fail_at(code: i64, i: i64) -> i64 {
         var span:i64 = put(C_SPAN_START, local_offset(pos(i)));
         span = put(C_SPAN_END, local_offset(token_end(i)));
         span = put(C_ERROR_FORM, 5);
+        span = put(C_QUERY_HINT,code);
     }
     return fault(code, pos(i));
 }

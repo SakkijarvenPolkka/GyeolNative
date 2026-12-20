@@ -81,8 +81,12 @@ fn qualified(level:i64, statement_mode:i64)->i64 {
     let name:i64 = prefix + 2;
     if tk(name) != 1 { return fail_at(201, name); }
     let progress:i64 = put(C_TOKEN_CURSOR, name);
+    if get(C_TAIL_ENABLED) != 0 && get(C_TAIL_PENDING) == prefix {
+        let adjusted:i64 = put(C_TAIL_PENDING,name);
+    }
     if statement_mode == 1 && word_is(name, 22) { return assertion(); }
     let value:i64 = call_expression(level);
+    let attributed:i64 = ir_parent(prefix);
     if value < 0 { return value; }
     if statement_mode == 1 {
         if value != 0 { return fail_at(317, name); }

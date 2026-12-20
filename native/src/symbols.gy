@@ -79,6 +79,7 @@ fn declare(name: i64, ty: i64, mutable: i64) -> i64 {
     ignored = put(base + 1, ty);
     ignored = put(base + 2, mutable);
     ignored = put(C_ACTIVE_LOCALS, count + 1);
+    ignored = ir_clear_local(count);
     return count;
 }
 
@@ -108,6 +109,8 @@ fn collect() -> i64 {
             ignored = advance();
         }
         if kind() == 311 || kind() == 312 { return fail_at(332, here()); }
+        var tail_site:i64 = 0;
+        if take(313) { tail_site = here(); }
         var contract: i64 = 0;
         if take(64) {
             contract = here();
@@ -161,6 +164,10 @@ fn collect() -> i64 {
         ignored = put(base + 2, result_type);
         ignored = put(base + 3, here());
         ignored = put(base + 15, contract);
+        if tail_site > 0 {
+            let accepted:i64 = tail_signature(id,tail_site,contract);
+            if accepted < 0 { return accepted; }
+        }
         if kind() == 61 {
             if contract != 0 { return fail_at(324, contract); }
             let stop:i64 = equation_end(name);
@@ -207,7 +214,7 @@ fn collect() -> i64 {
 fn record_call(target:i64, name:i64)->i64 {
     // A user call can allocate text transitively. Arguments cannot expose
     // a mutable alias, so this is an allocation effect without a store.
-    let allocated:i64 = life_effect(REGION_TEXT,-1,0);
+    let allocated:i64 = possible_text();
     let at:i64 = auxiliary(name);
     if get(at) != 0 { return 0; }
     let caller:i64 = signature(get(C_ACTIVE_FN));
@@ -236,12 +243,13 @@ fn needs_guard(root:i64)->bool {
             let link:i64 = get(auxiliary(edge)) - 1;
             let child:i64 = signature(link % 1024);
             let color:i64 = get(child + 26);
-            if color == 1 { return true; }
+            if color == 1 && (base != child || get(tail_info(link % N_FUNCTIONS)) == 0) { return true; }
             if color == 0 {
                 ignored = put(child + 28, base);
                 base = child;
             } else {
-                let height:i64 = get(child + 29) + 1;
+                var height:i64 = 0;
+                if child != base { height = get(child + 29)+1; }
                 if height > 256 { return true; }
                 if height > get(base + 29) { ignored = put(base + 29, height); }
                 ignored = put(base + 27, link / 1024);

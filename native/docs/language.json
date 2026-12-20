@@ -20,17 +20,17 @@
   ],
   "grammar": [
     "program = sourceUnit, {sourceUnit} ;",
-    "function = [identity], [intent], [contract], \"fn\", name, \"(\", [param,{\",\",param}], \")\", [\"->\",result], functionBody ;",
+    "function = [identity], [intent], [\"@tailrec\"], [contract], \"fn\", name, \"(\", [param,{\",\",param}], \")\", [\"->\",result], functionBody ;",
     "param = name,{\",\",name},\":\",type ;",
     "type = scalar | \"[\", (\"i64\" | structName), \";\", uint, \"]\" | structName | \"Result\" ;",
     "result = type | \"unit\" ;",
     "block = \"{\", {stmt}, \"}\" ;",
-    "stmt = \"builder\",name,terminator | \"vec\",name,[\":\",type], terminator | \"map\",name,[\":\",(\"i64\" | \"str\"),[\",\",type]],terminator | binding | update | invocation, terminator | \"return\", [expr], terminator | (\"continue\" | \"break\"), terminator | \"if\", expr, block, [\"else\",block] | \"while\",expr,block | \"for\", name, \"in\", expr, \"..\", expr, block ;",
+    "stmt = \"builder\",name,terminator | \"vec\",name,[\":\",type], terminator | \"map\",name,[\":\",(\"i64\" | \"str\"),[\",\",type]],terminator | binding | update | invocation, terminator | \"return\", [expr], terminator | (\"continue\" | \"break\"), terminator | conditional | \"while\",expr,block | \"for\", name, \"in\", expr, \"..\", expr, block ;",
     "binding = (\"let\" | \"var\"),name,[\":\",type],\"=\",expr,terminator ;",
     "update = name, [\"[\",expr,\"]\"], [\".\",name], (\"=\" | \"+=\" | \"-=\" | \"*=\" | \"/=\" | \"%=\"), expr, terminator ;",
     "expr = operand, { binop, operand } ;",
     "operand = { \"!\" | \"-\" | \"~\" }, primary, [ (\"[\",expr,\"]\",[\".\",name]) | (\".\",name) ] ;",
-    "primary = name | uint | string | \"true\" | \"false\" | invocation | array | \"(\",expr,\")\" ;",
+    "primary = name | uint | character | string | \"true\" | \"false\" | invocation | array | \"(\",expr,\")\" ;",
     "invocation = [moduleName,\".\"], name, \"(\", [expr,{\",\",expr}], \")\" ;",
     "array = \"[\", [expr, ({\",\",expr} | \";\",uint)], \"]\" ;",
     "binop = \"||\" | \"&&\" | \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" | \"|\" | \"^\" | \"&\" | \"<<\" | \">>\" | \">>>\" | \"+\" | \"-\" | \"*\" | \"/\" | \"%\" ;",
@@ -57,7 +57,9 @@
     "functionBody = (\"{\", ( {stmt}, [expr] | kernel ), \"}\") | (\"=\",expr,equationEnd) ;",
     "terminator = \";\" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;",
     "equationEnd = \";\" | endOfFile | newlineBeforeNextDeclaration ;",
-    "constant = \"const\",name,\"=\",[\"-\"],uint,\";\" ;"
+    "constant = \"const\",name,\"=\",([\"-\"],uint | character),\";\" ;",
+    "conditional = \"if\",expr,block,[\"else\",(block | conditional)] ;",
+    "character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;"
   ],
   "precedenceLowToHigh": [
     "||",
@@ -79,7 +81,7 @@
     "let and parameters are immutable. var enables assignment. Local types can be inferred from the initializer. Conditions require bool. && and || short-circuit. Arguments evaluate once left to right.",
     "i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.",
     "Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.",
-    "Ranges ascend and exclude the upper bound. Both bounds evaluate once. Use else { if ... } for a nested condition.",
+    "Ranges ascend and exclude the upper bound. Both bounds evaluate once. Use else if or else { if ... } for nested conditions.",
     "UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream.",
     "Arrays hold N i64 elements or N values of one nominal struct and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.",
     "A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.",
@@ -88,7 +90,7 @@
     "read_line reads a redirected UTF-8 stream and includes the LF when present. Empty str indicates EOF. Do not combine with stdin_text. A timed build rejects read_line and write_file_new because warmup would consume input or repeat side effects.",
     "has_sse2, has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.",
     "Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned, indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.",
-    "The compiler recognizes a fresh empty var s immediately followed by a for loop containing only s = str_concat(s, part); with no other uses of s and no function or struct overriding str_concat. Arbitrary concatenations retain immutable copies. All text uses the same 32 MiB arena and 1 MiB result limit.",
+    "The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Inputs and outputs retain the 32 MiB text arena and 1 MiB per result limits.",
     "Ordinary functions take up to eight parameters. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.",
     "Source indexing grows on demand above 262144 tokens or 1048576 newlines. Fixed arrays up to 2048 elements use checked frame storage for large literals. The separate 4480-word activation, constant pool and emitted code limits still apply.",
     "Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Use var for direct field writes. Parameters and let stay immutable. A checked collection element or a mutable fixed array element supports field writes. Nominal types never convert implicitly.",
@@ -97,16 +99,18 @@
     "An optional @id(\"unique.name\") before fn remains stable across renames and moves. Follow it with optional @intent(\"description\"). IDs are 1..128 ASCII identifier, dot or hyphen bytes. Intents are one-line UTF-8, 1..2048 bytes without control characters, quotes or backslashes. Neither enters the executable string pool.",
     "str_slice keeps 256 small cursor slots separate from eight random-access index pages. Short moves up to 16 scalars in either direction use the resident cursor. Larger jumps use checkpoints every eight scalars. Eviction can cause rescanning. A direct byte_len(str_slice(...)) or codepoint_count(str_slice(...)) checks the same range without materializing a temporary. Other slices are immutable values.",
     "Local types and function result types may be omitted. A final outermost expression without a semicolon returns its value. All returns must agree. Fallthrough without a value infers unit. Inferred dependencies may be forward references. Annotate a result on every cycle and every machine kernel (S333). Parameter types remain explicit.",
-    "A statement can end at a physical newline or a closing brace after its full expression. A continuing operator binds across lines. Write an explicit semicolon between statements on one line and inside a kernel where required. A bare return before another statement needs a semicolon.",
+    "A newline or closing brace can end a statement. Continuing operators bind across newlines. Use a semicolon before a negative final expression (S338), or write return. A new line beginning with [ subscripts an indexable value and can begin an array after a non-indexable value. Parentheses following a callable name bind as arguments. Use semicolons between statements on one line.",
     "xs[i] = v is supported on var arrays. Evaluate the index then the value exactly once, check unsigned bounds, and update the private snapshot. The ordering and R007 trap match array_replace. Fields and parameters remain immutable.",
     "Adjacent parameters can share their type, e.g. fn add(a,b:i64) = a+b. A single expression can follow = instead of a function block. End with a semicolon or on a new declaration line. All parameter types stay explicit.",
     "A compound update like a[f()] += g() evaluates and checks f() once, then reads the old element, evaluates g() once, applies i64 arithmetic and stores. An invalid index traps before evaluating g().",
     "Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, bool, str, fixed array, struct or Result. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied, passed to user functions or returned. Retrieved values are independent snapshots.",
     "v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates require i64 elements. They read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fallback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.",
     "A separate 32 MiB collection arena grows buffers geometrically from 8. Clear keeps capacity. Old buffers and aggregate copies are reclaimed by function return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022. Arena exhaustion traps R023. A timed second call starts with a fresh arena.",
-    "const N = 42; defines a signed i64 literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A function cannot use the same name.",
+    "const N = 42; defines a signed i64 or character literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A function cannot use the same name.",
     "Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. Numeric array utilities require i64. A field store first checks its target. When an RHS pops the vector it checks again before storing.",
-    "The compiler tracks writes across loop boundaries for programs with streams, file reads or collections. It can release non-escaping temporary text and local owner storage on normal iteration exit, break and continue. Returning text bypasses the release. A possible escaping write can retain the entire region and still cause R014. There is no manual release operation. Cache entries for discarded text are invalidated before reuse."
+    "The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.",
+    "Single quotes denote one Unicode scalar as i64. Character escapes include \\', \\\", \\\\, \\n, \\r, \\t and \\0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.",
+    "Use @tailrec before fn for checked direct self calls. Write an explicit i64 or bool result and use only i64/bool parameters. Include a base return. Every self call must return directly (S340). Arguments evaluate once from left to right before simultaneous rebinding. This does not guarantee termination. Other recursion retains the stack guard."
   ],
   "spans": {
     "offset": "zero-based physical UTF-8 byte offset",
@@ -120,7 +124,8 @@
     "suggestions": "S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Independent inferred results are resolved before reporting. Compatibility is null for unresolved or unknown types. Multiple candidates are ambiguous. auto_fix is always false.",
     "recovery": "check and check-many with --json --fix-suggestions report up to 16 errors. Recover after an independent semicolon-delimited outer statement or move to another body. Lexing and header errors stop recovery. complete:false on failure. No writes.",
     "inspect": "Function, body and call spans use physical UTF-8 byte offsets. Functions have zero-based indices with main at 0. Names, module, optional id and intent, inferred types, fields, resolved call sites and ordinary host image offsets come from a complete check.",
-    "lifetimes": "machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime memory readings."
+    "lifetimes": "machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime memory readings.",
+    "ir": "machine.ir reports per-function analysis and actual scheduling decisions. See docs/backend.md for counters, scope and flags. Unscheduled operations keep ordinary checks."
   },
   "limits": {
     "sourceBytes": 4194304,

@@ -4,6 +4,7 @@
 // cell to hold a branch site and the previous token (0 terminates the list).
 // A generated branch always targets its final destination directly.
 fn loop_jump(list: i64) -> i64 {
+    let jump_fact:i64 = ir_effect(here());
     let token: i64 = here();
     if get(C_LOOP_DEPTH) == 0 { return fail_at(314 + list - C_BREAK_HEAD, token); }
     let released:i64 = life_leave(get(C_LOOP_DEPTH));
@@ -15,7 +16,7 @@ fn loop_jump(list: i64) -> i64 {
     return 1;
 }
 
-fn loop_body() -> i64 {
+fn loop_body(counter:i64, limit:i64, step:i64, key:i64) -> i64 {
     let depth: i64 = get(C_LOOP_DEPTH);
     let outer_break: i64 = get(C_BREAK_HEAD);
     let outer_continue: i64 = get(C_CONTINUE_HEAD);
@@ -24,7 +25,9 @@ fn loop_body() -> i64 {
     ignored = put(C_CONTINUE_HEAD, 0);
     let check:i64 = life_enter(depth+1,here());
     if check < 0 { return check; }
+    let loop_id:i64 = ir_enter_loop(counter,limit,step,key);
     var body: i64 = block();
+    if body >= 0 { ignored = ir_leave_loop(loop_id,body); }
     if body >= 0 {
         let finish:i64 = life_finish(depth+1,body == 0);
         if finish < 0 { body = finish; }
@@ -84,15 +87,17 @@ fn range_loop() -> i64 {
     ignored = emit(64 + stop, 0);
     ignored = emit(224, 0);
     ignored = emit(64 + i, 0);
-    let vector:i64 = vector_loop(i, stop, 0);
+    let vector:i64 = emit_schedule(here());
     if vector != 0 {
         ignored = put(C_ACTIVE_LOCALS, saved);
         if vector < 0 { return vector; }
         return 0;
     }
+    let accumulator:i64 = accumulator_begin(here());
+    if accumulator < 0 { return accumulator; }
     let initial: i64 = emit(13, 0);
     let entry: i64 = pc();
-    let body: i64 = loop_body();
+    let body: i64 = loop_body(i,stop,0,here());
     if body < 0 { return body; }
     // i < stop at body entry, hence i + 1 cannot overflow i64.
     let again: i64 = pc();
@@ -115,7 +120,10 @@ fn range_loop() -> i64 {
         ignored = fix(emit(15, 0), entry);
     }
     ignored = put(C_ACTIVE_LOCALS, saved);
-    return close_loop(again);
+    let result:i64 = close_loop(again);
+    if result < 0 { return result; }
+    ignored = accumulator_end(accumulator);
+    return result;
 }
 
 fn assertion() -> i64 {
@@ -155,27 +163,31 @@ fn compound(slot: i64, name: i64) -> i64 {
     var ignored: i64 = advance();
     let first: i64 = here();
     ignored = expect_at(first, 1);
-    if tk(first + 1) == 59 && fast_division(op, slot) {
-        ignored = advance();
+    if fast_division(op, slot) {
+        if !terminator() { return missing(); }
         ignored = emit(64 + slot, 0);
         return 0;
     }
     if slot < 7 && (op == 43 || op == 45 || op == 42) {
         if simple_update(slot, op, first) == 1 { return 0; }
         if op == 43 {
+            let left:i64 = ir_read(name,slot);
             let value: i64 = expression(1, 0);
             if value < 0 { return value; }
             if value != 1 { return mismatch(first, 1, value, 0); }
             if !terminator() { return missing(); }
+            ignored = ir_update(slot,op,first,left);
             ignored = emit(920 + slot, 0);
             return 0;
         }
     }
+    let prior:i64 = ir_read(name,slot);
     ignored = emit(32 + slot, 0);
     ignored = emit(128, 0);
     let rhs: i64 = expression(1, 1);
     if rhs < 0 { return rhs; }
     if rhs != 1 { return mismatch(first, 1, rhs, 0); }
+    ignored = ir_update(slot,op,first,prior);
     if !terminator() { return missing(); }
     ignored = emit(224, 0);
     ignored = binary_value(op, pos(operator));

@@ -7,6 +7,8 @@ compiler binaries do not start Python, Node.js, Git or a VM.
 
 [Preview 16](docs/preview16.md) describes compiler-state checks, ownership,
 temporary storage, record sequences, bit operations and verified SIMD.
+[The backend](docs/backend.md) explains the typed loop representation,
+register allocation, inspection counters and matched comparison runs.
 See [the measurement protocol](docs/agent-pilot.md) for the costs that
 remain unknown and [decision criteria](docs/decision.md) for the limits
 of this experiment.
