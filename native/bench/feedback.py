@@ -39,8 +39,13 @@ def binary(tag,timed,number):
     if tag in ('cpp','asm_call','asm_inline'):
         source=bench/('feedback.cpp' if tag=='cpp' else 'feedback.S')
         cfg=[] if tag=='cpp' else ['-DLEAF']+(['-DBARE'] if tag=='asm_inline' else [])
-        command=['g++',*flags,*cfg,*(['-DTIMED'] if timed else []),bench/'clock.cpp',source,'-o',dst]
+        # Name the object explicitly. A random temporary assembly object
+        # may otherwise leak its name into the ELF symbol table.
+        obj=work/(tag+'-kernel.o')
+        compile_cmd=['g++',*flags,*cfg,'-c',source,'-o',obj]
+        command=['g++',*flags,*cfg,*(['-DTIMED'] if timed else []),bench/'clock.cpp',obj,'-o',dst]
         start=time.perf_counter_ns()
+        external(compile_cmd)
         external(command)
         elapsed=time.perf_counter_ns()-start
     else:

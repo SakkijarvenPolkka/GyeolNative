@@ -1,5 +1,6 @@
 # Optional Linux SysV reference. The private leaf preserves XMM1/XMM2.
 # Same initial values, recurrence and i64 checksum as feedback.gy.
+.file "feedback.S"
 .text
 .globl feedback
 .type feedback,@function
