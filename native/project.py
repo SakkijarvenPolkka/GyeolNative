@@ -136,7 +136,7 @@ def choices(work,paths,units):
     data=check(work,paths)
     patches=[]
     for d in data.get('diagnostics',[]):
-        if d['code'] not in ('S303','S306'): continue
+        if d['code'] not in ('S303','S306','S329') or not d.get('suggestions'): continue
         key=list(units)[d.get('fileIndex',1)-1]
         r=d['span']; old=units[key][r['start']:r['end']]
         ensure(old==d['symbol'].encode(),'diagnostic does not match input')

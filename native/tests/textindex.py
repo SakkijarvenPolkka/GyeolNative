@@ -57,6 +57,18 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
         exe=make(probe,timed)
         for s in ['', 'x', 'ASCII'*11, '결', '결', sample*18, '결'*8000]:
             test(exe,s,want=(str(len(s.encode()))+'\n').encode(),timed=timed)
+    windows=make('''fn main(s:str)->i64{
+        let n=codepoint_count(s);var total=0;
+        for i in 0..n-1 {
+            let pair=str_slice(s,i,i+2);
+            assert(codepoint_at(pair,0)==codepoint_at(s,i));
+            assert(codepoint_at(pair,1)==codepoint_at(s,i+1));
+            total+=byte_len(pair);
+        }
+        total
+    }''')
+    for txt in [sample*100, '결'*8000, 'a'*255, '', 'x']:
+        test(windows,txt,want=(str(sum(len(txt[i:i+2].encode()) for i in range(len(txt)-1)))+'\n').encode())
     rng=random.Random(15)
     s=sample*77
     lines=[]; want=[]

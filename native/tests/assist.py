@@ -61,8 +61,45 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
         assert d['code']=='S306'
         names(d,['ref','red'],[True,False])
     d=check('import xx;fn main()->i64{return xx.ree();}',units=['module xx;'+two,'module yy;'+one])
-    names(d,['ref'])
-    assert d['fileIndex']==3
+    names(d,['ref'],[True])
+    assert d['fileIndex']==3 and d['expected']=='i64'
+    for unit in (one+two,two+one):
+        d=check('import xx;fn main()->i64{return xx.ree();}',units=['module xx;'+unit])
+        names(d,['ref','red'],[True,False])
+    for fragment in ('return 1+ree;', 'return -ree;', 'return max(ree,0);',
+                     'return max(1,ree);', 'return codepoint_at("a",ree);',
+                     'return [0,1][ree];', 'let v=[ree,1];return v[0];',
+                     'let v=array_replace([3],0,ree);return v[0];',
+                     'let v=array_replace([3],ree,4);return v[0];',
+                     'var a=1;a+=ree;return a;', 'var a=1;a=a+ree;return a;',
+                     'for i in ree..1{}return 0;', 'for i in 0..ree{}return 0;',
+                     'return value_or(Ok(ree),0);', 'return value_or(Ok(3),ree);',
+                     'return byte_len(arg_text(ree));'):
+        d=check(start+'let red=false;let ref=7;'+fragment+'}')
+        names(d,['ref','red'],[True,False])
+        assert d['expected']=='i64'
+    for fragment in ('while ree {break;}return 0;', 'if !ree {return 1;}return 0;',
+                     'assert(false || ree);return 0;'):
+        d=check(start+'let red=false;let ref=7;'+fragment+'}')
+        names(d,['red','ref'],[True,False])
+    for fragment in ('let e=Err(ree);','let t=read_file(ree);',
+                     'let t=str_join(",",ree);','builder b;append(b,ree);'):
+        d=check(start+'let red=false;let ref="x";'+fragment+'return 1;}')
+        names(d,['ref','red'],[True,False])
+        assert d['expected']=='str'
+    names(check(start+'return byte_lne("a");}'),['byte_len'],[True])
+    names(check(start+'return str_slic("a",0,1);}'),['str_slice'],[False])
+    names(check('fn byte_len(x:str)->bool{return true;}fn main()->i64{return byte_lne("x");}'),['byte_len'],[False])
+    decl='struct Row{red:bool,ref:i64}struct Extra{rex:i64}'
+    d=check(decl+'fn main()->i64{let red=false;let ref=1;let k=Row(false,ree);return k.ref;}')
+    names(d,['ref','red'],[True,False])
+    for clause in ('return k.ree;', 'return k.ree+1;'):
+        src=decl+'// 한글\nfn main()->i64{let k=Row(false,4);'+clause+'}'
+        d=check(src,True)['diagnostics'][0]
+        assert d['code']=='S329' and d['symbol']=='ree' and span(src,d)=='ree',d
+        if '+' in clause: names(d,['red','ref'],[None,None])
+        else: names(d,['ref','red'],[True,False])
+    assert 'suggestions' not in check(start+'return 0.ree;}')
     src=('fn a()->i64{let n:i64=;return n;}\n'
          'fn b()->i64{return true + 1;}\n'
          'fn c(n:i64)->i64{return n;}\n'

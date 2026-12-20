@@ -70,6 +70,17 @@ jobs:
           python3 -I -B -S bench/tokens.py
       - name: Measure identical UTF-8 inputs against preview 14
         run: python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64" --repeat 21
+      - name: Get the indexed slice implementation for a single-scalar A/B
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d94f2d64300f69246c76c1d6beedb143ac25b546
+          path: peer
+          persist-credentials: false
+      - name: Measure the single-scalar shortcut with a two-scalar control
+        run: |
+          python3 -I -B -S ../peer/native/bootstrap/assemble.py linux
+          python3 -I -B -S bench/replay.py --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
+          python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin stdin_direct stdin_window
       - name: Check benchmark outputs and clocks
         run: python3 -I -B -S bench/feedback.py --repeat 1 --size 65537
       - name: Compare native, C++ and assembly on one runner

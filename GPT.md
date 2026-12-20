@@ -27,8 +27,8 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - The compiler recognizes a fresh empty var s immediately followed by a for loop containing only s = str_concat(s, part); with no other uses of s and no overridden str_concat. Arbitrary concatenations retain immutable copies. All text uses the same 32 MiB arena and 1 MiB result limit.
 - Ordinary functions take up to eight parameters. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.
 - Source indexing grows on demand above 262144 tokens or 1048576 newlines. Fixed arrays up to 2048 elements use checked frame storage for large literals. The separate 4480-word activation, constant pool and emitted code limits still apply.
-- Declare struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Fields are immutable. Assign a complete replacement value. Nominal types never convert implicitly.
-- Each struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. Default offset is declaration index times eight. Padding is zeroed.
+- Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Fields are immutable. Assign a complete replacement value. Nominal types never convert implicitly.
+- Each struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. A group shares its type and occupies successive words from its first offset. Default offset is declaration index times eight. Padding is zeroed.
 - Result holds either Ok(i64) or Err(str). Check is_ok(r) and read value_or(r,defaultNumber) or error_or(r,defaultText). Fallbacks evaluate eagerly. There is no unchecked payload access.
 - An optional @id("unique.name") before fn remains stable across renames and moves. Follow it with optional @intent("description"). IDs are 1..128 ASCII identifier, dot or hyphen bytes. Intents are one-line UTF-8, 1..2048 bytes without control characters, quotes or backslashes. Neither enters the executable string pool.
 - str_slice uses per-record cursors and one byte-offset checkpoint per eight scalars for the eight most recently inserted non-ASCII records. A direct byte_len(str_slice(...)) or codepoint_count(str_slice(...)) checks the same range without materializing a temporary. Other slices are immutable values.
@@ -86,7 +86,7 @@ query returns direct dependencies, direct callers and transitive impact includin
 - `argIndex` one-based, null outside arguments
 - `types` S305 expected and actual are type strings
 - `arity` S307 expected and actual are counts
-- `suggestions` S303/S306 suggestions are distinct {name,distance,compatible} objects. Single edits include adjacent swaps. Order by type fit then ASCII. Multiple candidates are ambiguous. auto_fix is always false.
+- `suggestions` S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Compatibility is null when unknown. Multiple candidates are ambiguous. auto_fix is always false.
 - `recovery` check and check-many with --json --fix-suggestions report up to 16 errors. Recover after an independent semicolon-delimited outer statement or move to another body. Lexing and header errors stop recovery. complete:false on failure. No writes.
 - `inspect` Function, body and call spans use physical UTF-8 byte offsets. Functions have zero-based indices with main at 0. Names, module, optional id and intent, inferred types, fields, resolved call sites and ordinary host image offsets come from a complete check.
 
@@ -149,7 +149,7 @@ string = doubleQuote,{utf8ScalarOrEscape},doubleQuote ;
 scalar = "i64" | "bool" | "str" ;
 struct = "struct", structName, "{", member, {",",member}, [","], "}" ;
 structName = name ;
-member = name,":",scalar, ["@offset","(",uint,")"] ;
+member = name,{",",name},":",scalar, ["@offset","(",uint,")"] ;
 sourceUnit = ["module",moduleName,";"], {"import",moduleName,";"}, {struct | function} ;
 moduleName = name ;
 identity = "@id(", doubleQuote, stableName, doubleQuote, ")" ;

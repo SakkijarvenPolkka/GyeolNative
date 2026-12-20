@@ -100,6 +100,14 @@ with TemporaryDirectory(prefix='transactions-',dir=root/'build') as folder:
     fixed=command('fix','--choose','1','--expect',d['revision'],'--apply')
     assert fixed['candidate']['verified'] and source.read_bytes()==broken.replace(b'ree',b'red')
     assert (state/('blob-'+sha256(broken).hexdigest())).read_bytes()==broken
+    field=b'struct Row { red:i64, ref:i64 }fn main()->i64{let v=Row(42,7);return v.ree;}'
+    source.write_bytes(field)
+    d=command('fix','--dry-run')
+    assert [p['replacement'] for p in d['patches']]==['red','ref']
+    command('fix','--choose','2','--expect',d['revision'],'--apply',code=1)
+    assert source.read_bytes()==field
+    command('fix','--choose','1','--expect',d['revision'],'--apply')
+    assert source.read_bytes()==field.replace(b'.ree',b'.red')
     cfg['tests']=[]; save(cfg)
     no_tests=command('replace','--function','main','--stdin','--apply',body='{42}',code=1)
     assert not no_tests['applied'] and not no_tests['candidate']['verified']

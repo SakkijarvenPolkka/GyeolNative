@@ -14,7 +14,8 @@ fn main(n:i64) {
 }
 ~~~
 
-Use a type once per parameter group, as in `fn add(a,b:i64) = a+b`.
+Use a type once per parameter or field group, as in `fn add(a,b:i64) = a+b`
+or `struct Pair{a,b:i64}`.
 Keep an explicit result on machine kernels and on at least one function
 in each recursive cycle. S333 identifies an unresolved result dependency.
 The compiler resolves forward references with an iterative walk. The same
@@ -46,11 +47,15 @@ may precede earlier lines. Recovery needs
 balanced, lexically valid function boundaries and usable signatures.
 A failed report sets `complete:false`. It never writes source or executable files.
 
-S303 and S306 now return objects in the suggestions array. Consumers of the
+S303 and S306 now return objects in the suggestions array. S329 does the
+same for unknown named fields of a known struct. Only fields of that
+struct participate. A missing field on another kind of value has no candidates. Consumers of the
 old string array must read each object's `name` property. Single edits cover
 insertion, deletion, replacement and adjacent transposition. The ordering
 prefers a compatible result in a known type context, then unknown, then
-incompatible. Ties use ASCII order. Suggestions are advisory.
+incompatible. Ties use ASCII order. Suggestions are advisory. Type fit
+means the result type alone. It cannot validate a call's arguments or
+choose the intended operation. A null fit represents unknown information.
 
 ~~~json
 {"symbol":"ree","expected":"i64","suggestions":[{"name":"red","distance":1,"compatible":true},{"name":"ref","distance":1,"compatible":true}],"ambiguous":true,"auto_fix":false}
@@ -65,7 +70,8 @@ source. File indices and argument numbers start at one. Preserve the BOM.
   before a call like `prices.net(n)`. Pass all source paths to build-many.
   Stable IDs and UTF-8 intents are compile-time metadata.
 * A struct has up to 16 named scalar fields. Payload offsets are multiples
-  of eight. `@offset(16)` places a field at payload byte 16. The record
+  of eight. `x,y:i64 @offset(16)` places x at payload byte 16 and y at 24.
+  The compiler checks every field for overlap and overflow. The record
   header is one other word. Padding is zero. Constructors use declaration
   order and assignment copies the complete record. Struct names are global.
 * Result holds an i64 success or str error. Both defaults in value_or and
@@ -94,20 +100,28 @@ python3 -I -B -S tests/assist.py
 python3 -I -B -S tests/compact.py
 python3 -I -B -S tests/textindex.py
 python3 -I -B -S bench/tokens.py --vocab "$VOCAB"
+python3 -I -B -S bench/replay.py --peer "$PEER" --vocab "$VOCAB"
 python3 -I -B -S bench/text.py --previous "$PREVIOUS" --repeat 21
 ~~~
 
 The ten fixed tasks in bench/compact.json use identical inputs and oracles
 in all three source styles. On the ASCII-only o200k_base measurement the
 explicit forms use 646 source tokens, inferred block forms 527 and short
-forms 504. The reductions are 18.42% and 21.98% in aggregate. Each case
+forms 502. The reductions are 18.42% and 22.29% in aggregate. Each case
 contributes its actual size. The result varies by task. The short forms use
-grouped parameters, one-expression bodies and compound indexed writes where
-available. One initial short variant grouped struct fields, which is invalid.
-The corrected fixture keeps the fields explicit. A final rerun checks all
-30 builds and 87 outputs. These counts exclude planning, prompts, failed
-attempts, diagnostics and reasoning. A controlled model productivity study
-would have to account for those separately.
+grouped parameters and fields, one-expression bodies and compound indexed
+writes where available. The harness checks all 30 builds and 87 outputs.
+These counts exclude planning, prompts, failed attempts, diagnostics and
+reasoning. A controlled model productivity study would have to account
+for those separately.
+
+One initial short variant grouped struct fields. The earlier preview 15
+compiler rejected the comma with S201. Set PEER to a native compiler built
+from d94f2d6 to reproduce the failure and the explicit-field retry. The new
+compiler accepts the original program. The replay records compilation,
+output checks, source and diagnostic tokens and time for those fixed
+submissions. Tests are public. Both model token usage and model elapsed
+time are unknown. The harness never invokes a model.
 
 The text benchmark runs a fixed-seed shuffled deck. Build time includes a
 fresh compiler process writing an ordinary executable. Process time includes

@@ -159,6 +159,14 @@ def strings(a,indexed=False):
     a.mov(A,B)
     a.jump("S_L27")
     a.mark("S_L26")
+    if indexed:
+        # A one-scalar slice is already available as a checked u32 at
+        # source+8+byteCount+4*start. Reuse the canonical UTF-8 encoder.
+        # This keeps the same immutable allocation charge, even for NUL.
+        a.lea(R8,SI,1); a.cmp(R8,DI); a.jumpIf(cc.notEqual,'ix-materialize')
+        a.mov(R8,SI); a.mulI(R8,4); a.add(R8,B); a.load32(C,B); a.add(R8,C)
+        a.load32(C,R8,8); a.call('char-text'); a.jump('S_L27')
+        a.mark('ix-materialize')
     a.mov(C,B)
     a.mov(D,SI)
     a.call("text-offset")
@@ -388,6 +396,13 @@ def measure_slice(a):
     a.load32(A,C,4); a.cmp(D,R8); a.jumpIf(cc.above,'ix-invalid')
     a.cmp(R8,A); a.jumpIf(cc.above,'ix-invalid')
     a.branch(R10,cc.equal,6,'ix-count')
+    a.lea(A,D,1); a.cmp(A,R8); a.jumpIf(cc.notEqual,'ix-range')
+    a.mov(R11,D); a.mulI(R11,4); a.add(R11,C); a.load32(A,C); a.add(R11,A)
+    a.load32(R11,R11,8); a.imm(A,1)
+    for threshold in (128,2048,65536):
+        a.branch(R11,cc.below,threshold,'ix-result'); a.addI(A,1)
+    a.jump('ix-result')
+    a.mark('ix-range')
     a.mov(B,C); a.mov(SI,D); a.mov(DI,R8)
     a.call('text-offset'); a.mov(R12,A)
     a.mov(C,B); a.mov(D,DI); a.call('text-offset'); a.sub(A,R12); a.jump('ix-result')

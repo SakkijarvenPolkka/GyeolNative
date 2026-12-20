@@ -14,6 +14,8 @@ parser.add_argument('--previous',type=Path,required=True)
 parser.add_argument('--repeat',type=int,default=21)
 parser.add_argument('--size',type=int,default=8000)
 parser.add_argument('--save',type=Path)
+parser.add_argument('--peer',action='store_true',help='both compilers are preview 15')
+parser.add_argument('--only',nargs='+',help='named modes, e.g. stdin stdin_direct')
 args=parser.parse_args()
 if not 1<=args.repeat<=100 or not 1<=args.size<=30000: parser.error('size 1..30000 and repeat 1..100')
 compilers={'old':args.previous.resolve(),'new':cc}
@@ -38,6 +40,7 @@ def evaluate(exe,mode,timed):
     argv,raw=([],data.encode()) if 'stdin' in mode else ([data],b'')
     lines,ns=invoke(exe,*argv,raw=raw)
     want=args.size*(ord('결') if mode=='scalar' else 3)
+    if mode.endswith('_window'): want=(args.size-1)*6
     assert len(lines)==1+int(timed) and lines[0]==str(want).encode(),(mode,want,lines)
     if not timed: return ns
     ticks,freq=map(int,lines[1].split())
@@ -55,6 +58,10 @@ for source in ['argv','stdin']:
     sources[source]=prefix+'let piece:str=str_slice(s,i,i+1);total+=byte_len(piece);'+suffix_code
     sources[source+'_direct']=prefix+'total+=byte_len(str_slice(s,i,i+1));'+suffix_code
     if source=='argv': sources['scalar']=prefix+'total+=codepoint_at(s,i);'+suffix_code
+    sources[source+'_window']=prefix.replace('codepoint_count(s){','codepoint_count(s)-1{')+'let piece:str=str_slice(s,i,i+2);total+=byte_len(piece);'+suffix_code
+if args.only:
+    if not set(args.only).issubset(sources): parser.error('unknown benchmark mode')
+    sources={k:v for k,v in sources.items() if k in args.only}
 with TemporaryDirectory(prefix='text-bench-',dir=root/'build') as folder:
     work=Path(folder)
     paths={key:work/(key+'.gy') for key in sources}
@@ -62,7 +69,7 @@ with TemporaryDirectory(prefix='text-bench-',dir=root/'build') as folder:
     info={}
     for k,exe in compilers.items():
         version=invoke(exe,'--version')[0][0].decode()
-        assert version=='0.2.0-preview.'+('14' if k=='old' else '15'),version
+        assert version=='0.2.0-preview.'+('14' if k=='old' and not args.peer else '15'),version
         info[k]=dict(version=version,sha256=digest(exe))
     tags=[k+':'+m for m in sources for k in compilers]
     traces={t:[] for t in tags}
@@ -91,7 +98,8 @@ with TemporaryDirectory(prefix='text-bench-',dir=root/'build') as folder:
     if not win and Path('/proc/cpuinfo').is_file():
         cpu=next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines()
                   if line.startswith('model name')),cpu)
-    metadata=dict(host=host,cpu=cpu,repeat=args.repeat,size=args.size,scalar='U+ACB0',
+    metadata=dict(host=host,cpu=cpu,repeat=args.repeat,size=args.size,scalar='U+ACB0',peer=args.peer,
+                  expectedWindowBytes=6*(args.size-1),
                   bytes=len(data.encode()),expectedByteSum=3*args.size,expectedScalarSum=ord('결')*args.size,
                   compilers=info,sources=sources,columns=['build_ns','process_ns','ticks','frequency'],
                   quartiles='inclusive Q1, median, Q3',orderSeed=155)

@@ -27,6 +27,23 @@ def verify(exe,expected,*args):
 
 with TemporaryDirectory(prefix='records-',dir=root/'build') as tmp:
     work=Path(tmp)
+    # The short field group uses exactly the layout of individually typed fields.
+    body='fn main()->i64{let k=T(5,7,false,true,"a","b");return k.x*10+k.y;}'
+    group='struct T{x, y:i64, a,b:bool, left,right:str,}'
+    spelled='struct T{x:i64, y:i64, a:bool,b:bool, left:str,right:str,}'
+    short=make(group+body); long=make(spelled+body)
+    verify(short,[57]); verify(long,[57])
+    assert short.read_bytes()==long.read_bytes()
+    tail='fn main()->i64{let k=T(3,17);return k.y-k.x;}'
+    last=make('struct T{x, // name group\n y:i64 @offset(112)}'+tail)
+    verify(last,[14])
+    assert bytes.fromhex('488b8080000000') in last.read_bytes()
+    names=','.join('f'+str(i) for i in range(16))
+    verify(make('struct Many{'+names+':i64}fn main(){let t=Many('+','.join(map(str,range(16)))+');t.f15}'),[15])
+    for decl,code in [('x,y:i64 @offset(120)','S330'),('z:bool @offset(8),x,y:i64 @offset(0)','S330'),
+                      ('x,x:i64','S328'),('x,y:i64,y:str','S328'),(names+',last:i64','S328'),
+                      ('x,y:Result','S328'),('x,:i64','S201'),('x,y','S201'),('x,,y:i64','S201')]:
+        make('struct T{'+decl+'}fn main(){}',code)
     demo=make((root/'examples/records.gy').read_text('utf8'))
     verify(demo,[21],3); verify(demo,['negative count'],-1)
     decl='struct Triplet{x:i64 @offset(120), label:str @offset(0), ready:bool @offset(32),}'
