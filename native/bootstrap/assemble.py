@@ -82,6 +82,8 @@ def bootstrap():
         save('gyeol.exe',stage.read_bytes())
 
 if __name__=='__main__':
+    from catalog import validate
+    validate()
     if sys.argv[1:]==['linux'] or (not sys.argv[1:] and sys.platform=='linux'):
         linux()
     elif not sys.argv[1:] or sys.argv[1:]==['all']: bootstrap()

@@ -7,6 +7,7 @@ from target import *
 from self_link import rebuild_args,require_abi,link_if_needed
 from diagnostics import explain
 from report import report_details
+from catalog import emit_catalog
 
 def cli(a):
     frame=a.begin("entry",[B,SI,DI,R12,R13,R14,R15],84)
@@ -63,6 +64,7 @@ def cli(a):
     a.jumpIf(cc.notEqual,"usage")
     a.jump("help")
     a.mark("options")
+    emit_catalog(a,False)
     a.load(C,B,8)
     a.ripAddress(D,a.wide("explain"))
     a.imported("wcscmp")
@@ -838,7 +840,7 @@ def finish(a,frame):
     a.imm(A,0)
     a.jump("finish")
     a.mark("help")
-    a.ripAddress(C,a.literal("Gyeol 0.2.0-preview.14 for Windows x64\n  gyeol --version\n  gyeol build FILE.gy -o OUTPUT [--timed] --target linux-x64\n  gyeol rebuild -o NEW.exe                     (from the compiler source root)\n  gyeol check FILE.gy [--json]\n  gyeol build FILE.gy -o NEW.exe [--timed]\n  gyeol run FILE.gy [i64 ...]             (0 to 4 integers)\n  gyeol run-text FILE.gy TEXT             (one Unicode argument)\n  gyeol check-many FILE.gy [FILE.gy ...]\n  gyeol build-many [--timed] -o NEW.exe FILE.gy [FILE.gy ...]\n  Each many command links 1 to 64 units. fileIndex starts at 1.\n  gyeol test FILE.gy [FILE.gy ...]        (1 to 64 no-argument programs)\n  gyeol explain S305\nA failing assert(bool) stops that program with R008. Tests continue.\nstdin_text reads redirected UTF-8 input once (max 1048576 bytes).\nRun, run-text and test use a new temporary EXE in the current directory.\n"))
+    a.ripAddress(C,a.literal("Gyeol 0.2.0-preview.14 for Windows x64\n  gyeol --version\n  gyeol context --budget 2000\n  gyeol spec|capabilities|stdlib --json\n  gyeol examples --compact\n  gyeol build FILE.gy -o OUTPUT [--timed] --target linux-x64\n  gyeol rebuild -o NEW.exe                     (from the compiler source root)\n  gyeol check FILE.gy [--json]\n  gyeol build FILE.gy -o NEW.exe [--timed]\n  gyeol run FILE.gy [i64 ...]             (0 to 4 integers)\n  gyeol run-text FILE.gy TEXT             (one Unicode argument)\n  gyeol check-many FILE.gy [FILE.gy ...]\n  gyeol build-many [--timed] -o NEW.exe FILE.gy [FILE.gy ...]\n  Each many command links 1 to 64 units. fileIndex starts at 1.\n  gyeol test FILE.gy [FILE.gy ...]        (1 to 64 no-argument programs)\n  gyeol explain S305\nA failing assert(bool) stops that program with R008. Tests continue.\nstdin_text reads redirected UTF-8 input once (max 1048576 bytes).\nRun, run-text and test use a new temporary EXE in the current directory.\n"))
     a.imported("printf")
     a.imm(A,0)
     a.jump("finish")

@@ -11,11 +11,15 @@ from seed import core_object
 from platform13 import word
 from diagnostics import DIAGNOSTICS
 from report import report_details
+from catalog import emit_catalog
 import json
 
 VERSION='0.2.0-preview.14'
 HELP="""Gyeol compiler 0.2.0-preview.14 / Linux x64
   gyeol --version
+  gyeol context --budget 2000
+  gyeol spec|capabilities|stdlib --json
+  gyeol examples --compact
   gyeol check FILE [--json]
   gyeol check-many FILE ...
   gyeol build FILE -o NEW [--timed] [--target linux-x64|windows-x64]
@@ -50,6 +54,7 @@ def parse_args(a):
     static_command(a,'--help',HELP.rstrip())
     a.jump('usage')
     a.mark('cli-more')
+    emit_catalog(a,True)
     option(a,1,'explain','not-explain')
     a.branch(SI,cc.notEqual,3,'usage')
     for code,message in DIAGNOSTICS.items():

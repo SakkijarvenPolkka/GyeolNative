@@ -1,0 +1,215 @@
+{
+  "name": "Gyeol",
+  "version": "0.2.0-preview.14",
+  "schema": 1,
+  "targets": [
+    "windows-x64",
+    "linux-x64"
+  ],
+  "types": [
+    "i64",
+    "bool",
+    "str",
+    "[i64;N]",
+    "unit (result only)"
+  ],
+  "grammar": [
+    "program = function, { function } ;",
+    "function = [ contract ], \"fn\", name, \"(\", [ param, { \",\", param } ], \")\", \"->\", result, block ;",
+    "param = name, \":\", type ;",
+    "type = \"i64\" | \"bool\" | \"str\" | \"[\", \"i64\", \";\", uint, \"]\" ;",
+    "result = type | \"unit\" ;",
+    "block = \"{\", ( { stmt } | kernel ), \"}\" ;",
+    "stmt = binding | update | invocation, \";\" | \"return\", [expr], \";\" | (\"continue\" | \"break\"), \";\" | \"if\", expr, block, [\"else\",block] | \"while\",expr,block | \"for\", name, \"in\", expr, \"..\", expr, block ;",
+    "binding = (\"let\" | \"var\"),name,\":\",type,\"=\",expr,\";\" ;",
+    "update = name, (\"=\" | \"+=\" | \"-=\" | \"*=\" | \"/=\" | \"%=\"), expr, \";\" ;",
+    "expr = operand, { binop, operand } ;",
+    "operand = { \"!\" | \"-\" }, primary, [\"[\",expr,\"]\"] ;",
+    "primary = name | uint | string | \"true\" | \"false\" | invocation | array | \"(\",expr,\")\" ;",
+    "invocation = name, \"(\", [expr, {\",\",expr}], \")\" ;",
+    "array = \"[\", [expr, ({\",\",expr} | \";\",uint)], \"]\" ;",
+    "binop = \"||\" | \"&&\" | \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" | \"+\" | \"-\" | \"*\" | \"/\" | \"%\" ;",
+    "contract = \"@machine_contract\",\"{\",field,{ [\",\"],field },[\",\"],\"}\" ;",
+    "field = name,\":\",(uint | name | \"true\" | \"false\") ;",
+    "kernel = (\"kernel\" | \"simd\"),lane,\"{\",\"return\",expr,\";\",\"}\" | \"asm\",lane,\"{\",{instruction},\"ret\",[\";\"],\"}\" | \"machine\",\"x86_64\",\"{\",{hexbyte},\"C3\",\"}\" ;",
+    "lane = \"u16x8\" | \"u32\" ;",
+    "instruction = name,name,\",\",name,(\";\" | newline) ;",
+    "name = asciiLetterOrUnderscore, {asciiLetterOrUnderscore | digit} ;",
+    "uint = digit,{digit} ;",
+    "hexbyte = hexDigit,hexDigit ;",
+    "string = doubleQuote,{utf8ScalarOrEscape},doubleQuote ;"
+  ],
+  "precedenceLowToHigh": [
+    "||",
+    "&&",
+    "== !=",
+    "< <= > >=",
+    "+ -",
+    "* / %",
+    "unary ! -",
+    "index"
+  ],
+  "semantics": [
+    "Use UTF-8, optional initial BOM, ASCII identifiers, // comments. Strings support \\\\, \\\", \\n, \\r, \\t, \\0. No Unicode normalization.",
+    "Exactly one main takes 0..4 i64 arguments or one str. Return i64 for automatic decimal output, or unit for explicit print. Every value path must return.",
+    "let and parameters are immutable. var enables assignment. Conditions require bool. && and || short-circuit. Arguments evaluate once left to right.",
+    "i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.",
+    "Ranges ascend and exclude the upper bound. Both bounds evaluate once. Use else { if ... } for a nested condition.",
+    "UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream.",
+    "Arrays hold N i64 elements and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. Elements cannot be assigned with xs[i]=v.",
+    "A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.",
+    "check-many and build-many join complete functions into one namespace. File numbers are one-based in CLI order. No import search paths or dependency downloads."
+  ],
+  "spans": {
+    "offset": "zero-based physical UTF-8 byte offset",
+    "line": "one-based",
+    "column": "one-based UTF-8 byte column, initial BOM excluded",
+    "span": "[start,end) physical UTF-8 bytes",
+    "fileIndex": "one-based for multiple files",
+    "argIndex": "one-based, null outside arguments",
+    "types": "S305 expected and actual are type strings",
+    "arity": "S307 expected and actual are counts"
+  },
+  "limits": {
+    "sourceBytes": 1048576,
+    "sourceFiles": 64,
+    "tokensIncludingEOF": 262144,
+    "functions": 256,
+    "arguments": 4,
+    "activeSlots": 32,
+    "identifierBytes": 128,
+    "arrayElements": 1023,
+    "constantArrayPoolBytes": 8192,
+    "stringLiteralPoolBytes": 16384,
+    "computedArrayWordsPerFrame": 4480,
+    "expressionDepth": 64,
+    "blockDepth": 48,
+    "bodyBytes": 65536,
+    "codeBytes": 4194304,
+    "textBytes": 1048576,
+    "textArenaBytes": 33554432
+  },
+  "cli": {
+    "both": [
+      "--version",
+      "--help",
+      "spec --json",
+      "capabilities --json",
+      "context --budget N",
+      "stdlib --json",
+      "examples --compact",
+      "explain array",
+      "explain S305",
+      "check FILE [--json]",
+      "check-many FILE ...",
+      "build FILE -o NEW [--timed] [--target OS]",
+      "build-many [--timed] -o NEW FILE ... [--target OS]",
+      "rebuild -o NEW"
+    ],
+    "windowsOnly": [
+      "run FILE [i64 ...]",
+      "run-text FILE TEXT",
+      "test FILE ..."
+    ],
+    "notes": [
+      "Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Windows needs platform/windows-x64.gyl.",
+      "--timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.",
+      "context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts."
+    ]
+  },
+  "intrinsics": [
+    "assert(bool)->unit",
+    "print(i64|bool|str)->unit",
+    "min(i64,i64)->i64",
+    "max(i64,i64)->i64",
+    "byte_len(str)->i64",
+    "codepoint_count(str)->i64",
+    "codepoint_at(str,i64)->i64",
+    "array_len([i64;N])->i64",
+    "array_replace([i64;N],i64,i64)->[i64;N]",
+    "array_sum([i64;N])->i64",
+    "array_contains([i64;N],i64)->bool",
+    "array_find([i64;N],i64)->i64",
+    "stdin_text()->str",
+    "str_concat(str,str)->str",
+    "str_slice(str,i64,i64)->str",
+    "int_text(i64)->str",
+    "char_text(i64)->str"
+  ],
+  "machine": {
+    "scope": "Leaf only. Excludes conversion, storage, calls from wrappers, implicit RET stack access and the rest of the image.",
+    "sse2": "1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.",
+    "u32": "Two i64 parameters truncated to EDI, ESI. Return zero-extended EAX. sub_sat(a,b) saturates to zero.",
+    "registers": "Use asm u16x8, asm u32 or machine x86_64. Machine tokens are checked and re-encoded. No arbitrary addresses, system calls, memory operands or branches.",
+    "operations": [
+      "psubusw",
+      "paddusw",
+      "psubw",
+      "paddw",
+      "pmullw",
+      "pand",
+      "por",
+      "pxor",
+      "pcmpeqw",
+      "movdqa"
+    ],
+    "expressions": [
+      "sub_sat",
+      "add_sat",
+      "sub_wrap",
+      "add_wrap",
+      "mul_lo",
+      "and_bits",
+      "or_bits",
+      "xor_bits",
+      "eq_words"
+    ],
+    "constraints": [
+      "target",
+      "max_bytes",
+      "max_stack",
+      "max_branches",
+      "allow_heap",
+      "allow_calls",
+      "allow_spill",
+      "require_simd"
+    ]
+  },
+  "unsupported": [
+    "f64",
+    "unrestricted assembly",
+    "dynamic arrays",
+    "struct",
+    "general file IO",
+    "network",
+    "OS sandbox",
+    "ARM64",
+    "WASM"
+  ],
+  "examples": [
+    {
+      "source": "fn main()->i64{return 42;}",
+      "output": "42"
+    },
+    {
+      "source": "fn main(n:i64)->i64{var s:i64=0;for i in 0..n{s+=i;}return s;}",
+      "args": [
+        "5"
+      ],
+      "output": "10"
+    },
+    {
+      "source": "fn main()->unit{print(codepoint_count(\"결\"));}",
+      "output": "1"
+    },
+    {
+      "source": "fn main()->i64{let x:[i64;2]=[4,7];return array_replace(x,1,9)[1];}",
+      "output": "9"
+    },
+    {
+      "source": "fn main()->unit{print(str_concat(\"input=\",stdin_text()));}",
+      "stdin": "hello",
+      "output": "input=hello"
+    }
+  ]
+}
