@@ -201,6 +201,7 @@ fn describe_name(token:i64, category:i64)->i64 {
 }
 
 fn member_help(token:i64, base:i64)->i64 {
+    if get(105) != 0 { return fail_at(329, token); }
     var ignored:i64 = describe_name(token, 3);
     var i:i64 = 0;
     while i < get(base + 1) {
@@ -213,6 +214,7 @@ fn member_help(token:i64, base:i64)->i64 {
 }
 
 fn name_help(code:i64, token:i64)->i64 {
+    if get(105) != 0 { return 0; }
     if code == 308 {
         var span:i64 = put(57,local_offset(pos(token)));
         span = put(58,local_offset(token_end(token)));
@@ -265,6 +267,23 @@ fn name_help(code:i64, token:i64)->i64 {
     return 0;
 }
 
+// Discard a failed lowering's local emitter and diagnostic state. Keep
+// signatures, the source and the host's layout selection intact.
+fn reset_scratch()->i64 {
+    var ignored:i64 = put(8, 0);
+    ignored = put(16, 0);
+    ignored = put(20, 0);
+    ignored = put(21, 0);
+    ignored = put(22, 0);
+    ignored = put(74, 0);
+    ignored = put(80, 0);
+    ignored = put(82, 0);
+    ignored = put(83, 0);
+    ignored = put(89, 0);
+    ignored = put(52, 0);
+    return put(59, 0);
+}
+
 // Called only by an explicit checking command, after a primary failure.
 // Resume only past an independent, delimited top-level statement.
 // Other failures skip the body. Emit into a scratch image, never a file.
@@ -275,25 +294,15 @@ fn recover_body()->i64 {
     let restart:i64 = resume_token();
     var ignored:i64 = put(6, 0);
     ignored = put(7, 0);
-    ignored = put(8, 0);
+    ignored = reset_scratch();
     ignored = put(11, 1);
     ignored = put(19, 1);
-    ignored = put(20, 0);
-    ignored = put(21, 0);
-    ignored = put(22, 0);
     ignored = put(25, 1);
     ignored = put(26, 1);
     ignored = put(27, 0);
     ignored = put(36, 1);
     ignored = put(38, 1);
     ignored = put(70, 1);
-    ignored = put(74, 0);
-    ignored = put(80, 0);
-    ignored = put(82, 0);
-    ignored = put(83, 0);
-    ignored = put(89, 0);
-    ignored = put(52, 0);
-    ignored = put(59, 0);
     if open_image(149) != 0 { return fault(501, 0); }
     if restart > 0 {
         ignored = put(16,0);
@@ -305,31 +314,24 @@ fn recover_body()->i64 {
         if packed_begin(get(3)) < 0 { return fault(501,0); }
         let more:i64 = block_contents();
         if more < 0 && more != -592 { return more; }
-        ignored = put(20, 0);
-        ignored = put(21, 0);
-        ignored = put(22, 0);
-        ignored = put(74, 0);
-        ignored = put(80, 0);
-        ignored = put(82, 0);
-        ignored = put(83, 0);
-        ignored = put(89, 0);
+        ignored = reset_scratch();
+    }
+    // Inference visits dependencies before their callers. The first
+    // failure can be the last declaration, with earlier explicit bodies
+    // still unchecked. Scan every other body exactly once on recovery.
+    if get(97) != 0 {
+        ignored = put(106, id);
+        ignored = put(97, 0);
+        id = 0;
     }
     while id < get(4) {
-        ignored = put(16, 0);
-        ignored = put(28, packed_first());
-        ignored = put(92, id + 1);
-        let status:i64 = lower(id);
-        if status < 0 && status != -592 { return status; }
-        if status == -592 {
-            ignored = put(8, 0);
-            ignored = put(20, 0);
-            ignored = put(21, 0);
-            ignored = put(22, 0);
-            ignored = put(74, 0);
-            ignored = put(80, 0);
-            ignored = put(82, 0);
-            ignored = put(83, 0);
-            ignored = put(89, 0);
+        if id + 1 != get(106) {
+            ignored = put(16, 0);
+            ignored = put(28, packed_first());
+            ignored = put(92, id + 1);
+            let status:i64 = lower(id);
+            if status < 0 && status != -592 { return status; }
+            if status == -592 { ignored = reset_scratch(); }
         }
         id = id + 1;
     }

@@ -4,6 +4,9 @@
 // dependency. A cycle of omitted signatures requires an explicit anchor.
 fn pending(base:i64)->bool { return get(base + 2) == 8192; }
 
+// One three-cell row per function contains DFS colour, scan position
+// and parent + 1. State 3 is a failed dependency, never a guessed type.
+// Cell 108 records the last active node for unwinding a failed chain.
 fn infer_from(root:i64)->i64 {
     var id:i64 = root;
     var ignored:i64 = 0;
@@ -26,7 +29,18 @@ fn infer_from(root:i64)->i64 {
         }
         if child >= 0 {
             let next:i64 = 1107000 + child * 3;
-            if get(next) == 1 { return fail_at(333, at - 1); }
+            if get(next) == 3 {
+                ignored = put(108, id + 1);
+                return -592;
+            }
+            if get(next) == 1 {
+                ignored = put(108, id + 1);
+                if get(86) == 1 {
+                    ignored = put(92, id + 1);
+                    ignored = put(107, 0);
+                }
+                return fail_at(333, at - 1);
+            }
             ignored = put(state + 1, at);
             ignored = put(next + 2, id + 1);
             id = child;
@@ -37,7 +51,10 @@ fn infer_from(root:i64)->i64 {
             ignored = put(28, packed_first());
             if get(86) == 1 { ignored = put(92, id + 1); }
             let status:i64 = lower(id);
-            if status < 0 { return status; }
+            if status < 0 {
+                ignored = put(108, id + 1);
+                return status;
+            }
             ignored = put(state, 2);
             id = get(state + 2) - 1;
         }
@@ -45,22 +62,61 @@ fn infer_from(root:i64)->i64 {
     return 0;
 }
 
-fn infer_results()->i64 {
-    var ignored:i64 = put(27, 0);
-    if open_image(149) != 0 { return fault(501, 0); }
+fn clear_inference()->i64 {
+    var ignored:i64 = put(108, 0);
     var i:i64 = 0;
     while i < get(4) {
         ignored = put(1107000 + i * 3, 0);
         ignored = put(1107002 + i * 3, 0);
         i = i + 1;
     }
-    i = 0;
+    return 0;
+}
+
+// A failed body must not make a later, valid inferred function look
+// incompatible. Finish independent components in scratch space, then
+// replay the first failing root once. Never emit a partial build.
+fn infer_results()->i64 {
+    var ignored:i64 = put(27, 0);
+    if open_image(149) != 0 { return fault(501, 0); }
+    ignored = clear_inference();
+    var first:i64 = -1;
+    var i:i64 = 0;
     while i < get(4) {
-        if pending(signature(i)) {
+        if pending(signature(i)) && get(1107000 + i * 3) == 0 {
             let status:i64 = infer_from(i);
-            if status < 0 { return status; }
+            if status < 0 {
+                // Layout retries and hard limits belong to the caller.
+                let code:i64 = (-status) % 1000;
+                if code >= 400 && status != -592 {
+                    ignored = put(105, 0);
+                    return status;
+                }
+                if first < 0 {
+                    if status == -592 { return fault(501, 0); }
+                    if get(86) == 0 && code != 306 { return status; }
+                    first = i;
+                }
+                ignored = put(105, 1);
+                var node:i64 = get(108);
+                while node > 0 {
+                    let state:i64 = 1107000 + (node - 1) * 3;
+                    ignored = put(state, 3);
+                    node = get(state + 2);
+                }
+                ignored = reset_scratch();
+            }
         }
         i = i + 1;
+    }
+    if first >= 0 {
+        ignored = put(105, 0);
+        ignored = clear_inference();
+        ignored = reset_scratch();
+        if open_image(149) != 0 { return fault(501, 0); }
+        let failed:i64 = infer_from(first);
+        if failed >= 0 || failed == -592 { return fault(501, 0); }
+        return failed;
     }
     ignored = put(97, 0);
     return 0;
@@ -110,7 +166,8 @@ fn tail_value(first:i64)->bool {
             if word_is(name, 22) { return false; }
             let target:i64 = find_function(name);
             if target >= 0 && get(signature(target) + 2) == 0 { return false; }
-            if target < 0 && (word_is(name, 28) || word_is(name, 98) || word_is(name, 99) || word_is(name, 101)) { return false; }
+            if target < 0 && name == first && nominal(name) == 0 &&
+               (word_is(name, 28) || word_is(name, 98) || word_is(name, 99) || word_is(name, 101)) { return false; }
         }
     }
     let end:i64 = get(signature(get(1)) + 31);

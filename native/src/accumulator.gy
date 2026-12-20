@@ -1,7 +1,7 @@
 // A small loop idiom. There is no observable intermediate version of s:
 // it is freshly declared empty, not used by a bound, and the entire body is
 // one or more s = str_concat(s, expression) statements. The appended part
-// must never read s. Reject user-defined str_concat, extra reads and aliases.
+// must never read s. Reject shadowed str_concat, extra reads and aliases.
 // Other loops keep ordinary, immutable string semantics.
 fn accumulator_candidate(start:i64)->i64 {
     var literal:i64 = start - 1;
@@ -21,7 +21,7 @@ fn accumulator_candidate(start:i64)->i64 {
     let first:i64 = p;
     while p < get(5) && tk(p) != 125 {
         if p + 7 > get(5) || tk(p) != 1 || !same(p, symbol) || tk(p + 1) != 61 { return -1; }
-        if !word_is(p + 2, 31) || find_function(p + 2) >= 0 || tk(p + 3) != 40 { return -1; }
+        if !builtin_call(p + 2, 31) { return -1; }
         if tk(p + 4) != 1 || !same(p + 4, symbol) || tk(p + 5) != 44 { return -1; }
         p = p + 6;
         var depth:i64 = 1;

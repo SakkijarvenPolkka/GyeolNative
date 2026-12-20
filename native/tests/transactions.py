@@ -50,6 +50,8 @@ with TemporaryDirectory(prefix='transactions-',dir=root/'build') as folder:
     assert d['candidate']['compiler']['code']=='S305' and not d['applied']
     d=replace(rev,'{return amount+discount;}','--apply',code=1)
     assert d['candidate']['tests'][0]['actual']=='58\n' and d['baseline']['verified']
+    assert d['comparison']['bothBuilt'] and d['comparison']['regressed']
+    assert d['comparison']['changed'] and d['comparison']['imageChanged']
     assert command('resume')['failures'][0]['status']=='rejected'
     d=replace(rev,'{return amount-discount;}fn intruder()=42;','--apply',code=1)
     assert not d['candidate']['tests'] and 'interface' in d['candidate']['reason']
@@ -108,7 +110,39 @@ with TemporaryDirectory(prefix='transactions-',dir=root/'build') as folder:
     assert source.read_bytes()==field
     command('fix','--choose','1','--expect',d['revision'],'--apply')
     assert source.read_bytes()==field.replace(b'.ree',b'.red')
+    # Both missing names must be corrected together. Replacing the first
+    # with a longer token must not invalidate the second UTF-8 byte range.
+    broken=('\ufeff// 작업 🌱\r\nfn main()->i64{let amount=40;let fee=2;'
+            'var x=0;x=amont;x+=feee;return x;}').encode()
+    source.write_bytes(broken)
+    d=command('fix','--dry-run')
+    assert [p['replacement'] for p in d['patches']]==['amount','fee'],d
+    opts=['--expect',d['revision'],'--apply']
+    command('fix','--choose','1',*opts,code=1)
+    command('fix','--choose','1','--choose','1',*opts,code=1)
+    command('fix','--choose','1','--choose','3',*opts,code=1)
+    assert source.read_bytes()==broken
+    d=command('fix','--choose','2','--choose','1',*opts)
+    assert d['applied'] and d['candidate']['verified'] and len(d['selectedPatches'])==2,d
+    assert d['comparison']==dict(bothBuilt=False)
+    assert source.read_bytes()==broken.replace(b'amont',b'amount').replace(b'feee',b'fee')
+    # No implicit multi-file transaction.
+    extra=work/'other.gy'
+    extra.write_bytes(b'fn side()->i64{let fee=2;return feee;}')
+    source.write_bytes(b'fn main()->i64{let amount=40;return amont;}')
+    cfg['sources'].append(extra.name); save(cfg)
+    d=command('fix','--dry-run')
+    assert len(d['patches'])==2,d
+    d=command('fix','--choose','1','--choose','2','--expect',d['revision'],'--apply',code=1)
+    assert 'one file' in d['reason'] and b'amont' in source.read_bytes() and b'feee' in extra.read_bytes()
+    cfg['sources'].pop()
+    source.write_bytes(field.replace(b'.ree',b'.red'))
     cfg['tests']=[]; save(cfg)
+    for op in ('verify','test'):
+        empty=command(op,code=1)
+        assert empty['reason']=='noTests' and not empty['verified'] and empty['tests']==[]
+    for op,bad in [('resume',['--apply']),('history',['--record']),('check',['--choose','1']),('test',['--stdin'])]:
+        command(op,*bad,code=1)
     no_tests=command('replace','--function','main','--stdin','--apply',body='{42}',code=1)
     assert not no_tests['applied'] and not no_tests['candidate']['verified']
     cfg['tests']=[dict(name='loop',stdout='',timeoutMs=200)];save(cfg)

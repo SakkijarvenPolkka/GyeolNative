@@ -129,8 +129,23 @@ def validate(work,paths,tests):
     if not info['ok']: return dict(ok=False,buildNs=duration,compiler=info,tests=[])
     image=out.read_bytes()
     rows=[execute(out,work/('test-%d'%i),t) for i,t in enumerate(tests)]
-    return dict(ok=all(r['ok'] for r in rows),buildNs=duration,image=digest(image),bytes=len(image),
-                tests=rows,verified=bool(rows) and all(r['ok'] for r in rows))
+    passed=bool(rows) and all(r['ok'] for r in rows)
+    result=dict(ok=passed,buildNs=duration,image=digest(image),bytes=len(image),tests=rows,verified=passed)
+    if not rows: result['reason']='noTests'
+    return result
+
+def comparison(old,new):
+    a=old.get('image')
+    b=new.get('image')
+    if not a or not b: return dict(bothBuilt=False)
+    left={t['name']:t for t in old['tests']}
+    right={t['name']:t for t in new['tests']}
+    ensure(left.keys()==right.keys(),'different validation inputs')
+    def result(t): return (t['exit'],t['stdoutSha256'],t['stderrSha256'])
+    return dict(bothBuilt=True,imageChanged=a!=b,deltaBytes=new['bytes']-old['bytes'],
+                changed=[k for k in left if result(left[k])!=result(right[k])],
+                regressed=[k for k in left if left[k]['ok'] and not right[k]['ok']],
+                repaired=[k for k in left if not left[k]['ok'] and right[k]['ok']])
 
 def choices(work,paths,units):
     data=check(work,paths)
@@ -153,6 +168,24 @@ def patched(units,key,start,end,data):
     ensure(sum(map(len,units.values()))-len(old)+len(new)<=CAP,'patch would exceed source limit')
     ensure(old!=new,'no change')
     return {**units,key:new}
+
+def select_fixes(choices,indices,units):
+    # A single source snapshot, a single revision and one atomic replacement.
+    ensure(1<=len(indices)<=16,'select at most 16 fixes')
+    ensure(all(1<=i<=len(choices) for i in indices),'choice outside candidate list')
+    selected=[choices[i-1] for i in indices]
+    key=selected[0]['file']
+    ensure(all(p['file']==key for p in selected),'one transaction can only modify one file')
+    data=units[key]
+    fragments=[]; cursor=0
+    for patch in sorted(selected,key=lambda p:p['span']['start']):
+        start,end=patch['span']['start'],patch['span']['end']
+        ensure(cursor<=start<end<=len(data),'duplicate or overlapping choices')
+        ensure(data[start:end]==patch['original'].encode('ascii'),'stale patch')
+        fragments.extend((data[cursor:start],patch['replacement'].encode('ascii')))
+        cursor=end
+    fragments.append(data[cursor:])
+    return key,patched(units,key,0,len(data),b''.join(fragments)),selected
 
 def store_path(path,create=False):
     state=path.parent/'.gyeol-state'
@@ -252,7 +285,12 @@ def main(args):
     before=revision(manifest,units); tests=cfg.get('tests',[])
     op=args.command
     common=dict(command=op,revision=before)
-    if args.expect: ensure(args.expect==before,'stale revision')
+    if args.expect is not None: ensure(args.expect==before,'stale revision')
+    ensure(not (args.apply or args.dry_run) or op in ('replace','fix','rollback'),'--apply and --dry-run are for edits only')
+    ensure(not args.record or op in ('verify','test'),'--record is for test or verify')
+    ensure(args.choose is None or op=='fix','--choose is for fix')
+    ensure(not args.stdin or op=='replace','--stdin is for replace')
+    ensure(args.function is None or op in ('replace','query','history','resume'),'unexpected --function')
     state=store_path(path)
     if op in ('resume','history'):
         entries=log_entries(state)
@@ -270,8 +308,6 @@ def main(args):
                     verified=verified,compilerMatches=bool(verified and verified['compiler']==digest(CC.read_bytes())),
                     interruptions=[{'before':e['before'],'after':e['after'],'status':status(e)} for e in entries if e['status']=='pending'],
                     failures=[e for e in entries if e['status']=='rejected'][:8])
-    ensure(not args.apply or op in ('replace','fix','rollback'),'--apply is for edits only')
-    ensure(not args.record or op in ('verify','test'),'--record is for test or verify')
     with TemporaryDirectory(prefix='.gy-check-',dir=path.parent) as folder:
         work=Path(folder); base=work/'before'; base.mkdir()
         paths=stage(base,units)
@@ -302,11 +338,9 @@ def main(args):
                 ensure(not args.apply,'select an explicit --choose number and revision to apply a fix')
                 return dict(**common,**options,ok=True,applied=False)
             ensure(args.expect,'use --expect with the revision that enumerated the edit choices')
-            ensure(1<=args.choose<=len(options['patches']),'choice outside candidate list')
-            patch=options['patches'][args.choose-1]
-            key=patch['file']; r=patch['span']
-            new=patched(units,key,r['start'],r['end'],patch['replacement'].encode('ascii'))
-            common['patch']=patch; event['patch']=patch
+            key,new,selected=select_fixes(options['patches'],args.choose,units)
+            common['selectedPatches']=selected; event['selectedPatches']=selected
+            if len(selected)==1: common['patch']=event['patch']=selected[0]
         else:
             key,new,last=restored(state,log_entries(state),before,units)
             ensure(revision(manifest,new)==last['before'],'snapshot revision mismatch')
@@ -328,6 +362,7 @@ def main(args):
                     updated=dict(ok=False,verified=False,tests=[],reason='replacement changed the interface or escaped its body')
         if updated is None: updated=validate(cand,newpaths,tests)
         ensure(digest(CC.read_bytes())==tool,'compiler changed during validation')
+        common['comparison']=event['comparison']=comparison(old,updated)
         safe=updated.get('verified',False)
         event.update(after=after,baseline=summarize_validation(old),candidate=summarize_validation(updated),
                      status='pending' if safe else 'rejected')
@@ -345,7 +380,7 @@ if __name__=='__main__':
     cli.add_argument('project',type=Path)
     cli.add_argument('--json',action='store_true',help='JSON is always enabled')
     cli.add_argument('--function'); cli.add_argument('--expect')
-    cli.add_argument('--choose',type=int); cli.add_argument('--stdin',action='store_true')
+    cli.add_argument('--choose',type=int,action='append',help='repeat for distinct spans in one file'); cli.add_argument('--stdin',action='store_true')
     choice=cli.add_mutually_exclusive_group()
     choice.add_argument('--apply',action='store_true'); choice.add_argument('--dry-run',action='store_true')
     choice.add_argument('--record',action='store_true')

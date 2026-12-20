@@ -16,7 +16,14 @@ fn word_is(token: i64, id: i64) -> bool {
     return tk(token) == 1 && keyword_at(pos(token), token_end(token), id);
 }
 
-// Intrinsics are a fallback when no user function of that name exists.
+// Apply the same resolution as call_expression before specializing any
+// unqualified call. Constructors and user functions take precedence.
+fn builtin_call(name:i64, id:i64)->bool {
+    if !word_is(name,id) || tk(name + 1) != 40 || tk(name - 1) == 46 { return false; }
+    return find_function(name) < 0 && nominal(name) == 0;
+}
+
+// Intrinsics are a fallback when no user function or constructor exists.
 fn utility_id(name: i64) -> i64 {
     var id: i64 = 23;
     while id <= 27 {
