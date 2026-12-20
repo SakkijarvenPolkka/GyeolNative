@@ -157,18 +157,19 @@ fn compound_op(token:i64)->i64 {
 // Compound assignment uses the same division checks and i64 wraparound
 // as a binary expression. Only mutable integer names reach the fast path.
 fn compound(slot: i64, name: i64) -> i64 {
-    if get(binding(slot) + 1) != 1 { return mismatch(name, 1, get(binding(slot) + 1), 0); }
+    let ty:i64 = get(binding(slot)+1);
+    if ty != 1 && !(ty == K_F64 && f64_op(compound_op(kind()))) { return mismatch(name,1,ty,0); }
     let operator: i64 = here();
     let op:i64 = compound_op(kind());
     var ignored: i64 = advance();
     let first: i64 = here();
-    ignored = expect_at(first, 1);
-    if fast_division(op, slot) {
+    ignored = expect_at(first, ty);
+    if ty == 1 && fast_division(op, slot) {
         if !terminator() { return missing(); }
         ignored = emit(64 + slot, 0);
         return 0;
     }
-    if slot < 7 && (op == 43 || op == 45 || op == 42) {
+    if ty == 1 && slot < 7 && (op == 43 || op == 45 || op == 42) {
         if simple_update(slot, op, first) == 1 { return 0; }
         if op == 43 {
             let left:i64 = ir_read(name,slot);
@@ -186,11 +187,11 @@ fn compound(slot: i64, name: i64) -> i64 {
     ignored = emit(128, 0);
     let rhs: i64 = expression(1, 1);
     if rhs < 0 { return rhs; }
-    if rhs != 1 { return mismatch(first, 1, rhs, 0); }
+    if rhs != ty { return mismatch(first, ty, rhs, 0); }
     ignored = ir_update(slot,op,first,prior);
     if !terminator() { return missing(); }
     ignored = emit(224, 0);
-    ignored = binary_value(op, pos(operator));
+    ignored = typed_binary(ty,op,pos(operator));
     ignored = emit(64 + slot, 0);
     return 0;
 }

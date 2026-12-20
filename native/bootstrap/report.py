@@ -19,7 +19,7 @@ def json_fields(a,linux):
             a.ripAddress(C,a.literal('%I64d')); a.imported('printf')
     def type_name(cell):
         done=a.unique()
-        for i,label in [(-2,'i64|bool|str'),(-1,'[i64;N]'),(0,'unit'),(1,'i64'),(2,'bool'),(3,'str'),(4096,'builder'),(4097,'Result'),(4098,'vec'),(4099,'map')]:
+        for i,label in [(-2,'i64|bool|str'),(-1,'[i64;N]'),(0,'unit'),(1,'i64'),(2,'bool'),(3,'str'),(MEM.K_F64,'f64'),(4096,'builder'),(4097,'Result'),(4098,'vec'),(4099,'map')]:
             nxt=a.unique(); get(A,cell); a.branch(A,cc.notEqual,i,nxt)
             string('"'+label+'"'); a.jump(done); a.mark(nxt)
         def nominal(is_array):
@@ -61,6 +61,8 @@ def report_details(a,linux):
     string(',"span":{"start":'); number(MEM.C_SPAN_START); string(',"end":'); number(MEM.C_SPAN_END); string('}')
     for code,helptext in [
         (109,'Quote exactly one Unicode scalar or one escape in single quotes.'),
+        (110,'Use a finite f64 decimal such as 1.0 or 2e-3. Supply digits on both sides of the decimal point.'),
+        (341,'Use print(real.text(value)) with import real and stdlib/real.gy, or convert explicitly.'),
         (201,'Check punctuation, braces and separators at this position.'),
         (203,'Start a statement or return the final expression.'),
         (204,'Supply an expression here.'),

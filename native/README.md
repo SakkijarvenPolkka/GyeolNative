@@ -6,7 +6,7 @@ offline assembler written in Python. The generated programs and the two
 compiler binaries do not start Python, Node.js, Git or a VM.
 
 [Preview 16](docs/preview16.md) describes compiler-state checks, ownership,
-temporary storage, record sequences, bit operations and verified SIMD.
+temporary storage, record sequences, bit operations, binary64 arithmetic and verified SIMD.
 [The backend](docs/backend.md) explains the typed loop representation,
 register allocation, inspection counters and matched comparison runs.
 See [the measurement protocol](docs/agent-pilot.md) for the costs that

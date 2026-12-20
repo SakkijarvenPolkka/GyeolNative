@@ -103,7 +103,12 @@ fn emit_schedule(site:i64)->i64 {
     if get(C_IR_MODE) != 2 { return 0; }
     let plan:i64 = ir_lookup(site,PLAN_LOOP,false);
     if plan == 0 || get(plan+4) <= 0 { return 0; }
-    let key:i64 = get(plan+4);
+    var key:i64 = get(plan+4);
+    let calls:i64 = get(plan+5);
+    if calls != 0 {
+        key = expand_schedule(key);
+        if key < 0 { return 0; }
+    }
     let header:LoopHeader = loop_header(key);
     if get(C_ACTIVE_LOCALS) != header.active || header.resume <= site { return fault(501,0); }
     if !allocate_loop(key) { return 0; }
@@ -134,6 +139,7 @@ fn emit_schedule(site:i64)->i64 {
     ignored = fix(skip,pc());
     ignored = put(C_TOKEN_CURSOR,header.resume);
     ignored = ir_note(2,1);
+    ignored = ir_note(5,calls);
     ignored = ir_note(4,get(C_IR_MAX_SPILL));
     let flags:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
     if header.vectors != 0 { ignored = put(flags,get(flags) | 4); }

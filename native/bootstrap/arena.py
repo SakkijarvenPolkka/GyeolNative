@@ -21,6 +21,13 @@ def layout(text):
         fields['K_RECORD_ARRAY_TAG']<=8192 or fields['K_RECORD_ARRAY_TAG']&fields['K_RECORD_ARRAY_MASK'] or
         fields['K_NOMINAL_BASE']+fields['N_STRUCTS']>=8192):
         raise ValueError('invalid type encoding')
+    if (fields['W_IR_EXPANDED']!=fields['W_IR_SCHEDULE'] or fields['N_IR_RENAME']<513 or
+        fields['N_IR_FORMALS']<8 or fields['N_IR_SUBSTITUTE']<26 or
+        any(fields['W_'+k]!=1 for k in ('IR_RENAME','IR_FORMALS','IR_SUBSTITUTE'))):
+        raise ValueError('incompatible inline schedule tables')
+    if (fields['K_F64']!=4095 or fields['W_CONSTANTS']!=3 or fields['N_DECIMAL_WORK']!=2 or
+        fields['W_DECIMAL_WORK']<125):
+        raise ValueError('invalid decimal scratch or constant row')
     if fields['K_TEXT_CURSOR_OFFSET']!=524288+152 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232:
         raise ValueError('invalid cursor ABI')
     scratch=[fields[k] for k in ('K_SAVED_RESULT','K_CALL_TEXT_MARK','K_TEST_TEXT_MARK',

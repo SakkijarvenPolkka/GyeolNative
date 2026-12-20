@@ -119,3 +119,30 @@ operation.
   existing behavior. The annotation cannot prove termination.
 * See [the bounded IR and register allocator](backend.md) for where
   machine lowering changed and what remains outside that path.
+
+## Binary64
+
+~~~rust
+import real;
+fn length(x,y:f64) = sqrt_f64(x*x + y*y)
+fn main() { print(real.text(length(3.0,4.0))) }
+~~~
+
+Supply stdlib/real.gy as the second build-many input. The example prints
+5.0. Integers and f64 require explicit conversions. Use to_f64(n),
+trunc_i64(x), f64_bits(x) and f64_from_bits(n). Integer conversion
+truncates towards zero, clamps overflow and maps NaN to zero. Division
+by floating zero follows IEEE 754. NaNs are unordered and unequal.
+Negative zero preserves its sign. Arithmetic NaN payloads may vary.
+
+The [decimal reader](../src/decimal.gy) rounds once, nearest with
+even ties, including subnormals. S110 rejects overflow and malformed
+decimals. Negative literals flip the sign bit. [Arithmetic](../src/floating.gy)
+uses scalar SSE2. An ordinary argument, result, local, record field or
+collection value occupies one word. Integer arithmetic rewrites never
+reassociate floating-point expressions. Direct print of f64 gives S341.
+[real.text](../stdlib/real.gy) uses exact rounding intervals to format
+finite values with up to 17 significant digits. Special outputs are
+inf, -inf and nan. They are display strings, outside the literal grammar.
+See [tests/floats.py](../tests/floats.py) for independent decimal, IEEE
+and rendering tests.

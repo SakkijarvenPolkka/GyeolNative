@@ -35,17 +35,19 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - str_slice keeps 256 small cursor slots separate from eight random-access index pages. Short moves up to 16 scalars in either direction use the resident cursor. Larger jumps use checkpoints every eight scalars. Eviction can cause rescanning. A direct byte_len(str_slice(...)) or codepoint_count(str_slice(...)) checks the same range without materializing a temporary. Other slices are immutable values.
 - Local types and function result types may be omitted. A final outermost expression without a semicolon returns its value. All returns must agree. Fallthrough without a value infers unit. Inferred dependencies may be forward references. Annotate a result on every cycle and every machine kernel (S333). Parameter types remain explicit.
 - A newline or closing brace can end a statement. Continuing operators bind across newlines. Use a semicolon before a negative final expression (S338), or write return. A new line beginning with [ subscripts an indexable value and can begin an array after a non-indexable value. Parentheses following a callable name bind as arguments. Use semicolons between statements on one line.
-- xs[i] = v is supported on var arrays. Evaluate the index then the value exactly once, check unsigned bounds, and update the private snapshot. The ordering and R007 trap match array_replace. Fields and parameters remain immutable.
+- xs[i] = v is supported on var arrays. Evaluate the index then the value exactly once, check unsigned bounds, and update the private snapshot. The ordering and R007 trap match array_replace. Parameters and let bindings remain immutable.
 - Adjacent parameters can share their type, e.g. fn add(a,b:i64) = a+b. A single expression can follow = instead of a function block. End with a semicolon or on a new declaration line. All parameter types stay explicit.
 - A compound update like a[f()] += g() evaluates and checks f() once, then reads the old element, evaluates g() once, applies i64 arithmetic and stores. An invalid index traps before evaluating g().
-- Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, bool, str, fixed array, struct or Result. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied, passed to user functions or returned. Retrieved values are independent snapshots.
-- v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates require i64 elements. They read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fallback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.
+- Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, f64, bool, str, fixed array, struct or Result. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied, passed to user functions or returned. Retrieved values are independent snapshots.
+- v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates accept i64 or f64 elements. Remainder requires i64. They read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fallback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.
 - A separate 32 MiB collection arena grows buffers geometrically from 8. Clear keeps capacity. Old buffers and aggregate copies are reclaimed by function return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022. Arena exhaustion traps R023. A timed second call starts with a fresh arena.
-- const N = 42; defines a signed i64 or character literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A function cannot use the same name.
+- const N = 42; defines a signed i64, f64 or character literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A function cannot use the same name.
 - Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. Numeric array utilities require i64. A field store first checks its target. When an RHS pops the vector it checks again before storing.
 - The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.
 - Single quotes denote one Unicode scalar as i64. Character escapes include \', \", \\, \n, \r, \t and \0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.
 - Use @tailrec before fn for checked direct self calls. Write an explicit i64 or bool result and use only i64/bool parameters. Include a base return. Every self call must return directly (S340). Arguments evaluate once from left to right before simultaneous rebinding. This does not guarantee termination. Other recursion retains the stack guard.
+- f64 uses nearest-even binary64 with gradual underflow and IEEE operations + - * / and sqrt_f64. Use 2.0 or 2e0. No implicit integer conversion. Infinity or NaN can result from arithmetic, including division by zero. NaN compares unequal even to itself. All ordered comparisons involving NaN are false. Literal overflow gives S110.
+- to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.
 
 ## CLI
 
@@ -149,7 +151,7 @@ binding = ("let" | "var"),name,[":",type],"=",expr,terminator ;
 update = name, ["[",expr,"]"], [".",name], ("=" | "+=" | "-=" | "*=" | "/=" | "%="), expr, terminator ;
 expr = operand, { binop, operand } ;
 operand = { "!" | "-" | "~" }, primary, [ ("[",expr,"]",[".",name]) | (".",name) ] ;
-primary = name | uint | character | string | "true" | "false" | invocation | array | "(",expr,")" ;
+primary = name | uint | decimal | character | string | "true" | "false" | invocation | array | "(",expr,")" ;
 invocation = [moduleName,"."], name, "(", [expr,{",",expr}], ")" ;
 array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
@@ -162,7 +164,7 @@ name = asciiLetterOrUnderscore, {asciiLetterOrUnderscore | digit} ;
 uint = digit,{digit} ;
 hexbyte = hexDigit,hexDigit ;
 string = doubleQuote,{utf8ScalarOrEscape},doubleQuote ;
-scalar = "i64" | "bool" | "str" ;
+scalar = "i64" | "f64" | "bool" | "str" ;
 struct = "struct", structName, "{", member, {",",member}, [","], "}" ;
 structName = name ;
 member = name,{",",name},":",scalar, ["@offset","(",uint,")"] ;
@@ -176,9 +178,11 @@ intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;
 functionBody = ("{", ( {stmt}, [expr] | kernel ), "}") | ("=",expr,equationEnd) ;
 terminator = ";" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;
 equationEnd = ";" | endOfFile | newlineBeforeNextDeclaration ;
-constant = "const",name,"=",(["-"],uint | character),";" ;
+constant = "const",name,"=",(["-"],(uint | decimal) | character),";" ;
 conditional = "if",expr,block,["else",(block | conditional)] ;
 character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;
+decimal = uint, (".",uint,[exponent] | exponent) ;
+exponent = ("e" | "E"), ["+" | "-"], uint ;
 ~~~
 
 Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >> >>>`, `+ -`, `* / %`, `unary ! - ~`, `index`.
@@ -233,6 +237,11 @@ map_get_or(map,K,T)->T
 map_has(map,K)->bool
 map_put(map,K,T)->unit
 map_clear(map)->unit
+to_f64(i64)->f64
+trunc_i64(f64)->i64
+f64_bits(f64)->i64
+f64_from_bits(i64)->f64
+sqrt_f64(f64)->f64
 ~~~
 
 ## Source libraries for build-many
@@ -281,6 +290,17 @@ ledger(s: str) -> [i64; 3]
 ~~~text
 line_end(s: str, start: i64) -> i64
 line_text(s: str, start: i64, end: i64) -> str
+~~~
+
+### stdlib/real.gy
+
+~~~text
+coefficient(m,e:i64)->[i64;90]
+digits(a:[i64;90])
+trailing(a:[i64;90])
+digit(a:[i64;90], place:i64)
+render(negative:bool, v, power:i64)->str
+text(value:f64)->str
 ~~~
 
 ### stdlib/text.gy
@@ -460,6 +480,11 @@ fn main(){var v=[Row(1);2];v[1].x+=41;v[1].x}
 ~~~
 {"output":"42"}
 
+~~~text
+fn main() = trunc_i64(sqrt_f64(1764.0))
+~~~
+{"output":"42"}
+
 ## Unsupported by the core
 
-f64, unrestricted assembly, network, OS sandbox, ARM64, WASM, collection aliases and transfer, map deletion
+unrestricted assembly, network, OS sandbox, ARM64, WASM, collection aliases and transfer, map deletion

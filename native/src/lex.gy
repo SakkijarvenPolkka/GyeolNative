@@ -3,7 +3,7 @@
 // first 1048577 line starts keep the small-program layout. Higher cells
 // grow on demand. All limits count the EOF token and the first line.
 fn fault(code: i64, pos: i64) -> i64 {
-    if code >= 101 && code <= 109 {
+    if code >= 101 && code <= 110 {
         let detail:i64 = lexical_span(code,pos);
     }
     return -(pos * 1000 + code);
@@ -175,6 +175,12 @@ fn lex() -> i64 {
             if digit(c) {
                 kind = 2;
                 while digit(peek(p)) { p = p + 1; }
+                if peek(p) == 101 || peek(p) == 69 ||
+                   (peek(p) == 46 && peek(p+1) != 46 && (!word_byte(peek(p+1)) || digit(peek(p+1)))) {
+                    kind = 5;
+                    p = decimal_literal(first,index);
+                    if p < 0 { return p; }
+                }
                 if word_byte(peek(p)) { return fault(103, first); }
             } else {
                 if word_byte(c) {
@@ -182,6 +188,7 @@ fn lex() -> i64 {
                     if p - first > 128 { return fault(102, first); }
                     kind = keyword_kind(first, p);
                 } else {
+                    if c == 46 && digit(peek(p+1)) { return fault(110,first); }
                     kind = paired(c, peek(p + 1));
                     if kind != 0 {
                         p = p + 2;

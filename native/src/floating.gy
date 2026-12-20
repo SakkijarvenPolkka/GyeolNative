@@ -1,0 +1,102 @@
+// Scalar binary64 uses the ordinary bit-preserving word ABI for locals,
+// calls and returns on both hosts. XMM0 and XMM1 are volatile on Win64.
+// Keep these instructions out of integer constant folding and reassociation.
+fn f64_op(op:i64)->bool {
+    return op == 43 || op == 45 || op == 42 || op == 47;
+}
+fn f64_code(prefix:i64, rex:i64, opcode:i64, modrm:i64)->i64 {
+    var ignored:i64 = 0;
+    if prefix != 0 { ignored = x64_byte(prefix); }
+    if rex != 0 { ignored = x64_byte(rex); }
+    ignored = x64_byte(15);
+    ignored = x64_byte(opcode);
+    return x64_byte(modrm);
+}
+fn f64_registers()->i64 {
+    let left:i64 = f64_code(102,72,110,192);
+    return f64_code(102,73,110,202);
+}
+fn f64_result()->i64 {
+    return f64_code(102,72,126,192);
+}
+fn f64_compare(op:i64)->i64 {
+    // Unordered sets ZF, PF and CF. Swapping the operands for < and <=
+    // lets both directions use the ordered above / above-or-equal test.
+    var order:i64 = 193;
+    if op == 60 || op == 259 { order = 200; }
+    var ignored:i64 = f64_code(102,0,46,order);
+    if op == 257 || op == 258 {
+        if op == 257 {
+            ignored = f64_code(0,0,148,192);
+            ignored = f64_code(0,0,155,193);
+            ignored = x64_byte(32);
+        } else {
+            ignored = f64_code(0,0,149,192);
+            ignored = f64_code(0,0,154,193);
+            ignored = x64_byte(8);
+        }
+        ignored = x64_byte(200);
+    } else {
+        var condition:i64 = 151;
+        if op == 259 || op == 260 { condition = 147; }
+        ignored = f64_code(0,0,condition,192);
+    }
+    return f64_code(0,0,182,192);
+}
+
+fn f64_binary(op:i64)->i64 {
+    var ignored:i64 = f64_registers();
+    if priority(op) == 3 || priority(op) == 4 { return f64_compare(op); }
+    var byte:i64 = 88;
+    if op == 45 { byte = 92; }
+    if op == 42 { byte = 89; }
+    if op == 47 { byte = 94; }
+    if !f64_op(op) { return x64_byte(-1); }
+    ignored = f64_code(242,0,byte,193);
+    return f64_result();
+}
+fn typed_binary(ty:i64, op:i64, where:i64)->i64 {
+    if ty == K_F64 { return f64_binary(op); }
+    return binary_value(op,where);
+}
+
+// CVTTSD2SI returns INT64_MIN for out-of-range operands. Keep that value
+// below -2^63. Above or equal to +2^63 select INT64_MAX. NaN selects 0.
+// MOVABS between the two CMOVs preserves the unordered condition.
+fn f64_truncate()->i64 {
+    let threshold:i64 = 1086 << 52;
+    var ignored:i64 = emit(1,threshold);
+    ignored = f64_registers();
+    ignored = f64_code(242,72,44,192);
+    ignored = f64_code(102,0,46,193);
+    ignored = emit(1,9223372036854775807);
+    ignored = f64_code(0,73,67,194);
+    ignored = emit(1,0);
+    return f64_code(0,73,74,194);
+}
+
+fn f64_call(name:i64, level:i64, id:i64)->i64 {
+    var ignored:i64 = put(C_TOKEN_CURSOR,name+2);
+    if kind() == 41 { return arity_error(name,1); }
+    let first:i64 = here();
+    var input:i64 = K_F64;
+    if id == K_WORD_TO_F64 || id == K_WORD_FROM_BITS { input = 1; }
+    ignored = expect_at(first,input);
+    let actual:i64 = expression(1,level+1);
+    if actual < 0 { return actual; }
+    if actual != input { return mismatch(first,input,actual,name*32+1); }
+    if kind() == 44 { return arity_error(name,1); }
+    if !take(41) { return missing(); }
+    if id == K_WORD_TO_F64 {
+        ignored = f64_code(242,72,42,192);
+        ignored = f64_result();
+    }
+    if id == K_WORD_TRUNC { ignored = f64_truncate(); }
+    if id == K_WORD_SQRT {
+        ignored = f64_code(102,72,110,192);
+        ignored = f64_code(242,0,81,192);
+        ignored = f64_result();
+    }
+    if id == K_WORD_TRUNC || id == K_WORD_BITS { return 1; }
+    return K_F64;
+}

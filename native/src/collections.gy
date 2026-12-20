@@ -153,7 +153,7 @@ fn owner_update(slot:i64, name:i64)->i64 {
     if op != 61 && (op < 264 || op > 268) { return fail_at(312,operator); }
     ignored = advance();
     if op != 61 {
-        if types.element != 1 { return mismatch(operator,1,types.element,0); }
+        if types.element != 1 && !(types.element == K_F64 && f64_op(compound_op(op))) { return mismatch(operator,1,types.element,0); }
         ignored = owner_fetch(0,site,types.table,true);
         ignored = emit(130,0);
     }
@@ -165,7 +165,7 @@ fn owner_update(slot:i64, name:i64)->i64 {
     if !terminator() { return missing(); }
     if op != 61 {
         ignored = emit(226,0);
-        ignored = binary_value(compound_op(op),pos(operator));
+        ignored = typed_binary(types.element,compound_op(op),pos(operator));
     }
     ignored = emit(1058,0);
     ignored = emit(320,0);

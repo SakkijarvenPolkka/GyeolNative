@@ -131,6 +131,19 @@ fn expected_name(token:i64)->i64 {
     if tk(before) == 46 { before = before - 2; }
     let left:i64 = priority(tk(before));
     if get(C_EXPECTED_AT) == token + 1 && left >= right && left > 0 { return get(C_LOOKUP_TYPE); }
+    if right == 4 || right == 3 || f64_op(t) {
+        var value:i64 = stop+1;
+        if tk(value) == 45 { value = value+1; }
+        if tk(value) == 5 { return K_F64; }
+        if tk(value) == 1 && tk(value+1) != 40 && tk(value+1) != 46 && tk(value+1) != 91 {
+            let other:i64 = find_local(value);
+            if other >= 0 && get(binding(other)+1) == K_F64 { return K_F64; }
+            if other < 0 {
+                let named:i64 = lookup_constant(value);
+                if named >= 0 && get(named+2) == K_F64 { return K_F64; }
+            }
+        }
+    }
     if right == 4 {
         let next:i64 = tk(stop + 1);
         if next == 3 { return 3; }
@@ -208,9 +221,11 @@ fn callable_builtin(id:i64)->bool {
 
 fn callable_name(token:i64)->bool {
     if find_function(token) >= 0 || nominal(token) != 0 { return true; }
-    return callable_builtin(word_range(token,13,128));
+    return callable_builtin(word_range(token,13,K_WORD_SQRT));
 }
 fn builtin_result(id:i64)->i64 {
+    if id == K_WORD_TRUNC || id == K_WORD_BITS { return 1; }
+    if id == K_WORD_SQRT || id == K_WORD_FROM_BITS || id == K_WORD_TO_F64 { return K_F64; }
     if id >= 117 && id <= 128 {
         if collection_mutator(id) { return 0; }
         if id == 126 { return 2; }
@@ -292,7 +307,7 @@ fn name_help(code:i64, token:i64)->i64 {
         i = i + 1;
     }
     i = 13;
-    while i <= 128 {
+    while i <= K_WORD_SQRT {
         if callable_builtin(i) {
             var length:i64 = 0;
             while length < 32 && pattern(i, length) != 0 { length = length + 1; }
@@ -385,6 +400,12 @@ fn lexical_span(code:i64, at:i64)->i64 {
     if peek(end) >= 0 && !separator(end) { end = end + 1; }
     if code == 102 || code == 103 {
         while word_byte(peek(end)) { end = end + 1; }
+    }
+    if code == 110 {
+        while word_byte(peek(end)) || (peek(end) == 46 && peek(end+1) != 46) ||
+              ((peek(end) == 45 || peek(end) == 43) && (peek(end-1) == 69 || peek(end-1) == 101)) {
+            end = end+1;
+        }
     }
     if code == 109 {
         while peek(end) >= 32 && peek(end) != 39 { end = end+1; }

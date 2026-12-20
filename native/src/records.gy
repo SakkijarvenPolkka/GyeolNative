@@ -45,7 +45,7 @@ fn read_struct()->i64 {
     let name:i64 = here();
     if !take(1) || !take(123) { return missing(); }
     if nominal(name) != 0 || word_is(name, 12) || word_is(name, 29) || word_is(name, 22) ||
-       word_is(name, 104) || word_is(name, 105) || word_is(name, 106) || word_is(name, 97) {
+       word_is(name,K_WORD_F64) || word_is(name, 104) || word_is(name, 105) || word_is(name, 106) || word_is(name, 97) {
         return fail_at(328, name);
     }
     let index:i64 = get(C_STRUCT_COUNT);
@@ -68,7 +68,7 @@ fn read_struct()->i64 {
             more = take(44);
         }
         if !take(58) { return missing(); }
-        if kind() != 309 && kind() != 310 && !word_is(here(), 12) { return fail_at(328, here()); }
+        if kind() != 309 && kind() != 310 && !word_is(here(), 12) && !word_is(here(),K_WORD_F64) { return fail_at(328, here()); }
         let ty:i64 = type_name();
         if ty < 0 { return ty; }
         var slot:i64 = count;
@@ -178,7 +178,7 @@ fn edit_field(ty:i64, level:i64, vector_site:i64)->i64 {
     var ignored:i64 = advance();
     ignored = emit(128+level,0);
     if op != 61 {
-        if field.kind_id != 1 { return mismatch(site,1,field.kind_id,0); }
+        if field.kind_id != 1 && !(field.kind_id == K_F64 && f64_op(compound_op(op))) { return mismatch(site,1,field.kind_id,0); }
         ignored = emit(K_OP_FIELD+field.word,0);
         ignored = emit(129+level,0);
     }
@@ -190,7 +190,7 @@ fn edit_field(ty:i64, level:i64, vector_site:i64)->i64 {
     if !terminator() { return missing(); }
     if op != 61 {
         ignored = emit(225+level,0);
-        ignored = binary_value(compound_op(op),pos(site));
+        ignored = typed_binary(field.kind_id,compound_op(op),pos(site));
     }
     let delta:i64 = (field.word+1)*8;
     if vector_site >= 0 {

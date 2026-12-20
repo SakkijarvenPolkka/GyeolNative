@@ -91,13 +91,26 @@ fn inline_value(base:i64, id:i64, level:i64, temp:i64)->i64 {
     let op:i64 = get(at);
     let data:i64 = get(at+3);
     if op == IR_CONST { return emit(0,data); }
-    if op == IR_READ { return emit(224+level+data,0); }
+    if op == IR_READ { return x64_mem(139,0,4,K_FRAME_TEMP_BASE+8*(level+data)); }
     var ignored:i64 = inline_value(base,get(at+1),level,temp);
     if op == IR_NEG { return emit(2,0); }
     if op == IR_NOT { return emit(3,0); }
     if op == IR_INVERT { return x64_rr(247,0,2); }
     if op == IR_DIV { return divide_constant(47,data); }
     if op == IR_REM { return divide_constant(37,data); }
+    // Immediate operands and captured parameters need no new spill.
+    // The caller evaluated each actual once, even when used repeatedly.
+    let rhs:i64 = inline_addr(base,get(at+2));
+    if get(rhs) == IR_CONST {
+        let value:i64 = get(rhs+3);
+        if op >= IR_ADD && op <= IR_OR { return integer_imm(op,0,value); }
+        ignored = emit(1,value);
+        return binary_value(data,0);
+    }
+    if get(rhs) == IR_READ {
+        ignored = x64_mem(139,10,4,K_FRAME_TEMP_BASE+8*(level+get(rhs+3)));
+        return binary_value(data,0);
+    }
     ignored = emit(128+temp,0);
     ignored = inline_value(base,get(at+2),level,temp+1);
     ignored = emit(224+temp,0);

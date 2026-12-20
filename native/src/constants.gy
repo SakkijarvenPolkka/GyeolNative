@@ -6,15 +6,15 @@ fn constant_slot(token:i64)->i64 {
     let end:i64 = token_end(token);
     var hash:i64 = 0;
     while p < end {
-        hash = (131 * hash + peek(p)) % 2053;
+        hash = (131 * hash + peek(p)) % N_CONSTANTS;
         p = p + 1;
     }
     var n:i64 = 0;
-    while n < 2053 {
+    while n < N_CONSTANTS {
         let index:i64 = A_CONSTANTS + W_CONSTANTS * hash;
         let key:i64 = get(index);
         if key == 0 || same(token,key) { return index; }
-        hash = (hash + 1) % 2053;
+        hash = (hash + 1) % N_CONSTANTS;
         n = n + 1;
     }
     return -1;
@@ -33,8 +33,11 @@ fn read_constant()->i64 {
     let name:i64 = here();
     if !take(1) || !take(61) { return missing(); }
     let negative:bool = take(45);
-    if kind() == 4 && !negative {
+    var ty:i64 = 1;
+    if kind() == 5 || (kind() == 4 && !negative) {
+        if kind() == 5 { ty = K_F64; }
         ignored = put(C_PARSED_INTEGER,get(auxiliary(here())));
+        if negative { ignored = put(C_PARSED_INTEGER,get(C_PARSED_INTEGER) ^ (1 << 63)); }
         ignored = advance();
     } else {
         if kind() != 2 { return fail_at(335, here()); }
@@ -47,6 +50,7 @@ fn read_constant()->i64 {
     if get(C_CONSTANT_COUNT) >= 1024 || slot < 0 || get(slot) != 0 { return fail_at(335, name); }
     ignored = put(slot, name);
     ignored = put(slot + 1, get(C_PARSED_INTEGER));
+    ignored = put(slot + 2,ty);
     ignored = put(C_CONSTANT_COUNT, get(C_CONSTANT_COUNT) + 1);
     ignored = put(auxiliary(keyword),here());
     return 0;

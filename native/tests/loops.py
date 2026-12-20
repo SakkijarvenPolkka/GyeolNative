@@ -64,7 +64,7 @@ def generate(rng,name,size):
 
 with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     work=Path(name)
-    prof=policies(work,dict(plain=['loop'],noHoist=['hoist'],noPromote=['promote'],immutable=['builder']))
+    prof=policies(work,dict(plain=['loop'],noHoist=['hoist'],noPromote=['promote'],immutable=['builder'],calls=['inline']))
     rng=Random(711001)
     records=0
     for batch in range(4):
@@ -134,6 +134,61 @@ fn main(n:i64){
         out,index=build(cc,fb.replace(needle,'for i in 0..n{'+change+'}'))
         check(not index['main']['flags']&4,index)
         if 'x[i]' in change: check(run(out,10,code=2)[1].startswith(b'R007 '))
+    # Compose small pure functions by value ID. Independent inline/no-inline
+    # and unscheduled controls all have identical observable results.
+    leafs="""fn step_a(x,y:i64)=(x*37-y)^(x>>>21)
+fn step_b(a,b,c,d,e,f,g,h:i64)=a-b+c-d+e-f+g-h
+fn step_c(x:i64)=(x/-37)+(x%7)
+fn id(x:i64)=x
+fn zero()=0
+"""
+    body="""fn run(n,initial:i64) {
+        var s=initial
+        var t=0
+        for i in 0..n {
+            s=step_a(s+1,10)
+            t+=step_b(i,s,s+2,i+3,8,t,i,4)
+            s=step_a(step_c(t),id(s+zero()))
+        }
+        print(s);print(t)
+    }
+    fn main(n,x:i64){run(n,x)}
+    """
+    def model(n,x):
+        t=0
+        for i in range(n):
+            a=wrap(x+1)
+            x=wrap(wrap(a*37-10)^calc(a,'>>>',21))
+            t=wrap(t+wrap(i-x+(x+2)-(i+3)+8-t+i-4))
+            a=wrap(calc(t,'/',-37)+calc(t,'%',7))
+            x=wrap(wrap(a*37-x)^calc(a,'>>>',21))
+        return dump([x,t])
+    for src in (leafs+body,body+leafs):
+        for compiler in (cc,prof['plain'],prof['calls']):
+            out,index=build(compiler,src)
+            info=index['run']
+            check(info['scheduledLoops']==int(compiler==cc),info)
+            check(info['inlinedCalls']==(0 if compiler==prof['calls'] else 6),info)
+            for n,x in ((-5,17),(0,-1),(1,-2**63),(2,2**63-1),(37,123),(93,809527)):
+                check(run(out,n,x)[0]==model(n,x),(compiler,n,x,info))
+    # Expansion is bounded by the schedule capacity. The ordinary checked
+    # lowering remains valid even if a legal pre-expansion body outgrows it.
+    repeated='fn wide(x:i64)='+('+'.join(['x']*12))+'\nfn main(n:i64){var v=n;for i in 0..n{'+'v=wide(v);'*48+'}v}'
+    out,index=build(cc,repeated)
+    check(index['main']['scheduledLoops']==0,index)
+    check(int(run(out,1)[0])==wrap(12**48))
+    for source,want,status in [
+        ('fn tick(x:i64){print(x);x+1} fn main(){var x=1;for i in 0..3{x=tick(x)}x}',b'1\n2\n3\n4\n',0),
+        ('fn tick(x:i64)=1/x\nfn main(){var x=1;for i in 0..3{x=tick(x-1)}x}',b'',2),
+        ('fn tick(a,b:i64)=b+a\nfn mark(x:i64){print(x);x}fn main(){var x=0;for i in 0..2{x=tick(mark(i),mark(i+3))}x}',b'0\n3\n1\n4\n5\n',0)]:
+        out,index=build(cc,source)
+        check(index['main']['scheduledLoops']==0,index)
+        result,err=run(out,code=status)
+        check(result==want and (not status or err.startswith(b'R001 ')),(result,err))
+    combo=fb.replace(needle,'var k=0;for i in 0..n {x=step(x,delta,shield);k=bump(k,1);}assert(k==max(0,n));')
+    out,index=build(cc,combo+'\nfn bump(x,y:i64)=x+y\n')
+    check(index['main']['flags']&4 and index['main']['inlinedCalls']==2,index)
+    for n in inputs: check(int(run(out,n)[0])==expected[n])
     # Invariant prefix, unrelated statements, conditions and a later write.
     text='''fn main(n:i64){
         var s="시작"

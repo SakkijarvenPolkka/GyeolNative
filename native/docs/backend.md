@@ -27,7 +27,14 @@ SSA, alias analysis or optimal register allocation claim.
   every one exactly once, including unused arguments, before expanding
   the callee. IR operand IDs bind to saved values. Effects, mutable
   state, calls and unproved divisors exclude a tree. Cycle guards stay
-  on the ordinary ABI path.
+  on the ordinary ABI path. [Regional inlining](../src/ir_expand.gy)
+  substitutes scalar arguments by value ID after all pure leaves have
+  summaries. This handles forward calls and repeated reads. Each
+  rewritten region has fresh use counts and last-use positions before
+  hoisting and allocation. If the expansion exceeds 512 instructions,
+  discard the complete scratch copy and use normal lowering. Outside a
+  schedule, constants and saved arguments can become register operands
+  without an additional stack round trip.
 * [Constant propagation](../src/ir_fold.gy) covers typed, immutable
   integer values and pure arithmetic. The [division emitter](../src/division.gy)
   computes a reciprocal by long division for a proved nonzero divisor.
