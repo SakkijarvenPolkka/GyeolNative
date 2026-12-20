@@ -15,9 +15,10 @@ def check_elf(path,program=True):
     b=path.read_bytes()
     assert b[:7]==b'\x7fELF\x02\x01\x01'
     u=lambda at:struct.unpack_from('<H',b,at)[0]
-    assert u(16)==3 and u(18)==62 and u(54)==56 and u(56)==5
+    assert u(16)==3 and u(18)==62 and u(54)==56 and u(56)==(5 if program else 6)
     ph=[struct.unpack_from('<IIQQQQQQ',b,64+i*56) for i in range(u(56))]
-    assert [r[:2] for r in ph]==[(1,4),(1,5),(1,4),(1,6),(0x6474e551,6)]
+    extra=[] if program else [(1,5)]
+    assert [r[:2] for r in ph]==[(1,4),(1,5),(1,4)]+extra+[(1,6),(0x6474e551,6)]
     end=0
     for _,flags,off,rva,_,filesz,memsz,align in ph[:-1]:
         assert rva>=end and rva%align==off%align and off+filesz<=len(b)

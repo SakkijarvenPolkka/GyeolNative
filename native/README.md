@@ -10,6 +10,7 @@ compiler binaries do not start Python, Node.js, Git or a VM.
 ~~~sh
 cd native
 python3 -I -B -S bootstrap/assemble.py linux
+./build/gyeol-linux-x64 rebuild -o build/second
 ./build/gyeol-linux-x64 check examples/sum.gy
 ./build/gyeol-linux-x64 build examples/sum.gy -o build/sum
 ./build/sum 100
@@ -36,9 +37,9 @@ including both target formats and timed variants, against a checked-in manifest.
 
 Use Python 3.11+ for the offline bootstrap and test harness. No package install.
 `all` is Windows-specific. It compiles the core twice with successive native
-compilers and checks the outputs byte for byte. The Linux compiler currently
-uses the same core via the first-stage assembler. Native Linux self-rebuild is
-not yet supported. `platform/targets.gyt` contains versioned target templates
+compilers and checks the outputs byte for byte. Linux uses the same two-pass
+check. Its compiler carries an immutable host prefix and rebuilds the whole
+Gyeol core from source. The Windows host uses a pinned separate platform object. `platform/targets.gyt` contains versioned target templates
 with an integrity check. It is input to the assembler.
 
 The older preview.11 release is preserved at the repository root.

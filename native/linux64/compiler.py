@@ -20,11 +20,13 @@ HELP="""Gyeol compiler 0.2.0-preview.14 / Linux x64
   gyeol build FILE -o NEW [--timed] [--target linux-x64|windows-x64]
   gyeol build-many [--timed] -o NEW FILE ... [--target linux-x64|windows-x64]
   gyeol explain S305
+  gyeol rebuild -o NEW
 Names are relative to the calling process, the output must be new.
 """
 # Reserved frame offsets at process entry. Keep the first 32 bytes available
 # for the internal Windows-style home area and all stack data disjoint.
 ARGC,ARGV,FIRST,END,NFILES,AT,TOTAL,RAW,DEST,TIMED,TARGET,INDEX,ERR,OFFSET,LOC,FILE,LOCAL=range(32,168,8)
+REBUILD=168
 def setq(a,offset,value):
     a.imm(A,value); a.store(SP,offset,A)
 def option(a,index,text,miss):
@@ -40,7 +42,7 @@ def parse_args(a):
     a.lea(R15,SP,-524288)
     a.load(SI,B); a.branch(SI,cc.below,2,'usage')
     a.store(SP,ARGC,SI); a.addI(B,8); a.store(SP,ARGV,B)
-    for off in (FIRST,NFILES,TOTAL,RAW,DEST,TIMED): setq(a,off,0)
+    for off in (FIRST,NFILES,TOTAL,RAW,DEST,TIMED,REBUILD): setq(a,off,0)
     setq(a,TARGET,1)
     a.branch(SI,cc.notEqual,2,'cli-more')
     static_command(a,'--version',VERSION)
@@ -55,6 +57,16 @@ def parse_args(a):
         a.quit(0); a.mark(nxt)
     a.jump('unknown')
     a.mark('not-explain')
+    option(a,1,'rebuild','not-rebuild')
+    a.branch(SI,cc.notEqual,4,'usage'); option(a,2,'-o','usage')
+    setq(a,REBUILD,1); setq(a,TARGET,0); setq(a,FIRST,0); setq(a,END,len(UNITS))
+    a.load(A,B,24); a.store(SP,DEST,A)
+    # Only compiler sources, in the pinned slot order. No argv injection.
+    a.ripAddress(B,'sources'); a.store(SP,ARGV,B)
+    for i,name in enumerate(UNITS):
+        a.string(A,name); a.store(B,i*8,A)
+    a.imm(SI,len(UNITS)); a.jump('multi')
+    a.mark('not-rebuild')
     option(a,1,'check','not-check')
     a.branch(SI,cc.equal,3,'one-check'); a.branch(SI,cc.notEqual,4,'usage')
     option(a,3,'--json','usage'); a.subI(SI,1)
@@ -118,13 +130,25 @@ def read_units(a):
     a.mov(C,R12); a.add(C,SI); a.imm(A,10); a.storeByte(C,0,A)
     a.addI(SI,1); a.store(SP,TOTAL,SI); a.jump('read-unit')
     a.mark('joined'); a.mov(R13,SI)
+    a.load(A,SP,REBUILD); a.zero(A,'checked-input')
+    a.load(A,R14,ARENA+2169091*8); a.branch(A,cc.notEqual,len(ABI)+1,'abi-error')
+    a.mov(SI,R12); a.ripAddress(DI,'abi-source'); a.imm(C,len(ABI))
+    a.emit(0xf3,0xa6); a.jumpIf(cc.notEqual,'abi-error')
+    a.mark('checked-input')
     a.call('fn:parse_program'); a.branch(A,cc.less,0,'diagnostic')
     a.load(A,R14,48); a.nonzero(A,'io')
     a.load(A,SP,DEST); a.zero(A,'ok')
+    a.load(A,SP,REBUILD); a.zero(A,'normal-build')
+    # The assembler and OS services are immutable. Copy only their mapped
+    # prefix, never any previous compiler function or guest entry stub.
+    a.ripAddress(C,'payload'); a.ripStore('workspace',C)
+    a.ripAddress(D,'prefix'); a.load32(R8,D,648); a.branch(R8,cc.above,3145728,'link-error')
+    a.ripStore('library-size',R8); a.call('os:memcpy'); a.jump('link')
+    a.mark('normal-build')
     a.load(A,SP,TARGET); a.zero(A,'write-pe')
     a.ripAddress(C,'payload'); a.ripStore('workspace',C)
     a.ripAddress(D,a.blob('elf-runtime',template())); a.imm(R8,len(template())); a.call('os:memcpy')
-    a.call('fn:link_self'); a.branch(A,cc.above,MAX_IMAGE,'link-error')
+    a.mark('link'); a.call('fn:link_self'); a.branch(A,cc.above,MAX_IMAGE,'link-error')
     a.branch(A,cc.below,TEXT,'link-error'); a.load(C,R14,48); a.nonzero(C,'link-error')
     a.mov(B,A); a.ripAddress(R12,'payload'); a.jump('publish')
     a.mark('write-pe'); a.lea(R12,R14,64); a.load(B,R14,16)
@@ -150,7 +174,7 @@ def reports(a):
     a.message('}\n'); a.quit(1)
     a.mark('ok'); a.message('{"ok":true}\n'); a.quit(0)
     for label,code in [('usage','S500'),('io','S501'),('exists','S503'),('unknown','S504'),
-                       ('too-large','S401'),('link-error','S508'),('internal-fault','S501')]:
+                       ('abi-error','S507'),('too-large','S401'),('link-error','S508'),('internal-fault','S501')]:
         a.mark(label); a.message('{"ok":false,"code":"'+code+'"}\n'); a.quit(1)
     a.mark('write-error'); a.quit(1)
 
@@ -180,19 +204,24 @@ def compiler_image():
     parse_args(a); read_units(a); reports(a); abi(a); runtime(a); link_services(a)
     memory(a); output(a)
     core=core_object()
-    base=align(PAGE+a.pos,PAGE)
-    guest=load_object(a,core,HOST,base)
-    entry_table=word(core,492)+120
-    ext={'guest:'+name:base+word(core,entry_table+i*12)-4096 for i,name in EXPORTS.items()}
-    data=align(base+len(guest),PAGE)
+    guest=load_object(a,core,HOST,CORE_RVA,EXPORTS)
+    ext={'guest:'+name:CORE_RVA+8*i for i,name in enumerate(EXPORTS.values())}
+    data=align(PAGE+a.pos,PAGE)
     raw=a.data_section(data,ext)
-    bss=align(data+len(raw),PAGE)
+    prefix=align(data+len(raw),PAGE)
+    assert prefix<=3145728
+    bss=16*1024*1024
     ext.update({'ctx':bss,'input':bss+8,'size':bss+16,'workspace':bss+24,
-                'library-size':bss+32,'arena-start':bss+4096,'payload':bss+4096+26*1024*1024})
+                'library-size':bss+32,'sources':bss+128,'prefix':0,
+                'arena-start':bss+4096,'payload':bss+4096+26*1024*1024})
     h=elf_header(PAGE,[(0,0,PAGE,PAGE,R),(PAGE,PAGE,data-PAGE,data-PAGE,R|X),
-                      (data,data,len(raw),len(raw),R),(bss,bss,0,32*1024*1024,R|W)])
+                      (data,data,prefix-data,prefix-data,R),
+                      (CORE_RVA,prefix,len(guest),len(guest),R|X),
+                      (bss,0,0,32*1024*1024,R|W)])
+    for i,n in enumerate((0,0,prefix,CORE_RVA,PAGE+a.symbols['internal-fault'],14)):
+        put32(h,640+4*i,n)
+    for slot,name in HOST.items(): put32(h,704+slot*4,PAGE+a.symbols['gate:'+name])
     machine=h+a.resolve(PAGE,ext)
-    machine.extend(bytes(base-len(machine))); machine.extend(guest)
     machine.extend(bytes(data-len(machine))); machine.extend(raw)
-    machine.extend(bytes(bss-len(machine)))
+    machine.extend(bytes(prefix-len(machine))); machine.extend(guest)
     return bytes(machine)

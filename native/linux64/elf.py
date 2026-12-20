@@ -68,7 +68,7 @@ def output(a):
     a.imm(A,45); a.subI(SI,1); a.storeByte(SI,0,A); a.addI(DI,1)
     a.mark('positive'); a.mov(C,SI); a.mov(D,DI); a.call('write'); a.end(f)
 
-def load_object(a,core,lib,bridge):
+def load_object(a,core,lib,bridge,exports):
     """Link precisely the generated compiler object, with fixed host imports."""
     from platform13 import word
     n=word(core,292)//12-10
@@ -85,5 +85,6 @@ def load_object(a,core,lib,bridge):
             jmp(first,PAGE+a.symbols['gate:'+lib[i]])
         else:
             raw[first:last]=core[1024+first:1024+last]
+            if i in exports: jmp(list(exports).index(i)*8,bridge+first)
     for off in [1093,1365]: jmp(off,PAGE+a.symbols['internal-fault'])
     return raw

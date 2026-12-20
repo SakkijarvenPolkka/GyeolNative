@@ -1,4 +1,4 @@
-// The Windows object carries host code and PE section metadata only.
+// Platform prefixes carry the host code and fixed ABI entry metadata.
 // This linker receives a freshly generated typed compilation unit, never
 // an executable path. All offsets here refer to bounded, disjoint buffers.
 // Native service slots and the compiler entry table are fixed by ABI 13.
@@ -25,7 +25,9 @@ fn link_platform() -> i64 {
     let raw: i64 = output_at(648);
     let rva: i64 = output_at(652);
     let trap: i64 = output_at(656);
-    if output_at(660) != 13 || raw < 1024 || raw > 3145728 { return -1; }
+    let linux: bool = output_at(660) == 14;
+    if !linux && output_at(660) != 13 { return -1; }
+    if raw < 1024 || raw > 3145728 { return -1; }
     if rva != 8388608 || trap < 4096 || trap >= rva { return -1; }
     let length: i64 = object_at(408);
     if length < 3072 || length > 1048576 || length % 512 != 0 { return -1; }
@@ -46,11 +48,13 @@ fn link_platform() -> i64 {
             if bind_code(id, raw, rva, first) < 0 { return -1; }
         } else {
             if move_code(raw + first, 1024 + first, last - first) < 0 { return -1; }
-            if write_word(out, rva + first) < 0 { return -1; }
-            if write_word(out + 4, rva + last) < 0 { return -1; }
-            if write_word(out + 8, unwind) < 0 { return -1; }
-            out = out + 12;
-            total = total + 1;
+            if !linux {
+                if write_word(out, rva + first) < 0 { return -1; }
+                if write_word(out + 4, rva + last) < 0 { return -1; }
+                if write_word(out + 8, unwind) < 0 { return -1; }
+                out = out + 12;
+                total = total + 1;
+            }
             if id == 0 || (id >= 18 && id <= 21) {
                 var gate: i64 = 0;
                 if id != 0 { gate = (id - 17) * 8; }
@@ -63,6 +67,14 @@ fn link_platform() -> i64 {
     // Division and recursion faults use the same entry offsets as shape 250.
     if rel_jump(raw + 1093, rva + 1093, trap) < 0 { return -1; }
     if rel_jump(raw + 1365, rva + 1365, trap) < 0 { return -1; }
+    // Linux prefix is already mapped read-only at address zero relative to
+    // the ELF base. Only the fourth segment (the core) varies in length.
+    if linux {
+        if output_at(64 + 3 * 56 + 8) != raw || output_at(64 + 3 * 56 + 16) != rva { return -1; }
+        if write_word(64 + 3 * 56 + 32, length) < 0 { return -1; }
+        if write_word(64 + 3 * 56 + 40, length) < 0 { return -1; }
+        return raw + length;
+    }
     // Finish the PE headers. The last section is .core, executable and read only.
     if write_word(0, 23117) < 0 || write_word(4, 0) < 0 { return -1; }
     if write_word(156, output_at(156) + length) < 0 { return -1; }
