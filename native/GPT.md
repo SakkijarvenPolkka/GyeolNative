@@ -10,7 +10,7 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 ## Language
 
 - Use UTF-8, optional initial BOM, ASCII identifiers, // comments. Strings support \\, \", \n, \r, \t, \0. No Unicode normalization.
-- Exactly one main takes 0..4 i64 arguments or one str. Return i64 for automatic decimal output, or unit for explicit print. Every value path must return.
+- Exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. Every value path must return.
 - let and parameters are immutable. var enables assignment. Conditions require bool. && and || short-circuit. Arguments evaluate once left to right.
 - i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.
 - Ranges ascend and exclude the upper bound. Both bounds evaluate once. Use else { if ... } for a nested condition.
@@ -18,6 +18,11 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - Arrays hold N i64 elements and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. Elements cannot be assigned with xs[i]=v.
 - A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.
 - check-many and build-many join complete functions into one namespace. File numbers are one-based in CLI order. No import search paths or dependency downloads.
+- read_file and write_file_new accept one local basename, no separators, no leading dot, 1..240 UTF-8 bytes. Text reads are checked, existing output files are never overwritten. Creation returns false on collision. Other failures stop with R018 or R019. This restriction is not an OS sandbox.
+- read_line reads a redirected UTF-8 stream and includes the LF when present. Empty str indicates EOF. Do not combine with stdin_text. A timed build rejects read_line and write_file_new because warmup would consume input or repeat side effects.
+- has_sse2, has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.
+- Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned, indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.
+- The compiler recognizes a fresh empty var s:str immediately followed by a for loop containing only s = str_concat(s, part); with no other uses of s and no overridden str_concat. Arbitrary concatenations retain immutable copies. All text uses the same 32 MiB arena and 1 MiB result limit.
 
 ## CLI
 
@@ -44,7 +49,7 @@ rebuild -o NEW
 
 ~~~text
 run FILE [i64 ...]
-run-text FILE TEXT
+run-text FILE [TEXT ...]
 test FILE ...
 ~~~
 
@@ -83,7 +88,8 @@ context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They ar
   "bodyBytes": 65536,
   "codeBytes": 4194304,
   "textBytes": 1048576,
-  "textArenaBytes": 33554432
+  "textArenaBytes": 33554432,
+  "commandLineArgs": 64
 }
 ~~~
 
@@ -96,7 +102,7 @@ param = name, ":", type ;
 type = "i64" | "bool" | "str" | "[", "i64", ";", uint, "]" ;
 result = type | "unit" ;
 block = "{", ( { stmt } | kernel ), "}" ;
-stmt = binding | update | invocation, ";" | "return", [expr], ";" | ("continue" | "break"), ";" | "if", expr, block, ["else",block] | "while",expr,block | "for", name, "in", expr, "..", expr, block ;
+stmt = "builder",name,";" | binding | update | invocation, ";" | "return", [expr], ";" | ("continue" | "break"), ";" | "if", expr, block, ["else",block] | "while",expr,block | "for", name, "in", expr, "..", expr, block ;
 binding = ("let" | "var"),name,":",type,"=",expr,";" ;
 update = name, ("=" | "+=" | "-=" | "*=" | "/=" | "%="), expr, ";" ;
 expr = operand, { binop, operand } ;
@@ -138,6 +144,19 @@ str_concat(str,str)->str
 str_slice(str,i64,i64)->str
 int_text(i64)->str
 char_text(i64)->str
+arg_count()->i64
+arg_text(i64)->str
+read_file(str)->str
+write_file_new(str,str)->bool
+read_line()->str
+has_sse2()->bool
+has_sse41()->bool
+has_avx2()->bool
+append(builder,str)->unit
+append_join(builder,str,str)->unit
+finish(builder)->str
+str_join(str,str...)->str
+write(str)->unit
 ~~~
 
 ## Source libraries for build-many
@@ -272,6 +291,21 @@ fn main()->unit{print(str_concat("input=",stdin_text()));}
 ~~~
 {"stdin":"hello","output":"input=hello"}
 
+~~~text
+fn main(a:str,b:str)->i64{return codepoint_count(a)+byte_len(b);}
+~~~
+{"args":["\uc11c\uc6b8","\uacb0"],"output":"5"}
+
+~~~text
+fn main()->unit{print(arg_text(1));}
+~~~
+{"args":["one","two"],"output":"two"}
+
+~~~text
+fn main()->unit{builder b;append(b,"a");append_join(b,",","b");write(finish(b));}
+~~~
+{"output":"a,b"}
+
 ## Unsupported by the core
 
-f64, unrestricted assembly, dynamic arrays, struct, general file IO, network, OS sandbox, ARM64, WASM
+f64, unrestricted assembly, dynamic arrays, struct, network, OS sandbox, ARM64, WASM

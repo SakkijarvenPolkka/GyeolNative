@@ -17,7 +17,7 @@ def runtime(a):
     a.end(frame)
 
     frame=a.begin("fn:pattern",[],0)
-    a.cmpI(C,89)
+    a.cmpI(C,103)
     a.jumpIf(cc.aboveEqual,"row-end")
     a.cmpI(D,32)
     a.jumpIf(cc.aboveEqual,"row-end")
@@ -33,6 +33,9 @@ def runtime(a):
     a.end(frame)
 
     frame=a.begin("fn:get",[],0)
+    a.branch(C,cc.notEqual,73,'arena-value')
+    a.load(A,R14,24); a.jump('R_L2')
+    a.mark('arena-value')
     a.cmpI(C,2169217)
     a.jumpIf(cc.aboveEqual,"R_L1")
     a.mulI(C,8)
@@ -88,7 +91,7 @@ def runtime(a):
     # Select the ABI template and reconstruct its dense or sparse sections.
 
     frame=a.begin("fn:open_image",[B,SI,DI],0)
-    a.cmpI(C,148)
+    a.cmpI(C,149)
     a.jumpIf(cc.above,"R_L9")
     a.mulI(C,2)
     a.load(A,R14,24)
@@ -148,7 +151,7 @@ def runtime(a):
     a.load32(A,DI,8)
     a.load32(R8,DI,104)
     a.sub(R8,A)
-    a.lea(D,SI,52448)
+    a.lea(D,SI,300*176)  # shared legacy bytes follow all 300 shape rows
     a.lea(C,R14,64)
     a.add(C,A)
     a.imported("memcpy")
@@ -161,6 +164,13 @@ def runtime(a):
     a.add(C,A)
     a.imported("memcpy")
     a.mark("template-loaded")
+    # Numeric arity, text flag, unit flag, timer and variadic argument flag.
+    # An ordinary application never gains access to compiler memory.
+    a.load(A,R14,ARENA+70*8); a.zero(A,'ordinary-template')
+    for i,cell in enumerate([1049601,34,37,None,71]):
+        a.load(A,R14,24 if cell is None else ARENA+cell*8)
+        a.store32(R14,64+768+i*4,A)
+    a.mark('ordinary-template')
     a.load32(A,DI,132)
     a.load32(R8,DI,148)
     a.test(R8)

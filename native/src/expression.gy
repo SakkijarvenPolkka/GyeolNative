@@ -65,6 +65,7 @@ fn literal(negative: bool, destination: i64) -> i64 {
 fn local_read(destination: i64) -> i64 {
     let slot: i64 = value_slot(here());
     if slot < 0 { return fail_at(303, here()); }
+    if get(binding(slot) + 1) == 4096 { return fail_at(327, here()); }
     var ignored: i64 = advance();
     ignored = emit(32 + destination * 64 + slot, 0);
     return get(binding(slot) + 1);
@@ -139,6 +140,10 @@ fn call_expression(level: i64) -> i64 {
         if utility != 0 { return utility_call(name, level, utility); }
         let dynamic: i64 = text_intrinsic(name);
         if dynamic > 0 { return dynamic_call(name, level, dynamic); }
+        if word_is(name, 100) { return builder_call(name, level, 11); }
+        if word_is(name, 102) { return string_join(name, level); }
+        let service: i64 = word_range(name, 89, 96);
+        if service >= 0 { return service_call(name, level, service - 89); }
         return string_call(name, level);
     }
     let fn_data: i64 = signature(target);
@@ -169,6 +174,7 @@ fn call_expression(level: i64) -> i64 {
                 let local: i64 = find_local(first);
                 if local < 0 { return fail_at(303, first); }
                 ty = get(binding(local) + 1);
+                if ty == 4096 { return fail_at(327, first); }
                 ignored = advance();
                 ignored = emit(928 + i * 32 + local, 0);
             } else {
@@ -280,10 +286,17 @@ fn expression(minimum: i64, level: i64) -> i64 {
         let op_pos: i64 = pos(here());
         let op: i64 = kind();
         let prio: i64 = priority(op);
+        // Check the left operand before consuming the operator. mismatch
+        // always ends at the last token of the expression that was checked.
+        if prio <= 2 {
+            if ty != 2 { return mismatch(start, 2, ty, 0); }
+        } else {
+            if ty >= 4 { return mismatch(start, -2, ty, 0); }
+            if prio != 3 && ty != 1 { return mismatch(start, 1, ty, 0); }
+        }
         var ignored: i64 = advance();
         let second: i64 = here();
         if prio <= 2 {
-            if ty != 2 { return mismatch(start, 2, ty, 0); }
             var branch: i64 = 14;
             if prio == 1 { branch = 15; }
             let skip_other: i64 = emit(branch, 0);
@@ -292,9 +305,6 @@ fn expression(minimum: i64, level: i64) -> i64 {
             if next != 2 { return mismatch(second, 2, next, 0); }
             ignored = fix(skip_other, pc());
         } else {
-            // No array comparison until value equality is explicitly defined.
-            if ty >= 4 { return mismatch(start, -2, ty, 0); }
-            if prio != 3 && ty != 1 { return mismatch(start, 1, ty, 0); }
             if !fast_division(op, -1) {
                 let rhs: i64 = right_value(prio, level);
                 if rhs < 0 { return rhs; }

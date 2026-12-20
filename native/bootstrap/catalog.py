@@ -46,7 +46,7 @@ def docs(root=ROOT):
     # of the same document. It is intentionally independent of wall-clock time.
     locked=['docs/language.json','platform/words.txt','platform/sources.txt',
             'bootstrap/catalog.py','bootstrap/report.py','win64/diagnostics.py',
-            'win64/cli.py','linux64/compiler.py']
+            'win64/cli.py','linux64/compiler.py','bootstrap/extended.py','bootstrap/localio.py','bootstrap/builder.py']
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
     locked+=[p.relative_to(root).as_posix() for p in (root/'driver').glob('*.py')]

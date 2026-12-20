@@ -139,6 +139,7 @@ fn assignment() -> i64 {
     let name: i64 = here();
     let slot: i64 = find_local(name);
     if slot < 0 { return fail_at(303, name); }
+    if get(74) == slot + 1 { return accumulate(slot, name); }
     if tk(name + 1) == 91 {
         if get(binding(slot) + 1) < 4 { return mismatch(name + 1, -1, get(binding(slot) + 1), 0); }
         return fail_at(312, name + 1);
@@ -181,7 +182,8 @@ fn statement() -> i64 {
             if word_is(name, 18) { return loop_jump(21); }
             if word_is(name, 19) { return loop_jump(22); }
         }
-        if next == 1 && word_is(name, 20) { return range_loop(); }
+        if next == 1 && word_is(name, 97) { return builder_binding(); }
+        if next == 1 && word_is(name, 20) { return lower_range(); }
         if next == 40 { return call_statement(name); }
         return assignment();
     }
@@ -272,6 +274,7 @@ fn generate_pass(expand: i64) -> i64 {
         if get(38) != 0 { shape = shape + 12; }
     }
     if get(39) != 0 { shape = 137; }
+    if get(70) != 0 { shape = 149; }
     if open_image(shape) != 0 { return fault(501, 0); }
     if get(26) != 0 {
         let first: i64 = packed_first();
@@ -303,7 +306,13 @@ fn parse_program() -> i64 {
     // the optimized output would fit. Check all cycles before substitution.
     status = generate_checked();
     // Optional layouts each activate at most once.
-    while status == -595 || status == -596 || status == -598 || status == -599 {
+    while status == -594 || status == -595 || status == -596 || status == -598 || status == -599 {
+        if status == -594 {
+            if get(70) != 0 { return fault(501, 0); }
+            let services: i64 = put(70, 1);
+            let wide_services: i64 = put(26, 1);
+            let dynamic_services: i64 = put(38, 1);
+        }
         if status == -595 {
             if get(38) != 0 { return fault(501, 0); }
             let strings: i64 = put(38, 1);

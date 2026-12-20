@@ -1,0 +1,43 @@
+// Extended services are statically selected. Cell 70 chooses the extended
+// image, 71 permits main() to read argv, 73 reflects the Windows timer flag.
+fn service_call(name:i64, level:i64, id:i64)->i64 {
+    if get(70) == 0 { return -594; }
+    if (id == 3 || id == 4) && (get(39) == 2 || get(73) != 0) {
+        return fail_at(326, name);
+    }
+    var ignored:i64 = put(0, name + 2);
+    if (id == 0 || id == 1) && get(signature(0) + 1) == 0 {
+        ignored = put(71, 1);
+    }
+    var n:i64 = 0;
+    if id == 1 || id == 2 { n = 1; }
+    if id == 3 { n = 2; }
+    var i:i64 = 0;
+    while i < n {
+        if kind() == 41 { return arity_error(name, n); }
+        if i > 0 && !take(44) { return missing(); }
+        if kind() == 41 { return arity_error(name, n); }
+        let at:i64 = here();
+        let ty:i64 = expression(1, level + i + 1);
+        if ty < 0 { return ty; }
+        var expected:i64 = 3;
+        if id == 1 { expected = 1; }
+        if ty != expected { return mismatch(at, expected, ty, name * 8 + i + 1); }
+        ignored = emit(128 + level + i, 0);
+        i = i + 1;
+    }
+    if kind() != 41 { return arity_error(name, n); }
+    ignored = advance();
+    i = 0;
+    while i < n {
+        ignored = emit(320 + i * 96 + level + i, 0);
+        i = i + 1;
+    }
+    ignored = emit(0, location(pos(name)));
+    ignored = emit(1059, 0);
+    ignored = emit(1, id);
+    ignored = fix(emit(16, 0), address(6));
+    if id == 0 { return 1; }
+    if id == 3 || id >= 5 { return 2; }
+    return 3;
+}

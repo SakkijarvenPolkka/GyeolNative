@@ -120,10 +120,11 @@ def kernel_ops(ops):
 
 def embed(a):
     words=(PLATFORM/'words.txt').read_text('ascii').split()
-    assert len(words)==89 and all(0<len(w)<32 for w in words)
+    assert len(words)==103 and all(0<len(w)<32 for w in words)
     layout,ops=read_tables()
     kernel_ops(ops)
-    a.blob('layout',layout)
+    from extended import extend_layout
+    a.blob('layout',extend_layout(layout))
     a.blob('grammar',b''.join(w.encode().ljust(32,b'\0') for w in words))
     a.blob('opcodes',ops)
     a.blob('packed-prologue',PROLOGUE)

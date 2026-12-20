@@ -1,0 +1,111 @@
+// A builder is a block-local capability. Type 4096 is internal and cannot
+// enter ordinary expressions, arrays, user calls, assignment or return.
+fn service_invoke(id:i64, name:i64)->i64 {
+    var ignored:i64 = emit(0, location(pos(name)));
+    ignored = emit(1059, 0);
+    ignored = emit(1, id);
+    return fix(emit(16, 0), address(6));
+}
+
+fn start_builder(name:i64)->i64 {
+    if get(70) == 0 { return -594; }
+    if get(19) == 0 { return -599; }
+    let out:i64 = reserve_array(4, name);
+    if out < 0 { return out; }
+    var ignored:i64 = emit(1075, out);
+    ignored = emit(0, 0);
+    ignored = emit(1079, 0);
+    ignored = emit(1056, 0);
+    ignored = service_invoke(8, name);
+    return 0;
+}
+
+fn builder_binding()->i64 {
+    var ignored:i64 = advance();
+    let name:i64 = here();
+    if !take(1) || !take(59) { return missing(); }
+    let slot:i64 = declare(name, 4096, 0);
+    if slot < 0 { return slot; }
+    let status:i64 = start_builder(name);
+    if status < 0 { return status; }
+    ignored = emit(64 + slot, 0);
+    return 0;
+}
+
+fn builder_argument(name:i64, level:i64, index:i64)->i64 {
+    let start:i64 = here();
+    let value:i64 = expression(1, level + index);
+    if value < 0 { return value; }
+    if value != 3 { return mismatch(start, 3, value, name * 8 + index); }
+    return 3;
+}
+
+fn builder_call(name:i64, level:i64, op:i64)->i64 {
+    if get(70) == 0 { return -594; }
+    var ignored:i64 = put(0, name + 2);
+    var count:i64 = 1;
+    if op == 9 { count = 2; }
+    if op == 10 { count = 3; }
+    if kind() == 41 { return arity_error(name, count); }
+    if op == 12 {
+        let text:i64 = builder_argument(name, level, 1);
+        if text < 0 { return text; }
+        ignored = emit(1056, 0);
+    } else {
+        let slot:i64 = find_local(here());
+        if slot < 0 || get(binding(slot) + 1) != 4096 { return fail_at(327, here()); }
+        ignored = advance();
+        ignored = emit(32 + slot, 0);
+        ignored = emit(128 + level, 0);
+        var i:i64 = 1;
+        while i < count {
+            if kind() == 41 { return arity_error(name, count); }
+            if !take(44) { return missing(); }
+            let value:i64 = builder_argument(name, level, i + 1);
+            if value < 0 { return value; }
+            ignored = emit(128 + level + i, 0);
+            i = i + 1;
+        }
+        i = 0;
+        while i < count {
+            ignored = emit(320 + i * 96 + level + i, 0);
+            i = i + 1;
+        }
+    }
+    if kind() != 41 { return arity_error(name, count); }
+    ignored = advance();
+    ignored = service_invoke(op, name);
+    if op == 11 { return 3; }
+    return 0;
+}
+
+fn string_join(name:i64, level:i64)->i64 {
+    let status:i64 = start_builder(name);
+    if status < 0 { return status; }
+    var ignored:i64 = emit(128 + level, 0);
+    ignored = put(0, name + 2);
+    if kind() == 41 { return arity_error(name, 1); }
+    let sep:i64 = builder_argument(name, level, 1);
+    if sep < 0 { return sep; }
+    ignored = emit(128 + level + 1, 0);
+    var count:i64 = 1;
+    while take(44) {
+        count = count + 1;
+        let start:i64 = here();
+        let item:i64 = expression(1, level + 3);
+        if item < 0 { return item; }
+        if item != 3 {
+            let bad:i64 = mismatch(start, 3, item, name * 8 + 1);
+            ignored = put(56, count);
+            return bad;
+        }
+        ignored = emit(1058, 0);
+        ignored = emit(320 + level, 0);
+        ignored = emit(417 + level, 0);
+        ignored = service_invoke(10, name);
+    }
+    if !take(41) { return missing(); }
+    ignored = emit(320 + level, 0);
+    ignored = service_invoke(11, name);
+    return 3;
+}

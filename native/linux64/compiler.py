@@ -58,6 +58,8 @@ def parse_args(a):
     option(a,1,'explain','not-explain')
     a.branch(SI,cc.notEqual,3,'usage')
     for code,message in DIAGNOSTICS.items():
+        if code=='R009': message='Invalid UTF-8 command-line argument or insufficient input storage.'
+        if code=='S503': message='Cannot create the output. Use an unused native path in a writable directory.'
         nxt=a.unique(); option(a,2,code,nxt)
         a.message(json.dumps(dict(ok=True,code=code,message=message),separators=(',',':'))+'\n')
         a.quit(0); a.mark(nxt)
@@ -153,7 +155,8 @@ def read_units(a):
     a.mark('normal-build')
     a.load(A,SP,TARGET); a.zero(A,'write-pe')
     a.ripAddress(C,'payload'); a.ripStore('workspace',C)
-    a.ripAddress(D,a.blob('elf-runtime',template())); a.imm(R8,len(template())); a.call('os:memcpy')
+    from extended import select_elf_template
+    select_elf_template(a)
     a.mark('link'); a.call('fn:link_self'); a.branch(A,cc.above,MAX_IMAGE,'link-error')
     a.branch(A,cc.below,TEXT,'link-error'); a.load(C,R14,48); a.nonzero(C,'link-error')
     a.mov(B,A); a.ripAddress(R12,'payload'); a.jump('publish')

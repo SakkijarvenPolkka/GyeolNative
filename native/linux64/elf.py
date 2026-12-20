@@ -58,6 +58,9 @@ def output(a):
     a.branch(A,cc.lessEqual,0,'write-error')
     a.add(SI,A); a.sub(D,A); a.jump('write-next')
     a.mark('write-done'); a.end(f)
+    decimal(a)
+
+def decimal(a):
     # Integer rendering uses a non-positive dividend for INT64_MIN.
     f=a.begin('decimal',[B,SI,DI],6)
     a.mov(A,C); a.mov(B,C); a.lea(SI,SP,72); a.imm(DI,0); a.imm(R10,10)

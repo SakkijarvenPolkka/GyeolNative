@@ -59,7 +59,8 @@ def link_if_needed(a):
     a.ripLoad(A,'linux'); a.zero(A,'pe-output')
     a.imm(C,1); a.imm(D,MAX_IMAGE); a.imported('calloc'); a.zero(A,'link-error')
     a.ripStore('workspace',A); a.mov(C,A)
-    a.ripAddress(D,a.blob('elf-runtime',template())); a.imm(R8,len(template())); a.imported('memcpy')
+    from extended import select_elf_template
+    select_elf_template(a)
     a.jump('link-guest')
     a.mark('pe-output')
     a.ripLoad(A,'self'); a.zero(A,'ordinary-target')
