@@ -71,7 +71,7 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
          'fn main()->i64{'+a+b+'return ree;}')
     report=check(src,True)
     ds=report['diagnostics']
-    assert report['recovery']=='function' and not report['complete'] and not report['limitReached']
+    assert report['recovery']=='statement-or-function' and not report['complete'] and not report['limitReached']
     assert [d['code'] for d in ds]==['S303','S204','S305','S305','S307'],ds
     assert [span(src,d) for d in ds]==['ree',';','true','false',''],ds
     assert check(src)==ds[0]
@@ -82,6 +82,29 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
     assert len(check('fn main()->i64{return false;',True)['diagnostics'])==1
     assert len(check('fn main()->unit{print("bad\\z");}',True)['diagnostics'])==1
     assert check('fn main()->unit{}',True,False)=={'ok':True,'diagnostics':[]}
+    more=('fn main()->i64{let a=1;let absent:i64=;assert(a);let b:bool=42;'
+          'let x:i64=err;return a+true;}')
+    multi=check(more,True)['diagnostics']
+    assert [d['code'] for d in multi]==['S204','S305','S305','S303','S305'],multi
+    assert [span(more,d) for d in multi]==[';','a','42','err','true'],multi
+    assert len(check('fn main()->i64{let x=bad;return x;}',True)['diagnostics'])==1
+    assert len(check('fn main()->i64{if true{let lost=bad;}return unknown;}',True)['diagnostics'])==1
+    broken=check('fn main()->unit{print(;print(undefined);}',True)
+    assert len(broken['diagnostics'])==1
+    repeated=check('fn main()->unit{'+'assert(5);'*40+'}',True)
+    assert len(repeated['diagnostics'])==16 and repeated['limitReached']
+    assert [d['offset'] for d in repeated['diagnostics']]==sorted({d['offset'] for d in repeated['diagnostics']})
+    for s,code,selection in [('fn main(){🌱}','S101','🌱'),('fn main(){123abc}','S103','123abc'),
+        ('fn main(){'+'a'*129+'}','S102','a'*129),('fn main(){"\\q"}','S107','\\q'),
+        ('fn main(){"\\결"}','S107','\\결'),('fn main(){"bad','S106','"bad'),
+        ('fn main(ok:bool){}','S308','main')]:
+        d=check(s,True)['diagnostics'][0]
+        assert d['code']==code and span(s,d)==selection,d
+    bad=tmp/'badbytes.gy'
+    bad.write_bytes(b'fn main(){\xff}')
+    err=json.loads(invoke([cc,'check',bad,'--json','--fix-suggestions'],tmp,1).stdout)['diagnostics'][0]
+    assert err['code']=='S105' and err['span']=={'start':10,'end':11},err
+    n+=1
     out=tmp/('never'+suffix)
     p=invoke([cc,'build',tmp/'0.gy','-o',out,'--fix-suggestions'],tmp,1)
     assert json.loads(p.stdout)['code']=='S500' and not out.exists(); n+=1

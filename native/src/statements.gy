@@ -221,18 +221,33 @@ fn block() -> i64 {
     if !take(123) { return missing(); }
     let saved: i64 = get(2);
     let depth:i64 = put(100, get(100) + 1);
+    let returns:i64 = block_contents();
+    if returns < 0 { return returns; }
+    var ignored: i64 = advance();
+    ignored = put(2, saved);
+    ignored = put(100, get(100) - 1);
+    return returns;
+}
+
+fn block_contents()->i64 {
     var returns: i64 = 0;
     while kind() != 125 {
         let first: i64 = here();
         if kind() == 0 { return missing(); }
+        if get(86) != 0 && get(100) == 1 {
+            var saved:i64 = put(107,0);
+            if returns != 1 {
+                saved = put(102, get(2));
+                saved = put(103, get(18));
+                saved = put(104, get(99));
+                saved = put(107, first + 1);
+            }
+        }
         if returns == 1 { return fail_at(310, first); }
         returns = statement();
         if returns < 0 { return returns; }
         if pc() < 0 { return fail_at(405, first); }
     }
-    var ignored: i64 = advance();
-    ignored = put(2, saved);
-    ignored = put(100, get(100) - 1);
     return returns;
 }
 
@@ -242,10 +257,12 @@ fn lower(id: i64) -> i64 {
     ignored = put(1, id);
     ignored = put(99, get(base + 2));
     ignored = put(100, 0);
+    ignored = put(107, 0);
     ignored = put(2, 0);
     let epilogue: i64 = begin_function(id);
     if epilogue < 0 { return epilogue; }
     ignored = put(3, epilogue);
+    if get(101) != 0 { ignored = put(1111000 + 6 * id, pc()); }
     ignored = put(18, 0);
     ignored = put(31, 0);
     ignored = put(32, 0);

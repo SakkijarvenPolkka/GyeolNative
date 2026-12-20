@@ -191,7 +191,7 @@ def core_object():
     if len(names)>256 or names[0]!='main': raise ValueError('invalid compiler interface')
     for i,expected in HOST.items():
         if names[i]!=expected: raise ValueError('platform slot mismatch')
-    if [names[i] for i in EXPORTS]!=['main','unit_of','byte_of','where_at','link_self']:
+    if [names[i] for i in EXPORTS]!=['main','unit_of','byte_of','where_at','link_self','describe']:
         raise ValueError('entry slot mismatch')
     a=Assembler()
     a.bytes.extend(bytes(2528))

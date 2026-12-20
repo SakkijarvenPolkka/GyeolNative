@@ -53,10 +53,13 @@ examples --compact
 explain array
 explain S305
 check FILE [--json [--fix-suggestions]]
-check-many FILE ...
+check-many FILE ... [--json --fix-suggestions]
 build FILE -o NEW [--timed] [--target OS]
 build-many [--timed] -o NEW FILE ... [--target OS]
 rebuild -o NEW
+inspect FILE ... [--symbols] [--json]
+query FILE ... --function NAME|@ID
+extract FILE ... --function NAME|@ID
 ~~~
 
 ### windowsOnly
@@ -70,6 +73,8 @@ test FILE ...
 Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Windows needs platform/windows-x64.gyl.
 --timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.
 context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.
+inspect emits JSON after a successful check. Use the same source order and default host build to interpret machine body and optional leaf ranges in the ordinary output image. reservedWords counts per-frame aggregate storage.
+query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.
 
 ## Spans
 
@@ -82,7 +87,8 @@ context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They ar
 - `types` S305 expected and actual are type strings
 - `arity` S307 expected and actual are counts
 - `suggestions` S303/S306 suggestions are distinct {name,distance,compatible} objects. Single edits include adjacent swaps. Order by type fit then ASCII. Multiple candidates are ambiguous. auto_fix is always false.
-- `recovery` check FILE --json --fix-suggestions reports up to 16 errors with at most one per body. Lexing and headers stop recovery. complete:false on failure. No writes.
+- `recovery` check and check-many with --json --fix-suggestions report up to 16 errors. Recover after an independent semicolon-delimited outer statement or move to another body. Lexing and header errors stop recovery. complete:false on failure. No writes.
+- `inspect` Function, body and call spans use physical UTF-8 byte offsets. Functions have zero-based indices with main at 0. Names, module, optional id and intent, inferred types, fields, resolved call sites and ordinary host image offsets come from a complete check.
 
 ## Limits
 

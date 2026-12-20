@@ -15,7 +15,7 @@ fn bind_code(id: i64, raw: i64, rva: i64, entry: i64) -> i64 {
 
 fn link_platform() -> i64 {
     let count: i64 = get(4);
-    if count < 28 || count > 256 || get(26) == 0 { return -1; }
+    if count < 29 || count > 256 || get(26) == 0 { return -1; }
     // The compiler source itself uses the integer and bool ABI. No user
     // literals, external strings, array storage or printing are linked here.
     if get(10) != 0 || get(11) != 0 || get(19) != 0 || get(25) != 0 { return -1; }
@@ -56,9 +56,10 @@ fn link_platform() -> i64 {
                 out = out + 12;
                 total = total + 1;
             }
-            if id == 0 || (id >= 18 && id <= 21) {
+            if id == 0 || (id >= 18 && id <= 21) || id == 28 {
                 var gate: i64 = 0;
                 if id != 0 { gate = (id - 17) * 8; }
+                if id == 28 { gate = 40; }
                 if rel_jump(raw + gate, rva + gate, rva + first) < 0 { return -1; }
             }
         }

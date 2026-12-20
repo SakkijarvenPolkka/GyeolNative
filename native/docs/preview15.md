@@ -39,8 +39,10 @@ length raise R007. Arrays returned by recursive calls keep value semantics.
 ~~~
 
 The ordinary check command reports the first error. The extra option
-reports up to 16 diagnostics, one per failing body, in compiler traversal
-order. Entry-point validation may precede earlier lines. Recovery needs
+reports up to 16 diagnostics in compiler traversal order. The checker may
+resume after an independent semicolon-terminated outer statement. Nested
+or dependent failures skip the rest of that body. Entry-point validation
+may precede earlier lines. Recovery needs
 balanced, lexically valid function boundaries and usable signatures.
 A failed report sets `complete:false`. It never writes source or executable files.
 

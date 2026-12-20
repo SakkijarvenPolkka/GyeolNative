@@ -6,7 +6,7 @@ from x64 import *
 from target import *
 from self_link import rebuild_args,require_abi,link_if_needed
 from diagnostics import explain
-from report import report_details,begin_errors,next_error,check_success
+from report import report_details,begin_errors,next_error,check_success,inspect_symbols,selector
 from catalog import emit_catalog
 
 def cli(a):
@@ -116,11 +116,39 @@ def cli(a):
     a.store(SP,544,SI)
     a.jump("run-ready")
     a.mark("not-run-text")
+    for verb,mode in [('extract',2),('query',3)]:
+        miss=a.unique()
+        a.load(C,B,8); a.ripAddress(D,a.wide(verb)); a.imported("wcscmp")
+        a.nonzero(A,miss); a.branch(SI,cc.below,5,"usage")
+        a.mov(A,SI); a.mulI(A,8); a.add(A,B); a.load(C,A,-16)
+        a.ripAddress(D,a.wide("--function")); a.imported('wcscmp'); a.nonzero(A,'usage')
+        a.mov(A,SI); a.mulI(A,8); a.add(A,B); a.load(D,A,-8)
+        selector(a,False); a.imm(A,mode); a.store(R14,ARENA+101*8,A)
+        a.subI(SI,2); a.branch(SI,cc.equal,3,'load'); a.jump('check-multiple')
+        a.mark(miss)
+    a.load(C,B,8); a.ripAddress(D,a.wide("inspect")); a.imported("wcscmp")
+    a.nonzero(A,"not-inspect")
+    for flag in ('--json','--symbols'):
+        miss=a.unique()
+        a.mov(A,SI); a.mulI(A,8); a.add(A,B); a.load(C,A,-8)
+        a.ripAddress(D,a.wide(flag)); a.imported('wcscmp')
+        a.nonzero(A,miss); a.subI(SI,1); a.mark(miss)
+    a.branch(SI,cc.below,3,'usage')
+    a.imm(A,1); a.store(R14,ARENA+101*8,A)
+    a.branch(SI,cc.equal,3,'load'); a.jump('check-multiple')
+    a.mark("not-inspect")
     a.load(C,B,8)
     a.ripAddress(D,a.wide("check-many"))
     a.imported("wcscmp")
     a.test(A)
     a.jumpIf(cc.notEqual,"not-check-many")
+    a.branch(SI,cc.below,5,'check-multiple')
+    a.mov(A,SI); a.mulI(A,8); a.add(A,B); a.load(C,A,-8)
+    a.ripAddress(D,a.wide("--fix-suggestions")); a.imported('wcscmp'); a.nonzero(A,'check-multiple')
+    a.mov(A,SI); a.mulI(A,8); a.add(A,B); a.load(C,A,-16)
+    a.ripAddress(D,a.wide("--json")); a.imported('wcscmp'); a.nonzero(A,'usage')
+    a.imm(A,1); a.store(R14,ARENA+86*8,A); a.subI(SI,2)
+    a.mark('check-multiple')
     a.imm(A,2)
     a.store(SP,528,A)
     a.jump("many")
@@ -855,11 +883,12 @@ def finish(a,frame):
     a.imm(A,0)
     a.jump("finish")
     a.mark("help")
-    a.ripAddress(C,a.literal("Gyeol 0.2.0-preview.15 for Windows x64\n  gyeol --version\n  gyeol context --budget 2000\n  gyeol spec|capabilities|stdlib --json\n  gyeol examples --compact\n  gyeol build FILE.gy -o OUTPUT [--timed] --target linux-x64\n  gyeol rebuild -o NEW.exe                     (from the compiler source root)\n  gyeol check FILE.gy [--json [--fix-suggestions]]\n  gyeol build FILE.gy -o NEW.exe [--timed]\n  gyeol run FILE.gy [i64 ...]             (0 to 4 integers)\n  gyeol run-text FILE.gy [TEXT ...]       (up to 64 via arg_text)\n  gyeol check-many FILE.gy [FILE.gy ...]\n  gyeol build-many [--timed] -o NEW.exe FILE.gy [FILE.gy ...]\n  Each many command links 1 to 64 units. fileIndex starts at 1.\n  gyeol test FILE.gy [FILE.gy ...]        (1 to 64 no-argument programs)\n  gyeol explain S305\nA failing assert(bool) stops that program with R008. Tests continue.\nstdin_text reads redirected UTF-8 input once (max 1048576 bytes).\nRun, run-text and test use a new temporary EXE in the current directory.\n"))
+    a.ripAddress(C,a.literal("Gyeol 0.2.0-preview.15 for Windows x64\n  gyeol --version\n  gyeol context --budget 2000\n  gyeol spec|capabilities|stdlib --json\n  gyeol examples --compact\n  gyeol build FILE.gy -o OUTPUT [--timed] --target linux-x64\n  gyeol rebuild -o NEW.exe                     (from the compiler source root)\n  gyeol check FILE.gy [--json [--fix-suggestions]]\n  gyeol build FILE.gy -o NEW.exe [--timed]\n  gyeol run FILE.gy [i64 ...]             (0 to 4 integers)\n  gyeol run-text FILE.gy [TEXT ...]       (up to 64 via arg_text)\n  gyeol extract|query FILE.gy [FILE.gy ...] --function NAME|@ID\n  gyeol inspect FILE.gy [FILE.gy ...] [--symbols] [--json]\n  gyeol check-many FILE.gy [FILE.gy ...] [--json --fix-suggestions]\n  gyeol build-many [--timed] -o NEW.exe FILE.gy [FILE.gy ...]\n  Each many command links 1 to 64 units. fileIndex starts at 1.\n  gyeol test FILE.gy [FILE.gy ...]        (1 to 64 no-argument programs)\n  gyeol explain S305\nA failing assert(bool) stops that program with R008. Tests continue.\nstdin_text reads redirected UTF-8 input once (max 1048576 bytes).\nRun, run-text and test use a new temporary EXE in the current directory.\n"))
     a.imported("printf")
     a.imm(A,0)
     a.jump("finish")
     a.mark("ok")
+    inspect_symbols(a,False)
     check_success(a,False)
     a.ripAddress(C,a.literal("{\"ok\":true}\n"))
     a.imported("printf")

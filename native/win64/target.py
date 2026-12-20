@@ -56,7 +56,7 @@ HOST={1:'peek',
       23:'output_at',
       24:'write_word',
       25:'move_code'}
-EXPORTS={0:'parse_program',18:'source_index',19:'local_offset',20:'diagnostic_location',21:'link_self'}
+EXPORTS={0:'parse_program',18:'source_index',19:'local_offset',20:'diagnostic_location',21:'link_self',28:'describe'}
 assert UNITS[0]=='platform/abi.gy' and len(UNITS)<=64
 assert all(Path(n).suffix=='.gy' and '\\' not in n and ':' not in n and '..' not in n
            and not n.startswith('/') for n in UNITS)

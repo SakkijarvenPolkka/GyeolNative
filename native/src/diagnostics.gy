@@ -177,7 +177,11 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
 }
 
 fn name_help(code:i64, token:i64)->i64 {
-    if code == 308 { return put(59, 4); }
+    if code == 308 {
+        var span:i64 = put(57,local_offset(pos(token)));
+        span = put(58,local_offset(token_end(token)));
+        return put(59, 4);
+    }
     if tk(token) != 1 { return 0; }
     var ignored:i64 = put(52, token_end(token) - pos(token));
     ignored = put(53, pos(token));
@@ -232,12 +236,13 @@ fn name_help(code:i64, token:i64)->i64 {
 }
 
 // Called only by an explicit checking command, after a primary failure.
-// Skip the broken function entirely. Reuse its already validated header
-// table and lower later bodies into a fresh scratch image, never a file.
+// Resume only past an independent, delimited top-level statement.
+// Other failures skip the body. Emit into a scratch image, never a file.
 // Lexical and declaration errors have no safe recovery point.
 fn recover_body()->i64 {
     var id:i64 = get(92);
-    if id == 0 || id >= get(4) { return 0; }
+    if id == 0 || id > get(4) { return 0; }
+    let restart:i64 = resume_token();
     var ignored:i64 = put(6, 0);
     ignored = put(7, 0);
     ignored = put(8, 0);
@@ -260,6 +265,25 @@ fn recover_body()->i64 {
     ignored = put(52, 0);
     ignored = put(59, 0);
     if open_image(149) != 0 { return fault(501, 0); }
+    if restart > 0 {
+        ignored = put(16,0);
+        ignored = put(18,get(103));
+        ignored = put(2,get(102));
+        ignored = put(99,get(104));
+        ignored = put(0,restart);
+        ignored = put(3,packed_first());
+        if packed_begin(get(3)) < 0 { return fault(501,0); }
+        let more:i64 = block_contents();
+        if more < 0 && more != -592 { return more; }
+        ignored = put(20, 0);
+        ignored = put(21, 0);
+        ignored = put(22, 0);
+        ignored = put(74, 0);
+        ignored = put(80, 0);
+        ignored = put(82, 0);
+        ignored = put(83, 0);
+        ignored = put(89, 0);
+    }
     while id < get(4) {
         ignored = put(16, 0);
         ignored = put(28, packed_first());
@@ -278,6 +302,64 @@ fn recover_body()->i64 {
             ignored = put(89, 0);
         }
         id = id + 1;
+    }
+    return 0;
+}
+
+// The span of an illegal valid scalar includes all its UTF-8 bytes.
+// A malformed UTF-8 diagnostic identifies the first offending byte.
+fn lexical_span(code:i64, at:i64)->i64 {
+    var end:i64 = at;
+    if peek(end) >= 0 && !separator(end) { end = end + 1; }
+    if code == 102 || code == 103 {
+        while word_byte(peek(end)) { end = end + 1; }
+    }
+    if code == 106 {
+        while peek(end) >= 0 && !separator(end) { end = end + 1; }
+    }
+    if code == 107 && peek(end) >= 0 && !separator(end) { end = end + 1; }
+    if code == 101 || code == 107 {
+        while peek(end) >= 128 && peek(end) < 192 { end = end + 1; }
+    }
+    var ignored:i64 = put(57,local_offset(at));
+    ignored = put(58,local_offset(end));
+    return put(59,5);
+}
+
+// Use an explicit semicolon as the recovery fence. Never resume in
+// a nested scope, half of a literal, a return, or an unfinished call.
+// If a later statement uses a failed declaration, skip this body to
+// avoid diagnosing a spurious unknown name or manufacturing a type.
+fn resume_token()->i64 {
+    if get(107) == 0 || get(100) != 1 || get(1) + 1 != get(92) { return 0; }
+    let start:i64 = get(107) - 1;
+    let k:i64 = tk(start);
+    if k != 301 && k != 302 && k != 1 { return 0; }
+    if k == 1 && (word_is(start,18) || word_is(start,19) || word_is(start,20) || word_is(start,97)) { return 0; }
+    let end:i64 = get(signature(get(1)) + 31);
+    var i:i64 = start;
+    var parens:i64 = 0;
+    var brackets:i64 = 0;
+    while i < end {
+        let t:i64 = tk(i);
+        if t == 123 || t == 125 { return 0; }
+        if t == 91 { brackets = brackets + 1; }
+        if t == 93 { brackets = brackets - 1; }
+        if t == 40 { parens = parens + 1; }
+        if t == 41 { parens = parens - 1; }
+        if brackets < 0 || parens < 0 { return 0; }
+        if t == 59 && brackets == 0 {
+            if parens != 0 || i + 1 >= end { return 0; }
+            if k != 1 && tk(start + 1) == 1 {
+                var j:i64 = i + 1;
+                while j < end {
+                    if tk(j) == 1 && same(start + 1,j) { return 0; }
+                    j = j + 1;
+                }
+            }
+            return i + 1;
+        }
+        i = i + 1;
     }
     return 0;
 }

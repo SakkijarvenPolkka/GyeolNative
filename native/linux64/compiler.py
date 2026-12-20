@@ -10,7 +10,7 @@ from self_link import link_services
 from seed import core_object
 from platform13 import word
 from diagnostics import DIAGNOSTICS
-from report import report_details,begin_errors,next_error,check_success
+from report import report_details,begin_errors,next_error,check_success,inspect_symbols,selector
 from catalog import emit_catalog
 import json
 
@@ -21,7 +21,9 @@ HELP="""Gyeol compiler 0.2.0-preview.15 / Linux x64
   gyeol spec|capabilities|stdlib --json
   gyeol examples --compact
   gyeol check FILE [--json [--fix-suggestions]]
-  gyeol check-many FILE ...
+  gyeol extract|query FILE ... --function NAME|@ID
+  gyeol inspect FILE ... [--symbols] [--json]
+  gyeol check-many FILE ... [--json --fix-suggestions]
   gyeol build FILE -o NEW [--timed] [--target linux-x64|windows-x64]
   gyeol build-many [--timed] -o NEW FILE ... [--target linux-x64|windows-x64]
   gyeol explain S305
@@ -33,6 +35,8 @@ Names are relative to the calling process, the output must be new.
 ARGC,ARGV,FIRST,END,NFILES,AT,TOTAL,RAW,DEST,TIMED,TARGET,INDEX,ERR,OFFSET,LOC,FILE,LOCAL=range(32,168,8)
 REBUILD=168
 MULTI_ERROR=176
+INSPECT=184
+SELECTOR=192
 def setq(a,offset,value):
     a.imm(A,value); a.store(SP,offset,A)
 def option(a,index,text,miss):
@@ -48,7 +52,7 @@ def parse_args(a):
     a.lea(R15,SP,-524288)
     a.load(SI,B); a.branch(SI,cc.below,2,'usage')
     a.store(SP,ARGC,SI); a.addI(B,8); a.store(SP,ARGV,B)
-    for off in (FIRST,NFILES,TOTAL,RAW,DEST,TIMED,REBUILD,MULTI_ERROR): setq(a,off,0)
+    for off in (FIRST,NFILES,TOTAL,RAW,DEST,TIMED,REBUILD,MULTI_ERROR,INSPECT,SELECTOR): setq(a,off,0)
     setq(a,TARGET,1)
     a.branch(SI,cc.notEqual,2,'cli-more')
     static_command(a,'--version',VERSION)
@@ -84,8 +88,22 @@ def parse_args(a):
     option(a,3,'--json','usage'); a.subI(SI,1)
     a.mark('one-check'); setq(a,FIRST,2); a.store(SP,END,SI); a.jump('prepare')
     a.mark('not-check')
+    for verb,mode in [('extract',2),('query',3)]:
+        miss=a.unique(); option(a,1,verb,miss); a.branch(SI,cc.below,5,'usage')
+        option(a,-2,'--function','usage')
+        a.mov(A,SI); a.mulI(A,8); a.add(A,B); a.load(D,A,-8); a.store(SP,SELECTOR,D)
+        setq(a,INSPECT,mode); a.subI(SI,2)
+        a.branch(SI,cc.equal,3,'one-check'); a.jump('check-multiple'); a.mark(miss)
+    option(a,1,'inspect','not-inspect')
+    for flag in ('--json','--symbols'):
+        miss=a.unique(); option(a,-1,flag,miss); a.subI(SI,1); a.store(SP,ARGC,SI); a.mark(miss)
+    a.branch(SI,cc.below,3,'usage'); setq(a,INSPECT,1)
+    a.branch(SI,cc.equal,3,'one-check'); a.jump('check-multiple')
+    a.mark('not-inspect')
     option(a,1,'check-many','building')
-    setq(a,FIRST,2); a.store(SP,END,SI); a.jump('multi')
+    a.branch(SI,cc.below,5,'check-multiple'); option(a,-1,'--fix-suggestions','check-multiple')
+    option(a,-2,'--json','usage'); setq(a,MULTI_ERROR,1); a.subI(SI,2)
+    a.mark('check-multiple'); setq(a,FIRST,2); a.store(SP,END,SI); a.jump('multi')
     a.mark('building'); a.branch(SI,cc.below,5,'usage')
     a.branch(SI,cc.below,7,'target-selected')
     option(a,-2,'--target','target-selected')
@@ -108,6 +126,9 @@ def parse_args(a):
     a.store(SP,NFILES,SI)
     a.mark('prepare'); a.ripAddress(R14,'arena-start'); a.lea(R12,R14,INPUT)
     a.load(A,SP,MULTI_ERROR); a.store(R14,ARENA+86*8,A)
+    a.load(A,SP,INSPECT); a.store(R14,ARENA+101*8,A)
+    a.load(D,SP,SELECTOR); a.zero(D,'no-selector')
+    selector(a,True); a.mark('no-selector')
     a.load(A,SP,NFILES); a.store(R14,ARENA+35*8,A)
     a.load(A,SP,FIRST); a.store(SP,INDEX,A)
     a.load(A,SP,TIMED); a.load(C,SP,TARGET); a.zero(C,'target-pe')
@@ -188,7 +209,7 @@ def reports(a):
     report_details(a,True)
     next_error(a,True,ERR)
     a.message('}\n'); a.quit(1)
-    a.mark('ok'); check_success(a,True); a.message('{"ok":true}\n'); a.quit(0)
+    a.mark('ok'); inspect_symbols(a,True); check_success(a,True); a.message('{"ok":true}\n'); a.quit(0)
     for label,code in [('usage','S500'),('io','S501'),('exists','S503'),('unknown','S504'),
                        ('abi-error','S507'),('too-large','S401'),('link-error','S508'),('internal-fault','S501')]:
         a.mark(label); a.message('{"ok":false,"code":"'+code+'"}\n'); a.quit(1)

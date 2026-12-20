@@ -7,6 +7,8 @@ compiler binaries do not start Python, Node.js, Git or a VM.
 
 [Preview 15](docs/preview15.md) covers the shorter syntax, structured
 diagnostics, array updates, text indexing, modules and reproducible checks.
+[Editing a checked program](docs/editing.md) explains native symbol queries,
+byte-exact extraction and the optional offline transaction driver.
 [GPT.md](GPT.md) is generated from the canonical [spec](docs/language.json).
 
 ## Linux x86-64

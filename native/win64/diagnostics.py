@@ -81,6 +81,7 @@ DIAGNOSTICS={
     "R016": "Reading standard input failed. Verify the input stream and its availability.",
     "R017": "Invalid Unicode scalar. Use 0 through 1114111 excluding surrogate values 55296 through 57343.",
     "S507": "Invalid compiler sources or platform ABI. Check platform/abi.gy and the compiler source list.",
+    "S509": "No function matches this selector. Use an exact @id, an unqualified entry-namespace name or module.name.",
     "S508": "Cannot link this Windows platform library. Check platform/windows-x64.gyl and its version."
 }
 def explain(a):
