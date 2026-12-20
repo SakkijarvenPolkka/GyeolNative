@@ -38,6 +38,8 @@ jobs:
           persist-credentials: false
       - name: Build the compiler from source
         run: python3 -I -B -S bootstrap/assemble.py linux
+      - name: Relink both native compilers from a single checked compiler core
+        run: python3 -I -B -S bootstrap/portable.py --write
       - name: Reproduce the arena limit and span with the baseline compiler
         run: |
           python3 -I -B -S ../baseline/native/bootstrap/assemble.py linux
@@ -94,6 +96,16 @@ jobs:
           python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin stdin_direct stdin_window
       - name: Measure fixed work across eight and nine interleaved streams
         run: python3 -I -B -S bench/cursors.py --previous "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" --repeat 21
+      - name: Get the independent cursor implementation before short range specialization
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: dcd2a67827d2bedd0874c0ec85c23bd86775539a
+          path: cursor
+          persist-credentials: false
+      - name: Compare short ranges with identical input streams
+        run: |
+          python3 -I -B -S ../cursor/native/bootstrap/assemble.py linux
+          python3 -I -B -S bench/text.py --previous "$GITHUB_WORKSPACE/cursor/native/build/gyeol-linux-x64" --peer --repeat 21 --only stdin_window stdin
       - name: Check benchmark outputs and clocks
         run: python3 -I -B -S bench/feedback.py --repeat 1 --size 65537
       - name: Compare native, C++ and assembly on one runner

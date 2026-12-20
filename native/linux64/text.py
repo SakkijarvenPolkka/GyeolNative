@@ -172,11 +172,20 @@ def strings(a,indexed=False):
     a.mov(D,SI)
     a.call("text-offset")
     a.mov(R12,A)
+    if indexed:
+        # A short materialized range needs one starting byte offset.
+        # Do not move the cursor a second time just to count its bytes.
+        a.mov(R10,DI); a.sub(R10,SI)
+        a.branch(R10,cc.above,STRIDE,'ix-second-offset')
+        short_width(a,B,SI,R13)
+        a.jump('ix-allocate')
+        a.mark('ix-second-offset')
     a.mov(C,B)
     a.mov(D,DI)
     a.call("text-offset")
     a.mov(R13,A)
     a.sub(R13,R12)
+    if indexed: a.mark('ix-allocate')
     a.sub(DI,SI)
     a.mov(C,R13)
     a.mov(D,DI)
@@ -361,6 +370,20 @@ assert TABLE*SLOTS==4<<20
 assert CURSOR_PROBES<=CURSOR_COUNT and not CURSOR_COUNT&(CURSOR_COUNT-1)
 assert CACHE_BYTES%8==0 and CACHE_BYTES<=65536
 
+def short_width(a,record,start,output):
+    # R10 holds a validated count no larger than STRIDE, including zero.
+    # Read exactly that many u32 scalars, even at the end of a record.
+    assert len({record,start,output,R8,R10,R11})==6
+    loop,add,done=a.unique(),a.unique(),a.unique()
+    a.imm(output,0); a.zero(R10,done)
+    a.mov(R11,start); a.mulI(R11,4); a.add(R11,record)
+    a.load32(R8,record); a.add(R11,R8)
+    a.mark(loop); a.load32(R8,R11,8); a.addI(R11,4)
+    for threshold in (128,2048,65536):
+        a.addI(output,1); a.branch(R8,cc.below,threshold,add)
+    a.addI(output,1); a.mark(add); a.subI(R10,1); a.jumpIf(cc.notEqual,loop)
+    a.mark(done)
+
 def cursor_offset(a):
     # All indices were checked by str-slice or measure-slice. An exact
     # endpoint or ASCII string must not displace another stream.
@@ -455,6 +478,10 @@ def measure_slice(a):
         a.branch(R11,cc.below,threshold,'ix-result'); a.addI(A,1)
     a.jump('ix-result')
     a.mark('ix-range')
+    a.mov(R10,R8); a.sub(R10,D)
+    a.branch(R10,cc.above,STRIDE,'ix-long')
+    short_width(a,C,D,A); a.jump('ix-result')
+    a.mark('ix-long')
     a.mov(B,C); a.mov(SI,D); a.mov(DI,R8)
     a.call('text-offset'); a.mov(R12,A)
     a.mov(C,B); a.mov(D,DI); a.call('text-offset'); a.sub(A,R12); a.jump('ix-result')

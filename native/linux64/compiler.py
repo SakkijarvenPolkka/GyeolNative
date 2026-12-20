@@ -234,13 +234,13 @@ def abi(a):
             a.ripLoad(R12,'input'); a.ripLoad(R13,'size')
         a.call('fn:'+name); a.end(f)
 
-def compiler_image():
+def compiler_image(core=None):
     # The ordinary executable needs only its own mapped text, data and BSS.
     # Use the same system-independent core as the Windows bootstrap.
     a=Linux(); embed(a)
     parse_args(a); read_units(a); reports(a); abi(a); runtime(a,linux=True); link_services(a)
     memory(a); output(a)
-    core=core_object()
+    if core is None: core=core_object()
     guest=load_object(a,core,HOST,CORE_RVA,EXPORTS)
     ext={'guest:'+name:CORE_RVA+8*i for i,name in enumerate(EXPORTS.values())}
     data=align(PAGE+a.pos,PAGE)
