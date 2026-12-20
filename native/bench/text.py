@@ -7,7 +7,7 @@ from statistics import quantiles,median
 from subprocess import run
 import argparse,platform,random,sys,json,os
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'))
-from variants import root,cc,host,suffix,win
+from variants import root,cc,host,suffix,win,release_executable
 
 parser=argparse.ArgumentParser()
 parser.add_argument('--previous',type=Path,required=True)
@@ -90,7 +90,7 @@ with TemporaryDirectory(prefix='text-bench-',dir=root/'build') as folder:
             total_ns=evaluate(exe,mode,False)
             ticks,freq=evaluate(timed[t],mode,True)
             traces[t].append([build_ns,total_ns,ticks,freq])
-            exe.unlink()
+            release_executable(exe)
     ms={t:dict(build=stats([r[0]/1e6 for r in v]),
                process=stats([r[1]/1e6 for r in v]),
                compute=stats([r[2]*1000/r[3] for r in v])) for t,v in traces.items()}

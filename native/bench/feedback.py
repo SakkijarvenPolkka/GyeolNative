@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import argparse, hashlib, json, os, platform, random, statistics, subprocess, sys, time
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'))
-from variants import root, win, host, suffix, cc, variants, profiles, invoke, inspect_loop
+from variants import root, win, host, suffix, cc, variants, profiles, invoke, inspect_loop,release_executable
 parser=argparse.ArgumentParser()
 parser.add_argument('--cpp',action='store_true',help='GNU C++ and SysV assembly controls on Linux x64')
 parser.add_argument('--repeat',type=int,default=21)
@@ -131,7 +131,7 @@ with TemporaryDirectory(prefix='perf-',dir=root/'build') as tmp:
             total=measure(exe,args.size,False)
             ticks,freq=measure(measured[tag],args.size,True)
             traces[tag].append([elapsed,total,ticks,freq])
-            exe.unlink()
+            release_executable(exe)
     stats={tag:{'build':quartiles([r[0]/1e6 for r in data]),
                 'process':quartiles([r[1]/1e6 for r in data]),
                 'compute':quartiles([r[2]*1000/r[3] for r in data])} for tag,data in traces.items()}

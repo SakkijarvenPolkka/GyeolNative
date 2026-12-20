@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 import argparse,json,os,platform,random,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'))
-from variants import root,cc,host,win,suffix
+from variants import root,cc,host,win,suffix,release_executable
 
 def source(kind):
     init='\n'.join(f'let s{i}:str=str_concat(base,"{chr(0xac00+i)}");' for i in range(9))
@@ -53,7 +53,7 @@ def measure(tag,seq):
     payload='결'.encode()*(n-1)
     ordinary,process_ns=invoke([dst,str(n),str(width)],payload)
     assert ordinary==[str(want).encode()],(tag,ordinary,want)
-    dst.unlink()
+    release_executable(dst)
     result,_=invoke([timed[name],str(n),str(width)],payload)
     assert len(result)==2 and result[:1]==ordinary,(tag,result)
     ticks,freq=map(int,result[1].split())

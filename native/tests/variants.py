@@ -66,3 +66,15 @@ def inspect_loop(path,ops):
     return dict(leafBytes=len(ops)+1,leafOffset=leaf,wrapperBytes=leaf-wrapper,mainBytes=len(hot),
                 imageBytes=len(data),mainOps=hot.count(ops),calls=len(calls),
                 loopBytes=len(loop) if loop else None,loopHex=loop.hex() if loop else None)
+
+def release_executable(path):
+    """Let Windows release an exited image. Never change its ACL or attributes."""
+    from time import sleep
+    for delay in (0.01,0.02,0.04,0.08,0.16,0.32,0.64):
+        try:
+            path.unlink()
+            return
+        except PermissionError as exc:
+            if not win or exc.winerror not in (5,32): raise
+            sleep(delay)
+    path.unlink()
