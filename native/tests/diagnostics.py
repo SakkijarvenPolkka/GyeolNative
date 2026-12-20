@@ -65,4 +65,22 @@ with TemporaryDirectory(prefix='p0-',dir=root/'build') as folder:
     longer='q'*128
     inspect((d+main).replace('double',longer),longer,1,'i64','bool','false')
     assert json.loads(invoke(cc,'check',write(d+main.replace('false','21')),'--json').stdout)=={'ok':True}
+    for expr,left in [('true + 1','true'),('false * 2','false'),('1 && true','1'),
+                      ('3 || true','3'),('1+2 && true','1+2'),('("결") - 1','("결")'),
+                      ('[2,3] == [2,3]','[2,3]'),('true  // 주석\n + 4','true')]:
+        data=inspect('fn main()->i64{return '+expr+';}','main',None,
+                       'bool' if '||' in expr or '&&' in expr else 'i64|bool|str' if left=='[2,3]' else 'i64',
+                       'i64' if '||' in expr or '&&' in expr else '[i64;2]' if left=='[2,3]' else 'str' if '결' in expr else 'bool',left)
+    for body,sym,suggestions,code in [
+        ('let total:i64=1;return totla;','totla',['total'],'S303'),
+        ('return doube(1);','doube',['double'],'S306'),
+        ('return byte_lne("x");','byte_lne',['byte_len'],'S306'),
+        ('return nowhere;','nowhere',[],'S303'),
+        ('return nothing_here(2);','nothing_here',[],'S306')]:
+        src=d+'fn main()->i64{'+body+'}'
+        data=json.loads(invoke(cc,'check',write(src),'--json',code=1).stdout)
+        assert data['code']==code and data['symbol']==sym and data['suggestions']==suggestions,data
+        assert src.encode()[data['span']['start']:data['span']['end']].decode()==sym
+    data=json.loads(invoke(cc,'check',write('fn main(a:bool)->i64{return 1;}'),code=1).stdout)
+    assert data['code']=='S308' and data['expected_signature'].startswith('fn main(')
     print(json.dumps(dict(passed=n,shadowedAssertion='R008',example=example,nested=nested)))

@@ -65,3 +65,75 @@ fn arity_error(name:i64, expected:i64)->i64 {
     }
     return fail_at(201, get(5));
 }
+
+// An unknown name is compared only with visible identifiers or callable
+// intrinsics. Allow one insert, delete, substitution or adjacent swap.
+// This is a suggestion. The compiler never substitutes a name automatically.
+fn suggestion_byte(start:i64, index:i64)->i64 {
+    if start < 0 { return pattern(-start, index); }
+    return peek(start + index);
+}
+
+fn nearby(token:i64, start:i64, size:i64)->bool {
+    let left:i64 = pos(token);
+    let n:i64 = token_end(token) - left;
+    if size < n - 1 || size > n + 1 { return false; }
+    var i:i64 = 0;
+    while i < n && i < size && peek(left + i) == suggestion_byte(start, i) { i = i + 1; }
+    var j:i64 = i;
+    if n == size {
+        if i == n { return false; }
+        if i + 1 < n && peek(left + i) == suggestion_byte(start, i + 1) &&
+                peek(left + i + 1) == suggestion_byte(start, i) {
+            i = i + 2;
+        } else { i = i + 1; }
+        j = i;
+    } else {
+        if n > size { i = i + 1; } else { j = j + 1; }
+    }
+    while i < n && j < size {
+        if peek(left + i) != suggestion_byte(start, j) { return false; }
+        i = i + 1;
+        j = j + 1;
+    }
+    let address:i64 = put(77, start);
+    let length:i64 = put(78, size);
+    return true;
+}
+
+fn name_help(code:i64, token:i64)->i64 {
+    if code == 308 { return put(59, 4); }
+    if tk(token) != 1 { return 0; }
+    var ignored:i64 = put(52, token_end(token) - pos(token));
+    ignored = put(53, pos(token));
+    ignored = put(57, local_offset(pos(token)));
+    ignored = put(58, local_offset(token_end(token)));
+    ignored = put(78, 0);
+    if code == 303 {
+        ignored = put(59, 2);
+        var n:i64 = get(2);
+        while n > 0 {
+            n = n - 1;
+            let local:i64 = get(binding(n));
+            if tk(local) == 1 && nearby(token, pos(local), token_end(local) - pos(local)) { return 0; }
+        }
+        return 0;
+    }
+    ignored = put(59, 3);
+    var i:i64 = 0;
+    while i < get(4) {
+        let fn_name:i64 = get(signature(i));
+        if nearby(token, pos(fn_name), token_end(fn_name) - pos(fn_name)) { return 0; }
+        i = i + 1;
+    }
+    i = 13;
+    while i <= 102 {
+        if i <= 17 || (i >= 22 && i <= 28) || (i >= 30 && i <= 34) || (i >= 89 && i != 97) {
+            var length:i64 = 0;
+            while length < 32 && pattern(i, length) != 0 { length = length + 1; }
+            if length != 0 && nearby(token, -i, length) { return 0; }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
