@@ -262,7 +262,8 @@ text_count(s: str, part: str) -> i64
     "allow_calls",
     "allow_spill",
     "require_simd"
-  ]
+  ],
+  "lowering": "Acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI."
 }
 ~~~
 

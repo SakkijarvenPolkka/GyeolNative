@@ -28,6 +28,13 @@ fn conditional() -> i64 {
 // Skip the body once on entry. Values are read afresh on every iteration.
 fn register_loop(left: i64, right: i64, op: i64) -> i64 {
     var ignored: i64 = put(0, here() + 3);
+    if op == 60 {
+        let vector:i64 = vector_loop(left, right, 1);
+        if vector != 0 {
+            if vector < 0 { return vector; }
+            return 0;
+        }
+    }
     let begin_test: i64 = emit(13, 0);
     // Align the hot path without executing the padding on any iteration.
     while pc() >= 0 && pc() % 32 != 0 { ignored = emit(927, 0); }
@@ -155,8 +162,11 @@ fn assignment() -> i64 {
     }
     let first: i64 = here();
     ignored = record_destination(name, slot, first);
+    ignored = put(80, first);
+    ignored = put(81, slot);
     let value: i64 = expression(1, 0);
     ignored = put(31, 0);
+    ignored = put(80, 0);
     if value < 0 { return value; }
     if value != get(binding(slot) + 1) { return mismatch(first, get(binding(slot) + 1), value, 0); }
     if !take(59) { return missing(); }

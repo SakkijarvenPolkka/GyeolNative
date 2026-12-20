@@ -33,4 +33,5 @@ with TemporaryDirectory(prefix='text-repro-',dir=root/'build') as folder:
     span=failure['span']
     selected=src.read_bytes()[span['start']:span['end']].decode()
     if len(sys.argv)==1: assert selected=='true',selected
+    else: assert selected=='true +',selected
     print(json.dumps(dict(passed=5 if len(sys.argv)>1 else 7,largeChecked=3661 if len(sys.argv)>1 else 100000,limitError=err.decode().strip(),selected=selected)))

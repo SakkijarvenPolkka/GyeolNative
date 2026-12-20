@@ -1,0 +1,172 @@
+// 0 = checked ABI, 1 = inline, 2 = inline with loop residency.
+// Native test rebuilds change this one policy in an isolated source tree.
+fn kernel_policy()->i64 { return 2; }
+
+// The parameters are already in RCX/RDX/R8/R9. Only volatile XMMs are
+// used, and every lane is initialized even for an unaligned byte address.
+fn load_vectors(base:i64)->i64 {
+    var i:i64 = 0;
+    var ignored:i64 = 0;
+    while i < get(base + 1) {
+        if get(base + 2) == 6 {
+            ignored = emit(1122 + i, 0);
+        } else {
+            var lane:i64 = 0;
+            while lane < 8 {
+                ignored = emit(1126 + 8 * i + lane, 0);
+                lane = lane + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn store_vector(ty:i64, out:i64)->i64 {
+    var ignored:i64 = emit(1075, out);
+    if ty == 6 {
+        ignored = emit(1166, 0);
+    } else {
+        var lane:i64 = 0;
+        while lane < 8 {
+            ignored = emit(1158 + lane, 0);
+            lane = lane + 1;
+        }
+    }
+    return 0;
+}
+
+// Replay the verified instruction selection, never copy source bytes.
+// No statement, call, memory access, trap or branch is legal inside the
+// register leaf. Map formal parameter names to their own XMM numbers.
+fn splice_vector(base:i64)->i64 {
+    let restore:i64 = here();
+    let start:i64 = get(base + 3) + 1;
+    let mode:i64 = kernel_mode(start);
+    if get(8) != 0 || mode == 0 { return fault(501, 0); }
+    var ignored:i64 = put(8, base);
+    var i:i64 = 0;
+    while i < get(base + 1) {
+        ignored = put(12 + i, i);
+        i = i + 1;
+    }
+    ignored = put(0, start + 3);
+    let result:i64 = kernel_body(base, mode);
+    ignored = put(8, 0);
+    ignored = put(0, restore);
+    return result;
+}
+
+// Every actual was evaluated exactly once before entering this path.
+// Preserve the conservative record budget. A complete assignment can
+// store directly into its private destination after the last input read.
+fn inline_vector(base:i64, name:i64)->i64 {
+    let ty:i64 = get(base + 2);
+    let out:i64 = reserve_array(ty - 4, name);
+    if out < 0 { return out; }
+    var ignored:i64 = load_vectors(base);
+    let result:i64 = splice_vector(base);
+    if result < 0 { return result; }
+    if get(80) == name && kind() == 59 {
+        ignored = store_vector(ty, get(640 + get(81)));
+        ignored = put(32, 1);
+    } else {
+        ignored = store_vector(ty, out);
+        ignored = emit(0, ty - 4);
+        ignored = emit(1079, 0);
+    }
+    return ty;
+}
+
+fn vector_step(at:i64, counter:i64)->i64 {
+    if tk(at) != 1 || find_local(at) != counter || get(binding(counter) + 2) == 0 { return 0; }
+    var one:i64 = at + 2;
+    if tk(at + 1) == 61 {
+        if tk(one) != 1 || find_local(one) != counter || tk(one + 1) != 43 { return 0; }
+        one = one + 2;
+    } else {
+        if tk(at + 1) != 264 { return 0; }
+    }
+    if tk(one) != 2 || token_end(one) - pos(one) != 1 || peek(pos(one)) != 49 { return 0; }
+    if tk(one + 1) != 59 { return 0; }
+    return one + 2;
+}
+
+// Require an exact recurrence over a private mutable array. The body has
+// no observable intermediate value and no alias of the accumulator in
+// another argument. Acyclic code only. The first pass has already checked
+// the whole block. All other shapes retain ordinary per-call lowering.
+fn vector_loop(counter:i64, limit:i64, stepping:i64)->i64 {
+    if get(6) == 0 || get(7) != 0 || kernel_policy() < 2 || kind() != 123 { return 0; }
+    let left:i64 = here() + 1;
+    if tk(left) != 1 || tk(left + 1) != 61 || tk(left + 2) != 1 || tk(left + 3) != 40 { return 0; }
+    let slot:i64 = find_local(left);
+    if slot < 0 || get(binding(slot) + 2) == 0 { return 0; }
+    let target:i64 = find_function(left + 2);
+    if target < 0 { return 0; }
+    let base:i64 = signature(target);
+    if get(base + 12) != -1 { return 0; }
+    let ty:i64 = get(base + 2);
+    if ty != get(binding(slot) + 1) { return 0; }
+    let count:i64 = get(base + 1);
+    var i:i64 = 0;
+    var p:i64 = left + 4;
+    while i < count {
+        if i > 0 {
+            if tk(p) != 44 { return 0; }
+            p = p + 1;
+        }
+        if tk(p) != 1 { return 0; }
+        let arg:i64 = find_local(p);
+        if arg < 0 || (arg == slot) != (i == 0) || get(binding(arg) + 1) != ty { return 0; }
+        i = i + 1;
+        p = p + 1;
+    }
+    if tk(p) != 41 || tk(p + 1) != 59 { return 0; }
+    p = p + 2;
+    if stepping == 1 {
+        p = vector_step(p, counter);
+        if p == 0 { return 0; }
+    }
+    if tk(p) != 125 { return 0; }
+    let charged:i64 = reserve_array(ty - 4, left + 2);
+    if charged < 0 { return charged; }
+    // A skipped loop must preserve the high 48 bits of every i64 lane.
+    let skip:i64 = vector_branch(counter, limit, 0);
+    i = 0;
+    var ignored:i64 = 0;
+    while i < count {
+        ignored = emit(928 + i * 32 + find_local(left + 4 + 2 * i), 0);
+        i = i + 1;
+    }
+    ignored = load_vectors(base);
+    let entry:i64 = pc();
+    let result:i64 = splice_vector(base);
+    if result < 0 { return result; }
+    if counter < 7 {
+        ignored = emit(900 + counter, 0);
+    } else {
+        ignored = emit(32 + counter, 0);
+        ignored = emit(1, 1);
+        ignored = emit(4, 0);
+        ignored = emit(64 + counter, 0);
+    }
+    ignored = fix(vector_branch(counter, limit, 1), entry);
+    ignored = store_vector(ty, get(640 + slot));
+    ignored = fix(skip, pc());
+    ignored = put(0, p + 1);
+    return 1;
+}
+
+fn vector_branch(left:i64, right:i64, again:i64)->i64 {
+    var ignored:i64 = 0;
+    if left < 7 && right < 7 {
+        ignored = emit(851 + left * 7 + right, 0);
+        if again == 1 { return emit(916, 0); }
+        return emit(919, 0);
+    }
+    ignored = emit(32 + left, 0);
+    ignored = emit(96 + right, 0);
+    ignored = emit(9, 0);
+    return emit(14 + again, 0);
+}

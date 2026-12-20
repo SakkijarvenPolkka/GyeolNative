@@ -1,0 +1,15 @@
+// Eight u16 recurrences. The i64 checksum observes every lane.
+@machine_contract { target:x86_64 max_bytes:9 require_simd:true }
+fn step(v:[i64;8], stride:[i64;8], armor:[i64;8])->[i64;8] {
+    kernel u16x8 { return sub_sat(add_wrap(v, stride), armor); }
+}
+
+fn main(n:i64)->i64 {
+    var x:[i64;8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let delta:[i64;8] = [17, 19, 23, 29, 31, 37, 41, 43];
+    let shield:[i64;8] = [3, 5, 7, 11, 13, 17, 19, 23];
+    for i in 0..n { x = step(x, delta, shield); }
+    let lo:i64 = x[0] + x[1] * 65536 + x[2] * 4294967296 + x[3] * 281474976710656;
+    let hi:i64 = x[4] + x[5] * 65536 + x[6] * 4294967296 + x[7] * 281474976710656;
+    return lo + hi * 3;
+}

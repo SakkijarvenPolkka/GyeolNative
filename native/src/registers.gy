@@ -3,6 +3,9 @@
 // right operand. Do not silently generate a spill when all six XMMs are live.
 fn vector_emit(op:i64, dst:i64, src:i64)->i64 {
     if op < 0 || op >= 10 || dst < 0 || dst >= 6 || src < 0 || src >= 6 { return -1; }
+    if dst != 0 {
+        let changed:i64 = put(75, 1);
+    }
     return emit(1180 + 36 * op + 6 * dst + src, 0);
 }
 
@@ -11,7 +14,7 @@ fn vector_expr(depth:i64)->i64 {
     if depth > 32 { return fail_at(325, name); }
     if !take(1) { return fail_at(204, name); }
     if !take(40) {
-        let reg:i64 = find_local(name);
+        let reg:i64 = value_slot(name);
         if reg < 0 { return fail_at(303, name); }
         return reg;
     }
@@ -53,7 +56,7 @@ fn value_kernel(ty:i64)->i64 {
         var k:i64 = here();
         while tk(k) != 0 && tk(k) != 59 && tk(k) != 125 {
             if tk(k) == 1 && tk(k + 1) != 40 {
-                let reg:i64 = find_local(k);
+                let reg:i64 = value_slot(k);
                 if reg < 0 { return fail_at(303, k); }
                 ignored = put(64 + reg, get(64 + reg) + 1);
             }

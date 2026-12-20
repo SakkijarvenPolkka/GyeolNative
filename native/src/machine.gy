@@ -76,42 +76,43 @@ fn kernel_wrapper(id:i64, base:i64, ty:i64)->i64 {
     var ignored:i64 = 0;
     while i < count {
         if get(base + 5 + i * 2) != ty { return fail_at(320, get(base + 4 + i * 2)); }
-        if ty == 6 { ignored = emit(1122 + i, 0); }
-        if ty == 12 {
-            var lane:i64 = 0;
-            while lane < 8 {
-                ignored = emit(1126 + 8 * i + lane, 0);
-                lane = lane + 1;
-            }
-        }
         i = i + 1;
     }
-    if ty == 1 { ignored = emit(1168, 0); }
+    if ty == 1 { ignored = emit(1168, 0); } else { ignored = load_vectors(base); }
     // The leaf begins immediately after the fixed 18-byte epilogue.
     // First pass measures. The second pass binds this checked rel32.
     ignored = fix(emit(16, 0), get(3) + 18);
     if ty != 1 {
         let out:i64 = reserve_array(ty - 4, get(base));
         if out < 0 { return out; }
-        ignored = emit(1075, out);
-        if ty == 6 {
-            ignored = emit(1166, 0);
-        } else {
-            i = 0;
-            while i < 8 {
-                ignored = emit(1158 + i, 0);
-                i = i + 1;
-            }
-        }
+        ignored = store_vector(ty, out);
         ignored = emit(0, ty - 4);
         ignored = emit(1079, 0);
     }
     return end_function(id);
 }
 
-fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
+fn kernel_body(base:i64, mode:i64)->i64 {
     let ty:i64 = get(base + 2);
     let count:i64 = get(base + 1);
+    var ignored:i64 = put(75, 0);
+    var i:i64 = 60;
+    while i < 70 {
+        ignored = put(i, 0);
+        if mode != 1 && i >= 64 && i < 64 + count { ignored = put(i, 1); }
+        i = i + 1;
+    }
+    var result:i64 = 0;
+    if mode == 1 {
+        result = value_kernel(ty);
+    } else {
+        result = register_kernel(mode, ty);
+    }
+    return result;
+}
+
+fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
+    let ty:i64 = get(base + 2);
     let contract:i64 = get(base + 15);
     var ignored:i64 = 0;
     if contract != 0 {
@@ -136,18 +137,7 @@ fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
     let start:i64 = pc();
     if start < 0 { return fail_at(405, get(base)); }
     if get(27) != 0 && start != get(3) + 18 { return fault(501, 0); }
-    var i:i64 = 60;
-    while i < 70 {
-        ignored = put(i, 0);
-        if mode != 1 && i >= 64 && i < 64 + count { ignored = put(i, 1); }
-        i = i + 1;
-    }
-    var result:i64 = 0;
-    if mode == 1 {
-        result = value_kernel(ty);
-    } else {
-        result = register_kernel(mode, ty);
-    }
+    let result:i64 = kernel_body(base, mode);
     if result < 0 { return result; }
     if !take(125) || !take(125) { return fail_at(322, here()); }
     let end:i64 = emit(1167, 0);
@@ -155,6 +145,13 @@ fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
     if contract != 0 {
         if end - start > get(41) { return fail_at(324, contract); }
         if get(42) != 0 && (ty == 1 || end == start + 1) { return fail_at(324, contract); }
+    }
+    // Negative values in signature +12 identify validated small SIMD leaves.
+    // Only -1 preserves every input other than the accumulator. Unrolled
+    // expressions that write any other XMM still qualify for per-call use.
+    if ty != 1 && end - start <= 129 && kernel_policy() > 0 && borrow_leaf() {
+        ignored = put(base + 12, -1 - get(75));
+        ignored = put(33, 1);
     }
     // Keep leaf code outside wrapper unwind entries and subsequent functions.
     ignored = put(28, (end + 31) / 32 * 32);

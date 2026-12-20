@@ -1,0 +1,68 @@
+"""Build independent, otherwise identical native compiler profiles offline."""
+from pathlib import Path
+from subprocess import run
+from shutil import copyfile
+import os, sys, json
+from hashlib import sha256
+
+root=Path(__file__).resolve().parents[1]
+win=sys.platform=='win32'
+cc=root/'build'/('gyeol.exe' if win else 'gyeol-linux-x64')
+suffix='.exe' if win else '.elf'
+host='windows-x64' if win else 'linux-x64'
+prologue=bytes.fromhex('535657415441554156554881ec200400004889cb4889d64c89c74d89cc')
+epilogue=bytes.fromhex('4881c4200400005d415e415d415c5f5e5bc3')
+profiles=('abi','inline','resident')
+
+def invoke(cmd,work,code=0):
+    env={'PATH':''}
+    if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
+    p=run(cmd,cwd=work,input=b'',capture_output=True,timeout=45,env=env)
+    assert p.returncode==code,(cmd,code,p.returncode,p.stdout[:300],p.stderr[:300])
+    if code!=2: assert not p.stderr,(cmd,p.stderr[:300])
+    return p
+
+def variants(work):
+    names=(root/'platform/sources.txt').read_text('ascii').splitlines()
+    if win: names.append('platform/windows-x64.gyl')
+    for name in names:
+        out=work/name
+        out.parent.mkdir(exist_ok=True)
+        copyfile(root/name,out)
+    source=work/'src/kernel_inline.gy'
+    original=source.read_bytes()
+    policy=b'fn kernel_policy()->i64 { return 2; }'
+    assert original.count(policy)==1
+    built={}
+    for n,label in enumerate(profiles):
+        source.write_bytes(original.replace(policy,policy.replace(b'return 2;',('return %d;'%n).encode())))
+        out=work/('compiler-'+label+suffix)
+        assert json.loads(invoke([cc,'rebuild','-o',out],work).stdout)=={'ok':True}
+        built[label]=out
+    assert len({sha256(p.read_bytes()).digest() for p in built.values()})==len(profiles)
+    assert built['resident'].read_bytes()==cc.read_bytes()
+    return built
+
+def inspect_loop(path,ops):
+    """Collect direct evidence only inside the generated main function."""
+    data=path.read_bytes()
+    begin=data.index(prologue)
+    end=data.index(epilogue,begin)+len(epilogue)
+    wrapper=data.index(prologue,end)
+    leaf=data.index(ops+b'\xc3',wrapper)
+    assert data[leaf-len(epilogue):leaf]==epilogue
+    assert data[wrapper:leaf].count(prologue)==1
+    hot=data[begin:end]
+    def refs(op,to):
+        return [j for j in range(begin,end-len(op)-3) if data.startswith(op,j)
+                and j+len(op)+4+int.from_bytes(data[j+len(op):j+len(op)+4],'little',signed=True)==to]
+    calls=refs(b'\xe8',wrapper)
+    loop=None
+    for at in range(begin,end-5):
+        if not data.startswith(b'\x0f\x8c',at): continue
+        back=at+6+int.from_bytes(data[at+2:at+6],'little',signed=True)
+        if begin<=back<at and (ops in data[back:at] or any(back<=c<at for c in calls)):
+            loop=data[back:at+6]
+    return dict(leafBytes=len(ops)+1,leafOffset=leaf,wrapperBytes=leaf-wrapper,mainBytes=len(hot),
+                imageBytes=len(data),mainOps=hot.count(ops),calls=len(calls),
+                loopBytes=len(loop) if loop else None,loopHex=loop.hex() if loop else None)
