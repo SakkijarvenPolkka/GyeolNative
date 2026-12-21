@@ -11,6 +11,17 @@ def check(ok,report=''):
     global count
     assert ok,report
     count+=1
+# Read the emitted Linux adapter even on a Windows build. Rebuild runs
+# the same argument loader twice, so st_dev must not become a selector.
+adapter=(root/'host/linux.gya').read_text('ascii')
+frame=int(re.search(r'(?m)^  subi rsp (\d+)$',adapter)[1])
+call=re.search(r'  lea rsi rsp (\d+)\n  imm rax 5\n  syscall\n',adapter)
+stat=int(call[1])
+slots=[int(x) for x in re.findall(r'(?m)^  (?:ld|st) \w+ rsp (\d+)$',adapter[:call.start()])]
+check(slots and min(slots)>=32 and max(slots)+8<=stat and stat+144<=frame,
+      ('Linux entry frame',max(slots),stat,frame))
+check(int(re.search(r'  ld32 rax rsp (\d+)',adapter[call.end():])[1])==stat+24,
+      'Linux struct stat mode')
 state,ranges=validate()
 src=(root/'src/arena.gy').read_text('ascii')
 check(all(x[1]<=y[0] for x,y in zip(ranges,ranges[1:])))

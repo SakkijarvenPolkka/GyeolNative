@@ -40,6 +40,14 @@ REBUILD=168
 MULTI_ERROR=176
 INSPECT=184
 SELECTOR=192
+# Rebuild returns to prepare after the manifest read. All entry locals,
+# including SELECTOR, stay live while Linux writes struct stat. Keep the
+# output buffer at the opposite end of the frame (x86-64 kernel ABI).
+ENTRY_FRAME=512
+STAT_BYTES=144
+STAT_MODE=24
+STAT=ENTRY_FRAME-STAT_BYTES
+assert SELECTOR+8<=STAT and STAT%16==0 and STAT_MODE+4<=STAT_BYTES
 def setq(a,offset,value):
     a.imm(A,value); a.store(SP,offset,A)
 def option(a,index,text,miss):
@@ -51,7 +59,7 @@ def option(a,index,text,miss):
 def static_command(a,name,body):
     miss=a.unique(); option(a,1,name,miss); a.message(body+'\n'); a.quit(0); a.mark(miss)
 def parse_args(a):
-    a.mark('entry'); a.mov(B,SP); a.subI(SP,512)
+    a.mark('entry'); a.mov(B,SP); a.subI(SP,ENTRY_FRAME)
     a.lea(R15,SP,-524288)
     a.load(SI,B); a.branch(SI,cc.below,2,'usage')
     a.store(SP,ARGC,SI); a.addI(B,8); a.store(SP,ARGV,B)
@@ -162,8 +170,8 @@ def read_units(a):
     a.load(D,SP,AT); a.load(B,SP,TOTAL); a.store(D,0,B)
     a.imm(DI,-100); a.imm(D,0xa0800); a.imm(R10,0); a.syscall(257)
     a.branch(A,cc.less,0,'io'); a.mov(DI,A)
-    a.lea(SI,SP,192); a.syscall(5); a.nonzero(A,'io')
-    a.load32(A,SP,216); a.andI(A,0xf000); a.branch(A,cc.notEqual,0x8000,'io')
+    a.lea(SI,SP,STAT); a.syscall(5); a.nonzero(A,'io')
+    a.load32(A,SP,STAT+STAT_MODE); a.andI(A,0xf000); a.branch(A,cc.notEqual,0x8000,'io')
     a.mov(SI,R12); a.add(SI,B); a.load(R13,SP,RAW)
     a.mark('read-n'); a.imm(D,SOURCE_CAP+1); a.sub(D,R13); a.syscall(0)
     a.branch(A,cc.equal,-4,'read-n'); a.branch(A,cc.less,0,'io'); a.zero(A,'unit-eof')
