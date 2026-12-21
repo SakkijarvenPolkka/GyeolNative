@@ -36,7 +36,8 @@ fn seed_scan()->i64 {
         var k:i64 = 0;
         if c >= 0 {
             if digit(c) {
-                while digit(peek(p)) { p = p+1; }
+                p = integer_end(a);
+                if p < 0 { return -(a*1000+103); }
                 k = 2;
                 if word_byte(peek(p)) { return -(p*1000+104); }
             } else if word_byte(c) {
@@ -234,6 +235,12 @@ fn seed_statement(depth:i64)->i64 {
     let name:i64 = here();
     if !take(1) || !take(61) { return missing(); }
     let slot:i64 = find_local(name);
+    if slot < 0 && discard_name(name) {
+        let ty:i64 = seed_expr(1,0);
+        if ty < 0 { return ty; }
+        if !take(59) { return missing(); }
+        return 0;
+    }
     if slot < 0 { return fail_at(303,name); }
     if get(binding(slot)+2) == 0 { return fail_at(304,name); }
     let value:i64 = seed_expr(1,0);

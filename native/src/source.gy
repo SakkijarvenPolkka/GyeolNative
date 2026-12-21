@@ -182,23 +182,47 @@ fn hex_digit(c:i64)->i64 {
     return -1;
 }
 
+// Both readers use the same boundaries and signed range. The leading
+// sign is consumed by the expression parser, never by the scanner.
+fn is_hex_start(p:i64)->bool {
+    return peek(p) == 48 && (peek(p+1) == 120 || peek(p+1) == 88);
+}
+fn integer_end(start:i64)->i64 {
+    var p:i64 = start;
+    if is_hex_start(start) {
+        p = start+2;
+        while hex_digit(peek(p)) >= 0 { p = p+1; }
+        if p == start+2 { return -1; }
+    } else { while digit(peek(p)) { p = p+1; } }
+    return p;
+}
 fn read_integer(negative: bool) -> i64 {
-    let token: i64 = here();
-    var p: i64 = pos(token);
-    let end: i64 = token_end(token);
-    var n: i64 = 0;
+    let token:i64 = here();
+    var p:i64 = pos(token);
+    let end:i64 = token_end(token);
+    var base:i64 = 10;
+    if is_hex_start(p) { base = 16; p = p+2; }
+    // Accumulate negatively so the minimum i64 needs no wider temporary.
+    var floor:i64 = -9223372036854775807;
+    if negative { floor = floor-1; }
+    let limit:i64 = floor/base;
+    let last:i64 = limit*base-floor;
+    var n:i64 = 0;
     while p < end {
-        let d: i64 = peek(p) - 48;
-        if n < -922337203685477580 || (n == -922337203685477580 && (d > 8 || (!negative && d > 7))) {
-            return fail_at(104, token);
-        }
-        n = n * 10 - d;
-        p = p + 1;
+        let d:i64 = hex_digit(peek(p));
+        if n < limit || (n == limit && d > last) { return fail_at(104,token); }
+        n = n*base-d;
+        p = p+1;
     }
     if !negative { n = -n; }
-    var ignored: i64 = advance();
-    ignored = put(C_PARSED_INTEGER, n);
+    let after:i64 = advance();
+    let parsed:i64 = put(C_PARSED_INTEGER,n);
     return 1;
+}
+
+// An existing local or constant named _ keeps the same binding rules.
+fn discard_name(name:i64)->bool {
+    return token_end(name) == pos(name)+1 && peek(pos(name)) == 95 && lookup_constant(name) < 0;
 }
 fn priority(op: i64) -> i64 {
     if op == 262 { return 1; }
