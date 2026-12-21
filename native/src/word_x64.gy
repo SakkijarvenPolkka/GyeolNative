@@ -124,29 +124,34 @@ fn x64_divide(op:i64)->i64 {
 // The host exposes the contiguous message pool through pattern row 144.
 // Build the byte index once. One NUL ends each fragment. A lookup beyond
 // the last fragment returns -1. Neither host stores a second copy.
-fn image_text(id:i64)->i64 {
+const K_MESSAGE_TABLE = 144;
+fn image_start(id:i64)->i64 {
     if id < 0 || id >= N_IMAGE_TEXT { return hs_fail(); }
-    var x:i64 = 0;
     var p:i64 = 0;
     let pool:Region = Region(A_IMAGE_TEXT,N_IMAGE_TEXT,W_IMAGE_TEXT);
     if get(A_IMAGE_TEXT) == 0 {
         var i:i64 = 0;
         while i < N_IMAGE_TEXT {
-            x = put(region_row(pool,i),p+1);
-            var c:i64 = pattern(144,p);
-            while c > 0 { p = p+1; c = pattern(144,p); }
+            _ = put(region_row(pool,i),p+1);
+            var c:i64 = pattern(K_MESSAGE_TABLE,p);
+            while c > 0 { p = p+1; c = pattern(K_MESSAGE_TABLE,p); }
             if c < 0 { return hs_fail(); }
             p = p+1;
             i = i+1;
         }
-        if pattern(144,p) != -1 { return hs_fail(); }
+        if pattern(K_MESSAGE_TABLE,p) != -1 { return hs_fail(); }
     }
-    p = get(region_row(pool,id))-1;
-    var ch:i64 = pattern(144,p);
+    return get(region_row(pool,id))-1;
+}
+fn image_text(id:i64)->i64 {
+    var p:i64 = image_start(id);
+    if p < 0 { return -1; }
+    var x:i64 = 0;
+    var ch:i64 = pattern(K_MESSAGE_TABLE,p);
     while ch > 0 {
         x = x64_byte(ch);
         p = p+1;
-        ch = pattern(144,p);
+        ch = pattern(K_MESSAGE_TABLE,p);
     }
     return x;
 }

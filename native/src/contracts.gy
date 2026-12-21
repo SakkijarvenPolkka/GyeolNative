@@ -109,59 +109,34 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
 // Reserve the finite C/C++ keyword and header namespace on both paths.
 // This filter may conservatively reject a hash collision. Symbol equality
 // itself always checks every source byte.
+// The C header and its C++ consumers reserve complete names. A name
+// sharing a hash or a partial prefix with a keyword remains valid.
+const TXT_C_RESERVED = 100;
 fn obj_identifier(t:i64)->bool {
-    var p:i64 = pos(t);
-    let limit:i64 = token_end(t);
-    if peek(p) == 95 { return false; }
-    var h:i64 = 0;
-    while p < limit {
-        let c:i64 = peek(p);
-        if c > 127 || (c == 95 && peek(p+1) == 95) { return false; }
-        h = (h*131+c) % 2147483647;
-        p = p+1;
-        if p-pos(t) == 6 && h == 198931850 { return false; }
+    let first:i64 = pos(t);
+    let end:i64 = token_end(t);
+    if peek(first) == 95 || (end-first >= 6 && ascii_key(first,first+6) == KEY_gyeol_) { return false; }
+    var i:i64 = first;
+    while i < end {
+        let c:i64 = peek(i);
+        if c > 127 || (c == 95 && peek(i+1) == 95) { return false; }
+        i = i+1;
     }
-    // alignas alignof and and_eq asm auto
-    if h == 1418356130 || h == 1418357951 || h == 1679127 || h == 1703172417 || h == 1679791 || h == 220087971 { return false; }
-    // bitand bitor bool break case catch
-    if h == 191461761 || h == 1181759733 || h == 222232438 || h == 1201733296 || h == 224240792 || h == 1458273344 { return false; }
-    // char char8_t char16_t char32_t class compl
-    if h == 224358574 || h == 1155268568 || h == 999884245 || h == 1004311783 || h == 1482678393 || h == 1489628198 { return false; }
-    // concept const consteval constexpr constinit const_cast
-    if h == 129341389 || h == 1489645760 || h == 171363015 || h == 171399308 || h == 180219147 || h == 1311489920 { return false; }
-    // continue co_await co_return co_yield decltype default
-    if h == 484342420 || h == 343299764 || h == 1928296101 || h == 937442674 || h == 732807101 || h == 1552886378 { return false; }
-    // delete do double dynamic_cast else enum
-    if h == 992598437 || h == 13211 || h == 1810294288 || h == 1045187365 || h == 228925745 || h == 228960337 { return false; }
-    // explicit export extern false float for
-    if h == 1351822754 || h == 79593727 || h == 88414475 || h == 194154265 || h == 218932406 || h == 1765077 { return false; }
-    // friend goto if inline int long
-    if h == 368953066 || h == 233473551 || h == 13857 || h == 1119601962 || h == 1816431 || h == 244713212 { return false; }
-    // mutable namespace new noexcept not not_eq
-    if h == 1691791053 || h == 714380525 || h == 1901060 || h == 741440596 || h == 1902367 || h == 1055833859 { return false; }
-    // nullptr operator or or_eq private protected
-    if h == 244884891 || h == 1857790359 || h == 14655 || h == 735162539 || h == 1377502375 || h == 2118526118 { return false; }
-    // public register reinterpret_cast requires restrict return
-    if h == 484675713 || h == 1824818456 || h == 30074373 || h == 289175033 || h == 2011804878 || h == 2105317205 { return false; }
-    // short signed sizeof static static_assert static_cast
-    if h == 1890957595 || h == 1031270224 || h == 1073830816 || h == 2109900651 || h == 2108170658 || h == 477454814 { return false; }
-    // struct switch template this thread_local throw
-    if h == 650943 || h == 863900714 || h == 983440846 || h == 262577170 || h == 1757017090 || h == 38024962 { return false; }
-    // true try typedef typeid typename union
-    if h == 262750338 || h == 2005731 || h == 2115846095 || h == 1393164565 || h == 172861266 || h == 345858971 { return false; }
-    // unsigned using virtual void volatile wchar_t
-    if h == 1977746469 || h == 357099288 || h == 1415592927 || h == 267193464 || h == 917503904 || h == 1910730758 { return false; }
-    // while xor xor_eq main size_t ptrdiff_t
-    if h == 921369865 || h == 2073975 || h == 299177727 || h == 246720401 || h == 1073828734 || h == 428366004 { return false; }
-    // NULL __m128i GYEOL_SYSV GYEOL_DEBUG int8_t uint8_t
-    if h == 176819815 || h == 1683486014 || h == 1887038373 || h == 73622320 || h == 1136743851 || h == 1499906925 { return false; }
-    // INT8_MAX UINT8_MAX int16_t uint16_t INT16_MAX UINT16_MAX
-    if h == 117519953 || h == 643499282 || h == 720629965 || h == 1050352425 || h == 1740314045 || h == 1924129440 { return false; }
-    // int32_t uint32_t INT32_MAX UINT32_MAX int64_t uint64_t
-    if h == 725057503 || h == 1054779963 || h == 411882371 || h == 595697766 || h == 731836098 || h == 1061558558 { return false; }
-    // INT64_MAX UINT64_MAX
-    if h == 775234228 || h == 959049623 { return false; }
-    return true;
+    var p:i64 = image_start(TXT_C_RESERVED);
+    if p < 0 { return false; }
+    i = first;
+    while true {
+        let ch:i64 = pattern(K_MESSAGE_TABLE,p);
+        if ch < 0 { return false; }
+        if ch <= 32 {
+            if i == end { return false; }
+            if ch == 0 { return true; }
+            i = first;
+        } else if i >= first && i < end && peek(i) == ch { i = i+1; }
+        else { i = -1; }
+        p = p+1;
+    }
+    return false;
 }
 fn obj_failure(reason:i64,site:i64,at:i64,actual:i64)->i64 {
     _ = put(C_ARG_NUMBER,reason);

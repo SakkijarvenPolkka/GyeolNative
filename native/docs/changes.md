@@ -35,6 +35,16 @@ the full magnitude of the minimum signed value. [Scalar tests](../tests/scalar_c
 also check hexadecimal constants in `@spec`, bounds and machine limits.
 The existing limits on individual fields and verification work still apply.
 
+## C export names
+
+The [identifier check](../src/contracts.gy) compares complete spellings
+with the C and C++ names in [the shared text](../host/program.gya).
+The old numeric filter rejected `pixel_uaiiwv` because it had the same
+lookup value as `auto`. [Export tests](../tests/exports.py) exercise
+both cases and check the accepted names in the ELF, header and proof.
+The generated `gyeol_` prefix, leading underscores and double underscores
+remain reserved.
+
 ## Name lookup and capacity
 
 Functions and constants use one index with exact spelling checks.

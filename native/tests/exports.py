@@ -98,6 +98,20 @@ if __name__=='__main__':
     row=(root/'examples/premultiply_rgba8_asm.gy').read_text('ascii')
     mutant=leaf.replace('fn premul(','fn altered(').replace('psrlw xmm4, 8','psrlw xmm4, 9')
     scalar='@machine_contract {target:x86_64 max_bytes:8 range0: 0 1024}\nfn a(x:u32,y:u32)->u32 {kernel u32 {return sub_sat(x,y);}}\n'
+    # Each of the first four names shared a 31-bit lookup value with a
+    # reserved spelling. Keep accepted symbols unchanged through the ELF,
+    # C header and proof. Also exercise partial and proper prefixes.
+    legal=('filter_zrcfyk','pixel_uaiiwv','copy_qtefyk','set_jmgqll',
+           'au','auto_filter','gyeol','gyeolx','uint64_tone','consteval1')
+    named=''.join(leaf.replace('fn premul(', 'fn '+name+'(') for name in legal)
+    manifest=json.loads(artifact(named,'proof'))
+    check([e['symbol'] for e in manifest['exports']]==list(legal),manifest)
+    validate_elf(artifact(named),manifest)
+    declarations=artifact(named,'header').decode()
+    for name in legal: check(' '+name+'(' in declarations,name)
+    for name in ('and_eq','auto','bitand','and','GYEOL_DEBUG','size_t',
+                 'INT64_MAX','UINT64_MAX','gyeol_','gyeol_ok','a__b','_hidden'):
+        artifact(leaf.replace('fn premul(', 'fn '+name+'('),err='S351')
     combined=leaf+mutant+row+scalar
     report=json.loads(artifact(combined,'proof'))
     obj=artifact(combined)
