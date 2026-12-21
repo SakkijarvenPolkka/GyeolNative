@@ -3,7 +3,8 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
-import json,os,stat,subprocess,sys
+from urllib.parse import urljoin,urlsplit
+import json,os,re,stat,subprocess,sys
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'bootstrap'))
 from package import packages,standalone,manifest,canonical,sha,source_files
@@ -19,6 +20,16 @@ def check(ok):
     global passed
     if not ok: raise AssertionError('package check %d'%(passed+1))
     passed+=1
+
+def missing_links(names):
+    # Resolve links independently in each actual ZIP, including its generated README.
+    missing=[]
+    for name,raw in names.items():
+        if not name.endswith('.md'): continue
+        for href in re.findall(r'\]\(([^()\s]+)\)',raw.decode('utf8')):
+            if urlsplit(href).scheme or href.startswith('#'): continue
+            if urlsplit(urljoin(name,href)).path not in names: missing.append((name,href))
+    return missing
 
 def extract(data,name,out):
     names={}
@@ -38,7 +49,9 @@ def extract(data,name,out):
     check(names.pop('SHA256SUMS')==manifest(names))
     meta=json.loads(names['RELEASE.json'])
     check(meta['version']==version and meta['license']=='MIT')
-    files=allfiles if meta['edition']=='src' else standalone(allfiles)
+    missing=missing_links(names)
+    if missing: raise AssertionError(('broken archive links',missing))
+    files=allfiles if meta['edition']=='src' else standalone(allfiles,version)
     if meta['edition']!='src': check(not any(k.endswith(('.py','.gyt')) for k in names))
     check(meta['sourceManifestSHA256']==sha(manifest(files)) and meta['sourceCount']==len(files))
     check({k:names[k] for k in files}==files)
@@ -78,6 +91,15 @@ def smoke(work):
         check(json.loads(run(work,host,'rebuild','-o',dest))=={'ok':True})
         check(host.read_bytes()==dest.read_bytes())
         host=dest
+
+# A missing development source keeps its fragment. A local example stays offline.
+guide='native/docs/test.md'
+fixture={guide:b'[api](../tests/probe.py#entry) [example](../examples/probe.gy)',
+         'native/tests/probe.py':b'', 'native/examples/probe.gy':b''}
+check(missing_links({guide:b'[missing\nsource](../missing.gy)'})==[(guide,'../missing.gy')])
+packed=standalone(fixture,version)
+check(packed[guide].decode()==f'[api](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v{version}/native/tests/probe.py#entry) [example](../examples/probe.gy)')
+check(b'github.com' not in fixture[guide] and 'native/tests/probe.py' not in packed)
 
 allfiles=source_files()
 archives=dict(packages())
