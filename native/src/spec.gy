@@ -118,7 +118,7 @@ fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
         if value > 65535 { return fail_at(357,t); }
     } else {
         value = sp_variable(row,field,obj_key(t));
-        if value != 0 { let consumed:i64 = advance(); }
+        if value != 0 { _ = advance(); }
         else {
             let op:i64 = sp_operator(t);
             if op == 0 || !take(1) || !take(40) { return fail_at(357,t); }
@@ -134,7 +134,7 @@ fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
     let slot:i64 = sp_program(row,field)+count/2;
     var packed:i64 = value & 4294967295;
     if (count & 1) != 0 { packed = get(slot) | (packed << 32); }
-    let x:i64 = put(slot,packed);
+    _ = put(slot,packed);
     return count+1;
 }
 fn sp_parse_field(row:i64,field:i64)->i64 {
@@ -142,7 +142,7 @@ fn sp_parse_field(row:i64,field:i64)->i64 {
     let count:i64 = sp_expr(row,field,0,0);
     if count < 0 { return count; }
     if here() > 16777215 { return fail_at(357,start); }
-    let x:i64 = put(row+SP_FIELDS+field,start | (here() << 24) | (count << 48));
+    _ = put(row+SP_FIELDS+field,start | (here() << 24) | (count << 48));
     return 0;
 }
 fn sp_var_lane(token:i64,lane:i64)->i64 {
@@ -165,12 +165,11 @@ fn sp_expand(row:i64)->i64 {
     var bits:i64 = 0;
     while lane < km_lanes(shape) {
         let addr:i64 = row+SP_FIELDS+lane;
-        var x:i64 = 0;
         if lane > 0 && (style == SP_EACH || (style == SP_RGBA && lane < 3)) {
-            x = put(addr,get(row+SP_FIELDS) & 72057594037927935);
+            _ = put(addr,get(row+SP_FIELDS) & 72057594037927935);
             var at:i64 = 0;
             while at < sp_count(get(addr)) {
-                x = put(sp_program(row,lane)+at/2,get(sp_program(row,0)+at/2));
+                _ = put(sp_program(row,lane)+at/2,get(sp_program(row,0)+at/2));
                 at = at+2;
             }
         }
@@ -190,12 +189,12 @@ fn sp_expand(row:i64)->i64 {
         // that lane, just like a formula spelling x-x. Keep cross-lane
         // restrictions even for constants and enforce the full budget.
         if mask == 0 { mask = 1 << lane; }
-        x = put(addr,info | (mask << 56));
+        _ = put(addr,info | (mask << 56));
         let n:i64 = sp_population(mask)*8*km_size(shape);
         if n > bits { bits = n; }
         lane = lane+1;
     }
-    let done:i64 = put(row+SP_BITS,bits);
+    _ = put(row+SP_BITS,bits);
     return 0;
 }
 fn sp_clause(row:i64)->i64 {
@@ -287,7 +286,7 @@ fn sp_reject(reason:i64,at:i64,actual:i64,expected:i64)->i64 {
         if get(op+BUF_OFFSET) <= at && at < get(op+BUF_LIMIT) { site = get(op+BUF_TOKEN); }
         k = k+1;
     }
-    let x:i64 = put(C_EXPECTED_TYPE,expected);
+    _ = put(C_EXPECTED_TYPE,expected);
     return obj_failure(reason,site,at,actual);
 }
 

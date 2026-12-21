@@ -5,24 +5,23 @@ fn hs_section(i:i64,s:HostSection)->i64 {
     let p:i64 = 392+i*40;
     if i < 0 || i > 6 || s.length <= 0 || s.address%4096 != 0 ||
        s.size%512 != 0 || s.offset%512 != 0 || s.size < 0 { return hs_fail(); }
-    var ignored:i64 = hs_dword(p,s.name);
-    ignored = hs_dword(p+4,s.name >>> 32);
-    ignored = hs_dword(p+8,s.length);
-    ignored = hs_dword(p+12,s.address);
-    ignored = hs_dword(p+16,s.size);
-    ignored = hs_dword(p+20,s.offset);
+    _ = hs_dword(p,s.name);
+    _ = hs_dword(p+4,s.name >>> 32);
+    _ = hs_dword(p+8,s.length);
+    _ = hs_dword(p+12,s.address);
+    _ = hs_dword(p+16,s.size);
+    _ = hs_dword(p+20,s.offset);
     return hs_dword(p+36,s.flags);
 }
 fn hs_pdata(p:i64)->i64 {
     var i:i64 = 0;
-    var ignored:i64 = 0;
     var last:i64 = 4096;
     while i < get(C_H_FRAMES) {
         let at:i64 = hs_frame_row(i);
         if get(at) < last || get(at+1) <= get(at) || get(at+1) > get(C_H_RVA) { return hs_fail(); }
-        ignored = hs_dword(p+12*i,get(at));
-        ignored = hs_dword(p+12*i+4,get(at+1));
-        ignored = hs_dword(p+12*i+8,get(at+13));
+        _ = hs_dword(p+12*i,get(at));
+        _ = hs_dword(p+12*i+4,get(at+1));
+        _ = hs_dword(p+12*i+8,get(at+13));
         last = get(at+1);
         i = i+1;
     }
@@ -68,11 +67,10 @@ const H_TOOL_BSS = 24576;
 
 fn image_pe(compiler:bool)->i64 {
     let tool:bool = get(C_H_TOOL) != 0;
-    var x:i64 = 0;
     if !compiler {
-        x = put(C_H_CODE,x64_pc());
-        x = put(C_H_DATA,hs_align(512));
-        x = put(C_H_RVA,hs_round(get(C_H_CODE)-1024+4096,4096));
+        _ = put(C_H_CODE,x64_pc());
+        _ = put(C_H_DATA,hs_align(512));
+        _ = put(C_H_RVA,hs_round(get(C_H_CODE)-1024+4096,4096));
         if image_imports(2,9,false) < 0 { return hs_fail(); }
     }
     if hs_unwind(compiler && !tool) < 0 { return hs_fail(); }
@@ -81,14 +79,14 @@ fn image_pe(compiler:bool)->i64 {
     let v:i64 = get(C_H_RVA);
     var init:i64 = get(C_H_OUT)-d;
     var plen:i64 = get(C_H_FRAMES)*12;
-    if compiler { x = hs_align(512); plen = plen+get(C_FUNCTION_COUNT)*12; }
+    if compiler { _ = hs_align(512); plen = plen+get(C_FUNCTION_COUNT)*12; }
     let pdata:i64 = hs_reserve(plen);
     if pdata < 0 || hs_pdata(pdata) < 0 { return hs_fail(); }
-    if compiler { x = hs_align(512); }
+    if compiler { _ = hs_align(512); }
     let reloc:i64 = get(C_H_OUT);
-    x = hs_i(v);
-    x = hs_i(12);
-    x = hs_i(40960);
+    _ = hs_i(v);
+    _ = hs_i(12);
+    _ = hs_i(40960);
     if !compiler { init = get(C_H_OUT)-d; }
     let raw:i64 = hs_align(512);
     var data_end:i64 = raw;
@@ -115,29 +113,29 @@ fn image_pe(compiler:bool)->i64 {
         var i:i64 = 0;
         while i < get(C_H_BSS) {
             let slot:i64 = HD_VARS+2*i;
-            x = hs_bind(get(slot),base+get(slot+1));
+            _ = hs_bind(get(slot),base+get(slot+1));
             i = i+1;
         }
         if !tool {
-            x = hs_dword(64,1329944903);
-            x = hs_dword(68,1163078988);
-            x = hs_dword(72,925976140);
+            _ = hs_dword(64,1329944903);
+            _ = hs_dword(68,1163078988);
+            _ = hs_dword(72,925976140);
         }
     }
-    x = image_pe_fields(PeFields(sections,d-1024,raw-d,bss,entry,image,stack,pv,plen,rv));
+    _ = image_pe_fields(PeFields(sections,d-1024,raw-d,bss,entry,image,stack,pv,plen,rv));
     // .text, .rdata, .pdata, .reloc, .data, .core and .records
-    x = hs_section(0,HostSection(500236121134,code,4096,d-1024,1024,1610612768));
-    x = hs_section(1,HostSection(107152478073390,init,v,data_end-d,d,1073741888));
+    _ = hs_section(0,HostSection(500236121134,code,4096,d-1024,1024,1610612768));
+    _ = hs_section(1,HostSection(107152478073390,init,v,data_end-d,d,1073741888));
     if !compiler { return raw; }
-    x = hs_section(2,HostSection(107152478072878,plen,pv,reloc-pdata,pdata,1073741888));
-    x = hs_section(3,HostSection(109330211107374,12,rv,512,reloc,1107296320));
+    _ = hs_section(2,HostSection(107152478072878,plen,pv,reloc-pdata,pdata,1073741888));
+    _ = hs_section(3,HostSection(109330211107374,12,rv,512,reloc,1107296320));
     if tool {
-        x = hs_section(4,HostSection(418564367406,H_TOOL_BSS,base,0,0,3221225600));
+        _ = hs_section(4,HostSection(418564367406,H_TOOL_BSS,base,0,0,3221225600));
         return raw;
     }
-    x = hs_section(4,HostSection(418564367406,H_CORE_RVA-base,base,0,0,3221225600));
-    x = hs_section(5,HostSection(435711599406,H_WORK-H_CORE_RVA,H_CORE_RVA,0,0,1610612768));
-    x = hs_section(6,HostSection(8314896634767307310,16777216,H_WORK,0,0,3221225600));
+    _ = hs_section(4,HostSection(418564367406,H_CORE_RVA-base,base,0,0,3221225600));
+    _ = hs_section(5,HostSection(435711599406,H_WORK-H_CORE_RVA,H_CORE_RVA,0,0,1610612768));
+    _ = hs_section(6,HostSection(8314896634767307310,16777216,H_WORK,0,0,3221225600));
     return raw;
 }
 struct HostSegment { address:i64, offset:i64, file:i64, memory:i64, flags:i64 }
@@ -145,13 +143,13 @@ fn hs_segment(i:i64,s:HostSegment)->i64 {
     if i < 0 || i > 4 || s.file > s.memory || s.file < 0 ||
        s.address%4096 != s.offset%4096 || s.flags < 4 || s.flags > 6 { return hs_fail(); }
     let at:i64 = 64+56*i;
-    var x:i64 = hs_dword(at,1);
-    x = hs_dword(at+4,s.flags);
-    x = hs_dword(at+8,s.offset);
-    x = hs_dword(at+16,s.address);
-    x = hs_dword(at+24,s.address);
-    x = hs_dword(at+32,s.file);
-    x = hs_dword(at+40,s.memory);
+    _ = hs_dword(at,1);
+    _ = hs_dword(at+4,s.flags);
+    _ = hs_dword(at+8,s.offset);
+    _ = hs_dword(at+16,s.address);
+    _ = hs_dword(at+24,s.address);
+    _ = hs_dword(at+32,s.file);
+    _ = hs_dword(at+40,s.memory);
     return hs_dword(at+48,4096);
 }
 fn image_elf_fields(entry:i64,loads:i64)->i64 {
@@ -180,16 +178,16 @@ fn image_elf(compiler:bool)->i64 {
         entry = get(C_H_ENTRY);
         loads = 5;
     }
-    var x:i64 = image_elf_fields(entry,loads);
+    _ = image_elf_fields(entry,loads);
     if !compiler {
-        x = hs_segment(0,HostSegment(0,0,raw,raw,5));
+        _ = hs_segment(0,HostSegment(0,0,raw,raw,5));
         return raw;
     }
-    x = hs_segment(0,HostSegment(0,0,4096,4096,4));
-    x = hs_segment(1,HostSegment(4096,4096,data-4096,data-4096,5));
-    x = hs_segment(2,HostSegment(data,data,raw-data,raw-data,4));
-    x = hs_segment(3,HostSegment(H_CORE_RVA,raw,0,0,5));
-    x = hs_segment(4,HostSegment(H_WORK,0,0,67108864+K_EXTRA_WORDS*8-H_WORK,6));
+    _ = hs_segment(0,HostSegment(0,0,4096,4096,4));
+    _ = hs_segment(1,HostSegment(4096,4096,data-4096,data-4096,5));
+    _ = hs_segment(2,HostSegment(data,data,raw-data,raw-data,4));
+    _ = hs_segment(3,HostSegment(H_CORE_RVA,raw,0,0,5));
+    _ = hs_segment(4,HostSegment(H_WORK,0,0,67108864+K_EXTRA_WORDS*8-H_WORK,6));
     return raw;
 }
 
@@ -210,26 +208,25 @@ fn hs_select(kind:i64)->i64 {
 }
 fn hs_reset(start:i64,target:i64)->i64 {
     var i:i64 = C_H_IN;
-    var x:i64 = 0;
     while i < A_H_UNWIND+N_H_UNWIND*W_H_UNWIND {
-        x = put(i,0);
+        _ = put(i,0);
         i = i+1;
     }
-    x = put(C_H_IN,start);
-    x = put(C_H_KIND,target);
-    if target == 1 { x = put(C_H_TEXT,1024); } else { x = put(C_H_TEXT,4096); }
+    _ = put(C_H_IN,start);
+    _ = put(C_H_KIND,target);
+    if target == 1 { _ = put(C_H_TEXT,1024); } else { _ = put(C_H_TEXT,4096); }
     return hs_seek(get(C_H_TEXT));
 }
 
 // Only rebuild-history selects this source. It has no compiler core,
 // gate directory, program templates or runtime workspace.
 fn hs_tool()->i64 {
-    var x:i64 = hs_reset(0,1);
-    x = put(C_H_TOOL,1);
+    _ = hs_reset(0,1);
+    _ = put(C_H_TOOL,1);
     if hs_key() != 1953460076 || hs_num() != 1 || hs_code() < 0 || hs_literals() < 0 { return fault(508,0); }
     let raw:i64 = image_pe(true);
     if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(C_H_BAD) != 0 { return fault(508,0); }
-    x = put(C_ARTIFACT_BYTES,raw);
+    _ = put(C_ARTIFACT_BYTES,raw);
     return 0;
 }
 
@@ -237,7 +234,7 @@ fn hs_image()->i64 {
     let start:i64 = hs_source();
     let target:i64 = hs_target();
     if start <= 0 || start >= 4194304 || (target != 1 && target != 2) { return -1; }
-    var x:i64 = hs_reset(start,target);
+    _ = hs_reset(start,target);
     if hs_select(1) < 0 || hs_select(2) < 0 || get(C_H_BAD) != 0 { return -1; }
     if hs_words() < 0 || get(C_H_BAD) != 0 { return -1; }
     let program:i64 = get(C_H_IN);
@@ -249,13 +246,13 @@ fn hs_image()->i64 {
     var raw:i64 = 0;
     if target == 1 { raw = image_pe(true); } else { raw = image_elf(true); }
     if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(C_H_BAD) != 0 { return -1; }
-    if target == 1 { x = hs_dword(672,get(C_H_FRAMES)); }
-    x = hs_dword(676,get(C_H_UW));
-    x = hs_dword(680,raw);
-    x = hs_dword(684,H_CORE_RVA);
-    x = hs_dword(688,get(C_H_TRAP));
-    x = hs_dword(692,12+target);
-    x = hs_dword(696,H_WORK);
+    if target == 1 { _ = hs_dword(672,get(C_H_FRAMES)); }
+    _ = hs_dword(676,get(C_H_UW));
+    _ = hs_dword(680,raw);
+    _ = hs_dword(684,H_CORE_RVA);
+    _ = hs_dword(688,get(C_H_TRAP));
+    _ = hs_dword(692,12+target);
+    _ = hs_dword(696,H_WORK);
     if get(C_H_BAD) != 0 || app_images(program,layout,elf) < 0 { return -1; }
     return raw;
 }

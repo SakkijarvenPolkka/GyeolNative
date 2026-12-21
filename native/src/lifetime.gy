@@ -24,12 +24,12 @@ fn loop_facts(at:i64)->LoopFacts {
 }
 fn life_function(id:i64)->i64 {
     let at:i64 = life_stats(id);
-    var ignored:i64 = put(at,0);
-    ignored = put(at+1,0);
-    ignored = put(at+2,0);
-    ignored = put(C_REGION_CONDITION,0);
-    ignored = put(C_RELEASE_RESULT,0);
-    if get(C_REGION_MODE) == 0 { ignored = put(at+3,0); }
+    _ = put(at,0);
+    _ = put(at+1,0);
+    _ = put(at+2,0);
+    _ = put(C_REGION_CONDITION,0);
+    _ = put(C_RELEASE_RESULT,0);
+    if get(C_REGION_MODE) == 0 { _ = put(at+3,0); }
     return put(C_LOOP_DEPTH,0);
 }
 
@@ -42,8 +42,8 @@ fn view_bind(slot:i64,name:i64)->i64 {
     let last:i64 = last_mention(name);
     if get(C_FRESH_VIEW) != 0 {
         let base:i64 = binding(slot);
-        var x:i64 = put(base+3,head);
-        x = put(base+4,last);
+        _ = put(base+3,head);
+        _ = put(base+4,last);
         return put(C_VIEW_HEAD,slot+1);
     }
     if head != 0 {
@@ -65,20 +65,20 @@ fn view_release(leaving:bool)->i64 {
         head = get(binding(earliest)+3);
     }
     if earliest < 0 { return 0; }
-    var x:i64 = put(C_VIEW_HEAD,head);
+    _ = put(C_VIEW_HEAD,head);
     return view_rewind(local_place(earliest));
 }
 
 // The earliest temporary view points at the start of the dead suffix.
 // Save the return value in place in RAX while recovering that cursor.
 fn view_rewind(place:i64)->i64 {
-    var x:i64 = move_word(1,place,true);
-    x = x64_mem(139,10,15,K_BYTE_END_OFFSET);
-    x = x64_rr(41,10,1);
-    x = x64_address(HX_LD,1,1,0,true);
-    x = x64_alu(0,1,15);
-    x = x64_alu(4,1,-8);
-    x = x64_rr(41,10,1);
+    _ = move_word(1,place,true);
+    _ = x64_mem(139,10,15,K_BYTE_END_OFFSET);
+    _ = x64_rr(41,10,1);
+    _ = x64_address(HX_LD,1,1,0,true);
+    _ = x64_alu(0,1,15);
+    _ = x64_alu(4,1,-8);
+    _ = x64_rr(41,10,1);
     return x64_address(HX_ST32,10,15,K_OWNER_CURSOR_OFFSET+4,false);
 }
 
@@ -101,21 +101,20 @@ fn carries_text(ty:i64)->bool {
 }
 fn life_effect(created:i64, slot:i64, kept:i64)->i64 {
     var depth:i64 = get(C_LOOP_DEPTH);
-    var ignored:i64 = 0;
     while depth > 0 {
         let at:i64 = life_base(depth);
-        if created != 0 { ignored = put(at+1,get(at+1) | created); }
+        if created != 0 { _ = put(at+1,get(at+1) | created); }
         if slot >= 0 && slot < get(at) {
-            ignored = put(at+2,get(at+2) | kept);
+            _ = put(at+2,get(at+2) | kept);
             if (kept & REGION_TEXT) != 0 && (get(at+5) & REGION_GUARDED) != 0 {
                 // This runs on the store path before evaluating the RHS.
                 // All crossed loops are pinned, including an outer header.
                 // Store -1 in a private cursor. A valid mark is nonnegative.
-                ignored = x64_frame(get(at+4));
-                ignored = x64_byte(73);
-                ignored = x64_byte(199);
-                ignored = x64_byte(3);
-                ignored = x64_le(-1,4);
+                _ = x64_frame(get(at+4));
+                _ = x64_byte(73);
+                _ = x64_byte(199);
+                _ = x64_byte(3);
+                _ = x64_le(-1,4);
             }
         }
         depth = depth - 1;
@@ -141,12 +140,12 @@ fn life_enter(depth:i64, site:i64)->i64 {
     if depth <= 0 || depth >= N_LIFETIMES { return fail_at(402,site); }
     if tk(site) != 123 { return missing(); }
     let at:i64 = life_base(depth);
-    var ignored:i64 = put(at,get(C_ACTIVE_LOCALS));
-    ignored = put(at+1,0);
-    ignored = put(at+2,0);
-    ignored = put(at+3,site);
-    ignored = put(at+4,0);
-    ignored = put(at+5,0);
+    _ = put(at,get(C_ACTIVE_LOCALS));
+    _ = put(at+1,0);
+    _ = put(at+2,0);
+    _ = put(at+3,site);
+    _ = put(at+4,0);
+    _ = put(at+5,0);
     if get(C_REGION_MODE) == 0 { return 0; }
     let mask:i64 = get(auxiliary(site)) & get(C_REGION_MODE);
     if mask == 0 { return 0; }
@@ -158,16 +157,16 @@ fn life_enter(depth:i64, site:i64)->i64 {
     if (mask & (REGION_OWNERS | REGION_BYTES)) != 0 && (mask & (REGION_TEXT | REGION_GUARDED)) != 0 { more = 1; }
     let frame:i64 = reserve_array(more,site);
     if frame < 0 { return frame; }
-    ignored = put(at+4,frame);
-    ignored = put(at+5,mask);
-    ignored = x64_frame(frame);
+    _ = put(at+4,frame);
+    _ = put(at+5,mask);
+    _ = x64_frame(frame);
     if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 {
-        ignored = x64_mem(139,10,15,K_TEXT_CURSOR_OFFSET);
-        ignored = x64_mem(137,10,11,0);
+        _ = x64_mem(139,10,15,K_TEXT_CURSOR_OFFSET);
+        _ = x64_mem(137,10,11,0);
     }
     if (mask & (REGION_OWNERS | REGION_BYTES)) != 0 {
-        ignored = x64_mem(139,10,15,K_OWNER_CURSOR_OFFSET);
-        ignored = x64_mem(137,10,11,more*8);
+        _ = x64_mem(139,10,15,K_OWNER_CURSOR_OFFSET);
+        _ = x64_mem(137,10,11,more*8);
     }
     return 0;
 }
@@ -179,30 +178,30 @@ fn life_leave(depth:i64)->i64 {
     let facts:LoopFacts = loop_facts(life_base(depth));
     let mask:i64 = facts.release;
     if mask == 0 { return 0; }
-    var ignored:i64 = x64_frame(facts.frame);
+    _ = x64_frame(facts.frame);
     if (mask & (REGION_OWNERS | REGION_BYTES)) != 0 {
         var offset:i64 = 0;
         if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 { offset = 8; }
         if (mask & REGION_BYTES) != 0 {
-            ignored = x64_address(HX_LD32,10,11,offset+4,false);
-            ignored = x64_address(HX_ST32,10,15,K_OWNER_CURSOR_OFFSET+4,false);
+            _ = x64_address(HX_LD32,10,11,offset+4,false);
+            _ = x64_address(HX_ST32,10,15,K_OWNER_CURSOR_OFFSET+4,false);
         } else {
-            ignored = x64_mem(139,10,11,offset);
-            ignored = x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
+            _ = x64_mem(139,10,11,offset);
+            _ = x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
         }
     }
     if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 {
-        ignored = x64_mem(139,1,11,0);
+        _ = x64_mem(139,1,11,0);
         var skip:i64 = 0;
         if (mask & REGION_GUARDED) != 0 {
-            ignored = x64_rr(133,1,1);
-            ignored = x64_byte(15);
-            ignored = x64_byte(136);
-            ignored = x64_le(0,4);
+            _ = x64_rr(133,1,1);
+            _ = x64_byte(15);
+            _ = x64_byte(136);
+            _ = x64_le(0,4);
             skip = pc();
         }
-        ignored = restore_text(facts.site);
-        if skip != 0 { ignored = fix(skip,pc()); }
+        _ = restore_text(facts.site);
+        if skip != 0 { _ = fix(skip,pc()); }
     }
     return 0;
 }
@@ -216,18 +215,17 @@ fn life_finish(depth:i64, fallthrough:bool)->i64 {
     }
     if (facts.created & facts.kept & REGION_TEXT) != 0 { allowed = allowed | REGION_GUARDED; }
     let stats:i64 = life_stats(get(C_ACTIVE_FN));
-    var ignored:i64 = 0;
     if get(C_REGION_MODE) == 0 {
-        ignored = put(auxiliary(facts.site),allowed);
-        ignored = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | allowed);
+        _ = put(auxiliary(facts.site),allowed);
+        _ = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | allowed);
     } else {
         // Reject any disagreement on escaping stores during final emission.
         if (facts.release & facts.kept) != 0 { return fault(501,0); }
-        if (facts.release & REGION_TEXT) != 0 { ignored = put(stats,get(stats)+1); }
-        if (facts.release & REGION_OWNERS) != 0 { ignored = put(stats+2,get(stats+2)+1); }
-        if fallthrough { ignored = life_leave(depth); }
+        if (facts.release & REGION_TEXT) != 0 { _ = put(stats,get(stats)+1); }
+        if (facts.release & REGION_OWNERS) != 0 { _ = put(stats+2,get(stats+2)+1); }
+        if fallthrough { _ = life_leave(depth); }
     }
-    if (facts.created & facts.kept & REGION_TEXT) != 0 { ignored = put(stats+1,get(stats+1)+1); }
+    if (facts.created & facts.kept & REGION_TEXT) != 0 { _ = put(stats+1,get(stats+1)+1); }
     return 0;
 }
 
@@ -240,11 +238,11 @@ fn install_lifetimes()->i64 {
     // Resolved vector, map and byte allocations select the owner image.
     // Both extended images can rewind a text scope and its UTF-8 cursors.
     if (possible & (REGION_OWNERS | REGION_BYTES)) != 0 && get(C_IMAGE_LAYOUT) != 2 { return fault(501,0); }
-    var ignored:i64 = put(C_REGION_MODE,possible);
-    if get(C_IMAGE_LAYOUT) == 0 { ignored = put(C_IMAGE_LAYOUT,1); }
-    ignored = put(C_HAS_FRAME_STORAGE,1);
-    ignored = put(C_EXTENDED_TEXT,1);
-    ignored = put(C_PACKED_IMAGE,1);
+    _ = put(C_REGION_MODE,possible);
+    if get(C_IMAGE_LAYOUT) == 0 { _ = put(C_IMAGE_LAYOUT,1); }
+    _ = put(C_HAS_FRAME_STORAGE,1);
+    _ = put(C_EXTENDED_TEXT,1);
+    _ = put(C_PACKED_IMAGE,1);
     return generate(0);
 }
 
@@ -253,17 +251,17 @@ fn install_lifetimes()->i64 {
 // has no shared mutable user parameters. Only a return can expose new text.
 fn possible_text()->i64 {
     if get(C_REGION_MODE) == 0 && get(C_TAIL_ENABLED) != 0 {
-        let mark_loop:i64 = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | REGION_TEXT);
+        _ = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | REGION_TEXT);
     }
     if get(C_REGION_CONDITION) != 0 {
-        let mark:i64 = put(C_REGION_CONDITION,2);
+        _ = put(C_REGION_CONDITION,2);
     }
     return life_effect(REGION_TEXT,-1,0);
 }
 
 fn allocate_text()->i64 {
-    var ignored:i64 = put(C_ALLOCATES_TEXT,1);
-    ignored = put(life_stats(get(C_ACTIVE_FN))+3,1);
+    _ = put(C_ALLOCATES_TEXT,1);
+    _ = put(life_stats(get(C_ACTIVE_FN))+3,1);
     return possible_text();
 }
 
@@ -275,15 +273,15 @@ fn restore_text(site:i64)->i64 {
 }
 
 fn text_checkpoint(displacement:i64)->i64 {
-    let read:i64 = x64_mem(139,10,15,K_TEXT_CURSOR_OFFSET);
+    _ = x64_mem(139,10,15,K_TEXT_CURSOR_OFFSET);
     return x64_mem(137,10,4,displacement);
 }
 
 fn restore_preserving_value(displacement:i64, token:i64)->i64 {
-    var ignored:i64 = x64_mem(139,1,4,displacement);
+    _ = x64_mem(139,1,4,displacement);
     if get(C_HAS_UTF8_CACHE) == 0 { return restore_text(token); }
-    ignored = x64_mem(137,0,4,K_SAVED_RESULT);
-    ignored = restore_text(token);
+    _ = x64_mem(137,0,4,K_SAVED_RESULT);
+    _ = restore_text(token);
     return x64_mem(139,0,4,K_SAVED_RESULT);
 }
 
@@ -291,7 +289,7 @@ fn function_text_begin(id:i64, result:i64)->i64 {
     if get(C_REGION_MODE) == 0 || id == 0 || (result != 0 && carries_text(result)) { return 0; }
     // A direct allocation or a call may leave unobserved temporaries.
     if get(life_stats(id)+3) == 0 && get(signature(id)+16) == 0 { return 0; }
-    let enabled:i64 = put(C_RELEASE_RESULT,1);
+    _ = put(C_RELEASE_RESULT,1);
     return text_checkpoint(K_CALL_TEXT_MARK);
 }
 
@@ -315,9 +313,9 @@ fn condition_end(keyword:i64)->i64 {
         var allowed:i64 = 0;
         if get(C_REGION_CONDITION) == 2 {
             allowed = REGION_TEXT;
-            let flag:i64 = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | allowed);
+            _ = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | allowed);
         }
-        let clear:i64 = put(C_REGION_CONDITION,0);
+        _ = put(C_REGION_CONDITION,0);
         return put(auxiliary(keyword),allowed);
     }
     if get(auxiliary(keyword)) == REGION_TEXT {

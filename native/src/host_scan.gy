@@ -54,7 +54,7 @@ fn hs_sources()->i64 {
 
 fn hs_fail()->i64 {
     if get(C_H_BAD) == 0 {
-        let err:i64 = put(C_H_BAD,get(C_H_IN)+1);
+        _ = put(C_H_BAD,get(C_H_IN)+1);
     }
     return -1;
 }
@@ -81,7 +81,7 @@ fn hs_word()->i64 {
     var b:i64 = a;
     while peek(b) > 32 { b = b+1; }
     if a == b { return hs_fail(); }
-    let saved:i64 = put(C_H_IN,b);
+    _ = put(C_H_IN,b);
     return a;
 }
 
@@ -124,7 +124,7 @@ fn hs_num()->i64 {
 fn hs_natural(limit:i64)->i64 {
     let n:i64 = hs_num();
     if n < 0 || n > limit {
-        let err:i64 = hs_fail();
+        _ = hs_fail();
         return 0;
     }
     return n;
@@ -152,8 +152,8 @@ fn hs_symbol()->i64 {
     while i < 8192 {
         let at:i64 = A_H_SYMBOLS+h*3;
         if get(at+1) == 0 {
-            var ignored:i64 = put(at,a);
-            ignored = put(at+1,n);
+            _ = put(at,a);
+            _ = put(at+1,n);
             return at;
         }
         if get(at+1) == n && hs_same(get(at),a,n) { return at; }
@@ -205,8 +205,8 @@ fn hs_rdata(at:i64)->i64 { return at-get(C_H_DATA)+get(C_H_RVA); }
 fn hs_ref(slot:i64)->i64 {
     let n:i64 = get(C_H_RELOCS);
     if n >= 8192 || slot < A_H_SYMBOLS { return hs_fail(); }
-    var ignored:i64 = put(A_H_FIXUPS+n*2,hs_reserve(4));
-    ignored = put(A_H_FIXUPS+n*2+1,slot);
+    _ = put(A_H_FIXUPS+n*2,hs_reserve(4));
+    _ = put(A_H_FIXUPS+n*2+1,slot);
     return put(C_H_RELOCS,n+1);
 }
 fn hs_resolve()->i64 {

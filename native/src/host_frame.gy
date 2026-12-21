@@ -10,7 +10,7 @@ fn hs_frame_row(i:i64)->i64 {
     return region_row(Region(A_H_UNWIND,N_H_UNWIND,W_H_UNWIND),i);
 }
 fn hs_push(reg:i64, pop:bool)->i64 {
-    if reg >= 8 { let prefix:i64 = hs_b(65); }
+    if reg >= 8 { _ = hs_b(65); }
     if pop { return hs_b(88+(reg & 7)); }
     return hs_b(80+(reg & 7));
 }
@@ -21,7 +21,7 @@ fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
     if id >= 255 || get(C_H_OPEN) != 0 { return hs_fail(); }
     if mask == 0 && bytes == 0 { return 0; }
     let slot:i64 = hs_frame_row(id);
-    var x:i64 = put(slot,hs_addr());
+    _ = put(slot,hs_addr());
     var used:i64 = 0;
     var n:i64 = 0;
     var remaining:i64 = mask;
@@ -36,19 +36,19 @@ fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
         }
         if n >= 8 || (!gir_preserved(r) && r != 15) || (used & (1 << r)) != 0 { return hs_fail(); }
         used = used | (1 << r);
-        x = put(slot+5+n,r);
-        x = hs_push(r,false);
+        _ = put(slot+5+n,r);
+        _ = hs_push(r,false);
         n = n+1;
     }
     var size:i64 = bytes;
     if size > 0 {
         if (size+n*8)%16 != 8 { size = size+8; }
         if size > 3968 { return hs_fail(); }
-        x = x64_alu(5,4,size);
+        _ = x64_alu(5,4,size);
     }
-    x = put(slot+2,n);
-    x = put(slot+3,size);
-    x = put(slot+4,hs_addr()-get(slot));
+    _ = put(slot+2,n);
+    _ = put(slot+3,size);
+    _ = put(slot+4,hs_addr()-get(slot));
     return put(C_H_OPEN,1);
 }
 fn hs_frame()->i64 {
@@ -62,18 +62,17 @@ fn hs_close(returns:i64)->i64 {
     if get(C_H_OPEN) != 1 { return hs_fail(); }
     let id:i64 = get(C_H_FRAMES);
     let slot:i64 = hs_frame_row(id);
-    var ignored:i64 = 0;
     if returns == 1 {
-        if get(slot+3) != 0 { ignored = x64_alu(0,4,get(slot+3)); }
+        if get(slot+3) != 0 { _ = x64_alu(0,4,get(slot+3)); }
         var n:i64 = get(slot+2);
         while n > 0 {
             n = n-1;
-            ignored = hs_push(get(slot+5+n),true);
+            _ = hs_push(get(slot+5+n),true);
         }
-        ignored = hs_b(195);
-    } else { ignored = hs_b(204); }
-    ignored = put(slot+1,hs_addr());
-    ignored = put(C_H_OPEN,0);
+        _ = hs_b(195);
+    } else { _ = hs_b(204); }
+    _ = put(slot+1,hs_addr());
+    _ = put(C_H_OPEN,0);
     return put(C_H_FRAMES,id+1);
 }
 
@@ -85,25 +84,25 @@ fn hs_unwind_item(row_id:i64)->i64 {
     if !x64_small(size) { bytes = 7; }
     if size > 128 { count = count+1; }
     if size == 0 { bytes = 0; count = count-1; }
-    var ignored:i64 = hs_align(4);
-    ignored = put(row_id+13,hs_rdata(get(C_H_OUT)));
-    ignored = hs_i(1 | (prolog << 8) | (count << 16));
-    if size > 0 { ignored = hs_b(prolog); }
+    _ = hs_align(4);
+    _ = put(row_id+13,hs_rdata(get(C_H_OUT)));
+    _ = hs_i(1 | (prolog << 8) | (count << 16));
+    if size > 0 { _ = hs_b(prolog); }
     if size > 0 && size <= 128 {
-        ignored = hs_b(((size/8-1) << 4) | 2);
+        _ = hs_b(((size/8-1) << 4) | 2);
     }
     if size > 128 {
-        ignored = hs_b(1);
-        ignored = hs_b((size/8) & 255);
-        ignored = hs_b(size >> 11);
+        _ = hs_b(1);
+        _ = hs_b((size/8) & 255);
+        _ = hs_b(size >> 11);
     }
     var pc_offset:i64 = prolog-bytes;
     var i:i64 = get(row_id+2);
     while i > 0 {
         i = i-1;
         let reg:i64 = get(row_id+5+i);
-        ignored = hs_b(pc_offset);
-        ignored = hs_b(reg << 4);
+        _ = hs_b(pc_offset);
+        _ = hs_b(reg << 4);
         pc_offset = pc_offset-1-(reg >> 3);
     }
     if pc_offset != 0 { return hs_fail(); }
@@ -120,21 +119,21 @@ fn hs_unwind(compiler:bool)->i64 {
     // The shared Gyeol word ABI pushes seven nonvolatile registers, then
     // reserves 1056 bytes. The following register moves do not affect unwind.
     let slot:i64 = hs_frame_row(id);
-    let fields:i64 = word_frame(slot);
+    _ = word_frame(slot);
     if hs_unwind_item(slot) < 0 { return hs_fail(); }
     return put(C_H_UW,get(slot+13));
 }
 
 fn word_frame(slot:i64)->i64 {
-    var ignored:i64 = put(slot+2,7);
-    ignored = put(slot+3,1056);
-    ignored = put(slot+4,17);
-    ignored = put(slot+5,3);
-    ignored = put(slot+6,6);
-    ignored = put(slot+7,7);
-    ignored = put(slot+8,12);
-    ignored = put(slot+9,13);
-    ignored = put(slot+10,14);
+    _ = put(slot+2,7);
+    _ = put(slot+3,1056);
+    _ = put(slot+4,17);
+    _ = put(slot+5,3);
+    _ = put(slot+6,6);
+    _ = put(slot+7,7);
+    _ = put(slot+8,12);
+    _ = put(slot+9,13);
+    _ = put(slot+10,14);
     return put(slot+11,5);
 }
 
@@ -142,29 +141,29 @@ fn word_frame(slot:i64)->i64 {
 // allocation used by the PE unwinder. No opaque instruction literals.
 fn hs_word_abi()->i64 {
     let row_id:i64 = hs_frame_row(get(C_H_FRAMES));
-    var x:i64 = word_frame(row_id);
+    _ = word_frame(row_id);
     let start:i64 = hs_align(8);
-    x = hs_bind(hs_symbol(),hs_rdata(start));
+    _ = hs_bind(hs_symbol(),hs_rdata(start));
     var n:i64 = 0;
     while n < get(row_id+2) {
-        x = hs_push(get(row_id+5+n),false);
+        _ = hs_push(get(row_id+5+n),false);
         n = n+1;
     }
-    x = x64_alu(5,4,get(row_id+3));
+    _ = x64_alu(5,4,get(row_id+3));
     if get(C_H_OUT)-start != get(row_id+4) { return hs_fail(); }
-    x = x64_rr(137,get(row_id+5),1);
-    x = x64_rr(137,get(row_id+6),2);
-    x = x64_rr(137,get(row_id+7),8);
-    x = x64_rr(137,get(row_id+8),9);
+    _ = x64_rr(137,get(row_id+5),1);
+    _ = x64_rr(137,get(row_id+6),2);
+    _ = x64_rr(137,get(row_id+7),8);
+    _ = x64_rr(137,get(row_id+8),9);
     if get(C_H_OUT)-start != 29 { return hs_fail(); }
     let end:i64 = hs_align(8);
-    x = hs_bind(hs_symbol(),hs_rdata(end));
-    x = x64_alu(0,4,get(row_id+3));
+    _ = hs_bind(hs_symbol(),hs_rdata(end));
+    _ = x64_alu(0,4,get(row_id+3));
     while n > 0 {
         n = n-1;
-        x = hs_push(get(row_id+5+n),true);
+        _ = hs_push(get(row_id+5+n),true);
     }
-    x = hs_b(195);
+    _ = hs_b(195);
     if get(C_H_OUT)-end != 18 { return hs_fail(); }
     return 0;
 }
@@ -181,7 +180,6 @@ fn hs_string(wide:bool)->i64 {
     var p:i64 = hs_word();
     let end:i64 = get(C_H_IN);
     if p < 0 { return hs_fail(); }
-    var ignored:i64 = 0;
     while p < end {
         var c:i64 = peek(p);
         p = p+1;
@@ -191,8 +189,8 @@ fn hs_string(wide:bool)->i64 {
             p = p+2;
         }
         if wide && c > 127 { return hs_fail(); }
-        ignored = hs_b(c);
-        if wide { ignored = hs_b(0); }
+        _ = hs_b(c);
+        if wide { _ = hs_b(0); }
     }
     return 0;
 }
@@ -211,31 +209,31 @@ fn hs_imports()->i64 {
 // The compiler reads import names from the host source. Small programs
 // select a subset of a fixed list. Both use the same PE tables and RVAs.
 fn image_imports(libraries:i64,total:i64,compiler:bool)->i64 {
-    var ignored:i64 = hs_i(1073745920);
-    ignored = hs_i(1);
+    _ = hs_i(1073745920);
+    _ = hs_i(1);
     let table:i64 = hs_reserve((libraries+1)*20);
-    ignored = hs_align(8);
+    _ = hs_align(8);
     let names:i64 = hs_reserve(8*(total+libraries));
     let iat:i64 = hs_reserve(8*(total+libraries));
-    ignored = hs_dword(272,hs_rdata(table));
-    ignored = hs_dword(276,(libraries+1)*20);
-    ignored = hs_dword(360,hs_rdata(iat));
+    _ = hs_dword(272,hs_rdata(table));
+    _ = hs_dword(276,(libraries+1)*20);
+    _ = hs_dword(360,hs_rdata(iat));
     var i:i64 = 0;
     var slot:i64 = 0;
     while i < libraries {
         if compiler && hs_key() != 6581356 { return hs_fail(); }
         let desc:i64 = table+20*i;
-        ignored = hs_dword(desc,hs_rdata(names+slot*8));
-        ignored = hs_dword(desc+12,hs_rdata(get(C_H_OUT)));
-        ignored = hs_dword(desc+16,hs_rdata(iat+slot*8));
+        _ = hs_dword(desc,hs_rdata(names+slot*8));
+        _ = hs_dword(desc+12,hs_rdata(get(C_H_OUT)));
+        _ = hs_dword(desc+16,hs_rdata(iat+slot*8));
         var count:i64 = 8;
-        if compiler { ignored = hs_string(false); }
+        if compiler { _ = hs_string(false); }
         else {
-            if i == 0 { ignored = image_text(TXT_KERNEL32); }
-            else { count = 1; ignored = image_text(TXT_SHELL32); }
-            ignored = image_text(TXT_DLL);
+            if i == 0 { _ = image_text(TXT_KERNEL32); }
+            else { count = 1; _ = image_text(TXT_SHELL32); }
+            _ = image_text(TXT_DLL);
         }
-        ignored = hs_b(0);
+        _ = hs_b(0);
         if compiler { count = hs_natural(total); }
         if count == 0 || slot+count > total+i { return hs_fail(); }
         var j:i64 = 0;
@@ -244,19 +242,19 @@ fn image_imports(libraries:i64,total:i64,compiler:bool)->i64 {
             j = j+1;
             if compiler || gx_required(id) {
                 if compiler && hs_key() != 6385769 { return hs_fail(); }
-                ignored = hs_align(2);
+                _ = hs_align(2);
                 let hint:i64 = hs_rdata(hs_reserve(2));
                 let addr:i64 = hs_rdata(iat+slot*8);
                 if compiler {
-                    ignored = hs_string(false);
-                    ignored = hs_b(0);
-                    ignored = hs_bind(hs_symbol(),addr);
+                    _ = hs_string(false);
+                    _ = hs_b(0);
+                    _ = hs_bind(hs_symbol(),addr);
                 } else {
-                    ignored = gx_idata(id);
-                    ignored = put(C_GX_IAT+id,addr);
+                    _ = gx_idata(id);
+                    _ = put(C_GX_IAT+id,addr);
                 }
-                ignored = hs_dword(names+slot*8,hint);
-                ignored = hs_dword(iat+slot*8,hint);
+                _ = hs_dword(names+slot*8,hint);
+                _ = hs_dword(iat+slot*8,hint);
                 slot = slot+1;
             }
         }
@@ -290,6 +288,6 @@ fn gx_required(id:i64)->bool {
     return true;
 }
 fn gx_idata(id:i64)->i64 {
-    let name:i64 = image_text(TXT_IMPORTS+id);
+    _ = image_text(TXT_IMPORTS+id);
     return hs_b(0);
 }

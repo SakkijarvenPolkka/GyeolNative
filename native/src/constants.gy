@@ -29,16 +29,16 @@ fn lookup_constant(token:i64)->i64 {
 
 fn read_constant()->i64 {
     let keyword:i64 = here();
-    var ignored:i64 = advance();
+    _ = advance();
     let name:i64 = here();
     if !take(1) || !take(61) { return missing(); }
     let negative:bool = take(45);
     var ty:i64 = 1;
     if kind() == 5 || (kind() == 4 && !negative) {
         if kind() == 5 { ty = K_F64; }
-        ignored = put(C_PARSED_INTEGER,get(auxiliary(here())));
-        if negative { ignored = put(C_PARSED_INTEGER,get(C_PARSED_INTEGER) ^ (1 << 63)); }
-        ignored = advance();
+        _ = put(C_PARSED_INTEGER,get(auxiliary(here())));
+        if negative { _ = put(C_PARSED_INTEGER,get(C_PARSED_INTEGER) ^ (1 << 63)); }
+        _ = advance();
     } else {
         if kind() != 2 { return fail_at(335, here()); }
         let status:i64 = read_integer(negative);
@@ -48,10 +48,10 @@ fn read_constant()->i64 {
     if !take(59) { return missing(); }
     let slot:i64 = constant_slot(name);
     if get(C_CONSTANT_COUNT) >= 1024 || slot < 0 || get(slot) != 0 { return fail_at(335, name); }
-    ignored = put(slot, name);
-    ignored = put(slot + 1, get(C_PARSED_INTEGER));
-    ignored = put(slot + 2,ty);
-    ignored = put(C_CONSTANT_COUNT, get(C_CONSTANT_COUNT) + 1);
-    ignored = put(auxiliary(keyword),here());
+    _ = put(slot, name);
+    _ = put(slot + 1, get(C_PARSED_INTEGER));
+    _ = put(slot + 2,ty);
+    _ = put(C_CONSTANT_COUNT, get(C_CONSTANT_COUNT) + 1);
+    _ = put(auxiliary(keyword),here());
     return 0;
 }

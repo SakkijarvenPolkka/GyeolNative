@@ -22,21 +22,21 @@ fn kernel_mode(at:i64)->i64 {
 fn read_contract()->i64 {
     let start:i64 = here();
     if !word_is(start, 67) { return fail_at(323, start); }
-    var ignored:i64 = advance();
+    _ = advance();
     if !take(123) { return fail_at(323, here()); }
     var i:i64 = C_CONTRACT_SEEN;
     while i < C_CONTRACT_SEEN + 8 {
-        ignored = put(i, 0);
+        _ = put(i, 0);
         i = i + 1;
     }
-    ignored = put(C_CONTRACT_BYTES, 65536);
-    ignored = put(C_CONTRACT_SIMD, 0);
-    ignored = put(C_CONTRACT_FLAGS,0);
-    ignored = put(C_LIMIT_STACK,0);
-    ignored = put(C_LIMIT_BRANCHES,0);
-    ignored = put(C_ALLOW_HEAP,0);
-    ignored = put(C_ALLOW_CALLS,0);
-    ignored = put(C_ALLOW_SPILL,0);
+    _ = put(C_CONTRACT_BYTES, 65536);
+    _ = put(C_CONTRACT_SIMD, 0);
+    _ = put(C_CONTRACT_FLAGS,0);
+    _ = put(C_LIMIT_STACK,0);
+    _ = put(C_LIMIT_BRANCHES,0);
+    _ = put(C_ALLOW_HEAP,0);
+    _ = put(C_ALLOW_CALLS,0);
+    _ = put(C_ALLOW_SPILL,0);
     if kind() == 125 { return fail_at(323, here()); }
     while !take(125) {
         if get(C_KERNEL_INPUT) != 0 && obj_range_index(here()) >= 0 {
@@ -45,34 +45,34 @@ fn read_contract()->i64 {
         } else {
         let key:i64 = word_range(here(), 68, 75);
         if key < 0 || get(C_CONTRACT_SEEN + key - 68) != 0 { return fail_at(323, here()); }
-        ignored = put(C_CONTRACT_SEEN + key - 68, 1);
-        ignored = put(C_CONTRACT_FLAGS,get(C_CONTRACT_FLAGS) | (1 << (key-68)));
-        ignored = advance();
+        _ = put(C_CONTRACT_SEEN + key - 68, 1);
+        _ = put(C_CONTRACT_FLAGS,get(C_CONTRACT_FLAGS) | (1 << (key-68)));
+        _ = advance();
         if !take(58) { return fail_at(323, here()); }
         if key == 68 {
             if !word_is(here(), 39) { return fail_at(324, here()); }
-            ignored = advance();
+            _ = advance();
         } else {
             if key <= 71 {
                 if kind() != 2 { return fail_at(323, here()); }
                 let status:i64 = read_integer(false);
                 if status < 0 { return status; }
-                if key == 69 { ignored = put(C_CONTRACT_BYTES, get(C_PARSED_INTEGER)); }
-                if key == 70 { ignored = put(C_LIMIT_STACK,get(C_PARSED_INTEGER)); }
-                if key == 71 { ignored = put(C_LIMIT_BRANCHES,get(C_PARSED_INTEGER)); }
+                if key == 69 { _ = put(C_CONTRACT_BYTES, get(C_PARSED_INTEGER)); }
+                if key == 70 { _ = put(C_LIMIT_STACK,get(C_PARSED_INTEGER)); }
+                if key == 71 { _ = put(C_LIMIT_BRANCHES,get(C_PARSED_INTEGER)); }
             } else {
                 if kind() != 307 && kind() != 308 { return fail_at(323, here()); }
                 if kind() == 307 {
-                    if key == 72 { ignored = put(C_ALLOW_HEAP,1); }
-                    if key == 73 { ignored = put(C_ALLOW_CALLS,1); }
-                    if key == 74 { ignored = put(C_ALLOW_SPILL,1); }
-                    if key == 75 { ignored = put(C_CONTRACT_SIMD,1); }
+                    if key == 72 { _ = put(C_ALLOW_HEAP,1); }
+                    if key == 73 { _ = put(C_ALLOW_CALLS,1); }
+                    if key == 74 { _ = put(C_ALLOW_SPILL,1); }
+                    if key == 75 { _ = put(C_CONTRACT_SIMD,1); }
                 }
-                ignored = advance();
+                _ = advance();
             }
         }
         }
-        if take(44) { ignored = 0; }
+        _ = take(44);
     }
     return 0;
 }
@@ -90,15 +90,14 @@ fn finish_wrapper(id:i64,site:i64)->i64 {
 // each word already contains four lanes. For [i64;8], take low 16 bits
 // independently and zero-extend each result. No read beyond an array.
 fn kernel_wrapper(id:i64, base:i64, ty:i64)->i64 {
-    var ignored:i64 = 0;
-    if ty == 1 { ignored = x64_word_pair(137,7,3); } else { ignored = load_vectors(base); }
+    if ty == 1 { _ = x64_word_pair(137,7,3); } else { _ = load_vectors(base); }
     let call_site:i64 = x64_branch(-2);
     if ty != 1 {
         let out:i64 = reserve_array(ty - 4, get(base));
         if out < 0 { return out; }
-        ignored = store_vector(ty, out);
-        ignored = x64_movabs(0,ty - 4);
-        ignored = seal_value();
+        _ = store_vector(ty, out);
+        _ = x64_movabs(0,ty - 4);
+        _ = seal_value();
     }
     return finish_wrapper(id,call_site);
 }
@@ -108,20 +107,20 @@ fn kernel_wrapper(id:i64, base:i64, ty:i64)->i64 {
 // A stale or forged raw pointer cannot be supplied by a Gyeol caller.
 fn slice_wrapper(id:i64)->i64 {
     // cmp rsi,[rbx] followed by a checked unsigned branch
-    var x:i64 = x64_byte(72);
-    x = x64_byte(59);
-    x = x64_byte(51);
-    x = x64_byte(15);
-    x = x64_byte(134);
+    _ = x64_byte(72);
+    _ = x64_byte(59);
+    _ = x64_byte(51);
+    _ = x64_byte(15);
+    _ = x64_byte(134);
     let safe:i64 = x64_le(0,4);
-    x = x64_movabs(0,1);
-    x = fix(x64_branch(-1),get(C_RETURN_TARGET));
-    x = fix(safe,pc());
+    _ = x64_movabs(0,1);
+    _ = fix(x64_branch(-1),get(C_RETURN_TARGET));
+    _ = fix(safe,pc());
     // lea rdi,[rbx+8] skips the private descriptor length.
-    x = x64_byte(72);
-    x = x64_byte(141);
-    x = x64_byte(123);
-    x = x64_byte(8);
+    _ = x64_byte(72);
+    _ = x64_byte(141);
+    _ = x64_byte(123);
+    _ = x64_byte(8);
     return finish_wrapper(id,x64_branch(-2));
 }
 // Every executable image takes the exact verified range from the module.
@@ -166,12 +165,11 @@ fn link_section(id:i64,base:i64)->i64 {
 // in application inlining. Finish publication under the same policy.
 fn record_leaf(base:i64,start:i64,end:i64,writes:i64)->i64 {
     let ty:i64 = get(base+2);
-    var x:i64 = 0;
     if (ty == OBJ_VEC || ty == 6) && end-start <= 129 && kernel_policy() > 0 && borrow_leaf() {
-        x = put(base+12,-1-writes);
-        x = put(C_WANT_OPTIMIZE,1);
+        _ = put(base+12,-1-writes);
+        _ = put(C_WANT_OPTIMIZE,1);
     }
-    x = put(C_NEXT_ENTRY,(end+31)/32*32);
+    _ = put(C_NEXT_ENTRY,(end+31)/32*32);
     return 0;
 }
 
@@ -184,7 +182,7 @@ fn obj_key(t:i64)->i64 {
 fn take_word(id:i64)->bool { return word_is(here(),id) && take(1); }
 fn obj_take(key:i64)->bool {
     if obj_key(here()) != key { return false; }
-    let x:i64 = advance();
+    _ = advance();
     return true;
 }
 fn obj_range_index(t:i64)->i64 {
@@ -204,7 +202,7 @@ fn obj_input_range()->i64 {
     let row:i64 = obj_meta(get(C_ACTIVE_FN));
     let mask:i64 = get(row+OBJ_RANGES);
     if index < 0 || (mask & (1 << index)) != 0 { return fail_at(353,at); }
-    var x:i64 = advance();
+    _ = advance();
     if !take(58) { return fail_at(353,at); }
     let neg_low:bool = take(45);
     var lo:i64 = obj_number(353);
@@ -215,9 +213,9 @@ fn obj_input_range()->i64 {
     if neg_low { lo = -lo; }
     if neg_high { hi = -hi; }
     if lo < -32768 || lo > hi || hi > 4294967295 { return fail_at(353,at); }
-    x = put(row+OBJ_RANGE_LOW+index,lo);
-    x = put(row+OBJ_RANGE_HIGH+index,hi);
-    x = put(row+OBJ_RANGES,mask | (1 << index));
+    _ = put(row+OBJ_RANGE_LOW+index,lo);
+    _ = put(row+OBJ_RANGE_HIGH+index,hi);
+    _ = put(row+OBJ_RANGES,mask | (1 << index));
     return 0;
 }
 // A contract only refines a normal signature. The same formal parser
@@ -237,8 +235,8 @@ fn module_type(contract:i64)->i64 {
 }
 fn module_contract(id:i64)->i64 {
     let row:i64 = obj_meta(id);
-    var x:i64 = put(C_ACTIVE_FN,id);
-    x = put(C_KERNEL_INPUT,1);
+    _ = put(C_ACTIVE_FN,id);
+    _ = put(C_KERNEL_INPUT,1);
     if spec_name(here()+1) {
         let before:i64 = sp_clause(row);
         if before < 0 { return before; }
@@ -247,11 +245,11 @@ fn module_contract(id:i64)->i64 {
     let contract:i64 = here();
     let c:i64 = read_contract();
     if c < 0 { return c; }
-    x = put(C_KERNEL_INPUT,0);
-    x = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
-    x = put(row+OBJ_JUMPS,get(C_LIMIT_BRANCHES));
-    x = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
-    x = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
+    _ = put(C_KERNEL_INPUT,0);
+    _ = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
+    _ = put(row+OBJ_JUMPS,get(C_LIMIT_BRANCHES));
+    _ = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
+    _ = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
     if kind() == 64 {
         let after:i64 = sp_clause(row);
         if after < 0 { return after; }
@@ -293,11 +291,11 @@ fn module_kernel(id:i64)->i64 {
     // other end of the same module list and never enter a public header.
     if get(base+15) == 0 {
         let index:i64 = get(C_PRIVATE_COUNT);
-        let saved:i64 = put(export_slot(N_EXPORTS-1-index),id);
+        _ = put(export_slot(N_EXPORTS-1-index),id);
         return put(C_PRIVATE_COUNT,index+1);
     }
     let index:i64 = get(C_EXPORT_COUNT);
-    let added:i64 = put(export_slot(index),id);
+    _ = put(export_slot(index),id);
     return put(C_EXPORT_COUNT,index+1);
 }
 
@@ -305,7 +303,7 @@ fn obj_register_body(id:i64)->i64 {
     let base:i64 = signature(id);
     let mode:i64 = kernel_mode(here());
     if mode == 0 { return fail_at(350,here()); }
-    var x:i64 = advance();
+    _ = advance();
     var lane:i64 = 38;
     if get(base+2) == OBJ_REG { lane = 76; }
     if mode == 3 { lane = 39; }
@@ -314,22 +312,22 @@ fn obj_register_body(id:i64)->i64 {
         if mode == 3 { return fail_at(324,here()); }
         return fail_at(320,here());
     }
-    x = advance();
+    _ = advance();
     if !take(123) { return missing(); }
     var status:i64 = 0;
     if mode == 1 { status = value_kernel(base,get(base+2)); }
     else { status = register_kernel(mode,get(base+2)); }
     if status < 0 { return status; }
     if !take(125) { return fail_at(322,here()); }
-    x = obj_b(195);
+    _ = obj_b(195);
     return 0;
 }
 fn lower_section(id:i64)->i64 {
     let base:i64 = signature(id);
     let row:i64 = obj_meta(id);
-    var x:i64 = put(C_ACTIVE_FN,id);
-    x = local_names(base);
-    x = put(C_TOKEN_CURSOR,get(base+3)+1);
+    _ = put(C_ACTIVE_FN,id);
+    _ = local_names(base);
+    _ = put(C_TOKEN_CURSOR,get(base+3)+1);
     var j:i64 = 0;
     while j < get(base+1) {
         let arg:i64 = formal(base,j);
@@ -338,8 +336,8 @@ fn lower_section(id:i64)->i64 {
         j = j+1;
     }
     let first:i64 = obj_pad(16,144);
-    x = put(code_entry(id)+2,first);
-    x = put(row+OBJ_START,first);
+    _ = put(code_entry(id)+2,first);
+    _ = put(row+OBJ_START,first);
     var status:i64 = 0;
     if get(row+SP_STYLE) == SP_RESULT { status = sc_body(id); }
     else if get(base+2) == K_BYTE_STATUS { status = obj_buffer(id); }
@@ -347,24 +345,24 @@ fn lower_section(id:i64)->i64 {
     if status < 0 { return status; }
     if !take(125) || here() != get(base+23)+1 { return fail_at(350,here()); }
     if first < OBJ_TEXT || obj_at() <= first || obj_at()-first > 65536 { return fail_at(405,get(base)); }
-    x = put(code_entry(id)+3,obj_at());
-    x = put(row+OBJ_END,obj_at());
+    _ = put(code_entry(id)+3,obj_at());
+    _ = put(row+OBJ_END,obj_at());
     return 0;
 }
 fn obj_verify(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     let code:CodeRange = code_range(id);
-    var x:i64 = put(C_ACTIVE_FN,id);
-    x = put(C_CONTRACT_BYTES,get(row+OBJ_LIMIT));
-    x = put(C_LIMIT_BRANCHES,get(row+OBJ_JUMPS));
-    x = put(C_CONTRACT_SIMD,get(row+OBJ_SIMD));
-    x = put(C_CONTRACT_FLAGS,get(row+OBJ_MASK));
+    _ = put(C_ACTIVE_FN,id);
+    _ = put(C_CONTRACT_BYTES,get(row+OBJ_LIMIT));
+    _ = put(C_LIMIT_BRANCHES,get(row+OBJ_JUMPS));
+    _ = put(C_CONTRACT_SIMD,get(row+OBJ_SIMD));
+    _ = put(C_CONTRACT_FLAGS,get(row+OBJ_MASK));
     // The export profile is stricter than a permissive bound. There are
     // no stack, heap or external-call operations in either instruction set.
-    x = put(C_LIMIT_STACK,0);
-    x = put(C_ALLOW_HEAP,0);
-    x = put(C_ALLOW_CALLS,0);
-    x = put(C_ALLOW_SPILL,0);
+    _ = put(C_LIMIT_STACK,0);
+    _ = put(C_ALLOW_HEAP,0);
+    _ = put(C_ALLOW_CALLS,0);
+    _ = put(C_ALLOW_SPILL,0);
     if get(signature(id)+2) == K_BYTE_STATUS {
         return obj_verify_buffer(id);
     }

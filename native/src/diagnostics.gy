@@ -6,14 +6,14 @@ fn mismatch(at:i64, expected:i64, actual:i64, context:i64)->i64 {
     if context != 0 { name = context >>> 32; }
     var end:i64 = token_end(at);
     if here() > at { end = token_end(here() - 1); }
-    var ignored:i64 = put(C_ERROR_WIDTH, token_end(name) - pos(name));
-    ignored = put(C_ERROR_NAME, pos(name));
-    ignored = put(C_EXPECTED_TYPE, expected);
-    ignored = put(C_ACTUAL_TYPE, actual);
-    ignored = put(C_ARG_NUMBER, context & 4294967295);
-    ignored = put(C_SPAN_START, local_offset(pos(at)));
-    ignored = put(C_SPAN_END, local_offset(end));
-    ignored = put(C_ERROR_FORM, 0);
+    _ = put(C_ERROR_WIDTH, token_end(name) - pos(name));
+    _ = put(C_ERROR_NAME, pos(name));
+    _ = put(C_EXPECTED_TYPE, expected);
+    _ = put(C_ACTUAL_TYPE, actual);
+    _ = put(C_ARG_NUMBER, context & 4294967295);
+    _ = put(C_SPAN_START, local_offset(pos(at)));
+    _ = put(C_SPAN_END, local_offset(end));
+    _ = put(C_ERROR_FORM, 0);
     return fail_at(305, at);
 }
 
@@ -46,14 +46,14 @@ fn arity_error(name:i64, expected:i64)->i64 {
                 }
                 var arg:i64 = actual + 1;
                 if actual > expected { arg = expected + 1; }
-                var ignored:i64 = put(C_ERROR_WIDTH, token_end(name) - pos(name));
-                ignored = put(C_ERROR_NAME, pos(name));
-                ignored = put(C_EXPECTED_TYPE, expected);
-                ignored = put(C_ACTUAL_TYPE, actual);
-                ignored = put(C_ARG_NUMBER, arg);
-                ignored = put(C_SPAN_START, local_offset(pos(bad)));
-                ignored = put(C_SPAN_END, local_offset(end));
-                ignored = put(C_ERROR_FORM, 1);
+                _ = put(C_ERROR_WIDTH, token_end(name) - pos(name));
+                _ = put(C_ERROR_NAME, pos(name));
+                _ = put(C_EXPECTED_TYPE, expected);
+                _ = put(C_ACTUAL_TYPE, actual);
+                _ = put(C_ARG_NUMBER, arg);
+                _ = put(C_SPAN_START, local_offset(pos(bad)));
+                _ = put(C_SPAN_END, local_offset(end));
+                _ = put(C_ERROR_FORM, 1);
                 return fail_at(307, bad);
             }
             first = i + 1;
@@ -111,7 +111,7 @@ fn expect_at(token:i64, ty:i64)->i64 {
     // A qualified call or field lookup reports the name after the dot.
     var name:i64 = token;
     if tk(token + 1) == 46 && tk(token + 2) == 1 { name = token + 2; }
-    let active:i64 = put(C_EXPECTED_AT, name + 1);
+    _ = put(C_EXPECTED_AT, name + 1);
     return put(C_LOOKUP_TYPE, ty);
 }
 
@@ -238,21 +238,20 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
         }
         i = i + 1;
     }
-    var ignored:i64 = 0;
     var at:i64 = suggestion_entry(count);
     let stop:i64 = suggestion_entry(insert);
     while at > stop {
         let previous:i64 = at - W_SUGGESTIONS;
-        ignored = put(at, get(previous));
-        ignored = put(at + 1, get(previous + 1));
-        ignored = put(at + 2, get(previous + 2));
-        ignored = put(at + 3, get(previous + 3));
+        _ = put(at, get(previous));
+        _ = put(at + 1, get(previous + 1));
+        _ = put(at + 2, get(previous + 2));
+        _ = put(at + 3, get(previous + 3));
         at = previous;
     }
-    ignored = put(at, start);
-    ignored = put(at + 1, size);
-    ignored = put(at + 2, ty);
-    ignored = put(at + 3, rank);
+    _ = put(at, start);
+    _ = put(at + 1, size);
+    _ = put(at + 2, ty);
+    _ = put(at + 3, rank);
     return put(C_SUGGESTION_COUNT, count + 1);
 }
 
@@ -286,23 +285,23 @@ fn builtin_result(id:i64)->i64 {
 }
 
 fn describe_name(token:i64, category:i64)->i64 {
-    var ignored:i64 = put(C_ERROR_WIDTH, token_end(token) - pos(token));
-    ignored = put(C_ERROR_NAME, pos(token));
-    ignored = put(C_SPAN_START, local_offset(pos(token)));
-    ignored = put(C_SPAN_END, local_offset(token_end(token)));
-    ignored = put(C_SUGGESTION_COUNT, 0);
-    ignored = put(C_LOOKUP_TYPE, expected_name(token));
+    _ = put(C_ERROR_WIDTH, token_end(token) - pos(token));
+    _ = put(C_ERROR_NAME, pos(token));
+    _ = put(C_SPAN_START, local_offset(pos(token)));
+    _ = put(C_SPAN_END, local_offset(token_end(token)));
+    _ = put(C_SUGGESTION_COUNT, 0);
+    _ = put(C_LOOKUP_TYPE, expected_name(token));
     return put(C_ERROR_FORM, category);
 }
 
 fn member_help(token:i64, base:i64)->i64 {
     if get(C_SUPPRESS_CANDIDATES) != 0 { return fail_at(329, token); }
-    var ignored:i64 = describe_name(token, 3);
+    _ = describe_name(token, 3);
     var i:i64 = 0;
     while i < get(base + 1) {
         let field:i64 = base + 8 + i * 3;
         let key:i64 = get(field);
-        ignored = suggest(token, pos(key), token_end(key) - pos(key), get(field + 1));
+        _ = suggest(token, pos(key), token_end(key) - pos(key), get(field + 1));
         i = i + 1;
     }
     return fail_at(329, token);
@@ -311,12 +310,12 @@ fn member_help(token:i64, base:i64)->i64 {
 fn name_help(code:i64, token:i64)->i64 {
     if get(C_SUPPRESS_CANDIDATES) != 0 { return 0; }
     if code == 308 {
-        var span:i64 = put(C_SPAN_START,local_offset(pos(token)));
-        span = put(C_SPAN_END,local_offset(token_end(token)));
+        _ = put(C_SPAN_START,local_offset(pos(token)));
+        _ = put(C_SPAN_END,local_offset(token_end(token)));
         return put(C_ERROR_FORM, 4);
     }
     if tk(token) != 1 { return 0; }
-    var ignored:i64 = describe_name(token, 2);
+    _ = describe_name(token, 2);
     if code == 303 {
         var n:i64 = get(C_ACTIVE_LOCALS);
         while n > 0 {
@@ -324,20 +323,20 @@ fn name_help(code:i64, token:i64)->i64 {
             let local:i64 = get(binding(n));
             let ty:i64 = get(binding(n) + 1);
             if tk(local) == 1 && ty != 4096 && collection_owner(ty) == collection_owner(get(C_LOOKUP_TYPE)) {
-                ignored = suggest(token, pos(local), token_end(local) - pos(local), ty);
+                _ = suggest(token, pos(local), token_end(local) - pos(local), ty);
             }
         }
         if !collection_owner(get(C_LOOKUP_TYPE)) {
             var item:i64 = get(C_RETIRED_NAMES);
             while item != 0 {
                 let key:i64 = get(item+1);
-                ignored = suggest(token,pos(key),token_end(key)-pos(key),-get(item+2));
+                _ = suggest(token,pos(key),token_end(key)-pos(key),-get(item+2));
                 item = get(item+3);
             }
         }
         return 0;
     }
-    ignored = put(C_ERROR_FORM, 3);
+    _ = put(C_ERROR_FORM, 3);
     var space:i64 = namespace_of(token);
     var qualified_name:bool = false;
     if token >= 2 && tk(token - 1) == 46 {
@@ -348,7 +347,7 @@ fn name_help(code:i64, token:i64)->i64 {
     while i < get(C_FUNCTION_COUNT) {
         let fn_name:i64 = get(signature(i));
         if is_namespace(space, get(signature(i) + 22)) {
-            ignored = suggest(token, pos(fn_name), token_end(fn_name) - pos(fn_name), get(signature(i) + 2));
+            _ = suggest(token, pos(fn_name), token_end(fn_name) - pos(fn_name), get(signature(i) + 2));
         }
         i = i + 1;
     }
@@ -356,7 +355,7 @@ fn name_help(code:i64, token:i64)->i64 {
     i = 0;
     while i < get(C_STRUCT_COUNT) {
         let r:i64 = row(K_NOMINAL_BASE + i);
-        ignored = suggest(token, get(r + 3), get(r + 4), K_NOMINAL_BASE + i);
+        _ = suggest(token, get(r + 3), get(r + 4), K_NOMINAL_BASE + i);
         i = i + 1;
     }
     i = 13;
@@ -364,7 +363,7 @@ fn name_help(code:i64, token:i64)->i64 {
         if callable_builtin(i) {
             var length:i64 = 0;
             while length < 32 && pattern(i, length) != 0 { length = length + 1; }
-            if length != 0 { ignored = suggest(token, -i, length, builtin_result(i)); }
+            if length != 0 { _ = suggest(token, -i, length, builtin_result(i)); }
         }
         i = i + 1;
     }
@@ -374,22 +373,22 @@ fn name_help(code:i64, token:i64)->i64 {
 // Discard a failed lowering's local emitter and diagnostic state. Keep
 // signatures, the source and the host's layout selection intact.
 fn reset_scratch()->i64 {
-    var ignored:i64 = put(C_ARG_WORDS,0);
-    ignored = put(C_FRAME_HIGH,0);
-    ignored = put(C_IR_MODE,0);
-    ignored = put(C_ARRAY_POOL_TOP, 0);
-    ignored = put(C_LOOP_DEPTH, 0);
-    ignored = put(C_BREAK_HEAD, 0);
-    ignored = put(C_CONTINUE_HEAD, 0);
-    ignored = put(C_TEXT_ACCUMULATOR, 0);
-    ignored = put(C_TAIL_ENABLED,0);
-    ignored = put(C_TAIL_CALL,0);
-    ignored = put(C_TAIL_PENDING,0);
-    ignored = put(C_VECTOR_ASSIGNMENT, 0);
-    ignored = put(C_INITIALIZER, 0);
-    ignored = put(C_FRESH_STORAGE, 0);
-    ignored = put(C_EXPECTED_AT, 0);
-    ignored = put(C_ERROR_WIDTH, 0);
+    _ = put(C_ARG_WORDS,0);
+    _ = put(C_FRAME_HIGH,0);
+    _ = put(C_IR_MODE,0);
+    _ = put(C_ARRAY_POOL_TOP, 0);
+    _ = put(C_LOOP_DEPTH, 0);
+    _ = put(C_BREAK_HEAD, 0);
+    _ = put(C_CONTINUE_HEAD, 0);
+    _ = put(C_TEXT_ACCUMULATOR, 0);
+    _ = put(C_TAIL_ENABLED,0);
+    _ = put(C_TAIL_CALL,0);
+    _ = put(C_TAIL_PENDING,0);
+    _ = put(C_VECTOR_ASSIGNMENT, 0);
+    _ = put(C_INITIALIZER, 0);
+    _ = put(C_FRESH_STORAGE, 0);
+    _ = put(C_EXPECTED_AT, 0);
+    _ = put(C_ERROR_WIDTH, 0);
     return put(C_ERROR_FORM, 0);
 }
 
@@ -401,47 +400,47 @@ fn recover_body()->i64 {
     var id:i64 = get(C_RECOVER_FN);
     if id == 0 || id > get(C_FUNCTION_COUNT) { return 0; }
     let restart:i64 = resume_token();
-    var ignored:i64 = put(C_OPTIMIZE_PASS, 0);
-    ignored = put(C_STACK_GUARD, 0);
-    ignored = reset_scratch();
-    ignored = put(C_USE_ARRAYS, 1);
-    ignored = put(C_HAS_FRAME_STORAGE, 1);
-    ignored = put(C_CHECK_ASSERT, 1);
-    ignored = put(C_PACKED_IMAGE, 1);
-    ignored = put(C_RESOLVE_PASS, 0);
-    ignored = put(C_USE_OUTPUT, 1);
-    ignored = put(C_EXTENDED_TEXT, 1);
-    ignored = put(C_IMAGE_LAYOUT, 2);
+    _ = put(C_OPTIMIZE_PASS, 0);
+    _ = put(C_STACK_GUARD, 0);
+    _ = reset_scratch();
+    _ = put(C_USE_ARRAYS, 1);
+    _ = put(C_HAS_FRAME_STORAGE, 1);
+    _ = put(C_CHECK_ASSERT, 1);
+    _ = put(C_PACKED_IMAGE, 1);
+    _ = put(C_RESOLVE_PASS, 0);
+    _ = put(C_USE_OUTPUT, 1);
+    _ = put(C_EXTENDED_TEXT, 1);
+    _ = put(C_IMAGE_LAYOUT, 2);
     if open_image(150) != 0 { return fault(501, 0); }
     if restart > 0 {
-        ignored = put(C_ARRAY_POOL_TOP,0);
-        ignored = put(C_FRAME_WORDS_USED,get(C_SAVED_WORDS));
-        ignored = put(C_ACTIVE_LOCALS,get(C_SAVED_LOCALS));
-        ignored = put(C_FRAME_HIGH,extra_locals());
-        ignored = put(C_CURRENT_RESULT,get(C_SAVED_RESULT));
-        ignored = put(C_TOKEN_CURSOR,restart);
-        ignored = put(C_RETURN_TARGET,packed_first());
+        _ = put(C_ARRAY_POOL_TOP,0);
+        _ = put(C_FRAME_WORDS_USED,get(C_SAVED_WORDS));
+        _ = put(C_ACTIVE_LOCALS,get(C_SAVED_LOCALS));
+        _ = put(C_FRAME_HIGH,extra_locals());
+        _ = put(C_CURRENT_RESULT,get(C_SAVED_RESULT));
+        _ = put(C_TOKEN_CURSOR,restart);
+        _ = put(C_RETURN_TARGET,packed_first());
         if packed_begin(get(C_RETURN_TARGET)) < 0 { return fault(501,0); }
         let more:i64 = block_contents();
         if more < 0 && more != -592 { return more; }
-        ignored = reset_scratch();
+        _ = reset_scratch();
     }
     // Inference visits dependencies before their callers. The first
     // failure can be the last declaration, with earlier explicit bodies
     // still unchecked. Scan every other body exactly once on recovery.
     if get(C_INFER_RESULTS) != 0 {
-        ignored = put(C_RECOVERY_SKIP, id);
-        ignored = put(C_INFER_RESULTS, 0);
+        _ = put(C_RECOVERY_SKIP, id);
+        _ = put(C_INFER_RESULTS, 0);
         id = 0;
     }
     while id < get(C_FUNCTION_COUNT) {
         if id + 1 != get(C_RECOVERY_SKIP) {
-            ignored = put(C_ARRAY_POOL_TOP, 0);
-            ignored = put(C_NEXT_ENTRY, packed_first());
-            ignored = put(C_RECOVER_FN, id + 1);
+            _ = put(C_ARRAY_POOL_TOP, 0);
+            _ = put(C_NEXT_ENTRY, packed_first());
+            _ = put(C_RECOVER_FN, id + 1);
             let status:i64 = lower(id);
             if status < 0 && status != -592 { return status; }
-            if status == -592 { ignored = reset_scratch(); }
+            if status == -592 { _ = reset_scratch(); }
         }
         id = id + 1;
     }
@@ -473,9 +472,9 @@ fn lexical_span(code:i64, at:i64)->i64 {
     if code == 101 || code == 107 {
         while peek(end) >= 128 && peek(end) < 192 { end = end + 1; }
     }
-    var ignored:i64 = put(C_SPAN_START,local_offset(at));
-    ignored = put(C_SPAN_END,local_offset(end));
-    ignored = put(C_QUERY_HINT,code);
+    _ = put(C_SPAN_START,local_offset(at));
+    _ = put(C_SPAN_END,local_offset(end));
+    _ = put(C_QUERY_HINT,code);
     return put(C_ERROR_FORM,5);
 }
 

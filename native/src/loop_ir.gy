@@ -96,7 +96,7 @@ fn ir_freeze(index:i64,begin:i64,key:i64)->i64 {
     let at:i64 = frozen(key+index-begin);
     let q:IRInst = ir_node(index);
     let fact:IRConst = ir_known(index);
-    var x:i64 = put(at+5,ir_info(index).site);
+    _ = put(at+5,ir_info(index).site);
     if fact.known != 0 && q.ty == IR_I64 && q.op != IR_STORE && q.op != IR_BIND {
         return ir_write(at,IRInst(IR_CONST,0,0,fact.value,IR_I64));
     }
@@ -156,7 +156,7 @@ fn ir_plan_loop(begin:i64)->i64 {
                 while lane < vectors && get(xmm_binding(lane)+2) != ins.data { lane = lane+1; }
                 if lane == vectors {
                     if lane >= K_LEAF_XMM { return 0; }
-                    let marked:i64 = put(xmm_binding(lane)+2,ins.data);
+                    _ = put(xmm_binding(lane)+2,ins.data);
                     vectors = vectors+1;
                 }
             } else {
@@ -180,24 +180,24 @@ fn ir_plan_loop(begin:i64)->i64 {
     let plan:i64 = ir_lookup(info.site,PLAN_LOOP,true);
     if plan == 0 { return 0; }
     let at:i64 = frozen(key);
-    var ignored:i64 = put(at,head.data);
-    ignored = put(at+1,get(aux+1));
-    ignored = put(at+2,step);
-    ignored = put(at+3,active);
-    ignored = put(at+4,length);
-    ignored = put(at+5,get(aux+5));
-    ignored = put(at+6,slots);
-    ignored = put(at+7,loop_extent(head));
-    ignored = put(plan+6,vectors);
-    ignored = put(plan+7,body.depth);
+    _ = put(at,head.data);
+    _ = put(at+1,get(aux+1));
+    _ = put(at+2,step);
+    _ = put(at+3,active);
+    _ = put(at+4,length);
+    _ = put(at+5,get(aux+5));
+    _ = put(at+6,slots);
+    _ = put(at+7,loop_extent(head));
+    _ = put(plan+6,vectors);
+    _ = put(plan+7,body.depth);
     i = begin+1;
     while i < end {
-        ignored = ir_freeze(i,begin,key);
+        _ = ir_freeze(i,begin,key);
         i = i+1;
     }
-    ignored = put(C_IR_SCHEDULE_TOP,key+length);
-    ignored = put(plan+4,key);
-    ignored = put(plan+5,calls);
+    _ = put(C_IR_SCHEDULE_TOP,key+length);
+    _ = put(plan+4,key);
+    _ = put(plan+5,calls);
     return put(C_WANT_OPTIMIZE,1);
 }
 
@@ -205,7 +205,7 @@ fn ir_plan_loop(begin:i64)->i64 {
 // A failed expansion discards this block before any byte is emitted.
 fn replay_loop(key:i64)->bool {
     let count:i64 = get(frozen(key)+4);
-    var x:i64 = put(C_IR_COUNT,0);
+    _ = put(C_IR_COUNT,0);
     var i:i64 = 1;
     while i <= count {
         let slot:i64 = frozen(key+i);
@@ -226,7 +226,7 @@ fn replay_loop(key:i64)->bool {
             id = replay_value(IRInst(q.op,a,b,data,q.ty),site);
         }
         if id < 0 { return false; }
-        x = put(slot+6,id);
+        _ = put(slot+6,id);
         i = i+1;
     }
     return true;
@@ -299,12 +299,12 @@ fn buf_push(op:BufferOp,site:i64)->i64 {
     let i:i64 = get(C_BUFFER_COUNT);
     if i >= N_BUFFER_OPS { return fail_at(405,site); }
     let b:i64 = buf_record(i);
-    var x:i64 = put(b+BUF_OPCODE,op.kind);
-    x = put(b+BUF_DST,op.dst);
-    x = put(b+BUF_SRC,op.src);
-    x = put(b+BUF_IMM,op.imm);
-    x = put(b+BUF_TOKEN,site);
-    x = put(C_BUFFER_COUNT,i+1);
+    _ = put(b+BUF_OPCODE,op.kind);
+    _ = put(b+BUF_DST,op.dst);
+    _ = put(b+BUF_SRC,op.src);
+    _ = put(b+BUF_IMM,op.imm);
+    _ = put(b+BUF_TOKEN,site);
+    _ = put(C_BUFFER_COUNT,i+1);
     return i;
 }
 fn buf_opcode(site:i64)->i64 {
@@ -355,11 +355,11 @@ fn buf_reg(leaf:bool)->i64 {
     let k:i64 = obj_key(here());
     if leaf && (k < 2020437296 || k >= 2020437296+K_LEAF_XMM) { return fail_at(321,here()); }
     if k == 6644088 {
-        let step:i64 = advance();
+        _ = advance();
         return BUF_EAX;
     }
     if k < 2020437296 || k > 2020437303 { return fail_at(356,here()); }
-    let next:i64 = advance();
+    _ = advance();
     return k-2020437296;
 }
 fn buf_width()->i64 {
@@ -475,7 +475,7 @@ fn obj_buffer(id:i64)->i64 {
 }
 fn buf_finish(id:i64,last:i64)->i64 {
     let row:i64 = obj_meta(id);
-    var x:i64 = put(row+OBJ_TRACE_END,get(C_BUFFER_COUNT));
-    x = put(row+OBJ_STRIDE,last);
+    _ = put(row+OBJ_TRACE_END,get(C_BUFFER_COUNT));
+    _ = put(row+OBJ_STRIDE,last);
     return buf_encode(id);
 }

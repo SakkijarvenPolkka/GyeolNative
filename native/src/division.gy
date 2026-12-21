@@ -32,7 +32,7 @@ fn reciprocal(d:i64)->Reciprocal {
 
 fn x64_shift(reg:i64, extension:i64, count:i64)->i64 {
     if count == 0 { return 0; }
-    let header:i64 = x64_rr(193,reg,extension);
+    _ = x64_rr(193,reg,extension);
     return x64_byte(count);
 }
 
@@ -40,19 +40,18 @@ fn x64_quotient(d:i64)->i64 {
     // R11 contains the original dividend. RAX is the unsigned
     // magnitude-divisor quotient with the original dividend's sign.
     let plan:Reciprocal = reciprocal(d);
-    var ignored:i64 = 0;
     if plan.power {
-        ignored = x64_shift(0,7,63);
-        ignored = x64_shift(0,5,64-plan.shift);
-        ignored = x64_rr(1,0,11);
+        _ = x64_shift(0,7,63);
+        _ = x64_shift(0,5,64-plan.shift);
+        _ = x64_rr(1,0,11);
         return x64_shift(0,7,plan.shift);
     }
-    ignored = x64_movabs(10,plan.multiplier);
-    ignored = x64_rr(247,10,5);
-    if plan.multiplier < 0 { ignored = x64_rr(1,2,11); }
-    ignored = x64_shift(2,7,plan.shift);
-    ignored = x64_rr(137,0,11);
-    ignored = x64_shift(0,5,63);
+    _ = x64_movabs(10,plan.multiplier);
+    _ = x64_rr(247,10,5);
+    if plan.multiplier < 0 { _ = x64_rr(1,2,11); }
+    _ = x64_shift(2,7,plan.shift);
+    _ = x64_rr(137,0,11);
+    _ = x64_shift(0,5,63);
     return x64_rr(1,0,2);
 }
 
@@ -63,25 +62,25 @@ fn divide_constant(op:i64, divisor:i64)->i64 {
         if divisor == -1 { return integer_rr(IR_NEG,0,0); }
         return x64_pc();
     }
-    var ignored:i64 = x64_rr(137,11,0);
+    _ = x64_rr(137,11,0);
     var d:i64 = divisor;
     if d < 0 { d = -d; }
     if d < 0 {
         // The magnitude 2^63 has no positive i64 representation.
-        ignored = x64_movabs(10,d);
-        ignored = x64_compare(IR_EQ);
+        _ = x64_movabs(10,d);
+        _ = x64_compare(IR_EQ);
     } else {
-        ignored = x64_quotient(d);
-        if op == IR_DIV && divisor < 0 { ignored = integer_rr(IR_NEG,0,0); }
+        _ = x64_quotient(d);
+        if op == IR_DIV && divisor < 0 { _ = integer_rr(IR_NEG,0,0); }
     }
     if op == IR_DIV { return x64_pc(); }
     // n - trunc(n/d)*d is independent of the sign of d.
-    if d > 0 && d < 128 { ignored = integer_imm(IR_MUL,0,d); }
+    if d > 0 && d < 128 { _ = integer_imm(IR_MUL,0,d); }
     else {
-        ignored = x64_movabs(10,d);
-        ignored = integer_rr(IR_MUL,0,10);
+        _ = x64_movabs(10,d);
+        _ = integer_rr(IR_MUL,0,10);
     }
-    ignored = x64_rr(41,11,0);
+    _ = x64_rr(41,11,0);
     return x64_rr(137,0,11);
 }
 
@@ -92,7 +91,7 @@ fn divide_constant(op:i64, divisor:i64)->i64 {
 fn fast_pass() -> bool {
     if !borrow_leaf() { return false; }
     if get(C_OPTIMIZE_PASS) == 1 { return true; }
-    let request: i64 = put(C_WANT_OPTIMIZE, 1);
+    _ = put(C_WANT_OPTIMIZE, 1);
     return false;
 }
 
@@ -104,17 +103,16 @@ fn replay_binary(site:i64,slot:i64,op:i64)->bool {
     if p == 0 || get(p+4) <= here() { return false; }
     let code:i64 = get(p+6);
     var dst:i64 = 0;
-    var x:i64 = 0;
     if op == 0 {
         if code < IR_ADD || code > IR_MUL { return false; }
         dst = local_place(slot);
     } else {
         if code != op || get(p+5) == 0 { return false; }
-        if slot >= 0 { x = move_word(0,local_place(slot),true); }
-        x = ir_note(6,1);
+        if slot >= 0 { _ = move_word(0,local_place(slot),true); }
+        _ = ir_note(6,1);
     }
-    x = put(C_TOKEN_CURSOR,get(p+4));
-    x = x64_select(IRInst(code,0,0,0,IR_I64),dst,get(p+7),get(p+5),site);
-    if op != 0 && slot >= 0 { x = move_word(local_place(slot),0,true); }
+    _ = put(C_TOKEN_CURSOR,get(p+4));
+    _ = x64_select(IRInst(code,0,0,0,IR_I64),dst,get(p+7),get(p+5),site);
+    if op != 0 && slot >= 0 { _ = move_word(local_place(slot),0,true); }
     return true;
 }

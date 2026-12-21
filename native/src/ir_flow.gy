@@ -37,14 +37,14 @@ fn ir_block_info(id:i64)->IRBlock {
 fn ir_block_start(id:i64,owner:i64,first:i64,site:i64)->i64 {
     let at:i64 = ir_block_addr(id);
     var i:i64 = 2;
-    var x:i64 = put(at,first);
-    x = put(at+IR_BLOCK_END,first);
+    _ = put(at,first);
+    _ = put(at+IR_BLOCK_END,first);
     while i < IR_BLOCK_SITE {
-        x = put(at+i,0);
+        _ = put(at+i,0);
         i = i+1;
     }
-    x = put(at+IR_BLOCK_OWNER,owner);
-    x = put(at+IR_BLOCK_SITE,site);
+    _ = put(at+IR_BLOCK_OWNER,owner);
+    _ = put(at+IR_BLOCK_SITE,site);
     return at;
 }
 fn ir_close_block()->i64 {
@@ -53,15 +53,15 @@ fn ir_close_block()->i64 {
 }
 fn ir_open_block()->i64 {
     if get(C_IR_MODE) != 1 || get(C_IR_TRUNCATED) != 0 { return 0; }
-    if get(C_IR_BLOCKS) != 0 { let closed:i64 = ir_close_block(); }
+    if get(C_IR_BLOCKS) != 0 { _ = ir_close_block(); }
     let block_id:i64 = get(C_IR_BLOCKS)+1;
     if block_id >= N_IR_BLOCKS { return ir_give_up(); }
     let at:i64 = ir_block_start(block_id,get(C_IR_FN),get(C_IR_COUNT)+1,here());
-    var ignored:i64 = put(at+IR_BLOCK_DEPTH,get(C_LOOP_DEPTH));
+    _ = put(at+IR_BLOCK_DEPTH,get(C_LOOP_DEPTH));
     let outer:i64 = get(C_IR_LOOP);
-    if outer > 0 { ignored = put(at+IR_BLOCK_PARENT,ir_info(outer).block); }
-    ignored = put(C_IR_BLOCKS,block_id);
-    ignored = put(C_IR_BLOCK,block_id);
+    if outer > 0 { _ = put(at+IR_BLOCK_PARENT,ir_info(outer).block); }
+    _ = put(C_IR_BLOCKS,block_id);
+    _ = put(C_IR_BLOCK,block_id);
     return block_id;
 }
 fn ir_successor(block:i64,direction:i64)->i64 {
@@ -74,25 +74,24 @@ fn ir_edge(from:i64, direction:i64, dest:i64)->i64 {
 fn ir_test(site:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     let current:i64 = get(C_IR_BLOCK);
-    let branch:i64 = ir_emit(IRInst(IR_TEST,get(C_IR_LAST),0,0,2),site,site);
-    let yes:i64 = ir_edge(current,0,ir_open_block());
+    _ = ir_emit(IRInst(IR_TEST,get(C_IR_LAST),0,0,2),site,site);
+    _ = ir_edge(current,0,ir_open_block());
     return current;
 }
 fn ir_else(test:i64, returns:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     var last:i64 = get(C_IR_BLOCK);
     if returns != 0 { last = 0; }
-    let no:i64 = ir_edge(test,1,ir_open_block());
+    _ = ir_edge(test,1,ir_open_block());
     return last;
 }
 fn ir_join(test:i64, then_end:i64, returns:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     let last:i64 = get(C_IR_BLOCK);
     let join:i64 = ir_open_block();
-    var ignored:i64 = 0;
-    if returns == 0 { ignored = ir_edge(last,0,join); }
-    if test > 0 { ignored = ir_edge(test,1,join); }
-    ignored = ir_edge(then_end,0,join);
+    if returns == 0 { _ = ir_edge(last,0,join); }
+    if test > 0 { _ = ir_edge(test,1,join); }
+    _ = ir_edge(then_end,0,join);
     return ir_emit(IRInst(IR_JOIN,0,0,0,0),here(),here());
 }
 
@@ -128,19 +127,19 @@ fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64, lower:i64)->i64 {
     }
     let pre:i64 = get(C_IR_BLOCK);
     let head:i64 = ir_open_block();
-    let entry:i64 = ir_edge(pre,0,head);
+    _ = ir_edge(pre,0,head);
     let site:i64 = here();
     var upper:i64 = 0;
     if step == 0 { upper = get(C_IR_LAST); }
     let loop_id:i64 = ir_emit(IRInst(IR_LOOP,lower,upper,lhs,1),site,key);
     if loop_id == 0 { return 0; }
     let aux:i64 = ir_loop_info(loop_id);
-    var ignored:i64 = put(aux,get(C_IR_LOOP));
-    ignored = put(aux+1,rhs);
-    ignored = put(aux+2,step);
-    ignored = put(aux+3,get(C_ACTIVE_LOCALS));
-    ignored = put(C_IR_LOOP,loop_id);
-    ignored = ir_edge(head,0,ir_open_block());
+    _ = put(aux,get(C_IR_LOOP));
+    _ = put(aux+1,rhs);
+    _ = put(aux+2,step);
+    _ = put(aux+3,get(C_ACTIVE_LOCALS));
+    _ = put(C_IR_LOOP,loop_id);
+    _ = ir_edge(head,0,ir_open_block());
     return loop_id;
 }
 
@@ -150,13 +149,12 @@ fn ir_leave_loop(loop_id:i64, terminal:i64)->i64 {
     let info:IRInfo = ir_info(loop_id);
     let last:i64 = get(C_IR_BLOCK);
     let latch:i64 = ir_open_block();
-    var ignored:i64 = 0;
-    if terminal == 0 { ignored = ir_edge(last,0,latch); }
+    if terminal == 0 { _ = ir_edge(last,0,latch); }
     let end:i64 = ir_emit(IRInst(IR_NEXT,0,0,loop_id,0),here(),here());
-    ignored = ir_edge(latch,0,info.block);
-    ignored = put(aux+4,end);
-    ignored = put(aux+5,here());
-    ignored = put(C_IR_LOOP,get(aux));
-    ignored = ir_edge(info.block,1,ir_open_block());
+    _ = ir_edge(latch,0,info.block);
+    _ = put(aux+4,end);
+    _ = put(aux+5,here());
+    _ = put(C_IR_LOOP,get(aux));
+    _ = ir_edge(info.block,1,ir_open_block());
     return end;
 }

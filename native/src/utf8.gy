@@ -60,7 +60,7 @@ fn read_character(first:i64, index:i64)->i64 {
         }
     }
     if peek(p) != 39 { return fault(109,first); }
-    let set:i64 = put(auxiliary(index),c);
+    _ = put(auxiliary(index),c);
     return p+1;
 }
 
@@ -78,9 +78,9 @@ fn escape_byte(c: i64) -> i64 {
 // Final record = u32 byte length, u32 scalar count, UTF-8, u32 scalars.
 // All integers are little endian. x64 accepts these unaligned loads.
 fn store32(p: i64, v: i64) -> i64 {
-    var ignored: i64 = pool_put(p, v % 256);
-    ignored = pool_put(p + 1, v / 256 % 256);
-    ignored = pool_put(p + 2, v / 65536 % 256);
+    _ = pool_put(p, v % 256);
+    _ = pool_put(p + 1, v / 256 % 256);
+    _ = pool_put(p + 2, v / 65536 % 256);
     return pool_put(p + 3, v / 16777216 % 256);
 }
 
@@ -113,14 +113,14 @@ fn intern(first: i64, size: i64, count: i64) -> i64 {
     let record: i64 = get(C_TEXT_POOL_TOP);
     let end: i64 = record + 8 + size + 4 * count;
     if end > 16384 { return fault(407, first); }
-    var ignored: i64 = store32(record, size);
-    ignored = store32(record + 4, count);
+    _ = store32(record, size);
+    _ = store32(record + 4, count);
     let raw: i64 = record + 8;
     var i: i64 = 0;
     var out: i64 = raw + size;
     while i < size {
         let lead: i64 = pool_at(16384 + i);
-        ignored = pool_put(raw + i, lead);
+        _ = pool_put(raw + i, lead);
         i = i + 1;
         var v: i64 = lead;
         if lead >= 194 { v = lead % 32; }
@@ -128,16 +128,16 @@ fn intern(first: i64, size: i64, count: i64) -> i64 {
         if lead >= 240 { v = lead % 8; }
         while i < size && pool_at(16384 + i) >= 128 && pool_at(16384 + i) < 192 {
             let trail: i64 = pool_at(16384 + i);
-            ignored = pool_put(raw + i, trail);
+            _ = pool_put(raw + i, trail);
             v = v * 64 + trail % 64;
             i = i + 1;
         }
         if out + 4 > end { return fault(501, first); }
-        ignored = store32(out, v);
+        _ = store32(out, v);
         out = out + 4;
     }
     if out != end { return fault(501, first); }
-    ignored = put(C_TEXT_POOL_TOP, end);
+    _ = put(C_TEXT_POOL_TOP, end);
     return record;
 }
 
@@ -147,7 +147,6 @@ fn read_string(first: i64, index: i64) -> i64 {
     var p: i64 = first + 1;
     var size: i64 = 0;
     var count: i64 = 0;
-    var ignored: i64 = 0;
     while peek(p) != 34 {
         var c: i64 = peek(p);
         if c < 0 { return fault(106, first); }
@@ -162,13 +161,13 @@ fn read_string(first: i64, index: i64) -> i64 {
         }
         if c < 128 || c >= 192 { count = count + 1; }
         if 8 + size + 1 + 4 * count > 16384 { return fault(407, first); }
-        ignored = pool_put(16384 + size, c);
+        _ = pool_put(16384 + size, c);
         size = size + 1;
         p = p + 1;
     }
     let offset: i64 = intern(first, size, count);
     if offset < 0 { return offset; }
-    ignored = put(C_USE_TEXT, 1);
-    ignored = put(auxiliary(index), offset);
+    _ = put(C_USE_TEXT, 1);
+    _ = put(auxiliary(index), offset);
     return p + 1;
 }

@@ -15,7 +15,7 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     if id == 121 || id == 125 || id == 127 { count = 3; }
     var expected:i64 = 4098;
     if id >= 123 { expected = 4099; }
-    var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, count); }
     let start:i64 = here();
     if kind() != 1 || (tk(start + 1) != 44 && tk(start + 1) != 41) {
@@ -23,17 +23,17 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     }
     let local:i64 = find_local(start);
     if local < 0 {
-        ignored = expect_at(start, expected);
+        _ = expect_at(start, expected);
         return fail_at(303, start);
     }
     let actual:i64 = get(binding(local) + 1);
     if actual != expected { return mismatch(start, expected, actual, (name << 32)+ 1); }
     if get(C_IMAGE_LAYOUT) != 2 { return fault(501, 0); }
     let types:OwnerTypes = owner_types(local);
-    if collection_mutator(id) { ignored = life_write(local); }
-    ignored = advance();
-    ignored = move_word(0,local_place(local),true);
-    ignored = save_temp(level);
+    if collection_mutator(id) { _ = life_write(local); }
+    _ = advance();
+    _ = move_word(0,local_place(local),true);
+    _ = save_temp(level);
     // Keep the descriptor itself across nested calls. Read the current
     // payload only after evaluating all operands from left to right.
     var second:i64 = types.key;
@@ -42,11 +42,11 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     if args < 0 { return args; }
     if kind() == 44 { return arity_error(name,count); }
     if !take(41) { return missing(); }
-    ignored = pass_arguments(count,level,0);
-    if id == 117 || id == 123 { ignored = x64_address(HX_LD,0,1,0,true); }
-    else if id == 118 { ignored = vector_access(name,false); }
-    else if id == 121 && scalar_type(types.element) { ignored = vector_access(name,true); }
-    else { ignored = service_invoke(id - 104, name); }
+    _ = pass_arguments(count,level,0);
+    if id == 117 || id == 123 { _ = x64_address(HX_LD,0,1,0,true); }
+    else if id == 118 { _ = vector_access(name,false); }
+    else if id == 121 && scalar_type(types.element) { _ = vector_access(name,true); }
+    else { _ = service_invoke(id - 104, name); }
     if id == 118 || id == 119 || id == 124 || id == 125 {
         return capture_result(types.element, name);
     }
@@ -70,39 +70,39 @@ fn owner_types(slot:i64)->OwnerTypes {
 fn owner_checkpoint(enter:bool)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return 0; }
     if enter {
-        let read:i64 = x64_mem(139,10,15,K_OWNER_CURSOR_OFFSET);
+        _ = x64_mem(139,10,15,K_OWNER_CURSOR_OFFSET);
         return x64_mem(137,10,4,K_CALL_OWNER_MARK);
     }
-    let saved:i64 = x64_mem(139,10,4,K_CALL_OWNER_MARK);
+    _ = x64_mem(139,10,4,K_CALL_OWNER_MARK);
     return x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
 }
 
 // Materialize an index exactly once, preserving its descriptor across calls.
 fn owner_index(slot:i64, level:i64, expected:i64)->i64 {
-    var ignored:i64 = put(C_TOKEN_CURSOR, here() + 2);
-    ignored = move_word(0,local_place(slot),true);
-    ignored = save_temp(level);
+    _ = put(C_TOKEN_CURSOR, here() + 2);
+    _ = move_word(0,local_place(slot),true);
+    _ = save_temp(level);
     let ty:i64 = checked_operand(expected,level + 1,0);
     if ty < 0 { return ty; }
     if !take(93) { return missing(); }
-    ignored = save_temp(level+1);
+    _ = save_temp(level+1);
     return 0;
 }
 // The descriptor is stable across an argument call, the payload may have
 // moved. Aggregate writes still need the deep-copy service.
 fn vector_access(site:i64,write:bool)->i64 {
-    var x:i64 = checked_index(1,2,site);
-    x = x64_address(HX_LD,0,1,16,true);
+    _ = checked_index(1,2,site);
+    _ = x64_address(HX_LD,0,1,16,true);
     if write { return x64_indexed(HX_ST,8,0,2,0); }
     return x64_indexed(HX_LD,0,0,2,0);
 }
 fn owner_fetch(level:i64, site:i64, table:bool, zero:bool)->i64 {
-    var ignored:i64 = move_word(1,temp_place(level),false);
-    ignored = move_word(2,temp_place(level+1),false);
+    _ = move_word(1,temp_place(level),false);
+    _ = move_word(2,temp_place(level+1),false);
     if !table { return vector_access(site,false); }
     if !zero { return service_invoke(20,site); }
-    ignored = x64_lit(0,0);
-    ignored = move_word(8,0,false);
+    _ = x64_lit(0,0);
+    _ = move_word(8,0,false);
     return service_invoke(21,site);
 }
 fn owner_read(slot:i64, level:i64)->i64 {
@@ -110,7 +110,7 @@ fn owner_read(slot:i64, level:i64)->i64 {
     let types:OwnerTypes = owner_types(slot);
     let status:i64 = owner_index(slot,level,types.key);
     if status < 0 { return status; }
-    let read:i64 = owner_fetch(level,site,types.table,false);
+    _ = owner_fetch(level,site,types.table,false);
     return capture_result(types.element,site);
 }
 
@@ -119,39 +119,38 @@ fn owner_read(slot:i64, level:i64)->i64 {
 fn owner_update(slot:i64, name:i64)->i64 {
     let types:OwnerTypes = owner_types(slot);
     let site:i64 = here() + 1;
-    var ignored:i64 = 0;
     if tk(site) == 264 && !types.table {
-        ignored = put(C_TOKEN_CURSOR,name + 2);
+        _ = put(C_TOKEN_CURSOR,name + 2);
         let actual:i64 = checked_operand(types.element,0,0);
         if actual < 0 { return actual; }
         if !terminator() { return missing(); }
-        ignored = move_word(2,0,false);
-        ignored = move_word(1,local_place(slot),true);
-        ignored = service_invoke(16,site);
+        _ = move_word(2,0,false);
+        _ = move_word(1,local_place(slot),true);
+        _ = service_invoke(16,site);
         return 0;
     }
     if tk(site) != 91 { return fail_at(334,name); }
     let status:i64 = owner_index(slot,0,types.key);
     if status < 0 { return status; }
     if kind() == 46 {
-        ignored = owner_fetch(0,site,types.table,false);
+        _ = owner_fetch(0,site,types.table,false);
         if types.table { return edit_field(types.element,2,-1); }
         return edit_field(types.element,2,site);
     }
     let op:i64 = member_update(types.element);
     if op < 0 { return op; }
-    if op != 0 { ignored = owner_fetch(0,site,types.table,true); }
+    if op != 0 { _ = owner_fetch(0,site,types.table,true); }
     let value:i64 = store_operand(op,types.element,3);
     if value < 0 { return value; }
-    ignored = move_word(8,0,false);
-    ignored = move_word(1,temp_place(0),false);
-    ignored = move_word(2,temp_place(1),false);
+    _ = move_word(8,0,false);
+    _ = move_word(1,temp_place(0),false);
+    _ = move_word(2,temp_place(1),false);
     if types.table {
-        ignored = service_invoke(23,site);
+        _ = service_invoke(23,site);
     } else if scalar_type(types.element) {
-        ignored = vector_access(site,true);
+        _ = vector_access(site,true);
     } else {
-        ignored = service_invoke(17,site);
+        _ = service_invoke(17,site);
     }
     return 0;
 }
@@ -166,17 +165,17 @@ fn argument_fits(want:i64,actual:i64)->bool {
 }
 fn byte_allocation(name:i64,level:i64)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return -591; }
-    var x:i64 = put(C_TOKEN_CURSOR,name+2);
+    _ = put(C_TOKEN_CURSOR,name+2);
     if kind() == 41 { return arity_error(name,1); }
     let ty:i64 = checked_operand(1,level+1,(name << 32)+1);
     if ty < 0 { return ty; }
     if kind() == 44 { return arity_error(name,1); }
     if !take(41) { return missing(); }
-    x = ir_effect(name);
-    x = life_effect(REGION_BYTES,-1,0);
-    x = move_word(1,0,false);
-    x = service_invoke(K_BYTES_NEW,name);
-    x = put(C_FRESH_VIEW,name+1);
+    _ = ir_effect(name);
+    _ = life_effect(REGION_BYTES,-1,0);
+    _ = move_word(1,0,false);
+    _ = service_invoke(K_BYTES_NEW,name);
+    _ = put(C_FRESH_VIEW,name+1);
     return K_MUT_BYTES;
 }
 fn byte_store(slot:i64,name:i64)->i64 {
@@ -188,15 +187,14 @@ fn byte_store(slot:i64,name:i64)->i64 {
     if status < 0 { return status; }
     if !take(61) { return missing(); }
     let ty:i64 = checked_operand(1,2,0);
-    var x:i64 = 0;
     if ty < 0 { return ty; }
     if !terminator() { return missing(); }
-    x = move_word(8,0,false);
-    x = move_word(1,temp_place(0),false);
-    x = move_word(2,temp_place(1),false);
-    x = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),K_MUT_BYTES),name,bracket);
-    x = checked_index(1,2,bracket);
-    x = checked_byte(8,bracket);
-    x = x64_indexed(HX_ST8,8,1,2,8);
+    _ = move_word(8,0,false);
+    _ = move_word(1,temp_place(0),false);
+    _ = move_word(2,temp_place(1),false);
+    _ = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),K_MUT_BYTES),name,bracket);
+    _ = checked_index(1,2,bracket);
+    _ = checked_byte(8,bracket);
+    _ = x64_indexed(HX_ST8,8,1,2,8);
     return 0;
 }

@@ -2,17 +2,17 @@
 // run once in source order. A value error can precede the outer R007.
 // No user CALL occurs between the bounds check and the final store.
 fn replacement_error(name: i64) -> i64 {
-    let where:i64 = x64_movabs(1,location(pos(name)));
+    _ = x64_movabs(1,location(pos(name)));
     return fix(x64_branch(-2),address(11));
 }
 
 fn replacement_call(name: i64, level: i64) -> i64 {
     if get(C_HAS_FRAME_STORAGE) == 0 {
         // Also select a valid layout for malformed calls without brackets.
-        let arrays: i64 = put(C_USE_ARRAYS, 1);
+        _ = put(C_USE_ARRAYS, 1);
         return -599;
     }
-    var ignored: i64 = put(C_TOKEN_CURSOR, name + 2);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 3); }
     let source: i64 = here();
     let ty: i64 = expression(1, level + 1);
@@ -21,16 +21,16 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     if kind() == 41 { return arity_error(name, 3); }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, 3); }
-    ignored = save_temp(level);
+    _ = save_temp(level);
 
     let index_type: i64 = checked_operand(1,level + 2,(name << 32)+ 2);
     if index_type < 0 { return index_type; }
     if kind() == 41 { return arity_error(name, 3); }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, 3); }
-    ignored = save_temp(level+1);
+    _ = save_temp(level+1);
 
-    let value: i64 = here();
+    _ = here();
     let element:i64 = element_type(ty);
     let value_type: i64 = checked_operand(element,level + 3,(name << 32)+ 3);
     if value_type < 0 { return value_type; }
@@ -43,39 +43,39 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     if out < 0 { return out; }
     if aggregate_words(ty) == 0 {
         // No valid index. Emit no copy and no element store at all.
-        ignored = replacement_error(name);
+        _ = replacement_error(name);
         return ty;
     }
     // Form R8=value, R9=index, R10=index and RAX=source. Neither source
     // nor index is recomputed even if the value expression makes calls.
-    ignored = restore_temp(level+1);
-    ignored = move_word(8,10,false);
-    ignored = move_word(9,0,false);
-    ignored = restore_temp(level);
+    _ = restore_temp(level+1);
+    _ = move_word(8,10,false);
+    _ = move_word(9,0,false);
+    _ = restore_temp(level);
     if record_array(ty) {
-        ignored = snapshot(out,ty);
-        ignored = x64_rr(137,10,9);
-        ignored = record_address(ty,name);
-        ignored = x64_rr(137,11,0);
-        ignored = x64_rr(137,0,8);
-        ignored = fill_words(record_stride(ty),true);
-        ignored = x64_frame(out);
-        ignored = x64_rr(137,0,11);
+        _ = snapshot(out,ty);
+        _ = x64_rr(137,10,9);
+        _ = record_address(ty,name);
+        _ = x64_rr(137,11,0);
+        _ = x64_rr(137,0,8);
+        _ = fill_words(record_stride(ty),true);
+        _ = x64_frame(out);
+        _ = x64_rr(137,0,11);
         return ty;
     }
     let safe: i64 = index_guard(false);
-    ignored = replacement_error(name);
-    ignored = fix(safe, pc());
+    _ = replacement_error(name);
+    _ = fix(safe, pc());
 
     // Mutable array locals have distinct private records in .gwork, even
     // when initialized by a constant. No caller or saved value aliases one.
     // After evaluating the new value and bounds, reuse the same destination.
     if name == get(C_REPLACE_SITE) && boundary(here()) && fast_pass() {
-        ignored = put(C_STORED_DIRECT, 1);
+        _ = put(C_STORED_DIRECT, 1);
     } else {
-        ignored = snapshot(out, ty);
+        _ = snapshot(out, ty);
     }
-    ignored = x64_indexed(HX_ST,8,0,9,8);
+    _ = x64_indexed(HX_ST,8,0,9,8);
     return ty;
 }
 
@@ -85,9 +85,9 @@ fn replacement_call(name: i64, level: i64) -> i64 {
 fn store_element(name:i64, slot:i64)->i64 {
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
     let bracket:i64 = name + 1;
-    var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
-    ignored = move_word(0,local_place(slot),true);
-    ignored = save_temp(0);
+    _ = put(C_TOKEN_CURSOR, name + 2);
+    _ = move_word(0,local_place(slot),true);
+    _ = save_temp(0);
     let it:i64 = checked_operand(1,1,0);
     if it < 0 { return it; }
     if !take(93) { return missing(); }
@@ -95,17 +95,17 @@ fn store_element(name:i64, slot:i64)->i64 {
     let element:i64 = element_type(array);
     let op:i64 = member_update(element);
     if op < 0 { return op; }
-    ignored = save_temp(1);
+    _ = save_temp(1);
     var level:i64 = 2;
     if op != 0 {
         // Read-modify-write checks the index before evaluating the RHS.
         // Save the old element across arbitrary calls. The private array
         // cannot be rebound by an expression, so one guard is sufficient.
-        ignored = restore_temp(0);
+        _ = restore_temp(0);
         let read_ok:i64 = index_guard(false);
-        ignored = replacement_error(bracket);
-        ignored = fix(read_ok, pc());
-        ignored = index_read(false);
+        _ = replacement_error(bracket);
+        _ = fix(read_ok, pc());
+        _ = index_read(false);
         level = 3;
     }
     let value:i64 = store_operand(op,element,level);
@@ -114,16 +114,16 @@ fn store_element(name:i64, slot:i64)->i64 {
         if op != 0 { return 0; }
         return replacement_error(bracket);
     }
-    ignored = restore_temp(1);
-    ignored = move_word(8,10,false);
-    ignored = move_word(9,0,false);
-    ignored = restore_temp(0);
+    _ = restore_temp(1);
+    _ = move_word(8,10,false);
+    _ = move_word(9,0,false);
+    _ = restore_temp(0);
     if op == 0 {
         let safe:i64 = index_guard(false);
-        ignored = replacement_error(bracket);
-        ignored = fix(safe, pc());
+        _ = replacement_error(bracket);
+        _ = fix(safe, pc());
     }
-    ignored = x64_indexed(HX_ST,8,0,9,8);
+    _ = x64_indexed(HX_ST,8,0,9,8);
     return 0;
 }
 
@@ -132,7 +132,7 @@ fn store_element(name:i64, slot:i64)->i64 {
 // exact closing delimiter and absence of a postfix before the last store.
 // The same record budget is charged on every profile, including this one.
 fn record_destination(name: i64, slot: i64, first: i64) -> i64 {
-    let reset: i64 = put(C_STORED_DIRECT, 0);
+    _ = put(C_STORED_DIRECT, 0);
     if array_kind(get(binding(slot) + 1)) && builtin_call(first, 17) {
         if tk(first + 2) == 1 && tk(first + 3) == 44 && same(first + 2, name) {
             return put(C_REPLACE_SITE, first);

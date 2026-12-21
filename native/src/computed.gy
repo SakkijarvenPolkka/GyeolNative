@@ -20,7 +20,7 @@ fn reserve_array(n: i64, site: i64) -> i64 {
     if n < 0 || n > 2048 { return fail_at(409, site); }
     let start: i64 = get(C_FRAME_WORDS_USED);
     if frame_used() + 1 + n > K_FRAME_WORDS { return fail_at(410, site); }
-    let ignored: i64 = put(C_FRAME_WORDS_USED, start + 1 + n);
+    _ = put(C_FRAME_WORDS_USED, start + 1 + n);
     return start;
 }
 
@@ -28,31 +28,31 @@ fn reserve_array(n: i64, site: i64) -> i64 {
 // Keep one generator for record snapshots, zeroing, and array fills.
 fn fill_words(count:i64,copy:bool)->i64 {
     if count < 0 || count > 2049 || (copy && count == 0) { return x64_byte(-1); }
-    var x:i64 = x64_movabs(10,count);
-    x = move_word(1,0,false);
-    x = move_word(0,11,false);
+    _ = x64_movabs(10,count);
+    _ = move_word(1,0,false);
+    _ = move_word(0,11,false);
     var empty:i64 = 0;
     if !copy {
-        x = x64_address(HX_ST,10,11,0,true);
-        x = x64_rr(133,10,10);
+        _ = x64_address(HX_ST,10,11,0,true);
+        _ = x64_rr(133,10,10);
         empty = x64_branch(4);
     }
     let top:i64 = x64_pc();
     if copy {
-        x = x64_address(HX_LD,2,1,0,true);
-        x = x64_address(HX_ST,2,11,0,true);
-        x = x64_alu(0,1,8);
+        _ = x64_address(HX_LD,2,1,0,true);
+        _ = x64_address(HX_ST,2,11,0,true);
+        _ = x64_alu(0,1,8);
     }
-    x = x64_alu(0,11,8);
-    if !copy { x = x64_address(HX_ST,1,11,0,true); }
-    x = x64_alu(5,10,1);
-    x = x64_patch(x64_branch(5),top);
-    if !copy { x = x64_patch(empty,x64_pc()); }
+    _ = x64_alu(0,11,8);
+    if !copy { _ = x64_address(HX_ST,1,11,0,true); }
+    _ = x64_alu(5,10,1);
+    _ = x64_patch(x64_branch(5),top);
+    if !copy { _ = x64_patch(empty,x64_pc()); }
     return x64_pc();
 }
 
 fn seal_value()->i64 {
-    let write:i64 = x64_address(HX_ST,0,11,0,true);
+    _ = x64_address(HX_ST,0,11,0,true);
     return move_word(0,11,false);
 }
 
@@ -60,8 +60,8 @@ fn seal_value()->i64 {
 // Source and destination are disjoint or exactly the same binding.
 // No call occurs from receiving RAX until the last word has been copied.
 fn snapshot(start: i64, ty: i64) -> i64 {
-    var ignored: i64 = x64_frame(start);
-    ignored = fill_words(aggregate_words(ty)+1,true);
+    _ = x64_frame(start);
+    _ = fill_words(aggregate_words(ty)+1,true);
     return ty;
 }
 
@@ -77,13 +77,13 @@ fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
     if fresh && get(C_FRESH_STORAGE) != 0 {
         // The complete RHS was a fresh large literal evaluated into its
         // own activation record. No earlier source expression owns it.
-        let transferred:i64 = put(local_array_entry(slot), get(C_FRESH_STORAGE) - 1);
+        _ = put(local_array_entry(slot), get(C_FRESH_STORAGE) - 1);
         return ty;
     }
     if fresh {
         let out: i64 = reserve_array(aggregate_words(ty), site);
         if out < 0 { return out; }
-        let ignored: i64 = put(local_array_entry(slot), out);
+        _ = put(local_array_entry(slot), out);
     }
     return snapshot(get(local_array_entry(slot)), ty);
 }
@@ -119,22 +119,21 @@ fn initializer_shape(first: i64) -> i64 {
 // The repeated initializer is evaluated once even for an empty array.
 // For records R8 holds the original and R11 advances by one stride.
 fn repeat_value(out:i64,count:i64,width:i64,record:bool)->i64 {
-    var ignored:i64 = 0;
     if !record {
-        ignored = x64_frame(out);
+        _ = x64_frame(out);
         return fill_words(count,false);
     }
     if count > 0 {
-        ignored = move_word(8,0,false);
-        ignored = x64_movabs(0,count);
-        ignored = move_word(9,0,false);
-        ignored = x64_frame(out+1);
+        _ = move_word(8,0,false);
+        _ = x64_movabs(0,count);
+        _ = move_word(9,0,false);
+        _ = x64_frame(out+1);
         let top:i64 = pc();
-        ignored = x64_rr(137,0,8);
-        ignored = fill_words(width,true);
-        ignored = x64_rr(131,9,5);
-        ignored = x64_byte(1);
-        ignored = fix(x64_branch(5),top);
+        _ = x64_rr(137,0,8);
+        _ = fill_words(width,true);
+        _ = x64_rr(131,9,5);
+        _ = x64_byte(1);
+        _ = fix(x64_branch(5),top);
     }
     return 0;
 }
@@ -147,9 +146,9 @@ fn array_literal(level:i64)->i64 {
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
     if n < 0 { return n; }
     let repeat:bool = n == 0;
-    var ignored:i64 = advance();
+    _ = advance();
     let start:i64 = here();
-    ignored = expect_at(start,0);
+    _ = expect_at(start,0);
     let head:i64 = expression(1,level+1);
     if head < 0 { return head; }
     let record:bool = is_record(head);
@@ -164,7 +163,7 @@ fn array_literal(level:i64)->i64 {
     if record { width = record_stride(ty); }
     let out:i64 = reserve_array(width*n,first);
     if out < 0 { return out; }
-    if repeat { ignored = repeat_value(out,n,width,record); }
+    if repeat { _ = repeat_value(out,n,width,record); }
     else {
         var i:i64 = 0;
         while i < n {
@@ -174,21 +173,21 @@ fn array_literal(level:i64)->i64 {
                 if next < 0 { return next; }
             }
             // Recreate the destination after any calls in this element.
-            ignored = x64_frame(out+1+width*i);
-            if record { ignored = fill_words(width,true); }
-            else { ignored = x64_address(HX_ST,0,11,0,true); }
+            _ = x64_frame(out+1+width*i);
+            if record { _ = fill_words(width,true); }
+            else { _ = x64_address(HX_ST,0,11,0,true); }
             i = i+1;
         }
         if !take(93) { return missing(); }
     }
     // Scalar repeats already installed the length as part of their fill.
     if !repeat || record {
-        ignored = x64_movabs(0,n);
-        ignored = x64_frame(out);
-        ignored = seal_value();
+        _ = x64_movabs(0,n);
+        _ = x64_frame(out);
+        _ = seal_value();
     }
     if (record || n > 1023) && first == get(C_INITIALIZER) && boundary(here()) {
-        ignored = put(C_FRESH_STORAGE,out+1);
+        _ = put(C_FRESH_STORAGE,out+1);
     }
     return ty;
 }

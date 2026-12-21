@@ -42,11 +42,14 @@ HOST={1:'peek',
       25:'move_code'}
 EXPORTS={0:'parse_program',18:'source_index',19:'local_offset',20:'diagnostic_location',21:'link_self',28:'describe'}
 
-TOKEN=re.compile(r'\s+|//[^\r\n]*|[a-zA-Z_][a-zA-Z_0-9]*|[0-9]+|->|==|!=|<=|>=|&&|\|\||>>>|<<|>>|[.(){}:;,=<>+*/%!&|^~-]')
+TOKEN=re.compile(r'\s+|//[^\r\n]*|[a-zA-Z_][a-zA-Z_0-9]*|0[xX][a-fA-F0-9]+|[0-9]+|->|==|!=|<=|>=|&&|\|\||>>>|<<|>>|[.(){}:;,=<>+*/%!&|^~-]')
 NAME=re.compile(r'[a-zA-Z_][a-zA-Z_0-9]*')
 ORDER={'||':1,'&&':2,'==':3,'!=':3,'<':4,'>':4,'<=':4,'>=':4,'|':5,'^':6,'&':7,'<<':8,'>>':8,'>>>':8,'+':9,'-':9,'*':10,'/':10,'%':10}
 COMPARE={'==':cc.equal,'!=':cc.notEqual,'<':cc.less,'>':cc.greater,'<=':cc.lessEqual,'>=':cc.greaterEqual}
 SAVED=[B,SI,DI,R12,R13,R14,BP]
+
+def integer(token):
+    return int(token,16 if token[:2].lower()=='0x' else 10)
 
 def tokens(path):
     text=path.read_text('utf-8-sig')
@@ -86,8 +89,8 @@ class Parser:
                 name=self.name(); self.require('=')
                 sign=-1 if self.take('-') else 1
                 token=self.pop(); self.require(';')
-                self.need(token.isdigit() and name not in self.constants,'invalid constant')
-                value=int(token)*sign
+                self.need(token[0].isdigit() and name not in self.constants,'invalid constant')
+                value=integer(token)*sign
                 self.need(-(1<<63)<=value<(1<<63),'constant too large')
                 self.constants[name]=value
                 continue
@@ -196,7 +199,11 @@ class Emitter(Parser):
                 return yes_returns and no_returns
             a.mark(no)
         else:
-            n=self.name(); self.need(n in self.env,'unknown binding')
+            n=self.name()
+            if n=='_' and n not in self.env and n not in self.constants:
+                self.require('='); self.expr(); self.require(';')
+                return False
+            self.need(n in self.env,'unknown binding')
             index,ty,mutable=self.env[n]; self.need(mutable,'immutable binding')
             self.require('='); self.need(self.expr()==ty,'assignment type mismatch')
             self.require(';'); a.store(SP,stack(index),A)
@@ -233,9 +240,9 @@ class Emitter(Parser):
             return ty
         if t in ('true','false'):
             a.imm(A,int(t=='true')); return 'bool'
-        if t.isdigit():
-            self.need(int(t)<2**63,'literal outside seed range')
-            a.imm(A,int(t)); return 'i64'
+        if t[0].isdigit():
+            self.need(integer(t)<2**63,'literal outside seed range')
+            a.imm(A,integer(t)); return 'i64'
         if self.take('('):
             if t in self.records:
                 first=self.reserve(t)

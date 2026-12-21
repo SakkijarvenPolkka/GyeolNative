@@ -9,13 +9,12 @@ fn pending(base:i64)->bool { return get(base + 2) == 8192; }
 // Cell 108 records the last active node for unwinding a failed chain.
 fn infer_from(root:i64)->i64 {
     var id:i64 = root;
-    var ignored:i64 = 0;
     while id >= 0 {
         let base:i64 = signature(id);
         let state:i64 = inference_entry(id);
         if get(state) == 0 {
-            ignored = put(state, 1);
-            ignored = put(state + 1, get(base + 3) + 1);
+            _ = put(state, 1);
+            _ = put(state + 1, get(base + 3) + 1);
         }
         var at:i64 = get(state + 1);
         let end:i64 = get(base + 23);
@@ -30,32 +29,32 @@ fn infer_from(root:i64)->i64 {
         if child >= 0 {
             let next:i64 = inference_entry(child);
             if get(next) == 3 {
-                ignored = put(C_DFS_NODE, id + 1);
+                _ = put(C_DFS_NODE, id + 1);
                 return -592;
             }
             if get(next) == 1 {
-                ignored = put(C_DFS_NODE, id + 1);
+                _ = put(C_DFS_NODE, id + 1);
                 if get(C_DIAGNOSTIC_MODE) == 1 {
-                    ignored = put(C_RECOVER_FN, id + 1);
-                    ignored = put(C_STATEMENT_START, 0);
+                    _ = put(C_RECOVER_FN, id + 1);
+                    _ = put(C_STATEMENT_START, 0);
                 }
                 return fail_at(333, at - 1);
             }
-            ignored = put(state + 1, at);
-            ignored = put(next + 2, id + 1);
+            _ = put(state + 1, at);
+            _ = put(next + 2, id + 1);
             id = child;
         } else {
             // Lower one body into a disposable slot. The release pass
             // still validates all paths, layouts, budgets and call edges.
-            ignored = put(C_ARRAY_POOL_TOP, 0);
-            ignored = put(C_NEXT_ENTRY, packed_first());
-            if get(C_DIAGNOSTIC_MODE) == 1 { ignored = put(C_RECOVER_FN, id + 1); }
+            _ = put(C_ARRAY_POOL_TOP, 0);
+            _ = put(C_NEXT_ENTRY, packed_first());
+            if get(C_DIAGNOSTIC_MODE) == 1 { _ = put(C_RECOVER_FN, id + 1); }
             let status:i64 = lower(id);
             if status < 0 {
-                ignored = put(C_DFS_NODE, id + 1);
+                _ = put(C_DFS_NODE, id + 1);
                 return status;
             }
-            ignored = put(state, 2);
+            _ = put(state, 2);
             id = get(state + 2) - 1;
         }
     }
@@ -63,11 +62,11 @@ fn infer_from(root:i64)->i64 {
 }
 
 fn clear_inference()->i64 {
-    var ignored:i64 = put(C_DFS_NODE, 0);
+    _ = put(C_DFS_NODE, 0);
     var i:i64 = 0;
     while i < get(C_FUNCTION_COUNT) {
-        ignored = put(inference_entry(i), 0);
-        ignored = put(inference_entry(i) + 2, 0);
+        _ = put(inference_entry(i), 0);
+        _ = put(inference_entry(i) + 2, 0);
         i = i + 1;
     }
     return 0;
@@ -77,9 +76,9 @@ fn clear_inference()->i64 {
 // incompatible. Finish independent components in scratch space, then
 // replay the first failing root once. Never emit a partial build.
 fn infer_results()->i64 {
-    var ignored:i64 = put(C_RESOLVE_PASS, 0);
+    _ = put(C_RESOLVE_PASS, 0);
     if open_image(149) != 0 { return fault(501, 0); }
-    ignored = clear_inference();
+    _ = clear_inference();
     var first:i64 = -1;
     var i:i64 = 0;
     while i < get(C_FUNCTION_COUNT) {
@@ -89,7 +88,7 @@ fn infer_results()->i64 {
                 // Layout retries and hard limits belong to the caller.
                 let code:i64 = (-status) % 1000;
                 if code >= 400 && status != -592 {
-                    ignored = put(C_SUPPRESS_CANDIDATES, 0);
+                    _ = put(C_SUPPRESS_CANDIDATES, 0);
                     return status;
                 }
                 if first < 0 {
@@ -97,28 +96,28 @@ fn infer_results()->i64 {
                     if get(C_DIAGNOSTIC_MODE) == 0 && code != 306 { return status; }
                     first = i;
                 }
-                ignored = put(C_SUPPRESS_CANDIDATES, 1);
+                _ = put(C_SUPPRESS_CANDIDATES, 1);
                 var node:i64 = get(C_DFS_NODE);
                 while node > 0 {
                     let state:i64 = inference_entry(node - 1);
-                    ignored = put(state, 3);
+                    _ = put(state, 3);
                     node = get(state + 2);
                 }
-                ignored = reset_scratch();
+                _ = reset_scratch();
             }
         }
         i = i + 1;
     }
     if first >= 0 {
-        ignored = put(C_SUPPRESS_CANDIDATES, 0);
-        ignored = clear_inference();
-        ignored = reset_scratch();
+        _ = put(C_SUPPRESS_CANDIDATES, 0);
+        _ = clear_inference();
+        _ = reset_scratch();
         if open_image(149) != 0 { return fault(501, 0); }
         let failed:i64 = infer_from(first);
         if failed >= 0 || failed == -592 { return fault(501, 0); }
         return failed;
     }
-    ignored = put(C_INFER_RESULTS, 0);
+    _ = put(C_INFER_RESULTS, 0);
     return 0;
 }
 
@@ -190,17 +189,16 @@ fn return_value(tail:bool)->i64 {
     let first:i64 = here();
     let want:i64 = get(C_CURRENT_RESULT);
     var ty:i64 = 0;
-    var ignored:i64 = 0;
-    if get(C_TAIL_ENABLED) != 0 { ignored = put(C_TAIL_PENDING,first); }
+    if get(C_TAIL_ENABLED) != 0 { _ = put(C_TAIL_PENDING,first); }
     if tail || (kind() != 59 && kind() != 125) {
         if want == 0 { return fail_at(317, first); }
-        if want != 8192 { ignored = expect_at(first, want); }
+        if want != 8192 { _ = expect_at(first, want); }
         ty = expression(1, 0);
         if ty < 0 { return ty; }
     }
     if byte_slice(ty) { return fail_at(334,first); }
     if want == 8192 {
-        ignored = put(C_CURRENT_RESULT, ty);
+        _ = put(C_CURRENT_RESULT, ty);
     } else {
         if ty != want {
             if ty == 0 { return fail_at(317, first); }
@@ -218,15 +216,15 @@ fn return_value(tail:bool)->i64 {
     } else {
         if !terminator() { return missing(); }
     }
-    ignored = ir_return(first,ty);
+    _ = ir_return(first,ty);
     if get(C_TAIL_ENABLED) != 0 {
-        ignored = put(C_TAIL_PENDING,0);
+        _ = put(C_TAIL_PENDING,0);
         if get(C_TAIL_CALL) != 0 { return tail_transfer(); }
-        ignored = put(C_TAIL_BASES,get(C_TAIL_BASES)+1);
+        _ = put(C_TAIL_BASES,get(C_TAIL_BASES)+1);
     }
-    ignored = function_text_end();
-    ignored = owner_checkpoint(false);
-    ignored = fix(x64_branch(-1), get(C_RETURN_TARGET));
+    _ = function_text_end();
+    _ = owner_checkpoint(false);
+    _ = fix(x64_branch(-1), get(C_RETURN_TARGET));
     return 1;
 }
 
@@ -234,7 +232,6 @@ fn return_value(tail:bool)->i64 {
 // Expand it to the same formal slots as a:i64,b:i64,ok:bool.
 fn read_formals(base:i64,id:i64)->i64 {
     var count:i64 = 0;
-    var ignored:i64 = 0;
     if kind() == 41 { return 0; }
     var more:bool = true;
     while more {
@@ -244,7 +241,7 @@ fn read_formals(base:i64,id:i64)->i64 {
             let param:i64 = here();
             if id == 0 && count == 4 { return fail_at(308, get(base)); }
             if !take(1) { return missing(); }
-            ignored = put(formal(base, count), param);
+            _ = put(formal(base, count), param);
             count = count + 1;
             names = take(44);
         }
@@ -255,13 +252,13 @@ fn read_formals(base:i64,id:i64)->i64 {
             if ty != 1 && ty != 3 { return fail_at(308, get(base)); }
             if first > 0 && ty != get(base + 5) { return fail_at(308, get(base)); }
             if ty == 3 {
-                ignored = put(C_TEXT_ENTRY, 1);
-                if count > 1 { ignored = put(C_IMAGE_LAYOUT, 1); }
+                _ = put(C_TEXT_ENTRY, 1);
+                if count > 1 { _ = put(C_IMAGE_LAYOUT, 1); }
             }
         }
         var i:i64 = first;
         while i < count {
-            ignored = put(formal(base,i) + 1, ty);
+            _ = put(formal(base,i) + 1, ty);
             i = i + 1;
         }
         more = take(44);

@@ -46,7 +46,6 @@ fn ir_accumulator(begin:i64, end:i64, slot:i64)->bool {
 fn ir_install_builder(begin:i64, end:i64, slot:i64)->i64 {
     let head:IRInfo = ir_info(begin);
     var i:i64 = begin+1;
-    var ignored:i64 = 0;
     // Install the loop key last. A saturated table cannot authorize a
     // partial transformation or a single append outside its parent loop.
     while i < end {
@@ -55,15 +54,15 @@ fn ir_install_builder(begin:i64, end:i64, slot:i64)->i64 {
             let concat:IRInfo = ir_info(ins.left);
             let append_at:i64 = ir_lookup(concat.site,PLAN_APPEND,true);
             if append_at == 0 { return 0; }
-            ignored = put(append_at+4,head.site);
+            _ = put(append_at+4,head.site);
         }
         i = i+1;
     }
     let loop_key:i64 = ir_lookup(head.site,PLAN_BUILDER,true);
     if loop_key == 0 { return 0; }
-    ignored = put(loop_key+4,slot+1);
-    ignored = put(C_IR_BUILDER_NEED,1);
-    ignored = put(C_WANT_OPTIMIZE,1);
+    _ = put(loop_key+4,slot+1);
+    _ = put(C_IR_BUILDER_NEED,1);
+    _ = put(C_WANT_OPTIMIZE,1);
     return 1;
 }
 fn ir_text_loop(begin:i64, words:i64)->i64 {
@@ -82,7 +81,7 @@ fn ir_text_loop(begin:i64, words:i64)->i64 {
             let mark:i64 = alloc_slot(ins.data)+7;
             if get(mark) != visit {
                 if ir_accumulator(begin,end,ins.data) { return ir_install_builder(begin,end,ins.data); }
-                let done:i64 = put(mark,visit);
+                _ = put(mark,visit);
             }
         }
         i = i+1;
@@ -95,8 +94,8 @@ fn ir_loops()->i64 {
     var words:i64 = frame_used();
     while i <= get(C_IR_COUNT) {
         if get(ir_addr(i)) == IR_LOOP {
-            let attempts:i64 = ir_note(9,1);
-            let scheduled:i64 = ir_plan_loop(i);
+            _ = ir_note(9,1);
+            _ = ir_plan_loop(i);
             words = words+5*ir_text_loop(i,words);
         }
         i = i+1;
@@ -106,11 +105,10 @@ fn ir_loops()->i64 {
 fn install_builder_layout()->i64 {
     if get(C_IR_BUILDER_NEED) == 0 { return 0; }
     if get(C_IMAGE_LAYOUT) != 0 && get(C_HAS_FRAME_STORAGE) != 0 { return 0; }
-    var ignored:i64 = 0;
-    if get(C_IMAGE_LAYOUT) == 0 { ignored = put(C_IMAGE_LAYOUT,1); }
-    ignored = put(C_HAS_FRAME_STORAGE,1);
-    ignored = put(C_PACKED_IMAGE,1);
-    ignored = put(C_EXTENDED_TEXT,1);
+    if get(C_IMAGE_LAYOUT) == 0 { _ = put(C_IMAGE_LAYOUT,1); }
+    _ = put(C_HAS_FRAME_STORAGE,1);
+    _ = put(C_PACKED_IMAGE,1);
+    _ = put(C_EXTENDED_TEXT,1);
     return generate(0);
 }
 
@@ -121,8 +119,8 @@ fn accumulator_begin(site:i64)->i64 {
     let frame:i64 = get(C_FRAME_WORDS_USED);
     let status:i64 = start_builder(site);
     if status < 0 { return status; }
-    var ignored:i64 = put(C_IR_ACC_SITE,site);
-    ignored = put(C_TEXT_ACCUMULATOR,frame+1);
+    _ = put(C_IR_ACC_SITE,site);
+    _ = put(C_TEXT_ACCUMULATOR,frame+1);
     return key;
 }
 
@@ -134,32 +132,32 @@ fn accumulator_append(name:i64, level:i64)->bool {
     let link:i64 = ir_lookup(name,PLAN_APPEND,false);
     if link == 0 || get(link+4) != get(C_IR_ACC_SITE) { return false; }
     let frame:i64 = get(C_TEXT_ACCUMULATOR)-1;
-    var ignored:i64 = x64_frame(frame);
-    ignored = x64_mem(139,0,11,24);
+    _ = x64_frame(frame);
+    _ = x64_mem(139,0,11,24);
     let exists:i64 = x64_test_branch(5);
-    ignored = x64_rr(137,1,11);
-    ignored = move_word(2,temp_place(level),false);
-    ignored = service_invoke(9,name);
-    ignored = fix(exists,pc());
-    ignored = x64_frame(frame);
-    ignored = x64_rr(137,1,11);
-    ignored = move_word(2,temp_place(level+1),false);
-    ignored = service_invoke(9,name);
-    ignored = restore_temp(level);
+    _ = x64_rr(137,1,11);
+    _ = move_word(2,temp_place(level),false);
+    _ = service_invoke(9,name);
+    _ = fix(exists,pc());
+    _ = x64_frame(frame);
+    _ = x64_rr(137,1,11);
+    _ = move_word(2,temp_place(level+1),false);
+    _ = service_invoke(9,name);
+    _ = restore_temp(level);
     return true;
 }
 
 fn accumulator_end(key:i64)->i64 {
     if key == 0 { return 0; }
-    var ignored:i64 = x64_frame(get(C_TEXT_ACCUMULATOR)-1);
-    ignored = x64_mem(139,0,11,24);
+    _ = x64_frame(get(C_TEXT_ACCUMULATOR)-1);
+    _ = x64_mem(139,0,11,24);
     let empty:i64 = x64_test_branch(4);
-    ignored = x64_rr(137,1,11);
-    ignored = service_invoke(11,get(C_IR_ACC_SITE));
-    ignored = move_word(local_place(get(key+4)-1),0,true);
-    ignored = fix(empty,pc());
-    ignored = put(C_IR_ACC_SITE,0);
-    ignored = put(C_TEXT_ACCUMULATOR,0);
+    _ = x64_rr(137,1,11);
+    _ = service_invoke(11,get(C_IR_ACC_SITE));
+    _ = move_word(local_place(get(key+4)-1),0,true);
+    _ = fix(empty,pc());
+    _ = put(C_IR_ACC_SITE,0);
+    _ = put(C_TEXT_ACCUMULATOR,0);
     let at:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
     return put(at,get(at) | 2);
 }

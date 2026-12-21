@@ -21,21 +21,21 @@ fn kernel_metrics(id:i64)->i64 {
 }
 fn save_proof(id:i64, fact:LeafProof, fields:i64)->i64 {
     let m:i64 = kernel_metrics(id);
-    var ignored:i64 = put(m,fact.bytes);
-    ignored = put(m+1,fact.ops);
-    ignored = put(m+2,fact.stack);
-    ignored = put(m+3,fact.branches);
-    ignored = put(m+4,fact.heap);
-    ignored = put(m+5,fact.calls);
-    ignored = put(m+6,fact.spills);
-    ignored = put(m+7,fact.simd);
+    _ = put(m,fact.bytes);
+    _ = put(m+1,fact.ops);
+    _ = put(m+2,fact.stack);
+    _ = put(m+3,fact.branches);
+    _ = put(m+4,fact.heap);
+    _ = put(m+5,fact.calls);
+    _ = put(m+6,fact.spills);
+    _ = put(m+7,fact.simd);
     return put(m+8,fields);
 }
 fn proof_query(id:i64)->i64 {
     let m:i64 = kernel_metrics(id);
     var i:i64 = 0;
     while i <= C_QUERY_CONTRACT-C_QUERY_CODE_SIZE {
-        let ignored:i64 = put(C_QUERY_CODE_SIZE+i,get(m+i));
+        _ = put(C_QUERY_CODE_SIZE+i,get(m+i));
         i = i+1;
     }
     return 0;
@@ -53,7 +53,7 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
     let row:i64 = obj_meta(id);
     let scalar:bool = get(row+SP_STYLE) == SP_RESULT;
     let arithmetic:bool = scalar && get(row+SP_TOKEN) != 0;
-    if scalar { let fresh:i64 = sc_reset(id); }
+    if scalar { _ = sc_reset(id); }
     var live:i64 = (1 << info.arity)-1;
     var carry:bool = false;
     var eax:bool = false;
@@ -86,7 +86,7 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
             var need:i64 = bd_uses(v);
             if op == BUF_PCMPEQW && kernel_mode(info.body+1) != 1 { need = need | (1 << v.dst); }
             if (need & ~live) != 0 { return leaf_undefined(id,at,count); }
-            if v.dst != 0 { let mark:i64 = put(row+OBJ_WRITES,1); }
+            if v.dst != 0 { _ = put(row+OBJ_WRITES,1); }
             live = live | (1 << v.dst);
             vectors = vectors+1;
         }
@@ -101,7 +101,7 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
         }
         mask = get(C_CONTRACT_FLAGS);
     }
-    let ignored:i64 = save_proof(id,fact,mask);
+    _ = save_proof(id,fact,mask);
     if arithmetic { return sc_verify(row,bd_at(stop)); }
     return 0;
 }
@@ -164,14 +164,14 @@ fn obj_identifier(t:i64)->bool {
     return true;
 }
 fn obj_failure(reason:i64,site:i64,at:i64,actual:i64)->i64 {
-    var x:i64 = put(C_ARG_NUMBER,reason);
-    x = put(C_ERROR_FORM,6);
-    x = put(C_SPAN_START,local_offset(pos(site)));
-    x = put(C_SPAN_END,local_offset(token_end(site)));
-    x = put(C_ERROR_NAME,at);
-    x = put(C_ERROR_WIDTH,section_byte(at));
-    x = obj_window(at);
-    x = put(C_ACTUAL_TYPE,actual);
+    _ = put(C_ARG_NUMBER,reason);
+    _ = put(C_ERROR_FORM,6);
+    _ = put(C_SPAN_START,local_offset(pos(site)));
+    _ = put(C_SPAN_END,local_offset(token_end(site)));
+    _ = put(C_ERROR_NAME,at);
+    _ = put(C_ERROR_WIDTH,section_byte(at));
+    _ = obj_window(at);
+    _ = put(C_ACTUAL_TYPE,actual);
     return fail_at(324,site);
 }
 fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
@@ -200,7 +200,7 @@ fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
     var t:i64 = contract;
     while t < get(base) && !word_is(t,field) { t = t+1; }
     if t == get(base) { t = contract; }
-    let x:i64 = put(C_EXPECTED_TYPE,limit);
+    _ = put(C_EXPECTED_TYPE,limit);
     return obj_failure(why,t,at,actual);
 }
 
@@ -439,11 +439,11 @@ fn bd_read(i:i64)->Decoded {
 fn bd_at(i:i64)->i64 { return get(bd_row(i)+5); }
 fn md_save(i:i64,at:i64,v:Decoded)->i64 {
     let p:i64 = bd_row(i);
-    var x:i64 = put(p,v.kind);
-    x = put(p+1,v.dst);
-    x = put(p+2,v.src);
-    x = put(p+3,v.imm);
-    x = put(p+4,v.next);
+    _ = put(p,v.kind);
+    _ = put(p+1,v.dst);
+    _ = put(p+2,v.src);
+    _ = put(p+3,v.imm);
+    _ = put(p+4,v.next);
     return put(p+5,at);
 }
 fn md_target(dest:i64,count:i64)->i64 {
@@ -460,7 +460,7 @@ fn md_target(dest:i64,count:i64)->i64 {
 fn md_decode(id:i64,first:i64,end:i64,buffer:bool)->i64 {
     var i:i64 = 0;
     var at:i64 = first;
-    var x:i64 = put(C_DECODE_COUNT,0);
+    _ = put(C_DECODE_COUNT,0);
     while at < end {
         let v:Decoded = md_step(at,end);
         if i >= N_DECODED || v.next <= at || v.next > end {
@@ -468,11 +468,11 @@ fn md_decode(id:i64,first:i64,end:i64,buffer:bool)->i64 {
             if v.next < 0 { return bd_reject(-v.next,at); }
             return bd_reject(7,at);
         }
-        x = md_save(i,at,v);
+        _ = md_save(i,at,v);
         at = v.next;
         i = i+1;
     }
-    x = put(C_DECODE_COUNT,i);
+    _ = put(C_DECODE_COUNT,i);
     var j:i64 = 0;
     var edges:i64 = 0;
     while j < i {
@@ -481,9 +481,9 @@ fn md_decode(id:i64,first:i64,end:i64,buffer:bool)->i64 {
             if !buffer { return leaf_reject(id,bd_at(j),j); }
             let target:i64 = md_target(get(p+3),i);
             if target < 0 || j+1 == i { return bd_reject(5,bd_at(j)); }
-            x = put(p+3,target);
+            _ = put(p+3,target);
             let row:i64 = obj_meta(id);
-            if edges == get(row+OBJ_JUMPS) { x = put(row+OBJ_BR_SITE,bd_at(j)); }
+            if edges == get(row+OBJ_JUMPS) { _ = put(row+OBJ_BR_SITE,bd_at(j)); }
             edges = edges+1;
         }
         j = j+1;
@@ -514,8 +514,8 @@ fn bd_guards(total:i64,row:i64)->i64 {
     if !md_is(done,MD_XOR,0,0) || !md_is(done+1,MD_RET,0,0) { return bd_reject(4,bd_at(done)); }
     if !md_is(done+2,MD_IMM,0,0) || get(bd_row(done+2)+3) != 1 { return bd_reject(4,bd_at(done+2)); }
     if !md_is(done+3,MD_RET,0,0) { return bd_reject(4,bd_at(done+3)); }
-    var x:i64 = put(row+OBJ_BODY,bd_at(done));
-    x = put(row+OBJ_STRIDE,get(bd_row(4)+3)+1);
+    _ = put(row+OBJ_BODY,bd_at(done));
+    _ = put(row+OBJ_STRIDE,get(bd_row(4)+3)+1);
     return done;
 }
 
@@ -528,7 +528,6 @@ fn bd_groups(end:i64)->i64 {
     var open:i64 = 0;
     var exit_row:i64 = 0;
     var exit_at:i64 = 0;
-    var x:i64 = 0;
     while i < end {
         let at:i64 = bd_at(i);
         let v:Decoded = bd_read(i);
@@ -540,14 +539,14 @@ fn bd_groups(end:i64)->i64 {
             exit_row = get(bd_row(i+1)+3);
             exit_at = bd_at(i+1);
             next = i+2;
-            x = md_save(out,at,Decoded(BUF_LOOP,0,0,v.imm,bd_at(next)));
+            _ = md_save(out,at,Decoded(BUF_LOOP,0,0,v.imm,bd_at(next)));
         } else if k == MD_BUMP {
             next = i+4;
             if open == 0 || next > end || !md_is(i+1,MD_DROP,6,0) || !md_is(i+2,MD_CMP,6,0) ||
                get(bd_row(i+1)+3) != v.imm || get(bd_row(i+2)+3) != v.imm { return bd_reject(5,at); }
             if exit_row != next { return bd_reject(5,exit_at); }
             if !md_edge(i+3,131,open+2) { return bd_reject(5,bd_at(i+3)); }
-            x = md_save(out,at,Decoded(BUF_NEXT,0,0,v.imm,bd_at(next)));
+            _ = md_save(out,at,Decoded(BUF_NEXT,0,0,v.imm,bd_at(next)));
             open = 0;
         } else if k == MD_IMM {
             next = i+3;
@@ -555,27 +554,27 @@ fn bd_groups(end:i64)->i64 {
             let move:Decoded = bd_read(i+1);
             if move.kind != MD_TO_XMM || !md_is(i+2,MD_SHUFFLE,move.dst,move.dst) ||
                get(bd_row(i+2)+3) != 0 { return bd_reject(4,at); }
-            x = md_save(out,at,Decoded(BUF_BROADCAST,move.dst,move.dst,v.imm & 65535,bd_at(next)));
+            _ = md_save(out,at,Decoded(BUF_BROADCAST,move.dst,move.dst,v.imm & 65535,bd_at(next)));
         } else if k == MD_TO_EAX {
             next = i+2;
             if next > end { return bd_reject(6,at); }
             let save:Decoded = bd_read(i+1);
             if save.kind != BUF_ST || save.dst != BUF_EAX || save.src > 2 || save.imm != 0 { return bd_reject(6,at); }
-            x = md_save(out,at,Decoded(BUF_ST,v.dst,save.src,0,save.next));
+            _ = md_save(out,at,Decoded(BUF_ST,v.dst,save.src,0,save.next));
         } else if k == BUF_LD && v.dst == BUF_EAX && v.src <= 2 && v.imm == 0 && i+1 < end && get(bd_row(i+1)) == MD_TO_XMM {
             let move:Decoded = bd_read(i+1);
-            x = md_save(out,at,Decoded(BUF_LD,move.dst,v.src,0,move.next));
+            _ = md_save(out,at,Decoded(BUF_LD,move.dst,v.src,0,move.next));
             next = i+2;
         } else if k < BUF_LD || k >= BUF_BROADCAST {
             if k == MD_JCC { return bd_reject(5,at); }
             return bd_reject(4,at);
-        } else { x = md_save(out,at,v); }
-        x = put(bd_row(out)+6,next-i);
+        } else { _ = md_save(out,at,v); }
+        _ = put(bd_row(out)+6,next-i);
         out = out+1;
         i = next;
     }
     if open != 0 { return bd_reject(5,exit_at); }
-    x = put(C_DECODE_COUNT,out);
+    _ = put(C_DECODE_COUNT,out);
     return out;
 }
 
@@ -618,10 +617,10 @@ fn bd_invariants(first:i64,end:i64)->i64 {
     return keep;
 }
 fn bd_reset(row:i64)->i64 {
-    var x:i64 = put(row+BUF_LIVE,get(row+BUF_INIT));
-    x = put(row+BUF_LOADED,0);
-    x = put(row+BUF_CALC,0);
-    x = put(row+BUF_STORED,1);
+    _ = put(row+BUF_LIVE,get(row+BUF_INIT));
+    _ = put(row+BUF_LOADED,0);
+    _ = put(row+BUF_CALC,0);
+    _ = put(row+BUF_STORED,1);
     return put(row+BUF_WRITTEN,0);
 }
 fn bd_access(row:i64,v:Decoded,width:i64)->bool {
@@ -630,18 +629,17 @@ fn bd_access(row:i64,v:Decoded,width:i64)->bool {
     let written:i64 = get(row+BUF_WRITTEN);
     if v.imm+v.src > width { return false; }
     if v.src <= 2 && v.dst != BUF_EAX && (width != v.src || (live & (1 << BUF_EAX)) != 0) { return false; }
-    var x:i64 = 0;
     if v.kind == BUF_LD {
         if written != 0 || (get(row+BUF_INIT) & flag) != 0 { return false; }
-        x = put(row+BUF_LIVE,live | flag);
+        _ = put(row+BUF_LIVE,live | flag);
         var loaded:i64 = get(row+BUF_LOADED) & ~flag;
         if v.src == 16 { loaded = loaded | flag; }
-        x = put(row+BUF_LOADED,loaded);
-        x = put(row+BUF_CALC,get(row+BUF_CALC) & ~flag);
+        _ = put(row+BUF_LOADED,loaded);
+        _ = put(row+BUF_CALC,get(row+BUF_CALC) & ~flag);
     } else {
         if (live & flag) == 0 || v.imm != written { return false; }
-        x = put(row+BUF_WRITTEN,written+v.src);
-        if v.src != 16 || (get(row+BUF_CALC) & flag) == 0 { x = put(row+BUF_STORED,0); }
+        _ = put(row+BUF_WRITTEN,written+v.src);
+        if v.src != 16 || (get(row+BUF_CALC) & flag) == 0 { _ = put(row+BUF_STORED,0); }
     }
     return true;
 }
@@ -665,9 +663,9 @@ fn bd_math(row:i64,v:Decoded)->bool {
         loaded = loaded | flag;
         if !bd_copy(v) || (get(row+BUF_CALC) & need) != 0 { calc = calc | flag; }
     }
-    var x:i64 = put(row+BUF_LOADED,loaded);
-    x = put(row+BUF_CALC,calc);
-    x = put(row+BUF_LIVE,live | flag);
+    _ = put(row+BUF_LOADED,loaded);
+    _ = put(row+BUF_CALC,calc);
+    _ = put(row+BUF_LIVE,live | flag);
     return true;
 }
 
@@ -695,8 +693,8 @@ fn bd_walk(id:i64)->i64 {
     var last:i64 = 65;
     var groups:i64 = 0;
     var first:i64 = 0;
-    var x:i64 = put(row+BUF_INIT,0);
-    x = bd_reset(row);
+    _ = put(row+BUF_INIT,0);
+    _ = bd_reset(row);
     while index < total {
         let at:i64 = bd_at(index);
         let insn:Decoded = bd_read(index);
@@ -711,9 +709,9 @@ fn bd_walk(id:i64)->i64 {
                     // Generated setup also uses scratch registers.
                     var keep:i64 = get(row+BUF_LIVE);
                     if get(row+OBJ_MAP) != 0 { keep = keep & bd_invariants(index,total); }
-                    x = put(row+BUF_INIT,keep);
+                    _ = put(row+BUF_INIT,keep);
                 }
-                x = bd_reset(row);
+                _ = bd_reset(row);
                 head = at;
                 body = insn.next;
                 last = insn.imm;
@@ -725,7 +723,7 @@ fn bd_walk(id:i64)->i64 {
                 else {
                     if last >= 16 && get(row+OBJ_SIMD) != 0 { return bd_reject(8,head); }
                 }
-                x = put(row+OBJ_LOOP_BODY+groups,last | ((ops-first) << 8) | ((at-body) << 24));
+                _ = put(row+OBJ_LOOP_BODY+groups,last | ((ops-first) << 8) | ((at-body) << 24));
                 groups = groups+1;
                 head = 0;
             }
@@ -746,9 +744,9 @@ fn bd_walk(id:i64)->i64 {
     if paths == 0 && get(row+OBJ_SIMD) != 0 { return bd_reject(8,code.leaf); }
     let fact:LeafProof = LeafProof(code.limit-code.leaf,count,0,branches,0,0,0,simd);
     if !meets_limits(current_limits(),fact) { return obj_budget(id,fact,get(signature(id)+15)); }
-    x = put(row+OBJ_SIMD_LOOP,paths);
-    x = put(row+OBJ_GROUPS,groups);
-    x = save_proof(id,fact,get(C_CONTRACT_FLAGS));
+    _ = put(row+OBJ_SIMD_LOOP,paths);
+    _ = put(row+OBJ_GROUPS,groups);
+    _ = save_proof(id,fact,get(C_CONTRACT_FLAGS));
     return 0;
 }
 
@@ -828,10 +826,10 @@ fn obj_window(at:i64)->i64 {
         if b == 49 { kind = 19; }
         if b == 137 || b == 199 || (b >= 184 && b <= 191) { kind = 20; }
     }
-    var x:i64 = put(C_QUERY_ITEM_TYPE,kind);
+    _ = put(C_QUERY_ITEM_TYPE,kind);
     var i:i64 = 0;
     while i < 8 && at+i < code.limit {
-        x = put(C_QUERY_NAME+i,section_byte(at+i));
+        _ = put(C_QUERY_NAME+i,section_byte(at+i));
         i = i+1;
     }
     return put(C_QUERY_OFFSET,i);

@@ -35,7 +35,7 @@ fn call_statement(name: i64) -> i64 {
 fn emit_print() -> i64 {
     if get(C_USE_OUTPUT) == 0 { return -596; }
     let name: i64 = here();
-    var ignored: i64 = put(C_TOKEN_CURSOR, name + 2);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 1); }
     let arg: i64 = here();
     let ty: i64 = expression(1, 0);
@@ -44,17 +44,17 @@ fn emit_print() -> i64 {
     if ty >= 4 { return mismatch(arg, -2, ty, (name << 32)+ 1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) || !terminator() { return missing(); }
-    ignored = move_word(1,0,false);
-    ignored = fix(x64_branch(-2), address(1 + ty));
+    _ = move_word(1,0,false);
+    _ = fix(x64_branch(-2), address(1 + ty));
     return 0;
 }
 
 fn text_comparison(op: i64) -> i64 {
     if op >= IR_LT { return x64_utf8_order(op); }
-    var ignored: i64 = move_word(1,0,false);
-    ignored = move_word(2,10,false);
-    ignored = fix(x64_branch(-2), address(1));
-    if op == IR_NE { ignored = x64_compare(IR_NOT); }
+    _ = move_word(1,0,false);
+    _ = move_word(2,10,false);
+    _ = fix(x64_branch(-2), address(1));
+    if op == IR_NE { _ = x64_compare(IR_NOT); }
     return 0;
 }
 
@@ -72,17 +72,17 @@ fn separator(offset: i64) -> bool {
 // Extended services are statically selected. Cell 70 chooses the extended
 // image, 71 permits main() to read argv, 73 reflects the Windows timer flag.
 fn service_call(name:i64, level:i64, id:i64)->i64 {
-    let uses_runtime:i64 = put(C_NEEDS_SERVICES, 1);
+    _ = put(C_NEEDS_SERVICES, 1);
     if get(C_IMAGE_LAYOUT) == 0 { return -594; }
     if (id == 3 || id == 4) && (get(C_ELF_MODE) == 2 || get(C_HOST_TIMER) != 0) {
         return fail_at(326, name);
     }
-    var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     if id == 2 || id == 4 {
-        ignored = allocate_text();
+        _ = allocate_text();
     }
     if (id == 0 || id == 1) && get(signature(0) + 1) == 0 {
-        ignored = put(C_ARGV_ENTRY, 1);
+        _ = put(C_ARGV_ENTRY, 1);
     }
     var n:i64 = 0;
     if id == 1 || id == 2 { n = 1; }
@@ -92,8 +92,8 @@ fn service_call(name:i64, level:i64, id:i64)->i64 {
     let args:i64 = builtin_operands(name,level,n,first,3,0);
     if args < 0 { return args; }
     if !take(41) { return arity_error(name,n); }
-    ignored = pass_arguments(n,level,0);
-    ignored = service_invoke(id,name);
+    _ = pass_arguments(n,level,0);
+    _ = service_invoke(id,name);
     if id == 0 { return 1; }
     if id == 3 || id >= 5 { return 2; }
     return 3;

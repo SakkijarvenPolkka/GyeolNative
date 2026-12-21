@@ -9,7 +9,7 @@ fn extra_locals()->i64 {
 fn reserve_high(words:i64,site:i64)->i64 {
     if words < 0 || get(C_FRAME_WORDS_USED)+words > K_FRAME_WORDS { return fail_at(410,site); }
     if get(C_HAS_FRAME_STORAGE) == 0 || get(C_PACKED_IMAGE) == 0 { return -590; }
-    if words > get(C_FRAME_HIGH) { let saved:i64 = put(C_FRAME_HIGH,words); }
+    if words > get(C_FRAME_HIGH) { _ = put(C_FRAME_HIGH,words); }
     return 0;
 }
 
@@ -32,7 +32,7 @@ fn frame_op(op:i64,r:i64,place:i64,compact:bool)->i64 {
     if r == 11 || displacement < 0 || displacement < (K_FRAME_WORDS-get(C_FRAME_HIGH))*8 {
         return x64_byte(-1);
     }
-    let load:i64 = x64_mem(139,11,4,K_RECORD_AREA);
+    _ = x64_mem(139,11,4,K_RECORD_AREA);
     return x64_address(op,r,11,displacement,compact);
 }
 fn move_word(dst:i64,src:i64,compact:bool)->i64 {
@@ -40,7 +40,7 @@ fn move_word(dst:i64,src:i64,compact:bool)->i64 {
     if dst == src { return x64_pc(); }
     if src < 0 {
         if dst >= 0 { return frame_op(HX_LD,dst,src,compact); }
-        let load:i64 = frame_op(HX_LD,0,src,compact);
+        _ = frame_op(HX_LD,0,src,compact);
         return frame_op(HX_ST,0,dst,compact);
     }
     if dst < 0 { return frame_op(HX_ST,src,dst,compact); }
@@ -53,13 +53,13 @@ fn temp_place(level:i64)->i64 {
 }
 fn save_temp(level:i64)->i64 { return move_word(temp_place(level),0,false); }
 fn restore_temp(level:i64)->i64 {
-    let rhs:i64 = move_word(10,0,false);
+    _ = move_word(10,0,false);
     return move_word(0,temp_place(level),false);
 }
 fn loop_move(dst:i64,src:i64,constant:i64)->i64 {
     if src != IR_IMMEDIATE { return move_word(dst,src,false); }
     if dst >= 0 { return x64_literal(dst,constant); }
-    let load:i64 = x64_literal(0,constant);
+    _ = x64_literal(0,constant);
     return move_word(dst,0,false);
 }
 
@@ -67,7 +67,7 @@ fn loop_move(dst:i64,src:i64,constant:i64)->i64 {
 
 fn integer_imm(op:i64, dst:i64, value:i64)->i64 {
     if value < -2147483648 || value > 2147483647 {
-        let ready:i64 = x64_literal(10,value);
+        _ = x64_literal(10,value);
         return integer_rr(op,dst,10);
     }
     if op == IR_MUL { return x64_alu(-1,dst,value); }
@@ -79,14 +79,14 @@ fn integer_imm(op:i64, dst:i64, value:i64)->i64 {
 // The two executable hosts have different fault-reporting ABIs. All
 // variable integer divisions share the zero test and overflow semantics.
 fn x64_checked_divide(op:i64,site:i64)->i64 {
-    var x:i64 = x64_rr(133,10,10);
-    if get(C_GIR_FORMAT) != 0 { x = gx_trap_unless(5,8,site); }
+    _ = x64_rr(133,10,10);
+    if get(C_GIR_FORMAT) != 0 { _ = gx_trap_unless(5,8,site); }
     else {
         let ordinary:i64 = x64_branch(5);
-        x = x64_movabs(0,location(pos(site)));
-        x = move_word(1,0,false);
-        x = fix(x64_branch(-2),address(8));
-        x = x64_patch(ordinary,pc());
+        _ = x64_movabs(0,location(pos(site)));
+        _ = move_word(1,0,false);
+        _ = fix(x64_branch(-2),address(8));
+        _ = x64_patch(ordinary,pc());
     }
     return x64_divide(op);
 }
@@ -103,18 +103,18 @@ fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
         return x64_pc();
     }
     if op == IR_TO_F64 {
-        let converted:i64 = x64_ext(242,72,42,192);
+        _ = x64_ext(242,72,42,192);
         return f64_result();
     }
     if op == IR_TO_U8 { return integer_imm(IR_AND,0,255); }
     if ty == K_F64 {
         if op == IR_NEG {
-            let sign:i64 = x64_movabs(10,1 << 63);
+            _ = x64_movabs(10,1 << 63);
             return integer_rr(IR_XOR,0,10);
         }
         if op == IR_SQRT {
-            var x:i64 = x64_ext(102,72,110,192);
-            x = x64_ext(242,0,81,192);
+            _ = x64_ext(102,72,110,192);
+            _ = x64_ext(242,0,81,192);
             return f64_result();
         }
         return f64_binary(op);
@@ -128,12 +128,12 @@ fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
     let group:i64 = x64_shift_group(op);
     if group >= 0 {
         if src == IR_IMMEDIATE { return x64_shift(dst,group,imm & 63); }
-        let count:i64 = loop_move(1,src,0);
+        _ = loop_move(1,src,0);
         return x64_rr(211,dst,group);
     }
     if src == IR_IMMEDIATE { return integer_imm(op,dst,imm); }
     if src < 0 {
-        let loaded:i64 = loop_move(10,src,0);
+        _ = loop_move(10,src,0);
         return integer_rr(op,dst,10);
     }
     return integer_rr(op,dst,src);
@@ -143,7 +143,7 @@ fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
 fn loop_operand(id:i64,scratch:i64)->i64 {
     let place:i64 = ir_place(id);
     if place > 0 && place < IR_IMMEDIATE { return place; }
-    let x:i64 = loop_move(scratch,place,ir_node(id).data);
+    _ = loop_move(scratch,place,ir_node(id).data);
     return scratch;
 }
 fn byte_literal(id:i64)->bool {
@@ -162,21 +162,20 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
     let out:i64 = ir_place(id);
     var dst:i64 = out;
     if dst < 0 { dst = 0; }
-    var x:i64 = 0;
-    if q.op == IR_LENGTH { x = x64_address(HX_LD,dst,base,0,true); }
+    if q.op == IR_LENGTH { _ = x64_address(HX_LD,dst,base,0,true); }
     else {
         let index:i64 = loop_operand(q.right,2);
         let sub:IRInst = ir_node(q.right);
         let site:i64 = ir_info(id).site;
         if ir_node(q.left).data != h.extent || sub.op != IR_READ || sub.data != h.counter {
-            x = checked_index(base,index,site);
+            _ = checked_index(base,index,site);
         }
         if q.op == IR_ST {
             let value:i64 = loop_operand(q.data,10);
-            if !fits_byte(q.data) { x = checked_byte(value,site); }
+            if !fits_byte(q.data) { _ = checked_byte(value,site); }
             return x64_indexed(HX_ST8,value,base,index,8);
         }
-        x = x64_indexed(HX_LD8,dst,base,index,8);
+        _ = x64_indexed(HX_LD8,dst,base,index,8);
     }
     return loop_move(out,dst,0);
 }
@@ -193,15 +192,15 @@ fn scalar_inst(id:i64)->i64 {
     // even if the allocator can expire it at this instruction.
     if out < 0 || (ins.right != 0 && out == ir_place(ins.right) && out != lhs) { dst = 0; }
     if ins.op == IR_DIV || ins.op == IR_REM { dst = 0; }
-    var ignored:i64 = loop_move(dst,lhs,data);
+    _ = loop_move(dst,lhs,data);
     var src:i64 = 0;
     var imm:i64 = 0;
     if ins.right != 0 {
         src = ir_place(ins.right);
         imm = get(ir_addr(ins.right)+3);
     }
-    if ins.op == IR_DIV || ins.op == IR_REM { ignored = ir_note(6,1); src = IR_IMMEDIATE; }
-    ignored = x64_select(ins,dst,src,imm,ir_info(id).site);
+    if ins.op == IR_DIV || ins.op == IR_REM { _ = ir_note(6,1); src = IR_IMMEDIATE; }
+    _ = x64_select(ins,dst,src,imm,ir_info(id).site);
     return loop_move(out,dst,0);
 }
 
@@ -210,19 +209,18 @@ fn scalar_inst(id:i64)->i64 {
 // displaced homes. Preserve every outside local across the parallel move.
 fn loop_homes(header:LoopHeader, preload:bool)->i64 {
     var i:i64 = 0;
-    var ignored:i64 = 0;
     while i < 7 {
         let reg:i64 = reg_home(i);
         let late:i64 = get(region_row(gpr_file(),reg_home(i))+3)-1;
         if late >= 7 {
             if preload {
-                if i < header.active { ignored = loop_move(frame_home(i),reg,0); }
-                if late < header.active { ignored = loop_move(reg,frame_home(late),0); }
+                if i < header.active { _ = loop_move(frame_home(i),reg,0); }
+                if late < header.active { _ = loop_move(reg,frame_home(late),0); }
             } else {
                 if late < header.active && get(alloc_slot(late)+6) != 0 {
-                    ignored = loop_move(frame_home(late),reg,0);
+                    _ = loop_move(frame_home(late),reg,0);
                 }
-                if i < header.active { ignored = loop_move(reg,frame_home(i),0); }
+                if i < header.active { _ = loop_move(reg,frame_home(i),0); }
             }
         }
         i = i+1;
@@ -233,13 +231,12 @@ fn loop_backedge(header:LoopHeader, entry:i64)->i64 {
     let counter:i64 = slot_place(header.counter);
     var left:i64 = counter;
     var right:i64 = slot_place(header.limit);
-    var ignored:i64 = 0;
-    if left < 0 { ignored = loop_move(0,left,0); left = 0; }
+    if left < 0 { _ = loop_move(0,left,0); left = 0; }
     if header.step == 0 {
-        ignored = integer_imm(IR_ADD,left,1);
-        ignored = loop_move(counter,left,0);
+        _ = integer_imm(IR_ADD,left,1);
+        _ = loop_move(counter,left,0);
     }
-    if right < 0 { ignored = loop_move(10,right,0); right = 10; }
-    ignored = x64_rr(57,left,right);
+    if right < 0 { _ = loop_move(10,right,0); right = 10; }
+    _ = x64_rr(57,left,right);
     return fix(x64_branch(12),entry);
 }

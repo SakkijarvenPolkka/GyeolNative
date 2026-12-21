@@ -9,14 +9,13 @@ fn seed_reserve(ty:i64)->i64 {
     let used:i64 = get(C_FRAME_WORDS_USED);
     let end:i64 = used+1+get(row(ty)+2);
     if end > K_FRAME_WORDS { return fail_at(403,here()); }
-    let saved:i64 = put(C_FRAME_WORDS_USED,end);
+    _ = put(C_FRAME_WORDS_USED,end);
     return used*8;
 }
 fn seed_record(ty:i64,depth:i64)->i64 {
     let start:i64 = seed_reserve(ty);
     if start < 0 { return start; }
     let shape:i64 = row(ty);
-    var x:i64 = 0;
     var i:i64 = 0;
     while i < get(shape+1) {
         if i > 0 && !take(44) { return missing(); }
@@ -24,14 +23,14 @@ fn seed_record(ty:i64,depth:i64)->i64 {
         let t:i64 = seed_expr(1,depth+1);
         if t < 0 { return t; }
         if t != get(item+1) { return fail_at(305,here()); }
-        x = x64_mem(139,11,4,K_RECORD_AREA);
-        x = x64_mem(137,0,11,start+8*(1+get(item+2)));
+        _ = x64_mem(139,11,4,K_RECORD_AREA);
+        _ = x64_mem(137,0,11,start+8*(1+get(item+2)));
         i = i+1;
     }
     if !take(41) { return missing(); }
-    x = x64_lit(0,get(shape+2));
-    x = x64_mem(137,0,11,start);
-    x = x64_address(HX_LEA,0,11,start,true);
+    _ = x64_lit(0,get(shape+2));
+    _ = x64_mem(137,0,11,start);
+    _ = x64_address(HX_LEA,0,11,start,true);
     return ty;
 }
 
@@ -39,14 +38,14 @@ fn seed_record(ty:i64,depth:i64)->i64 {
 fn seed_snapshot(ty:i64)->i64 {
     let start:i64 = seed_reserve(ty);
     if start < 0 { return start; }
-    var x:i64 = x64_mem(139,11,4,K_RECORD_AREA);
+    _ = x64_mem(139,11,4,K_RECORD_AREA);
     var i:i64 = 0;
     while i <= get(row(ty)+2) {
-        x = x64_mem(139,10,0,i*8);
-        x = x64_mem(137,10,11,start+i*8);
+        _ = x64_mem(139,10,0,i*8);
+        _ = x64_mem(137,10,11,start+i*8);
         i = i+1;
     }
-    x = x64_address(HX_LEA,0,11,start,true);
+    _ = x64_address(HX_LEA,0,11,start,true);
     return ty;
 }
 fn seed_call(name:i64,depth:i64)->i64 {
@@ -59,28 +58,27 @@ fn seed_call(name:i64,depth:i64)->i64 {
     let top:i64 = get(C_ACTIVE_LOCALS)+depth;
     if top+count > SEED_LIMIT { return fail_at(403,name); }
     var i:i64 = 0;
-    var x:i64 = 0;
     while i < count {
         if i != 0 && !take(44) { return missing(); }
         let value:i64 = seed_expr(1,depth+i+1);
         if value < 0 { return value; }
         if value != get(formal(base,i)+1) { return fail_at(305,name); }
-        x = seed_stack(HX_ST,0,top+i);
+        _ = seed_stack(HX_ST,0,top+i);
         i = i+1;
     }
     if !take(41) { return missing(); }
     i = 0;
     while i < count {
-        if i < 4 { x = seed_stack(HX_LD,word_arg(i),top+i); }
+        if i < 4 { _ = seed_stack(HX_LD,word_arg(i),top+i); }
         else {
-            x = seed_stack(HX_LD,10,top+i);
-            x = x64_mem(137,10,4,(i-4)*8);
+            _ = seed_stack(HX_LD,10,top+i);
+            _ = x64_mem(137,10,4,(i-4)*8);
         }
         i = i+1;
     }
-    x = x64_stack_test();
-    x = fix(x64_branch(2),address(9));
-    x = fix(x64_branch(-2),user_address(id));
+    _ = x64_stack_test();
+    _ = fix(x64_branch(2),address(9));
+    _ = fix(x64_branch(-2),user_address(id));
     let result:i64 = get(base+2);
     if result >= K_NOMINAL_BASE { return seed_snapshot(result); }
     return result;
@@ -89,7 +87,6 @@ fn seed_call(name:i64,depth:i64)->i64 {
 fn seed_atom(depth:i64)->i64 {
     let token:i64 = here();
     if depth >= 90 { return fail_at(404,token); }
-    var x:i64 = 0;
     if take(40) {
         let t:i64 = seed_expr(1,depth+1);
         if t < 0 { return t; }
@@ -98,33 +95,33 @@ fn seed_atom(depth:i64)->i64 {
     }
     if kind() == 45 || kind() == 33 || kind() == 126 {
         let op:i64 = kind();
-        x = advance();
+        _ = advance();
         let value:i64 = seed_term(depth+1);
         if value < 0 { return value; }
-        if op == 33 && value == 2 { x = x64_compare(IR_NOT); return 2; }
+        if op == 33 && value == 2 { _ = x64_compare(IR_NOT); return 2; }
         if value != 1 || op == 33 { return fail_at(305,token); }
-        if op == 45 { x = integer_rr(IR_NEG,0,0); }
-        else { x = integer_rr(IR_INVERT,0,0); }
+        if op == 45 { _ = integer_rr(IR_NEG,0,0); }
+        else { _ = integer_rr(IR_INVERT,0,0); }
         return 1;
     }
-    if take(307) { x = x64_lit(0,1); return 2; }
-    if take(308) { x = x64_lit(0,0); return 2; }
+    if take(307) { _ = x64_lit(0,1); return 2; }
+    if take(308) { _ = x64_lit(0,0); return 2; }
     if kind() == 2 {
         let status:i64 = read_integer(false);
         if status < 0 { return status; }
-        x = x64_lit(0,get(C_PARSED_INTEGER));
+        _ = x64_lit(0,get(C_PARSED_INTEGER));
         return 1;
     }
     if !take(1) { return missing(); }
     if take(40) { return seed_call(token,depth); }
     let local:i64 = find_local(token);
     if local >= 0 {
-        x = seed_stack(HX_LD,0,local);
+        _ = seed_stack(HX_LD,0,local);
         return get(binding(local)+1);
     }
     let key:i64 = lookup_constant(token);
     if key < 0 { return fail_at(303,token); }
-    x = x64_lit(0,get(key+1));
+    _ = x64_lit(0,get(key+1));
     return 1;
 }
 fn seed_term(depth:i64)->i64 {
@@ -137,7 +134,7 @@ fn seed_term(depth:i64)->i64 {
     while i < get(shape+1) {
         let at:i64 = shape+8+i*3;
         if same(get(at),field) {
-            let read:i64 = x64_mem(139,0,0,8*(get(at+2)+1));
+            _ = x64_mem(139,0,0,8*(get(at+2)+1));
             return get(at+1);
         }
         i = i+1;
@@ -148,13 +145,13 @@ fn seed_term(depth:i64)->i64 {
 fn seed_binary(op:i64)->i64 {
     if ir_compare(op) { return x64_compare(op); }
     if op == IR_DIV || op == IR_REM {
-        let test:i64 = x64_rr(133,10,10);
-        let zero:i64 = fix(x64_branch(4),address(8));
+        _ = x64_rr(133,10,10);
+        _ = fix(x64_branch(4),address(8));
         return x64_divide(op);
     }
     let group:i64 = x64_shift_group(op);
     if group >= 0 {
-        let count:i64 = x64_rr(137,1,10);
+        _ = x64_rr(137,1,10);
         return x64_rr(211,0,group);
     }
     return integer_rr(op,0,10);
@@ -163,31 +160,30 @@ fn seed_binary(op:i64)->i64 {
 fn seed_expr(minimum:i64,depth:i64)->i64 {
     var left:i64 = seed_term(depth);
     if left < 0 { return left; }
-    var x:i64 = 0;
     while priority(kind()) >= minimum {
         let site:i64 = here();
         let token:i64 = kind();
         let next:i64 = priority(token)+1;
-        x = advance();
+        _ = advance();
         if token == 261 || token == 262 {
             if left != 2 { return fail_at(305,site); }
             let skip:i64 = x64_test_branch(token-257);
             let rhs:i64 = seed_expr(next,depth+1);
             if rhs < 0 { return rhs; }
             if rhs != 2 { return fail_at(305,site); }
-            x = fix(skip,pc());
+            _ = fix(skip,pc());
         } else {
             let top:i64 = get(C_ACTIVE_LOCALS)+depth;
             if top >= SEED_LIMIT { return fail_at(403,site); }
             let op:i64 = ir_operator(token);
             if left != 1 && (left != 2 || (op != IR_EQ && op != IR_NE)) { return fail_at(305,site); }
-            x = seed_stack(HX_ST,0,top);
+            _ = seed_stack(HX_ST,0,top);
             let rhs:i64 = seed_expr(next,depth+1);
             if rhs < 0 { return rhs; }
             if left != rhs { return fail_at(305,site); }
-            x = x64_rr(137,10,0);
-            x = seed_stack(HX_LD,0,top);
-            x = seed_binary(op);
+            _ = x64_rr(137,10,0);
+            _ = seed_stack(HX_LD,0,top);
+            _ = seed_binary(op);
             if ir_compare(op) { left = 2; }
         }
     }

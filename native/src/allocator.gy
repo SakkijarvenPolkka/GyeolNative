@@ -17,8 +17,8 @@ fn alloc_clear(bank:Region)->i64 {
     var i:i64 = 0;
     while i < bank.rows {
         let p:i64 = region_row(bank,i);
-        var x:i64 = put(p,0);
-        x = put(p+3,0);
+        _ = put(p,0);
+        _ = put(p+3,0);
         i = i+1;
     }
     return 0;
@@ -46,18 +46,17 @@ fn alloc_pick(bank:Region,mask:i64,span:LiveSpan)->i64 {
     }
     if candidate < 0 { return -1; }
     let cell:i64 = region_row(bank,candidate);
-    var x:i64 = 0;
-    if get(cell) > span.start { x = put(get(cell+2),0); }
-    x = put(cell,span.end);
-    x = put(cell+1,span.weight);
-    x = put(cell+2,span.home);
+    if get(cell) > span.start { _ = put(get(cell+2),0); }
+    _ = put(cell,span.end);
+    _ = put(cell+1,span.weight);
+    _ = put(cell+2,span.home);
     return candidate;
 }
 fn alloc_spill(bank:Region,high:i64,span:LiveSpan)->i64 {
     var slot:i64 = 0;
     while slot < high && get(region_row(bank,slot)) > span.start { slot = slot+1; }
     if slot >= bank.rows { return -1; }
-    let x:i64 = put(region_row(bank,slot),span.end);
+    _ = put(region_row(bank,slot),span.end);
     return slot;
 }
 
@@ -72,43 +71,43 @@ fn slot_place(slot:i64)->i64 { return get(alloc_slot(slot)+1); }
 
 fn reset_allocation(slots:i64)->i64 {
     var i:i64 = 0;
-    var ignored:i64 = put(C_IR_MAX_SPILL,0);
-    ignored = put(C_IR_LIFTED,0);
-    ignored = put(C_IR_XMM_TOTAL,0);
+    _ = put(C_IR_MAX_SPILL,0);
+    _ = put(C_IR_LIFTED,0);
+    _ = put(C_IR_XMM_TOTAL,0);
     while i < slots {
         let base:i64 = alloc_slot(i);
-        ignored = put(base,0);
-        ignored = put(base+1,frame_home(i));
-        ignored = put(base+2,0);
-        ignored = put(base+3,0);
-        ignored = put(base+4,0);
-        ignored = put(base+5,0);
-        ignored = put(base+6,0);
+        _ = put(base,0);
+        _ = put(base+1,frame_home(i));
+        _ = put(base+2,0);
+        _ = put(base+3,0);
+        _ = put(base+4,0);
+        _ = put(base+5,0);
+        _ = put(base+6,0);
         i = i+1;
     }
-    ignored = alloc_clear(xmm_file());
+    _ = alloc_clear(xmm_file());
     return alloc_clear(gpr_file());
 }
 
 fn weight_use(slot:i64, count:i64, at:i64)->i64 {
     let base:i64 = alloc_slot(slot);
-    var ignored:i64 = put(base,get(base)+count);
-    if get(base+2) == 0 { ignored = put(base+2,at); }
+    _ = put(base,get(base)+count);
+    if get(base+2) == 0 { _ = put(base+2,at); }
     return put(base+3,at);
 }
 
 fn weight_bindings(header:LoopHeader)->i64 {
     let scale:i64 = 1+header.depth*header.depth;
-    var ignored:i64 = weight_use(header.counter,scale*4,0);
-    ignored = weight_use(header.limit,scale*3,0);
-    if header.step == 0 { ignored = put(alloc_slot(header.counter)+6,1); }
+    _ = weight_use(header.counter,scale*4,0);
+    _ = weight_use(header.limit,scale*3,0);
+    if header.step == 0 { _ = put(alloc_slot(header.counter)+6,1); }
     var i:i64 = 1;
     while i <= header.count {
         let ins:IRInst = ir_node(i);
-        if ins.op == IR_BIND || ins.op == IR_STORE { ignored = put(alloc_slot(ins.data)+6,1); }
+        if ins.op == IR_BIND || ins.op == IR_STORE { _ = put(alloc_slot(ins.data)+6,1); }
         if ins.ty == 1 || byte_slice(ins.ty) {
             if ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE {
-                ignored = weight_use(ins.data,scale,i);
+                _ = weight_use(ins.data,scale,i);
             }
         }
         i = i+1;
@@ -121,7 +120,6 @@ fn weight_bindings(header:LoopHeader)->i64 {
 fn choose_bindings(slots:i64)->i64 {
     var n:i64 = 0;
     var i:i64 = 0;
-    var ignored:i64 = 0;
     var count:i64 = slots;
     if !promote_policy() && count > 7 { count = 7; }
     while n < 7 {
@@ -137,12 +135,12 @@ fn choose_bindings(slots:i64)->i64 {
             i = i+1;
         }
         if best < 0 { n = 7; } else {
-            ignored = put(alloc_slot(best)+4,1);
+            _ = put(alloc_slot(best)+4,1);
             if best < 7 {
-                ignored = put(alloc_slot(best)+1,reg_home(best));
+                _ = put(alloc_slot(best)+1,reg_home(best));
                 let pinned:i64 = alloc_pick(gpr_file(),1 << reg_home(best),LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0));
                 if pinned < 0 { return -1; }
-                ignored = put(region_row(gpr_file(),pinned)+3,best+1);
+                _ = put(region_row(gpr_file(),pinned)+3,best+1);
             }
             n = n+1;
         }
@@ -152,8 +150,8 @@ fn choose_bindings(slots:i64)->i64 {
         if get(alloc_slot(i)+4) == 1 {
             let dest:i64 = alloc_pick(gpr_file(),saved_registers(),LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0));
             if dest < 0 { return -1; }
-            ignored = put(alloc_slot(i)+1,dest);
-            ignored = put(region_row(gpr_file(),dest)+3,i+1);
+            _ = put(alloc_slot(i)+1,dest);
+            _ = put(region_row(gpr_file(),dest)+3,i+1);
         }
         i = i+1;
     }
@@ -207,7 +205,6 @@ fn assign_value(id:i64,v:IRValue,loop:bool,allow:i64)->i64 {
 // stream. A negative active count denotes an explicit block function.
 fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
     let loop:bool = active >= 0;
-    var x:i64 = 0;
     var mask:i64 = saved_registers();
     var base:i64 = 64;
     var slots:i64 = N_IR_SPILLS;
@@ -221,8 +218,8 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
             fixed = fixed+1;
         }
     } else {
-        x = alloc_clear(gpr_file());
-        x = alloc_clear(xmm_file());
+        _ = alloc_clear(gpr_file());
+        _ = alloc_clear(xmm_file());
     }
     var calls:i64 = 0;
     var i:i64 = first;
@@ -231,8 +228,8 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
             let op:i64 = ir_node(i).op;
             if op == IR_CALL || op == IR_ALLOC || op == IR_FREE { calls = calls+1; }
         }
-        x = put(ir_batch(i)+IR_BATCH_CALLS,calls);
-        x = put(ir_batch(i)+IR_BATCH_HEAD,0);
+        _ = put(ir_batch(i)+IR_BATCH_CALLS,calls);
+        _ = put(ir_batch(i)+IR_BATCH_HEAD,0);
         i = i+1;
     }
     i = stop;
@@ -242,8 +239,8 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
         if v.fixed == 0 && v.place == 0 && (!loop || (v.ty == IR_I64 && scheduled_result(ir_node(i).op))) {
             if v.born < first || v.born > last || v.last < v.born { return -1; }
             let head:i64 = ir_batch(v.born)+IR_BATCH_HEAD;
-            x = put(ir_batch(i)+IR_BATCH_NEXT,get(head));
-            x = put(head,i);
+            _ = put(ir_batch(i)+IR_BATCH_NEXT,get(head));
+            _ = put(head,i);
         }
     }
     return scan_values(first,last,RegisterPolicy(mask,base,slots,loop,false,0));
@@ -294,23 +291,23 @@ fn scheduled_result(op:i64)->bool {
 
 fn allocate_loop(header:LoopHeader)->bool {
     if header.slots > K_HOME_WORDS && reserve_high(header.slots-K_HOME_WORDS,header.resume) < 0 { return false; }
-    var x:i64 = reset_allocation(header.slots);
-    x = weight_bindings(header);
+    _ = reset_allocation(header.slots);
+    _ = weight_bindings(header);
     if choose_bindings(header.slots) != 0 { return false; }
     let end:i64 = header.count;
     var i:i64 = 1;
     while i <= end {
         let q:IRInst = ir_node(i);
         let flags:i64 = ir_batch(i)+IR_BATCH_LIFT;
-        x = put(flags,0);
+        _ = put(flags,0);
         if q.ty == IR_I64 || byte_slice(q.ty) {
-            if q.op == IR_CONST { x = ir_assign(i,IR_IMMEDIATE); }
-            if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { x = ir_assign(i,slot_place(q.data)); }
+            if q.op == IR_CONST { _ = ir_assign(i,IR_IMMEDIATE); }
+            if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { _ = ir_assign(i,slot_place(q.data)); }
             if hoist_policy() && loop_invariant(i) {
-                x = put(flags,LOOP_INVARIANT);
+                _ = put(flags,LOOP_INVARIANT);
                 if ir_arithmetic(q.op) {
-                    x = put(flags,LOOP_INVARIANT | LOOP_PREHEADER);
-                    x = put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
+                    _ = put(flags,LOOP_INVARIANT | LOOP_PREHEADER);
+                    _ = put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
                 }
             }
         }
@@ -332,17 +329,17 @@ fn allocate_loop(header:LoopHeader)->bool {
             } else if use.uses == 1 && use.last == i+1 && i < end {
                 let consumer:IRInst = ir_node(i+1);
                 if (consumer.op == IR_BIND || consumer.op == IR_STORE) && consumer.left == i {
-                    x = ir_assign(i,slot_place(consumer.data));
+                    _ = ir_assign(i,slot_place(consumer.data));
                 }
             }
-            x = put(ir_value(i)+IR_VALUE_BORN,birth);
-            x = put(ir_value(i)+IR_VALUE_LAST,death);
-            x = put(ir_value(i)+IR_VALUE_WEIGHT,use.uses);
+            _ = put(ir_value(i)+IR_VALUE_BORN,birth);
+            _ = put(ir_value(i)+IR_VALUE_LAST,death);
+            _ = put(ir_value(i)+IR_VALUE_WEIGHT,use.uses);
         }
         i = i+1;
     }
     let high:i64 = allocate_values(1,end+1,1,2*end,header.active);
     if high < 0 { return false; }
-    x = put(C_IR_MAX_SPILL,high);
+    _ = put(C_IR_MAX_SPILL,high);
     return true;
 }

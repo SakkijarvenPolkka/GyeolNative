@@ -7,7 +7,7 @@ fn x64_byte(b:i64)->i64 {
 }
 
 fn x64_word_pair(op:i64,dst:i64,src:i64)->i64 {
-    let x:i64 = x64_byte(op);
+    _ = x64_byte(op);
     return x64_mod(3,src,dst);
 }
 fn scalar_emit(op:i64)->i64 {
@@ -25,7 +25,7 @@ fn x64_lane(prefix:i64,op:i64,r:i64,b:i64,disp:i64)->i64 {
     if !x64_small(disp) || (b & 7) == 4 || r < 0 || r > 7 || b < 0 || b > 15 { return x64_byte(-1); }
     var rex:i64 = 0;
     if b >= 8 { rex = 65; }
-    let mem:i64 = x64_ext(prefix,rex,op,64 | (r << 3) | (b & 7));
+    _ = x64_ext(prefix,rex,op,64 | (r << 3) | (b & 7));
     return x64_byte(disp & 255);
 }
 
@@ -41,26 +41,26 @@ fn x64_literal(reg:i64,value:i64)->i64 {
 // after the length word, including a zero-based index into a snapshot.
 fn x64_frame(slot:i64)->i64 {
     if slot < 0 || slot >= get(C_FRAME_WORDS_USED) || frame_used() > K_FRAME_WORDS { return x64_byte(-1); }
-    let base:i64 = x64_mem(139,11,4,K_RECORD_AREA);
+    _ = x64_mem(139,11,4,K_RECORD_AREA);
     return x64_address(HX_LEA,11,11,slot*8,false);
 }
 fn x64_fallback(test:i64)->i64 {
     if test < 0 || test > 1 { return x64_byte(-1); }
-    var x:i64 = x64_byte(72);
-    x = x64_byte(131);
-    x = x64_mod(1,7,0);
-    x = x64_le(8,2);
-    x = x64_address(HX_LD,0,0,16,true);
+    _ = x64_byte(72);
+    _ = x64_byte(131);
+    _ = x64_mod(1,7,0);
+    _ = x64_le(8,2);
+    _ = x64_address(HX_LD,0,0,16,true);
     return x64_ext(0,73,68+test,194);
 }
 // Compiler-controlled fields in an owner descriptor. The checked
 // initializer has just placed its frame address in RAX.
 fn x64_field(offset:i64, value:i64)->i64 {
     if (offset != 24 && offset != 32) || value < 0 || value > 2049 { return x64_byte(-1); }
-    var ignored:i64 = x64_byte(72);
-    ignored = x64_byte(199);
-    ignored = x64_byte(64);
-    ignored = x64_byte(offset);
+    _ = x64_byte(72);
+    _ = x64_byte(199);
+    _ = x64_byte(64);
+    _ = x64_byte(offset);
     return x64_le(value,4);
 }
 
@@ -68,7 +68,7 @@ fn x64_field(offset:i64, value:i64)->i64 {
 // nominal array's length is its element count, not its physical word count.
 fn x64_shape(words:i64, header:i64)->i64 {
     if words < 1 || words > 2049 || header < 0 || header >= words { return x64_byte(-1); }
-    let loaded:i64 = x64_movabs(10,words | (header << 32));
+    _ = x64_movabs(10,words | (header << 32));
     return x64_mem(137,10,0,32);
 }
 
@@ -135,16 +135,16 @@ fn x64_simd(op:BufferOp)->i64 {
         // duplicated word makes the immediate independent of endianness
         // at the source level. EAX must be dead at this point.
         if op.imm < 0 || op.imm > 65535 { return -1; }
-        var b:i64 = x64_byte(184);
-        b = x64_le(op.imm*65537,4);
-        b = x64_byte(102);
-        b = x64_byte(15);
-        b = x64_byte(110);
-        b = x64_byte(192+8*op.dst);
-        b = x64_byte(102);
-        b = x64_byte(15);
-        b = x64_byte(112);
-        b = x64_byte(192+9*op.dst);
+        _ = x64_byte(184);
+        _ = x64_le(op.imm*65537,4);
+        _ = x64_byte(102);
+        _ = x64_byte(15);
+        _ = x64_byte(110);
+        _ = x64_byte(192+8*op.dst);
+        _ = x64_byte(102);
+        _ = x64_byte(15);
+        _ = x64_byte(112);
+        _ = x64_byte(192+9*op.dst);
         return x64_byte(0);
     }
     let code:i64 = buf_sse_code(op.kind);
@@ -198,57 +198,56 @@ fn buf_mem_code(op:BufferOp)->i64 {
 fn buf_arithmetic(op:BufferOp)->i64 {
     if op.kind >= BUF_MOVE { return x64_simd(op); }
     if op.kind < BUF_XOR { return buf_mem_code(op); }
-    var x:i64 = 0;
-    if op.kind == BUF_XOR { x = obj_b(53); }
-    if op.kind == BUF_ADD { x = obj_b(5); }
-    if op.kind == BUF_AND { x = obj_b(37); }
-    if op.kind == BUF_SUB { x = obj_b(45); }
-    if op.kind == BUF_OR { x = obj_b(13); }
+    if op.kind == BUF_XOR { _ = obj_b(53); }
+    if op.kind == BUF_ADD { _ = obj_b(5); }
+    if op.kind == BUF_AND { _ = obj_b(37); }
+    if op.kind == BUF_SUB { _ = obj_b(45); }
+    if op.kind == BUF_OR { _ = obj_b(13); }
     return obj_word(op.imm);
 }
 fn buf_encode(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     // test rsi,rsi / jz success. Empty slices need no valid pointer.
-    var x:i64 = x64_rr(133,6,6);
+    _ = x64_rr(133,6,6);
     let empty:i64 = x64_branch(4);
-    x = put(row+OBJ_BR_SITE,empty-6);
-    x = x64_rr(133,7,7);
+    _ = put(row+OBJ_BR_SITE,empty-6);
+    _ = x64_rr(133,7,7);
     let null_data:i64 = x64_branch(4);
-    x = x64_byte(64); x = x64_byte(246); x = x64_byte(198);
-    x = x64_byte(get(row+OBJ_STRIDE)-1);
+    _ = x64_byte(64); _ = x64_byte(246); _ = x64_byte(198);
+    _ = x64_byte(get(row+OBJ_STRIDE)-1);
     let partial:i64 = x64_branch(5);
-    x = x64_rr(137,1,7);
-    x = x64_rr(1,1,6);
+    _ = x64_rr(137,1,7);
+    _ = x64_rr(1,1,6);
     let wrap:i64 = x64_branch(2);
     var head:i64 = 0;
     var k:i64 = get(row+OBJ_TRACE_FIRST);
     while k < get(row+OBJ_TRACE_END) {
         let entry:i64 = buf_record(k);
         let op:BufferOp = buf_get(k);
-        x = put(entry+BUF_OFFSET,obj_at());
+        _ = put(entry+BUF_OFFSET,obj_at());
         if op.kind == BUF_LOOP {
-            x = x64_alu(7,6,op.imm);
+            _ = x64_alu(7,6,op.imm);
             head = x64_branch(2);
         } else if op.kind == BUF_NEXT {
-            x = x64_alu(0,7,op.imm);
-            x = x64_alu(5,6,op.imm);
-            x = x64_alu(7,6,op.imm);
-            x = x64_patch(x64_branch(3),head);
-            x = x64_patch(head,obj_at());
-        } else { x = buf_arithmetic(op); }
+            _ = x64_alu(0,7,op.imm);
+            _ = x64_alu(5,6,op.imm);
+            _ = x64_alu(7,6,op.imm);
+            _ = x64_patch(x64_branch(3),head);
+            _ = x64_patch(head,obj_at());
+        } else { _ = buf_arithmetic(op); }
         if obj_at() < OBJ_TEXT { return fail_at(352,get(entry+BUF_TOKEN)); }
-        x = put(entry+BUF_LIMIT,obj_at());
+        _ = put(entry+BUF_LIMIT,obj_at());
         k = k+1;
     }
-    x = put(row+OBJ_BODY,obj_at());
-    x = x64_patch(empty,obj_at());
-    x = x64_lit(0,0);
-    x = x64_byte(195);
-    x = x64_patch(null_data,obj_at());
-    x = x64_patch(partial,obj_at());
-    x = x64_patch(wrap,obj_at());
-    x = x64_lit(0,1);
-    x = x64_byte(195);
+    _ = put(row+OBJ_BODY,obj_at());
+    _ = x64_patch(empty,obj_at());
+    _ = x64_lit(0,0);
+    _ = x64_byte(195);
+    _ = x64_patch(null_data,obj_at());
+    _ = x64_patch(partial,obj_at());
+    _ = x64_patch(wrap,obj_at());
+    _ = x64_lit(0,1);
+    _ = x64_byte(195);
     if obj_at() < OBJ_TEXT { return fail_at(352,get(row+OBJ_RESULT)); }
     return 0;
 }
@@ -263,44 +262,44 @@ fn x64_utf8_order(op:i64)->i64 {
     if op == IR_LE { select = 150; }
     if op == IR_GT { select = 151; }
     if op == IR_GE { select = 147; }
-    var ignored:i64 = x64_rr(137,8,6);
-    ignored = x64_rr(137,9,7);
+    _ = x64_rr(137,8,6);
+    _ = x64_rr(137,9,7);
     // lea rsi,[rax+8] / lea rdi,[r10+8]
-    ignored = x64_byte(72);
-    ignored = x64_byte(141);
-    ignored = x64_byte(112);
-    ignored = x64_byte(8);
-    ignored = x64_byte(73);
-    ignored = x64_byte(141);
-    ignored = x64_byte(122);
-    ignored = x64_byte(8);
+    _ = x64_byte(72);
+    _ = x64_byte(141);
+    _ = x64_byte(112);
+    _ = x64_byte(8);
+    _ = x64_byte(73);
+    _ = x64_byte(141);
+    _ = x64_byte(122);
+    _ = x64_byte(8);
     // mov ecx,[rax] / mov edx,[r10] / cmp ecx,edx / cmova ecx,edx
-    ignored = x64_byte(139);
-    ignored = x64_byte(8);
-    ignored = x64_byte(65);
-    ignored = x64_byte(139);
-    ignored = x64_byte(18);
-    ignored = x64_byte(57);
-    ignored = x64_byte(209);
-    ignored = x64_byte(15);
-    ignored = x64_byte(71);
-    ignored = x64_byte(202);
+    _ = x64_byte(139);
+    _ = x64_byte(8);
+    _ = x64_byte(65);
+    _ = x64_byte(139);
+    _ = x64_byte(18);
+    _ = x64_byte(57);
+    _ = x64_byte(209);
+    _ = x64_byte(15);
+    _ = x64_byte(71);
+    _ = x64_byte(202);
     // cmp ecx,ecx sets ZF for empty inputs. REPE CMPSB stops at first
     // mismatch. Compare the original lengths only for a matching prefix.
-    ignored = x64_byte(57);
-    ignored = x64_byte(201);
-    ignored = x64_byte(243);
-    ignored = x64_byte(166);
-    ignored = x64_byte(117);
-    ignored = x64_byte(2);
-    ignored = x64_byte(57);
-    ignored = x64_byte(16);
-    ignored = x64_rr(137,6,8);
-    ignored = x64_rr(137,7,9);
-    ignored = x64_byte(15);
-    ignored = x64_byte(select);
-    ignored = x64_byte(192);
-    ignored = x64_byte(15);
-    ignored = x64_byte(182);
+    _ = x64_byte(57);
+    _ = x64_byte(201);
+    _ = x64_byte(243);
+    _ = x64_byte(166);
+    _ = x64_byte(117);
+    _ = x64_byte(2);
+    _ = x64_byte(57);
+    _ = x64_byte(16);
+    _ = x64_rr(137,6,8);
+    _ = x64_rr(137,7,9);
+    _ = x64_byte(15);
+    _ = x64_byte(select);
+    _ = x64_byte(192);
+    _ = x64_byte(15);
+    _ = x64_byte(182);
     return x64_byte(192);
 }

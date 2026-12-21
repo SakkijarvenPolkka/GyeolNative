@@ -167,4 +167,35 @@ with TemporaryDirectory(prefix='compact-',dir=root/'build') as folder:
     exe=make('fn tell(n:i64){print(n);n}fn main(i:i64){var a=[5,8];a[tell(i)]*=tell(2);a[i]}')
     expect(exe,[1,2,16],1);expect(exe,[2],2,err='R007')
     expect(make('fn main(){var a=[2,7];a[0]+=a[0]*a[1];a[0]}'),[16])
+    # A discard evaluates once in source order and does not create a local.
+    probe='fn show(x:i64){print(x);x}fn main(n:i64){_=show(n)+show(n+1);_=true;0x2A}'
+    expect(make(probe),[5,6,42],5)
+    expect(make('fn main(){var _=1;_=40;_+2}'),[42])
+    expect(make('fn main(){_=41; let _=42;_}'),[42])
+    expect(make('fn main(){_=0x2a\n_=1.0\nprint(true)}'),['true'])
+    expect(make('fn main(n:i64){_=1/n;0}'),[],0,err='R001')
+    expect(make('fn main(){let v=bytes(1);_=v[-1];0}'),[],err='R007')
+    expect(make('fn main(){let v=bytes(1);_=set(v);v[0]}fn set(v:[]mut u8){v[0]=42;1}'),[42])
+    expect(make('fn main(){for i in 0..3 {_=log(i);}4}fn log(x:i64){print(x);1}'),[0,1,2,4])
+    for body,code in [('let _=1;_=2;0','S304'),('_=1;_','S303'),('__=2;0','S303'),
+                      ('_=no_such_name;0','S303'),('_=true+1;0','S305')]:
+        make('fn main(){'+body+'}',code)
+    make('const _=1; fn main(){_=2;0}','S304')
+    make('fn main(){_=f();0} fn f()->unit{}','S317')
+    # Hex notation has the same checked signed range and decimal exponent rules.
+    for v in (0,9,10,15,16,31,127,128,255,256,65535,65536,(1<<31)-1,
+              1<<31,(1<<32)-1,1<<53,(1<<63)-1,-1,-(1<<31),-(1<<63)):
+        dec=make('fn main(){'+str(v)+'}')
+        hx=make('fn main(){'+hex(v)+'}')
+        expect(hx,[v])
+        assert hx.read_bytes()==dec.read_bytes(),v
+    expect(make('const LOWER=-0x8000000000000000;fn main(){print(LOWER);0X7FFFFFFFFFFFFFFF}'),[-2**63,2**63-1])
+    expect(make('fn main(){let a:[i64;0x3]=[0x2a;0X3]; print(0x0e3);a[0x2]}'),[227,42])
+    expect(make('fn main(){print(0x'+'0'*142+'f);0XDeAdbeEF}'),[15,0xdeadbeef])
+    expect(make('fn main(){trunc_i64(1e2) + 0xe}'),[114])
+    for lit in ('0x','0xg','0X_','0x1g','0x0x0','0X1name','2x20','0xf_1'):
+        make('fn main(){'+lit+'}','S103')
+    for lit in ('0x8000000000000000','-0X8000000000000001','0x10000000000000000',
+                '0x'+'f'*100,'0X'+'0'*130+'8000000000000000'):
+        make('fn main(){'+lit+'}','S104')
     print(json.dumps(dict(host=host,passed=n,forwardCalls=351,arrayValueSemantics=True)))

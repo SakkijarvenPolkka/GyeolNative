@@ -16,7 +16,6 @@ fn aggregate_words(ty:i64)->i64 {
 fn read_layouts()->i64 {
     if get(C_SCAN_DECLS) == 0 { return 0; }
     var depth:i64 = 0;
-    var ignored:i64 = 0;
     while kind() != 0 {
         if depth == 0 && (word_is(here(),103) || word_is(here(),129)) && tk(here() + 1) == 1 {
             var status:i64 = 0;
@@ -25,7 +24,7 @@ fn read_layouts()->i64 {
         } else {
             if kind() == 123 { depth = depth + 1; }
             if kind() == 125 { depth = depth - 1; }
-            ignored = advance();
+            _ = advance();
         }
     }
     return put(C_TOKEN_CURSOR, 0);
@@ -35,7 +34,7 @@ fn another_function()->bool {
     while word_is(here(), 103) || word_is(here(), 111) || word_is(here(), 112) || word_is(here(),129) {
         let next:i64 = get(auxiliary(here()));
         if next <= here() { return true; }
-        let ignored:i64 = put(C_TOKEN_CURSOR, next);
+        _ = put(C_TOKEN_CURSOR, next);
     }
     return kind() != 0;
 }
@@ -44,7 +43,7 @@ fn resolve_member(ty:i64)->i64 {
     let dot:i64 = here();
     if ty < K_NOMINAL_BASE || ty >= K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return fail_at(329, dot); }
     let base:i64 = row(ty);
-    var ignored:i64 = advance();
+    _ = advance();
     let name:i64 = here();
     if !take(1) { return missing(); }
     var i:i64 = 0;
@@ -64,7 +63,7 @@ fn member(ty:i64)->i64 {
     let at:i64 = resolve_member(ty);
     if at < 0 { return at; }
     let field:FieldInfo = field_info(at);
-    let read:i64 = x64_address(HX_LD,0,0,8+8*field.word,true);
+    _ = x64_address(HX_LD,0,0,8+8*field.word,true);
     return field.kind_id;
 }
 
@@ -76,21 +75,21 @@ fn edit_field(ty:i64, level:i64, vector_site:i64)->i64 {
     let field:FieldInfo = field_info(at);
     let op:i64 = member_update(field.kind_id);
     if op < 0 { return op; }
-    var ignored:i64 = save_temp(level);
-    if op != 0 { ignored = x64_address(HX_LD,0,0,8+8*field.word,true); }
+    _ = save_temp(level);
+    if op != 0 { _ = x64_address(HX_LD,0,0,8+8*field.word,true); }
     let value:i64 = store_operand(op,field.kind_id,level+2);
     if value < 0 { return value; }
     let delta:i64 = (field.word+1)*8;
     if vector_site >= 0 {
         // vec_pop on the RHS may have removed this element. Recheck
         // the saved index before storing. Never reevaluate the index.
-        ignored = save_temp(level);
-        ignored = owner_fetch(0,vector_site,false,false);
-        ignored = restore_temp(level);
-        ignored = x64_mem(137,0,10,delta);
+        _ = save_temp(level);
+        _ = owner_fetch(0,vector_site,false,false);
+        _ = restore_temp(level);
+        _ = x64_mem(137,0,10,delta);
     } else {
-        ignored = restore_temp(level);
-        ignored = x64_mem(137,10,0,delta);
+        _ = restore_temp(level);
+        _ = x64_mem(137,10,0,delta);
     }
     return 0;
 }
@@ -101,12 +100,12 @@ fn construct(name:i64, level:i64, ty:i64)->i64 {
     let count:i64 = get(base + 1);
     let out:i64 = reserve_array(size, name);
     if out < 0 { return out; }
-    var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     // Explicit holes in the payload must be deterministic as well.
     if size > count {
-        ignored = x64_lit(0,0);
-        ignored = x64_frame(out);
-        ignored = fill_words(size,false);
+        _ = x64_lit(0,0);
+        _ = x64_frame(out);
+        _ = fill_words(size,false);
     }
     var i:i64 = 0;
     while i < count {
@@ -115,28 +114,28 @@ fn construct(name:i64, level:i64, ty:i64)->i64 {
         let field:i64 = base + 8 + i * 3;
         let item:i64 = checked_operand(get(field + 1),level + 1,(name << 32)+ i + 1);
         if item < 0 { return item; }
-        ignored = x64_frame(out + 1 + get(field + 2));
-        ignored = x64_address(HX_ST,0,11,0,true);
+        _ = x64_frame(out + 1 + get(field + 2));
+        _ = x64_address(HX_ST,0,11,0,true);
         i = i + 1;
     }
     if kind() == 44 { return arity_error(name, count); }
     if !take(41) { return missing(); }
-    ignored = x64_movabs(0,size);
-    ignored = x64_frame(out);
-    ignored = seal_value();
+    _ = x64_movabs(0,size);
+    _ = x64_frame(out);
+    _ = seal_value();
     return ty;
 }
 
 // Result = Ok(i64) | Err(str). The tag and payload never escape separately.
 // Both fallback arguments are ordinary eager source expressions.
 fn result_call(name:i64, level:i64, op:i64)->i64 {
-    var ignored:i64 = put(C_USE_ARRAYS, 1);
+    _ = put(C_USE_ARRAYS, 1);
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
-    ignored = put(C_TOKEN_CURSOR, name + 2);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     var arity:i64 = 1;
     if op >= 108 { arity = 2; }
     if kind() == 41 { return arity_error(name, arity); }
-    let first:i64 = here();
+    _ = here();
     var expected:i64 = 4097;
     if op == 105 { expected = 1; }
     if op == 106 { expected = 3; }
@@ -146,32 +145,32 @@ fn result_call(name:i64, level:i64, op:i64)->i64 {
         if kind() == 44 { return arity_error(name, arity); }
         if !take(41) { return missing(); }
         if op == 107 {
-            ignored = x64_address(HX_LD,0,0,8,true);
+            _ = x64_address(HX_LD,0,0,8,true);
             return 2;
         }
         let out:i64 = reserve_array(2, name);
         if out < 0 { return out; }
-        ignored = x64_frame(out + 2);
-        ignored = x64_address(HX_ST,0,11,0,true);
-        ignored = x64_movabs(0,106 - op);
-        ignored = x64_frame(out + 1);
-        ignored = x64_address(HX_ST,0,11,0,true);
-        ignored = x64_movabs(0,2);
-        ignored = x64_frame(out);
-        ignored = seal_value();
+        _ = x64_frame(out + 2);
+        _ = x64_address(HX_ST,0,11,0,true);
+        _ = x64_movabs(0,106 - op);
+        _ = x64_frame(out + 1);
+        _ = x64_address(HX_ST,0,11,0,true);
+        _ = x64_movabs(0,2);
+        _ = x64_frame(out);
+        _ = seal_value();
         return 4097;
     }
     if kind() == 41 { return arity_error(name, arity); }
     if !take(44) { return missing(); }
-    ignored = save_temp(level);
-    let second:i64 = here();
+    _ = save_temp(level);
+    _ = here();
     expected = 1;
     if op == 109 { expected = 3; }
     let fallback:i64 = checked_operand(expected,level + 1,(name << 32)+ 2);
     if fallback < 0 { return fallback; }
     if kind() == 44 { return arity_error(name, arity); }
     if !take(41) { return missing(); }
-    ignored = restore_temp(level);
-    ignored = x64_fallback(op-108);
+    _ = restore_temp(level);
+    _ = x64_fallback(op-108);
     return expected;
 }

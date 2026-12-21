@@ -19,7 +19,6 @@ fn ir_scalar_leaf(id:i64)->i64 {
     if last.op != IR_RETURN || last.left != count-1 || (last.ty != 1 && last.ty != 2) { return 0; }
     let base:i64 = ir_inline_row(id);
     let arity:i64 = get(signature(id)+1);
-    var ignored:i64 = 0;
     var i:i64 = 1;
     while i < count {
         let ins:IRInst = ir_node(i);
@@ -38,17 +37,17 @@ fn ir_scalar_leaf(id:i64)->i64 {
             arg = d.value;
         }
         let dst:i64 = inline_addr(base,i);
-        ignored = ir_write(dst,IRInst(ins.op,ins.left,ins.right,arg,ins.ty));
+        _ = ir_write(dst,IRInst(ins.op,ins.left,ins.right,arg,ins.ty));
         i = i+1;
     }
-    ignored = put(base,count-1);
-    ignored = put(base+1,arity);
+    _ = put(base,count-1);
+    _ = put(base+1,arity);
     return put(base+2,last.ty);
 }
 
 fn ir_summarize(id:i64)->i64 {
-    let closed:i64 = ir_close_block();
-    let plans:i64 = ir_loops();
+    _ = ir_close_block();
+    _ = ir_loops();
     return ir_scalar_leaf(id);
 }
 fn mark_leaves()->bool {
@@ -59,7 +58,7 @@ fn mark_leaves()->bool {
         let base:i64 = signature(id);
         let summary:i64 = ir_inline_row(id);
         if get(summary) > 0 && get(base+12) == 0 && get(base+17) != 0 {
-            let changed:i64 = put(base+12,summary);
+            _ = put(base+12,summary);
             any = true;
         }
         id = id+1;
@@ -106,18 +105,18 @@ fn inline_value(id:i64,temp:i64)->i64 {
     let ins:IRInst = ir_node(id);
     if ins.op == IR_CONST { return x64_movabs(0,ins.data); }
     if ins.op == IR_READ { return move_word(0,temp_place(ins.data),false); }
-    var x:i64 = inline_value(ins.left,temp);
+    _ = inline_value(ins.left,temp);
     if ins.right == 0 { return x64_select(ins,0,0,0,0); }
     let rhs:IRInst = ir_node(ins.right);
     if rhs.op == IR_CONST {
         if ins.op >= IR_ADD && ins.op <= IR_OR { return x64_select(ins,0,IR_IMMEDIATE,rhs.data,0); }
-        x = x64_movabs(10,rhs.data);
+        _ = x64_movabs(10,rhs.data);
     } else if rhs.op == IR_READ {
-        x = move_word(10,temp_place(rhs.data),false);
+        _ = move_word(10,temp_place(rhs.data),false);
     } else {
-        x = save_temp(temp);
-        x = inline_value(ins.right,temp+1);
-        x = restore_temp(temp);
+        _ = save_temp(temp);
+        _ = inline_value(ins.right,temp+1);
+        _ = restore_temp(temp);
     }
     return x64_select(ins,0,10,0,0);
 }

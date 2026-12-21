@@ -7,14 +7,14 @@ fn query_text(cell:i64, token:i64, prefix:i64)->i64 {
     let start:i64 = pos(token) + prefix;
     var size:i64 = token_end(token) - start;
     if prefix > 0 { size = size - 2; }
-    let ignored:i64 = put(cell, start);
+    _ = put(cell, start);
     return put(cell + 1, size);
 }
 
 fn query_span(first:i64, last:i64)->i64 {
     let file:i64 = source_index(pos(first));
-    var ignored:i64 = put(C_QUERY_START, local_offset(pos(first)));
-    ignored = put(C_QUERY_END, local_offset(token_end(last)));
+    _ = put(C_QUERY_START, local_offset(pos(first)));
+    _ = put(C_QUERY_END, local_offset(token_end(last)));
     if file == 0 { return put(C_QUERY_FILE, 1); }
     return put(C_QUERY_FILE, file);
 }
@@ -28,64 +28,64 @@ fn query_function(id:i64)->i64 {
     let base:i64 = signature(id);
     let meta:FunctionMeta = function_meta(id);
     let fn_info:FunctionInfo = function_info(id);
-    var ignored:i64 = query_text(C_QUERY_NAME,fn_info.name,0);
-    ignored = put(C_QUERY_PUBLIC_INDEX,id-get(C_QUERY_FIRST));
-    ignored = query_span(meta.first,fn_info.finish);
-    ignored = put(C_EXTRACT_AT,pos(meta.first));
-    ignored = put(C_EXTRACT_SIZE,token_end(fn_info.finish) - get(C_EXTRACT_AT));
+    _ = query_text(C_QUERY_NAME,fn_info.name,0);
+    _ = put(C_QUERY_PUBLIC_INDEX,id-get(C_QUERY_FIRST));
+    _ = query_span(meta.first,fn_info.finish);
+    _ = put(C_EXTRACT_AT,pos(meta.first));
+    _ = put(C_EXTRACT_SIZE,token_end(fn_info.finish) - get(C_EXTRACT_AT));
     if get(base + 22) == 0 {
-        ignored = put(C_QUERY_MODULE_SIZE,0);
+        _ = put(C_QUERY_MODULE_SIZE,0);
     } else {
-        ignored = query_text(C_QUERY_MODULE,get(base + 22),0);
+        _ = query_text(C_QUERY_MODULE,get(base + 22),0);
     }
-    ignored = query_text(C_QUERY_ID,meta.identity - 1,5);
-    ignored = query_text(C_QUERY_INTENT,meta.intent - 1,9);
-    ignored = put(C_QUERY_BODY_START,local_offset(pos(fn_info.body)));
-    ignored = put(C_QUERY_EQUATION,meta.equation);
-    ignored = put(C_QUERY_RESULT,fn_info.result);
-    ignored = put(C_QUERY_ARITY,fn_info.arity);
-    ignored = put(C_QUERY_EDGE,get(base + 16));
+    _ = query_text(C_QUERY_ID,meta.identity - 1,5);
+    _ = query_text(C_QUERY_INTENT,meta.intent - 1,9);
+    _ = put(C_QUERY_BODY_START,local_offset(pos(fn_info.body)));
+    _ = put(C_QUERY_EQUATION,meta.equation);
+    _ = put(C_QUERY_RESULT,fn_info.result);
+    _ = put(C_QUERY_ARITY,fn_info.arity);
+    _ = put(C_QUERY_EDGE,get(base + 16));
     let body:CodeRange = code_range(id);
     let row:i64 = obj_meta(id);
-    ignored = put(C_QUERY_CASES,0);
-    ignored = put(C_QUERY_SYMBOL,0);
+    _ = put(C_QUERY_CASES,0);
+    _ = put(C_QUERY_SYMBOL,0);
     if get(base+15) != 0 {
-        ignored = put(C_QUERY_CASES,get(row+SP_CHECKED));
+        _ = put(C_QUERY_CASES,get(row+SP_CHECKED));
         if fn_info.result == K_BYTE_STATUS || get(row+SP_STYLE) == SP_RESULT || get(C_QUERY_FIRST) != 0 {
-            ignored = put(C_QUERY_SYMBOL,1);
+            _ = put(C_QUERY_SYMBOL,1);
         }
     }
-    ignored = put(C_QUERY_BODY,query_code(body.first));
-    ignored = put(C_QUERY_BODY_LIMIT,query_code(body.last));
-    ignored = put(C_QUERY_LEAF,query_code(body.leaf));
-    ignored = put(C_QUERY_LEAF_LIMIT,query_code(body.limit));
+    _ = put(C_QUERY_BODY,query_code(body.first));
+    _ = put(C_QUERY_BODY_LIMIT,query_code(body.last));
+    _ = put(C_QUERY_LEAF,query_code(body.leaf));
+    _ = put(C_QUERY_LEAF_LIMIT,query_code(body.limit));
     if get(C_QUERY_FIRST) != 0 {
         // A private helper has no bytes in an exported .o.
-        ignored = put(C_QUERY_BODY,get(row+OBJ_START));
-        ignored = put(C_QUERY_BODY_LIMIT,get(row+OBJ_END));
-        ignored = put(C_QUERY_LEAF,get(row+OBJ_START));
-        ignored = put(C_QUERY_LEAF_LIMIT,get(row+OBJ_END));
+        _ = put(C_QUERY_BODY,get(row+OBJ_START));
+        _ = put(C_QUERY_BODY_LIMIT,get(row+OBJ_END));
+        _ = put(C_QUERY_LEAF,get(row+OBJ_START));
+        _ = put(C_QUERY_LEAF_LIMIT,get(row+OBJ_END));
     }
-    ignored = put(C_QUERY_WORDS,body.words);
-    ignored = put(C_QUERY_TAIL,get(tail_info(id)+1));
+    _ = put(C_QUERY_WORDS,body.words);
+    _ = put(C_QUERY_TAIL,get(tail_info(id)+1));
     let metrics:i64 = ir_metrics(id);
     let peak:i64 = get(metrics+IR_VALIDATION_PEAK);
-    ignored = put(C_QUERY_FRAME_LIMIT,K_FRAME_WORDS);
-    ignored = put(C_QUERY_PEAK,peak);
-    ignored = put(C_QUERY_STAGING,get(metrics+IR_ARGUMENT_STAGING));
-    ignored = put(C_QUERY_REMAINING,K_FRAME_WORDS-peak);
+    _ = put(C_QUERY_FRAME_LIMIT,K_FRAME_WORDS);
+    _ = put(C_QUERY_PEAK,peak);
+    _ = put(C_QUERY_STAGING,get(metrics+IR_ARGUMENT_STAGING));
+    _ = put(C_QUERY_REMAINING,K_FRAME_WORDS-peak);
     var col:i64 = 0;
     while col < 8 {
-        ignored = put(C_QUERY_IR_COUNT+col,get(metrics+col));
+        _ = put(C_QUERY_IR_COUNT+col,get(metrics+col));
         col = col+1;
     }
-    ignored = put(C_QUERY_IR_FLAGS,get(metrics+7) | get(metrics+8));
-    ignored = put(C_QUERY_IR_MISSES,get(metrics+9)-get(metrics+2));
-    if body.leaf > 0 { ignored = proof_query(id); }
+    _ = put(C_QUERY_IR_FLAGS,get(metrics+7) | get(metrics+8));
+    _ = put(C_QUERY_IR_MISSES,get(metrics+9)-get(metrics+2));
+    if body.leaf > 0 { _ = proof_query(id); }
     let lifetime:i64 = life_stats(id);
-    ignored = put(C_QUERY_REGIONS,get(lifetime));
-    ignored = put(C_QUERY_RETAINED,get(lifetime+1));
-    ignored = put(C_QUERY_LOCAL_OWNERS,get(lifetime+2));
+    _ = put(C_QUERY_REGIONS,get(lifetime));
+    _ = put(C_QUERY_RETAINED,get(lifetime+1));
+    _ = put(C_QUERY_LOCAL_OWNERS,get(lifetime+2));
     return 0;
 }
 
@@ -93,31 +93,30 @@ fn query_function(id:i64)->i64 {
 // indices and endpoint offsets originate in the validated compiler.
 fn query_node(id:i64, mode:i64, item:i64)->i64 {
     if get(C_QUERY_MODE) == 0 || id < 0 || item < 0 { return -1; }
-    var ignored:i64 = 0;
     if mode == 5 { return select_symbol(); }
     if mode == 6 { return query_graph(get(C_QUERY_ROOT)); }
     if mode == 7 && id < get(C_FUNCTION_COUNT) {
         let flags:i64 = reverse_entry(id);
-        ignored = put(C_DIRECT_CALLER,get(flags + 1));
-        ignored = put(C_IMPACT,get(flags + 2));
+        _ = put(C_DIRECT_CALLER,get(flags + 1));
+        _ = put(C_IMPACT,get(flags + 2));
         return 0;
     }
     if mode >= 3 {
         if id >= get(C_STRUCT_COUNT) { return -1; }
         let layout:i64 = row(K_NOMINAL_BASE + id);
         if mode == 3 {
-            ignored = put(C_QUERY_PUBLIC_INDEX,id);
-            ignored = query_text(C_QUERY_NAME,get(layout),0);
-            ignored = query_span(get(layout) - 1,get(layout + 5));
-            ignored = put(C_QUERY_ARITY,get(layout + 1));
-            ignored = put(C_QUERY_WORDS,get(layout + 2) * 8);
+            _ = put(C_QUERY_PUBLIC_INDEX,id);
+            _ = query_text(C_QUERY_NAME,get(layout),0);
+            _ = query_span(get(layout) - 1,get(layout + 5));
+            _ = put(C_QUERY_ARITY,get(layout + 1));
+            _ = put(C_QUERY_WORDS,get(layout + 2) * 8);
             return 0;
         }
         if mode != 4 || item >= get(layout + 1) { return -1; }
         let field:i64 = layout + 8 + item * 3;
-        ignored = query_text(C_QUERY_ITEM_NAME,get(field),0);
-        ignored = put(C_QUERY_ITEM_TYPE,get(field + 1));
-        ignored = put(C_QUERY_OFFSET,get(field + 2) * 8);
+        _ = query_text(C_QUERY_ITEM_NAME,get(field),0);
+        _ = put(C_QUERY_ITEM_TYPE,get(field + 1));
+        _ = put(C_QUERY_OFFSET,get(field + 2) * 8);
         return 0;
     }
     if id >= get(C_FUNCTION_COUNT) { return -1; }
@@ -126,19 +125,19 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
         let base:i64 = signature(id);
         if item >= get(base + 1) { return -1; }
         let pair:i64 = formal(base,item);
-        ignored = query_text(C_QUERY_ITEM_NAME,get(pair),0);
-        ignored = put(C_QUERY_ITEM_TYPE,get(pair + 1));
-        if get(base+2) == K_BYTE_STATUS && item == 0 { ignored = put(C_QUERY_ITEM_TYPE,-4); }
+        _ = query_text(C_QUERY_ITEM_NAME,get(pair),0);
+        _ = put(C_QUERY_ITEM_TYPE,get(pair + 1));
+        if get(base+2) == K_BYTE_STATUS && item == 0 { _ = put(C_QUERY_ITEM_TYPE,-4); }
         return 0;
     }
     if mode != 2 || item <= 0 || item >= get(C_END_TOKEN) || tk(item) != 1 { return -1; }
     let link:i64 = get(auxiliary(item)) - 1;
     if link < 0 || link % N_FUNCTIONS >= get(C_FUNCTION_COUNT) { return -1; }
-    ignored = put(C_QUERY_EDGE,link / N_FUNCTIONS);
+    _ = put(C_QUERY_EDGE,link / N_FUNCTIONS);
     if link % N_FUNCTIONS < get(C_QUERY_FIRST) { return -1; }
-    ignored = put(C_QUERY_TARGET,link % N_FUNCTIONS-get(C_QUERY_FIRST));
-    ignored = put(C_QUERY_CALL_START,local_offset(pos(item)));
-    ignored = put(C_QUERY_CALL_END,local_offset(token_end(item)));
+    _ = put(C_QUERY_TARGET,link % N_FUNCTIONS-get(C_QUERY_FIRST));
+    _ = put(C_QUERY_CALL_START,local_offset(pos(item)));
+    _ = put(C_QUERY_CALL_END,local_offset(token_end(item)));
     return 0;
 }
 
@@ -158,7 +157,7 @@ fn selector_part(offset:i64, cell:i64)->bool {
 fn select_symbol()->i64 {
     var id:i64 = get(C_QUERY_FIRST);
     while id < get(C_FUNCTION_COUNT) {
-        var ignored:i64 = query_function(id);
+        _ = query_function(id);
         var match:bool = false;
         if get(C_SELECTOR_BYTES) == 64 {
             match = get(C_SELECTOR_SIZE) == get(C_QUERY_ID_SIZE) + 1 && selector_part(1,C_QUERY_ID);
@@ -171,7 +170,7 @@ fn select_symbol()->i64 {
             }
         }
         if match {
-            ignored = put(C_QUERY_ROOT,id);
+            _ = put(C_QUERY_ROOT,id);
             return 0;
         }
         id = id + 1;
@@ -186,12 +185,11 @@ fn query_graph(root:i64)->i64 {
     let count:i64 = get(C_FUNCTION_COUNT);
     if root < 0 || root >= count { return -1; }
     var id:i64 = 0;
-    var ignored:i64 = 0;
     while id < count {
         let row_at:i64 = reverse_entry(id);
-        ignored = put(row_at, 0);
-        ignored = put(row_at + 1, 0);
-        ignored = put(row_at + 2, 0);
+        _ = put(row_at, 0);
+        _ = put(row_at + 1, 0);
+        _ = put(row_at + 2, 0);
         id = id + 1;
     }
     id = 0;
@@ -202,15 +200,15 @@ fn query_graph(root:i64)->i64 {
             let dest:i64 = link % N_FUNCTIONS;
             if dest < 0 || dest >= count || tk(call_site + 1) != 40 { return -1; }
             let incoming:i64 = reverse_entry(dest);
-            ignored = put(auxiliary(call_site + 1),get(incoming) * N_FUNCTIONS + id + 1);
-            ignored = put(incoming,call_site);
-            if id == root { ignored = put(incoming + 1, 1); }
+            _ = put(auxiliary(call_site + 1),get(incoming) * N_FUNCTIONS + id + 1);
+            _ = put(incoming,call_site);
+            if id == root { _ = put(incoming + 1, 1); }
             call_site = link / N_FUNCTIONS;
         }
         id = id + 1;
     }
-    ignored = put(reverse_entry(root) + 2, 2);
-    ignored = put(reverse_entry(0) + 3,root);
+    _ = put(reverse_entry(root) + 2, 2);
+    _ = put(reverse_entry(0) + 3,root);
     var first:i64 = 0;
     var last:i64 = 1;
     while first < last {
@@ -223,11 +221,11 @@ fn query_graph(root:i64)->i64 {
             let tag:i64 = reverse_entry(caller) + 2;
             if get(tag) == 0 {
                 if last >= count { return -1; }
-                ignored = put(reverse_entry(last) + 3, caller);
+                _ = put(reverse_entry(last) + 3, caller);
                 last = last + 1;
-                ignored = put(tag,2);
+                _ = put(tag,2);
             }
-            if active == root { ignored = put(tag,1); }
+            if active == root { _ = put(tag,1); }
             edge = reverse / N_FUNCTIONS;
         }
     }

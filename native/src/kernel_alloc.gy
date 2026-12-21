@@ -22,25 +22,25 @@ fn ka_origin(r:i64,site:i64)->i64 {
 fn ka_pressure(site:i64,limit:i64)->i64 {
     // All slots are occupied at this point. Keep the defining source byte
     // of each value in register order, even when no local name exists.
-    var x:i64 = put(C_SPAN_START,local_offset(pos(site)));
-    x = put(C_SPAN_END,local_offset(token_end(site)));
-    x = put(C_EXPECTED_TYPE,limit);
-    x = put(C_ACTUAL_TYPE,limit+1);
+    _ = put(C_SPAN_START,local_offset(pos(site)));
+    _ = put(C_SPAN_END,local_offset(token_end(site)));
+    _ = put(C_EXPECTED_TYPE,limit);
+    _ = put(C_ACTUAL_TYPE,limit+1);
     let s:i64 = kg_state();
     var form:i64 = 7;
     if get(s+KG_ROW) == 0 && get(get(s+KG_BASE)+2) == IR_I64 { form = 8; }
-    x = put(C_ERROR_FORM,form);
+    _ = put(C_ERROR_FORM,form);
     var stage:i64 = 0;
     if get(s+KG_ROW) != 0 {
         stage = 1;
         if get(s+KG_WIDTH) == 16 { stage = 2; }
         if get(s+KG_WIDTH) > 0 && get(s+KG_WIDTH) < 16 { stage = 3; }
     }
-    x = put(C_XMM_FROZEN,get(s+KG_FIXED));
-    x = put(C_XMM_PHASE,stage);
+    _ = put(C_XMM_FROZEN,get(s+KG_FIXED));
+    _ = put(C_XMM_PHASE,stage);
     var i:i64 = 0;
     while i < limit {
-        x = put(C_QUERY_NAME+i,local_offset(pos(get(ka_row(i)+3))));
+        _ = put(C_QUERY_NAME+i,local_offset(pos(get(ka_row(i)+3))));
         i = i+1;
     }
     return fault(325,pos(site));
@@ -60,7 +60,7 @@ fn ka_take(site:i64)->i64 {
     let limit:i64 = ka_capacity();
     let r:i64 = alloc_pick(ka_file(),(1 << limit)-1,LiveSpan(0,N_IR_INSTRUCTIONS+1,0,0));
     if r < 0 { return ka_pressure(site,limit); }
-    let def:i64 = ka_origin(r,site);
+    _ = ka_origin(r,site);
     return r;
 }
 // Both scheduling and physical placement use the same last-use rule.
@@ -81,25 +81,25 @@ fn assign_strict(id:i64,v:IRValue,input:i64)->i64 {
     var reg:i64 = input;
     if q.op == IR_ARG || q.op == IR_READ {
         if q.op == IR_ARG { reg = q.data; }
-        let live:i64 = put(ka_row(reg),v.last+1);
+        _ = put(ka_row(reg),v.last+1);
     } else {
         let prefer:bool = get(kg_state()+KG_ROW) == 0 && q.right != 0 && ir_place(q.right) == ka_return_reg();
         let reuse:i64 = ka_donor(q,v.born,prefer);
         var mask:i64 = (1 << limit)-1;
         if reuse != 0 {
             mask = 1 << ir_place(reuse);
-            let free:i64 = ka_free(ir_place(reuse));
+            _ = ka_free(ir_place(reuse));
         }
         reg = alloc_pick(ka_file(),mask,LiveSpan(v.born,v.last+1,0,0));
         if reg < 0 { return ka_pressure(t,limit); }
-        let origin:i64 = ka_origin(reg,t);
+        _ = ka_origin(reg,t);
     }
     return ir_assign(id,reg);
 }
 fn ka_emit(ir:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
     let limit:i64 = ka_capacity();
     if dst < 0 || dst >= limit || src < 0 || src >= limit { return fault(501,0); }
-    let def:i64 = ka_origin(dst,t);
+    _ = ka_origin(dst,t);
     let row:i64 = get(kg_state()+KG_ROW);
     if row == 0 && get(get(kg_state()+KG_BASE)+2) == 1 {
         return sc_emit(ir,sc_register(dst),sc_register(src),imm,t);
@@ -154,20 +154,19 @@ fn ka_fit(root:i64,bytes:bool)->bool {
     if peak <= limit { return true; }
     var choice:i64 = 0;
     var node:i64 = -1;
-    var x:i64 = 0;
     let n:i64 = get(C_IR_COUNT);
     while node < n {
         var flip:i64 = -1;
         if node >= 0 { flip = node+1; }
         if flip < 0 || (get(ir_addr(flip)+9) != 0 && get(ir_addr(flip)+2) != 0 && get(ir_addr(flip)+2) != get(ir_addr(flip)+1)) {
-            x = kg_reorder(root,flip);
+            _ = kg_reorder(root,flip);
             let trial:i64 = ka_required(bytes);
             if trial <= limit { return true; }
             if trial < peak { choice = flip; peak = trial; }
         }
         node = node+1;
     }
-    x = kg_reorder(root,choice);
+    _ = kg_reorder(root,choice);
     return false;
 }
 
@@ -177,7 +176,6 @@ fn ka_fit(root:i64,bytes:bool)->bool {
 // Once ordinary registers are exhausted the allocator must still reject.
 fn ka_plan(root:i64,bytes:bool)->i64 {
     let s:i64 = kg_state();
-    var x:i64 = 0;
     while !ka_fit(root,bytes) {
         var best:i64 = 0;
         var cost:i64 = 4;
@@ -196,13 +194,13 @@ fn ka_plan(root:i64,bytes:bool)->i64 {
         }
         if best == 0 { return 0; }
         if cost == 3 {
-            x = put(ir_addr(best),IR_VECTOR+BUF_BROADCAST);
-            x = put(ir_addr(best)+3,get(ir_value(best)+1));
-            x = put(ir_addr(best)+1,0);
-            x = put(ir_addr(best)+2,0);
+            _ = put(ir_addr(best),IR_VECTOR+BUF_BROADCAST);
+            _ = put(ir_addr(best)+3,get(ir_value(best)+1));
+            _ = put(ir_addr(best)+1,0);
+            _ = put(ir_addr(best)+2,0);
         }
-        x = put(ir_batch(best)+IR_BATCH_LIFT,0);
-        x = kg_reorder(root,0);
+        _ = put(ir_batch(best)+IR_BATCH_LIFT,0);
+        _ = kg_reorder(root,0);
     }
     return 0;
 }

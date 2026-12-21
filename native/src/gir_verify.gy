@@ -7,7 +7,6 @@ fn gir_regions(fn_id:i64)->i64 {
     let f:GirFn = gir_function(fn_id);
     var head:i64 = -1;
     var b:i64 = f.entry;
-    var x:i64 = 0;
     var mask:i64 = 0;
     var depth:i64 = 0;
     while b < f.limit {
@@ -18,7 +17,7 @@ fn gir_regions(fn_id:i64)->i64 {
         }
         let at:i64 = ir_block_addr(b);
         let end:i64 = get(at+IR_BLOCK_EXIT);
-        x = put(at+IR_BLOCK_PARENT,head);
+        _ = put(at+IR_BLOCK_PARENT,head);
         if end != 0 {
             if b == f.entry || end >= f.limit || (head >= 0 && end >= ir_block_info(head).exit) {
                 return fault(346,get(at+IR_BLOCK_SITE));
@@ -27,10 +26,10 @@ fn gir_regions(fn_id:i64)->i64 {
             depth = depth+1;
             mask = mask | (1 << b);
         }
-        if depth > get(C_GIR_DEPTH) { x = put(C_GIR_DEPTH,depth); }
-        x = put(at+IR_BLOCK_DEPTH,depth);
-        x = put(at+IR_BLOCK_LOOPS,mask);
-        x = put(at+IR_BLOCK_DOM,0);
+        if depth > get(C_GIR_DEPTH) { _ = put(C_GIR_DEPTH,depth); }
+        _ = put(at+IR_BLOCK_DEPTH,depth);
+        _ = put(at+IR_BLOCK_LOOPS,mask);
+        _ = put(at+IR_BLOCK_DOM,0);
         b = b+1;
     }
     return 0;
@@ -44,7 +43,7 @@ fn gir_use(id:i64,site:i64,b:i64)->i64 {
     let at:i64 = ir_value(id);
     var n:i64 = block.depth;
     if n > 8 { n = 8; }
-    var x:i64 = put(at+IR_VALUE_WEIGHT,val.weight+(1 << (n*3)));
+    _ = put(at+IR_VALUE_WEIGHT,val.weight+(1 << (n*3)));
     // A dominating value consumed in a loop stays live through the latch
     // even if there is no textual use after that loop.
     var live:i64 = site;
@@ -58,7 +57,7 @@ fn gir_use(id:i64,site:i64,b:i64)->i64 {
         j = j+1;
         mask = mask >>> 1;
     }
-    if live > val.last { x = put(at+IR_VALUE_LAST,live); }
+    if live > val.last { _ = put(at+IR_VALUE_LAST,live); }
     return val.ty;
 }
 
@@ -91,18 +90,17 @@ fn gir_branch(edge:i64,b:i64,site:i64,conditional:bool)->i64 {
         if src.exit != 0 { head = b; }
         if head < 0 || left != (1 << head) || ir_block_info(head).exit != dst { return 346; }
     }
-    var x:i64 = 0;
     if dst <= b {
         if next.exit == 0 || b >= next.exit || (src.dom & (1 << dst)) == 0 { return 346; }
-        x = put(at+IR_BLOCK_BACK,next.back | (1 << b));
+        _ = put(at+IR_BLOCK_BACK,next.back | (1 << b));
     } else {
         if next.exit != 0 {
             if conditional || dst != b+1 || next.pred != 0 { return 346; }
         }
         var dom:i64 = src.dom;
         if next.pred != 0 { dom = dom & next.dom; }
-        x = put(at+IR_BLOCK_DOM,dom);
-        x = put(at+IR_BLOCK_PRED,next.pred | (1 << b));
+        _ = put(at+IR_BLOCK_DOM,dom);
+        _ = put(at+IR_BLOCK_PRED,next.pred | (1 << b));
     }
     return gir_arguments(edge,dst,site,b);
 }
@@ -123,15 +121,15 @@ fn gir_check_call(i:i64,ty:i64,b:i64,callee:i64)->i64 {
             if actual != expected { return 345; }
             j = j+1;
         }
-        let used:i64 = put(C_GIR_CALLS,get(C_GIR_CALLS)+1);
+        _ = put(C_GIR_CALLS,get(C_GIR_CALLS)+1);
         return 0;
     }
     if callee >= get(C_GIR_FUNCTIONS) { return 346; }
     let target:GirFn = gir_function(callee);
     if target.ty != ty { return 345; }
     let at:i64 = gir_function_row(ir_block_info(b).owner)+G_FUNCTION_CALLS;
-    let marked:i64 = put(at,get(at) | (1 << callee));
-    let counted:i64 = put(C_GIR_CALLS,get(C_GIR_CALLS)+1);
+    _ = put(at,get(at) | (1 << callee));
+    _ = put(C_GIR_CALLS,get(C_GIR_CALLS)+1);
     return gir_arguments(2*i,target.entry,i,b);
 }
 fn gir_check_insn(i:i64)->i64 {
@@ -196,7 +194,6 @@ fn gir_check_insn(i:i64)->i64 {
 
 fn gir_verify()->i64 {
     var f:i64 = 0;
-    var x:i64 = 0;
     while f < get(C_GIR_FUNCTIONS) {
         let regions:i64 = gir_regions(f);
         if regions < 0 { return regions; }
@@ -205,7 +202,7 @@ fn gir_verify()->i64 {
         while b < unit.limit {
             let block:IRBlock = ir_block_info(b);
             if b != unit.entry && block.pred == 0 { return fault(346,block.site); }
-            x = put(ir_block_addr(b)+IR_BLOCK_DOM,block.dom | (1 << b));
+            _ = put(ir_block_addr(b)+IR_BLOCK_DOM,block.dom | (1 << b));
             var i:i64 = block.first;
             while i < block.end {
                 let code:i64 = gir_check_insn(i);
@@ -229,7 +226,7 @@ fn gir_verify()->i64 {
         f = 0;
         while f < get(C_GIR_FUNCTIONS) {
             let row_id:i64 = gir_function_row(f)+G_FUNCTION_CALLS;
-            if (get(row_id) & (1 << k)) != 0 { x = put(row_id,get(row_id) | gir_function(k).calls); }
+            if (get(row_id) & (1 << k)) != 0 { _ = put(row_id,get(row_id) | gir_function(k).calls); }
             if (get(row_id) & (1 << f)) != 0 { return fault(348,gir_function(f).site); }
             f = f+1;
         }

@@ -15,9 +15,9 @@ fn x64_pc()->i64 {
 }
 fn diagnostic_location(offset:i64)->i64 { return local_location(offset); }
 fn fail_at(code:i64,t:i64)->i64 {
-    var x:i64 = put(C_SPAN_START,local_offset(pos(t)));
-    x = put(C_SPAN_END,local_offset(token_end(t)));
-    x = put(C_ERROR_FORM,5);
+    _ = put(C_SPAN_START,local_offset(pos(t)));
+    _ = put(C_SPAN_END,local_offset(token_end(t)));
+    _ = put(C_ERROR_FORM,5);
     return -(pos(t)*1000+code);
 }
 // The ABI has a query entry even on a rebuild-only host. Never offer
@@ -27,7 +27,6 @@ fn query_node(id:i64,mode:i64,item:i64)->i64 { return fail_at(507,0); }
 fn seed_scan()->i64 {
     var p:i64 = 0;
     var i:i64 = 0;
-    var x:i64 = 0;
     while true {
         p = skip(p);
         let a:i64 = p;
@@ -56,11 +55,11 @@ fn seed_scan()->i64 {
             }
         }
         let slot:i64 = token_cell(i);
-        x = put(slot,k);
-        x = put(slot+1,a);
-        x = put(slot+2,p);
+        _ = put(slot,k);
+        _ = put(slot+1,a);
+        _ = put(slot+2,p);
         if k == 0 {
-            x = put(C_END_TOKEN,i);
+            _ = put(C_END_TOKEN,i);
             return 0;
         }
         i = i+1;
@@ -74,7 +73,7 @@ fn type_name()->i64 {
     if kind() != 1 { return fail_at(202,here()); }
     let ty:i64 = nominal(here());
     if ty == 0 { return fail_at(202,here()); }
-    let x:i64 = advance();
+    _ = advance();
     return ty;
 }
 
@@ -86,8 +85,8 @@ fn seed_decl(id:i64)->i64 {
     let key:i64 = name_slot(name,0);
     if get(key) != 0 || nominal(name) != 0 || lookup_constant(name) >= 0 { return fail_at(301,name); }
     let base:i64 = signature(id);
-    var x:i64 = put(key,id+1);
-    x = put(base,name);
+    _ = put(key,id+1);
+    _ = put(base,name);
     var count:i64 = 0;
     if !take(41) {
         while true {
@@ -102,14 +101,14 @@ fn seed_decl(id:i64)->i64 {
             let ty:i64 = type_name();
             if ty < 0 { return ty; }
             let dest:i64 = formal(base,count);
-            x = put(dest,arg);
-            x = put(dest+1,ty);
+            _ = put(dest,arg);
+            _ = put(dest+1,ty);
             count = count+1;
-            if kind() == 41 { x = advance(); x = put(base+1,count); return seed_body_decl(base); }
+            if kind() == 41 { _ = advance(); _ = put(base+1,count); return seed_body_decl(base); }
             if !take(44) { return missing(); }
         }
     }
-    x = put(base+1,count);
+    _ = put(base+1,count);
     return seed_body_decl(base);
 }
 
@@ -117,8 +116,8 @@ fn seed_body_decl(base:i64)->i64 {
     if !take(256) { return missing(); }
     let result:i64 = type_name();
     if result < 0 { return result; }
-    var x:i64 = put(base+2,result);
-    x = put(base+3,here());
+    _ = put(base+2,result);
+    _ = put(base+3,here());
     if !take(123) { return missing(); }
     var depth:i64 = 1;
     while depth > 0 {
@@ -126,7 +125,7 @@ fn seed_body_decl(base:i64)->i64 {
         if kind() == 123 { depth = depth+1; }
         if depth > 48 { return fail_at(404,here()); }
         if kind() == 125 { depth = depth-1; }
-        x = advance();
+        _ = advance();
     }
     if source_index(pos(get(base))) != source_index(pos(here()-1)) { return fail_at(316,get(base)); }
     return put(base+12,here());
@@ -149,10 +148,10 @@ fn seed_bind(token:i64,ty:i64,mutable:bool)->i64 {
     let n:i64 = get(C_ACTIVE_LOCALS);
     if n >= SEED_LIMIT { return fail_at(403,token); }
     let at:i64 = binding(n);
-    var x:i64 = put(at,token);
-    x = put(at+1,ty);
-    if mutable { x = put(at+2,1); } else { x = put(at+2,0); }
-    x = put(C_ACTIVE_LOCALS,n+1);
+    _ = put(at,token);
+    _ = put(at+1,ty);
+    if mutable { _ = put(at+2,1); } else { _ = put(at+2,0); }
+    _ = put(C_ACTIVE_LOCALS,n+1);
     return n;
 }
 
@@ -166,7 +165,7 @@ fn seed_block(depth:i64)->i64 {
         result = seed_statement(depth+1);
         if result < 0 { return result; }
     }
-    let restore:i64 = put(C_ACTIVE_LOCALS,before);
+    _ = put(C_ACTIVE_LOCALS,before);
     return result;
 }
 
@@ -174,18 +173,17 @@ fn fault(code:i64,p:i64)->i64 { return -(p*1000+code); }
 
 fn seed_statement(depth:i64)->i64 {
     if depth > 64 { return fail_at(404,here()); }
-    var x:i64 = 0;
     if take(306) {
         let ty:i64 = seed_expr(1,0);
         if ty < 0 { return ty; }
         if ty != get(signature(get(C_ACTIVE_FN))+2) { return fail_at(305,here()); }
         if !take(59) { return missing(); }
-        x = fix(x64_branch(-1),get(C_RETURN_TARGET));
+        _ = fix(x64_branch(-1),get(C_RETURN_TARGET));
         return 1;
     }
     if kind() == 301 || kind() == 302 {
         let mutable:bool = kind() == 302;
-        x = advance();
+        _ = advance();
         let name:i64 = here();
         if !take(1) || !take(58) { return missing(); }
         if find_local(name) >= 0 { return fail_at(302,name); }
@@ -199,7 +197,7 @@ fn seed_statement(depth:i64)->i64 {
         if !take(59) { return missing(); }
         let slot:i64 = seed_bind(name,ty,mutable);
         if slot < 0 { return slot; }
-        x = seed_stack(HX_ST,0,slot);
+        _ = seed_stack(HX_ST,0,slot);
         return 0;
     }
     if take(305) {
@@ -210,8 +208,8 @@ fn seed_statement(depth:i64)->i64 {
         let after:i64 = x64_test_branch(4);
         let status:i64 = seed_block(depth);
         if status < 0 { return status; }
-        x = fix(x64_branch(-1),top);
-        x = fix(after,pc());
+        _ = fix(x64_branch(-1),top);
+        _ = fix(after,pc());
         return 0;
     }
     if take(303) {
@@ -221,14 +219,14 @@ fn seed_statement(depth:i64)->i64 {
         let no:i64 = x64_test_branch(4);
         let yes:i64 = seed_block(depth);
         if yes < 0 { return yes; }
-        if !take(304) { x = fix(no,pc()); return 0; }
+        if !take(304) { _ = fix(no,pc()); return 0; }
         let done:i64 = x64_branch(-1);
-        x = fix(no,pc());
+        _ = fix(no,pc());
         var other:i64 = 0;
         if kind() == 303 { other = seed_statement(depth+1); }
         else { other = seed_block(depth); }
         if other < 0 { return other; }
-        x = fix(done,pc());
+        _ = fix(done,pc());
         if yes == 1 && other == 1 { return 1; }
         return 0;
     }
@@ -247,29 +245,29 @@ fn seed_statement(depth:i64)->i64 {
     if value < 0 { return value; }
     if value != get(binding(slot)+1) { return fail_at(305,name); }
     if !take(59) { return missing(); }
-    x = seed_stack(HX_ST,0,slot);
+    _ = seed_stack(HX_ST,0,slot);
     return 0;
 }
 
 fn seed_function(id:i64)->i64 {
     let base:i64 = signature(id);
-    var x:i64 = put(C_ACTIVE_FN,id);
-    x = put(C_TOKEN_CURSOR,get(base+3));
-    x = put(C_ACTIVE_LOCALS,0);
-    x = put(C_FRAME_WORDS_USED,0);
+    _ = put(C_ACTIVE_FN,id);
+    _ = put(C_TOKEN_CURSOR,get(base+3));
+    _ = put(C_ACTIVE_LOCALS,0);
+    _ = put(C_FRAME_WORDS_USED,0);
     let end:i64 = begin_function(id);
     if end < 0 { return end; }
-    x = put(C_RETURN_TARGET,end);
-    x = word_workspace();
+    _ = put(C_RETURN_TARGET,end);
+    _ = word_workspace();
     var i:i64 = 0;
     while i < get(base+1) {
         let pair:i64 = formal(base,i);
         let slot:i64 = seed_bind(get(pair),get(pair+1),false);
         if slot != i { return fail_at(403,get(pair)); }
-        if i < 4 { x = seed_stack(HX_ST,word_arg(i),i); }
+        if i < 4 { _ = seed_stack(HX_ST,word_arg(i),i); }
         else {
-            x = x64_mem(139,0,4,K_CALLER_HOME+8*(i-4));
-            x = seed_stack(HX_ST,0,i);
+            _ = x64_mem(139,0,4,K_CALLER_HOME+8*(i-4));
+            _ = seed_stack(HX_ST,0,i);
         }
         i = i+1;
     }
@@ -283,7 +281,7 @@ fn generate_pass(expand:i64)->i64 {
     if expand != 0 || open_image(149) != 0 { return fault(501,0); }
     let first:i64 = packed_first();
     if first < 0 { return fault(501,0); }
-    var x:i64 = put(C_NEXT_ENTRY,first);
+    _ = put(C_NEXT_ENTRY,first);
     var i:i64 = 0;
     while i < get(C_FUNCTION_COUNT) {
         let status:i64 = seed_function(i);

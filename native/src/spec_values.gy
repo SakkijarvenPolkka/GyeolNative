@@ -149,7 +149,7 @@ fn sv_make(op:i64,left:i64,right:i64)->i64 {
     if op < SP_ADD {
         if a < 65536 && b < 65536 {
             let value:i64 = sv_sse(op,a,b);
-            if value < 0 { let bad:i64 = put(C_SPEC_FULL,1); return 0; }
+            if value < 0 { _ = put(C_SPEC_FULL,1); return 0; }
             return value;
         }
         if op == BUF_POR && (a == 255 || b == 255) { return 255; }
@@ -186,13 +186,13 @@ fn sv_make(op:i64,left:i64,right:i64)->i64 {
         i = i+1;
         p = p+W_SPEC_NODES;
     }
-    if n >= limit { let overflow:i64 = put(C_SPEC_FULL,1); return 0; }
-    var x:i64 = put(p+1,op);
-    x = put(p+2,a);
-    x = put(p+3,b);
-    x = put(p+4,0);
-    x = put(p+7,get(C_SPEC_BINDINGS));
-    x = put(C_SPEC_TOP,n+1);
+    if n >= limit { _ = put(C_SPEC_FULL,1); return 0; }
+    _ = put(p+1,op);
+    _ = put(p+2,a);
+    _ = put(p+3,b);
+    _ = put(p+4,0);
+    _ = put(p+7,get(C_SPEC_BINDINGS));
+    _ = put(C_SPEC_TOP,n+1);
     return p | deps;
 }
 
@@ -220,7 +220,7 @@ fn sv_formula(row:i64,lane:i64,mask:i64)->i64 {
                 v = sv_node(slot);
             }
         }
-        let x:i64 = put(sv_temp(top),v);
+        _ = put(sv_temp(top),v);
         top = top+1;
         i = i+1;
     }
@@ -247,21 +247,21 @@ fn sv_observe(value:i64,i:i64,store:i64)->i64 {
         if (bindings & (1 << (k/size))) != 0 { allow = allow | (((1 << size)-1) << (base+k)); }
         k = k+size;
     }
-    var x:i64 = put(C_SPEC_INDEX,i);
+    _ = put(C_SPEC_INDEX,i);
     if (mask & ~allow) != 0 { return sp_reject(SP_DEPENDENCY,store,mask,allow); }
     var slot:i64 = i/size;
     if get(C_SPEC_WIDTH) != 16 { slot = slot+16/size; }
     let saved:i64 = row+SP_MASKS+slot/4;
-    if (slot & 3) == 0 { x = put(saved,mask); }
-    else { x = put(saved,get(saved) | (mask << ((slot & 3)*16))); }
+    if (slot & 3) == 0 { _ = put(saved,mask); }
+    else { _ = put(saved,get(saved) | (mask << ((slot & 3)*16))); }
     let n:i64 = get(C_SPEC_OUTPUTS);
     if n >= SV_STORES { return sp_reject(SP_BUDGET,store,n+1,SV_STORES); }
     let p:i64 = sv_output(SV_STORES+n);
-    x = put(p,value & SV_EXPR);
-    x = put(p+1,bindings);
-    x = put(p+2,get(C_SPEC_WIDTH));
-    x = put(p+3,i);
-    x = put(p+4,store);
+    _ = put(p,value & SV_EXPR);
+    _ = put(p+1,bindings);
+    _ = put(p+2,get(C_SPEC_WIDTH));
+    _ = put(p+3,i);
+    _ = put(p+4,store);
     return put(C_SPEC_OUTPUTS,n+1);
 }
 fn sv_bound(id:i64)->i64 {
@@ -276,7 +276,6 @@ fn sv_rebind(root:i64,base:i64,mask:i64)->i64 {
     let size:i64 = km_size(get(C_SPEC_ELEMENT));
     let width:i64 = get(obj_meta(get(C_ACTIVE_FN))+SP_ELEMENT);
     var i:i64 = 0;
-    var x:i64 = 0;
     while i < 16 {
         let raw:i64 = sv_node(SV_NODES+i);
         var binding:i64 = -1;
@@ -284,16 +283,16 @@ fn sv_rebind(root:i64,base:i64,mask:i64)->i64 {
             let lane:i64 = (i-base)/size;
             if (mask & (1 << lane)) != 0 { binding = sv_node(sv_slot(mask,lane)); }
         }
-        x = put(raw+6,binding);
+        _ = put(raw+6,binding);
         i = i+size;
     }
     let start:i64 = sv_node(SV_PHYSICAL);
     var p:i64 = root;
-    x = sv_live(root);
+    _ = sv_live(root);
     while p >= start {
         if get(p+4) != 0 {
-            x = sv_live(get(p+2));
-            x = sv_live(get(p+3));
+            _ = sv_live(get(p+2));
+            _ = sv_live(get(p+3));
         }
         p = p-W_SPEC_NODES;
     }
@@ -303,8 +302,8 @@ fn sv_rebind(root:i64,base:i64,mask:i64)->i64 {
             let a:i64 = sv_bound(get(p+2));
             let b:i64 = sv_bound(get(p+3));
             if a < 0 || b < 0 { return -1; }
-            x = put(p+6,sv_make(get(p+1),a,b));
-            x = put(p+4,0);
+            _ = put(p+6,sv_make(get(p+1),a,b));
+            _ = put(p+4,0);
         }
         p = p+W_SPEC_NODES;
     }
@@ -314,7 +313,7 @@ fn sv_pair(row:i64,p:i64)->i64 {
     let mask:i64 = get(p+1);
     let index:i64 = get(p+3);
     let offset:i64 = index%get(row+SP_ELEMENT);
-    var x:i64 = put(C_SPEC_BINDINGS,mask);
+    _ = put(C_SPEC_BINDINGS,mask);
     let expr:i64 = sv_rebind(get(p),index-offset,mask);
     let ref:i64 = sv_formula(row,offset/km_size(get(C_SPEC_ELEMENT)),mask);
     if expr < 0 || ref < 0 { return sp_reject(SP_PATH,get(p+4),0,0); }
@@ -327,14 +326,14 @@ fn sv_pair(row:i64,p:i64)->i64 {
         j = j+1;
     }
     let out:i64 = sv_output(n);
-    x = put(out,expr);
-    x = put(out+1,ref);
-    x = put(out+2,get(p+2));
-    x = put(out+3,index);
-    x = put(out+4,get(p+4));
-    x = put(out+5,mask);
-    x = sv_live(expr);
-    x = sv_live(ref);
+    _ = put(out,expr);
+    _ = put(out+1,ref);
+    _ = put(out+2,get(p+2));
+    _ = put(out+3,index);
+    _ = put(out+4,get(p+4));
+    _ = put(out+5,mask);
+    _ = sv_live(expr);
+    _ = sv_live(ref);
     return put(C_SPEC_OUTPUTS,n+1);
 }
 fn sv_prepare(row:i64)->i64 {
@@ -365,9 +364,9 @@ fn sv_schedule(row:i64)->i64 {
         i = i-1;
         let p:i64 = sv_node(i);
         if get(p+4) != 0 {
-            var x:i64 = sv_live(get(p+2));
-            x = sv_live(get(p+3));
-            x = put(p+5,next);
+            _ = sv_live(get(p+2));
+            _ = sv_live(get(p+3));
+            _ = put(p+5,next);
             next = p;
             cost = cost+1;
         }
@@ -379,7 +378,7 @@ fn sv_schedule(row:i64)->i64 {
     else { cost = (cost*cases+65535)/65536; }
     cost = cost+get(C_SPEC_WORK);
     if cost > SV_BUDGET { return sp_reject(SP_BUDGET,get(row+OBJ_BODY),cost,SV_BUDGET); }
-    let used:i64 = put(C_SPEC_WORK,cost);
+    _ = put(C_SPEC_WORK,cost);
     return next;
 }
 fn sv_get(ref:i64)->i64 {
@@ -387,13 +386,13 @@ fn sv_get(ref:i64)->i64 {
     return get(ref);
 }
 fn sv_case(pair:i64,mask:i64)->i64 {
-    var x:i64 = put(C_SPEC_BINDINGS,mask);
+    _ = put(C_SPEC_BINDINGS,mask);
     if get(C_SPEC_STYLE) != SP_RESULT && km_size(get(C_SPEC_ELEMENT)) == 2 {
         if get(C_SPEC_ELEMENT) % KM_FIELDS == KM_SIGNED { return put(C_SPEC_COLOR,sv_signed(pair)); }
         return put(C_SPEC_COLOR,pair);
     }
-    x = put(C_SPEC_COLOR,get(sv_node(0)));
-    x = put(C_SPEC_ALPHA,get(sv_node(1)));
+    _ = put(C_SPEC_COLOR,get(sv_node(0)));
+    _ = put(C_SPEC_ALPHA,get(sv_node(1)));
     return put(C_SPEC_THIRD,get(sv_node(2)));
 }
 // Partition the checked scalar DAG by which input changes in the inner
@@ -410,16 +409,16 @@ fn sv_order(first:i64,extended:bool)->Sweep {
     let b:i64 = sv_node(1);
     let c:i64 = sv_node(2);
     if !extended { return Sweep(first,first,a,b,c); }
-    var x:i64 = put(a+6,1);
-    x = put(b+6,2);
-    x = put(c+6,4);
+    _ = put(a+6,1);
+    _ = put(b+6,2);
+    _ = put(c+6,4);
     var na:i64 = 0;
     var nb:i64 = 0;
     var nc:i64 = 0;
     var p:i64 = first;
     while p != 0 {
         let mask:i64 = sv_dependency(get(p+2)) | sv_dependency(get(p+3));
-        x = put(p+6,mask);
+        _ = put(p+6,mask);
         na = na+(mask & 1);
         nb = nb+((mask >> 1) & 1);
         nc = nc+((mask >> 2) & 1);
@@ -440,16 +439,16 @@ fn sv_order(first:i64,extended:bool)->Sweep {
     p = first;
     while p != 0 {
         if (get(p+6) & bit) == 0 {
-            if tail == 0 { head = p; } else { x = put(tail+5,p); }
+            if tail == 0 { head = p; } else { _ = put(tail+5,p); }
             tail = p;
         } else {
-            if last == 0 { inner = p; } else { x = put(last+5,p); }
+            if last == 0 { inner = p; } else { _ = put(last+5,p); }
             last = p;
         }
         p = get(p+5);
     }
-    if tail == 0 { head = inner; } else { x = put(tail+5,inner); }
-    if last != 0 { x = put(last+5,0); }
+    if tail == 0 { head = inner; } else { _ = put(tail+5,inner); }
+    if last != 0 { _ = put(last+5,0); }
     return Sweep(head,inner,fast,middle,slow);
 }
 
@@ -475,19 +474,18 @@ fn sv_check(row:i64)->i64 {
     let end:i64 = outputs+get(C_SPEC_OUTPUTS)*W_SPEC_OUTPUTS;
     var pair:i64 = 0;
     while pair < cases {
-        var x:i64 = 0;
         var p:i64 = plan.full;
-        if scalar { x = sc_inputs(row,pair); }
+        if scalar { _ = sc_inputs(row,pair); }
         else if words {
             // Two views of one input. Physical instructions consume raw
             // bits. The reference expression consumes the signed sample.
-            x = put(plan.fast,pair);
-            x = put(plan.middle,sv_signed(pair));
+            _ = put(plan.fast,pair);
+            _ = put(plan.middle,sv_signed(pair));
         } else {
-            x = put(plan.fast,pair & 255);
+            _ = put(plan.fast,pair & 255);
             if (pair & 255) == 0 {
-                x = put(plan.middle,(pair >>> 8) & 255);
-                x = put(plan.slow,pair >>> 16);
+                _ = put(plan.middle,(pair >>> 8) & 255);
+                _ = put(plan.slow,pair >>> 16);
             } else { p = plan.inner; }
         }
         while p != 0 {
@@ -521,11 +519,11 @@ fn sv_check(row:i64)->i64 {
                     else { valid = value >= -2147483648 && value <= 2147483647 && (!nonnegative || value >= 0); }
                 }
                 if !valid {
-                    x = sv_case(pair,get(p+7));
+                    _ = sv_case(pair,get(p+7));
                     return sp_reject(SP_DOMAIN,get(row+OBJ_BODY),0,0);
                 }
             }
-            x = put(p,value);
+            _ = put(p,value);
             p = get(p+5);
         }
         p = outputs;
@@ -534,9 +532,9 @@ fn sv_check(row:i64)->i64 {
             if signed { actual = sv_signed(actual); }
             let expected:i64 = sv_get(get(p+1));
             if actual != expected || expected < low || expected > high {
-                x = sv_case(pair,get(p+5));
-                x = put(C_SPEC_WIDTH,get(p+2));
-                x = put(C_SPEC_INDEX,get(p+3));
+                _ = sv_case(pair,get(p+5));
+                _ = put(C_SPEC_WIDTH,get(p+2));
+                _ = put(C_SPEC_INDEX,get(p+3));
                 if expected < low || expected > high {
                     return sp_reject(SP_DOMAIN,get(row+OBJ_BODY),0,0);
                 }
@@ -546,6 +544,6 @@ fn sv_check(row:i64)->i64 {
         }
         pair = pair+1;
     }
-    let done:i64 = put(row+SP_CHECKED,pair);
+    _ = put(row+SP_CHECKED,pair);
     return 0;
 }

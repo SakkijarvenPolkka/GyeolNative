@@ -29,7 +29,6 @@ fn available_module(name:i64)->bool {
 fn read_modules()->i64 {
     if get(C_HAS_MODULES) == 0 { return 0; }
     var i:i64 = 0;
-    var ignored:i64 = 0;
     while i < get(C_END_TOKEN) {
         let file:i64 = source_index(pos(i));
         let base:i64 = module_entry(file);
@@ -40,13 +39,13 @@ fn read_modules()->i64 {
             if source_index(pos(i + 2)) != file { return fail_at(316, i); }
             if word_is(i, 111) {
                 if i != first { return fail_at(331, i); }
-                ignored = put(base, name);
+                _ = put(base, name);
             } else {
                 if can_use(file, name) { return fail_at(331, name); }
-                ignored = put(auxiliary(name), get(base + 1));
-                ignored = put(base + 1, name);
+                _ = put(auxiliary(name), get(base + 1));
+                _ = put(base + 1, name);
             }
-            ignored = put(auxiliary(i), i + 3);
+            _ = put(auxiliary(i), i + 3);
             i = i + 3;
         }
         if file == get(C_UNIT_COUNT) {
@@ -75,13 +74,13 @@ fn qualified(level:i64, statement_mode:i64)->i64 {
     if !can_use(source_index(pos(prefix)), prefix) { return fail_at(331, prefix); }
     let name:i64 = prefix + 2;
     if tk(name) != 1 { return fail_at(201, name); }
-    let progress:i64 = put(C_TOKEN_CURSOR, name);
+    _ = put(C_TOKEN_CURSOR, name);
     if get(C_TAIL_ENABLED) != 0 && get(C_TAIL_PENDING) == prefix {
-        let adjusted:i64 = put(C_TAIL_PENDING,name);
+        _ = put(C_TAIL_PENDING,name);
     }
     if statement_mode == 1 && word_is(name, 22) { return assertion(); }
     let value:i64 = call_expression(level);
-    let attributed:i64 = ir_parent(prefix);
+    _ = ir_parent(prefix);
     if value < 0 { return value; }
     if statement_mode == 1 {
         if value != 0 { return fail_at(317, name); }

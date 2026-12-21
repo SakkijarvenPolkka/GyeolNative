@@ -72,13 +72,13 @@ fn ir_value_info(id:i64)->IRValue {
 }
 fn ir_define(id:i64,ty:i64,block:i64,born:i64)->i64 {
     let at:i64 = ir_value(id);
-    var x:i64 = put(at,0);
-    x = put(at+1,0);
-    x = put(at+2,ty);
-    x = put(at+3,block);
-    x = put(at+IR_VALUE_BORN,born);
-    x = put(at+IR_VALUE_LAST,born);
-    x = put(at+IR_VALUE_WEIGHT,1);
+    _ = put(at,0);
+    _ = put(at+1,0);
+    _ = put(at+2,ty);
+    _ = put(at+3,block);
+    _ = put(at+IR_VALUE_BORN,born);
+    _ = put(at+IR_VALUE_LAST,born);
+    _ = put(at+IR_VALUE_WEIGHT,1);
     return put(at+IR_VALUE_PLACE,0);
 }
 fn ir_known(id:i64)->IRConst {
@@ -89,7 +89,7 @@ fn ir_known(id:i64)->IRConst {
 fn ir_fact(id:i64, value:i64)->i64 {
     if id == 0 { return 0; }
     let at:i64 = ir_value(id);
-    let saved:i64 = put(at+1,value);
+    _ = put(at+1,value);
     return put(at,1);
 }
 fn ir_note(col:i64, value:i64)->i64 {
@@ -111,14 +111,14 @@ fn ir_lookup(site:i64, mode:i64, install:bool)->i64 {
         let at:i64 = region_row(Region(A_IR_ANALYSIS,N_IR_ANALYSIS,W_IR_ANALYSIS),index);
         if get(at) != get(C_TABLE_EPOCH) {
             if !install { return 0; }
-            var ignored:i64 = put(at,get(C_TABLE_EPOCH));
-            ignored = put(at+1,site);
-            ignored = put(at+2,mode);
-            ignored = put(at+3,get(C_ACTIVE_FN));
-            ignored = put(at+4,0);
-            ignored = put(at+5,0);
-            ignored = put(at+6,0);
-            ignored = put(at+7,0);
+            _ = put(at,get(C_TABLE_EPOCH));
+            _ = put(at+1,site);
+            _ = put(at+2,mode);
+            _ = put(at+3,get(C_ACTIVE_FN));
+            _ = put(at+4,0);
+            _ = put(at+5,0);
+            _ = put(at+6,0);
+            _ = put(at+7,0);
             return at;
         }
         if get(at+1) == site && get(at+2) == mode && get(at+3) == get(C_ACTIVE_FN) { return at; }
@@ -129,78 +129,77 @@ fn ir_lookup(site:i64, mode:i64, install:bool)->i64 {
 }
 
 fn ir_pass(expand:i64)->i64 {
-    var ignored:i64 = put(C_IR_MODE,0);
-    ignored = put(C_IR_LAST,0);
-    ignored = put(C_IR_ACC_SITE,0);
-    ignored = put(C_TEXT_ACCUMULATOR,0);
+    _ = put(C_IR_MODE,0);
+    _ = put(C_IR_LAST,0);
+    _ = put(C_IR_ACC_SITE,0);
+    _ = put(C_TEXT_ACCUMULATOR,0);
     if !borrow_leaf() { return 0; }
     if expand == 1 { return put(C_IR_MODE,2); }
     if get(C_PACKED_IMAGE) != 0 && get(C_RESOLVE_PASS) == 0 { return 0; }
-    ignored = put(C_TABLE_EPOCH,get(C_TABLE_EPOCH)+1);
-    ignored = put(C_IR_SCHEDULE_TOP,0);
-    ignored = put(C_IR_BUILDER_NEED,0);
+    _ = put(C_TABLE_EPOCH,get(C_TABLE_EPOCH)+1);
+    _ = put(C_IR_SCHEDULE_TOP,0);
+    _ = put(C_IR_BUILDER_NEED,0);
     return put(C_IR_MODE,1);
 }
 
 fn ir_begin(id:i64)->i64 {
     let metrics:i64 = ir_metrics(id);
     var i:i64 = 0;
-    var ignored:i64 = 0;
     if get(C_IR_MODE) == 2 {
         // Clear application counters for each replay, never double count.
         i = 2;
         while i < 8 {
-            ignored = put(metrics+i,0);
+            _ = put(metrics+i,0);
             i = i+1;
         }
         return 0;
     }
     if get(C_IR_MODE) == 0 { return 0; }
     while i < W_IR_DEBUG {
-        ignored = put(metrics+i,0);
+        _ = put(metrics+i,0);
         i = i+1;
     }
-    ignored = put(ir_inline_row(id),0);
-    ignored = put(C_IR_COUNT,0);
-    ignored = put(C_IR_BLOCKS,0);
-    ignored = put(C_IR_LOOP,0);
-    ignored = put(C_IR_LAST,0);
-    ignored = put(C_IR_TRUNCATED,0);
-    ignored = put(C_IR_FN,id);
+    _ = put(ir_inline_row(id),0);
+    _ = put(C_IR_COUNT,0);
+    _ = put(C_IR_BLOCKS,0);
+    _ = put(C_IR_LOOP,0);
+    _ = put(C_IR_LAST,0);
+    _ = put(C_IR_TRUNCATED,0);
+    _ = put(C_IR_FN,id);
     return ir_open_block();
 }
 
 fn ir_give_up()->i64 {
-    var ignored:i64 = put(C_IR_TRUNCATED,1);
-    ignored = put(C_IR_LAST,0);
+    _ = put(C_IR_TRUNCATED,1);
+    _ = put(C_IR_LAST,0);
     return 0;
 }
 
 fn ir_use(id:i64, user:i64)->i64 {
     if id == 0 { return 0; }
     let base:i64 = ir_addr(id);
-    let counted:i64 = put(base+9,get(base+9)+1);
+    _ = put(base+9,get(base+9)+1);
     return put(base+IR_INFO_LAST,user);
 }
 
 // The same five fields prefix scheduled rows, pure expressions and
 // block instructions. A snapshot can relocate IDs without re-parsing tokens.
 fn ir_write(at:i64,ins:IRInst)->i64 {
-    var x:i64 = put(at,ins.op);
-    x = put(at+1,ins.left);
-    x = put(at+2,ins.right);
-    x = put(at+3,ins.data);
+    _ = put(at,ins.op);
+    _ = put(at+1,ins.left);
+    _ = put(at+2,ins.right);
+    _ = put(at+3,ins.data);
     return put(at+4,ins.ty);
 }
 fn ir_record(id:i64,ins:IRInst,first:i64,end:i64,site:i64,block:i64,dest:i64)->i64 {
     let at:i64 = ir_addr(id);
-    var x:i64 = ir_write(at,ins);
-    x = put(at+5,first);
-    x = put(at+6,end);
-    x = put(at+7,site);
-    x = put(at+8,block);
-    x = put(at+9,0);
-    x = put(at+IR_INFO_LAST,id);
+    _ = ir_write(at,ins);
+    _ = put(at+5,first);
+    _ = put(at+6,end);
+    _ = put(at+7,site);
+    _ = put(at+8,block);
+    _ = put(at+9,0);
+    _ = put(at+IR_INFO_LAST,id);
     return put(at+11,dest);
 }
 fn ir_emit(ins:IRInst, first:i64, site:i64)->i64 {
@@ -212,13 +211,13 @@ fn ir_append(ins:IRInst,first:i64,end:i64,site:i64,block:i64)->i64 {
     let id:i64 = get(C_IR_COUNT)+1;
     if id >= N_IR_INSTRUCTIONS || ins.left >= id || ins.right >= id { return ir_give_up(); }
     if ins.op == IR_ST && (ins.data <= 0 || ins.data >= id) { return ir_give_up(); }
-    var ignored:i64 = ir_record(id,ins,first,end,site,block,id);
-    ignored = ir_define(id,ir_result_type(ins.op,ins.ty,2),block,id);
-    ignored = ir_use(ins.left,id);
-    ignored = ir_use(ins.right,id);
-    if ins.op == IR_ST { ignored = ir_use(ins.data,id); }
-    ignored = put(C_IR_COUNT,id);
-    ignored = put(C_IR_LAST,id);
+    _ = ir_record(id,ins,first,end,site,block,id);
+    _ = ir_define(id,ir_result_type(ins.op,ins.ty,2),block,id);
+    _ = ir_use(ins.left,id);
+    _ = ir_use(ins.right,id);
+    if ins.op == IR_ST { _ = ir_use(ins.data,id); }
+    _ = put(C_IR_COUNT,id);
+    _ = put(C_IR_LAST,id);
     return id;
 }
 
@@ -250,7 +249,7 @@ fn ir_parent(first:i64)->i64 {
     let id:i64 = get(C_IR_LAST);
     if get(C_IR_MODE) != 1 || id == 0 { return 0; }
     let at:i64 = ir_addr(id);
-    let ignored:i64 = put(at+5,first);
+    _ = put(at+5,first);
     return put(at+6,here());
 }
 
@@ -267,13 +266,13 @@ fn ir_read(site:i64, slot:i64)->i64 {
     let name:i64 = binding(slot);
     let id:i64 = ir_emit(IRInst(IR_READ,0,0,slot,get(name+1)),site,site);
     let info:i64 = ir_local(slot);
-    if get(info) == get(name)+1 { let saved:i64 = ir_fact(id,get(info+1)); }
+    if get(info) == get(name)+1 { _ = ir_fact(id,get(info+1)); }
     return id;
 }
 
 fn ir_clear_local(slot:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
-    let x:i64 = put(alloc_slot(slot)+7,0);
+    _ = put(alloc_slot(slot)+7,0);
     return put(ir_local(slot),0);
 }
 
@@ -285,8 +284,8 @@ fn ir_bind(slot:i64, site:i64, mutable:i64)->i64 {
     if mutable == 0 && ty == 1 && id > 0 {
         let fact:IRConst = ir_known(id);
         if fact.known != 0 {
-            var saved:i64 = put(ir_local(slot),site+1);
-            saved = put(ir_local(slot)+1,fact.value);
+            _ = put(ir_local(slot),site+1);
+            _ = put(ir_local(slot)+1,fact.value);
         }
     }
     return ir_emit(IRInst(IR_BIND,id,0,slot,ty),site,site);
@@ -295,7 +294,7 @@ fn ir_store(slot:i64, site:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     let id:i64 = get(C_IR_LAST);
     let ty:i64 = get(binding(slot)+1);
-    if id != 0 && ty == IR_I64 && slot < 7 { let saved:i64 = ir_coalesce(slot,site,ir_node(id)); }
+    if id != 0 && ty == IR_I64 && slot < 7 { _ = ir_coalesce(slot,site,ir_node(id)); }
     return ir_emit(IRInst(IR_STORE,id,0,slot,ty),site,site);
 }
 fn ir_argument(args:i64, item:i64, ty:i64, site:i64)->i64 {
@@ -315,9 +314,9 @@ fn ir_return(site:i64, ty:i64)->i64 {
 fn ir_end(id:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     let at:i64 = ir_metrics(id);
-    var ignored:i64 = put(at,get(C_IR_COUNT));
-    ignored = put(at+1,get(C_IR_BLOCKS));
-    ignored = put(at+8,get(C_IR_TRUNCATED));
+    _ = put(at,get(C_IR_COUNT));
+    _ = put(at+1,get(C_IR_BLOCKS));
+    _ = put(at+8,get(C_IR_TRUNCATED));
     if get(C_IR_TRUNCATED) == 0 { return ir_summarize(id); }
     return 0;
 }

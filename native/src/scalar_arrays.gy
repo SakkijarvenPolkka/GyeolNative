@@ -31,44 +31,44 @@ fn array_of_scalar(ty:i64, n:i64)->i64 {
 // Vectorize only full groups of four. The last one to three qwords
 // are read with scalar operations from the beginning of the remainder.
 fn sum_words(n:i64,fast:bool)->i64 {
-    var x:i64 = move_word(11,0,false);
-    x = x64_address(HX_LD,1,0,0,true);
+    _ = move_word(11,0,false);
+    _ = x64_address(HX_LD,1,0,0,true);
     if !fast || n < 16 {
-        x = x64_lit(0,0);
-        x = x64_rr(133,1,1);
+        _ = x64_lit(0,0);
+        _ = x64_rr(133,1,1);
         let empty:i64 = x64_branch(4);
         let first:i64 = x64_pc();
-        x = x64_byte(73);
-        x = x64_byte(3);
-        x = x64_mod(0,0,4);
-        x = x64_byte(203);
-        x = x64_rr(255,1,1);
-        x = x64_patch(x64_branch(5),first);
+        _ = x64_byte(73);
+        _ = x64_byte(3);
+        _ = x64_mod(0,0,4);
+        _ = x64_byte(203);
+        _ = x64_rr(255,1,1);
+        _ = x64_patch(x64_branch(5),first);
         return x64_patch(empty,x64_pc());
     }
-    x = x64_rr(193,1,5);
-    x = x64_byte(2);
-    x = x64_ext(102,0,239,192);
-    x = x64_ext(102,0,239,219);
+    _ = x64_rr(193,1,5);
+    _ = x64_byte(2);
+    _ = x64_ext(102,0,239,192);
+    _ = x64_ext(102,0,239,219);
     let first:i64 = x64_pc();
-    x = x64_lane(243,111,1,11,8);
-    x = x64_lane(243,111,2,11,24);
-    x = x64_ext(102,0,212,193);
-    x = x64_ext(102,0,212,218);
-    x = x64_alu(0,11,32);
-    x = x64_rr(255,1,1);
-    x = x64_patch(x64_branch(5),first);
-    x = x64_ext(102,0,212,195);
-    x = x64_ext(102,0,112,200);
-    x = x64_byte(78);
-    x = x64_ext(102,0,212,193);
-    x = x64_ext(102,72,126,192);
+    _ = x64_lane(243,111,1,11,8);
+    _ = x64_lane(243,111,2,11,24);
+    _ = x64_ext(102,0,212,193);
+    _ = x64_ext(102,0,212,218);
+    _ = x64_alu(0,11,32);
+    _ = x64_rr(255,1,1);
+    _ = x64_patch(x64_branch(5),first);
+    _ = x64_ext(102,0,212,195);
+    _ = x64_ext(102,0,112,200);
+    _ = x64_byte(78);
+    _ = x64_ext(102,0,212,193);
+    _ = x64_ext(102,72,126,192);
     var i:i64 = 0;
     while i < n % 4 {
-        x = x64_byte(73);
-        x = x64_byte(3);
-        x = x64_mod(1,0,11);
-        x = x64_byte(8+8*i);
+        _ = x64_byte(73);
+        _ = x64_byte(3);
+        _ = x64_mod(1,0,11);
+        _ = x64_byte(8+8*i);
         i = i+1;
     }
     return x64_pc();
@@ -77,15 +77,15 @@ fn sum_words(n:i64,fast:bool)->i64 {
 // Sum in source order, beginning with +0.0. No reassociation, no reads
 // from empty arrays. RAX is the base of a checked immutable snapshot.
 fn sum_f64(n:i64)->i64 {
-    var ignored:i64 = x64_ext(102,0,239,192);
+    _ = x64_ext(102,0,239,192);
     if n > 0 {
-        ignored = x64_movabs(10,n);
+        _ = x64_movabs(10,n);
         let top:i64 = pc();
-        ignored = x64_ext(242,0,88,64);
-        ignored = x64_byte(8);
-        ignored = integer_imm(IR_ADD,0,8);
-        ignored = integer_imm(IR_SUB,10,1);
-        ignored = fix(x64_branch(5),top);
+        _ = x64_ext(242,0,88,64);
+        _ = x64_byte(8);
+        _ = integer_imm(IR_ADD,0,8);
+        _ = integer_imm(IR_SUB,10,1);
+        _ = fix(x64_branch(5),top);
     }
     return f64_result();
 }
@@ -98,19 +98,19 @@ fn find_scalar(ty:i64, level:i64)->i64 {
     let n:i64 = array_words(ty);
     if n == 0 { return x64_movabs(0,-1); }
     let offset:i64 = K_FRAME_TEMP_BASE+8*level;
-    var ignored:i64 = x64_mem(137,0,4,offset);
-    ignored = x64_literal(11,0);
+    _ = x64_mem(137,0,4,offset);
+    _ = x64_literal(11,0);
     let top:i64 = pc();
-    ignored = x64_mem(139,0,4,offset);
-    ignored = x64_indexed(HX_LD,0,0,11,8);
-    if element_type(ty) == 3 { ignored = x64_utf8_order(IR_EQ); }
-    else { ignored = x64_select(IRInst(IR_EQ,0,0,0,element_type(ty)),0,10,0,0); }
+    _ = x64_mem(139,0,4,offset);
+    _ = x64_indexed(HX_LD,0,0,11,8);
+    if element_type(ty) == 3 { _ = x64_utf8_order(IR_EQ); }
+    else { _ = x64_select(IRInst(IR_EQ,0,0,0,element_type(ty)),0,10,0,0); }
     let found:i64 = x64_test_branch(5);
-    ignored = integer_imm(IR_ADD,11,1);
-    ignored = x64_rr(129,11,7);
-    ignored = x64_le(n,4);
-    ignored = fix(x64_branch(12),top);
-    ignored = x64_literal(11,-1);
-    ignored = fix(found,pc());
+    _ = integer_imm(IR_ADD,11,1);
+    _ = x64_rr(129,11,7);
+    _ = x64_le(n,4);
+    _ = fix(x64_branch(12),top);
+    _ = x64_literal(11,-1);
+    _ = fix(found,pc());
     return x64_rr(137,0,11);
 }

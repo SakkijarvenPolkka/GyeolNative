@@ -73,7 +73,7 @@ fn gir_format()->i64 {
 }
 fn gir_reject(code:i64)->i64 {
     if get(C_GIR_ERROR) == 0 {
-        let saved:i64 = put(C_GIR_ERROR,code);
+        _ = put(C_GIR_ERROR,code);
     }
     return 0;
 }
@@ -97,20 +97,19 @@ fn gir_text_int()->i64 {
     return -value;
 }
 fn gir_digits(n:i64)->i64 {
-    if n <= -10 { let prefix:i64 = gir_digits(n/10); }
+    if n <= -10 { _ = gir_digits(n/10); }
     return hs_b(48-n%10);
 }
 fn gir_write(tag:i64,n:i64)->i64 {
     let mode:i64 = get(C_ARTIFACT_MODE);
     if mode == 0 { return 0; }
     if mode == 1 {
-        let low:i64 = hs_i(n);
+        _ = hs_i(n);
         return hs_i(n >>> 32);
     }
-    var x:i64 = 0;
-    if tag == G_KEY { x = hs_b(10); } else { x = hs_b(32); }
+    if tag == G_KEY { _ = hs_b(10); } else { _ = hs_b(32); }
     if tag == G_NUMBER {
-        if n < 0 { x = hs_b(45); return gir_digits(n); }
+        if n < 0 { _ = hs_b(45); return gir_digits(n); }
         return gir_digits(-n);
     }
     return image_ascii(gir_spelling(tag,n));
@@ -128,7 +127,7 @@ fn gir_word(tag:i64)->i64 {
             num = num | (octet << (8*i));
             i = i+1;
         }
-        let next:i64 = put(C_H_IN,p+8);
+        _ = put(C_H_IN,p+8);
         if tag != G_NUMBER && gir_spelling(tag,num) == 0 { return gir_reject(343); }
     } else {
         if tag == G_NUMBER { num = gir_text_int(); }
@@ -160,19 +159,19 @@ fn gir_uint(limit:i64)->i64 {
     return n;
 }
 fn gir_begin(format:i64)->i64 {
-    var x:i64 = put(C_GIR_FORMAT,format);
-    x = put(C_H_IN,4);
-    x = put(C_H_BAD,0);
-    x = put(C_H_OUT,0);
-    x = put(C_GIR_ERROR,0);
-    x = put(C_GIR_SITE,0);
-    x = put(C_GIR_VALUES,0);
-    x = put(C_GIR_BLOCKS,0);
-    x = put(C_GIR_INSNS,0);
-    x = put(C_GIR_FUNCTIONS,0);
-    x = put(C_ORIGIN_COUNT,0);
-    if get(C_ARTIFACT_MODE) == 1 { x = hs_i(826427719); }
-    if get(C_ARTIFACT_MODE) == 2 { x = hs_i(829581671); }
+    _ = put(C_GIR_FORMAT,format);
+    _ = put(C_H_IN,4);
+    _ = put(C_H_BAD,0);
+    _ = put(C_H_OUT,0);
+    _ = put(C_GIR_ERROR,0);
+    _ = put(C_GIR_SITE,0);
+    _ = put(C_GIR_VALUES,0);
+    _ = put(C_GIR_BLOCKS,0);
+    _ = put(C_GIR_INSNS,0);
+    _ = put(C_GIR_FUNCTIONS,0);
+    _ = put(C_ORIGIN_COUNT,0);
+    if get(C_ARTIFACT_MODE) == 1 { _ = hs_i(826427719); }
+    if get(C_ARTIFACT_MODE) == 2 { _ = hs_i(829581671); }
     return 0;
 }
 

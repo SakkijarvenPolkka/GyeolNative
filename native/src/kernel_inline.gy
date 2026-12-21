@@ -8,8 +8,8 @@ fn load_vector(index:i64,addr:i64,ty:i64)->i64 {
     if ty == 6 { return x64_lane(243,111,index,addr,8); }
     var lane:i64 = 0;
     while lane < 8 {
-        let load:i64 = x64_lane(102,196,index,addr,8+8*lane);
-        let select:i64 = x64_byte(lane);
+        _ = x64_lane(102,196,index,addr,8+8*lane);
+        _ = x64_byte(lane);
         lane = lane+1;
     }
     return x64_pc();
@@ -17,22 +17,22 @@ fn load_vector(index:i64,addr:i64,ty:i64)->i64 {
 fn load_vectors(base:i64)->i64 {
     var i:i64 = 0;
     while i < get(base+1) {
-        let loaded:i64 = load_vector(i,word_arg(i),get(base+2));
+        _ = load_vector(i,word_arg(i),get(base+2));
         i = i+1;
     }
     return x64_pc();
 }
 
 fn store_vector(ty:i64, out:i64)->i64 {
-    var ignored:i64 = x64_frame(out);
+    _ = x64_frame(out);
     if ty == 6 {
-        ignored = x64_lane(243,127,0,11,8);
+        _ = x64_lane(243,127,0,11,8);
     } else {
         var lane:i64 = 0;
         while lane < 8 {
-            ignored = x64_ext(102,0,197,200);
-            ignored = x64_byte(lane);
-            ignored = x64_address(HX_ST,1,11,8+8*lane,true);
+            _ = x64_ext(102,0,197,200);
+            _ = x64_byte(lane);
+            _ = x64_address(HX_ST,1,11,8+8*lane,true);
             lane = lane + 1;
         }
     }
@@ -73,29 +73,28 @@ fn inline_vector(id:i64, name:i64)->i64 {
     let ty:i64 = get(base + 2);
     let out:i64 = reserve_array(ty - 4, name);
     if out < 0 { return out; }
-    var ignored:i64 = load_vectors(base);
+    _ = load_vectors(base);
     let result:i64 = splice_vector(id,false);
     if result < 0 { return result; }
     if get(C_VECTOR_ASSIGNMENT) == name && boundary(here()) {
-        ignored = store_vector(ty, get(local_array_entry(get(C_VECTOR_DESTINATION))));
-        ignored = put(C_STORED_DIRECT, 1);
+        _ = store_vector(ty, get(local_array_entry(get(C_VECTOR_DESTINATION))));
+        _ = put(C_STORED_DIRECT, 1);
     } else {
-        ignored = store_vector(ty, out);
-        ignored = x64_movabs(0,ty - 4);
-        ignored = seal_value();
+        _ = store_vector(ty, out);
+        _ = x64_movabs(0,ty - 4);
+        _ = seal_value();
     }
     return ty;
 }
 
 fn vector_branch(left:i64, right:i64, again:i64)->i64 {
-    var ignored:i64 = 0;
     if left < 7 && right < 7 {
-        ignored = x64_rr(57,reg_home(left),reg_home(right));
+        _ = x64_rr(57,reg_home(left),reg_home(right));
         if again == 1 { return x64_branch(12); }
         return x64_branch(13);
     }
-    ignored = move_word(0,local_place(left),true);
-    ignored = move_word(10,local_place(right),true);
-    ignored = x64_compare(IR_LT);
+    _ = move_word(0,local_place(left),true);
+    _ = move_word(10,local_place(right),true);
+    _ = x64_compare(IR_LT);
     return x64_test_branch(4+again);
 }

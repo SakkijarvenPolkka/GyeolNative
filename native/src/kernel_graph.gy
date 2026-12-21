@@ -34,8 +34,8 @@ fn kg_bind(t:i64,value:i64)->i64 {
         if same(t,get(base+4)) || same(t,get(base+6)) { return fail_at(302,t); }
     }
     let p:i64 = kg_name(count);
-    var x:i64 = put(p,t);
-    x = put(p+1,value);
+    _ = put(p,t);
+    _ = put(p+1,value);
     return put(s+KG_NAMES,count+1);
 }
 fn kg_commutes(ir:i64)->bool {
@@ -63,10 +63,10 @@ fn ir_pure(ins:IRInst,site:i64)->i64 {
         id = kg_value(ins,site);
     } else { id = fail_at(350,site); }
     if id < 0 {
-        let error:i64 = put(C_IR_TRUNCATED,id);
+        _ = put(C_IR_TRUNCATED,id);
         id = 0;
     }
-    let latest:i64 = put(C_IR_LAST,id);
+    _ = put(C_IR_LAST,id);
     return id;
 }
 fn kg_value(expr:IRInst,site:i64)->i64 {
@@ -76,13 +76,13 @@ fn kg_value(expr:IRInst,site:i64)->i64 {
     let n:i64 = get(C_IR_COUNT);
     if n >= N_IR_INSTRUCTIONS-1 { return fail_at(359,site); }
     let p:i64 = n+1;
-    var x:i64 = ir_record(p,expr,site,here(),site,0,p);
-    x = ir_define(p,expr.ty,0,p);
-    x = put(ir_batch(p)+IR_BATCH_LIFT,0);
+    _ = ir_record(p,expr,site,here(),site,0,p);
+    _ = ir_define(p,expr.ty,0,p);
+    _ = put(ir_batch(p)+IR_BATCH_LIFT,0);
     if expr.ty == IR_V128 && op != IR_ARG && op != IR_READ && kg_uniform(expr.left) && kg_uniform(expr.right) {
-        x = put(ir_batch(p)+IR_BATCH_LIFT,LOOP_INVARIANT);
+        _ = put(ir_batch(p)+IR_BATCH_LIFT,LOOP_INVARIANT);
     }
-    x = put(C_IR_COUNT,n+1);
+    _ = put(C_IR_COUNT,n+1);
     return p;
 }
 
@@ -116,23 +116,22 @@ fn kg_compact(root:i64)->i64 {
     if root < 1 { return root; }
     let n:i64 = get(C_IR_COUNT);
     var i:i64 = 0;
-    var x:i64 = 0;
     while i < n {
         i = i+1;
-        x = put(ir_batch(i)+IR_BATCH_HEAD,0);
+        _ = put(ir_batch(i)+IR_BATCH_HEAD,0);
     }
-    x = put(ir_batch(root)+IR_BATCH_HEAD,1);
+    _ = put(ir_batch(root)+IR_BATCH_HEAD,1);
     while i > 0 {
         let q:IRInst = ir_node(i);
         if q.op == IR_ARG || get(ir_batch(i)+IR_BATCH_HEAD) != 0 {
-            x = put(ir_batch(i)+IR_BATCH_HEAD,1);
-            if q.left != 0 { x = put(ir_batch(q.left)+IR_BATCH_HEAD,1); }
-            if q.right != 0 { x = put(ir_batch(q.right)+IR_BATCH_HEAD,1); }
+            _ = put(ir_batch(i)+IR_BATCH_HEAD,1);
+            if q.left != 0 { _ = put(ir_batch(q.left)+IR_BATCH_HEAD,1); }
+            if q.right != 0 { _ = put(ir_batch(q.right)+IR_BATCH_HEAD,1); }
         }
         i = i-1;
     }
-    x = put(C_IR_COUNT,0);
-    x = put(ir_batch(0)+IR_BATCH_HEAD,0);
+    _ = put(C_IR_COUNT,0);
+    _ = put(ir_batch(0)+IR_BATCH_HEAD,0);
     i = 1;
     while i <= n {
         if get(ir_batch(i)+IR_BATCH_HEAD) != 0 {
@@ -149,9 +148,9 @@ fn kg_compact(root:i64)->i64 {
                 id = kg_intern(IRInst(q.op,a,b,q.data,q.ty),site);
             }
             if id < 0 { return id; }
-            if fact.known != 0 { x = ir_fact(id,fact.value); }
-            if q.op == IR_READ { x = put(kg_state()+KG_INPUT,ir_info(id).site); }
-            x = put(ir_batch(i)+IR_BATCH_HEAD,id);
+            if fact.known != 0 { _ = ir_fact(id,fact.value); }
+            if q.op == IR_READ { _ = put(kg_state()+KG_INPUT,ir_info(id).site); }
+            _ = put(ir_batch(i)+IR_BATCH_HEAD,id);
         }
         i = i+1;
     }
@@ -297,7 +296,6 @@ fn kg_before(a:i64,b:i64,inputs:bool)->bool {
 }
 fn kg_mark(root:i64,inputs:bool)->i64 {
     let n:i64 = get(C_IR_COUNT);
-    var x:i64 = 0;
     var i:i64 = 0;
     while i < n {
         let node:i64 = i+1;
@@ -310,11 +308,11 @@ fn kg_mark(root:i64,inputs:bool)->i64 {
             if right == demand { demand = demand+1; }
             else { if right > demand { demand = right; } }
             if kg_commutes(get(ir_addr(node))) && kg_rank(b) < kg_rank(a) {
-                x = put(ir_addr(node)+1,b);
-                x = put(ir_addr(node)+2,a);
+                _ = put(ir_addr(node)+1,b);
+                _ = put(ir_addr(node)+2,a);
             }
         }
-        x = put(ir_value(node)+IR_VALUE_WEIGHT,demand);
+        _ = put(ir_value(node)+IR_VALUE_WEIGHT,demand);
         var rank:i64 = 1;
         var j:i64 = 0;
         while j < i {
@@ -324,10 +322,10 @@ fn kg_mark(root:i64,inputs:bool)->i64 {
         j = 0;
         while j < i {
             let prev:i64 = j+1;
-            if kg_rank(prev) >= rank { x = ir_assign(prev,kg_rank(prev)+1); }
+            if kg_rank(prev) >= rank { _ = ir_assign(prev,kg_rank(prev)+1); }
             j = j+1;
         }
-        x = ir_assign(node,rank);
+        _ = ir_assign(node,rank);
         i = i+1;
     }
     return kg_reorder(root,0);
@@ -338,7 +336,7 @@ fn kg_mark(root:i64,inputs:bool)->i64 {
 // Each live operation is visited once, even if two uses share its result.
 fn kg_edge(child:i64,time:i64,variant:bool)->i64 {
     if child == 0 { return 0; }
-    let x:i64 = ir_use(child,time);
+    _ = ir_use(child,time);
     let end:i64 = ir_value(child)+IR_VALUE_LAST;
     if variant && kg_uniform(child) { return put(end,N_IR_INSTRUCTIONS); }
     if get(end) < time { return put(end,time); }
@@ -346,39 +344,38 @@ fn kg_edge(child:i64,time:i64,variant:bool)->i64 {
 }
 fn kg_reorder(root:i64,reverse:i64)->i64 {
     var p:i64 = get(C_IR_COUNT);
-    var x:i64 = 0;
     while p > 0 {
-        x = put(ir_addr(p)+9,0);
-        x = put(ir_value(p)+IR_VALUE_LAST,0);
-        x = ir_assign(p,0);
+        _ = put(ir_addr(p)+9,0);
+        _ = put(ir_value(p)+IR_VALUE_LAST,0);
+        _ = ir_assign(p,0);
         p = p-1;
     }
     p = root;
-    x = put(ir_batch(p)+IR_BATCH_NEXT,0);
+    _ = put(ir_batch(p)+IR_BATCH_NEXT,0);
     var time:i64 = 0;
     while p != 0 {
         let phase:i64 = ir_place(p);
         let q:IRInst = ir_node(p);
         if phase < 2 {
-            x = ir_assign(p,phase+1);
+            _ = ir_assign(p,phase+1);
             var child:i64 = q.left;
             // Changing traversal never changes the operand order.
             if (phase != 0) != (reverse == -1 || reverse == p) { child = q.right; }
             if child != 0 && ir_place(child) == 0 {
-                x = put(ir_batch(child)+IR_BATCH_NEXT,p);
+                _ = put(ir_batch(child)+IR_BATCH_NEXT,p);
                 p = child;
             }
         } else {
             time = time+1;
             let parent:i64 = get(ir_batch(p)+IR_BATCH_NEXT);
-            x = put(ir_batch(time)+IR_BATCH_HEAD,p);
-            x = put(ir_batch(p)+IR_BATCH_NEXT,0);
-            x = put(ir_value(p)+IR_VALUE_BORN,time);
-            x = kg_edge(q.left,time,!kg_uniform(p));
-            x = kg_edge(q.right,time,!kg_uniform(p));
+            _ = put(ir_batch(time)+IR_BATCH_HEAD,p);
+            _ = put(ir_batch(p)+IR_BATCH_NEXT,0);
+            _ = put(ir_value(p)+IR_VALUE_BORN,time);
+            _ = kg_edge(q.left,time,!kg_uniform(p));
+            _ = kg_edge(q.right,time,!kg_uniform(p));
             p = parent;
         }
     }
-    x = kg_edge(root,N_IR_INSTRUCTIONS,false);
+    _ = kg_edge(root,N_IR_INSTRUCTIONS,false);
     return put(kg_state()+KG_LENGTH,time);
 }

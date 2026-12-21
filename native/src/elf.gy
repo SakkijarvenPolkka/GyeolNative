@@ -125,7 +125,7 @@ fn obj_meta(id:i64)->i64 {
 }
 fn obj_at()->i64 { return get(C_ARTIFACT_BYTES); }
 fn obj_abort()->i64 {
-    let saved:i64 = put(C_ARTIFACT_BYTES,-1);
+    _ = put(C_ARTIFACT_BYTES,-1);
     return -1;
 }
 fn obj_put(at:i64,v:i64)->i64 {
@@ -133,7 +133,7 @@ fn obj_put(at:i64,v:i64)->i64 {
     let p:i64 = section_cell(at/4);
     let shift:i64 = (at & 3)*8;
     let value:i64 = v & 4294967295;
-    if shift == 0 { let aligned:i64 = put(p,value); return 0; }
+    if shift == 0 { _ = put(p,value); return 0; }
     let keep:i64 = (1 << shift)-1;
     var x:i64 = put(p,(get(p) & keep) | ((value << shift) & 4294967295));
     if x < 0 { return obj_abort(); }
@@ -143,25 +143,23 @@ fn obj_put(at:i64,v:i64)->i64 {
 fn obj_b(v:i64)->i64 {
     let p:i64 = obj_at();
     if v < 0 || v > 255 || obj_put(p,v) < 0 { return obj_abort(); }
-    let x:i64 = put(C_ARTIFACT_BYTES,p+1);
+    _ = put(C_ARTIFACT_BYTES,p+1);
     return p;
 }
 fn obj_word(v:i64)->i64 {
     let p:i64 = obj_at();
     if obj_put(p,v) < 0 { return -1; }
-    let x:i64 = put(C_ARTIFACT_BYTES,p+4);
+    _ = put(C_ARTIFACT_BYTES,p+4);
     return p;
 }
 fn obj_pad(n:i64,b:i64)->i64 {
-    var x:i64 = 0;
-    while obj_at() >= 0 && obj_at() % n != 0 { x = obj_b(b); }
+    while obj_at() >= 0 && obj_at() % n != 0 { _ = obj_b(b); }
     return obj_at();
 }
 fn obj_zero(n:i64)->i64 {
     var i:i64 = 0;
-    var x:i64 = 0;
-    while i+4 <= n && obj_at() >= 0 { x = obj_word(0); i = i+4; }
-    while i < n && obj_at() >= 0 { x = obj_b(0); i = i+1; }
+    while i+4 <= n && obj_at() >= 0 { _ = obj_word(0); i = i+4; }
+    while i < n && obj_at() >= 0 { _ = obj_b(0); i = i+1; }
     return obj_at();
 }
 fn obj_num(v:i64)->i64 {
@@ -176,7 +174,7 @@ fn obj_num(v:i64)->i64 {
 }
 fn obj_bound(v:i64)->i64 {
     if v < 0 {
-        let sign:i64 = obj_b(45);
+        _ = obj_b(45);
         return obj_num(-v);
     }
     return obj_num(v);
@@ -190,80 +188,80 @@ fn obj_name(id:i64)->i64 {
 }
 fn obj_section(name:i64,ty:i64,start:i64,size:i64)->i64 {
     let base:i64 = obj_at();
-    var x:i64 = obj_zero(64);
-    x = obj_put(base,name);
-    x = obj_put(base+4,ty);
-    x = obj_put(base+24,start);
-    x = obj_put(base+32,size);
-    x = obj_put(base+48,1);
+    _ = obj_zero(64);
+    _ = obj_put(base,name);
+    _ = obj_put(base+4,ty);
+    _ = obj_put(base+24,start);
+    _ = obj_put(base+32,size);
+    _ = obj_put(base+48,1);
     return base;
 }
 fn obj_section_names()->i64 {
     let start:i64 = obj_at();
-    var x:i64 = obj_b(0);
-    x = image_text(TXT_TEXT);
-    x = obj_b(0);
-    x = image_text(TXT_SYMTAB);
-    x = obj_b(0);
-    x = image_text(TXT_STRTAB);
-    x = obj_b(0);
-    x = image_text(TXT_SHSTRTAB);
-    x = obj_b(0);
-    x = image_text(TXT_STACK);
-    x = obj_b(0);
+    _ = obj_b(0);
+    _ = image_text(TXT_TEXT);
+    _ = obj_b(0);
+    _ = image_text(TXT_SYMTAB);
+    _ = obj_b(0);
+    _ = image_text(TXT_STRTAB);
+    _ = obj_b(0);
+    _ = image_text(TXT_SHSTRTAB);
+    _ = obj_b(0);
+    _ = image_text(TXT_STACK);
+    _ = obj_b(0);
     return start;
 }
 fn obj_header(sh:i64)->i64 {
-    var x:i64 = obj_put(0,1179403647);
-    x = obj_put(4,65794);
-    x = obj_put(16,4063233);
-    x = obj_put(20,1);
-    x = obj_put(40,sh);
-    x = obj_put(52,64);
-    x = obj_put(56,4194304);
+    _ = obj_put(0,1179403647);
+    _ = obj_put(4,65794);
+    _ = obj_put(16,4063233);
+    _ = obj_put(20,1);
+    _ = obj_put(40,sh);
+    _ = obj_put(52,64);
+    _ = obj_put(56,4194304);
     return obj_put(60,262150);
 }
 fn obj_layout(n:i64)->i64 {
     let strings:i64 = obj_at();
-    var x:i64 = obj_b(0);
+    _ = obj_b(0);
     var i:i64 = 0;
     while i < n {
         let id:i64 = export_id(i);
-        x = put(obj_meta(id)+OBJ_SYMBOL,obj_at()-strings);
-        x = obj_name(id);
-        x = obj_b(0);
+        _ = put(obj_meta(id)+OBJ_SYMBOL,obj_at()-strings);
+        _ = obj_name(id);
+        _ = obj_b(0);
         i = i+1;
     }
     let size:i64 = obj_at()-strings;
     let symbols:i64 = obj_pad(8,0);
-    x = obj_zero(24);
+    _ = obj_zero(24);
     i = 0;
     while i < n {
         let fn_id:i64 = export_id(i);
         let code:CodeRange = code_range(fn_id);
-        x = obj_word(get(obj_meta(fn_id)+OBJ_SYMBOL));
-        x = obj_word(65554);
-        x = obj_word(code.leaf-OBJ_TEXT);
-        x = obj_word(0);
-        x = obj_word(code.limit-code.leaf);
-        x = obj_word(0);
+        _ = obj_word(get(obj_meta(fn_id)+OBJ_SYMBOL));
+        _ = obj_word(65554);
+        _ = obj_word(code.leaf-OBJ_TEXT);
+        _ = obj_word(0);
+        _ = obj_word(code.limit-code.leaf);
+        _ = obj_word(0);
         i = i+1;
     }
     let names:i64 = obj_section_names();
     let names_size:i64 = obj_at()-names;
     let sh:i64 = obj_pad(8,0);
-    x = obj_zero(64);
+    _ = obj_zero(64);
     let text_section:i64 = obj_section(1,1,OBJ_TEXT,strings-OBJ_TEXT);
-    x = obj_put(text_section+8,6);
-    x = obj_put(text_section+48,16);
+    _ = obj_put(text_section+8,6);
+    _ = obj_put(text_section+48,16);
     let table:i64 = obj_section(7,2,symbols,(n+1)*24);
-    x = obj_put(table+40,3);
-    x = obj_put(table+44,1);
-    x = obj_put(table+48,8);
-    x = obj_put(table+56,24);
-    x = obj_section(15,3,strings,size);
-    x = obj_section(23,3,names,names_size);
-    x = obj_section(33,1,names+names_size,0);
+    _ = obj_put(table+40,3);
+    _ = obj_put(table+44,1);
+    _ = obj_put(table+48,8);
+    _ = obj_put(table+56,24);
+    _ = obj_section(15,3,strings,size);
+    _ = obj_section(23,3,names,names_size);
+    _ = obj_section(33,1,names+names_size,0);
     if sh < 0 || obj_header(sh) < 0 || obj_at() != sh+384 { return -1; }
     return symbols;
 }
@@ -292,19 +290,18 @@ fn obj_hex_digit(v:i64)->i64 {
     return obj_b(v+87);
 }
 fn bd_report(row:i64)->i64 {
-    var x:i64 = 0;
-    x = image_text(TXT_LOOP_BODIES);
+    _ = image_text(TXT_LOOP_BODIES);
     var i:i64 = 0;
     while i < get(row+OBJ_GROUPS) {
-        if i != 0 { x = obj_b(44); }
+        if i != 0 { _ = obj_b(44); }
         let item:i64 = get(row+OBJ_LOOP_BODY+i);
-        x = image_text(TXT_STRIDE);
-        x = obj_num(item & 255);
-        x = image_text(TXT_INSTRUCTIONS);
-        x = obj_num((item >>> 8) & 65535);
-        x = image_text(TXT_BYTES);
-        x = obj_num(item >>> 24);
-        x = obj_b(125);
+        _ = image_text(TXT_STRIDE);
+        _ = obj_num(item & 255);
+        _ = image_text(TXT_INSTRUCTIONS);
+        _ = obj_num((item >>> 8) & 65535);
+        _ = image_text(TXT_BYTES);
+        _ = obj_num(item >>> 24);
+        _ = obj_b(125);
         i = i+1;
     }
     return obj_b(93);
@@ -390,28 +387,27 @@ fn obj_view(n:i64)->i64 {
     let base:i64 = obj_at();
     let header:bool = get(C_ARTIFACT_MODE) == 4;
     var i:i64 = 0;
-    var x:i64 = 0;
     if header {
-        x = image_text(TXT_INCLUDES);
-        x = image_text(TXT_PLATFORMS);
-        x = image_text(TXT_LINKAGE);
+        _ = image_text(TXT_INCLUDES);
+        _ = image_text(TXT_PLATFORMS);
+        _ = image_text(TXT_LINKAGE);
     } else {
-        x = image_text(TXT_FORMAT);
-        x = obj_num(base);
-        x = image_text(TXT_EXPORTS);
+        _ = image_text(TXT_FORMAT);
+        _ = obj_num(base);
+        _ = image_text(TXT_EXPORTS);
     }
     while i < n {
-        if header { x = obj_declaration(export_id(i)); }
+        if header { _ = obj_declaration(export_id(i)); }
         else {
-            if i != 0 { x = obj_b(44); }
-            x = obj_proof(export_id(i));
+            if i != 0 { _ = obj_b(44); }
+            _ = obj_proof(export_id(i));
         }
         i = i+1;
     }
     if header {
-        x = image_text(TXT_UNLINK);
+        _ = image_text(TXT_UNLINK);
     } else {
-        x = image_text(TXT_CLOSE);
+        _ = image_text(TXT_CLOSE);
     }
     return publish_section(base,obj_at()-base);
 }
@@ -425,7 +421,7 @@ fn publish_section(base:i64,len:i64)->i64 {
         if write_word(i,value) < 0 || output_at(i) != value { return fail_at(352,here()); }
         i = i+4;
     }
-    let done:i64 = put(C_ARTIFACT_BYTES,len);
+    _ = put(C_ARTIFACT_BYTES,len);
     return 0;
 }
 
@@ -448,15 +444,15 @@ fn obj_c_type(id:i64,ty:i64)->i64 {
 }
 fn obj_params(id:i64,decl:bool)->i64 {
     let info:FunctionInfo = function_info(id);
-    var x:i64 = obj_b(40);
+    _ = obj_b(40);
     if info.result == K_BYTE_STATUS {
-        x = image_text(TXT_VIEW);
+        _ = image_text(TXT_VIEW);
     } else {
         var i:i64 = 0;
         while i < info.arity {
-            if i > 0 { x = obj_b(44); }
-            if decl { x = obj_c_type(id,info.result); }
-            x = image_text(TXT_ARGUMENT_NAME); x = obj_num(i);
+            if i > 0 { _ = obj_b(44); }
+            if decl { _ = obj_c_type(id,info.result); }
+            _ = image_text(TXT_ARGUMENT_NAME); _ = obj_num(i);
             i = i+1;
         }
     }

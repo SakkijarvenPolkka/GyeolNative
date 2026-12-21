@@ -14,14 +14,14 @@ fn big_scale(at:i64, factor:i64, extra:i64)->i64 {
     var i:i64 = 1;
     while i <= size {
         let wide:i64 = get(at+i)*factor+carry;
-        let saved:i64 = put(at+i,wide & DEC_MASK);
+        _ = put(at+i,wide & DEC_MASK);
         carry = wide >> 30;
         i = i+1;
     }
     if carry != 0 {
         if i >= W_DECIMAL_WORK { return -1; }
-        var ignored:i64 = put(at+i,carry);
-        ignored = put(at,i);
+        _ = put(at+i,carry);
+        _ = put(at,i);
     }
     return 0;
 }
@@ -63,13 +63,13 @@ fn big_subtract(a:i64, b:i64)->i64 {
         if i > get(a) { return -1; }
         var v:i64 = get(a+i)+borrow;
         if i <= count { v = v-get(b+i); }
-        let stored:i64 = put(a+i,v & DEC_MASK);
+        _ = put(a+i,v & DEC_MASK);
         borrow = v >> 30;
         i = i+1;
     }
     var size:i64 = get(a);
     while size > 0 && get(a+size) == 0 { size = size-1; }
-    let saved:i64 = put(a,size);
+    _ = put(a,size);
     return 0;
 }
 
@@ -80,8 +80,8 @@ fn decimal_bits(digits:i64, scale:i64, sticky:bool)->i64 {
     // normalized numerators and doubled remainders fit in 124 limbs.
     let n:i64 = A_DECIMAL_WORK;
     let d:i64 = A_DECIMAL_WORK+W_DECIMAL_WORK;
-    var ignored:i64 = put(d,1);
-    ignored = put(d+1,1);
+    _ = put(d,1);
+    _ = put(d+1,1);
     if scale < 0 {
         if big_power(d,10,-scale) < 0 { return -1; }
     } else {
@@ -124,7 +124,7 @@ fn decimal_literal(first:i64, index:i64)->i64 {
     var scale:i64 = 0;
     var fraction:bool = false;
     var sticky:bool = false;
-    let init:i64 = put(A_DECIMAL_WORK,0);
+    _ = put(A_DECIMAL_WORK,0);
     while digit(peek(p)) || (!fraction && peek(p) == 46 && peek(p+1) != 46) {
         if peek(p) == 46 {
             fraction = true;
@@ -160,6 +160,6 @@ fn decimal_literal(first:i64, index:i64)->i64 {
     if word_byte(peek(p)) || (peek(p) == 46 && digit(peek(p+1))) { return fault(110,first); }
     let bits:i64 = decimal_bits(digits,scale,sticky);
     if bits < 0 { return fault(110,first); }
-    let saved:i64 = put(auxiliary(index),bits);
+    _ = put(auxiliary(index),bits);
     return p;
 }

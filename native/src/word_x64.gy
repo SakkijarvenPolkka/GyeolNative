@@ -86,9 +86,8 @@ fn x64_compare(op:i64)->i64 {
     if op == IR_LE { cc = 14; }
     if op == IR_GT { cc = 15; }
     if op == IR_GE { cc = 13; }
-    var x:i64 = 0;
-    if op == IR_NOT { x = x64_rr(133,0,0); } else { x = x64_rr(57,0,10); }
-    x = x64_ext(0,0,144+cc,192);
+    if op == IR_NOT { _ = x64_rr(133,0,0); } else { _ = x64_rr(57,0,10); }
+    _ = x64_ext(0,0,144+cc,192);
     return x64_ext(0,0,182,192);
 }
 fn integer_rr(op:i64, dst:i64, src:i64)->i64 {
@@ -109,15 +108,15 @@ fn x64_shift_group(op:i64)->i64 {
     return -1;
 }
 fn x64_divide(op:i64)->i64 {
-    var x:i64 = x64_alu(7,10,-1);
+    _ = x64_alu(7,10,-1);
     let normal:i64 = x64_branch(5);
-    if op == IR_DIV { x = integer_rr(IR_NEG,0,0); } else { x = x64_lit(0,0); }
+    if op == IR_DIV { _ = integer_rr(IR_NEG,0,0); } else { _ = x64_lit(0,0); }
     let done:i64 = x64_branch(-1);
-    x = x64_patch(normal,x64_pc());
-    x = x64_byte(72);
-    x = x64_byte(153);
-    x = x64_rr(247,10,7);
-    if op == IR_REM { x = x64_rr(137,0,2); }
+    _ = x64_patch(normal,x64_pc());
+    _ = x64_byte(72);
+    _ = x64_byte(153);
+    _ = x64_rr(247,10,7);
+    if op == IR_REM { _ = x64_rr(137,0,2); }
     return x64_patch(done,x64_pc());
 }
 
@@ -152,7 +151,7 @@ fn image_text(id:i64)->i64 {
     return x;
 }
 fn image_token(id:i64)->i64 {
-    let word:i64 = image_text(id);
+    _ = image_text(id);
     return x64_byte(32);
 }
 
@@ -171,16 +170,15 @@ fn image_ascii(v:i64)->i64 {
 // supplies its three-bit extension in the reg field.
 fn x64_rr(op:i64, dst:i64, src:i64)->i64 {
     if dst < 0 || dst >= 16 || src < 0 || src >= 16 { return x64_byte(-1); }
-    var ignored:i64 = x64_byte(72 | ((src >> 3) << 2) | (dst >> 3));
-    ignored = x64_byte(op);
+    _ = x64_byte(72 | ((src >> 3) << 2) | (dst >> 3));
+    _ = x64_byte(op);
     return x64_byte(192 | ((src & 7) << 3) | (dst & 7));
 }
 fn x64_ext(prefix:i64, rex:i64, opcode:i64, modrm:i64)->i64 {
-    var ignored:i64 = 0;
-    if prefix != 0 { ignored = x64_byte(prefix); }
-    if rex != 0 { ignored = x64_byte(rex); }
-    ignored = x64_byte(15);
-    ignored = x64_byte(opcode);
+    if prefix != 0 { _ = x64_byte(prefix); }
+    if rex != 0 { _ = x64_byte(rex); }
+    _ = x64_byte(15);
+    _ = x64_byte(opcode);
     return x64_byte(modrm);
 }
 // Write low bytes little-endian. Signed immediates already have the
@@ -208,21 +206,20 @@ fn x64_mod(mode:i64,r:i64,b:i64)->i64 {
 }
 fn x64_lit(reg:i64,v:i64)->i64 {
     if reg < 0 || reg > 15 { return x64_byte(-1); }
-    var ignored:i64 = 0;
     if v == 0 {
-        ignored = x64_rex(reg,reg,false);
-        ignored = x64_byte(49);
+        _ = x64_rex(reg,reg,false);
+        _ = x64_byte(49);
         return x64_mod(3,reg,reg);
     }
     if v < 0 || v > 4294967295 { return x64_movabs(reg,v); }
-    ignored = x64_rex(0,reg,false);
-    ignored = x64_byte(184+(reg & 7));
+    _ = x64_rex(0,reg,false);
+    _ = x64_byte(184+(reg & 7));
     return x64_le(v,4);
 }
 fn x64_movabs(reg:i64, value:i64)->i64 {
     if reg < 0 || reg > 15 { return x64_byte(-1); }
-    var ignored:i64 = x64_byte(72 | (reg >> 3));
-    ignored = x64_byte(184 | (reg & 7));
+    _ = x64_byte(72 | (reg >> 3));
+    _ = x64_byte(184 | (reg & 7));
     return x64_le(value,8);
 }
 fn x64_alu(group:i64,reg:i64,n:i64)->i64 {
@@ -232,7 +229,7 @@ fn x64_alu(group:i64,reg:i64,n:i64)->i64 {
     if x64_small(n) { code = 131; width = 1; }
     var field:i64 = group;
     if group == -1 { code = code-24; field = reg; }
-    let encoded:i64 = x64_rr(code,reg,field);
+    _ = x64_rr(code,reg,field);
     return x64_le(n,width);
 }
 // Callers with relocation slots keep their chosen displacement size.
@@ -253,33 +250,33 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     if r < 0 || r > 15 || b < 0 || b > 15 || !x64_wide(d) || mode < 0 || mode > 2 { return x64_byte(-1); }
     if mode == 0 && (d != 0 || (b & 7) == 5) { return x64_byte(-1); }
     if mode == 1 && !x64_small(d) { return x64_byte(-1); }
-    var ignored:i64 = 0;
-    if k == HX_ST16 { ignored = x64_byte(102); }
+    if k == HX_ST16 { _ = x64_byte(102); }
     var rex:i64 = 64 | ((r >> 3) << 2) | (b >> 3);
     if index >= 8 { rex = rex | 2; }
     if k == HX_LD || k == HX_ST || k == HX_LEA || k == HX_CMP { rex = rex | 8; }
-    if rex != 64 || (k == HX_ST8 && r >= 4) { ignored = x64_byte(rex); }
+    if rex != 64 || (k == HX_ST8 && r >= 4) { _ = x64_byte(rex); }
     var op:i64 = 139;
     if k == HX_ST || k == HX_ST32 || k == HX_ST16 { op = 137; }
     if k == HX_ST8 { op = 136; }
     if k == HX_LEA { op = 141; }
     if k == HX_CMP { op = 59; }
     if k == HX_LD8 || k == HX_LD16 {
-        ignored = x64_byte(15);
+        _ = x64_byte(15);
         op = 182;
         if k == HX_LD16 { op = 183; }
     }
-    ignored = x64_byte(op);
+    _ = x64_byte(op);
+    var status:i64 = 0;
     if index >= 0 {
         var scale:i64 = 192;
         if k == HX_LD8 || k == HX_ST8 { scale = 0; }
-        ignored = x64_mod(mode,r,4);
-        ignored = x64_byte(scale | ((index & 7) << 3) | (b & 7));
+        status = x64_mod(mode,r,4);
+        status = x64_byte(scale | ((index & 7) << 3) | (b & 7));
     } else {
-        ignored = x64_mod(mode,r,b);
-        if (b & 7) == 4 { ignored = x64_byte(36); }
+        status = x64_mod(mode,r,b);
+        if (b & 7) == 4 { status = x64_byte(36); }
     }
-    if mode == 0 { return ignored; }
+    if mode == 0 { return status; }
     if mode == 1 { return x64_byte(d & 255); }
     return x64_le(d,4);
 }
@@ -295,22 +292,21 @@ fn x64_indexed(k:i64,reg:i64,base:i64,index:i64,disp:i64)->i64 {
     return x64_memory(k,reg,base,index,disp,mode);
 }
 fn x64_stack_test()->i64 {
-    var x:i64 = x64_address(HX_LEA,11,4,-K_CALLER_HOME,false);
+    _ = x64_address(HX_LEA,11,4,-K_CALLER_HOME,false);
     return x64_rr(57,11,15);
 }
 fn x64_test_branch(cond:i64)->i64 {
-    let test:i64 = x64_rr(133,0,0);
+    _ = x64_rr(133,0,0);
     return x64_branch(cond);
 }
 fn x64_branch(cond:i64)->i64 {
-    var x:i64 = 0;
     if cond < 0 {
-        if cond == -1 { x = x64_byte(233); } else { x = x64_byte(232); }
+        if cond == -1 { _ = x64_byte(233); } else { _ = x64_byte(232); }
     } else {
-        x = x64_byte(15);
-        x = x64_byte(128+cond);
+        _ = x64_byte(15);
+        _ = x64_byte(128+cond);
     }
-    x = x64_le(0,4);
+    _ = x64_le(0,4);
     return x64_pc();
 }
 
@@ -328,7 +324,7 @@ fn begin_function(id: i64) -> i64 {
     let base: i64 = signature(id);
     if packed_begin(entry) < 0 { return fail_at(405, get(base)); }
     if get(C_RESOLVE_PASS) == 0 {
-        let recorded: i64 = put(base + 13, entry);
+        _ = put(base + 13, entry);
         return entry;
     }
     if get(base + 13) != entry { return fault(501, 0); }
@@ -337,28 +333,28 @@ fn begin_function(id: i64) -> i64 {
 
 fn end_function(id: i64) -> i64 {
     if get(C_QUERY_MODE) != 0 {
-        let saved:i64 = put(code_entry(id) + 1, pc());
-        let words:i64 = put(code_entry(id) + 4, frame_used());
+        _ = put(code_entry(id) + 1, pc());
+        _ = put(code_entry(id) + 4, frame_used());
     }
     let base: i64 = signature(id);
     let end: i64 = pc();
     if end < 0 { return fail_at(405, get(base)); }
     if get(C_RESOLVE_PASS) == 0 {
-        let recorded: i64 = put(base + 14, end);
+        _ = put(base + 14, end);
     } else {
         if get(base + 14) != end { return fault(501, 0); }
     }
     let next: i64 = packed_end(id);
     if next < 0 { return fault(501, 0); }
-    let cursor: i64 = put(C_NEXT_ENTRY, next);
+    _ = put(C_NEXT_ENTRY, next);
     return 0;
 }
 
 fn generate(expand: i64) -> i64 {
-    var ignored: i64 = put(C_RESOLVE_PASS, 0);
+    _ = put(C_RESOLVE_PASS, 0);
     let result: i64 = generate_pass(expand);
     if result < 0 { return result; }
-    ignored = put(C_RESOLVE_PASS, 1);
+    _ = put(C_RESOLVE_PASS, 1);
     return generate_pass(expand);
 }
 
@@ -371,10 +367,10 @@ fn frame_used()->i64 { return get(C_FRAME_WORDS_USED)+get(C_FRAME_HIGH); }
 
 // Every activation owns a region determined by the checked depth of rsp.
 fn word_workspace()->i64 {
-    var x:i64 = emit(K_WORK_REF,0);
-    x = x64_rr(137,10,4);
-    x = x64_rr(41,10,15);
-    x = x64_alu(-1,10,32);
-    x = x64_rr(1,0,10);
+    _ = emit(K_WORK_REF,0);
+    _ = x64_rr(137,10,4);
+    _ = x64_rr(41,10,15);
+    _ = x64_alu(-1,10,32);
+    _ = x64_rr(1,0,10);
     return x64_mem(137,0,4,K_RECORD_AREA);
 }

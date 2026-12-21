@@ -38,7 +38,7 @@ fn repeat_count()->i64 {
 // has checked their exact token shape. No runtime storage is consumed.
 fn constant_array() -> i64 {
     let first: i64 = here();
-    var ignored: i64 = advance();
+    _ = advance();
     let start: i64 = get(C_ARRAY_POOL_TOP);
     if start >= N_ARRAY_WORDS { return fail_at(408, first); }
     var n: i64 = 0;
@@ -58,55 +58,53 @@ fn constant_array() -> i64 {
             if status < 0 { return status; }
             if priority(kind()) > 0 || kind() == 91 { return fail_at(201, here()); }
             if start + n + 1 >= N_ARRAY_WORDS { return fail_at(408, element); }
-            ignored = put(A_ARRAY_WORDS + start + 1 + n, get(C_PARSED_INTEGER));
+            _ = put(A_ARRAY_WORDS + start + 1 + n, get(C_PARSED_INTEGER));
             n = n + 1;
             more = take(44);
         }
     }
     if !take(93) { return missing(); }
-    ignored = put(A_ARRAY_WORDS + start, n);
-    ignored = put(C_ARRAY_POOL_TOP, start + 1 + n);
-    ignored = emit(K_ARRAY_REF,start);
+    _ = put(A_ARRAY_WORDS + start, n);
+    _ = put(C_ARRAY_POOL_TOP, start + 1 + n);
+    _ = emit(K_ARRAY_REF,start);
     return 4 + n;
 }
 
 fn array_length(name: i64, level: i64) -> i64 {
-    var ignored: i64 = put(C_TOKEN_CURSOR, name + 2);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 1); }
     let first: i64 = here();
-    ignored = put(C_FRESH_VIEW,0);
+    _ = put(C_FRESH_VIEW,0);
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
     if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(first, -1, ty, (name << 32)+ 1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) { return missing(); }
-    if byte_slice(ty) { ignored = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,ty),name,name); }
+    if byte_slice(ty) { _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,ty),name,name); }
     if byte_slice(ty) && get(C_FRESH_VIEW) != 0 {
-        ignored = view_rewind(0);
-        ignored = put(C_FRESH_VIEW,0);
+        _ = view_rewind(0);
+        _ = put(C_FRESH_VIEW,0);
     }
     // Always evaluate the argument once, even if its type reveals N.
-    ignored = x64_address(HX_LD,0,0,0,true);
+    _ = x64_address(HX_LD,0,0,0,true);
     return 1;
 }
 
 // Brackets bind tighter than unary operators. The first operand survives
 // nested calls in the index expression, with RAX restored just before CMP.
 fn index_guard(text:bool)->i64 {
-    var x:i64 = 0;
-    if text { x = x64_address(HX_LD32,11,0,4,true); }
-    else { x = x64_address(HX_LD,11,0,0,true); }
-    x = x64_rr(57,10,11);
+    if text { _ = x64_address(HX_LD32,11,0,4,true); }
+    else { _ = x64_address(HX_LD,11,0,0,true); }
+    _ = x64_rr(57,10,11);
     return x64_branch(2);
 }
 
 fn index_read(text:bool)->i64 {
-    var x:i64 = 0;
     if text {
-        x = x64_address(HX_LD32,11,0,0,true);
-        x = x64_rr(1,0,11);
-        x = x64_alu(-1,10,4);
-        x = x64_rr(1,0,10);
+        _ = x64_address(HX_LD32,11,0,0,true);
+        _ = x64_rr(1,0,11);
+        _ = x64_alu(-1,10,4);
+        _ = x64_rr(1,0,10);
         return x64_address(HX_LD32,0,0,8,true);
     }
     return x64_indexed(HX_LD,0,0,10,8);
@@ -115,15 +113,15 @@ fn index_read(text:bool)->i64 {
 // A descriptor starts with an immutable byte length or a current vector
 // length. Read it only after evaluating every operand of the operation.
 fn checked_index(base:i64,index:i64,site:i64)->i64 {
-    var x:i64 = x64_address(HX_CMP,index,base,0,true);
+    _ = x64_address(HX_CMP,index,base,0,true);
     let ok:i64 = x64_branch(2);
-    x = replacement_error(site);
+    _ = replacement_error(site);
     return fix(ok,pc());
 }
 fn checked_byte(value:i64,site:i64)->i64 {
-    var x:i64 = x64_alu(7,value,255);
+    _ = x64_alu(7,value,255);
     let ok:i64 = x64_branch(6);
-    x = replacement_error(site);
+    _ = replacement_error(site);
     return fix(ok,pc());
 }
 
@@ -139,27 +137,27 @@ fn postfix(level: i64) -> i64 {
     if !take(91) { return ty; }
     if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
     let base:i64 = get(C_IR_LAST);
-    var ignored: i64 = save_temp(level);
+    _ = save_temp(level);
     let result: i64 = checked_operand(1,level + 1,0);
     if result < 0 { return result; }
     if !take(93) { return missing(); }
     if kind() == 91 { return mismatch(here(), -1, element_type(ty), 0); }
-    ignored = restore_temp(level);
+    _ = restore_temp(level);
     if byte_slice(ty) {
         if get(C_IMAGE_LAYOUT) != 2 { return -591; }
-        ignored = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket);
-        ignored = checked_index(0,10,bracket);
-        ignored = x64_indexed(HX_LD8,0,0,10,8);
+        _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket);
+        _ = checked_index(0,10,bracket);
+        _ = x64_indexed(HX_LD8,0,0,10,8);
         return 1;
     }
     if record_array(ty) {
-        ignored = record_address(ty,bracket);
+        _ = record_address(ty,bracket);
         if kind() == 46 { return member(record_type(ty)); }
         return record_type(ty);
     }
     // Unsigned comparison rejects negative indices and i >= N before
     // scaling, pointer addition or an element load. Empty arrays always fail.
-    ignored = checked_index(0,10,bracket);
-    ignored = index_read(false);
+    _ = checked_index(0,10,bracket);
+    _ = index_read(false);
     return element_type(ty);
 }

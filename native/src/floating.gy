@@ -5,7 +5,7 @@ fn f64_op(op:i64)->bool {
     return op >= IR_ADD && op <= IR_DIV;
 }
 fn f64_registers()->i64 {
-    let left:i64 = x64_ext(102,72,110,192);
+    _ = x64_ext(102,72,110,192);
     return x64_ext(102,73,110,202);
 }
 fn f64_result()->i64 {
@@ -16,35 +16,35 @@ fn f64_compare(op:i64)->i64 {
     // lets both directions use the ordered above / above-or-equal test.
     var order:i64 = 193;
     if op == IR_LT || op == IR_LE { order = 200; }
-    var ignored:i64 = x64_ext(102,0,46,order);
+    _ = x64_ext(102,0,46,order);
     if op == IR_EQ || op == IR_NE {
         if op == IR_EQ {
-            ignored = x64_ext(0,0,148,192);
-            ignored = x64_ext(0,0,155,193);
-            ignored = x64_byte(32);
+            _ = x64_ext(0,0,148,192);
+            _ = x64_ext(0,0,155,193);
+            _ = x64_byte(32);
         } else {
-            ignored = x64_ext(0,0,149,192);
-            ignored = x64_ext(0,0,154,193);
-            ignored = x64_byte(8);
+            _ = x64_ext(0,0,149,192);
+            _ = x64_ext(0,0,154,193);
+            _ = x64_byte(8);
         }
-        ignored = x64_byte(200);
+        _ = x64_byte(200);
     } else {
         var condition:i64 = 151;
         if op == IR_LE || op == IR_GE { condition = 147; }
-        ignored = x64_ext(0,0,condition,192);
+        _ = x64_ext(0,0,condition,192);
     }
     return x64_ext(0,0,182,192);
 }
 
 fn f64_binary(op:i64)->i64 {
-    var ignored:i64 = f64_registers();
+    _ = f64_registers();
     if ir_compare(op) { return f64_compare(op); }
     var byte:i64 = 88;
     if op == IR_SUB { byte = 92; }
     if op == IR_MUL { byte = 89; }
     if op == IR_DIV { byte = 94; }
     if op < IR_ADD || op > IR_DIV { return x64_byte(-1); }
-    ignored = x64_ext(242,0,byte,193);
+    _ = x64_ext(242,0,byte,193);
     return f64_result();
 }
 // CVTTSD2SI returns INT64_MIN for out-of-range operands. Keep that value
@@ -52,20 +52,20 @@ fn f64_binary(op:i64)->i64 {
 // MOVABS between the two CMOVs preserves the unordered condition.
 fn f64_truncate()->i64 {
     let threshold:i64 = 1086 << 52;
-    var ignored:i64 = x64_movabs(10,threshold);
-    ignored = f64_registers();
-    ignored = x64_ext(242,72,44,192);
-    ignored = x64_ext(102,0,46,193);
-    ignored = x64_movabs(10,9223372036854775807);
-    ignored = x64_ext(0,73,67,194);
-    ignored = x64_movabs(10,0);
+    _ = x64_movabs(10,threshold);
+    _ = f64_registers();
+    _ = x64_ext(242,72,44,192);
+    _ = x64_ext(102,0,46,193);
+    _ = x64_movabs(10,9223372036854775807);
+    _ = x64_ext(0,73,67,194);
+    _ = x64_movabs(10,0);
     return x64_ext(0,73,74,194);
 }
 
 fn f64_call(name:i64, level:i64, id:i64)->i64 {
-    var ignored:i64 = put(C_TOKEN_CURSOR,name+2);
+    _ = put(C_TOKEN_CURSOR,name+2);
     if kind() == 41 { return arity_error(name,1); }
-    let first:i64 = here();
+    _ = here();
     var input:i64 = K_F64;
     if id == K_WORD_TO_F64 || id == K_WORD_FROM_BITS { input = 1; }
     let actual:i64 = checked_operand(input,level+1,(name << 32)+1);
@@ -77,6 +77,6 @@ fn f64_call(name:i64, level:i64, id:i64)->i64 {
     if id == K_WORD_TRUNC { op = IR_TO_I64; }
     if id == K_WORD_SQRT { op = IR_SQRT; }
     if id == K_WORD_BITS { op = IR_BITS; }
-    ignored = ir_unary(op,name,input);
+    _ = ir_unary(op,name,input);
     return ir_result_type(op,input,2);
 }

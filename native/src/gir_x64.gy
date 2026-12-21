@@ -33,7 +33,7 @@ fn gx_position(site:i64)->i64 {
 }
 fn gx_trap_unless(cond:i64,service:i64,site:i64)->i64 {
     let ok:i64 = x64_branch(cond);
-    let text:i64 = gx_fault_text(service,site);
+    _ = gx_fault_text(service,site);
     return x64_patch(ok,x64_pc());
 }
 // OS-backed byte regions. A pointer is an opaque generation and table offset,
@@ -41,121 +41,119 @@ fn gx_trap_unless(cond:i64,service:i64,site:i64)->i64 {
 // The first row holds a high-water offset, free head and next generation.
 // Reusing an address or a descriptor cannot revive a released handle.
 fn gx_request(site:i64)->i64 {
-    var x:i64 = 0;
     if gx_linux() {
-        x = x64_address(HX_ST,7,4,32,true); x = x64_address(HX_ST,6,4,40,true);
-        x = move_word(6,0,true); x = x64_lit(7,0); x = x64_lit(2,3);
-        x = x64_lit(10,34); x = x64_lit(8,-1); x = x64_lit(9,0);
-        x = gx_sys(9);
-        x = x64_address(HX_LD,7,4,32,true); x = x64_address(HX_LD,6,4,40,true);
-        x = x64_rr(133,0,0); x = gx_trap_unless(15,14,site);
+        _ = x64_address(HX_ST,7,4,32,true); _ = x64_address(HX_ST,6,4,40,true);
+        _ = move_word(6,0,true); _ = x64_lit(7,0); _ = x64_lit(2,3);
+        _ = x64_lit(10,34); _ = x64_lit(8,-1); _ = x64_lit(9,0);
+        _ = gx_sys(9);
+        _ = x64_address(HX_LD,7,4,32,true); _ = x64_address(HX_LD,6,4,40,true);
+        _ = x64_rr(133,0,0); _ = gx_trap_unless(15,14,site);
     } else {
-        x = move_word(2,0,true); x = x64_lit(1,0); x = x64_lit(8,12288); x = x64_lit(9,4);
-        x = gx_api(GX_ALLOC);
-        x = x64_rr(133,0,0); x = gx_trap_unless(5,14,site);
+        _ = move_word(2,0,true); _ = x64_lit(1,0); _ = x64_lit(8,12288); _ = x64_lit(9,4);
+        _ = gx_api(GX_ALLOC);
+        _ = x64_rr(133,0,0); _ = gx_trap_unless(5,14,site);
     }
     return x64_pc();
 }
 fn gx_allocate(site:i64)->i64 {
-    var x:i64 = x64_alu(7,0,GX_DATA_MAX);
-    x = gx_trap_unless(6,11,site);
-    x = x64_address(HX_ST,0,4,48,true);
+    _ = x64_alu(7,0,GX_DATA_MAX);
+    _ = gx_trap_unless(6,11,site);
+    _ = x64_address(HX_ST,0,4,48,true);
     // A logical empty allocation still has its own token. No byte is readable.
-    x = x64_rr(133,0,0);
+    _ = x64_rr(133,0,0);
     let nonempty:i64 = x64_branch(5);
-    x = x64_lit(0,1);
-    x = x64_patch(nonempty,x64_pc());
-    x = gx_request(site);
-    x = x64_address(HX_LD,10,15,8,true);
-    x = x64_rr(133,10,10);
+    _ = x64_lit(0,1);
+    _ = x64_patch(nonempty,x64_pc());
+    _ = gx_request(site);
+    _ = x64_address(HX_LD,10,15,8,true);
+    _ = x64_rr(133,10,10);
     let recycle:i64 = x64_branch(5);
-    x = x64_address(HX_LD,10,15,0,true);
-    x = x64_alu(0,10,GX_CELL);
-    x = x64_alu(7,10,GX_HANDLES*GX_CELL);
-    x = gx_trap_unless(6,14,site);
-    x = x64_address(HX_ST,10,15,0,true);
+    _ = x64_address(HX_LD,10,15,0,true);
+    _ = x64_alu(0,10,GX_CELL);
+    _ = x64_alu(7,10,GX_HANDLES*GX_CELL);
+    _ = gx_trap_unless(6,14,site);
+    _ = x64_address(HX_ST,10,15,0,true);
     let ready:i64 = x64_branch(-1);
-    x = x64_patch(recycle,x64_pc());
-    x = move_word(11,15,true); x = x64_rr(1,11,10);
-    x = x64_address(HX_LD,11,11,24,true);
-    x = x64_address(HX_ST,11,15,8,true);
-    x = x64_patch(ready,x64_pc());
-    x = move_word(11,15,true); x = x64_rr(1,11,10);
-    x = x64_address(HX_ST,0,11,0,true);
-    x = x64_address(HX_LD,0,4,48,true);
-    x = x64_address(HX_ST,0,11,8,true);
-    x = x64_address(HX_LD,0,15,16,true);
-    x = x64_alu(0,0,GX_GENERATION);
-    x = gx_trap_unless(3,14,site);
-    x = x64_address(HX_ST,0,15,16,true);
-    x = x64_rr(9,0,10);
+    _ = x64_patch(recycle,x64_pc());
+    _ = move_word(11,15,true); _ = x64_rr(1,11,10);
+    _ = x64_address(HX_LD,11,11,24,true);
+    _ = x64_address(HX_ST,11,15,8,true);
+    _ = x64_patch(ready,x64_pc());
+    _ = move_word(11,15,true); _ = x64_rr(1,11,10);
+    _ = x64_address(HX_ST,0,11,0,true);
+    _ = x64_address(HX_LD,0,4,48,true);
+    _ = x64_address(HX_ST,0,11,8,true);
+    _ = x64_address(HX_LD,0,15,16,true);
+    _ = x64_alu(0,0,GX_GENERATION);
+    _ = gx_trap_unless(3,14,site);
+    _ = x64_address(HX_ST,0,15,16,true);
+    _ = x64_rr(9,0,10);
     return x64_address(HX_ST,0,11,16,true);
 }
 fn gx_region(site:i64)->i64 {
     // Only alloc creates a handle. A load, store or release checks its
     // generation before dereferencing the base, even through a copied alias.
-    var x:i64 = move_word(11,0,true);
-    x = x64_alu(4,11,GX_GENERATION-1);
-    x = x64_rr(1,11,15);
-    x = x64_address(HX_LD,1,11,16,true);
-    x = x64_rr(57,0,1);
+    _ = move_word(11,0,true);
+    _ = x64_alu(4,11,GX_GENERATION-1);
+    _ = x64_rr(1,11,15);
+    _ = x64_address(HX_LD,1,11,16,true);
+    _ = x64_rr(57,0,1);
     return gx_trap_unless(4,11,site);
 }
 fn gx_release(site:i64)->i64 {
-    var x:i64 = gx_region(site);
-    x = x64_address(HX_ST,11,4,48,true);
+    _ = gx_region(site);
+    _ = x64_address(HX_ST,11,4,48,true);
     if gx_linux() {
-        x = x64_address(HX_ST,7,4,32,true); x = x64_address(HX_ST,6,4,40,true);
-        x = x64_address(HX_LD,7,11,0,true);
-        x = x64_address(HX_LD,6,11,8,true);
-        x = x64_rr(133,6,6);
+        _ = x64_address(HX_ST,7,4,32,true); _ = x64_address(HX_ST,6,4,40,true);
+        _ = x64_address(HX_LD,7,11,0,true);
+        _ = x64_address(HX_LD,6,11,8,true);
+        _ = x64_rr(133,6,6);
         let full:i64 = x64_branch(5);
-        x = x64_lit(6,1);
-        x = x64_patch(full,x64_pc());
-        x = gx_sys(11);
-        x = x64_address(HX_LD,7,4,32,true); x = x64_address(HX_LD,6,4,40,true);
-        x = x64_rr(133,0,0); x = gx_trap_unless(4,11,site);
+        _ = x64_lit(6,1);
+        _ = x64_patch(full,x64_pc());
+        _ = gx_sys(11);
+        _ = x64_address(HX_LD,7,4,32,true); _ = x64_address(HX_LD,6,4,40,true);
+        _ = x64_rr(133,0,0); _ = gx_trap_unless(4,11,site);
     } else {
-        x = x64_address(HX_LD,1,11,0,true); x = x64_lit(2,0); x = x64_lit(8,32768);
-        x = gx_api(GX_RELEASE);
-        x = x64_rr(133,0,0); x = gx_trap_unless(5,11,site);
+        _ = x64_address(HX_LD,1,11,0,true); _ = x64_lit(2,0); _ = x64_lit(8,32768);
+        _ = gx_api(GX_RELEASE);
+        _ = x64_rr(133,0,0); _ = gx_trap_unless(5,11,site);
     }
-    x = x64_address(HX_LD,11,4,48,true);
-    x = x64_lit(0,0);
-    x = x64_address(HX_ST,0,11,16,true); x = x64_address(HX_ST,0,11,0,true);
-    x = x64_address(HX_LD,10,15,8,true); x = x64_address(HX_ST,10,11,24,true);
-    x = x64_rr(41,11,15);
+    _ = x64_address(HX_LD,11,4,48,true);
+    _ = x64_lit(0,0);
+    _ = x64_address(HX_ST,0,11,16,true); _ = x64_address(HX_ST,0,11,0,true);
+    _ = x64_address(HX_LD,10,15,8,true); _ = x64_address(HX_ST,10,11,24,true);
+    _ = x64_rr(41,11,15);
     return x64_address(HX_ST,11,15,8,true);
 }
 fn gx_memory(q:IRInst,site:i64)->i64 {
-    var x:i64 = gx_region(site);
-    x = x64_address(HX_LD,0,11,0,true);
-    x = x64_address(HX_LD,11,11,8,true);
+    _ = gx_region(site);
+    _ = x64_address(HX_LD,0,11,0,true);
+    _ = x64_address(HX_LD,11,11,8,true);
     // Unsigned offset rejects negative indices. Width is checked using
     // remaining space so offset+width cannot overflow into a valid range.
-    x = x64_rr(57,10,11);
-    x = gx_trap_unless(2,11,site);
+    _ = x64_rr(57,10,11);
+    _ = gx_trap_unless(2,11,site);
     if q.ty != IR_U8 {
-        x = x64_rr(41,11,10);
-        x = x64_alu(7,11,8);
-        x = gx_trap_unless(3,11,site);
+        _ = x64_rr(41,11,10);
+        _ = x64_alu(7,11,8);
+        _ = gx_trap_unless(3,11,site);
     }
-    x = x64_rr(1,0,10);
+    _ = x64_rr(1,0,10);
     if q.op == IR_LD {
         if q.ty != IR_U8 { return x64_address(HX_LD,0,0,0,true); }
         return x64_address(HX_LD8,0,0,0,true);
     }
-    x = gx_load(q.data,10);
+    _ = gx_load(q.data,10);
     if q.ty != IR_U8 { return x64_address(HX_ST,10,0,0,true); }
     return x64_address(HX_ST8,10,0,0,true);
 }
 fn gx_parameters(block:i64)->i64 {
     let b:IRBlock = ir_block_info(block);
     var i:i64 = 0;
-    var x:i64 = 0;
     while i < b.count {
-        x = move_word(0,word_arg(i),true);
-        x = gx_save(b.params+i);
+        _ = move_word(0,word_arg(i),true);
+        _ = gx_save(b.params+i);
         i = i+1;
     }
     return x64_pc();
@@ -171,60 +169,58 @@ fn gx_kernel(index:i64,site:i64,callee:i64)->i64 {
     let count:i64 = get(first+G_EDGE_COUNT);
     let row:i64 = obj_meta(-callee);
     let scalar:bool = get(row+SP_STYLE) == SP_RESULT;
-    var x:i64 = 0;
     var rejected:i64 = 0;
     if scalar {
         var i:i64 = 0;
         while i < count {
             let dst:i64 = word_arg(i);
-            x = gx_load(get(args+i),dst);
+            _ = gx_load(get(args+i),dst);
             if (get(row+OBJ_RANGES) & (1 << i)) != 0 {
-                x = move_word(0,dst,true);
-                x = sc_test(row,i);
-                x = gx_trap_unless(6,GX_RANGE_FAULT,site);
+                _ = move_word(0,dst,true);
+                _ = sc_test(row,i);
+                _ = gx_trap_unless(6,GX_RANGE_FAULT,site);
             }
             i = i+1;
         }
     } else {
-        x = gx_load(get(args),0);
-        x = gx_load(get(args+1),10);
-        x = gx_region(site);
-        x = x64_address(HX_LD,1,11,8,true);
-        x = x64_rr(57,10,1);
+        _ = gx_load(get(args),0);
+        _ = gx_load(get(args+1),10);
+        _ = gx_region(site);
+        _ = x64_address(HX_LD,1,11,8,true);
+        _ = x64_rr(57,10,1);
         rejected = x64_branch(7);
     }
-    x = x64_address(HX_ST,7,4,32,true);
-    x = x64_address(HX_ST,6,4,40,true);
+    _ = x64_address(HX_ST,7,4,32,true);
+    _ = x64_address(HX_ST,6,4,40,true);
     if scalar {
-        x = move_word(sc_register(0),word_arg(0),true);
-        if count >= 2 { x = move_word(sc_register(1),word_arg(1),true); }
-        if count >= 3 { x = move_word(sc_register(2),word_arg(2),true); }
+        _ = move_word(sc_register(0),word_arg(0),true);
+        if count >= 2 { _ = move_word(sc_register(1),word_arg(1),true); }
+        if count >= 3 { _ = move_word(sc_register(2),word_arg(2),true); }
     } else {
-        x = x64_address(HX_LD,7,11,0,true);
-        x = move_word(6,10,true);
+        _ = x64_address(HX_LD,7,11,0,true);
+        _ = move_word(6,10,true);
     }
-    x = gx_go(-2,get(code_entry(-callee)+GX_SECTION_ENTRY));
-    x = x64_address(HX_LD,7,4,32,true);
-    x = x64_address(HX_LD,6,4,40,true);
+    _ = gx_go(-2,get(code_entry(-callee)+GX_SECTION_ENTRY));
+    _ = x64_address(HX_LD,7,4,32,true);
+    _ = x64_address(HX_LD,6,4,40,true);
     if scalar { return x64_pc(); }
     let success:i64 = x64_branch(-1);
-    x = x64_patch(rejected,x64_pc());
-    x = x64_lit(0,1);
+    _ = x64_patch(rejected,x64_pc());
+    _ = x64_lit(0,1);
     return x64_patch(success,x64_pc());
 }
 fn gx_edge(id:i64,call:bool,callee:i64)->i64 {
     let count:i64 = get(gir_edge_row(id)+G_EDGE_COUNT);
     let args:i64 = gir_edge_row(id)+G_EDGE_A;
-    var x:i64 = 0;
     var i:i64 = 0;
     // All argument registers are outside the allocation set. Reading all
     // sources first implements parallel copies without stack staging.
     while i < count {
-        x = gx_load(get(args+i),word_arg(i));
+        _ = gx_load(get(args+i),word_arg(i));
         i = i+1;
     }
     if call { return gx_go(-2,gir_function(callee).address); }
-    x = gx_parameters(callee);
+    _ = gx_parameters(callee);
     return gx_go(-1,ir_block_info(callee).address);
 }
 fn gx_instruction(i:i64,q:IRInst)->i64 {
@@ -232,37 +228,36 @@ fn gx_instruction(i:i64,q:IRInst)->i64 {
     let site:i64 = info.site;
     let op:i64 = q.op;
     if info.dest != 0 && ir_value_info(info.dest).fixed != 0 { return x64_pc(); }
-    var x:i64 = 0;
     if op == IR_CALL {
-        if q.data < 0 { x = gx_kernel(i*2,site,q.data); }
-        else { x = gx_edge(i*2,true,q.data); }
+        if q.data < 0 { _ = gx_kernel(i*2,site,q.data); }
+        else { _ = gx_edge(i*2,true,q.data); }
         return gx_save(info.dest);
     }
     if op == IR_JMP { return gx_edge(i*2,false,ir_successor(info.block,0)); }
-    x = gx_load(q.left,0);
+    _ = gx_load(q.left,0);
     if op == IR_RETURN {
         let fn_slot:i64 = gir_function_row(ir_block_info(info.block).owner);
         return x64_patch(x64_branch(-1),get(fn_slot+GX_RET_PC));
     }
     if op == IR_BR {
-        x = x64_rr(133,0,0);
+        _ = x64_rr(133,0,0);
         let no:i64 = x64_branch(4);
-        x = gx_edge(i*2,false,ir_successor(info.block,0));
-        x = x64_patch(no,x64_pc());
+        _ = gx_edge(i*2,false,ir_successor(info.block,0));
+        _ = x64_patch(no,x64_pc());
         return gx_edge(i*2+1,false,ir_successor(info.block,1));
     }
     let rhs:IRConst = ir_known(q.right);
     if q.ty == IR_I64 && (op == IR_DIV || op == IR_REM) && rhs.known != 0 && rhs.value != 0 {
         // A reduced divisor is an immediate. Do not materialize it in R10.
-        if get(C_RESOLVE_PASS) != 0 { x = put(C_GIR_DIVIDES,get(C_GIR_DIVIDES)+1); }
-        x = x64_select(q,0,IR_IMMEDIATE,rhs.value,site);
+        if get(C_RESOLVE_PASS) != 0 { _ = put(C_GIR_DIVIDES,get(C_GIR_DIVIDES)+1); }
+        _ = x64_select(q,0,IR_IMMEDIATE,rhs.value,site);
     } else {
-        if q.right != 0 { x = gx_load(q.right,10); }
+        if q.right != 0 { _ = gx_load(q.right,10); }
         if op == IR_FREE { return gx_release(site); }
         if op == IR_ST { return gx_memory(q,site); }
-        if op == IR_LD { x = gx_memory(q,site); }
-        else if op == IR_ALLOC { x = gx_allocate(site); }
-        else { x = x64_select(q,0,10,0,site); }
+        if op == IR_LD { _ = gx_memory(q,site); }
+        else if op == IR_ALLOC { _ = gx_allocate(site); }
+        else { _ = x64_select(q,0,10,0,site); }
     }
     return gx_save(info.dest);
 }
@@ -305,14 +300,13 @@ fn gx_frame(f:GirFn)->i64 {
 fn gx_function(id:i64,entry:i64)->i64 {
     let slot:i64 = gir_function_row(id);
     let f:GirFn = gir_function(id);
-    var x:i64 = 0;
-    if get(C_RESOLVE_PASS) == 0 { x = put(slot+G_FUNCTION_ADDRESS,entry); }
+    if get(C_RESOLVE_PASS) == 0 { _ = put(slot+G_FUNCTION_ADDRESS,entry); }
     else { if f.address != entry { return -1; } }
     if gx_frame(f) < 0 || gx_parameters(f.entry) < 0 { return -1; }
     var b:i64 = f.entry;
     while b < f.limit {
         let block:IRBlock = ir_block_info(b);
-        if get(C_RESOLVE_PASS) == 0 { x = put(ir_block_addr(b)+IR_BLOCK_ADDRESS,x64_pc()); }
+        if get(C_RESOLVE_PASS) == 0 { _ = put(ir_block_addr(b)+IR_BLOCK_ADDRESS,x64_pc()); }
         else { if block.address != x64_pc() { return -1; } }
         var i:i64 = block.first;
         while i < block.end {
@@ -326,7 +320,7 @@ fn gx_function(id:i64,entry:i64)->i64 {
         }
         b = b+1;
     }
-    if get(C_RESOLVE_PASS) == 0 { x = put(slot+GX_RET_PC,x64_pc()); }
+    if get(C_RESOLVE_PASS) == 0 { _ = put(slot+GX_RET_PC,x64_pc()); }
     else { if get(slot+GX_RET_PC) != x64_pc() { return -1; } }
     return gx_end();
 }

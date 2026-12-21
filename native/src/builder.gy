@@ -1,13 +1,13 @@
 // A builder is a block-local capability. Type 4096 is internal and cannot
 // enter ordinary expressions, arrays, user calls, assignment or return.
 fn service_invoke(id:i64, name:i64)->i64 {
-    let uses_runtime:i64 = put(C_NEEDS_SERVICES, 1);
+    _ = put(C_NEEDS_SERVICES, 1);
     if id == 9 || id == 10 || id == 11 {
-        let created:i64 = allocate_text();
+        _ = allocate_text();
     }
-    var ignored:i64 = x64_movabs(0,location(pos(name)));
-    ignored = move_word(9,0,false);
-    ignored = x64_movabs(10,id);
+    _ = x64_movabs(0,location(pos(name)));
+    _ = move_word(9,0,false);
+    _ = x64_movabs(10,id);
     return fix(x64_branch(-2), address(6));
 }
 
@@ -16,18 +16,18 @@ fn start_builder(name:i64)->i64 {
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
     let out:i64 = reserve_array(4, name);
     if out < 0 { return out; }
-    var ignored:i64 = x64_frame(out);
-    ignored = x64_movabs(0,0);
-    ignored = seal_value();
-    ignored = move_word(1,0,false);
-    ignored = service_invoke(8, name);
+    _ = x64_frame(out);
+    _ = x64_movabs(0,0);
+    _ = seal_value();
+    _ = move_word(1,0,false);
+    _ = service_invoke(8, name);
     return 0;
 }
 
 // Builders, vectors and maps have the same empty descriptor. An owner
 // cannot appear as an operand. Shape 150 adds a disjoint collection arena.
 fn owner_binding(ty:i64)->i64 {
-    var ignored:i64 = advance();
+    _ = advance();
     let name:i64 = here();
     if !take(1) { return missing(); }
     var key:i64 = 1;
@@ -56,23 +56,23 @@ fn owner_binding(ty:i64)->i64 {
     if status < 0 { return status; }
     if ty != 4096 {
         let at:i64 = owner_row(slot);
-        ignored = put(at,key);
-        ignored = put(at + 1,element);
-        if key == 3 { ignored = x64_field(24,1); }
+        _ = put(at,key);
+        _ = put(at + 1,element);
+        if key == 3 { _ = x64_field(24,1); }
         let words:i64 = aggregate_words(element);
         if words >= 0 {
             var header:i64 = words;
             if record_array(element) { header = record_count(element); }
-            ignored = x64_shape(words+1,header);
+            _ = x64_shape(words+1,header);
         }
     }
-    ignored = move_word(local_place(slot),0,true);
+    _ = move_word(local_place(slot),0,true);
     return 0;
 }
 
 fn builder_call(name:i64, level:i64, op:i64)->i64 {
     if get(C_IMAGE_LAYOUT) == 0 { return -594; }
-    var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     var count:i64 = 1;
     if op == 9 { count = 2; }
     if op == 10 { count = 3; }
@@ -80,21 +80,21 @@ fn builder_call(name:i64, level:i64, op:i64)->i64 {
     if op == 12 {
         let text:i64 = checked_operand(3,level+1,(name << 32)+1);
         if text < 0 { return text; }
-        ignored = move_word(1,0,false);
+        _ = move_word(1,0,false);
     } else {
         let slot:i64 = find_local(here());
         if slot < 0 || get(binding(slot) + 1) != 4096 { return fail_at(327, here()); }
-        if op == 9 || op == 10 { ignored = life_write(slot); }
-        ignored = advance();
-        ignored = move_word(0,local_place(slot),true);
-        ignored = save_temp(level);
+        if op == 9 || op == 10 { _ = life_write(slot); }
+        _ = advance();
+        _ = move_word(0,local_place(slot),true);
+        _ = save_temp(level);
         let args:i64 = builtin_operands(name,level,count,0,3,3);
         if args < 0 { return args; }
-        ignored = pass_arguments(count,level,0);
+        _ = pass_arguments(count,level,0);
     }
     if kind() != 41 { return arity_error(name, count); }
-    ignored = advance();
-    ignored = service_invoke(op, name);
+    _ = advance();
+    _ = service_invoke(op, name);
     if op == 11 { return 3; }
     return 0;
 }
@@ -102,31 +102,31 @@ fn builder_call(name:i64, level:i64, op:i64)->i64 {
 fn string_join(name:i64, level:i64)->i64 {
     let status:i64 = start_builder(name);
     if status < 0 { return status; }
-    var ignored:i64 = save_temp(level);
-    ignored = put(C_TOKEN_CURSOR, name + 2);
+    _ = save_temp(level);
+    _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 1); }
     let sep:i64 = checked_operand(3,level+1,(name << 32)+1);
     if sep < 0 { return sep; }
-    ignored = save_temp(level+1);
+    _ = save_temp(level+1);
     var count:i64 = 1;
     while take(44) {
         count = count + 1;
         let start:i64 = here();
-        ignored = expect_at(start, 3);
+        _ = expect_at(start, 3);
         let item:i64 = expression(1, level + 3);
         if item < 0 { return item; }
         if item != 3 {
             let bad:i64 = mismatch(start, 3, item, (name << 32)+ 1);
-            ignored = put(C_ARG_NUMBER, count);
+            _ = put(C_ARG_NUMBER, count);
             return bad;
         }
-        ignored = move_word(8,0,false);
-        ignored = move_word(1,temp_place(level),false);
-        ignored = move_word(2,temp_place(level+1),false);
-        ignored = service_invoke(10, name);
+        _ = move_word(8,0,false);
+        _ = move_word(1,temp_place(level),false);
+        _ = move_word(2,temp_place(level+1),false);
+        _ = service_invoke(10, name);
     }
     if !take(41) { return missing(); }
-    ignored = move_word(1,temp_place(level),false);
-    ignored = service_invoke(11, name);
+    _ = move_word(1,temp_place(level),false);
+    _ = service_invoke(11, name);
     return 3;
 }

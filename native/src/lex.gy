@@ -4,7 +4,7 @@
 // grow on demand. All limits count the EOF token and the first line.
 fn fault(code: i64, pos: i64) -> i64 {
     if code >= 101 && code <= 110 {
-        let detail:i64 = lexical_span(code,pos);
+        _ = lexical_span(code,pos);
     }
     return -(pos * 1000 + code);
 }
@@ -14,7 +14,7 @@ fn fault(code: i64, pos: i64) -> i64 {
 // Cell 29 is the first unseen byte. Cell 30 is the number of indexed lines.
 
 fn diagnostic_location(offset: i64) -> i64 {
-    let origin:i64 = origin_report(offset);
+    _ = origin_report(offset);
     return local_location(offset);
 }
 
@@ -33,7 +33,6 @@ fn lex() -> i64 {
     var p: i64 = get(C_GIR_INPUT_END);
     var index: i64 = 0;
     var machine: i64 = 0;
-    var ignored: i64 = 0;
     if peek(0) == 239 && peek(1) == 187 && peek(2) == 191 { p = 3; }
     while true {
         p = skip(p);
@@ -78,9 +77,10 @@ fn lex() -> i64 {
         if c >= 0 && kind == 0 {
             if digit(c) {
                 kind = 2;
-                while digit(peek(p)) { p = p + 1; }
-                if peek(p) == 101 || peek(p) == 69 ||
-                   (peek(p) == 46 && peek(p+1) != 46 && (!word_byte(peek(p+1)) || digit(peek(p+1)))) {
+                p = integer_end(first);
+                if p < 0 { return fault(103,first); }
+                if !is_hex_start(first) && (peek(p) == 101 || peek(p) == 69 ||
+                   (peek(p) == 46 && peek(p+1) != 46 && (!word_byte(peek(p+1)) || digit(peek(p+1))))) {
                     kind = 5;
                     p = decimal_literal(first,index);
                     if p < 0 { return p; }
@@ -120,16 +120,16 @@ fn lex() -> i64 {
             }
         }
         if kind == 1 && (c == 109 || c == 105) && (keyword_at(first, p, 111) || keyword_at(first, p, 112)) {
-            ignored = put(C_HAS_MODULES, 1);
+            _ = put(C_HAS_MODULES, 1);
         }
-        if kind == 1 && ((c == 115 && keyword_at(first,p,103)) || (c == 99 && keyword_at(first,p,129))) { ignored = put(C_SCAN_DECLS, 1); }
-        if kind == 91 { ignored = put(C_USE_ARRAYS, 1); ignored = put(C_NEEDS_SERVICES, 1); }
+        if kind == 1 && ((c == 115 && keyword_at(first,p,103)) || (c == 99 && keyword_at(first,p,129))) { _ = put(C_SCAN_DECLS, 1); }
+        if kind == 91 { _ = put(C_USE_ARRAYS, 1); _ = put(C_NEEDS_SERVICES, 1); }
         let slot: i64 = token_cell(index);
-        ignored = put(slot, kind);
-        ignored = put(slot + 1, first);
-        ignored = put(slot + 2, p);
+        _ = put(slot, kind);
+        _ = put(slot + 1, first);
+        _ = put(slot + 2, p);
         if kind == 0 {
-            ignored = put(C_END_TOKEN, index);
+            _ = put(C_END_TOKEN, index);
             return 0;
         }
         index = index + 1;
@@ -141,13 +141,13 @@ fn lex() -> i64 {
 // an overflow table. Keep hot lookups scalar and bound both sides.
 fn fail_at(code: i64, i: i64) -> i64 {
     if code == 303 || code == 306 || code == 308 {
-        let extra:i64 = name_help(code, i);
+        _ = name_help(code, i);
     }
     if get(C_ERROR_WIDTH) == 0 && get(C_ERROR_FORM) == 0 {
-        var span:i64 = put(C_SPAN_START, local_offset(pos(i)));
-        span = put(C_SPAN_END, local_offset(token_end(i)));
-        span = put(C_ERROR_FORM, 5);
-        span = put(C_QUERY_HINT,code);
+        _ = put(C_SPAN_START, local_offset(pos(i)));
+        _ = put(C_SPAN_END, local_offset(token_end(i)));
+        _ = put(C_ERROR_FORM, 5);
+        _ = put(C_QUERY_HINT,code);
     }
     return fault(code, pos(i));
 }

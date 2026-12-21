@@ -6,7 +6,7 @@ fn gir_problem(code:i64)->i64 {
 }
 fn gir_definition(id:i64,ty:i64,block:i64,born:i64)->i64 {
     if id < 1 || id > G_CAP_VALUE || id != get(C_GIR_VALUES)+1 { return gir_reject(344); }
-    let defined:i64 = ir_define(id,ty,block,born);
+    _ = ir_define(id,ty,block,born);
     return put(C_GIR_VALUES,id);
 }
 fn gir_arg()->i64 {
@@ -48,10 +48,10 @@ fn gir_get_edge(id:i64,call:bool)->i64 {
     if call { target = gir_callee(); } else { target = gir_uint(G_CAP_BLOCK-1); }
     let count:i64 = gir_uint(4);
     if call && target >= G_CAP_FN { return gir_reject(348); }
-    var x:i64 = put(row_id+G_EDGE_COUNT,count);
+    _ = put(row_id+G_EDGE_COUNT,count);
     var i:i64 = 0;
     while i < count {
-        x = put(row_id+G_EDGE_A+i,gir_arg());
+        _ = put(row_id+G_EDGE_A+i,gir_arg());
         i = i+1;
     }
     return target;
@@ -69,7 +69,6 @@ fn gir_insn(op:i64,block:i64)->i64 {
     var left:i64 = 0;
     var right:i64 = 0;
     var extra:i64 = 0;
-    var x:i64 = 0;
     if !gir_terminator(op) && op != IR_ST && op != IR_FREE { dest = gir_uint(G_CAP_VALUE); }
     if op == IR_CONST {
         extra = gir_word(G_NUMBER);
@@ -82,19 +81,19 @@ fn gir_insn(op:i64,block:i64)->i64 {
         if op == IR_CALL { extra = gir_get_edge(i*2,true); }
         if op == IR_JMP || op == IR_BR {
             let parent:i64 = ir_block_addr(block);
-            x = put(parent+IR_BLOCK_YES,gir_get_edge(i*2,false));
-            if op == IR_BR { x = put(parent+IR_BLOCK_NO,gir_get_edge(i*2+1,false)); }
+            _ = put(parent+IR_BLOCK_YES,gir_get_edge(i*2,false));
+            if op == IR_BR { _ = put(parent+IR_BLOCK_NO,gir_get_edge(i*2+1,false)); }
         }
     }
-    if !gir_terminator(op) && op != IR_ST && op != IR_FREE { x = gir_definition(dest,ir_result_type(op,ty,IR_I64),block,i); }
+    if !gir_terminator(op) && op != IR_ST && op != IR_FREE { _ = gir_definition(dest,ir_result_type(op,ty,IR_I64),block,i); }
     if get(C_GIR_ERROR) != 0 { return gir_problem(343); }
     let site:i64 = get(C_GIR_SITE);
-    x = ir_record(i,IRInst(op,left,right,extra,ty),site,get(C_H_IN),site,block,dest);
-    x = put(ir_batch(i)+IR_BATCH_LIFT,0);
+    _ = ir_record(i,IRInst(op,left,right,extra,ty),site,get(C_H_IN),site,block,dest);
+    _ = put(ir_batch(i)+IR_BATCH_LIFT,0);
     return put(C_GIR_INSNS,i);
 }
 fn gir_line(block:i64)->i64 {
-    var x:i64 = put(C_GIR_SITE,gir_next());
+    _ = put(C_GIR_SITE,gir_next());
     var op:i64 = gir_word(G_KEY);
     var file:i64 = 0;
     var start:i64 = 0;
@@ -104,7 +103,7 @@ fn gir_line(block:i64)->i64 {
         start = gir_uint(9999999);
         end = gir_uint(9999999);
         if !origin_valid(file,start,end) { return gir_problem(342); }
-        x = put(C_GIR_SITE,gir_next());
+        _ = put(C_GIR_SITE,gir_next());
         op = gir_word(G_KEY);
     }
     if op < IR_CONST || (op > IR_SQRT && op != IR_FREE) { return gir_problem(346); }
@@ -128,16 +127,16 @@ fn gir_read_block(owner:i64,looped:bool)->i64 {
     }
     let n:i64 = gir_uint(4);
     let slot:i64 = ir_block_start(id,owner,get(C_GIR_INSNS)+1,get(C_GIR_SITE));
-    var x:i64 = put(slot+IR_BLOCK_PARAMS,get(C_GIR_VALUES)+1);
-    x = put(slot+IR_BLOCK_COUNT,n);
-    x = put(slot+IR_BLOCK_EXIT,exit);
-    x = put(C_GIR_BLOCKS,id+1);
+    _ = put(slot+IR_BLOCK_PARAMS,get(C_GIR_VALUES)+1);
+    _ = put(slot+IR_BLOCK_COUNT,n);
+    _ = put(slot+IR_BLOCK_EXIT,exit);
+    _ = put(C_GIR_BLOCKS,id+1);
     var j:i64 = 0;
     while j < n {
         let value:i64 = gir_uint(G_CAP_VALUE);
         let ty:i64 = gir_word(G_TYPE);
         if id == 0 && ty != IR_I64 { return gir_problem(345); }
-        x = gir_definition(value,ty,id,get(C_GIR_INSNS));
+        _ = gir_definition(value,ty,id,get(C_GIR_INSNS));
         j = j+1;
     }
     if get(C_GIR_ERROR) != 0 { return gir_problem(343); }
@@ -155,19 +154,19 @@ fn gir_read_function()->i64 {
     if f == 0 && result != IR_I64 { return gir_problem(345); }
     let slot:i64 = gir_function_row(f);
     let first:i64 = get(C_GIR_BLOCKS);
-    var x:i64 = put(slot+G_FUNCTION_ENTRY,first);
-    x = put(slot+G_FUNCTION_TY,result);
-    x = put(slot+G_FUNCTION_START,get(C_GIR_VALUES)+1);
-    x = put(slot+G_FUNCTION_SITE,get(C_GIR_SITE));
-    x = put(slot+G_FUNCTION_CALLS,0);
-    x = put(C_GIR_FUNCTIONS,f+1);
+    _ = put(slot+G_FUNCTION_ENTRY,first);
+    _ = put(slot+G_FUNCTION_TY,result);
+    _ = put(slot+G_FUNCTION_START,get(C_GIR_VALUES)+1);
+    _ = put(slot+G_FUNCTION_SITE,get(C_GIR_SITE));
+    _ = put(slot+G_FUNCTION_CALLS,0);
+    _ = put(C_GIR_FUNCTIONS,f+1);
     while true {
-        x = put(C_GIR_SITE,gir_next());
+        _ = put(C_GIR_SITE,gir_next());
         let k:i64 = gir_word(G_KEY);
         if k == G_END {
             if first == get(C_GIR_BLOCKS) { return gir_problem(346); }
-            x = put(slot+G_FUNCTION_LIMIT,get(C_GIR_BLOCKS));
-            x = put(slot+G_FUNCTION_STOP,get(C_GIR_VALUES)+1);
+            _ = put(slot+G_FUNCTION_LIMIT,get(C_GIR_BLOCKS));
+            _ = put(slot+G_FUNCTION_STOP,get(C_GIR_VALUES)+1);
             return 0;
         }
         if k != G_BB && k != G_LOOP { return gir_problem(346); }
@@ -177,16 +176,16 @@ fn gir_read_function()->i64 {
     return 0;
 }
 fn gir_decode(format:i64)->i64 {
-    var x:i64 = gir_begin(format);
+    _ = gir_begin(format);
     while peek(gir_next()) >= 0 && (get(C_GIR_INPUT_END) == 0 || gir_next() < get(C_GIR_INPUT_END)) {
-        x = put(C_GIR_SITE,gir_next());
+        _ = put(C_GIR_SITE,gir_next());
         if gir_word(G_KEY) != G_FN { return gir_problem(343); }
         let parsed:i64 = gir_read_function();
         if parsed < 0 { return parsed; }
     }
     if get(C_GIR_FUNCTIONS) == 0 || get(C_GIR_ERROR) != 0 || get(C_H_BAD) != 0 { return gir_problem(343); }
-    if get(C_ARTIFACT_MODE) == 2 { x = hs_b(10); }
+    if get(C_ARTIFACT_MODE) == 2 { _ = hs_b(10); }
     if get(C_H_BAD) != 0 { return gir_problem(343); }
-    x = put(C_ARTIFACT_BYTES,get(C_H_OUT));
+    _ = put(C_ARTIFACT_BYTES,get(C_H_OUT));
     return 0;
 }

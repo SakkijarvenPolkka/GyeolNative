@@ -26,8 +26,8 @@ fn sc_signature(id:i64,row:i64)->i64 {
     }
     let spec:i64 = get(row+SP_TOKEN);
     if spec != 0 && get(row+SP_STYLE) != SP_RESULT { return fail_at(357,spec); }
-    var x:i64 = put(row+SP_STYLE,SP_RESULT);
-    x = put(row+OBJ_BODY,get(base+3));
+    _ = put(row+SP_STYLE,SP_RESULT);
+    _ = put(row+OBJ_BODY,get(base+3));
     let ranges:i64 = get(row+OBJ_RANGES);
     if spec != 0 && ranges != (1 << n)-1 { return fail_at(353,spec); }
     var i:i64 = 0;
@@ -55,28 +55,27 @@ fn sc_signature(id:i64,row:i64)->i64 {
 fn sc_wrapper(id:i64)->i64 {
     // The packed prologue placed the arguments in RBX, RSI, RDI.
     // Copy in reverse order to enter the System V symbol without a spill.
-    var x:i64 = 0;
-    if get(signature(id)+1) == 3 { x = x64_rr(137,2,7); }
-    x = x64_rr(137,7,3);
+    if get(signature(id)+1) == 3 { _ = x64_rr(137,2,7); }
+    _ = x64_rr(137,7,3);
     return finish_wrapper(id,x64_branch(-2));
 }
 fn sc_argument(row:i64,index:i64,site:i64)->i64 {
     if (get(row+OBJ_RANGES) & (1 << index)) == 0 { return 0; }
     if get(C_CHECK_ASSERT) == 0 { return -598; }
-    var x:i64 = sc_test(row,index);
-    x = x64_byte(15);
-    x = x64_byte(134);
+    _ = sc_test(row,index);
+    _ = x64_byte(15);
+    _ = x64_byte(134);
     return assertion_guard(x64_le(0,4),site);
 }
 
 // Both native callers have captured the argument before this test.
 fn sc_test(row:i64,index:i64)->i64 {
     let low:i64 = get(row+OBJ_RANGE_LOW+index);
-    var x:i64 = x64_byte(72);
-    x = x64_byte(45);
-    x = x64_le(low,4);
-    x = x64_byte(72);
-    x = x64_byte(61);
+    _ = x64_byte(72);
+    _ = x64_byte(45);
+    _ = x64_le(low,4);
+    _ = x64_byte(72);
+    _ = x64_byte(61);
     return x64_le(get(row+OBJ_RANGE_HIGH+index)-low,4);
 }
 
@@ -130,10 +129,9 @@ fn sc_register(r:i64)->i64 {
 }
 fn sc_emit(op:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
     if op == IR_MOVE { return x64_rr(137,dst,src); }
-    var x:i64 = 0;
     if op == IR_CONST {
         if imm >= -2147483648 && imm <= 2147483647 {
-            x = x64_rr(199,dst,0);
+            _ = x64_rr(199,dst,0);
             return x64_le(imm,4);
         }
         return x64_movabs(dst,imm);
@@ -147,32 +145,32 @@ fn sc_emit(op:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
 fn sc_slot(reg:i64)->i64 { return sv_temp(40+reg); }
 fn sc_reset(id:i64)->i64 {
     let n:i64 = get(signature(id)+1);
-    var x:i64 = put(C_SPEC_ELEMENT,KM_BYTE);
-    x = put(C_SPEC_STYLE,SP_RESULT);
-    x = put(C_SPEC_TOP,SV_INPUTS);
-    x = put(C_SPEC_FULL,0);
-    x = put(C_SPEC_OUTPUTS,0);
-    x = put(C_SPEC_BINDINGS,(1 << n)-1);
+    _ = put(C_SPEC_ELEMENT,KM_BYTE);
+    _ = put(C_SPEC_STYLE,SP_RESULT);
+    _ = put(C_SPEC_TOP,SV_INPUTS);
+    _ = put(C_SPEC_FULL,0);
+    _ = put(C_SPEC_OUTPUTS,0);
+    _ = put(C_SPEC_BINDINGS,(1 << n)-1);
     var i:i64 = 0;
     while i < 16 {
-        x = put(sc_slot(i),-1);
-        x = put(sc_slot(i)+1,-1);
+        _ = put(sc_slot(i),-1);
+        _ = put(sc_slot(i)+1,-1);
         i = i+1;
     }
-    x = put(sc_slot(7),sv_node(0));
-    if n >= 2 { x = put(sc_slot(6),sv_node(1)); }
-    if n >= 3 { x = put(sc_slot(2),sv_node(2)); }
+    _ = put(sc_slot(7),sv_node(0));
+    if n >= 2 { _ = put(sc_slot(6),sv_node(1)); }
+    if n >= 3 { _ = put(sc_slot(2),sv_node(2)); }
     return 0;
 }
 fn sc_literal(value:i64)->i64 {
     if value >= 0 && value < 65536 { return value; }
     let i:i64 = get(C_SPEC_TOP);
-    if i >= SV_NODES { let full:i64 = put(C_SPEC_FULL,1); return 0; }
+    if i >= SV_NODES { _ = put(C_SPEC_FULL,1); return 0; }
     let p:i64 = sv_node(i);
-    var x:i64 = put(p,value);
-    x = put(p+1,SC_LITERAL);
-    x = put(p+4,0);
-    x = put(C_SPEC_TOP,i+1);
+    _ = put(p,value);
+    _ = put(p+1,SC_LITERAL);
+    _ = put(p+4,0);
+    _ = put(C_SPEC_TOP,i+1);
     return p;
 }
 fn sc_reg_allowed(r:i64)->bool {
@@ -199,8 +197,8 @@ fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
             if arithmetic { value = sv_make(v.kind,lhs,rhs); }
         }
     }
-    var x:i64 = put(sc_slot(v.dst),value);
-    x = put(sc_slot(v.dst)+1,origin);
+    _ = put(sc_slot(v.dst),value);
+    _ = put(sc_slot(v.dst)+1,origin);
     return true;
 }
 fn sc_verify(row:i64,at:i64)->i64 {
@@ -209,17 +207,17 @@ fn sc_verify(row:i64,at:i64)->i64 {
     let actual:i64 = get(sc_slot(0));
     let expected:i64 = sv_formula(row,0,get(C_SPEC_BINDINGS));
     if expected < 0 || get(C_SPEC_FULL) != 0 { return sp_reject(SP_BUDGET,at,SV_NODES+1,SV_NODES); }
-    var x:i64 = sv_live(actual);
-    x = sv_live(expected);
+    _ = sv_live(actual);
+    _ = sv_live(expected);
     let p:i64 = sv_output(0);
-    x = put(p,actual);
-    x = put(p+1,expected);
-    x = put(p+2,0);
-    x = put(p+3,0);
-    x = put(p+4,get(sc_slot(0)+1));
-    x = put(p+5,get(C_SPEC_BINDINGS));
-    x = put(C_SPEC_OUTPUTS,1);
-    x = put(row+OBJ_BODY,at);
+    _ = put(p,actual);
+    _ = put(p+1,expected);
+    _ = put(p+2,0);
+    _ = put(p+3,0);
+    _ = put(p+4,get(sc_slot(0)+1));
+    _ = put(p+5,get(C_SPEC_BINDINGS));
+    _ = put(C_SPEC_OUTPUTS,1);
+    _ = put(row+OBJ_BODY,at);
     return sv_check(row);
 }
 fn sc_inputs(row:i64,pair:i64)->i64 {
@@ -228,7 +226,7 @@ fn sc_inputs(row:i64,pair:i64)->i64 {
     while i < SV_INPUTS {
         let lo:i64 = get(row+OBJ_RANGE_LOW+i);
         let width:i64 = get(row+OBJ_RANGE_HIGH+i)-lo+1;
-        let set_input:i64 = put(sv_node(i),lo+k%width);
+        _ = put(sv_node(i),lo+k%width);
         k = k/width;
         i = i+1;
     }
