@@ -122,7 +122,7 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
         check(reply=={'ok':True} and out.is_file(),(verb,reply))
     native=w/('stage-zero'+suffix)
     tool(cc,'rebuild-seed',native)
-    small=w/('seed'+suffix)
+    small=w/('native-seed'+suffix)
     tool(native,'rebuild-seed',small)
     small2=w/('seed-repeat'+suffix)
     tool(small,'rebuild-seed',small2)

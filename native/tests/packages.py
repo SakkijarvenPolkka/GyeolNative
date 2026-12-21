@@ -96,7 +96,7 @@ with TemporaryDirectory(prefix='zip-roundtrip-',dir=root/'build') as tmp:
             work=target/'native'
             (work/'build').mkdir()
             path=work/'build'/cc
-            small=work/('seed'+suffix)
+            small=work/('native-seed'+suffix)
             check(json.loads(run(work,root/'build'/cc,'rebuild-seed','-o',small))['ok'])
             stage=work/('stage'+suffix)
             check(json.loads(run(work,small,'rebuild','-o',stage))['ok'])
