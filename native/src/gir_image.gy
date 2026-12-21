@@ -1,15 +1,6 @@
 // Native GIR1 image writer. A target owns a fresh bounded buffer. The two
 // passes share no prebuilt entry point, instruction table or application BSS.
 // The image writer and GIR have dedicated label cells in the shared memory map.
-const GX_CMD = 0;
-const GX_STD = 1;
-const GX_WRITE = 2;
-const GX_EXIT = 3;
-const GX_TIMER = 4;
-const GX_FREQ = 5;
-const GX_ALLOC = 6;
-const GX_RELEASE = 7;
-const GX_ARGV = 8;
 const GX_CELL = 32;
 const GX_HANDLES = 4096;
 const GX_GENERATION = 262144;
@@ -31,27 +22,6 @@ fn gx_sys(id:i64)->i64 {
     var x:i64 = x64_lit(0,id);
     x = hs_b(15);
     return hs_b(5);
-}
-fn gx_idata(id:i64)->i64 {
-    var x:i64 = 0;
-    if id == GX_CMD { x = image_ascii(5144645982321732961); x = image_ascii(31072526787306839); }
-    if id == GX_STD { x = image_ascii(5144646051124496481); x = image_ascii(1852075109); }
-    if id == GX_WRITE { x = image_ascii(6301214777280981356); x = image_ascii(101); }
-    if id == GX_EXIT { x = image_ascii(5005866934109106019); x = image_ascii(6648691); }
-    if id == GX_TIMER || id == GX_FREQ {
-        x = image_ascii(5869709231683298674); x = image_ascii(7381244128395158373);
-        if id == GX_TIMER { x = image_ascii(18981373594592626); }
-        else { x = image_ascii(5076231267975261795); x = image_ascii(121); }
-    }
-    if id == GX_ALLOC { x = image_ascii(6226633804327513153); x = image_ascii(1819045731); }
-    if id == GX_RELEASE { x = image_ascii(6226633804327513158); x = image_ascii(7497061); }
-    if id == GX_ARGV { x = image_ascii(4859222839509541964); x = image_ascii(7597121034738823783); x = image_ascii(30295); }
-    return hs_b(0);
-}
-fn gx_required(id:i64)->bool {
-    if id == GX_TIMER || id == GX_FREQ { return get(C_GIR_TIMED) != 0; }
-    if id == GX_ALLOC || id == GX_RELEASE { return get(C_GX_HEAP) != 0; }
-    return true;
 }
 
 fn gx_end()->i64 {

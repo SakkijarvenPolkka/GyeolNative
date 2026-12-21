@@ -1,10 +1,4 @@
-// Extended PE template IDs 125..129 are numeric and 130 is main(text: str).
-// Cell 34 selects the Unicode entry point. Cell 35 is the explicit unit
-// count (zero in legacy single-file mode). Cell 36 enables print statements and 37 selects unit main.
-fn extended_layout() -> bool {
-    return get(C_TEXT_ENTRY) != 0 || get(C_UNIT_COUNT) != 0 || get(C_USE_OUTPUT) != 0 || get(C_UNIT_ENTRY) != 0 || get(C_EXTENDED_TEXT) != 0;
-}
-
+// Lower application statements that use the text and output services.
 fn call_statement(name: i64) -> i64 {
     // An unqualified assertion is always the checked intrinsic. Preserve
     // old declarations for source compatibility, never call a shadow.
@@ -67,40 +61,12 @@ fn text_comparison(op: i64) -> i64 {
 // File numbers are one-based in the precise order of CLI arguments.
 // The virtual source inserts one newline between adjacent files. The host
 // records both the normalized beginning and the stripped BOM length.
-fn file_cell(index: i64) -> i64 { return region_row(Region(A_UNITS,N_UNITS,W_UNITS),index - 1); }
-
-fn source_index(offset: i64) -> i64 {
-    var high:i64 = get(C_UNIT_COUNT);
-    if high < 2 { return high; }
-    var low:i64 = 1;
-    while low < high {
-        let mid:i64 = low + (high - low + 1) / 2;
-        if get(file_cell(mid)) <= offset { low = mid; }
-        else { high = mid - 1; }
-    }
-    return low;
-}
 
 // Synthetic separators behave as end-of-input inside a broken sequence.
 fn separator(offset: i64) -> bool {
     if get(C_UNIT_COUNT) < 2 || peek(offset) != 10 { return false; }
     let f: i64 = source_index(offset + 1);
     return f > 1 && get(file_cell(f)) == offset + 1;
-}
-
-fn local_offset(offset: i64) -> i64 {
-    let f: i64 = source_index(offset);
-    if f == 0 { return offset; }
-    let cell: i64 = file_cell(f);
-    return offset - get(cell) + get(cell + 1);
-}
-
-fn local_location(offset: i64) -> i64 {
-    let absolute: i64 = locate(offset, 10000000);
-    let f: i64 = source_index(offset);
-    if f <= 1 { return absolute; }
-    let first: i64 = locate(get(file_cell(f)), 10000000);
-    return absolute - (first / 10000000 - 1) * 10000000;
 }
 
 // Extended services are statically selected. Cell 70 chooses the extended

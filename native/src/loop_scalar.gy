@@ -6,7 +6,6 @@ fn extra_locals()->i64 {
     if n < 0 { return 0; }
     return n;
 }
-fn frame_used()->i64 { return get(C_FRAME_WORDS_USED)+get(C_FRAME_HIGH); }
 fn reserve_high(words:i64,site:i64)->i64 {
     if words < 0 || get(C_FRAME_WORDS_USED)+words > K_FRAME_WORDS { return fail_at(410,site); }
     if get(C_HAS_FRAME_STORAGE) == 0 || get(C_PACKED_IMAGE) == 0 { return -590; }
@@ -64,41 +63,7 @@ fn loop_move(dst:i64,src:i64,constant:i64)->i64 {
     return move_word(dst,0,false);
 }
 
-fn word_arg(i:i64)->i64 {
-    if i == 0 { return 1; }
-    if i == 1 { return 2; }
-    return i+6;
-}
 
-fn x64_compare(op:i64)->i64 {
-    var cc:i64 = 4;
-    if op == IR_NE { cc = 5; }
-    if op == IR_LT { cc = 12; }
-    if op == IR_LE { cc = 14; }
-    if op == IR_GT { cc = 15; }
-    if op == IR_GE { cc = 13; }
-    var x:i64 = 0;
-    if op == IR_NOT { x = x64_rr(133,0,0); } else { x = x64_rr(57,0,10); }
-    x = x64_ext(0,0,144+cc,192);
-    return x64_ext(0,0,182,192);
-}
-fn x64_shift_group(op:i64)->i64 {
-    if op == IR_ROL { return 0; }
-    if op == IR_ROR { return 1; }
-    if op == IR_SHL { return 4; }
-    if op == IR_SAR { return 7; }
-    if op == IR_SHR { return 5; }
-    return -1;
-}
-fn integer_rr(op:i64, dst:i64, src:i64)->i64 {
-    if op == IR_NEG { return x64_rr(247,dst,3); }
-    if op == IR_INVERT { return x64_rr(247,dst,2); }
-    let code:i64 = x64_int_op(op);
-    if code >= 0 { return x64_rr(code,dst,src); }
-    if op != IR_MUL { return x64_byte(-1); }
-    // IMUL r64,r/m64 uses the opposite ModRM operand direction.
-    return x64_ext(0,72 | ((dst >> 3) << 2) | (src >> 3),175,192 | ((dst & 7) << 3) | (src & 7));
-}
 
 fn integer_imm(op:i64, dst:i64, value:i64)->i64 {
     if value < -2147483648 || value > 2147483647 {

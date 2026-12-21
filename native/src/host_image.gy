@@ -28,9 +28,46 @@ fn hs_pdata(p:i64)->i64 {
     }
     return 0;
 }
+struct PeFields { sections:i64, text:i64, data:i64, bss:i64, entry:i64, image:i64, stack:i64, pdata:i64, unwind:i64, reloc:i64 }
+fn image_pe_fields(h:PeFields)->i64 {
+    var x:i64 = 0;
+    x = hs_dword(0,23117);
+    x = hs_dword(60,128);
+    x = hs_dword(128,17744);
+    x = hs_dword(132,34404 | (h.sections << 16));
+    x = hs_dword(148,240 | (34 << 16));
+    x = hs_dword(152,523 | (1 << 16));
+    x = hs_dword(156,h.text);
+    x = hs_dword(160,h.data);
+    x = hs_dword(164,h.bss);
+    x = hs_dword(168,h.entry);
+    x = hs_dword(172,4096);
+    x = hs_dword(176,1073741824);
+    x = hs_dword(180,1);
+    x = hs_dword(184,4096);
+    x = hs_dword(188,512);
+    x = hs_dword(192,6);
+    x = hs_dword(200,6);
+    x = hs_dword(208,h.image);
+    x = hs_dword(212,1024);
+    x = hs_dword(220,3 | (33120 << 16));
+    x = hs_dword(224,h.stack);
+    x = hs_dword(232,4096);
+    x = hs_dword(240,1048576);
+    x = hs_dword(248,4096);
+    x = hs_dword(260,16);
+    x = hs_dword(288,h.pdata);
+    x = hs_dword(292,h.unwind);
+    x = hs_dword(304,h.reloc);
+    x = hs_dword(308,12);
+    return x;
+}
 // The executable and the bootstrap compiler differ in their section
 // layout. They share alignment, relocation, unwind and PE32+ serialization.
+const H_TOOL_BSS = 24576;
+
 fn image_pe(compiler:bool)->i64 {
+    let tool:bool = get(C_H_TOOL) != 0;
     var x:i64 = 0;
     if !compiler {
         x = put(C_H_CODE,x64_pc());
@@ -38,7 +75,7 @@ fn image_pe(compiler:bool)->i64 {
         x = put(C_H_RVA,hs_round(get(C_H_CODE)-1024+4096,4096));
         if image_imports(2,9,false) < 0 { return hs_fail(); }
     }
-    if hs_unwind(compiler) < 0 { return hs_fail(); }
+    if hs_unwind(compiler && !tool) < 0 { return hs_fail(); }
     let code:i64 = get(C_H_CODE)-1024;
     let d:i64 = get(C_H_DATA);
     let v:i64 = get(C_H_RVA);
@@ -72,6 +109,7 @@ fn image_pe(compiler:bool)->i64 {
         image = H_WORK+16777216;
         bss = H_CORE_RVA-base+16777216;
         sections = 7;
+        if tool { sections = 5; bss = H_TOOL_BSS; image = base+bss; }
         stack = 2097152;
         entry = get(C_H_ENTRY);
         var i:i64 = 0;
@@ -80,45 +118,23 @@ fn image_pe(compiler:bool)->i64 {
             x = hs_bind(get(slot),base+get(slot+1));
             i = i+1;
         }
-        x = hs_dword(64,1329944903);
-        x = hs_dword(68,1163078988);
-        x = hs_dword(72,925976140);
+        if !tool {
+            x = hs_dword(64,1329944903);
+            x = hs_dword(68,1163078988);
+            x = hs_dword(72,925976140);
+        }
     }
-    x = hs_dword(0,23117);
-    x = hs_dword(60,128);
-    x = hs_dword(128,17744);
-    x = hs_dword(132,34404 | (sections << 16));
-    x = hs_dword(148,240 | (34 << 16));
-    x = hs_dword(152,523 | (1 << 16));
-    x = hs_dword(156,d-1024);
-    x = hs_dword(160,raw-d);
-    x = hs_dword(164,bss);
-    x = hs_dword(168,entry);
-    x = hs_dword(172,4096);
-    x = hs_dword(176,1073741824);
-    x = hs_dword(180,1);
-    x = hs_dword(184,4096);
-    x = hs_dword(188,512);
-    x = hs_dword(192,6);
-    x = hs_dword(200,6);
-    x = hs_dword(208,image);
-    x = hs_dword(212,1024);
-    x = hs_dword(220,3 | (33120 << 16));
-    x = hs_dword(224,stack);
-    x = hs_dword(232,4096);
-    x = hs_dword(240,1048576);
-    x = hs_dword(248,4096);
-    x = hs_dword(260,16);
-    x = hs_dword(288,pv);
-    x = hs_dword(292,plen);
-    x = hs_dword(304,rv);
-    x = hs_dword(308,12);
+    x = image_pe_fields(PeFields(sections,d-1024,raw-d,bss,entry,image,stack,pv,plen,rv));
     // .text, .rdata, .pdata, .reloc, .data, .core and .records
     x = hs_section(0,HostSection(500236121134,code,4096,d-1024,1024,1610612768));
     x = hs_section(1,HostSection(107152478073390,init,v,data_end-d,d,1073741888));
     if !compiler { return raw; }
     x = hs_section(2,HostSection(107152478072878,plen,pv,reloc-pdata,pdata,1073741888));
     x = hs_section(3,HostSection(109330211107374,12,rv,512,reloc,1107296320));
+    if tool {
+        x = hs_section(4,HostSection(418564367406,H_TOOL_BSS,base,0,0,3221225600));
+        return raw;
+    }
     x = hs_section(4,HostSection(418564367406,H_CORE_RVA-base,base,0,0,3221225600));
     x = hs_section(5,HostSection(435711599406,H_WORK-H_CORE_RVA,H_CORE_RVA,0,0,1610612768));
     x = hs_section(6,HostSection(8314896634767307310,16777216,H_WORK,0,0,3221225600));
@@ -138,17 +154,7 @@ fn hs_segment(i:i64,s:HostSegment)->i64 {
     x = hs_dword(at+40,s.memory);
     return hs_dword(at+48,4096);
 }
-fn image_elf(compiler:bool)->i64 {
-    let data:i64 = get(C_H_DATA);
-    var raw:i64 = get(C_H_OUT);
-    var entry:i64 = get(C_H_TEXT);
-    var loads:i64 = 1;
-    if compiler {
-        if get(C_H_BSS) != 0 || get(C_H_RVA) != data { return hs_fail(); }
-        raw = hs_align(4096);
-        entry = get(C_H_ENTRY);
-        loads = 5;
-    }
+fn image_elf_fields(entry:i64,loads:i64)->i64 {
     var x:i64 = hs_dword(0,1179403647);
     x = hs_dword(4,65794);
     x = hs_dword(16,3 | (62 << 16));
@@ -161,6 +167,20 @@ fn image_elf(compiler:bool)->i64 {
     x = hs_dword(stack,1685382481);
     x = hs_dword(stack+4,6);
     x = hs_dword(stack+48,16);
+    return x;
+}
+fn image_elf(compiler:bool)->i64 {
+    let data:i64 = get(C_H_DATA);
+    var raw:i64 = get(C_H_OUT);
+    var entry:i64 = get(C_H_TEXT);
+    var loads:i64 = 1;
+    if compiler {
+        if get(C_H_BSS) != 0 || get(C_H_RVA) != data { return hs_fail(); }
+        raw = hs_align(4096);
+        entry = get(C_H_ENTRY);
+        loads = 5;
+    }
+    var x:i64 = image_elf_fields(entry,loads);
     if !compiler {
         x = hs_segment(0,HostSegment(0,0,raw,raw,5));
         return raw;
@@ -188,22 +208,44 @@ fn hs_select(kind:i64)->i64 {
     }
     return 0;
 }
-fn hs_image()->i64 {
-    let start:i64 = hs_source();
-    let target:i64 = hs_target();
-    if start <= 0 || start >= 4194304 || (target != 1 && target != 2) { return -1; }
+fn hs_reset(start:i64,target:i64)->i64 {
     var i:i64 = C_H_IN;
     var x:i64 = 0;
-    while i < A_H_BLOCKS+N_H_BLOCKS*W_H_BLOCKS {
+    while i < A_H_UNWIND+N_H_UNWIND*W_H_UNWIND {
         x = put(i,0);
         i = i+1;
     }
     x = put(C_H_IN,start);
     x = put(C_H_KIND,target);
     if target == 1 { x = put(C_H_TEXT,1024); } else { x = put(C_H_TEXT,4096); }
-    x = hs_seek(get(C_H_TEXT));
+    return hs_seek(get(C_H_TEXT));
+}
+
+// Only rebuild-history selects this source. It has no compiler core,
+// gate directory, program templates or runtime workspace.
+fn hs_tool()->i64 {
+    var x:i64 = hs_reset(0,1);
+    x = put(C_H_TOOL,1);
+    if hs_key() != 1953460076 || hs_num() != 1 || hs_code() < 0 || hs_literals() < 0 { return fault(508,0); }
+    let raw:i64 = image_pe(true);
+    if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(C_H_BAD) != 0 { return fault(508,0); }
+    x = put(C_ARTIFACT_BYTES,raw);
+    return 0;
+}
+
+fn hs_image()->i64 {
+    let start:i64 = hs_source();
+    let target:i64 = hs_target();
+    if start <= 0 || start >= 4194304 || (target != 1 && target != 2) { return -1; }
+    var x:i64 = hs_reset(start,target);
     if hs_select(1) < 0 || hs_select(2) < 0 || get(C_H_BAD) != 0 { return -1; }
-    if hs_targets() < 0 || get(C_H_BAD) != 0 { return -1; }
+    if hs_words() < 0 || get(C_H_BAD) != 0 { return -1; }
+    let program:i64 = get(C_H_IN);
+    let layout:i64 = hs_table(C_H_LAYOUT);
+    if layout < 0 || hs_reserve(2*(HD_STRIDE+APP_PE_CAP)) < 0 { return -1; }
+    let elf:i64 = hs_table(C_H_ELF_1);
+    if elf < 0 || hs_reserve(APP_ELF_CAP) < 0 || hs_table(C_H_ELF_2) != elf+APP_ELF_CAP ||
+       hs_reserve(APP_ELF_CAP) < 0 || get(C_H_BAD) != 0 { return -1; }
     var raw:i64 = 0;
     if target == 1 { raw = image_pe(true); } else { raw = image_elf(true); }
     if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(C_H_BAD) != 0 { return -1; }
@@ -214,5 +256,6 @@ fn hs_image()->i64 {
     x = hs_dword(688,get(C_H_TRAP));
     x = hs_dword(692,12+target);
     x = hs_dword(696,H_WORK);
+    if get(C_H_BAD) != 0 || app_images(program,layout,elf) < 0 { return -1; }
     return raw;
 }

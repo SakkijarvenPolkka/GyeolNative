@@ -85,21 +85,6 @@ fn divide_constant(op:i64, divisor:i64)->i64 {
     return x64_rr(137,0,11);
 }
 
-// The caller inserts its source-aware zero-divisor trap. INT64_MIN / -1
-// wraps instead of raising the hardware exception in either frontend.
-fn x64_divide(op:i64)->i64 {
-    var x:i64 = x64_alu(7,10,-1);
-    let normal:i64 = x64_branch(5);
-    if op == IR_DIV { x = integer_rr(IR_NEG,0,0); } else { x = x64_lit(0,0); }
-    let done:i64 = x64_branch(-1);
-    x = x64_patch(normal,x64_pc());
-    x = x64_byte(72);
-    x = x64_byte(153);
-    x = x64_rr(247,10,7);
-    if op == IR_REM { x = x64_rr(137,0,2); }
-    return x64_patch(done,x64_pc());
-}
-
 // Cell 33 requests a speculative pass after ordinary code generation has
 // validated all types, traps, frame budgets, graph edges and body sizes.
 // Only the default profile substitutes instructions. A failed optimization

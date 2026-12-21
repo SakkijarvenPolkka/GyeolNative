@@ -1,7 +1,4 @@
-"""Small Windows x64 assembler for the platform library. No assembler, SDK or packages.
-This module runs while preparing the initial seed. It is absent from installed commands.
-Each instruction below is encoded here; calls and references use signed RIP displacements.
-"""
+"""Reference x86-64 encodings used only by the optional differential test."""
 from contextlib import contextmanager
 from dataclasses import dataclass
 from struct import pack, pack_into

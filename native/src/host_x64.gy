@@ -64,6 +64,14 @@ const HX_ANDI = 1634624617;
 const HX_SHR = 7563378;
 const HX_MULI = 1836412009;
 const HX_LD32 = 1818506034;
+const HX_CPUID = 427088505188;
+const HX_XGETBV = 132385479090806;
+const HX_SET = 7562612;
+const HX_XOR = 7892850;
+const HX_AND = 6385252;
+const HX_MUL = 7173484;
+const HX_LDX = 7103608;
+const HX_STX = 7566456;
 const HX_DATA = 1684108385;
 
 // Register names follow architectural encodings. All input fields are
@@ -116,6 +124,20 @@ fn hs_plain(k:i64)->i64 {
     if k == HX_LABEL { return hs_bind(hs_symbol(),hs_addr()); }
     if k == HX_FRAME { return hs_frame(); }
     if k == HX_END { return hs_close(hs_natural(1)); }
+    if k == HX_CPUID { ignored = x64_byte(15); return x64_byte(162); }
+    if k == HX_XGETBV {
+        ignored = x64_byte(15);
+        ignored = x64_byte(1);
+        return x64_byte(208);
+    }
+    if k == HX_SET {
+        ignored = x64_byte(15);
+        ignored = x64_byte(144+hs_natural(15));
+        ignored = x64_mod(3,0,0);
+        ignored = x64_byte(15);
+        ignored = x64_byte(182);
+        return x64_mod(3,0,0);
+    }
     if k == HX_INT3 { return x64_byte(204); }
     if k == HX_WORD { return x64_byte(102); }
     if k == HX_CMPSB { ignored = x64_byte(243); return x64_byte(166); }
@@ -138,6 +160,21 @@ fn hs_plain(k:i64)->i64 {
     }
     let r:i64 = hs_reg();
     if k == HX_IMM { return x64_lit(r,hs_num()); }
+    if k == HX_XOR { return x64_rr(49,r,hs_reg()); }
+    if k == HX_AND { return x64_rr(33,r,hs_reg()); }
+    if k == HX_MUL {
+        let src:i64 = hs_reg();
+        ignored = x64_rex(r,src,true);
+        ignored = x64_byte(15);
+        ignored = x64_byte(175);
+        return x64_mod(3,r,src);
+    }
+    if k == HX_LDX || k == HX_STX {
+        let base:i64 = hs_reg();
+        let index:i64 = hs_reg();
+        if k == HX_LDX { return x64_indexed(139,r,base,index,0); }
+        return x64_indexed(137,r,base,index,0);
+    }
     if k == HX_MOV { return x64_rr(137,r,hs_reg()); }
     if k == HX_ADD { return x64_rr(1,r,hs_reg()); }
     if k == HX_SUB { return x64_rr(41,r,hs_reg()); }
@@ -151,6 +188,7 @@ fn hs_plain(k:i64)->i64 {
     if k == HX_ADDI { return x64_alu(0,r,hs_num()); }
     if k == HX_SUBI { return x64_alu(5,r,hs_num()); }
     if k == HX_CMPI { return x64_alu(7,r,hs_num()); }
+    if k == 7303785 { return x64_alu(1,r,hs_num()); }
     if k == HX_ANDI { return x64_alu(4,r,hs_num()); }
     if k == HX_SHR {
         ignored = x64_rr(193,r,5);
@@ -165,14 +203,52 @@ fn hs_plain(k:i64)->i64 {
     }
     return hs_fail();
 }
-fn hs_code()->i64 {
+// A source section selects its OS or storage model until the next
+// "on". All four variants are assembled and checked during rebuild.
+fn hs_op()->i64 {
     var k:i64 = hs_key();
+    if get(C_H_ORIGIN) == 0 { return k; }
+    let win:bool = get(C_H_KIND) == 1;
+    let owners:bool = get(C_H_OWNERS) != 0;
+    while k == 28526 {
+        let part:i64 = hs_key();
+        var use:bool = false;
+        if part == 33611445080913779 { use = win; }
+        else if part == 465625314680 { use = !win; }
+        else if part == 422541748579 { use = !owners; }
+        else if part == 122558743933555 { use = owners; }
+        else if part == 8604529988092192114 { use = win && owners; }
+        else if part == 7811896453674984818 { use = !win && owners; }
+        else if part == 6384748 { use = true; }
+        else { return hs_fail(); }
+        k = hs_key();
+        if !use {
+            while k != 28526 {
+                if get(C_H_BAD) != 0 || k == 28550350310109031 { return hs_fail(); }
+                k = hs_key();
+            }
+        }
+    }
+    return k;
+}
+fn hs_code()->i64 {
+    var k:i64 = hs_op();
     while k != HX_DATA {
         if k <= 0 || hs_plain(k) < 0 || get(C_H_BAD) != 0 { return hs_fail(); }
-        k = hs_key();
+        k = hs_op();
     }
     if get(C_H_OPEN) != 0 || get(C_H_FRAMES) == 0 || hs_addr() >= 1048576 { return hs_fail(); }
     let saved:i64 = put(C_H_CODE,get(C_H_OUT));
+    if get(C_H_ORIGIN) != 0 {
+        if get(C_H_OUT)-get(C_H_TEXT) > APP_FIRST { return hs_fail(); }
+        if get(C_H_KIND) == 1 {
+            let position:i64 = hs_seek(1024+APP_FIRST);
+            let data_rva:i64 = put(C_H_RVA,4096+APP_TEXT_SIZE);
+        } else {
+            let data_rva:i64 = put(C_H_RVA,hs_align(8));
+        }
+        return put(C_H_DATA,get(C_H_OUT));
+    }
     let rva:i64 = put(C_H_RVA,hs_round(hs_addr(),4096));
     if get(C_H_KIND) == 1 { let pe:i64 = hs_align(512); } else { let elf:i64 = hs_align(4096); }
     return put(C_H_DATA,get(C_H_OUT));

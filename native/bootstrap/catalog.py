@@ -4,10 +4,9 @@ from hashlib import sha256
 import json,sys,re
 ROOT=Path(__file__).resolve().parents[1]
 if __name__=='__main__':
-    sys.path[:0]=[str(ROOT/'bootstrap'),str(ROOT/'win64')]
-from diagnostics import DIAGNOSTICS
+    sys.path.insert(0,str(ROOT/'bootstrap'))
 from arena import validate as validate_memory
-from x64 import A,B,C,D,SI,DI,R8,R10,R11,cc
+
 
 def compact(o): return json.dumps(o,separators=(',',':'),ensure_ascii=True)
 def canonical(root=ROOT): return json.loads((root/'docs/language.json').read_bytes())
@@ -53,8 +52,9 @@ def docs(root=ROOT):
     # A reviewed generation locks the actual API sources, not just two copies
     # of the same document. It is intentionally independent of wall-clock time.
     locked=['docs/language.json','platform/words.txt','platform/sources.txt',
-            'bootstrap/arena.py','bootstrap/x64.py','bootstrap/catalog.py','bootstrap/seed.py','bootstrap/platform13.py','bootstrap/portable.py','linux64/elf.py','bootstrap/report.py','win64/diagnostics.py',
-            'win64/cli.py','win64/target.py','win64/runtime.py','linux64/compiler.py','bootstrap/extended.py','bootstrap/localio.py','bootstrap/builder.py','bootstrap/collection.py','linux64/text.py']
+            'seed/sources.txt','host/history.gya','bootstrap/arena.py','bootstrap/catalog.py',
+            'bootstrap/x64.py','bootstrap/seed.py','bootstrap/portable.py']
+    locked+=(root/'seed/sources.txt').read_text('ascii').splitlines()
     locked+=['platform/inputs.txt']+(root/'platform/inputs.txt').read_text('ascii').splitlines()
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
@@ -76,86 +76,6 @@ def validate(root=ROOT,write=False):
     if failures:
         raise SystemExit(compact(dict(ok=False,code='SPEC_DRIFT',paths=failures,
                          hint='Review language.json, regenerate the guide and run the spec tests.')))
-
-def snippets(s):
-    yield s['name']+' '+s['version']
-    yield 'Program: check FILE --json. Export: check --export FILE --json (no output file); proof FILE -o NEW.json. Keep @spec (arithmetic) and @machine_contract (machine limits).'
-    yield first_contract(s)
-    yield 'Keep the contract when fixing the body. Read contractFailure inputs, expected, actual, instruction and origin. S324 also covers a proof budget. S325 reports register pressure.'
-    yield s['examples'][0]['source']
-    yield 'UTF8 .gy | '+', '.join(s['types'])
-    for i in s['compactExamples']: yield s['examples'][i]['source']
-    yield 'check FILE --json --fix-suggestions | build FILE -o NEW [--target OS] | spec --json'
-    yield 'Optional local and result types. A final outer expression returns. Annotate cycles. End statements with ; or line break. var arrays support a[i]=v.'
-    yield 'Local vec and map owners never escape. Use vec_len/vec_get/vec_push/vec_pop/vec_set, map_len/map_get/map_has/map_get_or/map_put. Clear reuses storage. See stdlib --json.'
-    yield s['semantics'][1]
-    yield s['semantics'][2]
-    yield s['semantics'][4]
-    yield ' '.join(s['intrinsics'])
-    yield s['semantics'][3]
-    yield s['semantics'][6]
-    yield 'No '+', '.join(s['unsupported'])
-    yield 'limits '+compact(s['limits'])
-    yield 'spans '+compact(s['spans'])
-    yield 'machine '+compact(s['machine'])
-    yield from s['grammar']+s['exportGrammar']
-
-def contents():
-    s=canonical()
-    lib={'intrinsics':s['intrinsics'],'files':libraries()}
-    caps={k:s[k] for k in ('version','targets','types','cli','limits','unsupported','machine')}
-    return {('spec','--json'):compact(s),('capabilities','--json'):compact(caps),
-            ('stdlib','--json'):compact(lib),('examples','--compact'):compact(s['examples']),
-            ('explain','array'):next(row for row in s['semantics'] if row.startswith('Arrays hold'))+' '+s['examples'][3]['source']}
-
-def emit_catalog(a,linux):
-    # Both hosts retain argc in RSI and argv in RBX. Each branch either exits
-    # with a complete document or rejoins ordinary option parsing.
-    def match(index,name,other):
-        a.load(C,B,index*8)
-        if linux:
-            a.string(D,name); a.call('same-string'); a.zero(A,other)
-        else:
-            a.ripAddress(D,a.wide(name)); a.imported('wcscmp'); a.nonzero(A,other)
-    def output(body):
-        if linux:
-            a.message(body+'\n'); a.quit(0)
-        else:
-            a.ripAddress(D,a.literal(body)); a.ripAddress(C,a.literal('%s\n'))
-            a.imported('printf'); a.imm(A,0); a.jump('finish')
-    done=a.unique(); context=a.unique()
-    a.branch(SI,cc.notEqual,3,context)
-    for (name,flag),text in contents().items():
-        miss=a.unique(); match(1,name,miss); match(2,flag,miss); output(text); a.mark(miss)
-    a.jump(done)
-    a.mark(context); a.branch(SI,cc.notEqual,4,done)
-    match(1,'context',done); match(2,'--budget','usage')
-    a.load(C,B,24); a.imm(D,0); a.imm(R11,0)
-    loop=a.unique(); end=a.unique(); a.mark(loop)
-    if linux: a.loadByte(A,C)
-    else: a.load16(A,C)
-    a.zero(A,end); a.subI(A,48); a.branch(A,cc.above,9,'usage')
-    a.mulI(D,10); a.add(D,A); a.branch(D,cc.above,1000000,'usage')
-    a.addI(R11,1); a.branch(R11,cc.above,7,'usage')
-    a.addI(C,1 if linux else 2); a.jump(loop)
-    a.mark(end); a.branch(D,cc.below,32,'usage')
-    parts=list(snippets(canonical()))
-    # Keep a single catalog string. Only a complete UTF-8 prefix is printed.
-    # Windows CRT text output expands each LF to CRLF, including the last LF.
-    block='\n'.join(parts)
-    ready=a.unique()
-    for i in range(len(parts),0,-1):
-        size=len('\n'.join(parts[:i]).encode())
-        skip=a.unique()
-        a.branch(D,cc.below,size+1+(0 if linux else i),skip)
-        a.imm(D,size); a.jump(ready); a.mark(skip)
-    a.jump('usage'); a.mark(ready)
-    if linux:
-        a.string(C,block); a.imm(R8,1); a.call('write'); a.message('\n'); a.quit(0)
-    else:
-        a.ripAddress(R8,a.literal(block)); a.ripAddress(C,a.literal('%.*s\n'))
-        a.imported('printf'); a.imm(A,0); a.jump('finish')
-    a.mark(done)
 
 if __name__=='__main__':
     if sys.argv[1:] not in (['--check'],['--write']): raise SystemExit('catalog.py --check | --write')

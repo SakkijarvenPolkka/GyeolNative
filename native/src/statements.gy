@@ -234,13 +234,7 @@ fn lower(id: i64) -> i64 {
     ignored = put(C_STORED_DIRECT, 0);
     if get(base+2) == K_BYTE_STATUS { return link_section(id,base); }
     if get(C_HAS_FRAME_STORAGE) == 1 {
-        // Derive a stable, disjoint slice from the guarded RSP.
-        ignored = emit(K_WORK_REF,0);
-        ignored = move_word(10,4,false);
-        ignored = integer_rr(IR_SUB,10,15);
-        ignored = x64_alu(-1,10,32);
-        ignored = integer_rr(IR_ADD,0,10);
-        ignored = x64_mem(137,0,4,K_RECORD_AREA);
+        ignored = word_workspace();
         ignored = owner_checkpoint(true);
         ignored = function_text_begin(id,get(base+2));
     }
@@ -313,26 +307,11 @@ fn generate_body(expand: i64) -> i64 {
         resets = put(C_HAS_UTF8_CACHE,0);
     }
     let clear_arrays: i64 = put(C_ARRAY_POOL_TOP, 0);
-    // Shape 0..4 is the original acyclic layout. 5..9 adds an R004 handler.
-    // Add 10 for the matching string layout (pool and R006 handler).
-    // Add 20 for the array layout (independent pool and R007 handler).
-    // Add 60 to enable assertion diagnostics without changing old images.
-    var shape: i64 = 60 * get(C_CHECK_ASSERT) + get(signature(0) + 1) + 5 * get(C_STACK_GUARD) + 10 * get(C_USE_TEXT) + 20 * get(C_USE_ARRAYS) + 20 * get(C_HAS_FRAME_STORAGE);
-    if get(C_PACKED_IMAGE) != 0 { shape = 120 + get(signature(0) + 1); }
-    if extended_layout() {
-        shape = 125 + get(signature(0) + 1);
-        if get(C_TEXT_ENTRY) != 0 { shape = 130; }
-        if get(C_UNIT_ENTRY) != 0 { shape = shape + 6; }
-        if get(C_EXTENDED_TEXT) != 0 { shape = shape + 12; }
-    }
-    if get(C_ELF_MODE) != 0 { shape = 137; }
-    if get(C_IMAGE_LAYOUT) != 0 { shape = 148 + get(C_IMAGE_LAYOUT); }
-    if open_image(shape) != 0 { return fault(501, 0); }
-    if get(C_PACKED_IMAGE) != 0 {
-        let first: i64 = packed_first();
-        if first < 0 { return fault(501, 0); }
-        let cursor: i64 = put(C_NEXT_ENTRY, first);
-    }
+    // One word ABI for every program. Only owner storage is optional.
+    if open_image(148+get(C_IMAGE_LAYOUT)) != 0 { return fault(501, 0); }
+    let first: i64 = packed_first();
+    if first < 0 { return fault(501, 0); }
+    let initial: i64 = put(C_NEXT_ENTRY, first);
     var id: i64 = 0;
     if get(signature(0)) == 0 { id = 1; }
     while id < get(C_FUNCTION_COUNT) {
@@ -345,8 +324,8 @@ fn generate_body(expand: i64) -> i64 {
         let summary:i64 = ir_end(id);
         id = id + 1;
     }
-    if (get(C_USE_ARRAYS) != 0 || get(C_PACKED_IMAGE) != 0) && seal_arrays() != 0 { return fault(501, 0); }
-    if get(C_PACKED_IMAGE) != 0 && get(C_RESOLVE_PASS) != 0 {
+    if seal_arrays() != 0 { return fault(501, 0); }
+    if get(C_RESOLVE_PASS) != 0 {
         if packed_seal(get(C_NEXT_ENTRY), get(C_FUNCTION_COUNT)) != 0 { return fault(501, 0); }
     }
     return 0;
@@ -354,6 +333,7 @@ fn generate_body(expand: i64) -> i64 {
 
 fn parse_program() -> i64 {
     if get(C_HOST_KIND) == -1 { return hs_sources(); }
+    if get(C_ARTIFACT_MODE) == 6 { return hs_tool(); }
     if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
     let format:i64 = gir_format();
     if format == 1 && get(C_UNIT_COUNT) > 1 && get(C_HOST_KIND) == 0 && get(C_ARTIFACT_MODE) == 0 {
@@ -385,9 +365,9 @@ fn gy_module()->i64 {
     status = module_sections();
     if status < 0 { return status; }
     if object_output() && get(signature(0)) == 0 && get(C_EXPORT_COUNT)+1 == get(C_FUNCTION_COUNT) { return 0; }
-    if get(C_ELF_MODE) != 0 || get(C_FUNCTION_COUNT) > 8 || peek(65536) >= 0 || extended_layout() {
-        let wide: i64 = put(C_PACKED_IMAGE, 1);
-    }
+    let image:i64 = put(C_IMAGE_LAYOUT,1);
+    let text:i64 = put(C_EXTENDED_TEXT,1);
+    let packed:i64 = put(C_PACKED_IMAGE,1);
     // Keep original diagnostics and the original capacity check even when
     // the optimized output would fit. Check all cycles before substitution.
     status = generate_layout();

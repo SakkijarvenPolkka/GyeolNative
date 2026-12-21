@@ -1,4 +1,4 @@
-"""Refuse documentation drift before any host image is written."""
+"""Check shipped help against the catalog and reject stale source locks."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run
@@ -47,17 +47,17 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
     invoke(sys.executable,'-I','-B','-S',root/'bootstrap/catalog.py','--check')
     # A source-only tree. Deliberately stale docs, grammar and CLI source.
     files=json.loads((root/'docs/spec-lock.json').read_bytes())
-    for name in list(files)+['bootstrap/assemble.py','bootstrap/x64.py','docs/spec-lock.json',
+    for name in list(files)+['docs/spec-lock.json',
                              'docs/grammar.ebnf','GPT.md']:
         dest=work/name
         dest.parent.mkdir(parents=True,exist_ok=True)
         copyfile(root/name,dest)
     drift=[]
-    for name in ('GPT.md','docs/grammar.ebnf','win64/cli.py','docs/language.json'):
+    for name in ('GPT.md','docs/grammar.ebnf','host/windows.gya','docs/language.json'):
         path=work/name
         orig=path.read_bytes()
         path.write_bytes(orig+b'\n')
-        p=run([sys.executable,'-I','-B','-S',work/'bootstrap/assemble.py','linux'],
+        p=run([sys.executable,'-I','-B','-S',work/'bootstrap/catalog.py','--check'],
               cwd=work,input=b'',capture_output=True,timeout=20)
         assert p.returncode and not (work/'build').exists() and not p.stdout,p
         result=json.loads(p.stderr)

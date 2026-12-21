@@ -1,16 +1,16 @@
 # Gyeol · Easy Assembly for x86-64
 
-**0.2.0-preview.20-dev** · [Backend and scope](docs/preview20.md) · [Preview 20 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.20-dev) · [MIT](LICENSE)
+**0.2.0-preview.21-dev** · [Seed and scope](docs/preview21.md) · [Preview 21 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.21-dev) · [MIT](LICENSE)
 
 Gyeol compiles x86-64 programs for Linux and Windows. A function can specify both its result over a finite input domain and limits on its machine code. The compiler checks the completed bytes. A failed check explains the violation before an output file is created. A program can call the function directly or export it as a System V AMD64 ELF object for an external caller.
 
-Preview 20 keeps the language surface stable. Application expressions, checked functions and GIR1 now use common typed instructions. One interval scan places scheduled values. An independent decoder supplies instruction and control-flow facts to the machine and arithmetic checks. [The implementation notes](docs/preview20.md) list the remaining ABI and input-specific work.
+Preview 21 includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. Use an existing Gyeol executable to start from the source-only archive.
 
 Ordinary functions can pass more than eight arguments and keep more than 32 locals alive. Arrays, extra bindings and wide calls share a checked 4,480-word extension per activation. Entry points and kernel ABIs retain their existing signatures.
 
 ## Run your first program
 
-Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [build the seed](#build-from-source) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [build the seed](#build-from-source) first. The CLI creates new files only. Use fresh output names when repeating commands.
 
 **Windows x64 · PowerShell**
 
@@ -79,7 +79,7 @@ The application prints `181`. The ELF object exports `swap_components` without a
 
 * [Core module and memory rules](docs/core19.md) cover byte views, ownership, bounds and the scalar profile.
 * [Machine and buffer ABI](docs/kernel-abi.md) documents SIMD layouts, native calling conventions, proof budgets and C interop.
-* [Preview 19](docs/preview19.md) describes what is checked, which paths share code and what remains separate.
+* [Preview 19](docs/preview20.md) describes what is checked, which paths share code and what remains separate.
 
 ## Choose a reference formula
 
@@ -106,7 +106,7 @@ The [driver](bench/rgba.cpp) compares a single call over a 3840 × 2160 image wi
 
 ## Rebuild with Gyeol
 
-A trusted Preview 20 seed reads 64 Gyeol units, 5 host texts and the source manifest. It assembles the host adapters and links the next compiler without an external language compiler, assembler or linker. The [native rebuild guide](docs/selfhost.md) describes the inputs and reproducibility checks.
+The full compiler can rebuild itself directly. The smaller seed can rebuild itself and produce the first stage of an optimizing compiler. [The rebuild guide](docs/selfhost.md) covers promotion, cross compilation, release transitions and trust.
 
 ~~~powershell
 .\build\gyeol.exe rebuild -o build\next.exe
@@ -118,27 +118,26 @@ A trusted Preview 20 seed reads 64 Gyeol units, 5 host texts and the source mani
 ./build/next rebuild -o build/cross.exe --target windows-x64
 ~~~
 
-## Build from source
-
-From a fresh `native` directory, use Python 3.11+ and its standard library to create the first seed. The offline test and packaging scripts also use Python.
-
-**Windows x64 · PowerShell**
+## Start with the Gyeol seed
 
 ~~~powershell
-python -I -B -S bootstrap/assemble.py all
+.\build\gyeol-seed.exe rebuild -o stage.exe
+.\stage.exe rebuild -o optimized.exe
+.\optimized.exe rebuild-history -o history.exe
 ~~~
-
-**Linux x86-64**
 
 ~~~sh
-python3 -I -B -S bootstrap/assemble.py linux
+./build/gyeol-seed-linux-x64 rebuild -o stage
+./stage rebuild -o optimized
+cmp build/gyeol-linux-x64 optimized
 ~~~
 
-Run the following from the full source tree. On Windows substitute `python` for `python3`.
+## Optional development checks
+
+Run the following from the full source tree with a built compiler. The portable archives omit the Python tools, test harnesses and C comparison code. On Windows substitute `python` for `python3`.
 
 ~~~sh
 python3 -I -B -S bootstrap/catalog.py --check
-python3 -I -B -S bootstrap/host_sources.py --check
 python3 -I -B -S bootstrap/portable.py
 python3 -I -B -S tests/run.py
 python3 -I -B -S bootstrap/package.py --write

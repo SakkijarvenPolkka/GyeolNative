@@ -13,7 +13,7 @@ LAST=EXTRA_FIRST+EXTRA_WORDS
 # These are the minimum number of words read or written by each consumer.
 MIN_ROW={
     'IMAGE_STATE':51,'FLOW_FUNCTIONS':10,
-    'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,'H_BLOCKS':2,
+    'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,
     'LOCAL_BINDINGS':3,'LIFETIMES':6,'FUNCTIONS':24,'FORMALS':2,'STRUCTS':56,'MODULES':2,
     'METADATA':4,'SUGGESTIONS':4,'REVERSE_EDGES':4,'MACHINE_RANGES':5,'UNITS':2,
     'LOCAL_CONSTANTS':2,'KERNEL_METRICS':12,'IR_SCHEDULE':7,'IR_SPILLS':1,
@@ -56,8 +56,7 @@ def consumers(f):
         any(f['W_'+k]!=1 for k in ('TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW',
             'LOCAL_ARRAYS','ARRAY_WORDS','FUNCTION_NAMES','STABLE_IDS'))):
         raise ValueError('token, line or single-word table mismatch')
-    for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192,H_UNWIND=256,H_BLOCKS=301,
-                          HV_K=64,HV_W=64,HV_H=8,FLOW_FUNCTIONS=32).items():
+    for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192,H_UNWIND=256,FLOW_FUNCTIONS=32).items():
         if f['N_'+name]!=rows: raise ValueError('image workspace '+name)
     if f['N_SECTION']<1048576: raise ValueError('kernel image too short')
     if (f['N_SPEC_TEMP']<65 or f['N_SPEC_NODES']<4096 or f['N_SPEC_OUTPUTS']<40 or
@@ -99,11 +98,10 @@ def named_access(text,path):
 
 DIRECT={
     'src/host_scan.gy':{'H_SYMBOLS','H_FIXUPS'},
-    'src/host_image.gy':{'H_BLOCKS'},
-    'src/host_data.gy':{'H_BLOCKS','HV_K','HV_W','HV_H'},
-    'src/lex.gy':{'TOKENS','TOKEN_OVERFLOW','TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW'},
+    'src/host_image.gy':{'H_UNWIND'},
+    'src/source.gy':{'TOKENS','TOKEN_OVERFLOW','TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW','FUNCTIONS','LOCAL_BINDINGS','FUNCTION_NAMES'},
     'src/arrays.gy':{'ARRAY_WORDS'},'src/constants.gy':{'CONSTANTS'},
-    'src/symbols.gy':{'FUNCTIONS','LOCAL_BINDINGS','FUNCTION_NAMES'},
+
     'src/namespaces.gy':{'STABLE_IDS'},'src/inline.gy':{'IR_INLINE'},
     'src/decimal.gy':{'DECIMAL_WORK'}
 }

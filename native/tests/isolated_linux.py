@@ -26,7 +26,7 @@ with TemporaryDirectory(prefix='offline-',dir=build) as tmp:
         dest=work/name
         dest.parent.mkdir(exist_ok=True)
         dest.write_bytes((root/name).read_bytes())
-    assert all(p.suffix in ('.gy','.gya','.gyt','.txt') for p in work.rglob('*') if p.is_file())
+    assert all(p.suffix in ('.gy','.gya','.txt') for p in work.rglob('*') if p.is_file())
     first=work/'first'
     second=work/'second'
     compile_with(cc,'rebuild','-o',first)
@@ -36,7 +36,7 @@ with TemporaryDirectory(prefix='offline-',dir=build) as tmp:
     trial=work/'trial.gy'
     trial.write_bytes(b'fn main()->i64 { if 5 <> 7 { return 42; } return 0; }')
     old=compile_with(first,'check',trial,code=1)
-    lex=work/'src'/'lex.gy'
+    lex=work/'src'/'source.gy'
     token=b'fn paired(a: i64, b: i64) -> i64 {'
     original=lex.read_bytes()
     assert original.count(token)==1

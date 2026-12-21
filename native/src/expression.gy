@@ -2,38 +2,6 @@
 // ([i64; N]) or a negative source diagnostic.
 // The generated value is in RAX. Unfinished operands and argument values
 // are rooted in the caller's frame, never in volatile argument registers.
-fn priority(op: i64) -> i64 {
-    if op == 262 { return 1; }
-    if op == 261 { return 2; }
-    if op == 257 || op == 258 { return 3; }
-    if op == 60 || op == 62 || op == 259 || op == 260 { return 4; }
-    if op == 124 { return 5; }
-    if op == 94 { return 6; }
-    if op == 38 { return 7; }
-    if op >= 269 && op <= 271 { return 8; }
-    if op == 43 || op == 45 { return 9; }
-    if op == 42 || op == 47 || op == 37 { return 10; }
-    return 0;
-}
-
-fn read_integer(negative: bool) -> i64 {
-    let token: i64 = here();
-    var p: i64 = pos(token);
-    let end: i64 = token_end(token);
-    var n: i64 = 0;
-    while p < end {
-        let d: i64 = peek(p) - 48;
-        if n < -922337203685477580 || (n == -922337203685477580 && (d > 8 || (!negative && d > 7))) {
-            return fail_at(104, token);
-        }
-        n = n * 10 - d;
-        p = p + 1;
-    }
-    if !negative { n = -n; }
-    var ignored: i64 = advance();
-    ignored = put(C_PARSED_INTEGER, n);
-    return 1;
-}
 
 fn literal(negative: bool, destination: i64) -> i64 {
     var origin:i64 = here();
@@ -314,7 +282,8 @@ fn call_expression(level: i64) -> i64 {
     if get(C_STACK_GUARD) == 1 {
         // Arguments have been evaluated left to right. The fast path changes
         // only volatile R11 and flags, leaving RCX/RDX/R8/R9 untouched.
-        let enough: i64 = x64_guard();
+        ignored = x64_stack_test();
+        let enough: i64 = x64_branch(3);
         ignored = x64_movabs(0,location(pos(get(fn_data))));
         ignored = move_word(1,0,false);
         let limit: i64 = x64_branch(-2);

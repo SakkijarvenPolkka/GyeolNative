@@ -48,7 +48,7 @@ def isolated(compiler='gyeol.exe',history='gyeol-history.exe'):
         # No bootstrap scripts, interpreted source, previous builds or other tools.
         before=sorted(n.relative_to(stage).as_posix() for n in stage.rglob('*') if n.is_file())
         assert len(before)==len(names)+5
-        assert all(n.endswith(('.exe','.gy','.gya','.gyt','.txt')) for n in before)
+        assert all(n.endswith(('.exe','.gy','.gya','.txt')) for n in before)
         first=fresh(stage,r"""
 $version=Invoke-GyeolChecked '.\cc.exe' @('--version')
 $null=Invoke-GyeolChecked '.\cc.exe' @('rebuild','-o','one.exe')
@@ -71,7 +71,7 @@ if($restored -ne '55'){throw 'restore failed'}
 if(Get-ChildItem -LiteralPath . -Filter 'gyeol-local-*.exe'){throw 'unclean runner'}
 [ordered]@{absent=$absent;version=$version;sum=$sum;history=$log;verified=$verified;restored=$restored;nativeTests=1} | ConvertTo-Json -Compress
 """)
-        assert first['version']=='0.2.0-preview.20-dev'
+        assert first['version']=='0.2.0-preview.21-dev'
         assert first['verified']=='verified 2 revisions'
         cc=(stage/'cc.exe').read_bytes()
         assert (stage/'one.exe').read_bytes()==cc==(stage/'two.exe').read_bytes()
@@ -98,7 +98,7 @@ try {
 """)
         # Prove source sensitivity: the new compiler recognizes <> as an
         # additional spelling for !=. Only the temporary source tree is changed.
-        lex=stage/'src'/'lex.gy'
+        lex=stage/'src'/'source.gy'
         old=lex.read_text(encoding='utf-8')
         marker='fn paired(a: i64, b: i64) -> i64 {'
         assert old.count(marker)==1

@@ -109,11 +109,12 @@ fn hs_num()->i64 {
     if p < 0 { return -1; }
     let minus:bool = peek(p) == 45;
     if minus { p = p+1; }
-    if p >= end || end-p > 10 { return hs_fail(); }
+    if p >= end || end-p > 19 { return hs_fail(); }
     var n:i64 = 0;
     while p < end {
         let c:i64 = peek(p);
-        if !digit(c) { return hs_fail(); }
+        if !digit(c) || n > 922337203685477580 ||
+           (n == 922337203685477580 && c > 55) { return hs_fail(); }
         n = n*10+c-48;
         p = p+1;
     }
@@ -173,22 +174,28 @@ fn hs_lookup(slot:i64)->i64 {
 
 // The platform exports only a checked little-endian 32-bit read/write pair.
 // Byte patches preserve their neighbors. Every forward cursor is bounded.
+// A nested application image can only modify its reserved range in
+// the outer image. Input positions and symbol RVAs stay image-relative.
+fn hs_limit()->i64 {
+    if get(C_H_ORIGIN) == 0 { return H_LIMIT; }
+    return get(C_H_CAPACITY);
+}
 fn hs_dword(at:i64,v:i64)->i64 {
-    if at < 0 || at > H_LIMIT-4 || write_word(at,v) < 0 { return hs_fail(); }
+    if at < 0 || at > hs_limit()-4 || write_word(get(C_H_ORIGIN)+at,v) < 0 { return hs_fail(); }
     return 0;
 }
 fn hs_byte(at:i64, v:i64)->i64 {
-    if at < 0 || at > H_LIMIT-4 || v < 0 || v > 255 { return hs_fail(); }
-    return hs_dword(at,(output_at(at) & 4294967040) | v);
+    if at < 0 || at > hs_limit()-4 || v < 0 || v > 255 { return hs_fail(); }
+    return hs_dword(at,(output_at(get(C_H_ORIGIN)+at) & 4294967040) | v);
 }
 fn hs_seek(p:i64)->i64 {
-    if p < 0 || p > H_LIMIT-4 { return hs_fail(); }
+    if p < 0 || p > hs_limit()-4 { return hs_fail(); }
     return put(C_H_OUT,p);
 }
 fn hs_align(n:i64)->i64 { return hs_seek(hs_round(get(C_H_OUT),n)); }
 fn hs_reserve(n:i64)->i64 {
     let at:i64 = get(C_H_OUT);
-    if n < 0 || n > H_LIMIT || hs_seek(at+n) < 0 { return hs_fail(); }
+    if n < 0 || n > hs_limit() || hs_seek(at+n) < 0 { return hs_fail(); }
     return at;
 }
 fn hs_b(v:i64)->i64 { return hs_byte(hs_reserve(1),v); }

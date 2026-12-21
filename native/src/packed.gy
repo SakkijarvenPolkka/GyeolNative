@@ -1,83 +1,18 @@
-// Cell 26 selects the packed layout. Cell 27 = 0 measures exact function
-// sizes, 1 resolves calls and returns. Cell 28 is the aligned next entry.
-// Signature cells 13 and 14 are the entry and return target (file offsets).
-// No speculative pass can reach the file writer until the second pass agrees.
-fn user_address(id: i64) -> i64 {
-    if get(C_PACKED_IMAGE) == 0 { return address(id); }
-    if get(C_RESOLVE_PASS) == 0 { return packed_first(); }
-    return get(signature(id) + 13);
-}
-
-fn begin_function(id: i64) -> i64 {
-    if get(C_PACKED_IMAGE) == 0 { return select_fn(id); }
-    let entry: i64 = get(C_NEXT_ENTRY);
-    let base: i64 = signature(id);
-    if packed_begin(entry) < 0 { return fail_at(405, get(base)); }
-    if get(C_RESOLVE_PASS) == 0 {
-        let recorded: i64 = put(base + 13, entry);
-        return entry;
-    }
-    if get(base + 13) != entry { return fault(501, 0); }
-    return get(base + 14);
-}
-
-fn end_function(id: i64) -> i64 {
-    if get(C_QUERY_MODE) != 0 {
-        let saved:i64 = put(code_entry(id) + 1, pc());
-        let words:i64 = put(code_entry(id) + 4, frame_used());
-    }
-    if get(C_PACKED_IMAGE) == 0 { return 0; }
-    let base: i64 = signature(id);
-    let end: i64 = pc();
-    if end < 0 { return fail_at(405, get(base)); }
-    if get(C_RESOLVE_PASS) == 0 {
-        let recorded: i64 = put(base + 14, end);
-    } else {
-        if get(base + 14) != end { return fault(501, 0); }
-    }
-    let next: i64 = packed_end(id);
-    if next < 0 { return fault(501, 0); }
-    let cursor: i64 = put(C_NEXT_ENTRY, next);
-    return 0;
-}
-
-fn generate(expand: i64) -> i64 {
-    var ignored: i64 = put(C_RESOLVE_PASS, 0);
-    let result: i64 = generate_pass(expand);
-    if result < 0 || get(C_PACKED_IMAGE) == 0 { return result; }
-    ignored = put(C_RESOLVE_PASS, 1);
-    return generate_pass(expand);
-}
-
-// A compact program can outgrow a 4096-byte slot after adding the guards.
-// An optional optimization may instead fall back to the unexpanded version.
 fn generate_checked() -> i64 {
     if get(C_INFER_RESULTS) != 0 {
-        let original:i64 = get(C_PACKED_IMAGE);
-        var ignored:i64 = put(C_PACKED_IMAGE, 1);
         let status:i64 = infer_results();
-        ignored = put(C_PACKED_IMAGE, original);
         if status < 0 { return status; }
-        if extended_layout() { ignored = put(C_PACKED_IMAGE, 1); }
     }
-    let result: i64 = generate(0);
-    if get(C_PACKED_IMAGE) == 0 && result < 0 && (-result) % 1000 == 405 {
-        let wide: i64 = put(C_PACKED_IMAGE, 1);
-        return generate(0);
-    }
-    return result;
+    return generate(0);
 }
 
-// Inference temporarily selects a wide image. Apply a requested upgrade
-// only after that pass has restored the real layout. Every retry must
-// increase at least one setting, so a repeated request is a compiler fault.
+// Every retry requests a service that the previous pass did not have.
 fn generate_layout()->i64 {
     var result:i64 = generate_checked();
     while result <= -590 && result >= -599 {
         var cell:i64 = C_HAS_FRAME_STORAGE;
         var value:i64 = 1;
         if result == -590 {
-            if get(C_PACKED_IMAGE) == 0 { cell = C_PACKED_IMAGE; }
             let arrays:i64 = put(C_USE_ARRAYS,1);
         } else if result == -591 || result == -594 {
             cell = C_IMAGE_LAYOUT;
@@ -90,7 +25,6 @@ fn generate_layout()->i64 {
         var ignored:i64 = put(cell,value);
         if cell == C_IMAGE_LAYOUT { ignored = put(C_EXTENDED_TEXT,1); }
         if result == -590 || result == -591 { ignored = put(C_HAS_FRAME_STORAGE,1); }
-        if result >= -596 { ignored = put(C_PACKED_IMAGE,1); }
         result = generate_checked();
     }
     return result;

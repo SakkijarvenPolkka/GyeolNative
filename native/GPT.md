@@ -1,4 +1,4 @@
-# 결 / Gyeol 0.2.0-preview.20-dev · GPT
+# 결 / Gyeol 0.2.0-preview.21-dev · GPT
 
 Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -96,6 +96,8 @@ build-many [--timed] -o NEW FILE ... [--target OS]
 object|header|proof FILE.gy -o NEW
 ir-pack|ir-dump FILE -o NEW
 rebuild -o NEW [--target OS]
+rebuild-seed -o NEW [--target OS]
+rebuild-history -o NEW.exe
 inspect FILE ... [--symbols] [--json]
 query FILE ... --function NAME|@ID
 extract FILE ... --function NAME|@ID

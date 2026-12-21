@@ -1,0 +1,337 @@
+// Canonical operation numbers 1..35 and 41 are also the GIR1 wire values.
+// 36..40 are record delimiters. Application-only effects follow the wire
+// range and cannot be injected by a binary module. Rotate, compare and
+// conversion nodes carry the same meanings in folding and code generation.
+const IR_CONST = 1;
+const IR_ROL = 2;
+const IR_ROR = 3;
+const IR_ADD = 4;
+const IR_SUB = 5;
+const IR_MUL = 6;
+const IR_DIV = 7;
+const IR_REM = 8;
+const IR_AND = 9;
+const IR_OR = 10;
+const IR_XOR = 11;
+const IR_INVERT = 12;
+const IR_SHL = 13;
+const IR_SAR = 14;
+const IR_SHR = 15;
+const IR_EQ = 16;
+const IR_NE = 17;
+const IR_LT = 18;
+const IR_LE = 19;
+const IR_GT = 20;
+const IR_GE = 21;
+const IR_TO_F64 = 22;
+const IR_TO_I64 = 23;
+const IR_TO_U8 = 24;
+const IR_BITS = 25;
+const IR_FROMBITS = 26;
+const IR_ALLOC = 27;
+const IR_LD = 28;
+const IR_ST = 29;
+const IR_CALL = 30;
+const IR_JMP = 31;
+const IR_BR = 32;
+const IR_RETURN = 33;
+const IR_NEG = 34;
+const IR_SQRT = 35;
+const IR_FREE = 41;
+const IR_UNKNOWN = 42;
+const IR_READ = 43;
+const IR_BIND = 44;
+const IR_STORE = 45;
+const IR_NOT = 46;
+const IR_ARG = 47;
+const IR_CONCAT = 48;
+const IR_TEST = 49;
+const IR_LOOP = 50;
+const IR_NEXT = 51;
+const IR_EFFECT = 52;
+const IR_JOIN = 53;
+fn ir_compare(op:i64)->bool { return op >= IR_EQ && op <= IR_GE; }
+fn ir_operator(op:i64)->i64 {
+    if op == 43 { return IR_ADD; }
+    if op == 45 { return IR_SUB; }
+    if op == 42 { return IR_MUL; }
+    if op == 47 { return IR_DIV; }
+    if op == 37 { return IR_REM; }
+    if op == 38 { return IR_AND; }
+    if op == 124 { return IR_OR; }
+    if op == 94 { return IR_XOR; }
+    if op == 269 { return IR_SHL; }
+    if op == 270 { return IR_SAR; }
+    if op == 271 { return IR_SHR; }
+    if op == 257 { return IR_EQ; }
+    if op == 258 { return IR_NE; }
+    if op == 60 { return IR_LT; }
+    if op == 259 { return IR_LE; }
+    if op == 62 { return IR_GT; }
+    if op == 260 { return IR_GE; }
+    return IR_UNKNOWN;
+}
+fn x64_int_op(op:i64)->i64 {
+    if op == IR_ADD { return 1; }
+    if op == IR_SUB { return 41; }
+    if op == IR_AND { return 33; }
+    if op == IR_XOR { return 49; }
+    if op == IR_OR { return 9; }
+    return -1;
+}
+fn x64_compare(op:i64)->i64 {
+    var cc:i64 = 4;
+    if op == IR_NE { cc = 5; }
+    if op == IR_LT { cc = 12; }
+    if op == IR_LE { cc = 14; }
+    if op == IR_GT { cc = 15; }
+    if op == IR_GE { cc = 13; }
+    var x:i64 = 0;
+    if op == IR_NOT { x = x64_rr(133,0,0); } else { x = x64_rr(57,0,10); }
+    x = x64_ext(0,0,144+cc,192);
+    return x64_ext(0,0,182,192);
+}
+fn integer_rr(op:i64, dst:i64, src:i64)->i64 {
+    if op == IR_NEG { return x64_rr(247,dst,3); }
+    if op == IR_INVERT { return x64_rr(247,dst,2); }
+    let code:i64 = x64_int_op(op);
+    if code >= 0 { return x64_rr(code,dst,src); }
+    if op != IR_MUL { return x64_byte(-1); }
+    // IMUL r64,r/m64 uses the opposite ModRM operand direction.
+    return x64_ext(0,72 | ((dst >> 3) << 2) | (src >> 3),175,192 | ((dst & 7) << 3) | (src & 7));
+}
+fn x64_shift_group(op:i64)->i64 {
+    if op == IR_ROL { return 0; }
+    if op == IR_ROR { return 1; }
+    if op == IR_SHL { return 4; }
+    if op == IR_SAR { return 7; }
+    if op == IR_SHR { return 5; }
+    return -1;
+}
+fn x64_divide(op:i64)->i64 {
+    var x:i64 = x64_alu(7,10,-1);
+    let normal:i64 = x64_branch(5);
+    if op == IR_DIV { x = integer_rr(IR_NEG,0,0); } else { x = x64_lit(0,0); }
+    let done:i64 = x64_branch(-1);
+    x = x64_patch(normal,x64_pc());
+    x = x64_byte(72);
+    x = x64_byte(153);
+    x = x64_rr(247,10,7);
+    if op == IR_REM { x = x64_rr(137,0,2); }
+    return x64_patch(done,x64_pc());
+}
+
+// Shared integer instruction formats for the bootstrap subset, compiler, host and application.
+// Object reports, GIR text records and PE import names all store
+// nonzero ASCII bytes from the same big-endian mnemonic representation.
+fn image_ascii(v:i64)->i64 {
+    var shift:i64 = 56;
+    var x:i64 = 0;
+    while shift >= 0 {
+        let ch:i64 = (v >>> shift) & 255;
+        if ch != 0 { x = x64_byte(ch); }
+        shift = shift-8;
+    }
+    return x;
+}
+// REX.W and register ModRM, r/m operand first. A group instruction
+// supplies its three-bit extension in the reg field.
+fn x64_rr(op:i64, dst:i64, src:i64)->i64 {
+    if dst < 0 || dst >= 16 || src < 0 || src >= 16 { return x64_byte(-1); }
+    var ignored:i64 = x64_byte(72 | ((src >> 3) << 2) | (dst >> 3));
+    ignored = x64_byte(op);
+    return x64_byte(192 | ((src & 7) << 3) | (dst & 7));
+}
+fn x64_ext(prefix:i64, rex:i64, opcode:i64, modrm:i64)->i64 {
+    var ignored:i64 = 0;
+    if prefix != 0 { ignored = x64_byte(prefix); }
+    if rex != 0 { ignored = x64_byte(rex); }
+    ignored = x64_byte(15);
+    ignored = x64_byte(opcode);
+    return x64_byte(modrm);
+}
+// Write low bytes little-endian. Signed immediates already have the
+// desired two's-complement representation. Reject an unsupported width.
+fn x64_le(value:i64, width:i64)->i64 {
+    if width < 1 || width > 8 { return x64_byte(-1); }
+    var i:i64 = 0;
+    var end:i64 = 0;
+    while i < width {
+        end = x64_byte((value >>> (i * 8)) & 255);
+        i = i + 1;
+    }
+    return end;
+}
+fn x64_small(n:i64)->bool { return n >= -128 && n <= 127; }
+fn x64_wide(n:i64)->bool { return n >= -2147483648 && n <= 2147483647; }
+fn x64_rex(r:i64,b:i64,wide:bool)->i64 {
+    var prefix:i64 = 64 | ((r >> 3) << 2) | (b >> 3);
+    if wide { prefix = prefix | 8; }
+    if prefix == 64 { return 0; }
+    return x64_byte(prefix);
+}
+fn x64_mod(mode:i64,r:i64,b:i64)->i64 {
+    return x64_byte((mode << 6) | ((r & 7) << 3) | (b & 7));
+}
+fn x64_lit(reg:i64,v:i64)->i64 {
+    if reg < 0 || reg > 15 { return x64_byte(-1); }
+    var ignored:i64 = 0;
+    if v == 0 {
+        ignored = x64_rex(reg,reg,false);
+        ignored = x64_byte(49);
+        return x64_mod(3,reg,reg);
+    }
+    if v < 0 || v > 4294967295 { return x64_movabs(reg,v); }
+    ignored = x64_rex(0,reg,false);
+    ignored = x64_byte(184+(reg & 7));
+    return x64_le(v,4);
+}
+fn x64_movabs(reg:i64, value:i64)->i64 {
+    if reg < 0 || reg > 15 { return x64_byte(-1); }
+    var ignored:i64 = x64_byte(72 | (reg >> 3));
+    ignored = x64_byte(184 | (reg & 7));
+    return x64_le(value,8);
+}
+fn x64_alu(group:i64,reg:i64,n:i64)->i64 {
+    if !x64_wide(n) { return x64_byte(-1); }
+    var code:i64 = 129;
+    var width:i64 = 4;
+    if x64_small(n) { code = 131; width = 1; }
+    var field:i64 = group;
+    if group == -1 { code = code-24; field = reg; }
+    let encoded:i64 = x64_rr(code,reg,field);
+    return x64_le(n,width);
+}
+// Callers with relocation slots keep their chosen displacement size.
+// Register-indirect buffer accesses use mod=0 when no offset is needed.
+// Frame accesses in an existing application retain disp32 patch slots.
+fn x64_address(k:i64,r:i64,b:i64,d:i64,compact:bool)->i64 {
+    var mode:i64 = 2;
+    if compact && x64_small(d) { mode = 1; }
+    return x64_displaced(k,r,b,d,mode);
+}
+fn x64_displaced(k:i64,r:i64,b:i64,d:i64,mode:i64)->i64 {
+    if r < 0 || r > 15 || b < 0 || b > 15 || !x64_wide(d) || mode < 0 || mode > 2 { return x64_byte(-1); }
+    if mode == 0 && (d != 0 || (b & 7) == 5) { return x64_byte(-1); }
+    if mode == 1 && !x64_small(d) { return x64_byte(-1); }
+    var ignored:i64 = 0;
+    if k == HX_ST16 { ignored = x64_byte(102); }
+    if k == HX_ST8 && r >= 4 && r <= 7 && b < 8 { ignored = x64_byte(64); }
+    ignored = x64_rex(r,b,k == HX_LD || k == HX_ST || k == HX_LEA);
+    var op:i64 = 139;
+    if k == HX_ST || k == HX_ST32 || k == HX_ST16 { op = 137; }
+    if k == HX_ST8 { op = 136; }
+    if k == HX_LEA { op = 141; }
+    if k == HX_LD8 || k == HX_LD16 {
+        ignored = x64_byte(15);
+        op = 182;
+        if k == HX_LD16 { op = 183; }
+    }
+    ignored = x64_byte(op);
+    ignored = x64_mod(mode,r,b);
+    if (b & 7) == 4 { ignored = x64_byte(36); }
+    if mode == 0 { return ignored; }
+    if mode == 1 { return x64_byte(d & 255); }
+    return x64_le(d,4);
+}
+fn x64_mem(op:i64,reg:i64,base:i64,d:i64)->i64 {
+    if op == 139 { return x64_address(HX_LD,reg,base,d,false); }
+    if op == 137 { return x64_address(HX_ST,reg,base,d,false); }
+    return x64_byte(-1);
+}
+fn x64_indexed(code:i64,reg:i64,base:i64,index:i64,disp:i64)->i64 {
+    if reg < 0 || reg > 15 || index < 0 || index > 15 || index == 4 || base < 0 || base > 15 { return x64_byte(-1); }
+    var x:i64 = x64_byte(72 | ((reg >> 3) << 2) | ((index >> 3) << 1) | (base >> 3));
+    x = x64_byte(code);
+    var mode:i64 = 1;
+    if disp == 0 && (base & 7) != 5 { mode = 0; }
+    x = x64_mod(mode,reg,4);
+    x = x64_byte(192 | ((index & 7) << 3) | (base & 7));
+    if mode == 0 { return x; }
+    if !x64_small(disp) { return x64_byte(-1); }
+    return x64_byte(disp & 255);
+}
+fn x64_stack_test()->i64 {
+    var x:i64 = x64_address(HX_LEA,11,4,-K_CALLER_HOME,false);
+    return x64_rr(57,11,15);
+}
+fn x64_test_branch(cond:i64)->i64 {
+    let test:i64 = x64_rr(133,0,0);
+    return x64_branch(cond);
+}
+fn x64_branch(cond:i64)->i64 {
+    var x:i64 = 0;
+    if cond < 0 {
+        if cond == -1 { x = x64_byte(233); } else { x = x64_byte(232); }
+    } else {
+        x = x64_byte(15);
+        x = x64_byte(128+cond);
+    }
+    x = x64_le(0,4);
+    return x64_pc();
+}
+
+// Cell 27 = 0 measures exact function
+// sizes, 1 resolves calls and returns. Cell 28 is the aligned next entry.
+// Signature cells 13 and 14 are the entry and return target (file offsets).
+// No speculative pass can reach the file writer until the second pass agrees.
+fn user_address(id: i64) -> i64 {
+    if get(C_RESOLVE_PASS) == 0 { return packed_first(); }
+    return get(signature(id) + 13);
+}
+
+fn begin_function(id: i64) -> i64 {
+    let entry: i64 = get(C_NEXT_ENTRY);
+    let base: i64 = signature(id);
+    if packed_begin(entry) < 0 { return fail_at(405, get(base)); }
+    if get(C_RESOLVE_PASS) == 0 {
+        let recorded: i64 = put(base + 13, entry);
+        return entry;
+    }
+    if get(base + 13) != entry { return fault(501, 0); }
+    return get(base + 14);
+}
+
+fn end_function(id: i64) -> i64 {
+    if get(C_QUERY_MODE) != 0 {
+        let saved:i64 = put(code_entry(id) + 1, pc());
+        let words:i64 = put(code_entry(id) + 4, frame_used());
+    }
+    let base: i64 = signature(id);
+    let end: i64 = pc();
+    if end < 0 { return fail_at(405, get(base)); }
+    if get(C_RESOLVE_PASS) == 0 {
+        let recorded: i64 = put(base + 14, end);
+    } else {
+        if get(base + 14) != end { return fault(501, 0); }
+    }
+    let next: i64 = packed_end(id);
+    if next < 0 { return fault(501, 0); }
+    let cursor: i64 = put(C_NEXT_ENTRY, next);
+    return 0;
+}
+
+fn generate(expand: i64) -> i64 {
+    var ignored: i64 = put(C_RESOLVE_PASS, 0);
+    let result: i64 = generate_pass(expand);
+    if result < 0 { return result; }
+    ignored = put(C_RESOLVE_PASS, 1);
+    return generate_pass(expand);
+}
+
+fn word_arg(i:i64)->i64 {
+    if i == 0 { return 1; }
+    if i == 1 { return 2; }
+    return i+6;
+}
+fn frame_used()->i64 { return get(C_FRAME_WORDS_USED)+get(C_FRAME_HIGH); }
+
+// Every activation owns a region determined by the checked depth of rsp.
+fn word_workspace()->i64 {
+    var x:i64 = emit(K_WORK_REF,0);
+    x = x64_rr(137,10,4);
+    x = x64_rr(41,10,15);
+    x = x64_alu(-1,10,32);
+    x = x64_rr(1,0,10);
+    return x64_mem(137,0,4,K_RECORD_AREA);
+}

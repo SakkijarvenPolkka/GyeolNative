@@ -10,9 +10,11 @@ here,there=('windows-x64','linux-x64') if win else ('linux-x64','windows-x64')
 name='gyeol.exe' if win else 'gyeol-linux-x64'
 suffix='.exe' if win else ''
 seed=root/'build'/name
-units=['platform/sources.txt']
+units=['platform/sources.txt','host/history.gya','seed/sources.txt']
+units.extend((root/'seed/sources.txt').read_text('ascii').splitlines())
 for group in ('sources','inputs'):
     units.extend((root/'platform'/(group+'.txt')).read_text('ascii').splitlines())
+units=list(dict.fromkeys(units))
 passed=0
 env={'PATH':''}
 if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir')})
@@ -36,7 +38,7 @@ def copy_text():
         path=w/unit
         path.parent.mkdir(parents=True,exist_ok=True)
         raw=(root/unit).read_bytes()
-        if not unit.endswith(('.gy','.gya','.gyt','.txt')) or b'\0' in raw:
+        if not unit.endswith(('.gy','.gya','.txt')) or b'\0' in raw:
             raise ValueError(unit)
         raw.decode('utf8')
         path.write_bytes(raw)
@@ -49,7 +51,7 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     cc.write_bytes(seed.read_bytes())
     if not win: cc.chmod(0o755)
     version=run(cc,'--version')
-    check(version==b'0.2.0-preview.20-dev',version)
+    check(version==b'0.2.0-preview.21-dev',version)
     expected=digest(cc)
     for gen in (1,2,3):
         out=w/('native-'+str(gen)+suffix)
@@ -103,17 +105,45 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     abi.write_bytes(data+b'\n')
     build(cc,bad,code='S507')
     abi.write_bytes(data)
-    table=w/'platform/targets.gyt'
+    # Both program profiles come from named instructions. An unknown
+    # mnemonic, an unresolved reference and a legacy directive all fail.
+    table=w/'host/program.gya'
     raw=table.read_bytes()
-    # Both a changed entry and a corrupt digest must fail. Retired opcode
-    # directives must also fail, even when no generated code refers to one.
-    for damaged in (raw.replace(b'shape 0 85592 36352 1163 ',b'shape 0 85592 36352 1164 ',1),
-                    raw.replace(b'sha256 66e9',b'sha256 06e9',1),
-                    raw+b'\nop 2 48f7d8\n'):
-        check(damaged!=raw,'digest fixture')
+    for damaged in (raw.replace(b'frame entry ',b'badop entry ',1),
+                    raw.replace(b'  imm ',b'  jmp missing_label\n  imm ',1),
+                    raw.replace(b'\ndata\n',b'\nop 2 48f7d8\ndata\n')):
+        check(damaged!=raw,'program fixture')
         table.write_bytes(damaged)
         build(cc,bad,code='S508')
     table.write_bytes(raw)
+    # Neither the seed compiler nor the checkpoint tool needs a Python host.
+    def tool(compiler,verb,out,*more):
+        reply=json.loads(run(compiler,verb,'-o',out,*more))
+        check(reply=={'ok':True} and out.is_file(),(verb,reply))
+    native=w/('stage-zero'+suffix)
+    tool(cc,'rebuild-seed',native)
+    small=w/('seed'+suffix)
+    tool(native,'rebuild-seed',small)
+    small2=w/('seed-repeat'+suffix)
+    tool(small,'rebuild-seed',small2)
+    check(small.read_bytes()==small2.read_bytes(),'seed fixed point')
+    foreign_seed=w/('foreign-seed.elf' if win else 'foreign-seed.exe')
+    tool(small,'rebuild-seed',foreign_seed,'--target',there)
+    stack=w/('stack'+suffix)
+    build(small,stack)
+    fast=w/('optimized'+suffix)
+    build(stack,fast)
+    check(digest(fast)==expected,'native stack compiler')
+    history=w/'history.exe'
+    tool(cc,'rebuild-history',history)
+    check(history.read_bytes()[:2]==b'MZ','checkpoint target')
+    path=w/'host/history.gya'
+    source=path.read_bytes()
+    path.write_bytes(source+b'\ninvalid\n')
+    failed=w/'bad-history.exe'
+    reply=json.loads(run(cc,'rebuild-history','-o',failed,code=1))
+    check(reply['code']=='S508' and not failed.exists(),reply)
+    path.write_bytes(source)
     # A seed reads the next compiler's list instead of carrying its filenames.
     # Exercise more entries than the original 4 KiB argv workspace could hold.
     manifest=w/'platform/sources.txt'
@@ -151,5 +181,5 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     sentinel.write_bytes(b'preserve')
     refusal=json.loads(run(cc,'rebuild','-o',sentinel,code=1))
     check(not refusal['ok'] and sentinel.read_bytes()==b'preserve',refusal)
-print(json.dumps(dict(passed=passed,host=here,emptyPath=True,inputs=len(units),
-    nativeGenerations=3,changedGenerations=2,hostSHA256=expected,crossSHA256=cross)))
+    print(json.dumps(dict(passed=passed,host=here,emptyPath=True,inputs=len(units),
+    nativeGenerations=3,changedGenerations=2,seedSHA256=digest(small),foreignSeedSHA256=digest(foreign_seed),historySHA256=digest(history),hostSHA256=expected,crossSHA256=cross)))

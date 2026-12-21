@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import json,os,stat,subprocess,sys
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'bootstrap'))
-from package import packages,manifest,canonical,sha,source_files
+from package import packages,standalone,manifest,canonical,sha,source_files
 win=sys.platform=='win32'
 env={'PATH':''}
 if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
@@ -32,12 +32,14 @@ def extract(data,name,out):
             if rel in names or any(v in ('','.','..') for v in rel.split('/')) or ':' in rel or '\\' in rel:
                 raise ValueError(path)
             mode=info.external_attr>>16
-            if not stat.S_ISREG(mode) or bool(mode&0o111)!=(rel=='native/build/gyeol-linux-x64'):
+            if not stat.S_ISREG(mode) or bool(mode&0o111)!=(rel.endswith('-linux-x64')):
                 raise ValueError('invalid entry mode')
             names[rel]=z.read(info)
     check(names.pop('SHA256SUMS')==manifest(names))
     meta=json.loads(names['RELEASE.json'])
     check(meta['version']==version and meta['license']=='MIT')
+    files=allfiles if meta['edition']=='src' else standalone(allfiles)
+    if meta['edition']!='src': check(not any(k.endswith(('.py','.gyt')) for k in names))
     check(meta['sourceManifestSHA256']==sha(manifest(files)) and meta['sourceCount']==len(files))
     check({k:names[k] for k in files}==files)
     check(set(names)==set(files)|{'README.md','RELEASE.json'}|set(meta['binaries']))
@@ -46,7 +48,7 @@ def extract(data,name,out):
         for k,v in names.items():
             dst=out/k
             dst.parent.mkdir(parents=True,exist_ok=True)
-            mode=0o755 if k=='native/build/gyeol-linux-x64' else 0o644
+            mode=0o755 if k.endswith('-linux-x64') else 0o644
             fd=os.open(dst,os.O_CREAT|os.O_EXCL|os.O_WRONLY|getattr(os,'O_BINARY',0),mode)
             with os.fdopen(fd,'wb') as f: f.write(v)
     return meta
@@ -77,7 +79,7 @@ def smoke(work):
         check(host.read_bytes()==dest.read_bytes())
         host=dest
 
-files=source_files()
+allfiles=source_files()
 archives=dict(packages())
 check(len(archives)==3)
 check(dict(packages())==archives)
@@ -91,8 +93,26 @@ with TemporaryDirectory(prefix='zip-roundtrip-',dir=root/'build') as tmp:
         meta=extract(data,name,target)
         if source:
             check(not meta['binaries'] and not (target/'native'/'build').exists())
-            run(target/'native',sys.executable,'-I','-B','-S','bootstrap/host_sources.py','--check')
-            run(target/'native',sys.executable,'-I','-B','-S','bootstrap/assemble.py','all' if win else 'linux')
-            smoke(target/'native')
-        if local: smoke(target/'native')
+            work=target/'native'
+            (work/'build').mkdir()
+            path=work/'build'/cc
+            small=work/('seed'+suffix)
+            check(json.loads(run(work,root/'build'/cc,'rebuild-seed','-o',small))['ok'])
+            stage=work/('stage'+suffix)
+            check(json.loads(run(work,small,'rebuild','-o',stage))['ok'])
+            check(json.loads(run(work,stage,'rebuild','-o',path))['ok'])
+            if win: check(json.loads(run(work,path,'rebuild-history','-o','build/gyeol-history.exe'))['ok'])
+            smoke(work)
+        if local:
+            work=target/'native'
+            seed=work/'build'/('gyeol-seed.exe' if win else 'gyeol-seed-linux-x64')
+            repeat=work/('seed-copy'+suffix)
+            check(json.loads(run(work,seed,'rebuild-seed','-o',repeat))['ok'])
+            check(seed.read_bytes()==repeat.read_bytes())
+            stage=work/('stage'+suffix)
+            final=work/('final'+suffix)
+            check(json.loads(run(work,seed,'rebuild','-o',stage))['ok'])
+            check(json.loads(run(work,stage,'rebuild','-o',final))['ok'])
+            check(final.read_bytes()==(work/'build'/cc).read_bytes())
+            smoke(work)
 print(json.dumps(dict(passed=passed,host=sys.platform,emptyPath=True,archiveSHA256={k:sha(v) for k,v in archives.items()})))

@@ -1,0 +1,1542 @@
+# The standalone Windows checkpoint tool.
+# The commit payload has a fixed directory followed by raw file bytes.
+# Verify the complete revision chain before reading a snapshot or exporting.
+# Only an explicitly named, new destination can receive restored content.
+tool 1
+
+frame entry 12 7 rbx rsi rdi r12 r13 r14 r15
+  addr rcx argc
+  addr rdx argv
+  addr r8 envp
+  imm r9 0
+  addr rax boot
+  st rax rsp 32
+  invoke iat:__wgetmainargs
+  test rax
+  jne err-usage
+  getrip rbx argc
+  cmpi rbx 2
+  jb err-usage
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W0
+  invoke iat:wcscmp
+  test rax
+  je opt---help
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W1
+  invoke iat:wcscmp
+  test rax
+  je opt---version
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W2
+  invoke iat:wcscmp
+  test rax
+  je opt-init
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W3
+  invoke iat:wcscmp
+  test rax
+  je opt-commit
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W4
+  invoke iat:wcscmp
+  test rax
+  je opt-status
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W5
+  invoke iat:wcscmp
+  test rax
+  je opt-diff
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W6
+  invoke iat:wcscmp
+  test rax
+  je opt-log
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W7
+  invoke iat:wcscmp
+  test rax
+  je opt-verify
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W8
+  invoke iat:wcscmp
+  test rax
+  je opt-show
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W9
+  invoke iat:wcscmp
+  test rax
+  je opt-restore
+  getrip rcx argv
+  ld rcx rcx 8
+  addr rdx W10
+  invoke iat:wcscmp
+  test rax
+  je opt-export
+  jmp err-usage
+label opt---help
+  addr rcx @1
+  imm rdx 578
+  call raw
+  jmp success
+label opt---version
+  addr rcx @2
+  imm rdx 17
+  call raw
+  jmp success
+label opt-init
+  cmpi rbx 2
+  jne err-usage
+  imm rsi 2
+  jmp start
+label opt-commit
+  cmpi rbx 3
+  jb err-usage
+  imm rsi 3
+  jmp start
+label opt-status
+  cmpi rbx 2
+  jb err-usage
+  imm rsi 4
+  jmp start
+label opt-diff
+  cmpi rbx 2
+  jb err-usage
+  imm rsi 5
+  jmp start
+label opt-log
+  cmpi rbx 2
+  jne err-usage
+  imm rsi 6
+  jmp start
+label opt-verify
+  cmpi rbx 2
+  jne err-usage
+  imm rsi 7
+  jmp start
+label opt-show
+  cmpi rbx 4
+  jne err-usage
+  imm rsi 8
+  jmp start
+label opt-restore
+  cmpi rbx 5
+  jne err-usage
+  imm rsi 9
+  jmp start
+label opt-export
+  cmpi rbx 2
+  jne err-usage
+  imm rsi 10
+  jmp start
+label start
+  cmpi rsi 2
+  jne repository
+  addr rcx W11
+  imm rdx 0
+  invoke iat:CreateDirectoryW
+  test rax
+  je err-exists
+  addr rcx W11
+  call guard-dir
+  addr rcx W12
+  addr rdx @3
+  imm r8 8
+  call write-new
+  addr rcx @4
+  imm rdx 27
+  call raw
+  jmp success
+label repository
+  addr rcx W11
+  invoke iat:GetFileAttributesW
+  imm rdx 4294967295
+  cmp rax rdx
+  je err-absent
+  addr rcx W11
+  call guard-dir
+  addr rcx W12
+  addr rdx buffer
+  imm r8 8
+  call read-file
+  cmpi rax 8
+  jne err-absent
+  getrip rax buffer
+  imm rdx 734985368008743239
+  cmp rax rdx
+  jne err-absent
+  addr rcx hash-provider
+  addr rdx W13
+  imm r8 0
+  imm r9 0
+  invoke iat:BCryptOpenAlgorithmProvider
+  test rax
+  jne err-hash
+  imm rcx 1
+  imm rdx 16913568
+  invoke iat:calloc
+  test rax
+  je err-memory
+  putrip rax previous
+  imm rcx 1
+  imm rdx 16913568
+  invoke iat:calloc
+  test rax
+  je err-memory
+  putrip rax next
+  call count-revs
+  putrip rax revision
+  cmpi rsi 6
+  je log
+  cmpi rsi 7
+  je verify
+  cmpi rsi 8
+  je lookup-call
+  cmpi rsi 9
+  je lookup-call
+  cmpi rsi 10
+  je export
+  imm rcx 0
+  call walk
+  cmpi rsi 3
+  je snapshot
+  cmpi rsi 5
+  jne brief
+  imm rax 1
+  putrip rax detail
+label brief
+  imm rcx 2
+  imm rdx 0
+  call gather
+  call compare
+  test rax
+  jne success
+  addr rcx @5
+  imm rdx 6
+  call raw
+  jmp success
+label snapshot
+  imm rcx 3
+  imm rdx 1
+  call gather
+  call compare
+  test rax
+  je err-same
+  call commit
+  jmp success
+label log
+  imm rcx 1
+  call walk
+  jmp success
+label verify
+  imm rcx 0
+  call walk
+  getrip rdx revision
+  addr rcx @6
+  invoke iat:printf
+  jmp success
+label lookup-call
+  call lookup
+  jmp success
+label export
+  imm rcx 0
+  call walk
+  imm rcx 2
+  call walk
+  addr rcx @7
+  imm rdx 5
+  call raw
+  jmp success
+label success
+  imm rcx 0
+  invoke iat:exit
+end 0
+label err-usage
+  imm rcx 2
+  addr rdx @8
+  imm r8 35
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-unsafe
+  imm rcx 2
+  addr rdx @9
+  imm r8 48
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-read
+  imm rcx 2
+  addr rdx @10
+  imm r8 44
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-exists
+  imm rcx 2
+  addr rdx @11
+  imm r8 48
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-bad
+  imm rcx 2
+  addr rdx @12
+  imm r8 49
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-limit
+  imm rcx 2
+  addr rdx @13
+  imm r8 60
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-duplicate
+  imm rcx 2
+  addr rdx @14
+  imm r8 19
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-empty
+  imm rcx 2
+  addr rdx @15
+  imm r8 50
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-unknown
+  imm rcx 2
+  addr rdx @16
+  imm r8 38
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-memory
+  imm rcx 2
+  addr rdx @17
+  imm r8 23
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-hash
+  imm rcx 2
+  addr rdx @18
+  imm r8 37
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-write
+  imm rcx 2
+  addr rdx @19
+  imm r8 18
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-absent
+  imm rcx 2
+  addr rdx @20
+  imm r8 40
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-same
+  imm rcx 2
+  addr rdx @21
+  imm r8 16
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-out
+  imm rcx 2
+  addr rdx @22
+  imm r8 19
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+label err-gap
+  imm rcx 2
+  addr rdx @23
+  imm r8 28
+  invoke iat:_write
+  imm rcx 2
+  invoke iat:exit
+  int3
+
+frame raw 6 2 rbx rsi
+  mov rbx rcx
+  mov rsi rdx
+  test rsi
+  je raw-done
+  imm rcx -11
+  invoke iat:GetStdHandle
+  mov rcx rax
+  mov rdx rbx
+  mov r8 rsi
+  lea r9 rsp 56
+  imm rax 0
+  st rax rsp 32
+  invoke iat:WriteFile
+  test rax
+  je err-out
+  ld32 rax rsp 56
+  cmp rax rsi
+  jne err-out
+label raw-done
+end 1
+
+frame print-z 0 1 rbx
+  mov rbx rcx
+  invoke iat:strlen
+  mov rcx rbx
+  mov rdx rax
+  call raw
+end 1
+
+frame arg-at 0 0
+  getrip rax argv
+  muli rcx 8
+  add rax rcx
+  ld rax rax 0
+end 1
+
+frame utf8 5 0
+  st rdx rsp 32
+  st r8 rsp 40
+  mov r8 rcx
+  imm r9 -1
+  imm rcx 65001
+  imm rdx 128
+  imm rax 0
+  st rax rsp 48
+  imm rax 0
+  st rax rsp 56
+  invoke iat:WideCharToMultiByte
+  test rax
+  je err-limit
+  subi rax 1
+end 1
+
+frame canon 0 1 rbx
+  mov rbx rcx
+label canon-next
+  ld8 rax rbx 0
+  test rax
+  je canon-done
+  cmpi rax 92
+  jne canon-step
+  imm rax 47
+  st8 rax rbx 0
+label canon-step
+  addi rbx 1
+  jmp canon-next
+label canon-done
+end 1
+
+frame path 8 4 rbx rsi rdi r12
+  st rdx rsp 56
+  mov rbx rcx
+  mov rsi rcx
+  mov rdi rcx
+  addi rdi 512
+label path-component
+  mov r12 rsi
+  ld8 rax rsi 0
+  cmpi rax 46
+  je err-unsafe
+label path-loop
+  cmp rsi rdi
+  jae err-unsafe
+  ld8 rax rsi 0
+  test rax
+  je path-slash
+  cmpi rax 47
+  je path-slash
+  cmpi rax 128
+  jae path-advance
+  cmpi rax 45
+  je path-advance
+  cmpi rax 46
+  je path-advance
+  cmpi rax 95
+  je path-advance
+  cmpi rax 48
+  jb err-unsafe
+  cmpi rax 57
+  jbe path-advance
+  cmpi rax 65
+  jb err-unsafe
+  cmpi rax 90
+  jbe path-advance
+  cmpi rax 97
+  jb err-unsafe
+  cmpi rax 122
+  jbe path-advance
+  jmp err-unsafe
+label path-advance
+  addi rsi 1
+  jmp path-loop
+label path-slash
+  cmp r12 rsi
+  je err-unsafe
+  ld8 rax rsi -1
+  cmpi rax 46
+  je err-unsafe
+  mov r10 r12
+  imm r11 0
+label path-tag
+  cmp r10 rsi
+  je path-check
+  ld8 rax r10 0
+  cmpi rax 46
+  je path-check
+  mov rcx r10
+  sub rcx r12
+  cmpi rcx 4
+  jae path-ok
+  ori rax 32
+  muli r11 256
+  add r11 rax
+  addi r10 1
+  jmp path-tag
+label path-check
+  cmpi r11 6516590
+  je err-unsafe
+  cmpi r11 7369326
+  je err-unsafe
+  cmpi r11 6387064
+  je err-unsafe
+  cmpi r11 7239020
+  je err-unsafe
+  mov rax r11
+  andi rax 255
+  cmpi rax 48
+  jb path-ok
+  cmpi rax 57
+  ja path-ok
+  shr r11 8
+  cmpi r11 6516589
+  je err-unsafe
+  cmpi r11 7106676
+  je err-unsafe
+label path-ok
+  ld8 rax rsi 0
+  test rax
+  je path-convert
+  addi rsi 1
+  cmp rsi rdi
+  jae err-unsafe
+  jmp path-component
+label path-convert
+  imm rcx 65001
+  imm rdx 8
+  mov r8 rbx
+  imm r9 -1
+  addr rax wide
+  st rax rsp 32
+  imm rax 512
+  st rax rsp 40
+  invoke iat:MultiByteToWideChar
+  test rax
+  je err-unsafe
+  addr rsi wide
+label path-wide-next
+  ld16 rax rsi 0
+  test rax
+  je path-end
+  cmpi rax 185
+  je err-unsafe
+  cmpi rax 178
+  je err-unsafe
+  cmpi rax 179
+  je err-unsafe
+  cmpi rax 47
+  jne path-wide-step
+  imm rax 0
+  st16 rax rsi 0
+  ld rax rsp 56
+  test rax
+  je path-virtual
+  addr rcx wide
+  call guard-dir
+label path-virtual
+  imm rax 92
+  st16 rax rsi 0
+label path-wide-step
+  addi rsi 2
+  jmp path-wide-next
+label path-end
+  addr rax wide
+end 1
+
+frame guard-dir 8 1 rbx
+  imm rdx 128
+  imm r8 3
+  imm r9 0
+  imm rax 3
+  st rax rsp 32
+  imm rax 35651584
+  st rax rsp 40
+  imm rax 0
+  st rax rsp 48
+  invoke iat:CreateFileW
+  cmpi rax -1
+  je err-unsafe
+  mov rbx rax
+  mov rcx rbx
+  addr rdx fh-info
+  invoke iat:GetFileInformationByHandle
+  test rax
+  je err-unsafe
+  addr rcx fh-info
+  ld32 rax rcx 0
+  andi rax 1040
+  cmpi rax 16
+  jne err-unsafe
+end 1
+
+frame equal-name 6 2 rbx rsi
+  mov rbx rdx
+  mov r8 rcx
+  imm rcx 65001
+  imm rdx 8
+  imm r9 -1
+  addr rax temp
+  st rax rsp 32
+  imm rax 512
+  st rax rsp 40
+  invoke iat:MultiByteToWideChar
+  test rax
+  je err-bad
+  mov r8 rbx
+  imm rcx 65001
+  imm rdx 8
+  imm r9 -1
+  addr rax other
+  st rax rsp 32
+  imm rax 512
+  st rax rsp 40
+  invoke iat:MultiByteToWideChar
+  test rax
+  je err-bad
+  addr rcx temp
+  imm rdx -1
+  addr r8 other
+  imm r9 -1
+  imm rax 1
+  st rax rsp 32
+  invoke iat:CompareStringOrdinal
+  test rax
+  je err-bad
+  cmpi rax 2
+  set 4
+end 1
+
+frame read-file 8 4 rbx rsi rdi r12
+  mov rsi rdx
+  mov rdi r8
+  imm rdx 2147483648
+  imm r8 1
+  imm r9 0
+  imm rax 3
+  st rax rsp 32
+  imm rax 2097280
+  st rax rsp 40
+  imm rax 0
+  st rax rsp 48
+  invoke iat:CreateFileW
+  cmpi rax -1
+  jne read-open
+  invoke iat:GetLastError
+  cmpi rax 2
+  je read-missing
+  cmpi rax 3
+  jne err-read
+label read-missing
+  imm rax -1
+  jmp read-end
+label read-open
+  mov rbx rax
+  mov rcx rbx
+  invoke iat:GetFileType
+  cmpi rax 1
+  jne err-read
+  mov rcx rbx
+  addr rdx fh-info
+  invoke iat:GetFileInformationByHandle
+  test rax
+  je err-read
+  addr rcx fh-info
+  ld32 rax rcx 0
+  andi rax 1040
+  test rax
+  jne err-unsafe
+  mov rcx rbx
+  lea rdx rsp 64
+  invoke iat:GetFileSizeEx
+  test rax
+  je err-read
+  ld r12 rsp 64
+  cmp r12 rdi
+  ja err-limit
+  mov rcx rbx
+  mov rdx rsi
+  mov r8 r12
+  lea r9 rsp 72
+  imm rax 0
+  st rax rsp 32
+  invoke iat:ReadFile
+  test rax
+  je err-read
+  ld32 rax rsp 72
+  cmp rax r12
+  jne err-read
+  mov rcx rbx
+  invoke iat:CloseHandle
+  test rax
+  je err-read
+  mov rax r12
+label read-end
+end 1
+
+frame write-new 8 3 rbx rsi rdi
+  mov rsi rdx
+  mov rdi r8
+  imm rdx 1073807360
+  imm r8 0
+  imm r9 0
+  imm rax 1
+  st rax rsp 32
+  imm rax 2097280
+  st rax rsp 40
+  imm rax 0
+  st rax rsp 48
+  invoke iat:CreateFileW
+  cmpi rax -1
+  je err-exists
+  mov rbx rax
+  mov rcx rbx
+  invoke iat:GetFileType
+  cmpi rax 1
+  jne write-undo
+  mov rcx rbx
+  mov rdx rsi
+  mov r8 rdi
+  lea r9 rsp 64
+  imm rax 0
+  st rax rsp 32
+  invoke iat:WriteFile
+  test rax
+  je write-undo
+  ld32 rax rsp 64
+  cmp rax rdi
+  jne write-undo
+  mov rcx rbx
+  invoke iat:FlushFileBuffers
+  test rax
+  je write-undo
+  mov rcx rbx
+  invoke iat:CloseHandle
+  test rax
+  je err-write
+  jmp write-ok
+label write-undo
+  imm rax 1
+  st rax rsp 64
+  mov rcx rbx
+  imm rdx 4
+  lea r8 rsp 64
+  imm r9 4
+  invoke iat:SetFileInformationByHandle
+  mov rcx rbx
+  invoke iat:CloseHandle
+  jmp err-write
+label write-ok
+end 1
+
+frame rev-path 0 0
+  mov r9 rcx
+  addr rcx cwd
+  imm rdx 256
+  addr r8 W14
+  invoke iat:_snwprintf
+  cmpi rax 254
+  ja err-limit
+  addr rax cwd
+end 1
+
+frame count-revs 0 2 rbx rsi
+  imm rsi 0
+  addr rcx W15
+  addr rdx buffer
+  invoke iat:FindFirstFileW
+  cmpi rax -1
+  jne count-open
+  invoke iat:GetLastError
+  cmpi rax 2
+  jne err-read
+  jmp count-end
+label count-open
+  mov rbx rax
+label count-next
+  addi rsi 1
+  cmpi rsi 99999999
+  ja err-limit
+  mov rcx rbx
+  addr rdx buffer
+  invoke iat:FindNextFileW
+  test rax
+  jne count-next
+  invoke iat:GetLastError
+  cmpi rax 18
+  jne err-read
+  mov rcx rbx
+  invoke iat:FindClose
+  test rax
+  je err-read
+label count-end
+  mov rax rsi
+end 1
+
+frame find 0 3 rbx rsi rdi
+  lea rbx rcx 1152
+  mov rsi rdx
+  mov rdi r8
+label find-next
+  test rdi
+  je find-none
+  lea rcx rbx 16
+  mov rdx rsi
+  call equal-name
+  test rax
+  jne find-hit
+  addi rbx 528
+  subi rdi 1
+  jmp find-next
+label find-hit
+  mov rax rbx
+  jmp find-done
+label find-none
+  imm rax 0
+label find-done
+end 1
+
+frame msg-check 6 0
+  test rdx
+  je err-bad
+  cmpi rdx 1023
+  ja err-bad
+  mov r8 rcx
+  mov r9 rdx
+label msg-next
+  ld8 rax rcx 0
+  cmpi rax 32
+  jb err-bad
+  cmpi rax 127
+  je err-bad
+  addi rcx 1
+  subi rdx 1
+  jne msg-next
+  ld8 rax rcx 0
+  test rax
+  jne err-bad
+  imm rcx 65001
+  imm rdx 8
+  imm rax 0
+  st rax rsp 32
+  imm rax 0
+  st rax rsp 40
+  invoke iat:MultiByteToWideChar
+  test rax
+  je err-bad
+end 1
+
+frame load-revision 10 6 rbx rsi rdi r12 r13 r14
+  mov rsi rcx
+  getrip rbx previous
+  call rev-path
+  mov rcx rax
+  mov rdx rbx
+  imm r8 16913568
+  call read-file
+  cmpi rax -1
+  je err-gap
+  cmpi rax 136352
+  jb err-bad
+  mov rdi rax
+  subi rdi 32
+  imm rax 3688782716881492295
+  ld rcx rbx 0
+  cmp rax rcx
+  jne err-bad
+  ld rax rbx 8
+  cmp rax rsi
+  jne err-bad
+  ld rax rbx 16
+  test rax
+  je err-bad
+  cmpi rax 256
+  ja err-bad
+  ld rax rbx 24
+  cmp rax rdi
+  jne err-bad
+  getrip rcx hash-provider
+  imm rdx 0
+  imm r8 0
+  mov r9 rbx
+  st rdi rsp 32
+  addr rax digest
+  st rax rsp 40
+  imm rax 32
+  st rax rsp 48
+  invoke iat:BCryptHash
+  test rax
+  jne err-hash
+  addr rcx digest
+  mov rdx rbx
+  add rdx rdi
+  imm r8 32
+  invoke iat:memcmp
+  test rax
+  jne err-bad
+  addr rcx parent-hash
+  lea rdx rbx 40
+  imm r8 32
+  invoke iat:memcmp
+  test rax
+  jne err-bad
+  addr rcx parent-hash
+  addr rdx digest
+  imm r8 32
+  invoke iat:memcpy
+  lea rcx rbx 80
+  ld rdx rbx 72
+  call msg-check
+  imm r12 136320
+  lea r13 rbx 1152
+  imm r14 0
+label row-next
+  ld rax r13 8
+  cmp rax r12
+  jne err-bad
+  ld rax r13 0
+  cmpi rax 16777216
+  ja err-bad
+  add r12 rax
+  cmp r12 rdi
+  ja err-bad
+  lea rcx r13 16
+  imm rdx 0
+  call path
+  mov rcx rbx
+  lea rdx r13 16
+  mov r8 r14
+  call find
+  test rax
+  jne err-bad
+  addi r13 528
+  addi r14 1
+  ld rax rbx 16
+  cmp r14 rax
+  jb row-next
+  cmp r12 rdi
+  jne err-bad
+end 1
+
+frame walk 2 3 rbx rsi rdi
+  mov rbx rcx
+  imm rsi 1
+  getrip rdi revision
+  addr rcx parent-hash
+  imm rdx 0
+  imm r8 32
+  invoke iat:memset
+label walk-next
+  cmp rsi rdi
+  ja walk-done
+  mov rcx rsi
+  call load-revision
+  cmpi rbx 1
+  jne walk-no-log
+  getrip rax previous
+  mov rdx rsi
+  ld r8 rax 16
+  lea r9 rax 80
+  addr rcx @24
+  invoke iat:printf
+label walk-no-log
+  cmpi rbx 2
+  jne walk-not-export
+  mov rcx rsi
+  call export-one
+label walk-not-export
+  cmpi rbx 3
+  jne walk-advance
+  getrip rax requested
+  cmp rax rsi
+  je walk-done
+label walk-advance
+  addi rsi 1
+  jmp walk-next
+label walk-done
+end 1
+
+frame gather 12 7 rbx rsi rdi r12 r13 r14 r15
+  mov r15 rcx
+  st rdx rsp 72
+  getrip rbx next
+  getrip rsi previous
+  getrip r12 argc
+  sub r12 r15
+  st r12 rsp 64
+  test r12
+  jne gather-list
+  ld r12 rsi 16
+  test r12
+  je err-empty
+label gather-list
+  cmpi r12 256
+  ja err-limit
+  imm r13 0
+  imm r14 136320
+  lea rdi rbx 1152
+label gather-next
+  ld rax rsp 64
+  test rax
+  je gather-reuse
+  mov rcx r15
+  add rcx r13
+  call arg-at
+  mov rcx rax
+  lea rdx rdi 16
+  imm r8 512
+  call utf8
+  lea rcx rdi 16
+  call canon
+  jmp gather-name
+label gather-reuse
+  mov rdx r13
+  muli rdx 528
+  add rdx rsi
+  addi rdx 1168
+  lea rcx rdi 16
+  imm r8 512
+  invoke iat:memcpy
+label gather-name
+  mov rcx rbx
+  lea rdx rdi 16
+  mov r8 r13
+  call find
+  test rax
+  jne err-duplicate
+  lea rcx rdi 16
+  imm rdx 1
+  call path
+  mov rcx rax
+  mov rdx rbx
+  add rdx r14
+  imm r8 16913536
+  sub r8 r14
+  call read-file
+  cmpi rax -1
+  jne gather-got
+  ld rdx rsp 72
+  test rdx
+  jne err-read
+  st rax rdi 0
+  st r14 rdi 8
+  jmp gather-step
+label gather-got
+  st rax rdi 0
+  st r14 rdi 8
+  add r14 rax
+label gather-step
+  addi rdi 528
+  addi r13 1
+  cmp r13 r12
+  jb gather-next
+  st r12 rbx 16
+  st r14 rbx 24
+end 1
+
+frame compare 8 7 rbx rsi rdi r12 r13 r14 r15
+  getrip rbx previous
+  getrip rsi next
+  imm r15 0
+  lea rdi rsi 1152
+  ld r12 rsi 16
+label compare-next
+  mov rcx rbx
+  lea rdx rdi 16
+  ld r8 rbx 16
+  call find
+  mov r13 rax
+  ld rax rdi 0
+  cmpi rax -1
+  je compare-missing
+  test r13
+  je compare-added
+  lea rcx r13 16
+  lea rdx rdi 16
+  invoke iat:strcmp
+  test rax
+  jne compare-case
+  ld rcx r13 8
+  add rcx rbx
+  ld rdx rdi 8
+  add rdx rsi
+  ld r8 r13 0
+  ld rax rdi 0
+  cmp r8 rax
+  jne compare-modified
+  invoke iat:memcmp
+  test rax
+  je compare-step
+label compare-modified
+  lea rdx rdi 16
+  addr rcx @25
+  invoke iat:printf
+  addi r15 1
+  getrip rax detail
+  test rax
+  je compare-step
+  ld rcx r13 8
+  add rcx rbx
+  ld rdx rdi 8
+  add rdx rsi
+  ld r8 r13 0
+  ld r9 rdi 0
+  imm r14 0
+label diff-scan
+  cmp r14 r8
+  jae diff-print
+  cmp r14 r9
+  jae diff-print
+  ld8 r10 rcx 0
+  ld8 r11 rdx 0
+  cmp r10 r11
+  jne diff-print
+  addi r14 1
+  addi rcx 1
+  addi rdx 1
+  jmp diff-scan
+label diff-print
+  mov rdx r14
+  addr rcx @26
+  invoke iat:printf
+  jmp compare-step
+label compare-added
+  lea rdx rdi 16
+  addr rcx @27
+  invoke iat:printf
+  addi r15 1
+  jmp compare-step
+label compare-missing
+  lea rdx rdi 16
+  addr rcx @28
+  invoke iat:printf
+  addi r15 1
+  jmp compare-step
+label compare-case
+  lea rdx rdi 16
+  addr rcx @25
+  invoke iat:printf
+  addi r15 1
+  jmp compare-step
+label compare-step
+  addi rdi 528
+  subi r12 1
+  jne compare-next
+  lea rdi rbx 1152
+  ld r12 rbx 16
+label removed-next
+  test r12
+  je compare-end
+  mov rcx rsi
+  lea rdx rdi 16
+  ld r8 rsi 16
+  call find
+  test rax
+  jne removed-step
+  lea rdx rdi 16
+  addr rcx @29
+  invoke iat:printf
+  addi r15 1
+label removed-step
+  addi rdi 528
+  subi r12 1
+  jmp removed-next
+label compare-end
+  mov rax r15
+end 1
+
+frame commit 9 3 rbx rsi rdi
+  getrip rbx next
+  getrip rsi revision
+  addi rsi 1
+  cmpi rsi 99999999
+  ja err-limit
+  imm rax 3688782716881492295
+  st rax rbx 0
+  st rsi rbx 8
+  lea rcx rsp 72
+  invoke iat:GetSystemTimeAsFileTime
+  ld rax rsp 72
+  imm rcx 116444736000000000
+  sub rax rcx
+  imm rcx 10000000
+  divide rcx
+  st rax rbx 32
+  lea rcx rbx 40
+  addr rdx parent-hash
+  imm r8 32
+  invoke iat:memcpy
+  imm rcx 2
+  call arg-at
+  mov rcx rax
+  lea rdx rbx 80
+  imm r8 1024
+  call utf8
+  st rax rbx 72
+  lea rcx rbx 80
+  mov rdx rax
+  call msg-check
+  ld rdi rbx 24
+  getrip rcx hash-provider
+  imm rdx 0
+  imm r8 0
+  mov r9 rbx
+  st rdi rsp 32
+  addr rax digest
+  st rax rsp 40
+  imm rax 32
+  st rax rsp 48
+  invoke iat:BCryptHash
+  test rax
+  jne err-hash
+  mov rcx rbx
+  add rcx rdi
+  addr rdx digest
+  imm r8 32
+  invoke iat:memcpy
+  mov rcx rsi
+  call rev-path
+  mov rcx rax
+  mov rdx rbx
+  lea r8 rdi 32
+  call write-new
+  mov rdx rsi
+  ld r8 rbx 16
+  addr rcx @30
+  invoke iat:printf
+end 1
+
+frame unsigned 0 0
+  mov r8 rcx
+  addr rcx buffer
+  addr rdx @31
+  invoke iat:sprintf
+  addr rcx buffer
+  mov rdx rax
+  call raw
+end 1
+
+frame export-one 4 4 rbx rsi rdi r12
+  mov r12 rcx
+  getrip rbx previous
+  addr rcx @32
+  imm rdx 38
+  call raw
+  mov rcx r12
+  call unsigned
+  addr rcx @33
+  imm rdx 49
+  call raw
+  ld rcx rbx 32
+  call unsigned
+  addr rcx @34
+  imm rdx 12
+  call raw
+  ld rcx rbx 72
+  call unsigned
+  addr rcx @35
+  imm rdx 1
+  call raw
+  lea rcx rbx 80
+  ld rdx rbx 72
+  call raw
+  addr rcx @35
+  imm rdx 1
+  call raw
+  cmpi r12 1
+  je export-first
+  addr rcx @36
+  imm rdx 6
+  call raw
+  lea rcx r12 -1
+  call unsigned
+  addr rcx @35
+  imm rdx 1
+  call raw
+label export-first
+  addr rcx @37
+  imm rdx 10
+  call raw
+  lea rsi rbx 1152
+  ld rdi rbx 16
+label export-next
+  addr rcx @38
+  imm rdx 16
+  call raw
+  lea rcx rsi 16
+  call print-z
+  addr rcx @39
+  imm rdx 6
+  call raw
+  ld rcx rsi 0
+  call unsigned
+  addr rcx @35
+  imm rdx 1
+  call raw
+  ld rcx rsi 8
+  add rcx rbx
+  ld rdx rsi 0
+  call raw
+  addr rcx @35
+  imm rdx 1
+  call raw
+  addi rsi 528
+  subi rdi 1
+  jne export-next
+  addr rcx @35
+  imm rdx 1
+  call raw
+end 1
+
+frame lookup 6 4 rbx rsi rdi r12
+  imm rcx 2
+  call arg-at
+  mov rbx rax
+  imm rsi 0
+label num-next
+  ld16 rax rbx 0
+  test rax
+  je num-end
+  subi rax 48
+  cmpi rax 9
+  ja err-unknown
+  muli rsi 10
+  add rsi rax
+  cmpi rsi 99999999
+  ja err-unknown
+  addi rbx 2
+  jmp num-next
+label num-end
+  test rsi
+  je err-unknown
+  getrip rax revision
+  cmp rsi rax
+  ja err-unknown
+  putrip rsi requested
+  imm rcx 3
+  call walk
+  getrip rbx previous
+  imm rcx 3
+  call arg-at
+  mov rcx rax
+  addr rdx buffer
+  imm r8 512
+  call utf8
+  addr rcx buffer
+  call canon
+  addr rcx buffer
+  imm rdx 0
+  call path
+  mov rcx rbx
+  addr rdx buffer
+  ld r8 rbx 16
+  call find
+  test rax
+  je err-unknown
+  ld rdi rax 8
+  add rdi rbx
+  ld r12 rax 0
+  getrip rax argc
+  cmpi rax 5
+  je restore-path
+  mov rcx rdi
+  mov rdx r12
+  call raw
+  jmp lookup-end
+label restore-path
+  imm rcx 4
+  call arg-at
+  mov rcx rax
+  addr rdx buffer
+  imm r8 512
+  call utf8
+  addr rcx buffer
+  call canon
+  addr rcx buffer
+  imm rdx 1
+  call path
+  mov rcx rax
+  mov rdx rdi
+  mov r8 r12
+  call write-new
+  addr rcx @40
+  imm rdx 9
+  call raw
+label lookup-end
+end 1
+
+data
+imports 3 35
+dll bcrypt.dll 2
+api BCryptHash iat:BCryptHash
+api BCryptOpenAlgorithmProvider iat:BCryptOpenAlgorithmProvider
+dll KERNEL32.dll 20
+api CloseHandle iat:CloseHandle
+api CompareStringOrdinal iat:CompareStringOrdinal
+api CreateDirectoryW iat:CreateDirectoryW
+api CreateFileW iat:CreateFileW
+api FindClose iat:FindClose
+api FindFirstFileW iat:FindFirstFileW
+api FindNextFileW iat:FindNextFileW
+api FlushFileBuffers iat:FlushFileBuffers
+api GetFileAttributesW iat:GetFileAttributesW
+api GetFileInformationByHandle iat:GetFileInformationByHandle
+api GetFileSizeEx iat:GetFileSizeEx
+api GetFileType iat:GetFileType
+api GetLastError iat:GetLastError
+api GetStdHandle iat:GetStdHandle
+api GetSystemTimeAsFileTime iat:GetSystemTimeAsFileTime
+api MultiByteToWideChar iat:MultiByteToWideChar
+api ReadFile iat:ReadFile
+api SetFileInformationByHandle iat:SetFileInformationByHandle
+api WideCharToMultiByte iat:WideCharToMultiByte
+api WriteFile iat:WriteFile
+dll msvcrt.dll 13
+api __wgetmainargs iat:__wgetmainargs
+api _snwprintf iat:_snwprintf
+api _write iat:_write
+api calloc iat:calloc
+api exit iat:exit
+api memcmp iat:memcmp
+api memcpy iat:memcpy
+api memset iat:memset
+api printf iat:printf
+api sprintf iat:sprintf
+api strcmp iat:strcmp
+api strlen iat:strlen
+api wcscmp iat:wcscmp
+text @1 gyeol-history\200.2.0-preview.13\0a\20\20init\0a\20\20commit\20MESSAGE\20[FILE\20...]\20\20\20\20explicit\20full\20list,\20or\20reuse\20last\20list\0a\20\20status\20[FILE\20...]\20\20\20\20\20\20\20\20\20\20\20\20compare\20the\20complete\20chosen\20list\0a\20\20diff\20[FILE\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20\20first\20differing\20byte\20and\20size\0a\20\20log\20|\20verify\0a\20\20show\20REV\20FILE\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20raw\20file\20contents\20on\20stdout\0a\20\20restore\20REV\20FILE\20NEW\20\20\20\20\20\20\20\20\20create\20a\20new\20file,\20never\20overwrite\0a\20\20export\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20Git\20fast-import\20stream\20on\20stdout\0aPaths\20relative\20to\20this\20folder.\20No\20dot\20components,\20device\20names\20or\20reparse\20points.\0aUse\20trusted\20local\20workspaces.\20No\20automatic\20file\20discovery.\0a\00
+text @2 0.2.0-preview.13\0a\00
+text @3 GYEOL13\0a\00
+text @4 initialized\20.gyeol-history\0a\00
+text @5 clean\0a\00
+text @6 verified\20%I64u\20revisions\0a\00
+text @7 done\0a\00
+text @8 H001\20invalid\20arguments,\20see\20--help\0a\00
+text @9 H002\20unsafe,\20reserved\20or\20too\20long\20relative\20path\0a\00
+text @10 H003\20cannot\20read\20a\20regular\20file\20or\20snapshot\0a\00
+text @11 H004\20already\20exists\20or\20cannot\20create\20a\20new\20file\0a\00
+text @12 H005\20invalid\20revision,\20checksum\20or\20history\20chain\0a\00
+text @13 H006\20too\20many\20files,\20message\20too\20long\20or\20snapshot\20too\20large\0a\00
+text @14 H007\20repeated\20path\0a\00
+text @15 H008\20no\20tracked\20files\20or\20initial\20snapshot\20missing\0a\00
+text @16 H009\20no\20such\20revision\20or\20tracked\20file\0a\00
+text @17 H010\20allocation\20failed\0a\00
+text @18 H011\20Windows\20SHA-256\20provider\20failed\0a\00
+text @19 H012\20write\20failed\0a\00
+text @20 H013\20run\20init\20in\20the\20project\20root\20first\0a\00
+text @21 H014\20no\20changes\0a\00
+text @22 H015\20stdout\20failed\0a\00
+text @23 H016\20non-contiguous\20history\0a\00
+text @24 r%I64u\20files=%I64u\20%s\0a\00
+text @25 M\20%s\0a\00
+text @26 \20\20byte=%I64u\20old=%I64u\20new=%I64u\0a\00
+text @27 A\20%s\0a\00
+text @28 !\20%s\0a\00
+text @29 D\20%s\0a\00
+text @30 committed\20r%I64u\20files=%I64u\0a\00
+text @31 %I64u\00
+text @32 commit\20refs/heads/gyeol-history\0amark\20:\00
+text @33 \0acommitter\20Gyeol\20Local\20<gyeol@localhost.invalid>\20\00
+text @34 \20+0000\0adata\20\00
+text @35 \0a\00
+text @36 from\20:\00
+text @37 deleteall\0a\00
+text @38 M\20100644\20inline\20\00
+text @39 \0adata\20\00
+text @40 restored\0a\00
+wide W0 --help\00
+wide W1 --version\00
+wide W2 init\00
+wide W3 commit\00
+wide W4 status\00
+wide W5 diff\00
+wide W6 log\00
+wide W7 verify\00
+wide W8 show\00
+wide W9 restore\00
+wide W10 export\00
+wide W11 .gyeol-history\00
+wide W12 .gyeol-history\5cformat\00
+wide W13 SHA256\00
+wide W14 .gyeol-history\5c%08u.gyr\00
+wide W15 .gyeol-history\5c*.gyr\00
+bss argc 0
+bss argv 8
+bss envp 16
+bss boot 24
+bss previous 32
+bss next 40
+bss revision 48
+bss hash-provider 56
+bss changed 64
+bss detail 72
+bss missing 80
+bss saved 88
+bss parent 96
+bss exporting 104
+bss requested 112
+bss verified 120
+bss io-handle 128
+bss buffer 512
+bss digest 256
+bss parent-hash 320
+bss wide 4096
+bss cwd 8192
+bss temp 12288
+bss other 16384
+bss fh-info 20480
+entry entry
+endhost

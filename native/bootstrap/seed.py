@@ -1,13 +1,47 @@
-"""Independent stage zero for trusted compiler sources.
+"""Optional comparison compiler for trusted source trees, outside the build.
 
-Accepts the integer, boolean and immutable record subset used by src/*.gy. It emits deliberately
-plain stack code; the installed compiler replaces it with Gyeol-generated code.
-This file does not execute source text as Python or call another compiler.
+The independent parser and stack emitter below use Gyeol's native host
+for file I/O, argument handling and image layout. Their input is the full
+compiler manifest. A recompile with this reference core must converge on
+the native compiler. This cannot detect shared faults in the host.
 """
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import re, sys, subprocess, os, json
+if __name__=='__main__':
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
 from x64 import *
-from target import *
-from platform13 import link,dword,core_work
-import re
+from arena import layout
+
+ROOT=Path(__file__).resolve().parents[1]
+MEM,_=layout((ROOT/'src/arena.gy').read_text('ascii'))
+UNITS=(ROOT/'platform/sources.txt').read_text('ascii').splitlines()
+FRAME_WORDS=4480
+CORE_RVA=8388608
+HOST={1:'peek',
+      2:'pattern',
+      3:'get',
+      4:'put',
+      5:'pool_at',
+      6:'pool_put',
+      7:'open_image',
+      8:'seal_arrays',
+      9:'address',
+      10:'packed_first',
+      11:'packed_begin',
+      12:'packed_end',
+      13:'packed_seal',
+      14:'select_fn',
+      15:'pc',
+      16:'emit',
+      17:'fix',
+      22:'object_at',
+      23:'output_at',
+      24:'write_word',
+      25:'move_code'}
+EXPORTS={0:'parse_program',18:'source_index',19:'local_offset',20:'diagnostic_location',21:'link_self',28:'describe'}
+
 TOKEN=re.compile(r'\s+|//[^\r\n]*|[a-zA-Z_][a-zA-Z_0-9]*|[0-9]+|->|==|!=|<=|>=|&&|\|\||>>>|<<|>>|[.(){}:;,=<>+*/%!&|^~-]')
 NAME=re.compile(r'[a-zA-Z_][a-zA-Z_0-9]*')
 ORDER={'||':1,'&&':2,'==':3,'!=':3,'<':4,'>':4,'<=':4,'>=':4,'|':5,'^':6,'&':7,'<<':8,'>>':8,'>>>':8,'+':9,'-':9,'*':10,'/':10,'%':10}
@@ -272,7 +306,7 @@ class Emitter(Parser):
                 a.mark(done)
         return ty
 
-def core_object():
+def core_object(work):
     """Assemble only the compiler core, then link the checked platform ABI."""
     decls={}; records={}; constants={}
     for unit in UNITS: Parser(list(tokens(ROOT/unit)),unit,records,constants).functions(decls)
@@ -283,18 +317,78 @@ def core_object():
     if [names[i] for i in EXPORTS]!=['main','unit_of','byte_of','where_at','link_self','describe']:
         raise ValueError('entry slot mismatch')
     a=Assembler()
-    a.bytes.extend(bytes(2528))
-    a.symbols['zero-fault']=1093; a.symbols['stack-fault']=1365
+    # Six entry gates and two local fault stubs before the first function.
+    a.bytes.extend(bytes(64))
+    a.symbols['zero-fault']=48
+    a.symbols['stack-fault']=56
     for name in names: Emitter(a,decls,name,records,constants)
-    length=align(a.pos,512)
-    # Internal object with just the fields consumed by the reference linker.
-    obj=bytearray(1024+length+120+12*len(names))
-    for off,n in [(408,length),(404,4096),(412,1024),(492,1024+length),(292,12*(len(names)+10))]:
-        dword(obj,off,n)
-    obj[1024:1024+a.pos]=a.resolve(0,{'seed-work':core_work()-CORE_RVA})
-    for i,f in enumerate(a.functions):
-        pack_into('<III',obj,1024+length+120+12*i,4096+f.start,4096+f.end,0)
-    return obj
+    code=a.resolve(0,{'seed-work':work-CORE_RVA})
+    code.extend(bytes(align(len(code),512)-len(code)))
+    return code,a.functions
 
-def initial(lib):
-    return link(lib,core_object())
+def reference(host,win):
+    from struct import unpack_from
+    def word(at):
+        return unpack_from('<I',host,at)[0]
+    def put(at,x):
+        pack_into('<I',image,at,x)
+    raw=word(680)
+    assert 4096<=raw<=3145728 and word(684)==CORE_RVA
+    assert word(692)==(13 if win else 14)
+    # Never copy the candidate compiler core. Discard its unwind rows too.
+    image=bytearray(host[:raw])
+    code,funcs=core_object(word(696))
+    assert CORE_RVA+len(code)<=word(696)
+    def jump(at,target):
+        assert 4096<=target<word(696)
+        pack_into('<Bi',code,at,233,target-CORE_RVA-at-5)
+    jump(48,word(688))
+    jump(56,word(688))
+    if win:
+        table=word(492)
+        rows=word(672)
+        limit=word(292)//12
+        assert rows<=limit and table+limit*12<=raw
+        image[table+rows*12:table+limit*12]=bytes((limit-rows)*12)
+    for idx,fn in enumerate(funcs):
+        if idx in HOST:
+            jump(fn.start,word(704+idx*4))
+            continue
+        if idx in EXPORTS:
+            jump(list(EXPORTS).index(idx)*8,CORE_RVA+fn.start)
+        if win:
+            assert rows<limit
+            pack_into('<III',image,table+rows*12,CORE_RVA+fn.start,CORE_RVA+fn.end,word(676))
+            rows+=1
+    if win:
+        assert rows==limit and raw==word(612)
+        put(156,word(156)-word(608)+len(code))
+        put(608,len(code))
+    else:
+        segment=64+3*56
+        assert word(segment+8)==raw
+        put(segment+32,len(code))
+        put(segment+40,len(code))
+    return image+code
+
+def compare():
+    if not __debug__: raise RuntimeError('comparison requires assertions')
+    win=sys.platform=='win32'
+    name='gyeol.exe' if win else 'gyeol-linux-x64'
+    host=(ROOT/'build'/name).read_bytes()
+    seed=reference(host,win)
+    env={'PATH':''}
+    if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir')})
+    with TemporaryDirectory(dir=ROOT/'build',prefix='oracle-') as d:
+        w=Path(d)
+        cc=w/name
+        cc.write_bytes(seed)
+        if not win: cc.chmod(0o755)
+        out=w/('observed.exe' if win else 'observed')
+        r=subprocess.run([cc,'rebuild','-o',out],cwd=ROOT,env=env,input=b'',capture_output=True,timeout=120)
+        assert r.returncode==0 and json.loads(r.stdout)=={'ok':True} and not r.stderr,(r.returncode,r.stdout[:300],r.stderr[:300])
+        assert out.read_bytes()==host
+    return dict(passed=1,sharedHost=True,independentCore=sha256(seed).hexdigest(),native=sha256(host).hexdigest())
+
+if __name__=='__main__':
+    print(json.dumps(compare()))
