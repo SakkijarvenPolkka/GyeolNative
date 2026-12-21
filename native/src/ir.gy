@@ -5,6 +5,7 @@ const IR_ZERO = 54;
 const IR_ONES = 55;
 const IR_SHUFFLE = 56;
 const IR_MOVE = 57;
+const IR_LENGTH = 58;
 const IR_VECTOR = 64;
 const IR_V128 = 4106;
 const IR_I64 = 1;
@@ -19,6 +20,7 @@ fn ir_arithmetic(op:i64)->bool {
 // different width. GIR1 encodes tests as i64 and .gy uses bool.
 fn ir_result_type(op:i64,ty:i64,truth:i64)->i64 {
     if ir_compare(op) { return truth; }
+    if op == IR_LENGTH || (op == IR_LD && byte_slice(ty)) { return IR_I64; }
     if op == IR_TO_I64 || op == IR_BITS { return IR_I64; }
     if op == IR_TO_F64 || op == IR_FROMBITS { return K_F64; }
     if op == IR_TO_U8 { return IR_U8; }
@@ -39,10 +41,14 @@ fn ir_node(id:i64)->IRInst { return ir_at(ir_addr(id)); }
 fn ir_at(at:i64)->IRInst {
     return IRInst(get(at),get(at+1),get(at+2),get(at+3),get(at+4));
 }
+const IR_INFO_LAST = 10;
 fn ir_info(id:i64)->IRInfo {
     let at:i64 = ir_addr(id);
-    return IRInfo(get(at+5),get(at+6),get(at+7),get(at+8),get(at+9),get(at+10),get(at+11));
+    return IRInfo(get(at+5),get(at+6),get(at+7),get(at+8),get(at+9),get(at+IR_INFO_LAST),get(at+11));
 }
+// Per-function validation facts survive a replay of the optimized image.
+const IR_VALIDATION_PEAK = 10;
+const IR_ARGUMENT_STAGING = 11;
 fn ir_metrics(id:i64)->i64 {
     return region_row(Region(A_IR_DEBUG,N_IR_DEBUG,W_IR_DEBUG),id);
 }
@@ -174,7 +180,7 @@ fn ir_use(id:i64, user:i64)->i64 {
     if id == 0 { return 0; }
     let base:i64 = ir_addr(id);
     let counted:i64 = put(base+9,get(base+9)+1);
-    return put(base+10,user);
+    return put(base+IR_INFO_LAST,user);
 }
 
 // The same five fields prefix scheduled rows, pure expressions and
@@ -194,7 +200,7 @@ fn ir_record(id:i64,ins:IRInst,first:i64,end:i64,site:i64,block:i64,dest:i64)->i
     x = put(at+7,site);
     x = put(at+8,block);
     x = put(at+9,0);
-    x = put(at+10,id);
+    x = put(at+IR_INFO_LAST,id);
     return put(at+11,dest);
 }
 fn ir_emit(ins:IRInst, first:i64, site:i64)->i64 {
@@ -205,10 +211,12 @@ fn ir_emit(ins:IRInst, first:i64, site:i64)->i64 {
 fn ir_append(ins:IRInst,first:i64,end:i64,site:i64,block:i64)->i64 {
     let id:i64 = get(C_IR_COUNT)+1;
     if id >= N_IR_INSTRUCTIONS || ins.left >= id || ins.right >= id { return ir_give_up(); }
+    if ins.op == IR_ST && (ins.data <= 0 || ins.data >= id) { return ir_give_up(); }
     var ignored:i64 = ir_record(id,ins,first,end,site,block,id);
     ignored = ir_define(id,ir_result_type(ins.op,ins.ty,2),block,id);
     ignored = ir_use(ins.left,id);
     ignored = ir_use(ins.right,id);
+    if ins.op == IR_ST { ignored = ir_use(ins.data,id); }
     ignored = put(C_IR_COUNT,id);
     ignored = put(C_IR_LAST,id);
     return id;

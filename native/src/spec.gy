@@ -1,3 +1,22 @@
+// Names refer to the ordered text fragments in host/program.gya.
+const TXT_LAYOUT = 4;
+const TXT_SAMPLE = 5;
+const TXT_SAMPLES = 6;
+const TXT_RGB = 7;
+const TXT_ALPHA = 8;
+const TXT_PIXELS = 9;
+const TXT_LANES = 10;
+const TXT_LANE_BITS = 11;
+const TXT_LANE_MASKS = 12;
+const TXT_GROUPS = 13;
+const TXT_BITS = 14;
+const TXT_PER_PATH = 15;
+const TXT_PATHS = 16;
+const TXT_MASKS = 17;
+const TXT_MASK_SEPARATOR = 18;
+const TXT_MASK_OPEN = 19;
+const TXT_SIMD_END = 20;
+
 // All syntax lowers to a layout and up to four scalar reference programs.
 // Only syntax and JSON presentation know the legacy RGBA and PCM names.
 // Metadata lives in one checked export row. Cells 48..111 hold four
@@ -32,6 +51,9 @@ const SP_OR = 72;
 const SP_XOR = 73;
 
 // Keep annotation recognition independent of the output format.
+// Match @spec at a word boundary before tokenization and on either
+// side of the machine contract. The token spelling is checked once.
+fn spec_name(t:i64)->bool { return tk(t) == 1 && sp_prefix(pos(t)-1); }
 fn sp_prefix(p:i64)->bool {
     return peek(p+1) == 115 && peek(p+2) == 112 && peek(p+3) == 101 &&
            peek(p+4) == 99 && !word_byte(peek(p+5));
@@ -164,6 +186,10 @@ fn sp_expand(row:i64)->i64 {
         // including when the formula did not refer to one of them.
         if style == SP_RGBA { mask = (1 << lane) | 8; }
         if style == SP_PCM { mask = 1; }
+        // A constant pointwise formula is a claim about every input to
+        // that lane, just like a formula spelling x-x. Keep cross-lane
+        // restrictions even for constants and enforce the full budget.
+        if mask == 0 { mask = 1 << lane; }
         x = put(addr,info | (mask << 56));
         let n:i64 = sp_population(mask)*8*km_size(shape);
         if n > bits { bits = n; }
@@ -175,8 +201,8 @@ fn sp_expand(row:i64)->i64 {
 fn sp_clause(row:i64)->i64 {
     if get(row+SP_TOKEN) != 0 || !take(64) { return fail_at(357,here()); }
     var x:i64 = put(row+SP_TOKEN,here());
-    if !obj_take(1936745827) || !take(123) { return fail_at(357,here()); }
-    if obj_take(125780054338676) {
+    if !spec_name(here()) || !take(1) || !take(123) { return fail_at(357,here()); }
+    if obj_take(125780054338676) { // result
         // A scalar result shares the reference expression parser.
         x = put(row+SP_STYLE,SP_RESULT);
         if !take(58) { return fail_at(357,here()); }
@@ -185,6 +211,7 @@ fn sp_clause(row:i64)->i64 {
         if !take(125) { return fail_at(357,here()); }
         return 0;
     }
+    // layout
     if !obj_take(119165904975220) || !take(58) { return fail_at(357,here()); }
     let token:i64 = here();
     let key:i64 = obj_key(token);
@@ -196,14 +223,14 @@ fn sp_clause(row:i64)->i64 {
     // An extra byte raises exhaustive work by up to 256 times. A caller
     // must opt in and the verifier still applies a module-wide bound.
     var budget:i64 = 16;
-    if style == SP_EACH && obj_take(108256335193460) {
+    if style == SP_EACH && obj_take(108256335193460) { // budget
         if !take(58) { return fail_at(357,here()); }
         budget = obj_number(357);
         if budget < 0 { return budget; }
         if budget != 8 && budget != 16 && budget != 24 { return fail_at(357,here()-1); }
     }
     x = put(row+SP_MAX_BITS,budget);
-    if style == SP_EACH && obj_key(here()) == 465491092851 { style = SP_LANES; }
+    if style == SP_EACH && obj_key(here()) == 465491092851 { style = SP_LANES; } // lanes
     x = put(row+SP_LAYOUT,token);
     x = put(row+SP_STYLE,style);
     x = put(row+SP_SHAPE,shape);
@@ -226,6 +253,7 @@ fn sp_clause(row:i64)->i64 {
         x = sp_parse_field(row,0);
         if x < 0 { return x; }
         if style == SP_RGBA {
+            // alpha
             if !obj_take(418431133793) || !take(58) { return fail_at(357,here()); }
             x = sp_parse_field(row,3);
             if x < 0 { return x; }
@@ -305,36 +333,25 @@ fn sp_report(row:i64)->i64 {
     let body:i64 = 16/km_size(shape);
     let tail:i64 = get(row+SP_ELEMENT);
     var x:i64 = 0;
-    // ],"arithmetic":"exhaustive","spec":{"layout":"
-    x = image_ascii(6713778946429252712); x = image_ascii(7882834718765496866); x = image_ascii(7311708762827617385);
-    x = image_ascii(8531262642075168869); x = image_ascii(7143336259495944569); x = image_ascii(122550250256930);
+    x = image_text(TXT_LAYOUT);
     x = sp_formula(get(row+SP_LAYOUT),get(row+SP_LAYOUT)+1);
     x = obj_b(34);
     if style == SP_PCM {
-        // ,"sample":"
-        x = image_ascii(3180231149162097765); x = image_ascii(2243106);
+        x = image_text(TXT_SAMPLE);
         x = sp_spelling(row,0);
         x = obj_b(34);
-        // ,"independentSamples":true
-        x = image_ascii(3180220209728680037); x = image_ascii(7954594366915567981); x = image_ascii(8100961374902580338);
-        x = image_ascii(30053);
+        x = image_text(TXT_SAMPLES);
     }
     if style == SP_RGBA {
-        // ,"rgb":"
-        x = image_ascii(3180230075230599714);
+        x = image_text(TXT_RGB);
         x = sp_spelling(row,0);
-        // ","alpha":"
-        x = image_ascii(2462380898091296865); x = image_ascii(2243106);
+        x = image_text(TXT_ALPHA);
         x = sp_spelling(row,3);
         x = obj_b(34);
-        // ,"independentPixels":true,"independentChannels":true
-        x = image_ascii(3180220209728680037); x = image_ascii(7954594366915373432); x = image_ascii(7308342886162264693);
-        x = image_ascii(7290239733024974192); x = image_ascii(7308889632076481384); x = image_ascii(7020670251007418938);
-        x = image_ascii(1953658213);
+        x = image_text(TXT_PIXELS);
     }
     if style == SP_EACH || style == SP_LANES {
-        // ,"lanes":[
-        x = image_ascii(3180223452596761378); x = image_ascii(14939);
+        x = image_text(TXT_LANES);
         var i:i64 = 0;
         while i < count {
             if i > 0 { x = obj_b(44); }
@@ -343,42 +360,29 @@ fn sp_report(row:i64)->i64 {
             x = obj_b(34);
             i = i+1;
         }
-        // ],"laneBits":
-        x = image_ascii(6713778993389004098); x = image_ascii(452925268538);
+        x = image_text(TXT_LANE_BITS);
         x = obj_num(8*km_size(shape));
-        // ,"inputLaneMasks":[
-        x = image_ascii(3180220209931056204); x = image_ascii(7020660252139023219); x = image_ascii(2243163);
+        x = image_text(TXT_LANE_MASKS);
         i = 0;
         while i < count {
             if i > 0 { x = obj_b(44); }
             x = obj_num(sp_allowed(row,i));
             i = i+1;
         }
-        // ],"independentGroups":true
-        x = image_ascii(6713778980721550704); x = image_ascii(7308889632076482418); x = image_ascii(8031449150282953842);
-        x = image_ascii(30053);
+        x = image_text(TXT_GROUPS);
     }
-    // ,"domainBits":
-    x = image_ascii(3180214716616239470); x = image_ascii(73020692701754);
+    x = image_text(TXT_BITS);
     x = obj_num(bits);
-    // ,"casesPerPath":
-    x = image_ascii(3180213557075997520); x = image_ascii(7309993524670767674);
+    x = image_text(TXT_PER_PATH);
     x = obj_num(get(row+SP_CHECKED));
-    // ,"paths":[16,
-    x = image_ascii(3180227850744132386); x = image_ascii(250638054956);
+    x = image_text(TXT_PATHS);
     x = obj_num(tail);
-    // ],"inputMasks":{"16":[
-    x = image_ascii(6713778980722341236); x = image_ascii(5575864718991702651); x = image_ascii(37594756954715);
+    x = image_text(TXT_MASKS);
     x = sp_masks(row,0,body);
-    // ],"
-    x = image_ascii(6106146);
+    x = image_text(TXT_MASK_SEPARATOR);
     x = obj_num(tail);
-    // ":[
-    x = image_ascii(2243163);
+    x = image_text(TXT_MASK_OPEN);
     x = sp_masks(row,body,count);
-    // ]},"evidence":"decoded-sse2"},"performance":"unmeasured"}
-    x = image_ascii(6736589143858899300); x = image_ascii(7308888531285975652); x = image_ascii(7305805497513553267);
-    x = image_ascii(8315107410719810160); x = image_ascii(7310017774022910318); x = image_ascii(7162168415484210797);
-    x = image_ascii(7305247018839270434); x = image_ascii(125);
+    x = image_text(TXT_SIMD_END);
     return x;
 }

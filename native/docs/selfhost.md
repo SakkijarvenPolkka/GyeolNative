@@ -86,20 +86,15 @@ with the self-compiled Gyeol seed. A change in the host input format needs
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
-The Linux workflow pins the Preview 20 Linux ZIP by SHA-256 and stages
-only its five host inputs with the current manifest and its named units.
-In the two staged host sources it changes the filename literals
-`platform/targets.gyt` to `host/program.gya` and `host/programs.gyt` to
-`host/services.gya`. Preview 20 reads the historical files in staging.
-The resulting transitional CLI reads the new files from the current tree.
-It still identifies itself as Preview 20. Use it only for this transition.
-
-1. Run Preview 20's `rebuild` in staging to make the intermediate.
-2. Run the intermediate's `rebuild` in the current tree to make stage 1.
-3. Run stage 1's `rebuild` to make stage 2. The new assembled runtime sets
-   the final trap addresses. Run stage 2's `rebuild` and compare bytes.
-4. Build the smaller seed from stage 2, repeat its own build and promote it
-   as above. Compare final host and cross-target artifacts.
+For Preview 22 the Linux workflow checks the SHA-256 of the released
+Preview 21 archive. It runs that compiler on this source tree, with no
+source edits. Rebuild once with the result to apply the new optimizer.
+A third generation must match the second byte for byte. Independently
+run the prior small seed's `rebuild-seed`, repeat the new small seed,
+then rebuild the optimizing compiler twice and compare it with the
+second generation. This works without an intermediate release.
+The [older transition](https://github.com/SakkijarvenPolkka/GyeolNative/blob/cde9e720c6e29e0e327a840db531d10f0887be00/native/docs/selfhost.md#release-transition-policy)
+documents the one-time migration from Preview 20.
 
 [The transition job](https://github.com/SakkijarvenPolkka/GyeolNative/blob/native-next/.github/workflows/native-linux.yml)
 runs the native chain before any optional Python checks. [The source

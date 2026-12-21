@@ -191,6 +191,85 @@ def translated():
             bad=invoke([frontend],work,2,raw=title+b'x'+lf+expr+lf)
             check(not bad.stdout and bad.stderr.startswith(b'R008 '),bad)
 
+def placement():
+    score="""@spec {result:add(mul(add(x0,x1),add(x0,7)),sub(x0,x1))}
+@machine_contract {target:x86_64 max_bytes:32 range0:0 15 range1:0 15}
+fn score(x:i64,y:i64)->i64 {
+    let total=x+y;
+    return total*(x+8)-total+(x-y);
+}"""
+    costly="""@machine_contract {target:x86_64 max_bytes:93}
+fn pressure(x:i64,y:i64)->i64 {
+    let a=(x+4)*(3+14);
+    let b=2*(y+12)+(18-12*y);
+    return (a-b)*(14*y)+18;
+}"""
+    checked=compile_one(score,'proof')['exports'][0]
+    check(checked['arithmetic']=='exhaustive' and len(bytes.fromhex(checked['hex']))<=32,checked)
+    check(compile_one(costly,'object')==compile_one(costly.replace('(3+14)','17'),'object'),'folded placement')
+    bad=score.replace('x+8','x+9')
+    dead=bad.replace('let total','let unused=(x+y)*(x+9)-(x+y)+(x-y); let total')
+    for src in (bad,dead):
+        data=compile_one(src,'proof','S324')
+        check(data['contractFailure']['reason']=='spec_mismatch' and data['span']['start']>src.index('return'),data)
+    check(compile_one(score.replace('max_bytes:32','max_bytes:10'),'proof','S324')['contractFailure']['reason']=='max_bytes',score)
+
+def register_failure():
+    # Each temporary feeds both halves of the expression. All six must
+    # remain live, in addition to the accumulator for the first half.
+    vs=['v'+str(i) for i in range(6)]
+    src='@machine_contract {target:x86_64 max_bytes:512}\nfn f(x,y,z:i64)->i64 {\n'
+    src+=''.join(f'let {v}=x*{7*i+2}+y;\n' for i,v in enumerate(vs))
+    src+='return '+'+'.join(vs)+'-'+'*'.join(vs)+';}'
+    diag=compile_one(src,'object','S325')['registerPressure']
+    check((diag['class'],diag['phase'],diag['available'],diag['requiredAtSite'])==
+          ('gpr','leaf',6,7),diag)
+    defs=diag['liveDefinitions']
+    check(len(defs)==6 and all(0<=i<len(src) for i in defs),defs)
+
+def wide_spec():
+    def fn(body,ref,limit=65535):
+        return ('@spec {result:'+ref+'}\n'
+                '@machine_contract {target:x86_64 max_bytes:96 range0:0 '+str(limit)+'}\n'
+                'fn calc(x:i64)->i64{return '+body+';}\n'
+                'fn main(n:i64)->i64{return calc(n);}')
+    src=fn('x*x','mul(x0,x0)')
+    report=compile_one(src,'proof')
+    validate_elf(compile_one(src,'object'),report,results={'calc':65536})
+    prog=compile_one(src)
+    for x in [0,1,46340,46341,65535]:
+        check(int(invoke([prog,str(x)],work).stdout)==x*x,x)
+    bad=compile_one(fn('(x*x)&2147483647','mul(x0,x0)'),'proof','S324')['contractFailure']
+    check((bad['inputs'],bad['expected'],bad['actual'])==([46341],46341**2,46341**2-2**31),bad)
+    # 2^63 cannot be represented in the reference. Its negative can.
+    p16='add(65535,1)'
+    p32=f'mul({p16},{p16})'
+    lo=f'mul(mul({p32},32768),sub(0,{p16}))'
+    for ref,n in [(lo,-2**63),(f'mod({lo},sub(0,1))',0),
+                  (f'mul({p16},32768)',2**31),(f'mul({p32},{p16})',2**48)]:
+        expr='-9223372036854775807-1' if n==-2**63 else str(n)
+        sample=fn('x*0+('+expr+')',ref,1)
+        code=compile_one(sample)
+        check(int(invoke([code,'1'],work).stdout)==n,ref)
+    for ref in [f'div({lo},sub(0,1))', f'sub({lo},1)',f'mul({p32},{p32})',
+                f'mul(sub(0,1),{lo})',f'add({lo},sub(0,1))', 'mod(x0,0)', 'div(1,sub(x0,x0))']:
+        # Even an enclosing expression annihilating the value cannot
+        # legitimize overflow or division by zero in the reference.
+        invalid=fn('x*0',f'band({ref},0)',1)
+        problem=compile_one(invalid,'object','S324')['contractFailure']
+        check(problem['reason']=='spec_domain',(ref,problem))
+    narrow=('@spec {layout:u8 each:0}\n'
+            '@machine_contract {target:x86_64 max_bytes:300 max_branches:8 require_simd:true}\n'
+            'fn clear(data:*mut u8,len:usize)->i32 {kernel u8 {'
+            'let p=widen(data);return pack_sat(mul_lo(p,splat(0)));}}')
+    for spec in ['0','sub(x,x)','mul(x,0)']:
+        check(compile_one(narrow.replace('each:0','each:'+spec),'proof')['exports'][0]['spec']['casesPerPath']==256,spec)
+    problem=compile_one(narrow.replace('splat(0)','splat(1)'),'proof','S324')['contractFailure']
+    check(problem['reason']=='spec_mismatch',problem)
+    small=narrow.replace('layout:u8','layout:u16 budget:8').replace('kernel u8','kernel u16')
+    small=small.replace('widen(data)','load(data)').replace('pack_sat(mul_lo(p,splat(0)))','mul_lo(p,splat(0))')
+    check(compile_one(small,'object','S324')['contractFailure']['reason']=='spec_budget',small)
+
 def corrupt(source):
     # Change emission only. The legal opcode swap must pass structural
     # verification and fail the reference. A stack write must fail both.
@@ -228,5 +307,8 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     simple()
     comparisons=differential()
     translated()
+    placement()
+    wide_spec()
+    register_failure()
     corrupt(src)
     print(json.dumps(dict(passed=checks,host=host,nativeCases=65536,differential=comparisons,compilerMutants=2)))

@@ -256,6 +256,53 @@ def channel_maps():
             check(got==target,(name,size,got[:24],target[:24],s))
     return len(cases)
 
+def byte_lifetimes():
+    # 4K RGBA buffers individually fit, two live ones must not.
+    head='fn main(n:i64)->i64{var total=0;'
+    first='let a=bytes(n);a[0]=7;a[n-1]=8;'
+    second='let b=bytes(n);assert(b[0]==0);assert(b[n-1]==0);b[0]=5;'
+    for before,want in [
+        (first+'total+=a[0];',12),
+        ('if true{'+first+'total+=a[n-1];}',13),
+        (first+'let alias:[]u8=a;total+=alias[0];',12),
+        ('vec t;for i in 0..3{'+first+'t+=a[0];}total+=t[2];',12),
+        ('for i in 0..2{if true{'+first+'total+=a[0];}let x=bytes(n);total+=x[0];}',19)]:
+        exe=compile_one(head+before+second+'return total+b[0];}')
+        for n in (9,33177600):
+            check(int(invoke([exe,str(n)],work).stdout)==want,(before,n))
+    for alias,read in [('','a[0]'),('let c:[]u8=a;','c[0]'),('let t=a;let c:[]u8=t;','c[0]')]:
+        exe=compile_one(head+first+alias+second+'return b[0]+'+read+';}')
+        check(int(invoke([exe,'9'],work).stdout)==12,alias)
+        check(invoke([exe,'33177600'],work,2).stderr.startswith(b'R023 '),alias)
+    # A younger allocation may expire earlier. The older borrowed bytes
+    # still belong to the outer activation and retain their contents.
+    src='fn use(p:[]u8,n:i64)->i64{let x=bytes(n);x[0]=2;return p[0]+x[0];}'+head+first
+    src+='let tmp=bytes(1300);let other=a;tmp[0]=8;total+=tmp[0];'
+    src+='for i in 0..6{let d=bytes(40);d[0]=1;total+=d[0]+use(other,825);}return total+a[n-1];}'
+    exe=compile_one(src)
+    check(int(invoke([exe,'33177600'],work).stdout)==8+6*(1+7+2)+8,src)
+    # Early exits must rewind bytes without discarding an escaping vector.
+    # Unbound allocations given to calls stay live across later arguments.
+    use='fn take(p:[]mut u8)->i64{p[0]=3;return p[0];}'
+    pair='fn pair(p,q:[]mut u8,z:i64)->i64{p[0]=4;q[0]=5;return p[0]+q[0]+z;}'
+    wide='fn wide(a,b,c,d,e,f,g,h:i64,p:[]mut u8)->i64{p[0]=8;return p[0]+h;}'
+    for prefix,body,want in [
+        ('','vec v;for i in 0..5{let a=bytes(n);a[0]=i;v+=a[0];if i<4{continue;}break;}total=v[3]+v[4];',7),
+        (use,'total=take(bytes(n))+take(bytes(n));',6),
+        (use+pair,'total=pair(bytes(40),bytes(35),take(bytes(n)))+take(bytes(n));',15),
+        (wide,'total=wide(0,1,2,3,4,5,6,7,bytes(n))+array_len(bytes(n))-n;',15),
+        ('','total=array_len(bytes(n))+array_len(bytes(n))-2*n;',0)]:
+        exe=compile_one(prefix+head+body+second+'return total+b[0];}')
+        check(int(invoke([exe,'33177600'],work).stdout)==want+5,body)
+    exe=compile_one(pair+head+'return pair(bytes(n),bytes(n),0);}')
+    check(invoke([exe,'33177600'],work,2).stderr.startswith(b'R023 '),'temporary arguments')
+    # A vector and a view still draw against one combined byte limit.
+    for code in ['vec t;t+=1;let a=bytes(n);return t[0]+a[0];',
+                 'let a=bytes(n);vec t;t+=1;return t[0]+a[0];']:
+        exe=compile_one(head+code+'}')
+        check(invoke([exe,'33554424'],work,2).stderr.startswith(b'R023 '),code)
+        check(int(invoke([exe,'33177600'],work).stdout)==1,code)
+
 def timing_controls():
     from link_kernels import timing
     # Alternating order reverses the first-run penalty. Block medians
@@ -281,6 +328,7 @@ with TemporaryDirectory(dir=root/'build',prefix='unified-') as tmp:
     work=Path(tmp)
     compile_one=ModuleBuilder(work,check)
     timing_controls()
+    byte_lifetimes()
     pipeline()
     gir_calls()
     gir_scalars()

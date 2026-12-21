@@ -1,7 +1,7 @@
 // Read-only compiler queries. A successful validation pass provides all
 // names, types, source ranges and edges. Host code only serializes them.
 // Report executable image ranges for applications and ELF symbol offsets
-// for a module without an entry point. Keep physical IDs stable.
+// for a module without an entry point. Keep physical IDs internal and expose array indices.
 fn query_text(cell:i64, token:i64, prefix:i64)->i64 {
     if token < 0 { return put(cell + 1, 0); }
     let start:i64 = pos(token) + prefix;
@@ -29,6 +29,7 @@ fn query_function(id:i64)->i64 {
     let meta:FunctionMeta = function_meta(id);
     let fn_info:FunctionInfo = function_info(id);
     var ignored:i64 = query_text(C_QUERY_NAME,fn_info.name,0);
+    ignored = put(C_QUERY_PUBLIC_INDEX,id-get(C_QUERY_FIRST));
     ignored = query_span(meta.first,fn_info.finish);
     ignored = put(C_EXTRACT_AT,pos(meta.first));
     ignored = put(C_EXTRACT_SIZE,token_end(fn_info.finish) - get(C_EXTRACT_AT));
@@ -68,6 +69,11 @@ fn query_function(id:i64)->i64 {
     ignored = put(C_QUERY_WORDS,body.words);
     ignored = put(C_QUERY_TAIL,get(tail_info(id)+1));
     let metrics:i64 = ir_metrics(id);
+    let peak:i64 = get(metrics+IR_VALIDATION_PEAK);
+    ignored = put(C_QUERY_FRAME_LIMIT,K_FRAME_WORDS);
+    ignored = put(C_QUERY_PEAK,peak);
+    ignored = put(C_QUERY_STAGING,get(metrics+IR_ARGUMENT_STAGING));
+    ignored = put(C_QUERY_REMAINING,K_FRAME_WORDS-peak);
     var col:i64 = 0;
     while col < 8 {
         ignored = put(C_QUERY_IR_COUNT+col,get(metrics+col));
@@ -100,6 +106,7 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
         if id >= get(C_STRUCT_COUNT) { return -1; }
         let layout:i64 = row(K_NOMINAL_BASE + id);
         if mode == 3 {
+            ignored = put(C_QUERY_PUBLIC_INDEX,id);
             ignored = query_text(C_QUERY_NAME,get(layout),0);
             ignored = query_span(get(layout) - 1,get(layout + 5));
             ignored = put(C_QUERY_ARITY,get(layout + 1));
@@ -128,7 +135,8 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
     let link:i64 = get(auxiliary(item)) - 1;
     if link < 0 || link % N_FUNCTIONS >= get(C_FUNCTION_COUNT) { return -1; }
     ignored = put(C_QUERY_EDGE,link / N_FUNCTIONS);
-    ignored = put(C_QUERY_TARGET,link % N_FUNCTIONS);
+    if link % N_FUNCTIONS < get(C_QUERY_FIRST) { return -1; }
+    ignored = put(C_QUERY_TARGET,link % N_FUNCTIONS-get(C_QUERY_FIRST));
     ignored = put(C_QUERY_CALL_START,local_offset(pos(item)));
     ignored = put(C_QUERY_CALL_END,local_offset(token_end(item)));
     return 0;

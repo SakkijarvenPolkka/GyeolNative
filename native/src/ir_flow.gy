@@ -117,7 +117,7 @@ fn ir_bounds(start:i64)->LoopBounds {
 fn ir_loop_info(id:i64)->i64 {
     return region_row(Region(A_IR_LOOPS,N_IR_LOOPS,W_IR_LOOPS),ir_info(id).block);
 }
-fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64)->i64 {
+fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64, lower:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     var lhs:i64 = counter;
     var rhs:i64 = limit;
@@ -130,7 +130,9 @@ fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64)->i64 {
     let head:i64 = ir_open_block();
     let entry:i64 = ir_edge(pre,0,head);
     let site:i64 = here();
-    let loop_id:i64 = ir_emit(IRInst(IR_LOOP,0,0,lhs,1),site,key);
+    var upper:i64 = 0;
+    if step == 0 { upper = get(C_IR_LAST); }
+    let loop_id:i64 = ir_emit(IRInst(IR_LOOP,lower,upper,lhs,1),site,key);
     if loop_id == 0 { return 0; }
     let aux:i64 = ir_loop_info(loop_id);
     var ignored:i64 = put(aux,get(C_IR_LOOP));

@@ -92,15 +92,23 @@ fn sv_sse(op:i64,a:i64,b:i64)->i64 {
     return -1;
 }
 
-// Reference intermediates fit in 32 signed bits. Even their product
-// fits in i64. Invalid division uses a value outside both domains.
-fn sv_reference(op:i64,a:i64,b:i64)->i64 {
-    if op == SP_DIV {
-        if b == 0 { return 2147483648; }
-        return a/b;
+// The reference denotes integers. Check the operation domain separately
+// from its result so every i64, including 2^31 and INT64_MIN, is a value.
+// Physical instructions wrap. They never call either reference function.
+fn sv_exact(op:i64,a:i64,b:i64,n:i64)->bool {
+    if op == SP_ADD { return ((a ^ n) & (b ^ n)) >= 0; }
+    if op == SP_SUB { return ((a ^ b) & (a ^ n)) >= 0; }
+    if op == SP_MUL {
+        if a == 0 { return true; }
+        if a == -1 { return b != (1 << 63); }
+        return n/a == b;
     }
+    return true;
+}
+fn sv_reference(op:i64,a:i64,b:i64)->i64 {
+    if op == SP_DIV { return a/b; }
     if op == SP_MOD {
-        if b == 0 { return 2147483648; }
+        if b == -1 { return 0; }
         return a%b;
     }
     if op == SP_AND { return a & b; }
@@ -117,7 +125,19 @@ fn sv_reference(op:i64,a:i64,b:i64)->i64 {
         if a > b { return a; }
         return b;
     }
-    return 2147483648;
+    return 0;
+}
+
+// Decoded bytes can be unpacked with a zero high byte and later packed
+// again. Only discard a conversion if the full unsigned range is known.
+// In particular a signed PACKUSWB of a product still needs evaluation.
+fn sv_byte_value(id:i64)->bool {
+    if id < 65536 { return id <= 255; }
+    let op:i64 = get(id+1);
+    if op == 0 { return km_size(get(C_SPEC_ELEMENT)) == 1; }
+    return op == SV_LOW || op == SV_HIGH || (op > SV_ALIGN && op < SV_SIGN) ||
+           op == BUF_PAND || op == BUF_POR || op == BUF_PXOR || op == BUF_PACKUSWB ||
+           op == BUF_PADDUSB || op == BUF_PSUBUSB || op == BUF_PAVGB;
 }
 
 // Intern by exact tuple. Identities here must hold for every byte value,
@@ -134,6 +154,18 @@ fn sv_make(op:i64,left:i64,right:i64)->i64 {
         }
         if op == BUF_POR && (a == 255 || b == 255) { return 255; }
         if op == BUF_PAND && (a == 0 || b == 0) { return 0; }
+        if op == BUF_POR || op == BUF_PXOR {
+            if a == 0 { return right; }
+            if b == 0 { return left; }
+        }
+        if op == BUF_PAND {
+            if a == 255 { return right; }
+            if b == 255 { return left; }
+        }
+        if (op == SV_HIGH || op == SV_LOW || op == BUF_PACKUSWB) && sv_byte_value(a) {
+            if op == SV_HIGH { return 0; }
+            return left;
+        }
         if op == SV_JOIN && b == 0 { return left; }
         if op == SV_JOIN && a >= 65536 && b >= 65536 {
             if get(a+1) == SV_LOW && get(b+1) == SV_HIGH && get(a+2) == get(b+2) {
@@ -356,23 +388,75 @@ fn sv_get(ref:i64)->i64 {
 }
 fn sv_case(pair:i64,mask:i64)->i64 {
     var x:i64 = put(C_SPEC_BINDINGS,mask);
-    if get(C_SPEC_STYLE) == SP_RESULT {
-        x = put(C_SPEC_COLOR,get(sv_node(0)));
-        x = put(C_SPEC_ALPHA,get(sv_node(1)));
-        return put(C_SPEC_THIRD,get(sv_node(2)));
+    if get(C_SPEC_STYLE) != SP_RESULT && km_size(get(C_SPEC_ELEMENT)) == 2 {
+        if get(C_SPEC_ELEMENT) % KM_FIELDS == KM_SIGNED { return put(C_SPEC_COLOR,sv_signed(pair)); }
+        return put(C_SPEC_COLOR,pair);
     }
-    if get(C_SPEC_ELEMENT) % KM_FIELDS == KM_SIGNED { return put(C_SPEC_COLOR,sv_signed(pair)); }
-    if km_size(get(C_SPEC_ELEMENT)) == 2 { return put(C_SPEC_COLOR,pair); }
-    x = put(C_SPEC_COLOR,pair & 255);
-    x = put(C_SPEC_ALPHA,(pair >>> 8) & 255);
-    return put(C_SPEC_THIRD,pair >>> 16);
+    x = put(C_SPEC_COLOR,get(sv_node(0)));
+    x = put(C_SPEC_ALPHA,get(sv_node(1)));
+    return put(C_SPEC_THIRD,get(sv_node(2)));
 }
+// Partition the checked scalar DAG by which input changes in the inner
+// byte loop. Neither graph construction nor this pass consults the IR.
+// Equal low-order inputs are evaluated once per group of 256 tuples.
+// The budget is charged by sv_schedule before any work is shared.
+struct Sweep { full:i64, inner:i64, fast:i64, middle:i64, slow:i64 }
+fn sv_dependency(id:i64)->i64 {
+    if id < 65536 { return 0; }
+    return get(id+6);
+}
+fn sv_order(first:i64,extended:bool)->Sweep {
+    let a:i64 = sv_node(0);
+    let b:i64 = sv_node(1);
+    let c:i64 = sv_node(2);
+    if !extended { return Sweep(first,first,a,b,c); }
+    var x:i64 = put(a+6,1);
+    x = put(b+6,2);
+    x = put(c+6,4);
+    var na:i64 = 0;
+    var nb:i64 = 0;
+    var nc:i64 = 0;
+    var p:i64 = first;
+    while p != 0 {
+        let mask:i64 = sv_dependency(get(p+2)) | sv_dependency(get(p+3));
+        x = put(p+6,mask);
+        na = na+(mask & 1);
+        nb = nb+((mask >> 1) & 1);
+        nc = nc+((mask >> 2) & 1);
+        p = get(p+5);
+    }
+    var fast:i64 = a;
+    var middle:i64 = b;
+    var slow:i64 = c;
+    if nb < na { fast = b; middle = a; }
+    if nc < na && nc < nb { fast = c; middle = a; slow = b; }
+    // A slow definition only reads slow ancestors. Stable partitioning
+    // thus gives a topological order for both the full and inner sweeps.
+    let bit:i64 = get(fast+6);
+    var head:i64 = 0;
+    var tail:i64 = 0;
+    var inner:i64 = 0;
+    var last:i64 = 0;
+    p = first;
+    while p != 0 {
+        if (get(p+6) & bit) == 0 {
+            if tail == 0 { head = p; } else { x = put(tail+5,p); }
+            tail = p;
+        } else {
+            if last == 0 { inner = p; } else { x = put(last+5,p); }
+            last = p;
+        }
+        p = get(p+5);
+    }
+    if tail == 0 { head = inner; } else { x = put(tail+5,inner); }
+    if last != 0 { x = put(last+5,0); }
+    return Sweep(head,inner,fast,middle,slow);
+}
+
 fn sv_check(row:i64)->i64 {
     let first:i64 = sv_schedule(row);
     if first < 0 { return first; }
-    let first_input:i64 = sv_node(0);
-    let second_input:i64 = sv_node(1);
-    let third_input:i64 = sv_node(2);
+
     let words:bool = km_size(get(C_SPEC_ELEMENT)) == 2;
     let signed:bool = get(C_SPEC_ELEMENT) % KM_FIELDS == KM_SIGNED;
     let nonnegative:bool = get(C_SPEC_STYLE) == SP_RGBA;
@@ -383,30 +467,35 @@ fn sv_check(row:i64)->i64 {
     if words { high = 65535; }
     if signed { low = -32768; high = 32767; }
     if scalar {
-        low = -2147483648;
-        high = 2147483647;
+        low = 1 << 63;
+        high = 9223372036854775807;
     }
+    let plan:Sweep = sv_order(first,!scalar && cases > 65536);
     let outputs:i64 = sv_output(0);
     let end:i64 = outputs+get(C_SPEC_OUTPUTS)*W_SPEC_OUTPUTS;
     var pair:i64 = 0;
     while pair < cases {
         var x:i64 = 0;
+        var p:i64 = plan.full;
         if scalar { x = sc_inputs(row,pair); }
         else if words {
             // Two views of one input. Physical instructions consume raw
             // bits. The reference expression consumes the signed sample.
-            x = put(first_input,pair);
-            x = put(second_input,sv_signed(pair));
+            x = put(plan.fast,pair);
+            x = put(plan.middle,sv_signed(pair));
         } else {
-            x = put(first_input,pair & 255);
-            x = put(second_input,(pair >>> 8) & 255);
-            x = put(third_input,pair >>> 16);
+            x = put(plan.fast,pair & 255);
+            if (pair & 255) == 0 {
+                x = put(plan.middle,(pair >>> 8) & 255);
+                x = put(plan.slow,pair >>> 16);
+            } else { p = plan.inner; }
         }
-        var p:i64 = first;
         while p != 0 {
             let op:i64 = get(p+1);
-            let a:i64 = sv_get(get(p+2));
-            let b:i64 = sv_get(get(p+3));
+            var a:i64 = get(p+2);
+            var b:i64 = get(p+3);
+            if a >= 65536 { a = get(a); }
+            if b >= 65536 { b = get(b); }
             var value:i64 = 0;
             if op >= MD_WIDE {
                 // Physical scalar instructions wrap at 64 bits. They have
@@ -419,9 +508,19 @@ fn sv_check(row:i64)->i64 {
                 else if op == MD_WIDE+MD_XOR { value = a ^ b; }
                 else { return sp_reject(SP_PATH,get(row+OBJ_BODY),0,0); }
             } else {
-                if op < SP_ADD { value = sv_sse(op,a,b); }
-                else { value = sv_reference(op,a,b); }
-                if value > 2147483647 || value < -2147483648 || (value < 0 && (nonnegative || op < SP_ADD)) {
+                var valid:bool = true;
+                if op < SP_ADD {
+                    value = sv_sse(op,a,b);
+                    valid = value >= 0 && value <= 65535;
+                } else if op > SP_XOR || ((op == SP_DIV || op == SP_MOD) && b == 0) ||
+                          (op == SP_DIV && a == (1 << 63) && b == -1) {
+                    valid = false;
+                } else {
+                    value = sv_reference(op,a,b);
+                    if scalar { valid = sv_exact(op,a,b,value); }
+                    else { valid = value >= -2147483648 && value <= 2147483647 && (!nonnegative || value >= 0); }
+                }
+                if !valid {
                     x = sv_case(pair,get(p+7));
                     return sp_reject(SP_DOMAIN,get(row+OBJ_BODY),0,0);
                 }

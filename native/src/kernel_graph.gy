@@ -57,10 +57,10 @@ fn ir_pure(ins:IRInst,site:i64)->i64 {
         var value:i64 = 0;
         var op:i64 = IR_SUB;
         if ins.op == IR_INVERT { value = -1; op = IR_XOR; }
-        let lhs:i64 = kg_intern(IRInst(IR_CONST,0,0,value,IR_I64),site);
-        id = kg_intern(IRInst(op,lhs,ins.left,0,IR_I64),site);
+        let lhs:i64 = kg_value(IRInst(IR_CONST,0,0,value,IR_I64),site);
+        id = kg_value(IRInst(op,lhs,ins.left,0,IR_I64),site);
     } else if ins.ty == IR_I64 && (ins.op == IR_CONST || sc_operator(ins.op)) {
-        id = kg_intern(ins,site);
+        id = kg_value(ins,site);
     } else { id = fail_at(350,site); }
     if id < 0 {
         let error:i64 = put(C_IR_TRUNCATED,id);
@@ -69,6 +69,23 @@ fn ir_pure(ins:IRInst,site:i64)->i64 {
     let latest:i64 = put(C_IR_LAST,id);
     return id;
 }
+fn kg_value(expr:IRInst,site:i64)->i64 {
+    if expr.left < 0 { return expr.left; }
+    if expr.right < 0 { return expr.right; }
+    let op:i64 = expr.op;
+    let n:i64 = get(C_IR_COUNT);
+    if n >= N_IR_INSTRUCTIONS-1 { return fail_at(359,site); }
+    let p:i64 = n+1;
+    var x:i64 = ir_record(p,expr,site,here(),site,0,p);
+    x = ir_define(p,expr.ty,0,p);
+    x = put(ir_batch(p)+IR_BATCH_LIFT,0);
+    if expr.ty == IR_V128 && op != IR_ARG && op != IR_READ && kg_uniform(expr.left) && kg_uniform(expr.right) {
+        x = put(ir_batch(p)+IR_BATCH_LIFT,LOOP_INVARIANT);
+    }
+    x = put(C_IR_COUNT,n+1);
+    return p;
+}
+
 fn kg_intern(expr:IRInst,site:i64)->i64 {
     let op:i64 = expr.op;
     let a:i64 = expr.left;
@@ -89,15 +106,56 @@ fn kg_intern(expr:IRInst,site:i64)->i64 {
         i = i+1;
     }
     if n >= K_REGION_VALUES { return fail_at(359,site); }
-    let p:i64 = n+1;
-    var x:i64 = ir_record(p,expr,site,here(),site,0,p);
-    x = ir_define(p,expr.ty,0,p);
-    x = put(ir_batch(p)+IR_BATCH_LIFT,0);
-    if expr.ty == IR_V128 && op != IR_ARG && op != IR_READ && kg_uniform(a) && kg_uniform(b) {
-        x = put(ir_batch(p)+IR_BATCH_LIFT,LOOP_INVARIANT);
+    return kg_value(expr,site);
+}
+
+// Preserve source occurrences until reachability is known. A dead let
+// must never donate a location to an equivalent live expression.
+// Operand IDs precede their users, so the compact graph fits in place.
+fn kg_compact(root:i64)->i64 {
+    if root < 1 { return root; }
+    let n:i64 = get(C_IR_COUNT);
+    var i:i64 = 0;
+    var x:i64 = 0;
+    while i < n {
+        i = i+1;
+        x = put(ir_batch(i)+IR_BATCH_HEAD,0);
     }
-    x = put(C_IR_COUNT,n+1);
-    return p;
+    x = put(ir_batch(root)+IR_BATCH_HEAD,1);
+    while i > 0 {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_ARG || get(ir_batch(i)+IR_BATCH_HEAD) != 0 {
+            x = put(ir_batch(i)+IR_BATCH_HEAD,1);
+            if q.left != 0 { x = put(ir_batch(q.left)+IR_BATCH_HEAD,1); }
+            if q.right != 0 { x = put(ir_batch(q.right)+IR_BATCH_HEAD,1); }
+        }
+        i = i-1;
+    }
+    x = put(C_IR_COUNT,0);
+    x = put(ir_batch(0)+IR_BATCH_HEAD,0);
+    i = 1;
+    while i <= n {
+        if get(ir_batch(i)+IR_BATCH_HEAD) != 0 {
+            let q:IRInst = ir_node(i);
+            let site:i64 = ir_info(i).site;
+            let fact:IRConst = ir_known(i);
+            let a:i64 = get(ir_batch(q.left)+IR_BATCH_HEAD);
+            let b:i64 = get(ir_batch(q.right)+IR_BATCH_HEAD);
+            var id:i64 = 0;
+            if q.ty == IR_I64 && sc_operator(q.op) && get(ir_addr(a)) == IR_CONST && get(ir_addr(b)) == IR_CONST {
+                let bits:i64 = ir_evaluate(q.op,ir_node(a).data,ir_node(b).data);
+                id = kg_intern(IRInst(IR_CONST,0,0,bits,q.ty),site);
+            } else {
+                id = kg_intern(IRInst(q.op,a,b,q.data,q.ty),site);
+            }
+            if id < 0 { return id; }
+            if fact.known != 0 { x = ir_fact(id,fact.value); }
+            if q.op == IR_READ { x = put(kg_state()+KG_INPUT,ir_info(id).site); }
+            x = put(ir_batch(i)+IR_BATCH_HEAD,id);
+        }
+        i = i+1;
+    }
+    return get(ir_batch(root)+IR_BATCH_HEAD);
 }
 fn kg_begin(base:i64,row:i64)->i64 {
     let s:i64 = kg_state();
@@ -115,7 +173,7 @@ fn kg_begin(base:i64,row:i64)->i64 {
         let token:i64 = get(formal(base,i));
         var ty:i64 = IR_V128;
         if get(base+2) == 1 { ty = IR_I64; }
-        let v:i64 = kg_intern(IRInst(IR_ARG,0,0,i,ty),token);
+        let v:i64 = kg_value(IRInst(IR_ARG,0,0,i,ty),token);
         if v < 0 { return v; }
         x = kg_bind(token,v);
         if x < 0 { return x; }
@@ -179,7 +237,7 @@ fn kg_expr(depth:i64)->i64 {
         if b < 0 { return b; }
     }
     if !take(41) { return missing(); }
-    return kg_intern(IRInst(IR_VECTOR+op,a,b,imm,IR_V128),t);
+    return kg_value(IRInst(IR_VECTOR+op,a,b,imm,IR_V128),t);
 }
 fn kg_parse(base:i64,row:i64)->i64 {
     var x:i64 = kg_begin(base,row);
@@ -211,7 +269,7 @@ fn kg_parse(base:i64,row:i64)->i64 {
     if result < 0 { return result; }
     if bytes && !take(41) { return missing(); }
     if !take(59) { return missing(); }
-    return result;
+    return kg_compact(result);
 }
 
 // Resolve ties by structural order, never by the first spelling interned
@@ -221,11 +279,15 @@ fn kg_rank(p:i64)->i64 {
     if p == 0 { return 0; }
     return ir_place(p);
 }
-fn kg_before(a:i64,b:i64)->bool {
+fn kg_before(a:i64,b:i64,inputs:bool)->bool {
     let weight:i64 = get(ir_value(a)+IR_VALUE_WEIGHT)-get(ir_value(b)+IR_VALUE_WEIGHT);
     if weight != 0 { return weight > 0; }
     if kg_uniform(a) != kg_uniform(b) { return !kg_uniform(a); }
     let op:i64 = get(ir_addr(a))-get(ir_addr(b));
+    if inputs && op != 0 {
+        if get(ir_addr(a)) == IR_ARG { return true; }
+        if get(ir_addr(b)) == IR_ARG { return false; }
+    }
     if op != 0 { return op < 0; }
     let imm:i64 = get(ir_addr(a)+3)-get(ir_addr(b)+3);
     if imm != 0 { return imm < 0; }
@@ -233,7 +295,7 @@ fn kg_before(a:i64,b:i64)->bool {
     if left != 0 { return left < 0; }
     return kg_rank(get(ir_addr(a)+2)) < kg_rank(get(ir_addr(b)+2));
 }
-fn kg_mark(root:i64)->i64 {
+fn kg_mark(root:i64,inputs:bool)->i64 {
     let n:i64 = get(C_IR_COUNT);
     var x:i64 = 0;
     var i:i64 = 0;
@@ -256,7 +318,7 @@ fn kg_mark(root:i64)->i64 {
         var rank:i64 = 1;
         var j:i64 = 0;
         while j < i {
-            if kg_before((j+1),node) { rank = rank+1; }
+            if kg_before((j+1),node,inputs) { rank = rank+1; }
             j = j+1;
         }
         j = 0;

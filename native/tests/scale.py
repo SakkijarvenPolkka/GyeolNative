@@ -59,13 +59,66 @@ def wide_frames():
         bindings=''.join(f'let v{i}=seed+{i};' for i in range(n))
         arrays='var a=[0;2048];var b=[0;2048];'
         for body in (bindings+arrays,arrays+bindings):
-            src='fn main(seed:i64)->i64{'+body+f'a[0]=v0;b[2047]=seed+444;return a[0]+b[2047]+v{n-1};}}'
+            # Every binding crosses both reservations. Dead homes can now
+            # be reused and would no longer exercise a full extension.
+            read='+'.join(f'v{i}' for i in range(1,n))
+            src='fn main(seed:i64)->i64{'+body+'a[0]=v0;b[2047]=seed+444;return a[0]+b[2047]+'+read+';}'
             if n==412:
                 err=build(src,'S410')
                 span=err['span']
                 assert src[span['start']:span['end']]==('b' if body.startswith(bindings) else 'v411'),err
             else:
-                output(build(src),11,expected=[3*11+444+n-1])
+                output(build(src),11,expected=[11*n+n*(n-1)//2+11+444])
+    # Every value is read exactly once, including the old slot holding
+    # the initializer of the next binding. No extra homes are needed.
+    for n in (1024,1536,2048):
+        chain=''.join(f'let v{i+1}=v{i}+1;' for i in range(n))
+        source='fn main(seed:i64)->i64{let v0=seed;'+chain+f'return v{n};'+'}'
+        output(build(source),39,expected=[39+n])
+        info=json.loads(run(cc,'inspect',work/'t.gy','--symbols').stdout)
+        frame=info['functions'][0]['machine']
+        assert frame['validationPeak']==frame['reservedWords']==0,frame
+    # A local outside a loop must survive repeated iterations, even if
+    # there is no later textual mention after the first declaration.
+    output(build('fn main(seed:i64)->i64{var t=0;let y=seed+3;for i in 0..8{let a=y+i;let b=a*2;t+=b;}return t;}'),5,expected=[184])
+    build('fn main()->i64{let x=1;let y=2;let x=x+y;return 3;}','S302')
+    build('fn main()->i64{if true{let c=2;}let x=4;return c;}','S303')
+    # Force a probe overflow. The binding stack still resolves exact names.
+    from collections import defaultdict
+    buckets=defaultdict(list)
+    for i in range(1000000):
+        name=f'probe{i}'
+        h=0
+        for c in name.encode(): h=(131*h+c)%32768
+        group=buckets[h]
+        group.append(name)
+        if len(group)==20: break
+    assert len(group)==20
+    bindings=''.join('let '+name+'='+str(i)+';' for i,name in enumerate(group))
+    output(build('fn main()->i64{'+bindings+'return '+'+'.join(group)+';}'),expected=[190])
+    build('fn main()->i64{'+bindings+'let '+group[-1]+'=0;return 0;}','S302')
+    # The validation ABI stages every wide call before the optimizer can
+    # inline a pure callee. Report both numbers even at the exact limit.
+    fields=','.join('p%d'%i for i in range(9))
+    tiny=f'fn sum9({fields}:i64)->i64{{return '+fields.replace(',','+')+';}'
+    arrays='var a=[0;1500];var b=[0;1500];var c=[0;1468];'
+    src=tiny+'fn main(x:i64)->i64{'+arrays+'return sum9(x,1,2,3,4,5,6,7,8);}'
+    output(build(src),60,expected=[96])
+    report=json.loads(run(cc,'inspect',work/'t.gy','--symbols').stdout)
+    machine=next(v['machine'] for v in report['functions'] if v['name']=='main')
+    query=json.loads(run(cc,'query',work/'t.gy','--function','main').stdout)
+    assert query['symbol']['machine']==machine,query['symbol']
+    assert machine['ir']['inlinedCalls']==1 and machine['reservedWords']==4471,machine
+    for key,value in [('validationPeak',4480),('frameLimit',4480),('remainingBeforeOptimization',0),
+                      ('argumentStaging',9),('finalReserved',4471)]:
+        assert machine[key]==value,machine
+    build(src.replace(';1468]',';1469]'),'S410')
+    # Wide arguments are evaluated once, in order, even when a parameter
+    # has no use in the inlined body.
+    first=tiny[:tiny.index('return')]+'return p0+p8;}'
+    marks=','.join(f'tick({i})' for i in range(9))
+    side='fn tick(i:i64)->i64{print(i);return i;}'
+    output(build(first+side+'fn main()->i64{return sum9('+marks+');}'),expected=[*range(9),8])
     # The ninth argument is itself a wide call. Observe the full order.
     mark='fn mark(x:i64)->i64{print(x);return x;}'
     ids=','.join(f'p{i}' for i in range(9))

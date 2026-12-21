@@ -45,6 +45,12 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
         assert span(src,d)=='ree'
         assert check(src,True)['diagnostics']==[d]
     assert results[0]==results[1]
+    # Reusing a home does not end the declaration's lexical scope.
+    chain=''.join(f'let saved{i}={i};' for i in range(1500))
+    names(check(start+a+chain+b+'return ree;}'),['red','ref'],[True,True])
+    names(check(start+'if false {'+a+'let inner=5;}'+b+'return ree;}'),['ref'],[True])
+    names(check(start+a+'let spare=8;if false {'+b+'let t=1;}return ree;}'),['red'],[True])
+    names(check(start+'let red=3.0;let saved=8;'+b+'return ree;}'),['ref','red'],[True,False])
     src=start+'let red=false;'+b+'return ree;}'
     names(check(src),['ref','red'],[True,False])
     names(check(src.replace('return ree;', 'let ok:bool=ree;return 0;')),['red','ref'],[True,False])

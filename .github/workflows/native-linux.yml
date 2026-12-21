@@ -1,7 +1,7 @@
 name: Gyeol native Linux x64
 on:
   push:
-    branches: [native-next, preview16-verify, preview21-seed]
+    branches: [native-next, preview22-quality]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -24,7 +24,7 @@ jobs:
           ref: e3df2bb4264f17ffe72eb89094cdd38acadde598
           path: baseline
           persist-credentials: false
-      - name: Get the previous preview for cross-host regression checks
+      - name: Get the pinned Preview 14 cross-host control
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: 24849fc990c5746cbe8cc511a348668049ec1367
@@ -48,38 +48,24 @@ jobs:
           ref: f420e85eed9223ae01ab482e6c97eb7309af7aec
           path: stable
           persist-credentials: false
-      - name: Bootstrap the current compiler with the released Preview 20 compiler
+      - name: Build from the released Preview 21 compiler without a bridge
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.20-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.21-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/$rel.zip" -o "$t/prev.zip"
-          echo 'eb0142e2ab5342fffe6a808611cd5fbf965369740bb0a68db3c9dc904afebfed  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/$rel.zip" -o "$t/prev.zip"
+          echo '8cf5d30385c6f57dc902b40b8d4c3e0a77e2d1627af5d8ffd589b7a642473e81  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
-          prev=$t/$rel/native
-          mkdir -p "$t"/stage/{platform,src,host} build
-          cp platform/{sources.txt,abi.gy} "$t/stage/platform/"
-          cp src/*.gy "$t/stage/src/"
-          cp "$prev"/platform/{words.txt,targets.gyt} "$t/stage/platform/"
-          cp "$prev/host/programs.gyt" "$t/stage/host/"
-          # The last pre-migration assembler reads two legacy tables.
-          # Only redirect the filenames that its resulting CLI will open.
-          for n in linux windows; do
-            sed -e 's|platform/targets\.gyt|host/program.gya|g' -e 's|host/programs\.gyt|host/services.gya|g' \
-              "$prev/host/$n.gya" > "$t/stage/host/$n.gya"
-          done
-          (
-            cd "$t/stage"
-            env -i "$prev/build/gyeol-linux-x64" rebuild -o "$t/transition-linux-x64"
-            env -i "$prev/build/gyeol-linux-x64" rebuild -o "$t/transition.exe" --target windows-x64
-          )
-          env -i "$t/transition-linux-x64" rebuild -o "$t/stage1"
+          mkdir -p build
+          install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
+          install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
+          env -i build/prev rebuild -o "$t/stage1"
           env -i "$t/stage1" rebuild -o build/gyeol-linux-x64
           env -i build/gyeol-linux-x64 rebuild -o "$t/stage3"
           cmp "$t/stage3" build/gyeol-linux-x64
-          sha256sum "$t/transition-linux-x64" "$t/transition.exe" "$t/stage1" "$t/stage3"
+          sha256sum build/prev build/prev-seed "$t/stage1" "$t/stage3"
       - name: Rebuild from the Gyeol seed using only text inputs and an empty environment
         shell: bash
         run: |
@@ -90,8 +76,9 @@ jobs:
           cp host/*.gya "$t/host/"
           cp platform/{words.txt,sources.txt,abi.gy} "$t/platform/"
           cp seed/sources.txt "$t/seed/"
-          env -i build/gyeol-linux-x64 rebuild-seed -o build/first
+          env -i build/prev-seed rebuild-seed -o build/first
           env -i build/first rebuild-seed -o "$t/gyeol-seed-linux-x64"
+          cmp build/first "$t/gyeol-seed-linux-x64"
           host=$PWD/build/gyeol-linux-x64
           (
             cd "$t"
@@ -112,6 +99,23 @@ jobs:
           python3 -I -B -S tests/link_kernels.py --out build/linked-linux --luma --mutations --all-pixels
           sha256sum build/portable/gyeol-linux-x64 build/portable/gyeol.exe build/linked-linux/{rgba8,affine,offset,luma}.o
           cat build/linked-linux/measurements.json
+      - name: Run an independent PNG reader and compare against Cairo
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! pkg-config --exists cairo libpng; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libcairo2-dev libpng-dev
+          fi
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/golang/go/go1.23.0/src/image/png/testdata/pngsuite/basn6a08.png" -o build/alpha.png
+          echo '756a03364c02e3c9f85d6f4029eb3cef2488c081dc537d46e102bebcb9e02732  build/alpha.png' | sha256sum --check
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Ibuild/linked-linux tests/check_png.c \
+            build/linked-linux/rgba8.o $(pkg-config --cflags --libs cairo libpng) -o build/png_check
+          build/png_check build/alpha.png
+      - name: Compare ordinary byte loops with the previous release and C
+        run: |
+          python3 -I -B -S bench/memory.py --previous build/prev --out build/memory.json
+          python3 -I -B -S -c 'import json; print(json.dumps({"ordinaryMemory":json.load(open("build/memory.json"))}))'
       - name: Build the pinned reference compilers
         run: |
           for tree in baseline previous review peer stable

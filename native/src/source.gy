@@ -226,21 +226,19 @@ fn binding(slot: i64) -> i64 {
     if slot < 0 || slot >= N_LOCAL_BINDINGS { return -K_INVALID_ROW; }
     return A_LOCAL_BINDINGS + slot * W_LOCAL_BINDINGS;
 }
-fn name_slot(name:i64, space:i64) -> i64 {
-    var p: i64 = pos(name);
-    let end: i64 = token_end(name);
-    var index: i64 = 0;
+fn hash_identifier(name:i64,seed:i64,size:i64)->i64 {
+    var p:i64 = pos(name);
+    let end:i64 = token_end(name);
+    var index:i64 = seed;
     while p < end {
-        index = (index * 131 + peek(p)) % N_FUNCTION_NAMES;
-        p = p + 1;
+        index = (index*131+peek(p)) % size;
+        p = p+1;
     }
-    if space != 0 {
-        p = pos(space);
-        while p < token_end(space) {
-            index = (index * 131 + peek(p)) % N_FUNCTION_NAMES;
-            p = p + 1;
-        }
-    }
+    return index;
+}
+fn name_slot(name:i64, space:i64) -> i64 {
+    var index:i64 = hash_identifier(name,0,N_FUNCTION_NAMES);
+    if space != 0 { index = hash_identifier(space,index,N_FUNCTION_NAMES); }
     while get(A_FUNCTION_NAMES + index) != 0 {
         let id: i64 = get(A_FUNCTION_NAMES + index) - 1;
         if is_namespace(space, get(signature(id) + 22)) && same(name, get(signature(id))) { return A_FUNCTION_NAMES + index; }
@@ -248,11 +246,65 @@ fn name_slot(name:i64, space:i64) -> i64 {
     }
     return A_FUNCTION_NAMES + index;
 }
-fn find_local(name: i64) -> i64 {
-    var n: i64 = get(C_ACTIVE_LOCALS);
+// Each row records the function epoch, last possible use and the physical
+// home. Retired homes reuse that field for a negative type and link the
+// fourth field to earlier retired names visible for spelling diagnostics.
+// The final reference has the declaration spelling. An extra mention of that
+// spelling can only extend a lifetime. A full probe falls back to the
+// binding stack for lookup and pins the home for the rest of the scope.
+fn local_name(name:i64)->i64 {
+    if tk(name) != 1 { return 0; }
+    let epoch:i64 = get(C_LOCAL_EPOCH);
+    if epoch == 0 { return 0; }
+    var index:i64 = hash_identifier(name,0,N_LOCAL_NAMES);
+    var probes:i64 = 0;
+    while probes < 16 {
+        let cell:i64 = region_row(Region(A_LOCAL_NAMES,N_LOCAL_NAMES,W_LOCAL_NAMES),index);
+        if get(cell) != epoch {
+            var x:i64 = put(cell,epoch);
+            x = put(cell+1,name);
+            x = put(cell+2,-1);
+            return cell;
+        }
+        if same(name,get(cell+1)) { return cell; }
+        index = (index+1)%N_LOCAL_NAMES;
+        probes = probes+1;
+    }
+    return 0;
+}
+fn local_names(base:i64)->i64 {
+    var x:i64 = put(C_ACTIVE_LOCALS,0);
+    x = put(C_SCOPE_FLOOR,0);
+    x = put(C_RETIRED_NAMES,0);
+    x = put(C_VIEW_HEAD,0);
+    x = put(C_LOCAL_EPOCH,get(C_LOCAL_EPOCH)+1);
+    var i:i64 = get(base+3);
+    let end:i64 = get(base+23);
+    while i <= end {
+        if tk(i) == 1 {
+            let cell:i64 = local_name(i);
+            if cell != 0 { x = put(cell+1,i); }
+        }
+        i = i+1;
+    }
+    return 0;
+}
+fn last_mention(name:i64)->i64 {
+    let cell:i64 = local_name(name);
+    if cell == 0 { return get(C_END_TOKEN); }
+    return get(cell+1);
+}
+fn find_local(name:i64)->i64 {
+    let cell:i64 = local_name(name);
+    var n:i64 = get(C_ACTIVE_LOCALS);
+    if cell != 0 {
+        let id:i64 = get(cell+2);
+        if id >= 0 && id < n && same(name,get(binding(id))) { return id; }
+        return -1;
+    }
     while n > 0 {
-        n = n - 1;
-        if same(name, get(binding(n))) { return n; }
+        n = n-1;
+        if same(name,get(binding(n))) { return n; }
     }
     return -1;
 }

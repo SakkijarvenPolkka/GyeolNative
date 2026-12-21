@@ -1,0 +1,52 @@
+// Whole-program comparison with memory.c, including buffer initialization.
+fn fill(src:[]mut u8)->unit {
+    for i in 0..array_len(src) {
+        src[i] = (37*i + (i >> 3)) & 255;
+    }
+}
+fn sum(src:[]u8)->i64 {
+    var total = 0;
+    for i in 0..array_len(src) {
+        total += src[i];
+    }
+    return total;
+}
+fn transform(dst:[]mut u8, src:[]u8)->i64 {
+    var total = 0;
+    for i in 0..array_len(dst) {
+        dst[i] = (src[i] + (i & 31)) & 255;
+        total += dst[i];
+    }
+    return total;
+}
+fn checksum(src:[]u8)->i64 {
+    var h = 2166136261;
+    for i in 0..array_len(src) {
+        h = ((h ^ src[i]) * 16777619) & 4294967295;
+    }
+    return h;
+}
+fn find(src:[]u8, value:i64)->i64 {
+    for i in 0..array_len(src) {
+        if src[i] == value { return i; }
+    }
+    return -1;
+}
+fn main(n, rounds, mode:i64)->i64 {
+    let src = bytes(n);
+    fill(src);
+    var total = 0;
+    if mode == 0 {
+        for r in 0..rounds { total += sum(src); }
+    } else if mode == 1 {
+        let dst = bytes(n);
+        for r in 0..rounds { total += transform(dst,src); }
+    } else if mode == 2 {
+        for r in 0..rounds { total += checksum(src); }
+    } else {
+        for i in 0..array_len(src) { src[i] = src[i] & 127; }
+        src[n-1] = 255;
+        for r in 0..rounds { total += find(src,255); }
+    }
+    return total;
+}

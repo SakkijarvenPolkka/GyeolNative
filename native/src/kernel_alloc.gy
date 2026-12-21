@@ -26,8 +26,10 @@ fn ka_pressure(site:i64,limit:i64)->i64 {
     x = put(C_SPAN_END,local_offset(token_end(site)));
     x = put(C_EXPECTED_TYPE,limit);
     x = put(C_ACTUAL_TYPE,limit+1);
-    x = put(C_ERROR_FORM,7);
     let s:i64 = kg_state();
+    var form:i64 = 7;
+    if get(s+KG_ROW) == 0 && get(get(s+KG_BASE)+2) == IR_I64 { form = 8; }
+    x = put(C_ERROR_FORM,form);
     var stage:i64 = 0;
     if get(s+KG_ROW) != 0 {
         stage = 1;
@@ -238,6 +240,10 @@ fn ka_run(uniform:bool,input:i64)->i64 {
     let n:i64 = get(kg_state()+KG_LENGTH);
     var x:i64 = scan_values(1,n,RegisterPolicy(0,0,0,false,uniform,input));
     if x < 0 { return x; }
+    return ka_issue(uniform,n);
+}
+fn ka_issue(uniform:bool,n:i64)->i64 {
+    var x:i64 = 0;
     var i:i64 = 1;
     while i <= n {
         let id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
@@ -262,11 +268,13 @@ fn ka_return_reg()->i64 {
 fn ka_leaf(base:i64)->i64 {
     return ka_schedule_leaf(base,kg_parse(base,0));
 }
-fn ka_schedule_leaf(base:i64,result:i64)->i64 {
-    if result < 0 { return result; }
-    var x:i64 = kg_mark(result);
-    let fits:bool = ka_fit(result,false);
-    // If no schedule fits, allocation reports the actual conflicting definitions.
+// The instruction multiset is fixed after interning. On a scalar leaf
+// every extra two-address copy and return-register move costs three bytes.
+// Compare complete placements before emitting a single instruction.
+fn ka_place_leaf(base:i64,result:i64,inputs:bool,required:bool)->i64 {
+    var x:i64 = kg_mark(result,inputs);
+    if !ka_fit(result,false) && !required { return N_IR_INSTRUCTIONS; }
+    x = alloc_clear(ka_file());
     // Every used input arrives live at function entry, including one
     // whose first use appears late in the schedule.
     var arg:i64 = 0;
@@ -277,9 +285,38 @@ fn ka_schedule_leaf(base:i64,result:i64)->i64 {
         }
         arg = arg+1;
     }
-    x = ka_run(false,0);
+    let n:i64 = get(kg_state()+KG_LENGTH);
+    x = scan_values(1,n,RegisterPolicy(0,0,0,false,false,0));
     if x < 0 { return x; }
-    let out:i64 = get(ir_value(result)+IR_VALUE_PLACE);
+    var copies:i64 = 0;
+    if ir_place(result) != ka_return_reg() { copies = 1; }
+    var i:i64 = 1;
+    while i <= n {
+        let id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
+        let q:IRInst = ir_node(id);
+        if q.left != 0 && ir_place(id) != ir_place(q.left) && (q.right == 0 || ir_place(id) != ir_place(q.right)) {
+            copies = copies+1;
+        }
+        i = i+1;
+    }
+    return copies;
+}
+fn ka_schedule_leaf(base:i64,result:i64)->i64 {
+    if result < 0 { return result; }
+    let scalar:bool = get(base+2) == IR_I64;
+    let first:i64 = ka_place_leaf(base,result,false,!scalar);
+    if first < 0 { return first; }
+    if scalar && first != 0 {
+        let second:i64 = ka_place_leaf(base,result,true,false);
+        if second < 0 { return second; }
+        if second >= first {
+            let restore:i64 = ka_place_leaf(base,result,false,true);
+            if restore < 0 { return restore; }
+        }
+    }
+    let status:i64 = ka_issue(false,get(kg_state()+KG_LENGTH));
+    if status < 0 { return status; }
+    let out:i64 = ir_place(result);
     if out != ka_return_reg() { return ka_emit(IR_MOVE,ka_return_reg(),out,0,get(kg_state()+KG_RETURN)); }
     return 0;
 }

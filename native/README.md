@@ -1,16 +1,18 @@
 # Gyeol · Easy Assembly for x86-64
 
-**0.2.0-preview.21-dev** · [Seed and scope](docs/preview21.md) · [Preview 21 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.21-dev) · [MIT](LICENSE)
+**0.2.0-preview.22-dev** · [Changes](docs/changes.md) · [Preview 22 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.22-dev) · [MIT](LICENSE)
 
 Gyeol compiles x86-64 programs for Linux and Windows. A function can specify both its result over a finite input domain and limits on its machine code. The compiler checks the completed bytes. A failed check explains the violation before an output file is created. A program can call the function directly or export it as a System V AMD64 ELF object for an external caller.
 
-Preview 21 includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. Use an existing Gyeol executable to start from the source-only archive.
+Preview 22 emits ordinary byte access inline and schedules straight-line byte loops. It reports both the frame space required during validation and the final reservation. Use `check-many A.gy B.gy --json` to check a module. Add `--fix-suggestions` for bounded diagnostic recovery.
+
+The distribution includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. Use an existing Gyeol executable to start from the source-only archive.
 
 Ordinary functions can pass more than eight arguments and keep more than 32 locals alive. Arrays, extra bindings and wide calls share a checked 4,480-word extension per activation. Entry points and kernel ABIs retain their existing signatures.
 
 ## Run your first program
 
-Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [build the seed](#build-from-source) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted seed](docs/selfhost.md) first. The CLI creates new files only. Use fresh output names when repeating commands.
 
 **Windows x64 · PowerShell**
 
@@ -77,9 +79,9 @@ cc=./build/gyeol-linux-x64
 
 The application prints `181`. The ELF object exports `swap_components` without application startup or a Gyeol runtime. A single symbol table drives both outputs. A module without `main` can be checked, queried, inspected, extracted and exported. The application build requires `main`.
 
-* [Core module and memory rules](docs/core19.md) cover byte views, ownership, bounds and the scalar profile.
+* [Core module and memory rules](docs/memory.md) cover byte views, ownership, bounds and the scalar profile.
 * [Machine and buffer ABI](docs/kernel-abi.md) documents SIMD layouts, native calling conventions, proof budgets and C interop.
-* [Preview 19](docs/preview20.md) describes what is checked, which paths share code and what remains separate.
+* [The backend guide](docs/backend.md) describes what is checked, which paths share code and what remains separate.
 
 ## Choose a reference formula
 
@@ -91,6 +93,10 @@ The application prints `181`. The ELF object exports `swap_components` without a
 | [Small compiler](examples/contract_compiler.gy) | Translate separate postfix formulas for a reference and a body, mapping diagnostics to original UTF-8 bytes |
 
 An exhaustive result concerns the stated formula and input domain. The machine limits apply to the byte interval named by the report. Neither test predicts runtime or proves that a formula expresses the intended behavior. Unverified arithmetic remains explicitly unverified.
+
+## Compare complete memory loops
+
+The source distribution includes [ordinary Gyeol loops](bench/memory.gy) and [C controls](bench/memory.c) for summation, transformation, checksum and search. From the source tree with a compiler in `build/`, use `python3 -I -B -S bench/memory.py --out build/memory.json`. Include `--previous PATH` for a previous executable. Each measurement includes allocation and initialization. The report records raw ticks, invocation order and the static scheduling decisions. See [the workload and limits](docs/changes.md).
 
 ## Optional C++ comparison on Linux
 
@@ -153,4 +159,4 @@ python3 -I -B -S tests/link_kernels.py --out build/measure --luma --mutations --
 
 The [pixel sweep](tests/check_pixels.c) covers every RGBA value at four vector positions and three tail positions. It does not enumerate all joint combinations of neighboring pixels. The [RGB check](tests/check_luma.c) sweeps the three independent color channels.
 
-[Language catalog](GPT.md) · [Editing](docs/editing.md) · [Generated IR](docs/target-v1.md) · [Roadmap](docs/next.md) · [Previous release](docs/preview19.md)
+[Language catalog](GPT.md) · [Editing](docs/editing.md) · [Generated IR](docs/target-v1.md) · [Roadmap](docs/next.md) · [Earlier releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases)

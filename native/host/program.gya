@@ -1,6 +1,6 @@
 # Shared CLI text. > joins literal lines. | emits a newline.
 line spec-json spec-json-end
->{"name":"Gyeol","version":"0.2.0-preview.21-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]",
+>{"name":"Gyeol","version":"0.2.0-preview.22-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]",
 >"[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
 >"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)"],"grammar":["program = sourceUnit, {sourceUnit} ;","function = [identity], [intent],
 > [\"@tailrec\"], [contracts], \"fn\", name, \"(\", [param,{\",\",param}], \")\", [\"->\",result], functionBody ;","param = name,{\",\",name},\":\",type ;",
@@ -110,7 +110,8 @@ line spec-json spec-json-end
 >"Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable re
 >quirement rejects every artifact. Execution time is measured separately.","Use bytes(n) for zero-filled byte storage,
 > array_len(view) for its size and view[i] for checked byte access. Pass []mut u8 or []u8 to synchronous functions. Views cannot escape the owner. R007 repo
->rts an invalid index or a write outside 0..255. General views may alias.","No independent source file or function quota applies. The null entries in limits
+>rts an invalid index or a write outside 0..255. General views may alias. Byte storage shares the collection arena. When all aliases have expired a suffix
+> of byte allocations can be reused.","No independent source file or function quota applies. The null entries in limits
 > leave source, token, name, code, host argument size and storage budgets in force. A source boundary occupies one byte.",
 >"Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R
 >008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header."],
@@ -132,7 +133,7 @@ line spec-json spec-json-end
 >"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,"fields":16,"vectorElements":1048576,"mapEntries":196608,
 >"collectionArenaBytes":33554432,"constants":1024,"recordArrayPayloadWords":2048},"cli":{"both":["--version","--help","spec --json","capabilities --json",
 >"context --budget N","stdlib --json","examples --compact","explain array","explain S305","check FILE [--json [--fix-suggestions]]",
->"check --export FILE [--json]","check-many FILE ... [--json --fix-suggestions]","build FILE -o NEW [--timed] [--target OS]",
+>"check --export FILE [--json]","check-many FILE ... [--json [--fix-suggestions]]","build FILE -o NEW [--timed] [--target OS]",
 >"build-many [--timed] -o NEW FILE ... [--target OS]","object|header|proof FILE.gy -o NEW","ir-pack|ir-dump FILE -o NEW","rebuild -o NEW [--target OS]",
 >"rebuild-seed -o NEW [--target OS]","rebuild-history -o NEW.exe","inspect FILE ... [--symbols] [--json]","query FILE ... --function NAME|@ID",
 >"extract FILE ... --function NAME|@ID"],"windowsOnly":["run FILE [i64 ...]","run-text FILE [TEXT ...]","test FILE ..."],
@@ -140,7 +141,9 @@ line spec-json spec-json-end
 >form sources.","--timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.",
 >"context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.",
 >"inspect reports machine byte intervals after a successful check. The offsetBasis identifies the executable or relocatable object. A module without main re
->ports object offsets for exported symbols and no body interval for unexported helpers. reservedWords counts per-frame aggregate storage.",
+>ports object offsets for exported symbols and no body interval for unexported helpers. reservedWords and finalReserved count the emitted frame extension
+> in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals
+> frameLimit minus validationPeak.",
 >"query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without
 > an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.",
 >"Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build
@@ -158,7 +161,8 @@ line spec-json spec-json-end
 > then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and exte
 >rnal entry points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),
 >x2) } uses input positions. Declare inclusive rangeN: LOW HIGH in @machine_contract for every input within -32768..65535. The product must fit 65536 cases.
-> The reference uses signed 32-bit intermediate and result bounds. The decoder evaluates the actual 64-bit register operations.",
+> The scalar reference requires signed 64-bit intermediates and results. Overflow or division by zero rejects the proof. The decoder evaluates the actual
+> 64-bit register operations.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
 >. The compiler generates a 16-byte loop and an element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,
@@ -169,7 +173,7 @@ line spec-json spec-json-end
 > formula. By default at most 16 bits per output are allowed. An explicit budget of 8,
 > 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object,
 > header and proof export the same contracted System V AMD64 functions. Other functions in the module are checked and stay private. A byte kernel has type (
->*mut u8,usize)->i32. An external caller owns the storage. See docs/core19.md and docs/kernel-abi.md.",
+>*mut u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.",
 >"scope":"proof covers the entire exported symbol through RET, including in-place guards, body and tails. Implicit return-address access,
 > call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover caller loops.",
 >"sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output,
@@ -219,11 +223,11 @@ line spec-json spec-json-end
 >\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | uint | (\"ad
 >d\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"]}
 line caps-json caps-json-end
->{"version":"0.2.0-preview.21-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
+>{"version":"0.2.0-preview.22-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
 >"[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
 >"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)"],"cli":{"both":["--version","--help","spec --json","capabilities --json","context --budget N",
 >"stdlib --json","examples --compact","explain array","explain S305","check FILE [--json [--fix-suggestions]]","check --export FILE [--json]",
->"check-many FILE ... [--json --fix-suggestions]","build FILE -o NEW [--timed] [--target OS]","build-many [--timed] -o NEW FILE ... [--target OS]",
+>"check-many FILE ... [--json [--fix-suggestions]]","build FILE -o NEW [--timed] [--target OS]","build-many [--timed] -o NEW FILE ... [--target OS]",
 >"object|header|proof FILE.gy -o NEW","ir-pack|ir-dump FILE -o NEW","rebuild -o NEW [--target OS]","rebuild-seed -o NEW [--target OS]",
 >"rebuild-history -o NEW.exe","inspect FILE ... [--symbols] [--json]","query FILE ... --function NAME|@ID","extract FILE ... --function NAME|@ID"],
 >"windowsOnly":["run FILE [i64 ...]","run-text FILE [TEXT ...]","test FILE ..."],"notes":["Windows output uses .exe. Never overwrite a build destination. Ru
@@ -231,7 +235,9 @@ line caps-json caps-json-end
 >"--timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.",
 >"context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.",
 >"inspect reports machine byte intervals after a successful check. The offsetBasis identifies the executable or relocatable object. A module without main re
->ports object offsets for exported symbols and no body interval for unexported helpers. reservedWords counts per-frame aggregate storage.",
+>ports object offsets for exported symbols and no body interval for unexported helpers. reservedWords and finalReserved count the emitted frame extension
+> in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals
+> frameLimit minus validationPeak.",
 >"query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without
 > an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.",
 >"Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build
@@ -245,7 +251,8 @@ line caps-json caps-json-end
 > then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and exte
 >rnal entry points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),
 >x2) } uses input positions. Declare inclusive rangeN: LOW HIGH in @machine_contract for every input within -32768..65535. The product must fit 65536 cases.
-> The reference uses signed 32-bit intermediate and result bounds. The decoder evaluates the actual 64-bit register operations.",
+> The scalar reference requires signed 64-bit intermediates and results. Overflow or division by zero rejects the proof. The decoder evaluates the actual
+> 64-bit register operations.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
 >. The compiler generates a 16-byte loop and an element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,
@@ -256,7 +263,7 @@ line caps-json caps-json-end
 > formula. By default at most 16 bits per output are allowed. An explicit budget of 8,
 > 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object,
 > header and proof export the same contracted System V AMD64 functions. Other functions in the module are checked and stay private. A byte kernel has type (
->*mut u8,usize)->i32. An external caller owns the storage. See docs/core19.md and docs/kernel-abi.md.",
+>*mut u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.",
 >"scope":"proof covers the entire exported symbol through RET, including in-place guards, body and tails. Implicit return-address access,
 > call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover caller loops.",
 >"sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output,
@@ -319,7 +326,7 @@ line examples-json examples-json-end
 >ge1: 0 31 range2: 0 63\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()
 >->i64 {\n    return affine(12, 3, 5);\n}","output":"41"}]
 message guide guide-end
-|Gyeol 0.2.0-preview.21-dev
+|Gyeol 0.2.0-preview.22-dev
 >Program: check FILE --json. Export: check --export FILE --json (no output file); proof FILE -o NEW.json. Keep @spec (arithmetic) and @machine_contract (mac
 |hine limits).
 |@spec { result: add(mul(x0, x1), x2) }
@@ -392,7 +399,8 @@ message guide guide-end
 > then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and exte
 >rnal entry points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),
 >x2) } uses input positions. Declare inclusive rangeN: LOW HIGH in @machine_contract for every input within -32768..65535. The product must fit 65536 cases.
-> The reference uses signed 32-bit intermediate and result bounds. The decoder evaluates the actual 64-bit register operations.",
+> The scalar reference requires signed 64-bit intermediates and results. Overflow or division by zero rejects the proof. The decoder evaluates the actual
+> 64-bit register operations.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
 >. The compiler generates a 16-byte loop and an element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,
@@ -403,7 +411,7 @@ message guide guide-end
 > formula. By default at most 16 bits per output are allowed. An explicit budget of 8,
 > 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object,
 > header and proof export the same contracted System V AMD64 functions. Other functions in the module are checked and stay private. A byte kernel has type (
->*mut u8,usize)->i32. An external caller owns the storage. See docs/core19.md and docs/kernel-abi.md.",
+>*mut u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.",
 >"scope":"proof covers the entire exported symbol through RET, including in-place guards, body and tails. Implicit return-address access,
 > call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover caller loops.",
 >"sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output,
@@ -486,6 +494,246 @@ message guide guide-end
 |formula | "pcm16","sample",":",formula ;
 >formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | uint | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor"),"(",
 >formula,",",formula,")" ;
+# Contiguous output messages. The bootstrap verifier checks their names
+# and order against the corresponding Gyeol constants.
+message phrase-result past-result
+>],"arithmetic":"exhaustive","spec":{"result":"
+message phrase-cases past-cases
+>","cases":
+message phrase-x64-evidence past-x64-evidence
+>,"evidence":"decoded-x86-64"
+message phrase-result-end past-result-end
+>,"domain":"inputRanges"},"performance":"unmeasured"}
+message phrase-layout past-layout
+>],"arithmetic":"exhaustive","spec":{"layout":"
+message phrase-sample past-sample
+>,"sample":"
+message phrase-samples past-samples
+>,"independentSamples":true
+message phrase-rgb past-rgb
+>,"rgb":"
+message phrase-alpha past-alpha
+>","alpha":"
+message phrase-pixels past-pixels
+>,"independentPixels":true,"independentChannels":true
+message phrase-lanes past-lanes
+>,"lanes":[
+message phrase-lane-bits past-lane-bits
+>],"laneBits":
+message phrase-lane-masks past-lane-masks
+>,"inputLaneMasks":[
+message phrase-groups past-groups
+>],"independentGroups":true
+message phrase-bits past-bits
+>,"domainBits":
+message phrase-per-path past-per-path
+>,"casesPerPath":
+message phrase-paths past-paths
+>,"paths":[16,
+message phrase-masks past-masks
+>],"inputMasks":{"16":[
+message phrase-mask-separator past-mask-separator
+>],"
+message phrase-mask-open past-mask-open
+>":[
+message phrase-simd-end past-simd-end
+>]},"evidence":"decoded-sse2"},"performance":"unmeasured"}
+message phrase-text past-text
+>.text
+message phrase-symtab past-symtab
+>.symtab
+message phrase-strtab past-strtab
+>.strtab
+message phrase-shstrtab past-shstrtab
+>.shstrtab
+message phrase-stack past-stack
+>.note.GNU-stack
+message phrase-loop-bodies past-loop-bodies
+>,"loopBodies":[
+message phrase-stride past-stride
+>{"stride":
+message phrase-instructions past-instructions
+>,"instructions":
+message phrase-bytes past-bytes
+>,"bytes":
+message phrase-symbol past-symbol
+>{"symbol":"
+message phrase-offset past-offset
+>","offset":
+message phrase-hex past-hex
+>,"hex":"
+message phrase-scope past-scope
+>","proof":{"scope":"function","bytes":
+message phrase-stack-bytes past-stack-bytes
+>,"stackBytes":
+message phrase-branches past-branches
+>,"branches":
+message phrase-heap past-heap
+>,"heapAllocations":
+message phrase-calls past-calls
+>,"calls":
+message phrase-spills past-spills
+>,"spills":
+message phrase-simd past-simd
+>,"simdInstructions":
+message phrase-max-bytes past-max-bytes
+>,"maxBytes":
+message phrase-max-branches past-max-branches
+>,"maxBranches":
+message phrase-require-simd past-require-simd
+>,"requireSimd":
+message phrase-true past-true
+>true
+message phrase-false past-false
+>false
+message phrase-loops past-loops
+>,"loops":
+message phrase-targets past-targets
+>,"verifiedBranchTargets":
+message phrase-vector-loops past-vector-loops
+>,"vectorLoops":
+message phrase-memory past-memory
+>},"memory":{"slice":"inplace","lengthMultiple":
+message phrase-bounds past-bounds
+>,"bounds":"checked strides","allocation":"caller"
+message phrase-ranges past-ranges
+>},"inputRanges":[
+message phrase-argument past-argument
+>{"argument":
+message phrase-min past-min
+>,"min":
+message phrase-max past-max
+>,"max":
+message phrase-debug past-debug
+>,"check":"GYEOL_DEBUG header"}
+message phrase-unchecked past-unchecked
+>],"arithmetic":"unverified","performance":"unmeasured"}
+message phrase-includes past-includes
+|#pragma once
+|#include <stddef.h>
+|#include <stdint.h>
+|#include <emmintrin.h>
+message phrase-platforms past-platforms
+|#if defined(_WIN32) && !defined(__clang__) && !defined(__GNUC__)
+|#error System V AMD64 ABI required
+|#endif
+message phrase-linkage past-linkage
+|#define GYEOL_SYSV __attribute__((sysv_abi))
+|#ifdef __cplusplus
+|extern "C" {
+|#endif
+message phrase-format past-format
+>{"format":"ELF64","abi":"sysv-amd64","objectBytes":
+message phrase-exports past-exports
+>,"exports":[
+message phrase-unlink past-unlink
+|#ifdef __cplusplus
+|}
+|#endif
+|#undef GYEOL_SYSV
+message phrase-close past-close
+|]}
+message phrase-i64 past-i64
+>int64_t
+message phrase-int past-int
+>int
+message phrase-u32 past-u32
+>uint32_t
+message phrase-xmm past-xmm
+>__m128i
+message phrase-view past-view
+>uint8_t *data, size_t byte_len
+message phrase-argument-name past-argument-name
+>gyeol_a
+message phrase-sysv past-sysv
+>GYEOL_SYSV
+message phrase-semicolon past-semicolon
+|;
+message phrase-validator past-validator
+>static inline int gyeol_valid_
+message phrase-begin past-begin
+| {
+message phrase-check64 past-check64
+>  if ((uint64_t)
+message phrase-check32 past-check32
+>  if ((uint32_t)
+message phrase-unpack past-unpack
+>  { uint16_t v[8]; __builtin_memcpy(v,&gyeol_a
+message phrase-each past-each
+|,16);
+>    for (unsigned j=0;j<8;++j) if ((uint32_t)v[j]
+message phrase-above past-above
+>u >
+message phrase-valid-end past-valid-end
+>u) return 0;
+message phrase-brace past-brace
+> }
+message phrase-unused past-unused
+>  (void)gyeol_a
+message phrase-wrapper past-wrapper
+|  return 1;
+|}
+|#ifdef GYEOL_DEBUG
+>static inline
+message phrase-checked past-checked
+>GYEOL_SYSV gyeol_checked_
+message phrase-check-valid past-check-valid
+| {
+>  if (!gyeol_valid_
+message phrase-trap past-trap
+|) __builtin_trap();
+>  return
+message phrase-forward past-forward
+|;
+|}
+>#define
+message phrase-macro past-macro
+> gyeol_checked_
+message phrase-endif past-endif
+|
+|#endif
+message phrase-arguments past-arguments
+>R002 arguments
+message phrase-range past-range
+>R008
+message phrase-divide past-divide
+>R001
+message phrase-capacity past-capacity
+>R014
+message phrase-region past-region
+>R007
+message phrase-range-text past-range-text
+> input outside contract
+message phrase-divide-text past-divide-text
+> divide by zero
+message phrase-capacity-text past-capacity-text
+> out of memory
+message phrase-region-text past-region-text
+> invalid region
+message phrase-kernel32 past-kernel32
+>kernel32
+message phrase-shell32 past-shell32
+>shell32
+message phrase-dll past-dll
+>.dll
+message phrase-command past-command
+>GetCommandLineW
+message phrase-std-handle past-std-handle
+>GetStdHandle
+message phrase-write past-write
+>WriteFile
+message phrase-exit past-exit
+>ExitProcess
+message phrase-query past-query
+>QueryPerformanceCounter
+message phrase-counter past-counter
+>QueryPerformanceFrequency
+message phrase-allocate past-allocate
+>VirtualAlloc
+message phrase-release past-release
+>VirtualFree
+message phrase-argv past-argv
+>CommandLineToArgvW
 endmsg
 
 # Gyeol application runtime. The selected on-clause lasts until the next one.
@@ -544,6 +792,11 @@ on all
   st rax rsp 232
   st rax rsp 240
   st rax rsp 248
+on owners
+  addr rax collection-store
+  addi rax 33554432
+  st rax rsp 248
+on all
   addr rax slab
   st rax rsp 144
   addr rsi options
@@ -2277,16 +2530,6 @@ label host:12
   jmp host-end
 label host:13
 on owners
-  cmpi r10 13
-  jne host:14
-  call owner-length
-  jmp host-end
-label host:14
-  cmpi r10 14
-  jne host:15
-  call vector-get
-  jmp host-end
-label host:15
   cmpi r10 15
   jne host:16
   call vector-pop
@@ -2303,13 +2546,8 @@ label host:17
   jmp host-end
 label host:18
   cmpi r10 18
-  jne host:19
-  call vector-clear
-  jmp host-end
-label host:19
-  cmpi r10 19
   jne host:20
-  call owner-length
+  call vector-clear
   jmp host-end
 label host:20
   cmpi r10 20
@@ -2355,16 +2593,6 @@ label host:26
   call bytes-new
   jmp host-end
 label host:27
-  cmpi r10 27
-  jne host:28
-  call bytes-get
-  jmp host-end
-label host:28
-  cmpi r10 28
-  jne host:29
-  call bytes-set
-  jmp host-end
-label host:29
 on all
 label bad-argv
   ld rcx r15 524456
@@ -2854,53 +3082,42 @@ label builder-full
   int3
 
 on owners
-frame bytes-new 0 3 rbx rsi rdi
+# The low and high halves of the saved owner cursor count live bytes
+# from opposite ends of the same arena. A growing map never pins a
+# completed byte view. The combined charge cannot exceed 32 MiB.
+frame bytes-new 0 2 rsi rdi
   cmpi rcx 33554424
   ja collection-storage
   mov rsi rcx
   addi rcx 15
   andi rcx -8
-  call owner-allocate
-  mov rbx rax
-  st rsi rbx 0
-  lea rdi rbx 8
+  ld32 rdx r15 524524
+  add rcx rdx
+  ld32 rdx r15 524520
+  add rdx rcx
+  cmpi rdx 33554432
+  ja collection-storage
+  st32 rcx r15 524524
+  ld rdx r15 524536
+  sub rdx rcx
+  st rsi rdx 0
+  lea rdi rdx 8
   mov rcx rsi
   imm rax 0
   stosb
-  mov rax rbx
-end 1
-
-frame bytes-get 0 0
-  ld rax rcx 0
-  cmp rdx rax
-  jae collection-index
-  add rcx rdx
-  ld8 rax rcx 8
-end 1
-
-frame bytes-set 0 0
-  ld rax rcx 0
-  cmp rdx rax
-  jae collection-index
-  add rcx rdx
-  cmpi r8 255
-  ja collection-index
-  mov rax r8
-  st8 rax rcx 8
+  mov rax rdx
 end 1
 
 frame owner-allocate 0 0
-  ld rdx r15 524520
+  ld32 rdx r15 524520
   add rcx rdx
-  cmpi rcx 33554432
+  ld32 rax r15 524524
+  add rax rcx
+  cmpi rax 33554432
   ja collection-storage
-  st rcx r15 524520
+  st32 rcx r15 524520
   addr rax collection-store
   add rax rdx
-end 1
-
-frame owner-length 0 0
-  ld rax rcx 0
 end 1
 
 frame owner-value 0 3 rbx rsi rdi
@@ -3007,14 +3224,6 @@ label rewind-invalid
   int3
 
 on owners
-frame vector-get 0 0
-  ld rax rcx 0
-  cmp rdx rax
-  jae collection-index
-  ld rax rcx 16
-  ldx rax rax rdx
-end 1
-
 frame vector-set 0 2 rbx rsi
   ld rax rcx 0
   cmp rdx rax

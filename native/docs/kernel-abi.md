@@ -89,7 +89,9 @@ A scalar `@spec { result: add(x0,x1) }` uses zero-based argument positions.
 For each argument give an inclusive rangeN within -32768 through 65535.
 The product of the range widths may be at most 65,536. The compiler
 evaluates that exact Cartesian product by decoding the final x86-64 bytes.
-Reference intermediates and results must fit signed 32 bits. Native
+Reference intermediates and results must fit signed 64 bits. Overflow and
+division by zero reject the proof. This includes the minimum signed integer
+divided by negative one. Buffer formulas retain signed 32-bit bounds. Native
 operations keep their 64-bit semantics. The Gyeol caller checks the ranges
 and traps with R008 before entry. The debug C header checks int64_t
 arguments including high bits. Other external callers own these preconditions.

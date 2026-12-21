@@ -77,6 +77,19 @@ def signed(x): return ((x-MIN)&MASK)+MIN
 def quotient(x,y): return signed(abs(x)//abs(y)*(-1 if (x<0)!=(y<0) else 1))
 def remainder(x,y): return signed(x-quotient(x,y)*y)
 def bits(x): return struct.unpack('<q',struct.pack('<d',x))[0]
+def invariants(n):
+    # The original intervals do not overlap beyond the adjacent add.
+    rows=['imm i64 3 0','imm i64 4 1','jmp 1 2 1 3',
+          'loop 1 3 2 5 i64 6 i64','br i64 5 2 0 3 1 6','bb 2 0']
+    total=6
+    for k in range(1,n+1):
+        i=total+1
+        rows += [f'imm i64 {i} {k}', f'add i64 {i+1} 2 {i}', f'add i64 {i+2} {total} {i+1}']
+        total=i+2
+    rows += [f'sub i64 {total+1} 5 4', f'jmp 1 2 {total+1} {total}',
+             f'bb 3 1 {total+2} i64', f'ret i64 {total+2}']
+    return unit(2,'\n'.join(rows))
+
 def pressure(n):
     a=['add i64 %d 1 1'%i for i in range(2,2+n)]
     j=2
@@ -192,6 +205,11 @@ ret f64 7'''),True,True)
                 check(info['reducedDivisions']==1 and info['constants']==3,info)
                 check(direct==exe.read_bytes(),('constant expression changed emitted bytes',op,d))
                 result(ref(-75533,d),-75533)
+    for size in (24,122,123,173):
+        info=compile_ir(invariants(size),size==123,True)
+        check(info['hoisted']==0 and info['spills']==0,info)
+        for steps,x in [(0,117),(1,0),(4,-63),(9,149)]:
+            result(steps*(size*x+size*(size+1)//2),steps,x)
     # Exchange two loop arguments on the back edge. Sequential assignment is wrong.
     info=compile_ir(unit(3,'''imm i64 4 1
 jmp 1 3 1 2 3

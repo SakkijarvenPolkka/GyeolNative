@@ -1,3 +1,72 @@
+// Names refer to the ordered text fragments in host/program.gya.
+const TXT_TEXT = 21;
+const TXT_SYMTAB = 22;
+const TXT_STRTAB = 23;
+const TXT_SHSTRTAB = 24;
+const TXT_STACK = 25;
+const TXT_LOOP_BODIES = 26;
+const TXT_STRIDE = 27;
+const TXT_INSTRUCTIONS = 28;
+const TXT_BYTES = 29;
+const TXT_SYMBOL = 30;
+const TXT_OFFSET = 31;
+const TXT_HEX = 32;
+const TXT_SCOPE = 33;
+const TXT_STACK_BYTES = 34;
+const TXT_BRANCHES = 35;
+const TXT_HEAP = 36;
+const TXT_CALLS = 37;
+const TXT_SPILLS = 38;
+const TXT_SIMD = 39;
+const TXT_MAX_BYTES = 40;
+const TXT_MAX_BRANCHES = 41;
+const TXT_REQUIRE_SIMD = 42;
+const TXT_TRUE = 43;
+const TXT_FALSE = 44;
+const TXT_LOOPS = 45;
+const TXT_TARGETS = 46;
+const TXT_VECTOR_LOOPS = 47;
+const TXT_MEMORY = 48;
+const TXT_BOUNDS = 49;
+const TXT_RANGES = 50;
+const TXT_ARGUMENT = 51;
+const TXT_MIN = 52;
+const TXT_MAX = 53;
+const TXT_DEBUG = 54;
+const TXT_UNCHECKED = 55;
+const TXT_INCLUDES = 56;
+const TXT_PLATFORMS = 57;
+const TXT_LINKAGE = 58;
+const TXT_FORMAT = 59;
+const TXT_EXPORTS = 60;
+const TXT_UNLINK = 61;
+const TXT_CLOSE = 62;
+const TXT_I64 = 63;
+const TXT_INT = 64;
+const TXT_U32 = 65;
+const TXT_XMM = 66;
+const TXT_VIEW = 67;
+const TXT_ARGUMENT_NAME = 68;
+const TXT_SYSV = 69;
+const TXT_SEMICOLON = 70;
+const TXT_VALIDATOR = 71;
+const TXT_BEGIN = 72;
+const TXT_CHECK64 = 73;
+const TXT_CHECK32 = 74;
+const TXT_UNPACK = 75;
+const TXT_EACH = 76;
+const TXT_ABOVE = 77;
+const TXT_VALID_END = 78;
+const TXT_BRACE = 79;
+const TXT_UNUSED = 80;
+const TXT_WRAPPER = 81;
+const TXT_CHECKED = 82;
+const TXT_CHECK_VALID = 83;
+const TXT_TRAP = 84;
+const TXT_FORWARD = 85;
+const TXT_MACRO = 86;
+const TXT_ENDIF = 87;
+
 // Freestanding ELF64 ET_REL writer. It writes a fresh object without a program
 // runtime. All writes target an empty, bounded workspace. Negative length
 // is sticky so a failed output cannot be turned into a truncated artifact.
@@ -132,20 +201,15 @@ fn obj_section(name:i64,ty:i64,start:i64,size:i64)->i64 {
 fn obj_section_names()->i64 {
     let start:i64 = obj_at();
     var x:i64 = obj_b(0);
-    // ".text"
-    x = image_ascii(199521302644);
+    x = image_text(TXT_TEXT);
     x = obj_b(0);
-    // ".symtab"
-    x = image_ascii(13074814293270882);
+    x = image_text(TXT_SYMTAB);
     x = obj_b(0);
-    // ".strtab"
-    x = image_ascii(13074792902320482);
+    x = image_text(TXT_STRTAB);
     x = obj_b(0);
-    // ".shstrtab"
-    x = image_ascii(3347133793150596193); x = image_ascii(98);
+    x = image_text(TXT_SHSTRTAB);
     x = obj_b(0);
-    // ".note.GNU-stack"
-    x = image_ascii(3345734118887278414); x = image_ascii(23975346917434219);
+    x = image_text(TXT_STACK);
     x = obj_b(0);
     return start;
 }
@@ -229,20 +293,16 @@ fn obj_hex_digit(v:i64)->i64 {
 }
 fn bd_report(row:i64)->i64 {
     var x:i64 = 0;
-    // ,"loopBodies":[
-    x = image_ascii(3180223512743789167); x = image_ascii(28263382115301979);
+    x = image_text(TXT_LOOP_BODIES);
     var i:i64 = 0;
     while i < get(row+OBJ_GROUPS) {
         if i != 0 { x = obj_b(44); }
         let item:i64 = get(row+OBJ_LOOP_BODY+i);
-        // {"stride":
-        x = image_ascii(8872781159846208613); x = image_ascii(8762);
+        x = image_text(TXT_STRIDE);
         x = obj_num(item & 255);
-        // ,"instructions":
-        x = image_ascii(3180220209981321845); x = image_ascii(7166468834368627258);
+        x = image_text(TXT_INSTRUCTIONS);
         x = obj_num((item >>> 8) & 65535);
-        // ,"bytes":
-        x = image_ascii(3180212560660362018); x = image_ascii(58);
+        x = image_text(TXT_BYTES);
         x = obj_num(item >>> 24);
         x = obj_b(125);
         i = i+1;
@@ -255,14 +315,11 @@ fn obj_proof(id:i64)->i64 {
     let code:CodeRange = code_range(id);
     let info:FunctionInfo = function_info(id);
     var x:i64 = 0;
-    // "{\"symbol\":\""
-    x = image_ascii(8872781181236703084); x = image_ascii(2243106);
+    x = image_text(TXT_SYMBOL);
     x = obj_name(id);
-    // "\",\"offset\":"
-    x = image_ascii(2462380958119523173); x = image_ascii(7610938);
+    x = image_text(TXT_OFFSET);
     x = obj_num(code.leaf);
-    // ",\"hex\":\""
-    x = image_ascii(3180219071893486114);
+    x = image_text(TXT_HEX);
     var i:i64 = code.leaf;
     while i < code.limit {
         let b:i64 = section_byte(i);
@@ -270,87 +327,63 @@ fn obj_proof(id:i64)->i64 {
         x = obj_hex_digit(b%16);
         i = i+1;
     }
-    // "\",\"proof\":{\"scope\":\"function\",\"bytes\":"
-    x = image_ascii(2462380962616405862); x = image_ascii(2466419133833768816); x = image_ascii(7287451066461154915); x = image_ascii(8388358299764662882); x = image_ascii(133540825211450);
+    x = image_text(TXT_SCOPE);
     x = obj_num(get(m));
-    // ",\"instructions\":"
-    x = image_ascii(3180220209981321845); x = image_ascii(7166468834368627258);
+    x = image_text(TXT_INSTRUCTIONS);
     x = obj_num(get(m+1));
-    // ",\"stackBytes\":"
-    x = image_ascii(3180231230564297538); x = image_ascii(133540825211450);
+    x = image_text(TXT_STACK_BYTES);
     x = obj_num(get(m+2));
-    // ",\"branches\":"
-    x = image_ascii(3180212530277409640); x = image_ascii(1702044218);
+    x = image_text(TXT_BRANCHES);
     x = obj_num(get(m+3));
-    // ",\"heapAllocations\":"
-    x = image_ascii(3180219071512723820); x = image_ascii(7813573148727144302); x = image_ascii(7545402);
+    x = image_text(TXT_HEAP);
     x = obj_num(get(m+4));
-    // ",\"calls\":"
-    x = image_ascii(3180213556959015714); x = image_ascii(58);
+    x = image_text(TXT_CALLS);
     x = obj_num(get(m+5));
-    // ",\"spills\":"
-    x = image_ascii(3180231213519236211); x = image_ascii(8762);
+    x = image_text(TXT_SPILLS);
     x = obj_num(get(m+6));
-    // ",\"simdInstructions\":"
-    x = image_ascii(3180231183521040750); x = image_ascii(8319400260165462383); x = image_ascii(1853039162);
+    x = image_text(TXT_SIMD);
     x = obj_num(get(m+7));
-    // ",\"maxBytes\":"
-    x = image_ascii(3180224552273869172); x = image_ascii(1702044218);
+    x = image_text(TXT_MAX_BYTES);
     x = obj_num(get(row+OBJ_LIMIT));
-    // ",\"maxBranches\":"
-    x = image_ascii(3180224552273867361); x = image_ascii(31071547467964986);
+    x = image_text(TXT_MAX_BRANCHES);
     x = obj_num(get(row+OBJ_JUMPS));
-    // ",\"requireSimd\":"
-    x = image_ascii(3180230066897774962); x = image_ascii(28520684919726650);
+    x = image_text(TXT_REQUIRE_SIMD);
     if get(row+OBJ_SIMD) != 0 {
-        // "true"
-        x = image_ascii(1953658213);
+        x = image_text(TXT_TRUE);
     } else {
-        // "false"
-        x = image_ascii(439721161573);
+        x = image_text(TXT_FALSE);
     }
     if info.result == K_BYTE_STATUS {
-        // ",\"loops\":"
-        x = image_ascii(3180223512743801634); x = image_ascii(58);
+        x = image_text(TXT_LOOPS);
         x = obj_num(get(row+OBJ_GROUPS));
-        // ",\"verifiedBranchTargets\":"
-        x = image_ascii(3180234464960276073); x = image_ascii(7306037554530116456); x = image_ascii(6080266760336208674); x = image_ascii(58);
+        x = image_text(TXT_TARGETS);
         x = obj_num(get(m+3));
-        // ",\"vectorLoops\":"
-        x = image_ascii(3180234464709341042); x = image_ascii(21514622648656442);
+        x = image_text(TXT_VECTOR_LOOPS);
         x = obj_num(get(row+OBJ_SIMD_LOOP));
         x = bd_report(row);
-        // "},\"memory\":{\"slice\":\"inplace\",\"lengthMultiple\":"
-        x = image_ascii(9019622006964711282); x = image_ascii(8728603328330820713); x = image_ascii(7162168415483424368); x = image_ascii(7809632514853315180); x = image_ascii(7308892994932667756); x = image_ascii(32767028874256954);
+        x = image_text(TXT_MEMORY);
         x = obj_num(get(row+OBJ_STRIDE));
-        // ",\"bounds\":\"checked strides\",\"allocation\":\"caller\""
-        x = image_ascii(3180212517728052339); x = image_ascii(2466321556287349611); x = image_ascii(7306000175748770148); x = image_ascii(7310224193103162476); x = image_ascii(8026366113517366818); x = image_ascii(4189019873490003314); x = image_ascii(34);
+        x = image_text(TXT_BOUNDS);
     }
-    // "},\"inputRanges\":["
-    x = image_ascii(9019621989936035188); x = image_ascii(5936147174213755450); x = image_ascii(91);
+    x = image_text(TXT_RANGES);
     i = 0;
     var first:bool = true;
     while i < info.arity {
         if (get(row+OBJ_RANGES) & (1 << i)) != 0 {
             if !first { x = obj_b(44); }
             first = false;
-            // "{\"argument\":"
-            x = image_ascii(8872761359863213413); x = image_ascii(1853104698);
+            x = image_text(TXT_ARGUMENT);
             x = obj_num(i);
-            // ",\"min\":"
-            x = image_ascii(12422752290873914);
+            x = image_text(TXT_MIN);
             x = obj_bound(get(row+OBJ_RANGE_LOW+i));
-            // ",\"max\":"
-            x = image_ascii(12422752157311546);
+            x = image_text(TXT_MAX);
             x = obj_bound(get(row+OBJ_RANGE_HIGH+i));
-            // ",\"check\":\"GYEOL_DEBUG header\"}"
-            x = image_ascii(3180213586905754402); x = image_ascii(4188989052148468831); x = image_ascii(4919411102005094501); x = image_ascii(107083826602621);
+            x = image_text(TXT_DEBUG);
         }
         i = i+1;
     }
     if get(row+SP_TOKEN) != 0 { return sp_report(row); }
-    // "],\"arithmetic\":\"unverified\",\"performance\":\"unmeasured\"}"
-    x = image_ascii(6713778946429252712); x = image_ascii(7882834718765496866); x = image_ascii(8461830927959025257); x = image_ascii(7306002068453483890); x = image_ascii(7381244128395158373); x = image_ascii(2466321633697949025); x = image_ascii(32498756509508221);
+    x = image_text(TXT_UNCHECKED);
     return x;
 }
 fn obj_view(n:i64)->i64 {
@@ -359,18 +392,13 @@ fn obj_view(n:i64)->i64 {
     var i:i64 = 0;
     var x:i64 = 0;
     if header {
-        // "#pragma once\n#include <stddef.h>\n#include <stdint.h>\n#include <emmintrin.h>\n"
-        x = image_ascii(2553666751391686944); x = image_ascii(8029464471261112686); x = image_ascii(7164230181293407347); x = image_ascii(8386938792739498046); x = image_ascii(730543487399523684); x = image_ascii(7286890663657105774); x = image_ascii(8371743372995684718); x = image_ascii(7164230181293407333); x = image_ascii(7885074445716580718); x = image_ascii(778583562);
-        // "#if defined(_WIN32) && !defined(__clang__) && !defined(__GNUC__)\n#error System V AMD64 ABI required\n#endif\n"
-        x = image_ascii(2551682953191450217); x = image_ascii(7954874441380874574); x = image_ascii(3689056262825582625); x = image_ascii(7234300979450307624); x = image_ascii(6872320873532909407); x = image_ascii(6857047255868776804); x = image_ascii(7306643368323590239); x = image_ascii(6865542285059120937); x = image_ascii(730539106784735776); x = image_ascii(6014965721085059158); x = image_ascii(2324223838062387265); x = image_ascii(4776384555503416681); x = image_ascii(8243104687677861476); x = image_ascii(6907402);
-        // "#define GYEOL_SYSV __attribute__((sysv_abi))\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
-        x = image_ascii(2550274779528455456); x = image_ascii(5141216656506180441); x = image_ascii(6005022747139339380); x = image_ascii(8244228849481899871); x = image_ascii(2893689726050918241); x = image_ascii(7091244344512047462); x = image_ascii(7234300665665643376); x = image_ascii(7815279655064531722); x = image_ascii(7311721974096338978); x = image_ascii(4837464662572492142); x = image_ascii(1684629002);
+        x = image_text(TXT_INCLUDES);
+        x = image_text(TXT_PLATFORMS);
+        x = image_text(TXT_LINKAGE);
     } else {
-        // "{\"format\":\"ELF64\",\"abi\":\"sysv-amd64\",\"objectBytes\":"
-        x = image_ascii(8872766844720472436); x = image_ascii(2466321426966525492); x = image_ascii(2462380897923047994); x = image_ascii(2482461356422160749); x = image_ascii(7221016373909155682); x = image_ascii(7666643291650749541); x = image_ascii(7545402);
+        x = image_text(TXT_FORMAT);
         x = obj_num(base);
-        // ",\"exports\":["
-        x = image_ascii(3180215854833824372); x = image_ascii(1931623003);
+        x = image_text(TXT_EXPORTS);
     }
     while i < n {
         if header { x = obj_declaration(export_id(i)); }
@@ -381,11 +409,9 @@ fn obj_view(n:i64)->i64 {
         i = i+1;
     }
     if header {
-        // "#ifdef __cplusplus\n}\n#endif\n#undef GYEOL_SYSV\n"
-        x = image_ascii(2551683245266051167); x = image_ascii(6873461067426787436); x = image_ascii(8463119656916575598); x = image_ascii(7235426470078017124); x = image_ascii(7306562936267689804); x = image_ascii(104811585558026);
+        x = image_text(TXT_UNLINK);
     } else {
-        // "]}\n"
-        x = image_ascii(6126858);
+        x = image_text(TXT_CLOSE);
     }
     return publish_section(base,obj_at()-base);
 }
@@ -406,20 +432,16 @@ fn publish_section(base:i64,len:i64)->i64 {
 fn obj_c_type(id:i64,ty:i64)->i64 {
     var x:i64 = 0;
     if get(obj_meta(id)+SP_STYLE) == SP_RESULT {
-        // "int64_t "
-        x = image_ascii(7597137397576332320);
+        x = image_token(TXT_I64);
         return x;
     }
     if ty == K_BYTE_STATUS {
-        // "int "
-        x = image_ascii(1768846368);
+        x = image_token(TXT_INT);
     } else {
         if ty == OBJ_REG {
-            // "uint32_t "
-            x = image_ascii(8460414820346388340); x = image_ascii(32);
+            x = image_token(TXT_U32);
         } else {
-            // "__m128i "
-            x = image_ascii(6872331614454049056);
+            x = image_token(TXT_XMM);
         }
     }
     return x;
@@ -428,14 +450,13 @@ fn obj_params(id:i64,decl:bool)->i64 {
     let info:FunctionInfo = function_info(id);
     var x:i64 = obj_b(40);
     if info.result == K_BYTE_STATUS {
-        // "uint8_t *data, size_t byte_len"
-        x = image_ascii(8460414820433228832); x = image_ascii(3054673599738421363); x = image_ascii(7600498781785711225); x = image_ascii(127978741458286);
+        x = image_text(TXT_VIEW);
     } else {
         var i:i64 = 0;
         while i < info.arity {
             if i > 0 { x = obj_b(44); }
             if decl { x = obj_c_type(id,info.result); }
-            x = image_ascii(29125399169228641); x = obj_num(i);
+            x = image_text(TXT_ARGUMENT_NAME); x = obj_num(i);
             i = i+1;
         }
     }
@@ -445,19 +466,15 @@ fn obj_declaration(id:i64)->i64 {
     let info:FunctionInfo = function_info(id);
     let row:i64 = obj_meta(id);
     var x:i64 = obj_c_type(id,info.result);
-    // "GYEOL_SYSV "
-    x = image_ascii(5141216656506180441); x = image_ascii(5461536);
+    x = image_token(TXT_SYSV);
     x = obj_name(id);
     x = obj_params(id,true);
-    // ";\n"
-    x = image_ascii(15114);
+    x = image_text(TXT_SEMICOLON);
     if get(row+OBJ_RANGES) == 0 { return 0; }
-    // "static inline int gyeol_valid_"
-    x = image_ascii(8319381564272353385); x = image_ascii(7956850564520765806); x = image_ascii(8367801878744886367); x = image_ascii(130160802751583);
+    x = image_text(TXT_VALIDATOR);
     x = obj_name(id);
     x = obj_params(id,true);
-    // " {\n"
-    x = image_ascii(2128650);
+    x = image_text(TXT_BEGIN);
     var i:i64 = 0;
     while i < info.arity {
         if (get(row+OBJ_RANGES) & (1 << i)) != 0 {
@@ -465,19 +482,14 @@ fn obj_declaration(id:i64)->i64 {
             let hi:i64 = get(row+OBJ_RANGE_HIGH+i);
             if info.result == OBJ_REG {
                 if get(row+SP_STYLE) == SP_RESULT {
-                    // "  if ((uint64_t)"
-                    x = image_ascii(2314966095815518325); x = image_ascii(7597137397576332329);
+                    x = image_text(TXT_CHECK64);
                 } else {
-                    // "  if ((uint32_t)"
-                    x = image_ascii(2314966095815518325); x = image_ascii(7597137384657876009);
+                    x = image_text(TXT_CHECK32);
                 }
-                x = image_ascii(29125399169228641); x = obj_num(i);
+                x = image_text(TXT_ARGUMENT_NAME); x = obj_num(i);
             } else {
-                // "  { uint16_t v[8]; __builtin_memcpy(v,&"
-                x = image_ascii(2314985587807448692); x = image_ascii(3546126708966316856); x = image_ascii(6717998863147496809); x = image_ascii(7814987176162977133); x = image_ascii(27989688366541862);
-                x = image_ascii(29125399169228641); x = obj_num(i);
-                // ",16);\n    for (unsigned j=0;j<8;++j) if ((uint32_t)v[j]"
-                x = image_ascii(3184385962239729696); x = image_ascii(2314962837310548085); x = image_ascii(7958820859448484896); x = image_ascii(7655327973343246395); x = image_ascii(3110696692499441184); x = image_ascii(2893691856270668594); x = image_ascii(26867844215695965);
+                x = image_text(TXT_UNPACK); x = obj_num(i);
+                x = image_text(TXT_EACH);
             }
             // Compute (uint64_t)value - lower in unsigned arithmetic,
             // including the negative half of a signed domain.
@@ -488,48 +500,35 @@ fn obj_declaration(id:i64)->i64 {
                 x = obj_b(45);
                 x = obj_num(lo);
             }
-            // "u >"
-            x = image_ascii(7675966);
+            x = image_text(TXT_ABOVE);
             x = obj_num(hi-lo);
-            // "u) return 0;"
-            x = image_ascii(8442314652183197042); x = image_ascii(1847603259);
+            x = image_text(TXT_VALID_END);
             if info.result != OBJ_REG {
-                // " }"
-                x = image_ascii(8317);
+                x = image_text(TXT_BRACE);
             }
             x = obj_b(10);
         } else {
-            // "  (void)"
-            x = image_ascii(2314894697608864809);
-            x = image_ascii(29125399169228641); x = obj_num(i);
-            // ";\n"
-            x = image_ascii(15114);
+            x = image_text(TXT_UNUSED); x = obj_num(i);
+            x = image_text(TXT_SEMICOLON);
         }
         i = i+1;
     }
-    // "  return 1;\n}\n#ifdef GYEOL_DEBUG\nstatic inline "
-    x = image_ascii(2314975988539552366); x = image_ascii(2319700199306044265); x = image_ascii(7378133578842331461); x = image_ascii(5714046774050706759); x = image_ascii(753073524614718240); x = image_ascii(29676284458984736);
+    x = image_token(TXT_WRAPPER);
     x = obj_c_type(id,info.result);
-    // "GYEOL_SYSV gyeol_checked_"
-    x = image_ascii(5141216656506180441); x = image_ascii(6005022781935546220); x = image_ascii(6873452240966477156); x = image_ascii(95);
+    x = image_text(TXT_CHECKED);
     x = obj_name(id);
     x = obj_params(id,true);
-    // " {\n  if (!gyeol_valid_"
-    x = image_ascii(2340475564448114208); x = image_ascii(2891706206839073887); x = image_ascii(130160802751583);
+    x = image_text(TXT_CHECK_VALID);
     x = obj_name(id);
     x = obj_params(id,false);
-    // ") __builtin_trap();\n  return "
-    x = image_ascii(2963473418088180076); x = image_ascii(8388357137208861040); x = image_ascii(2893909150236963429); x = image_ascii(500186639904);
+    x = image_token(TXT_TRAP);
     x = obj_name(id);
     x = obj_params(id,false);
-    // ";\n}\n#define "
-    x = image_ascii(4254350280501781862); x = image_ascii(1768842528);
+    x = image_token(TXT_FORWARD);
     x = obj_name(id);
-    // " gyeol_checked_"
-    x = image_ascii(2334968408382922595); x = image_ascii(29384875255882847);
+    x = image_text(TXT_MACRO);
     x = obj_name(id);
-    // "\n#endif\n"
-    x = image_ascii(730539089369589258);
+    x = image_text(TXT_ENDIF);
     return x;
 }
 

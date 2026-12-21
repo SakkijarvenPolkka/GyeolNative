@@ -143,6 +143,10 @@ fn stage_arguments(count:i64,name:i64)->i64 {
     let high:i64 = extra_locals()+words;
     let ok:i64 = reserve_high(high,name);
     if ok < 0 { return ok; }
+    if get(C_QUERY_MODE) != 0 && get(C_OPTIMIZE_PASS) == 0 {
+        let peak:i64 = ir_metrics(get(C_ACTIVE_FN))+IR_ARGUMENT_STAGING;
+        if words > get(peak) { let mark:i64 = put(peak,words); }
+    }
     let x:i64 = put(C_ARG_WORDS,words);
     return K_HOME_WORDS+high-1;
 }
@@ -173,7 +177,7 @@ fn call_expression(level: i64) -> i64 {
     let target: i64 = find_function(name);
     if target < 0 {
         if name >= 2 && tk(name - 1) == 46 { return fail_at(306, name); }
-        if obj_key(name) == 422944466291 { return byte_allocation(name,level); }
+        if obj_key(name) == K_BYTES_NAME { return byte_allocation(name,level); }
         let nominal_type:i64 = nominal(name);
         if nominal_type != 0 { return construct(name, level, nominal_type); }
         let float_op:i64 = word_range(name,K_WORD_TO_F64,K_WORD_SQRT);
@@ -207,9 +211,11 @@ fn call_expression(level: i64) -> i64 {
     ignored = advance();
     ignored = advance();
     let expanded:i64 = inline_target(fn_data,level);
-    let staged:i64 = stage_arguments(count,name);
+    var staged:i64 = 0;
+    if expanded == 0 { staged = stage_arguments(count,name); }
     if staged < 0 { return staged; }
     var args:i64 = 0;
+    var temporary:i64 = 0;
     var i: i64 = 0;
     let recur:bool = get(C_TAIL_ENABLED) != 0 && get(C_ACTIVE_FN) == target;
     let guarded:bool = get(fn_data+15) != 0 && get(obj_meta(target)+SP_STYLE) == SP_RESULT && get(obj_meta(target)+OBJ_RANGES) != 0;
@@ -233,6 +239,7 @@ fn call_expression(level: i64) -> i64 {
             } else {
                 var depth:i64 = level+1;
                 if staged == 0 { depth = depth+i; }
+                ignored = put(C_FRESH_VIEW,0);
                 ty = expression(1,depth);
                 if ty < 0 { return ty; }
                 if direct {
@@ -242,6 +249,13 @@ fn call_expression(level: i64) -> i64 {
                 } else {
                     ignored = save_temp(level+i);
                 }
+                // The call borrows temporary views until it returns. Keep
+                // the first header across every later argument and call.
+                if byte_slice(ty) && get(C_FRESH_VIEW) != 0 && temporary == 0 {
+                    temporary = temp_place(level+i);
+                    if staged != 0 { temporary = frame_home(staged-i); }
+                }
+                ignored = put(C_FRESH_VIEW,0);
                 if guarded && ty == 1 {
                     let range_check:i64 = sc_argument(obj_meta(target),i,first);
                     if range_check < 0 { return range_check; }
@@ -292,6 +306,7 @@ fn call_expression(level: i64) -> i64 {
     }
     let site: i64 = x64_branch(-2);
     ignored = fix(site, user_address(target));
+    if temporary != 0 { ignored = view_rewind(temporary); }
     return capture_result(result,name);
 }
 

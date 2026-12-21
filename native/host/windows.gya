@@ -2124,8 +2124,8 @@ label not-inspect
   jne not-check-many
   imm rax 1
   st rax r14 8521264
-  cmpi rsi 5
-  jb check-multiple
+  cmpi rsi 3
+  jb usage
   mov rax rsi
   muli rax 8
   add rax rbx
@@ -2133,18 +2133,27 @@ label not-inspect
   addr rdx W142
   invoke iat:wcscmp
   test rax
-  jne check-multiple
+  jne check-many-json
+  cmpi rsi 5
+  jb usage
+  subi rsi 1
+  imm rax 1
+  st rax r14 8520432
+label check-many-json
   mov rax rsi
   muli rax 8
   add rax rbx
-  ld rcx rax -16
+  ld rcx rax -8
   addr rdx W3
   invoke iat:wcscmp
   test rax
+  je check-many-strip
+  ld rax r14 8520432
+  test rax
   jne usage
-  imm rax 1
-  st rax r14 8520432
-  subi rsi 2
+  jmp check-multiple
+label check-many-strip
+  subi rsi 1
 label check-multiple
   imm rax 2
   st rax rsp 528
@@ -3153,8 +3162,11 @@ label diagnostic-report
   invoke iat:printf
 label @339
   ld rax r14 8520216
+  cmpi rax 8
+  je pressure-begin
   cmpi rax 7
   jne @register-pressure-1
+label pressure-begin
   addr rcx @register-pressure-3
   invoke iat:printf
   ld rdx r14 8520200
@@ -3165,7 +3177,14 @@ label @339
   ld rdx r14 8520208
   addr rcx @341
   invoke iat:printf
+  ld rax r14 8520216
+  cmpi rax 8
+  je pressure-gpr
   addr rcx @register-pressure-4
+  jmp pressure-class
+label pressure-gpr
+  addr rcx @gpr-definitions
+label pressure-class
   invoke iat:printf
   ld rdx r14 8520176
   addr rcx @341
@@ -5080,7 +5099,7 @@ label @604
   jne io
   addr rcx @610
   invoke iat:printf
-  ld rdx r14 8521200
+  ld rdx r14 8520936
   addr rcx @341
   invoke iat:printf
   addr rcx @611
@@ -5817,75 +5836,7 @@ label @697
   addr rcx @450
   invoke iat:printf
 label @698
-  addr rcx @714
-  invoke iat:printf
-  ld rdx r14 8520928
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @715
-  invoke iat:printf
-  ld rdx r14 8523504
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @716
-  invoke iat:printf
-  ld rdx r14 8521112
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @592
-  invoke iat:printf
-  ld rdx r14 8521120
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @717
-  invoke iat:printf
-  ld rdx r14 8521128
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @718
-  invoke iat:printf
-  ld rdx r14 8521136
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @719
-  invoke iat:printf
-  ld rdx r14 8521144
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @720
-  invoke iat:printf
-  ld rdx r14 8521152
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @721
-  invoke iat:printf
-  ld rdx r14 8521160
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @722
-  invoke iat:printf
-  ld rdx r14 8521168
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @344
-  invoke iat:printf
-  addr rcx @723
-  invoke iat:printf
-  ld rdx r14 8521176
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @724
-  invoke iat:printf
-  ld rdx r14 8521184
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @725
-  invoke iat:printf
-  ld rdx r14 8521192
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @726
-  invoke iat:printf
+  call write-frame-facts
   imm rax 0
   st rax r14 8521208
 label @727
@@ -5966,7 +5917,7 @@ label @736
   jne io
   addr rcx @610
   invoke iat:printf
-  ld rdx r14 8521200
+  ld rdx r14 8520936
   addr rcx @341
   invoke iat:printf
   addr rcx @617
@@ -6071,7 +6022,7 @@ label @747
   jne io
   addr rcx @610
   invoke iat:printf
-  ld rdx r14 8521200
+  ld rdx r14 8520936
   addr rcx @341
   invoke iat:printf
   addr rcx @617
@@ -6176,7 +6127,7 @@ label @758
   jne io
   addr rcx @610
   invoke iat:printf
-  ld rdx r14 8521200
+  ld rdx r14 8520936
   addr rcx @341
   invoke iat:printf
   addr rcx @617
@@ -6274,7 +6225,7 @@ label @769
   jne io
   addr rcx @610
   invoke iat:printf
-  ld rdx r14 8521200
+  ld rdx r14 8520936
   addr rcx @341
   invoke iat:printf
   addr rcx @611
@@ -7011,75 +6962,7 @@ label @836
   addr rcx @450
   invoke iat:printf
 label @837
-  addr rcx @714
-  invoke iat:printf
-  ld rdx r14 8520928
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @715
-  invoke iat:printf
-  ld rdx r14 8523504
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @716
-  invoke iat:printf
-  ld rdx r14 8521112
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @592
-  invoke iat:printf
-  ld rdx r14 8521120
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @717
-  invoke iat:printf
-  ld rdx r14 8521128
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @718
-  invoke iat:printf
-  ld rdx r14 8521136
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @719
-  invoke iat:printf
-  ld rdx r14 8521144
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @720
-  invoke iat:printf
-  ld rdx r14 8521152
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @721
-  invoke iat:printf
-  ld rdx r14 8521160
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @722
-  invoke iat:printf
-  ld rdx r14 8521168
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @344
-  invoke iat:printf
-  addr rcx @723
-  invoke iat:printf
-  ld rdx r14 8521176
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @724
-  invoke iat:printf
-  ld rdx r14 8521184
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @725
-  invoke iat:printf
-  ld rdx r14 8521192
-  addr rcx @341
-  invoke iat:printf
-  addr rcx @726
-  invoke iat:printf
+  call write-frame-facts
   imm rax 0
   st rax r14 8521208
 label @842
@@ -7154,7 +7037,7 @@ label @848
   jne io
   addr rcx @610
   invoke iat:printf
-  ld rdx r14 8521200
+  ld rdx r14 8520936
   addr rcx @341
   invoke iat:printf
   addr rcx @611
@@ -7677,6 +7560,104 @@ label exit
   invoke iat:exit
 end 0
 
+# Inspect and query serialize the same per-function allocation report.
+frame write-frame-facts 1 0
+  addr rcx @714
+  invoke iat:printf
+  ld rdx r14 8520928
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @frame-frameLimit
+  invoke iat:printf
+  ld rdx r14 8520720
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @frame-validationPeak
+  invoke iat:printf
+  ld rdx r14 8520728
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @frame-finalReserved
+  invoke iat:printf
+  ld rdx r14 8520928
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @frame-argumentStaging
+  invoke iat:printf
+  ld rdx r14 8520736
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @frame-remainingBeforeOptimization
+  invoke iat:printf
+  ld rdx r14 8520744
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @715
+  invoke iat:printf
+  ld rdx r14 8523504
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @716
+  invoke iat:printf
+  ld rdx r14 8521112
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @592
+  invoke iat:printf
+  ld rdx r14 8521120
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @717
+  invoke iat:printf
+  ld rdx r14 8521128
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @718
+  invoke iat:printf
+  ld rdx r14 8521136
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @719
+  invoke iat:printf
+  ld rdx r14 8521144
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @720
+  invoke iat:printf
+  ld rdx r14 8521152
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @721
+  invoke iat:printf
+  ld rdx r14 8521160
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @722
+  invoke iat:printf
+  ld rdx r14 8521168
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @344
+  invoke iat:printf
+  addr rcx @723
+  invoke iat:printf
+  ld rdx r14 8521176
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @724
+  invoke iat:printf
+  ld rdx r14 8521184
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @725
+  invoke iat:printf
+  ld rdx r14 8521192
+  addr rcx @341
+  invoke iat:printf
+  addr rcx @726
+  invoke iat:printf
+end 1
+
 frame extra-store 0 3 rbx rsi rdi
   mov rsi rdx
   mov rdi rcx
@@ -7719,6 +7700,7 @@ end 1
 
 frame fn:pattern 0 0
   cmpi rcx 144
+  je output-text
   jae row-end
   cmpi rdx 32
   jae row-end
@@ -7727,6 +7709,16 @@ frame fn:pattern 0 0
   add rcx rdx
   add rcx r10
   ld8 rax rcx 0
+  jmp pattern-end
+label output-text
+  addr r10 phrase-result
+  addr r11 past-argv
+  sub r11 r10
+  imm rax -1
+  cmp rdx r11
+  ja pattern-end
+  add r10 rdx
+  ld8 rax r10 0
   jmp pattern-end
 label row-end
   imm rax 0
@@ -8657,7 +8649,7 @@ text @196 {"ok":true,"code":"S321","message":"Undefined,\20unavailable\20or\20un
 text @198 {"ok":true,"code":"S322","message":"Expected\20a\20complete\20supported\20register-only\20x86-64\20instruction\20or\20a\20final\20RET.\20Direct\20memory\20operands\20are\20not\20supported."}\0a\00
 text @200 {"ok":true,"code":"S323","message":"Invalid\20machine\20contract.\20Use\20one\20of\20the\20documented\20keys\20once\20with\20a\20valid\20value."}\0a\00
 text @202 {"ok":true,"code":"S324","message":"Machine\20contract\20cannot\20be\20certified\20for\20this\20body,\20target,\20byte\20budget\20or\20SIMD\20requirement."}\0a\00
-text @204 {"ok":true,"code":"S325","message":"No\20register\20is\20free\20at\20this\20operation.\20Check\20liveDefinitions\20in\20XMM\20order\20and\20shorten\20overlapping\20lifetimes."}\0a\00
+text @204 {"ok":true,"code":"S325","message":"No\20register\20is\20free\20at\20this\20operation.\20Check\20liveDefinitions\20in\20register\20order\20and\20shorten\20overlapping\20lifetimes."}\0a\00
 text @206 {"ok":true,"code":"S316","message":"A\20function\20cannot\20span\20source\20files.\20Keep\20the\20full\20declaration\20and\20body\20in\20one\20file."}\0a\00
 text @208 {"ok":true,"code":"S317","message":"A\20unit\20procedure\20yields\20no\20value.\20Call\20it\20as\20a\20statement.\20Only\20unit\20procedures\20allow\20a\20bare\20return."}\0a\00
 text @210 {"ok":true,"code":"S327","message":"A\20builder\20is\20local\20to\20its\20block.\20Use\20append,\20append_join\20or\20finish.\20It\20cannot\20escape,\20be\20copied\20or\20be\20passed\20as\20an\20ordinary\20value."}\0a\00
@@ -8831,8 +8823,8 @@ text @582 {"ok":false,"code":"S505"}\0a\00
 text @583 {"ok":false,"code":"S401"}\0a\00
 text @584 {"ok":false,"code":"S507"}\0a\00
 text @585 {"ok":false,"code":"S508"}\0a\00
-text @586 0.2.0-preview.21-dev\0a\00
-text @587 Gyeol\200.2.0-preview.21-dev\20for\20Windows\20x64\0a\20\20gyeol\20--version\0a\20\20gyeol\20object|header|proof\20FILE.gy\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20build\20FILE.gy\20-o\20OUTPUT\20[--timed]\20--target\20linux-x64\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\20\20\20(from\20the\20compiler\20source\20root)\0a\20\20gyeol\20check\20--export\20FILE.gy\20[--json]\0a\20\20gyeol\20check\20FILE.gy\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build\20FILE.gy\20-o\20NEW.exe\20[--timed]\0a\20\20gyeol\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20gyeol\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20gyeol\20extract|query\20FILE.gy\20[FILE.gy\20...]\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE.gy\20[FILE.gy\20...]\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE.gy\20[FILE.gy\20...]\20[--json\20--fix-suggestions]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW.exe\20FILE.gy\20[FILE.gy\20...]\0a\20\20Many\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0a\20\20gyeol\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\20\20gyeol\20explain\20S305\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20(max\201048576\20bytes).\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
+text @586 0.2.0-preview.22-dev\0a\00
+text @587 Gyeol\200.2.0-preview.22-dev\20for\20Windows\20x64\0a\20\20gyeol\20--version\0a\20\20gyeol\20object|header|proof\20FILE.gy\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20build\20FILE.gy\20-o\20OUTPUT\20[--timed]\20--target\20linux-x64\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\20\20\20(from\20the\20compiler\20source\20root)\0a\20\20gyeol\20check\20--export\20FILE.gy\20[--json]\0a\20\20gyeol\20check\20FILE.gy\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build\20FILE.gy\20-o\20NEW.exe\20[--timed]\0a\20\20gyeol\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20gyeol\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20gyeol\20extract|query\20FILE.gy\20[FILE.gy\20...]\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE.gy\20[FILE.gy\20...]\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE.gy\20[FILE.gy\20...]\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW.exe\20FILE.gy\20[FILE.gy\20...]\0a\20\20Many\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0a\20\20gyeol\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\20\20gyeol\20explain\20S305\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20(max\201048576\20bytes).\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
 text @590 {"ok":true,"ir":{"version":1\00
 text @591 ,"functions":\00
 text @592 ,"blocks":\00
@@ -8880,6 +8872,11 @@ text @711 ,"heapAllocations":\00
 text @712 ,"simdInstructions":\00
 text @713 ,"checkedFields":\00
 text @714 ,"reservedWords":\00
+bytes @frame-frameLimit ,"frameLimit":\00
+bytes @frame-validationPeak ,"validationPeak":\00
+bytes @frame-finalReserved ,"finalReserved":\00
+bytes @frame-argumentStaging ,"argumentStaging":\00
+bytes @frame-remainingBeforeOptimization ,"remainingBeforeOptimization":\00
 text @715 ,"tailTransfers":\00
 text @716 ,"ir":{"instructions":\00
 text @717 ,"scheduledLoops":\00
@@ -9076,6 +9073,7 @@ wide W152 host/services.gya\00
 wide W153 .\5cgyeol-local-%08x-%016I64x.exe\00
 bytes @register-pressure-3 ,"span":{"start":\00
 bytes @register-pressure-4 },"registerPressure":{"class":"xmm","available":\00
+bytes @gpr-definitions },"registerPressure":{"class":"gpr","available":\00
 bytes @register-pressure-5 ,"requiredAtSite":\00
 bytes @register-pressure-6 ,"pinnedMask":\00
 bytes @register-pressure-7 ,"phase":"\00

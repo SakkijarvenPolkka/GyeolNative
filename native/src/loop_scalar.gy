@@ -138,6 +138,49 @@ fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
     }
     return integer_rr(op,dst,src);
 }
+// Loop placement never allocates RAX, RCX, RDX, R10 or R11. A spill
+// reload may also need R11 to address the activation extension.
+fn loop_operand(id:i64,scratch:i64)->i64 {
+    let place:i64 = ir_place(id);
+    if place > 0 && place < IR_IMMEDIATE { return place; }
+    let x:i64 = loop_move(scratch,place,ir_node(id).data);
+    return scratch;
+}
+fn byte_literal(id:i64)->bool {
+    let q:IRInst = ir_node(id);
+    return q.op == IR_CONST && q.data >= 0 && q.data <= 255;
+}
+fn fits_byte(id:i64)->bool {
+    let q:IRInst = ir_node(id);
+    if q.op == IR_LD && byte_slice(q.ty) { return true; }
+    if q.op == IR_AND { return byte_literal(q.left) || byte_literal(q.right); }
+    return byte_literal(id);
+}
+fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
+    if q.op == IR_READ { return 0; }
+    let base:i64 = loop_operand(q.left,1);
+    let out:i64 = ir_place(id);
+    var dst:i64 = out;
+    if dst < 0 { dst = 0; }
+    var x:i64 = 0;
+    if q.op == IR_LENGTH { x = x64_address(HX_LD,dst,base,0,true); }
+    else {
+        let index:i64 = loop_operand(q.right,2);
+        let sub:IRInst = ir_node(q.right);
+        let site:i64 = ir_info(id).site;
+        if ir_node(q.left).data != h.extent || sub.op != IR_READ || sub.data != h.counter {
+            x = checked_index(base,index,site);
+        }
+        if q.op == IR_ST {
+            let value:i64 = loop_operand(q.data,10);
+            if !fits_byte(q.data) { x = checked_byte(value,site); }
+            return x64_indexed(HX_ST8,value,base,index,8);
+        }
+        x = x64_indexed(HX_LD8,dst,base,index,8);
+    }
+    return loop_move(out,dst,0);
+}
+
 fn scalar_inst(id:i64)->i64 {
     let ins:IRInst = ir_node(id);
     if ins.op == IR_READ || ins.op == IR_CONST { return 0; }

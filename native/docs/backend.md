@@ -19,14 +19,15 @@ two-address instructions and the ABI's live inputs constrain the choice.
 [Final-byte decoding](../src/contracts.gy) starts from the bounded symbol.
 It checks instruction lengths and branch destinations before any consumer
 uses the decoded operands. The arithmetic evaluator and its source formula
-are independent of optimized IR. See [the scope of each check](preview20.md).
+are independent of optimized IR. See [the scope of each check](kernel-abi.md).
 
 [Control flow](../src/ir_flow.gy) records structured branches and
 natural loops. Each block has an instruction interval, two successors,
 enclosing loop and depth. A loop that is scheduled must have a checked
 header, a straight-line body, a latch with a backedge to that header,
-and an exit. Unknown control transfers, memory updates, unsupported
-calls, possible traps and early exits prevent whole-body scheduling.
+and an exit. Byte-view operations can participate in such a schedule.
+Unknown effects, unsupported calls and early exits prevent whole-body
+scheduling. A scheduled bounds check keeps the original trap site.
 An unsupported expression can still have safe optimizations in its
 subexpressions. The remaining control flow uses the same selector as instructions arrive.
 This is a bounded regional representation. It makes no whole-program
@@ -70,6 +71,16 @@ SSA, alias analysis or optimal register allocation claim.
   original i64 untouched, including the high bits of unpacked vector lanes.
   A selected kernel must preserve non-accumulator inputs. No arbitrary
   assembly, unverified register, memory operand or call enters a leaf.
+* [Memory operations](../src/loop_scalar.gy) keep byte loads and stores
+  in program order. The base is a checked view binding. The index is an
+  integer and the payload starts after the private length word. The IR
+  records the stored value as a third operand, including its last use.
+  For a nonnegative start and an exclusive limit of `array_len(view)`,
+  only the unchanged counter indexing that same view can omit its bounds
+  check. Other buffers and offset indices retain an unsigned comparison.
+  Bounds on the value written can follow from a byte load, a byte literal
+  or a mask. Unknown values still require the 0..255 check. No load moves
+  across a store and no aliasing promise follows from different names.
 * [Allocation](../src/allocator.gy) ranks loop-carried locals by use and
   preserves suitable existing homes. Cold homes yield to late hot locals.
   Intermediate values use a linear scan with a bounded spill area.
@@ -80,9 +91,27 @@ SSA, alias analysis or optimal register allocation claim.
   keep the ordinary path. SIMD wrappers and argument conversion still
   cost time when a call cannot stay inside a scheduled loop.
 
+[Strict scalar placement](../src/kernel_alloc.gy) compares legal schedules
+with two tie orders. An inexpensive lower bound can skip an alternative
+when no copies are needed. The cost includes any transfer to the return
+register. Instructions are decoded only after the selected schedule is
+emitted. The [GIR allocator](../src/gir_alloc.gy) retries without invariant
+motion if moving definitions caused spills or exhausted the spill area.
+It restores the original intervals before retrying and reports the
+selected schedule's counters.
+
 ## Inspection and bounds
 
-Use inspect FILE --symbols and read machine.ir. Counts are per function.
+Use `inspect FILE --symbols` or `query FILE --function NAME`. The
+`machine` object reports extension words. `validationPeak` is the
+pre-optimization requirement and `argumentStaging` records the peak
+argument staging included in that requirement. Subtract the peak from
+`frameLimit` to get `remainingBeforeOptimization`. A value of zero
+means another word may cause S410 even after successful inlining.
+`finalReserved` and its compatibility name `reservedWords` report the
+final reservation. These counts exclude the fixed native stack frame.
+
+Read `machine.ir` for scheduling decisions. Counts are per function.
 Instructions and blocks describe the checked representation. scheduledLoops
 counts emitted schedules. unscheduledLoops counts analyzed loops left
 outside that path. spillSlots sums the per-loop high-water marks of

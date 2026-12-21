@@ -155,7 +155,7 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
     rows=run(cc,'inspect',*prepare([pcm]),'--symbols','--json')['functions']
     assert [row['name'] for row in rows]==['pcm_double']
     info=query([pcm],'pcm_double',[],[],['pcm_double'])
-    assert info==rows[0]
+    assert info==rows[0] and info['index']==0
     assert info['parameters'][0]['type']=='*mut u8',info
     extract([pcm],'pcm_double',block)
     view=info['machine']
@@ -172,7 +172,14 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
     rows=run(cc,'inspect',*prepare([both]))['functions']
     assert [r['name'] for r in rows]==['pcm_double','affine','helper'],rows
     assert rows[2]['machine']['body'] is None,rows[2]
+    assert [r['index'] for r in rows]==[0,1,2],rows
+    assert rows[2]['calls'][0]['target']==1,rows[2]
     query([both],'affine',[],['helper'],['affine','helper'])
+    for name in ('affine','helper'):
+        graph=run(cc,'query',*prepare([both]),'--function',name)
+        for part_name in ('dependencies','callers','impact'):
+            for edge in graph[part_name]:
+                assert rows[edge['index']]['name']==edge['name'],edge
     # Executables hold an ABI adapter and a separate checked range.
     for name,sym in [('byte_pipeline','swap_components'),('affine','affine')]:
         f=prepare([example(name)])[0]

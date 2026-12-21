@@ -1,10 +1,20 @@
 # 결 · Gyeol
 
-**0.2.0-preview.21-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.21-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-src.zip) · [MIT](LICENSE)
+**0.2.0-preview.22-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.22-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-src.zip) · [MIT](LICENSE)
 
 결은 x86-64 실행 파일과 기계어 계약을 검사할 수 있는 네이티브 함수를 만드는 언어입니다. 작성자는 함수가 무엇을 계산할지, 생성된 코드에 어떤 제약을 둘지 따로 적습니다. 결은 두 조건을 각각 검사하고 위반한 소스 위치와 이유를 돌려줍니다. AI가 작성한 코드를 검토할 때도 같은 정보를 쓸 수 있습니다.
 
-## Preview 21에서 바뀐 점
+## Preview 22에서 바뀐 점
+
+[일반 바이트 루프](native/examples/byte_pipeline.gy)에서 길이와 인덱스를 검사한 뒤 바이트를 직접 읽고 씁니다. `inspect FILE --symbols`로 어떤 루프에 최적화가 적용됐는지, 컴파일 전에 얼마나 많은 프레임 공간이 필요한지 확인할 수 있습니다.
+
+* `check-many A.gy B.gy --json`만으로 여러 파일을 검사할 수 있습니다.
+* 정수 함수는 반환 레지스터로 옮기는 비용까지 계산해 평가 순서를 선택합니다. `@spec`의 정수 기준식은 부호 있는 64비트 범위에서 오버플로를 검사합니다.
+* 바이트 버퍼의 마지막 사용을 확인할 수 있으면 공간을 재사용합니다. 동시에 살아 있는 버퍼와 컬렉션은 여전히 32 MiB를 공유합니다.
+
+[변경 내용과 재현 방법](native/docs/changes.md) · [일반 코드와 C 비교](native/bench/memory.py) · [PNG 연동 검사](native/tests/check_png.c)
+
+## 결로 다시 빌드하기
 
 결로 작성한 [시드 컴파일러](native/src/seed.gy)가 자신과 본 컴파일러를 빌드합니다. Windows와 Linux 실행용 묶음에는 결 소스, 결 어셈블리와 실행 파일이 들어 있습니다. Python, 외부 어셈블러, 링커가 설치돼 있지 않아도 됩니다.
 
@@ -22,7 +32,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 21 변경점](native/docs/preview21.md) · [이전 백엔드 통합 범위](native/docs/preview20.md)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 
@@ -96,8 +106,8 @@ cc=./build/gyeol-linux-x64
 
 소스 전용 묶음에서 시작할 때는 신뢰할 수 있는 결 실행 파일 하나가 필요합니다. 선택적인 대조 컴파일과 테스트, 배포 파일 포장에는 Python을 씁니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64를 지원합니다.
 
-[개발 안내](native/README.md) · [AI용 언어 가이드](native/GPT.md) · [메모리와 모듈](native/docs/core19.md) · [기계어 계약과 ABI](native/docs/kernel-abi.md) · [통합 범위와 검증](native/docs/preview20.md) · [재빌드](native/docs/selfhost.md) · [다음 작업](native/docs/next.md)
+[개발 안내](native/README.md) · [AI용 언어 가이드](native/GPT.md) · [메모리와 모듈](native/docs/memory.md) · [기계어 계약과 ABI](native/docs/kernel-abi.md) · [코드 생성과 검증](native/docs/backend.md) · [재빌드](native/docs/selfhost.md) · [다음 작업](native/docs/next.md)
 
-[커널 예제 묶음](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-kernels.zip) · [Preview 20 기준 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/Gyeol-0.2.0-preview.21-dev-from-224e9d4.patch) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.21-dev/SHA256SUMS)
+[커널 예제 묶음](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-kernels.zip) · [Preview 21 기준 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-from-cde9e72.patch) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/SHA256SUMS)
 
 현재 구현과 사용 예제는 [native/](native)에서 찾을 수 있습니다. [Preview 11 소스와 사용법](https://github.com/SakkijarvenPolkka/GyeolNative/blob/224e9d46a66a2ca4c6ead5128ea1999d407cc89c/README-preview11.md), [초기 실험 및 원시 측정 자료](https://github.com/SakkijarvenPolkka/GyeolNative/tree/224e9d46a66a2ca4c6ead5128ea1999d407cc89c/native/docs)는 변경 전 커밋에 보관했습니다.

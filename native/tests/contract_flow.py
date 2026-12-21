@@ -101,6 +101,29 @@ fn pcm(p:*mut u8,n:usize)->i32 {{ asm bytes {{
               '@machine_contract { target:x86_64 max_bytes:224 max_branches:8 require_simd:true }\n'
               'fn invert(p:*mut u8,n:usize)->i32 { asm bytes {'+block(16,'v128')+block(4,'u32')+'ret; } }')
 
+def sweep_witness():
+    pattern = """@spec { layout:u8x4 budget:24 lanes:[sub(x0,DIFF),x1,x2,x3] }
+@machine_contract { target:x86_64 max_bytes:400 max_branches:8 require_simd:true }
+fn unchanged(buf:*mut u8, n:usize)->i32 {
+    kernel u8x4 {
+        let p=widen(buf);
+        return pack_sat(mul_lo(p,splat(1)));
+    }
+}
+"""
+    # A single input tuple differs. The functions choose different fast
+    # coordinates but return witnesses in original reference order.
+    for b,term in [(255,'mul(mul(x0,x1),x2)'), (0,'mul(mul(x0,x2),sub(255,x1))')]:
+        src=work/'wrong.gy'
+        delta='div('+term+',mul(65025,255))'
+        src.write_bytes(pattern.replace('DIFF',delta).encode())
+        out=work/'bad.o'
+        failure=json.loads(invoke([cc,'object',src,'-o',out],work,1).stdout)
+        fact=failure['contractFailure']
+        check(failure['code']=='S324' and fact['reason']=='spec_mismatch',failure)
+        check(fact['inputs']==[255,b,255] and fact['laneMask']==7,failure)
+        check(fact['actual']==255 and fact['expected']==254 and not out.exists(),failure)
+
 def brightness():
     # Every compiled function exercises a full vector and a four-byte tail.
     # Each byte visits all 256 inputs. The caller checks its own byte buffer.
@@ -153,5 +176,6 @@ with TemporaryDirectory(dir=root/'build',prefix='contract-flow-') as tmp:
     commands()
     stable_order()
     manual()
+    sweep_witness()
     n=brightness()
     print(json.dumps(dict(passed=checks,programs=n,checkedBytes=n*20*256,host=host)))

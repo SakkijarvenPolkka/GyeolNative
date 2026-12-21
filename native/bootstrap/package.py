@@ -56,7 +56,7 @@ def encode_zip(name,files):
 
 def standalone(sources):
     return {k:v for k,v in sources.items()
-            if not k.startswith(('native/bench/','native/tests/','native/bootstrap/','native/driver/'))
+            if not k.startswith(('native/bench/','native/tests/','native/bootstrap/'))
             and not k.endswith(('.py','.cpp','.c','.S'))}
 
 def packages(source_only=False):

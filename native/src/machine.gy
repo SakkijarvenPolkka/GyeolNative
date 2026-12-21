@@ -181,6 +181,7 @@ fn obj_key(t:i64)->i64 {
     if tk(t) != 1 { return -1; }
     return ascii_key(pos(t),token_end(t));
 }
+fn take_word(id:i64)->bool { return word_is(here(),id) && take(1); }
 fn obj_take(key:i64)->bool {
     if obj_key(here()) != key { return false; }
     let x:i64 = advance();
@@ -224,13 +225,13 @@ fn obj_input_range()->i64 {
 fn module_type(contract:i64)->i64 {
     if contract != 0 {
         if take(42) {
-            if !obj_take(7173492) || !obj_take(KM_U8) { return fail_at(354,here()); }
+            if !take_word(K_WORD_MUT) || !obj_take(KM_U8) { return fail_at(354,here()); }
             return K_MUT_BYTES;
         }
-        if obj_take(504447466085) { return K_BYTE_COUNT; }
-        if obj_take(6894386) { return K_BYTE_STATUS; }
-        if obj_take(7680818) { return OBJ_REG; }
-        if obj_take(503336826936) { return OBJ_VEC; }
+        if obj_take(504447466085) { return K_BYTE_COUNT; } // usize
+        if obj_take(6894386) { return K_BYTE_STATUS; } // i32
+        if take_word(76) { return OBJ_REG; } // u32
+        if take_word(38) { return OBJ_VEC; } // u16x8
     }
     return type_name();
 }
@@ -238,7 +239,7 @@ fn module_contract(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     var x:i64 = put(C_ACTIVE_FN,id);
     x = put(C_KERNEL_INPUT,1);
-    if obj_key(here()+1) == 1936745827 {
+    if spec_name(here()+1) {
         let before:i64 = sp_clause(row);
         if before < 0 { return before; }
     }
@@ -327,7 +328,7 @@ fn lower_section(id:i64)->i64 {
     let base:i64 = signature(id);
     let row:i64 = obj_meta(id);
     var x:i64 = put(C_ACTIVE_FN,id);
-    x = put(C_ACTIVE_LOCALS,0);
+    x = local_names(base);
     x = put(C_TOKEN_CURSOR,get(base+3)+1);
     var j:i64 = 0;
     while j < get(base+1) {

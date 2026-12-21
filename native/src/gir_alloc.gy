@@ -39,10 +39,49 @@ fn gir_lift(i:i64,q:IRInst,info:IRInfo)->i64 {
     // Extend the live interval so a later iteration cannot clobber it.
     let v:i64 = ir_value(info.dest);
     var x:i64 = put(ir_batch(i)+IR_BATCH_LIFT,head+1);
+    // Preserve the unscheduled use in the defining instruction.
+    x = put(ir_addr(i)+IR_INFO_LAST,get(v+IR_VALUE_LAST));
     x = put(v+IR_VALUE_BORN,pre.end-1);
     let latch:i64 = ir_block_info(h.exit-1).end-1;
     if get(v+IR_VALUE_LAST) < latch { x = put(v+IR_VALUE_LAST,latch); }
     return put(C_GIR_HOISTS,get(C_GIR_HOISTS)+1);
+}
+
+// Fold and validate once. Compare the two placements when motion makes
+// live ranges span the entire loop. Only the chosen plan contributes stats.
+fn gir_place(f:GirFn,first:i64,last:i64)->i64 {
+    let base:i64 = get(C_GIR_SPILLS);
+    let lifted:i64 = get(C_GIR_HOISTS);
+    var best:i64 = -1;
+    var attempt:i64 = 0;
+    var x:i64 = 0;
+    while attempt < 3 {
+        x = put(C_GIR_SPILLS,base);
+        x = put(C_GIR_HOISTS,lifted);
+        var i:i64 = f.start;
+        while i < f.stop {
+            x = ir_assign(i,0);
+            i = i+1;
+        }
+        i = first+1;
+        while i <= last {
+            let info:IRInfo = ir_info(i);
+            if attempt != 1 { x = gir_lift(i,ir_node(i),info); }
+            else if loop_flags(i) != 0 {
+                x = put(ir_batch(i)+IR_BATCH_LIFT,0);
+                x = put(ir_value(info.dest)+IR_VALUE_BORN,i);
+                x = put(ir_value(info.dest)+IR_VALUE_LAST,info.last);
+            }
+            i = i+1;
+        }
+        let high:i64 = allocate_values(f.start,f.stop,first,last,-1);
+        if attempt == 0 {
+            if high == 0 || get(C_GIR_HOISTS) == lifted { return high; }
+            best = high;
+        } else if attempt == 2 || best < 0 || (high >= 0 && high < best) { return high; }
+        attempt = attempt+1;
+    }
+    return -1;
 }
 
 fn gir_allocate()->i64 {
@@ -56,7 +95,6 @@ fn gir_allocate()->i64 {
         } else if ir_fold_value(info.dest,q) {
             let counted:i64 = put(C_GIR_FOLDS,get(C_GIR_FOLDS)+1);
         }
-        let lifted:i64 = gir_lift(i,q,info);
         i = i+1;
     }
     i = 0;
@@ -64,7 +102,7 @@ fn gir_allocate()->i64 {
         let fn_info:GirFn = gir_function(i);
         let first:i64 = ir_block_info(fn_info.entry).first-1;
         let last:i64 = ir_block_info(fn_info.limit-1).end-1;
-        let high:i64 = allocate_values(fn_info.start,fn_info.stop,first,last,-1);
+        let high:i64 = gir_place(fn_info,first,last);
         if high < 0 { return fault(348,fn_info.site); }
         let saved:i64 = put(gir_function_row(i)+G_FUNCTION_SPILLS,high);
         i = i+1;

@@ -25,6 +25,17 @@ with TemporaryDirectory(prefix='p0-',dir=root/'build') as folder:
         p=tmp/file
         p.write_bytes(body.encode())
         return p
+    one=write('fn main()->i64{return 9;}')
+    assert json.loads(invoke(cc,'check-many',one,'--json').stdout)=={'ok':True}
+    libfile=write('fn score(x:i64)->i64{return x+1;}','math.gy')
+    for expr,rc in [('41',0),('true',1)]:
+        main=write('fn main()->i64{return score('+expr+');}')
+        plain=json.loads(invoke(cc,'check-many',libfile,main,code=rc).stdout)
+        assert json.loads(invoke(cc,'check-many',libfile,main,'--json',code=rc).stdout)==plain
+        if rc: assert plain['code']=='S305'
+        else: assert json.loads(invoke(cc,'check-many',libfile,main,'--json','--fix-suggestions').stdout)['ok']
+    for args in [('--json',),(main,'--fix-suggestions')]:
+        assert json.loads(invoke(cc,'check-many',*args,code=1).stdout)['code']=='S500'
     for i,helper in enumerate(['','fn assert(ok:bool)->unit{}','fn assert(ok:bool)->bool{return true;}']):
         a=write('fn main()->unit{assert(false);}')
         out=tmp/(str(i)+'.exe')

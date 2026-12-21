@@ -1,3 +1,9 @@
+// Names refer to the ordered text fragments in host/program.gya.
+const TXT_KERNEL32 = 97;
+const TXT_SHELL32 = 98;
+const TXT_DLL = 99;
+const TXT_IMPORTS = 100;
+
 // Stack and unwind rules are derived from the same frame declaration.
 // A frame row holds (start, end, count, size, prolog, saved[8], unwind).
 fn hs_frame_row(i:i64)->i64 {
@@ -225,9 +231,9 @@ fn image_imports(libraries:i64,total:i64,compiler:bool)->i64 {
         var count:i64 = 8;
         if compiler { ignored = hs_string(false); }
         else {
-            if i == 0 { ignored = image_ascii(7738717353179624242); }
-            else { count = 1; ignored = image_ascii(32484407141741362); }
-            ignored = image_ascii(778333292);
+            if i == 0 { ignored = image_text(TXT_KERNEL32); }
+            else { count = 1; ignored = image_text(TXT_SHELL32); }
+            ignored = image_text(TXT_DLL);
         }
         ignored = hs_b(0);
         if compiler { count = hs_natural(total); }
@@ -284,18 +290,6 @@ fn gx_required(id:i64)->bool {
     return true;
 }
 fn gx_idata(id:i64)->i64 {
-    var x:i64 = 0;
-    if id == GX_CMD { x = image_ascii(5144645982321732961); x = image_ascii(31072526787306839); }
-    if id == GX_STD { x = image_ascii(5144646051124496481); x = image_ascii(1852075109); }
-    if id == GX_WRITE { x = image_ascii(6301214777280981356); x = image_ascii(101); }
-    if id == GX_EXIT { x = image_ascii(5005866934109106019); x = image_ascii(6648691); }
-    if id == GX_TIMER || id == GX_FREQ {
-        x = image_ascii(5869709231683298674); x = image_ascii(7381244128395158373);
-        if id == GX_TIMER { x = image_ascii(18981373594592626); }
-        else { x = image_ascii(5076231267975261795); x = image_ascii(121); }
-    }
-    if id == GX_ALLOC { x = image_ascii(6226633804327513153); x = image_ascii(1819045731); }
-    if id == GX_RELEASE { x = image_ascii(6226633804327513158); x = image_ascii(7497061); }
-    if id == GX_ARGV { x = image_ascii(4859222839509541964); x = image_ascii(7597121034738823783); x = image_ascii(30295); }
+    let name:i64 = image_text(TXT_IMPORTS+id);
     return hs_b(0);
 }

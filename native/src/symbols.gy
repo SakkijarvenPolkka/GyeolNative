@@ -33,8 +33,30 @@ fn find_function(name: i64) -> i64 {
 }
 
 fn declare(name: i64, ty: i64, mutable: i64) -> i64 {
+    return bind_local(name,ty,mutable,false);
+}
+// Retiring a home leaves the spelling and scalar type visible to the
+// suggestion engine. The block saves and restores the head of this list.
+fn retire_home(slot:i64)->bool {
+    let prev:i64 = binding(slot);
+    let ty:i64 = get(prev+1);
+    if !scalar_type(ty) { return false; }
+    let info:i64 = local_name(get(prev));
+    if info == 0 || get(info+1) >= here() { return false; }
+    var x:i64 = put(info+2,-ty);
+    x = put(info+3,get(C_RETIRED_NAMES));
+    x = put(C_RETIRED_NAMES,info);
+    return true;
+}
+// Initializers are evaluated before the declaration. Never reuse a home
+// from outside this block, even on the final textual read inside a loop.
+fn bind_local(name:i64,ty:i64,mutable:i64,reuse:bool)->i64 {
     if find_local(name) >= 0 { return fail_at(302, name); }
-    let count: i64 = get(C_ACTIVE_LOCALS);
+    var count:i64 = get(C_ACTIVE_LOCALS);
+    if reuse && !ir_capture() {
+        let floor:i64 = get(C_SCOPE_FLOOR);
+        while count > floor && retire_home(count-1) { count = count-1; }
+    }
     if count >= K_HOME_WORDS && !ir_capture() {
         let space:i64 = reserve_high(count+1-K_HOME_WORDS,name);
         if space < 0 { return space; }
@@ -44,6 +66,8 @@ fn declare(name: i64, ty: i64, mutable: i64) -> i64 {
     var ignored: i64 = put(base, name);
     ignored = put(base + 1, ty);
     ignored = put(base + 2, mutable);
+    let cell:i64 = local_name(name);
+    if cell != 0 { ignored = put(cell+2,count); }
     ignored = put(C_ACTIVE_LOCALS, count + 1);
     ignored = ir_clear_local(count);
     return count;

@@ -144,7 +144,7 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     work=Path(folder)
     check_elf(build/'gyeol-linux-x64',False)
     print('Host',TARGET,'compiler',digest(compiler),flush=True)
-    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.21-dev')
+    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.22-dev')
     assert cc('explain','S305')['code']=='S305'
     assert cc('unknown',code=1)['code']=='S500'
     hashes={}
@@ -185,9 +185,9 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
         out=work/(name+'.exe'); cc('build',src,'-o',out)
         assert cc('build',src,'-o',out,code=1)['code']=='S503'
         return out
-    legacy=json.loads((root/'docs'/'preview14-hashes.json').read_bytes())
-    reference=json.loads((root/'docs'/'target-hashes.json').read_bytes())
-    prior=json.loads((root/'docs'/'preview15-hashes.json').read_bytes())
+    legacy=json.loads((root/'tests'/'preview14-hashes.json').read_bytes())
+    reference=json.loads((root/'tests'/'target-hashes.json').read_bytes())
+    prior=json.loads((root/'tests'/'preview15-hashes.json').read_bytes())
     assert legacy.keys()==prior.keys()==reference.keys() and len(legacy)==40
     assert {n for n in prior if legacy[n]!=prior[n]}=={
         stem+flag+ext for stem in ('ledger','total','select','expressions','linebytes')

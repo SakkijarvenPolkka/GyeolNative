@@ -51,7 +51,7 @@ fn loop_block() -> i64 {
     if test != 2 { return mismatch(start, 2, test, 0); }
     let release:i64 = condition_end(start-1);
     let out: i64 = x64_test_branch(4);
-    let body: i64 = loop_body(-1,-1,1,start);
+    let body: i64 = loop_body(-1,-1,1,start,0);
     if body < 0 { return body; }
     var ignored: i64 = 0;
     if body == 0 {
@@ -80,6 +80,7 @@ fn declaration(mutable: i64) -> i64 {
     track = put(C_MULTILINE_MINUS,0);
     track = expect_at(first, ty);
     track = put(C_FRESH_STORAGE, 0);
+    track = put(C_FRESH_VIEW,0);
     let value: i64 = expression(1, 0);
     track = put(C_INITIALIZER, 0);
     if value < 0 { return value; }
@@ -89,7 +90,7 @@ fn declaration(mutable: i64) -> i64 {
     if ty == 0 { ty = value; }
     if !argument_fits(ty,value) { return mismatch(first, ty, value, 0); }
     if !terminator() { return missing(); }
-    let slot: i64 = declare(name, ty, mutable);
+    let slot: i64 = bind_local(name,ty,mutable,true);
     if slot < 0 { return slot; }
     track = ir_bind(slot,name,mutable);
     if ir_capture() { return 0; }
@@ -97,6 +98,7 @@ fn declaration(mutable: i64) -> i64 {
     track = put(C_FRESH_STORAGE, 0);
     if saved < 0 { return saved; }
     let ignored: i64 = move_word(local_place(slot),0,true);
+    if byte_slice(ty) { track = view_bind(slot,name); }
     return 0;
 }
 
@@ -108,11 +110,11 @@ fn assignment() -> i64 {
         return fail_at(303, name);
     }
     let effect:i64 = life_write(slot);
-    if collection_owner(get(binding(slot)+1)) || tk(name+1)==46 || tk(name+1)==91 { let memory:i64 = ir_effect(name); }
     if byte_slice(get(binding(slot)+1)) {
         if get(binding(slot)+1) != K_MUT_BYTES || tk(name+1) != 91 { return fail_at(304,name); }
         return byte_store(slot,name);
     }
+    if collection_owner(get(binding(slot)+1)) || tk(name+1)==46 || tk(name+1)==91 { let memory:i64 = ir_effect(name); }
     if collection_owner(get(binding(slot) + 1)) { return owner_update(slot, name); }
     let ty:i64 = get(binding(slot)+1);
     if tk(name+1) == 91 && !array_kind(ty) && !record_array(ty) { return mismatch(name+1,-1,ty,0); }
@@ -183,11 +185,19 @@ fn statement() -> i64 {
 fn block() -> i64 {
     if !take(123) { return missing(); }
     let saved: i64 = get(C_ACTIVE_LOCALS);
+    let old_floor:i64 = get(C_SCOPE_FLOOR);
+    let outer_views:i64 = get(C_VIEW_HEAD);
+    let outer_names:i64 = get(C_RETIRED_NAMES);
+    let fresh:i64 = put(C_VIEW_HEAD,0);
+    let mark:i64 = put(C_SCOPE_FLOOR,saved);
     let depth:i64 = put(C_BLOCK_DEPTH, get(C_BLOCK_DEPTH) + 1);
     let returns:i64 = block_contents();
     if returns < 0 { return returns; }
     var ignored: i64 = advance();
     ignored = put(C_ACTIVE_LOCALS, saved);
+    ignored = put(C_SCOPE_FLOOR,old_floor);
+    ignored = put(C_VIEW_HEAD,outer_views);
+    ignored = put(C_RETIRED_NAMES,outer_names);
     ignored = put(C_BLOCK_DEPTH, get(C_BLOCK_DEPTH) - 1);
     return returns;
 }
@@ -209,6 +219,9 @@ fn block_contents()->i64 {
         if returns == 1 { return fail_at(310, first); }
         returns = statement();
         if returns < 0 { return returns; }
+        if returns == 0 && get(C_VIEW_HEAD) != 0 {
+            let released:i64 = view_release(kind() == 125);
+        }
         if pc() < 0 { return fail_at(405, first); }
     }
     return returns;
@@ -222,7 +235,7 @@ fn lower(id: i64) -> i64 {
     ignored = put(C_CURRENT_RESULT, get(base + 2));
     ignored = put(C_BLOCK_DEPTH, 0);
     ignored = put(C_STATEMENT_START, 0);
-    ignored = put(C_ACTIVE_LOCALS, 0);
+    ignored = local_names(base);
     let epilogue: i64 = begin_function(id);
     if epilogue < 0 { return epilogue; }
     ignored = put(C_RETURN_TARGET, epilogue);
@@ -248,8 +261,9 @@ fn lower(id: i64) -> i64 {
             if get(base+1) <= 8 {
                 ignored = x64_mem(139,0,4,K_CALLER_HOME+8*(i-4));
             } else {
-                ignored = x64_mem(139,0,4,K_CALLER_HOME);
-                ignored = x64_address(HX_LD,0,0,8*i,true);
+                // R10 is volatile and cannot overlap a binding home.
+                if i == 4 { ignored = x64_mem(139,10,4,K_CALLER_HOME); }
+                ignored = x64_address(HX_LD,0,10,8*i,true);
             }
             ignored = move_word(local_place(i),0,true);
         }
@@ -319,8 +333,14 @@ fn generate_body(expand: i64) -> i64 {
             let cursor:i64 = put(C_RECOVER_FN, id + 1);
         }
         let opened:i64 = ir_begin(id);
+        if expand == 0 && get(C_QUERY_MODE) != 0 {
+            let clear:i64 = put(ir_metrics(id)+IR_ARGUMENT_STAGING,0);
+        }
         let status: i64 = lower(id);
         if status < 0 { return status; }
+        if expand == 0 && get(C_QUERY_MODE) != 0 {
+            let peak:i64 = put(ir_metrics(id)+IR_VALIDATION_PEAK,frame_used());
+        }
         let summary:i64 = ir_end(id);
         id = id + 1;
     }
@@ -390,8 +410,8 @@ fn gy_module()->i64 {
     }
     if expand || get(C_WANT_OPTIMIZE) != 0 {
         status = generate(1);
-        if status < 0 && (-status) % 1000 == 405 {
-            // A speculative expansion outgrew a slot. Rebuild from a fresh
+        if status < 0 && ((-status) % 1000 == 405 || (-status) % 1000 == 402) {
+            // A speculative expansion exhausted code or expression depth. Rebuild from a fresh
             // image with the already validated, compact CALL instructions.
             return generate_checked();
         }

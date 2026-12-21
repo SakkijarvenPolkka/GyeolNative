@@ -1,3 +1,9 @@
+// Names refer to the ordered text fragments in host/program.gya.
+const TXT_RESULT = 0;
+const TXT_CASES = 1;
+const TXT_X64_EVIDENCE = 2;
+const TXT_RESULT_END = 3;
+
 // Ordinary Gyeol expressions use the application's IR and the same live
 // graph, scheduler and register allocator as the SIMD operators. Only the
 // target register bank, instruction selection and ABI adaptation differ.
@@ -103,9 +109,11 @@ fn sc_body(id:i64)->i64 {
     x = put(C_IR_MODE,0);
     x = put(C_BLOCK_DEPTH,0);
     x = put(kg_state()+KG_RETURN,ret);
+    let live:i64 = kg_compact(result);
+    if live < 0 { return live; }
     x = put(row+OBJ_RESULT,ret);
-    if get(ir_addr(result)) != IR_ARG { x = put(row+OBJ_RESULT,get(ir_addr(result)+7)); }
-    x = ka_schedule_leaf(base,result);
+    if get(ir_addr(live)) != IR_ARG { x = put(row+OBJ_RESULT,get(ir_addr(live)+7)); }
+    x = ka_schedule_leaf(base,live);
     if x < 0 { return x; }
     x = obj_b(195);
     return 0;
@@ -230,15 +238,11 @@ fn sc_report(row:i64)->i64 {
     let cases:i64 = get(row+SP_CHECKED);
     if cases <= 0 || cases > SC_CASES || cases != get(row+SP_ELEMENT) { return obj_abort(); }
     var x:i64 = 0;
-    // "],\"arithmetic\":\"exhaustive\",\"spec\":{\"result\":\""
-    x = image_ascii(6713778946429252712); x = image_ascii(7882834718765496866); x = image_ascii(7311708762827617385); x = image_ascii(8531262642075168869); x = image_ascii(7143336259496338803); x = image_ascii(129108665317922);
+    x = image_text(TXT_RESULT);
     x = sp_spelling(row,0);
-    // "\",\"cases\":"
-    x = image_ascii(2462380906496877939); x = image_ascii(8762);
+    x = image_text(TXT_CASES);
     x = obj_num(cases);
-    // ",\"evidence\":\"decoded-x86-64\""
-    x = image_ascii(3180215846125725038); x = image_ascii(7162168415483094371); x = image_ascii(8026651916815054902); x = image_ascii(758527010);
-    // ",\"domain\":\"inputRanges\"},\"performance\":\"unmeasured\"}"
-    x = image_ascii(3180214716616239470); x = image_ascii(2466321582158542196); x = image_ascii(5936147174213755517); x = image_ascii(3180227867890315122); x = image_ascii(7881702196052638242); x = image_ascii(8461821032069821810); x = image_ascii(1701061245);
+    x = image_text(TXT_X64_EVIDENCE);
+    x = image_text(TXT_RESULT_END);
     return x;
 }

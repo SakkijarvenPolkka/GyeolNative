@@ -11,6 +11,26 @@ def check(ok,report=''):
     global count
     assert ok,report
     count+=1
+# The assembler concatenates messages in source order. Validate the names
+# alongside their Gyeol constants so insertion cannot silently shift an ID.
+program=(root/'host/program.gya').read_text('ascii')
+messages=re.findall(r'^message phrase-([\w-]+) past-\1$',program,re.M)
+labels={}
+packed=[]
+positions=[]
+for path in (root/'src').glob('*.gy'):
+    src=path.read_text('utf8')
+    if re.search(r'\bimage_ascii\(\d+',src): packed.append(path)
+    for name,index in re.findall(r'^const TXT_([A-Z_0-9]+) = (\d+);',src,re.M):
+        positions.append(int(index))
+        labels[int(index)]=name.lower().replace('_','-')
+check(not packed,packed)
+check(sorted(positions)==list(range(len(labels))),positions)
+base=len(labels)-1
+check(labels.pop(base)=='imports')
+check(messages==[labels[i] for i in range(base)] +
+      'command std-handle write exit query counter allocate release argv'.split(),messages)
+check(f'const N_IMAGE_TEXT = {len(messages)};' in (root/'src/arena.gy').read_text('ascii'))
 # Read the emitted Linux adapter even on a Windows build. Rebuild runs
 # the same argument loader twice, so st_dev must not become a selector.
 adapter=(root/'host/linux.gya').read_text('ascii')
@@ -44,7 +64,7 @@ for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_CONSTANTS',state.A_LINE_OVE
             ('W_STRUCTS',55),('W_FUNCTIONS',23),('W_FORMALS',1),('N_FORMALS',524287),('N_LOCAL_BINDINGS',4511),('W_INFERENCE',2),('W_REVERSE_EDGES',3),
             ('N_LIFETIME_FNS',2047),('N_MODULES',128),('N_LOCAL_ARRAYS',31),
             ('W_TOKEN_OVERFLOW',2),('N_IR_LOOPS',511),('N_IR_SPANS',4095),('W_IR_BLOCKS',15),
-            ('N_IR_VALUES',4095),('N_IR_ANALYSIS',8191),('W_IR_SCHEDULE',6),('N_IR_SCHEDULE',8191),
+            ('N_IR_VALUES',4095),('N_IR_ANALYSIS',8191),('W_IR_SCHEDULE',7),('W_LOCAL_NAMES',3),('W_LOCAL_BINDINGS',4),('K_BYTE_END_OFFSET',524520),('N_IR_SCHEDULE',8191),
             ('N_IR_SPILLS',119),('W_IR_SPILLS',0),('A_IR_SPILLS',state.A_IR_INSTRUCTIONS-119),
             ('N_STABLE_IDS',2048),('K_EXTRA_WORDS',1),('N_SUGGESTIONS',2048),('C_QUERY_IR_FLAGS',187),('K_INVALID_ROW',17),('C_LOOP_DEPTH',state.A_FUNCTIONS)]:
     bad,n=re.subn(r'^const '+k+r' = \d+;',f'const {k} = {v};',src,flags=re.M)
@@ -52,7 +72,7 @@ for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_CONSTANTS',state.A_LINE_OVE
     try: layout(bad)
     except ValueError: check(True)
     else: raise AssertionError(('accepted corrupted state map',k,v))
-for case in [src+'const C_TOKEN_CURSOR = 999;\n',src.replace('const W_LOCAL_BINDINGS = 3;','')]:
+for case in [src+'const C_TOKEN_CURSOR = 999;\n',src.replace('const W_LOCAL_BINDINGS = 5;','')]:
     try: layout(case)
     except ValueError: check(True)
     else: raise AssertionError('accepted duplicate or incomplete layout')

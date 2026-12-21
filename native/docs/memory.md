@@ -1,9 +1,8 @@
 # Gyeol module and memory model
 
-The first integration test is a Gyeol function that allocates bytes, calls
-another Gyeol function with those bytes and reads the changed result. The
-same contracted body must be usable in an ELF relocatable object. A separate
-C implementation, a subprocess and a file exchange cannot satisfy this test.
+[This application](../examples/byte_pipeline.gy) allocates bytes, passes
+them through ordinary Gyeol functions and calls a verified kernel. The
+same source also exports the kernel as an ELF symbol.
 
 ## Module
 
@@ -19,7 +18,7 @@ argument registers to the kernel ABI. The adapter and the caller are outside
 the measured range. Report this scope explicitly. The ELF symbol contains
 the same bytes. Host-side comparisons inspect the actual PE and ELF code.
 
-## First memory boundary
+## Byte views
 
 * A mutable byte slice is a bounded view of initialized bytes. In a Gyeol
   call it is passed by reference. Length is in bytes. The callee can read
@@ -27,8 +26,17 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   Returning a view, storing one in aggregates, and converting a number into
   an address are outside this safe profile.
 * Each allocation belongs to the activation that made it. Initialization
-  clears every byte. The owner storage is recovered on scope or function
-  exit. Use after release cannot be expressed by a well-typed program.
+  clears every byte. Views and collections share 32 MiB. Byte allocations
+  grow down and vector/map allocations grow up. They cannot overlap.
+  Views stay live through synchronous callees and their aliases.
+* On a straight path, a block can recover a suffix of expired byte
+  allocations. The last mention of a borrowed name keeps every possible
+  earlier owner alive. A parent block retains its live views throughout
+  a child. Anonymous argument storage can be reclaimed on return.
+  Loop exits preserve any collection that can outlive the iteration.
+  Spelling collisions and control flow can delay reclamation. Two
+  simultaneously live 3840 × 2160 × 4 views still exhaust space with
+  R023. [The tests](../tests/unified.py) cover both reuse and retention.
 * Check an index as an unsigned offset before forming the address. Reject
   negative indices, one-past-end reads and out-of-range byte values.
   Never silently truncate writes. Checked operations retain their original
@@ -68,7 +76,7 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
 
 A contract describes a function's observable result and the cost of the
 emitted symbol separately. The body is an ordinary `let` / `return` block.
-Only the pure, straight-line integer subset is eligible in this first
+Only the pure, straight-line integer subset is eligible for this
 profile. Never drop a call, a trap or a branch to make the body fit.
 
 ```gy

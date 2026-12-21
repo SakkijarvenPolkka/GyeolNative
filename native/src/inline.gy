@@ -122,10 +122,10 @@ fn inline_value(id:i64,temp:i64)->i64 {
     return x64_select(ins,0,10,0,0);
 }
 fn inline_target(base:i64, level:i64)->i64 {
-    if get(C_IR_MODE) != 2 || get(C_STACK_GUARD) != 0 || get(base+1) > 8 { return 0; }
+    if get(C_IR_MODE) != 2 || get(C_STACK_GUARD) != 0 { return 0; }
     let row_index:i64 = get(base+12);
     if row_index < A_IR_INLINE || row_index >= A_IR_INLINE+W_IR_INLINE*N_IR_INLINE { return 0; }
     if get(row_index) < 1 || get(row_index)>INLINE_CAP || get(row_index+1) != get(base+1) { return 0; }
-    if level+get(base+1)+get(row_index) > 91 { return 0; }
+    if level+get(base+1) > 64 || level+get(base+1)+get(row_index) > (K_SAVED_RESULT-K_FRAME_TEMP_BASE)/8 { return 0; }
     return row_index;
 }

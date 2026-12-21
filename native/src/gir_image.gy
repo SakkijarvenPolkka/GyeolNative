@@ -1,3 +1,14 @@
+// Names refer to the ordered text fragments in host/program.gya.
+const TXT_ARGUMENTS = 88;
+const TXT_RANGE = 89;
+const TXT_DIVIDE = 90;
+const TXT_CAPACITY = 91;
+const TXT_REGION = 92;
+const TXT_RANGE_TEXT = 93;
+const TXT_DIVIDE_TEXT = 94;
+const TXT_CAPACITY_TEXT = 95;
+const TXT_REGION_TEXT = 96;
+
 // Native GIR1 image writer. A target owns a fresh bounded buffer. The two
 // passes share no prebuilt entry point, instruction table or application BSS.
 // The image writer and GIR have dedicated label cells in the shared memory map.
@@ -94,12 +105,12 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
     let length:i64 = hs_reserve(4);
     x = gx_go(-2,get(C_GX_ERROR));
     let first:i64 = x64_pc();
-    if service == 0 { x = image_ascii(5922286501841957479); x = image_ascii(129112713622643); }
+    if service == 0 { x = image_text(TXT_ARGUMENTS); }
     else {
-        if service == GX_RANGE_FAULT { x = image_ascii(352995784736); }
-        else if service == 8 { x = image_ascii(352995782944); }
+        if service == GX_RANGE_FAULT { x = image_token(TXT_RANGE); }
+        else if service == 8 { x = image_token(TXT_DIVIDE); }
         else {
-            if service == 14 { x = image_ascii(352995849248); } else { x = image_ascii(352995784480); }
+            if service == 14 { x = image_token(TXT_CAPACITY); } else { x = image_token(TXT_REGION); }
         }
         let location_id:i64 = gx_position(site);
         x = gir_digits(-(location_id/ORIGIN_FILE_SCALE));
@@ -108,12 +119,11 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
         x = hs_b(58);
         x = gir_digits(-(location_id%ORIGIN_SCALE));
         if service == GX_RANGE_FAULT {
-            // " input outside contract"
-            x = image_ascii(2335519311054250095); x = image_ascii(8463516496229113955); x = image_ascii(31365168829129588);
-        } else if service == 8 { x = image_ascii(2334106464180004128); x = image_ascii(27717728117027439); }
+            x = image_text(TXT_RANGE_TEXT);
+        } else if service == 8 { x = image_text(TXT_DIVIDE_TEXT); }
         else {
-            if service == 14 { x = image_ascii(2337215873249404448); x = image_ascii(120282395144825); }
-            else { x = image_ascii(2335519336488003940); x = image_ascii(9132979106967406); }
+            if service == 14 { x = image_text(TXT_CAPACITY_TEXT); }
+            else { x = image_text(TXT_REGION_TEXT); }
         }
     }
     x = hs_b(10);

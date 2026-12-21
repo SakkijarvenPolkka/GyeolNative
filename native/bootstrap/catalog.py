@@ -58,7 +58,6 @@ def docs(root=ROOT):
     locked+=['platform/inputs.txt']+(root/'platform/inputs.txt').read_text('ascii').splitlines()
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
-    locked+=[p.relative_to(root).as_posix() for p in (root/'driver').glob('*.py')]
     digest={p:sha256((root/p).read_bytes()).hexdigest() for p in sorted(locked)}
     return {'GPT.md':'\n'.join(lines),'docs/grammar.ebnf':'\n'.join(s['grammar']+s['exportGrammar'])+'\n',
             'docs/spec-lock.json':json.dumps(digest,indent=2)+'\n'}

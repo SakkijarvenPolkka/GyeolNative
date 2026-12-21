@@ -62,9 +62,89 @@ def generate(rng,name,size):
     else: loop='for i in 0..n{'+body+'it+=1;}'
     return 'fn '+name+'(n:i64){'+init+'var it=0;'+loop+show+'}',reference
 
+def byte_loops(plain):
+    # All loads, stores and traps are observable. The inputs can alias at
+    # run time. The direct path provides an independent control for the IR.
+    body="""fn run(dst:[]mut u8,src:[]u8,n:i64,off:i64)->i64 {
+        var sum=0;
+        for i in 0..array_len(src) {
+            let before=src[i];
+            dst[i]=(before*17+i+off)&255;
+            sum+=src[i]+dst[i];
+        }
+        for j in 0..n {
+            let t=src[(n-j-1)];
+            dst[j]=(t^off)&255;
+            sum=(sum*65537)^dst[j];
+        }
+        return sum;
+    }
+    fn main(n:i64,off:i64,alias:i64)->i64 {
+        let a=bytes(n); let b=bytes(n);
+        for i in 0..array_len(a) { a[i]=(i*i*17+9)&255; }
+        if alias==0{return run(b,a,n,off);}
+        return run(a,a,n,off);
+    }"""
+    pair=[]
+    for compiler in (cc,plain):
+        out,index=build(compiler,body)
+        check(index['run']['scheduledLoops']==(2 if compiler==cc else 0),index)
+        pair.append(out)
+    for n in (0,1,2,31,63,257,8193):
+        for alias in (0,1):
+            off=wrap(n*1307-73)
+            a=[(i*i*17+9)&255 for i in range(n)]
+            b=a if alias else [0]*n
+            total=0
+            for i in range(n):
+                b[i]=(a[i]*17+i+off)&255
+                total+=a[i]+b[i]
+            for j in range(n):
+                b[j]=(a[n-j-1]^off)&255
+                total=wrap(total*65537)^b[j]
+            for out in pair:
+                check(run(out,n,off,alias)[0]==dump([total]),(n,alias,total))
+
+    # Distinct extents, negative starts, non-unit offsets, changing write
+    # values and nested index expressions must keep their original traps.
+    for lo,hi,access in [
+        ('0','array_len(a)','b[i]=a[i];'),
+        ('0','array_len(a)','a[i]=b[i];'),
+        ('0','array_len(a)','a[i]=a[i+1];'),
+        ('-1','array_len(a)','a[i]=1;'),
+        ('0','array_len(a)','a[i]=i+254;'),
+        ('0','array_len(a)','a[i]=a[b[i]];'),
+        ('0','array_len(a)+1','a[i]=a[i];'),
+        ('0','array_len(a)','a[i]=i-1;'),
+        ('0','array_len(a)','a[i]=a[i]+257;'),
+        ('0','array_len(a)','a[i]=a[i-1];')]:
+        src='fn main(n:i64)->i64{let a=bytes(n); let b=bytes(n-1); for i in '+lo+'..'+hi+'{'+access+'}return 1;}'
+        out,index=build(cc,src)
+        check(index['main']['scheduledLoops']==1,(src,index))
+        ref,_=build(plain,src)
+        trap=run(out,5,code=2)[1]
+        check(trap.startswith(b'R007 ') and trap==run(ref,5,code=2)[1],(src,trap))
+
+    # A zero-trip loop must not trap on the value or the index.
+    body='fn main(n:i64)->i64{let a=bytes(n);for i in 2..array_len(a){a[i]=256;}return n;}'
+    out,index=build(cc,body)
+    check(index['main']['scheduledLoops']==1,index)
+    for n in range(3): check(run(out,n)[0]==dump([n]),n)
+    check(run(out,3,code=2)[1].startswith(b'R007 '))
+    # Make spill/reload contend with the extended-frame address register.
+    args=','.join('v'+str(i) for i in range(40))
+    terms='+'.join('v'+str(i) for i in range(40))
+    vals=','.join(map(str,range(40)))
+    source='fn wide('+args+':i64,a:[]mut u8)->i64{var x=0;for i in 0..array_len(a){'+\
+           'a[i]=('+terms+'+i)&255;x+=a[i];}return x;}fn main(n:i64)=wide('+vals+',bytes(n))'
+    out,index=build(cc,source)
+    check(index['wide']['scheduledLoops']==1,index)
+    check(run(out,101)[0]==dump([sum((sum(range(40))+i)&255 for i in range(101))]),index)
+
 with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     work=Path(name)
     prof=policies(work,dict(plain=['loop'],noHoist=['hoist'],noPromote=['promote'],immutable=['builder'],calls=['inline']))
+    byte_loops(prof['plain'])
     rng=Random(711001)
     records=0
     for batch in range(4):
