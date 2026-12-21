@@ -14,22 +14,29 @@ prologue=bytes.fromhex('535657415441554156554881ec200400004889cb4889d64c89c74d89
 epilogue=bytes.fromhex('4881c4200400005d415e415d415c5f5e5bc3')
 profiles=('abi','inline','resident')
 
-def invoke(cmd,work,code=0):
+def invoke(cmd,work,code=0,*,timeout=45,raw=b''):
     env={'PATH':''}
     if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
-    p=run(cmd,cwd=work,input=b'',capture_output=True,timeout=45,env=env)
+    p=run(cmd,cwd=work,input=raw,capture_output=True,timeout=timeout,env=env)
     allowed=(0,1) if code is None else (code,)
     assert p.returncode in allowed,(cmd,code,p.returncode,p.stdout[:300],p.stderr[:300])
     if code!=2: assert not p.stderr,(cmd,p.stderr[:300])
     return p
 
-def variants(work):
+def compiler_inputs():
     names=(root/'platform/sources.txt').read_text('ascii').splitlines()
     names.extend((root/'platform/inputs.txt').read_text('ascii').splitlines())
-    for name in names:
+    names.append('platform/sources.txt')
+    return names
+
+def copy_compiler(work):
+    for name in compiler_inputs():
         out=work/name
-        out.parent.mkdir(exist_ok=True)
+        out.parent.mkdir(parents=True,exist_ok=True)
         copyfile(root/name,out)
+
+def variants(work):
+    copy_compiler(work)
     source=work/'src/kernel_inline.gy'
     original=source.read_bytes()
     policy=b'fn kernel_policy()->i64 { return 2; }'
@@ -82,9 +89,7 @@ def release_executable(path):
 
 def policies(work, profiles):
     """Rebuild each requested compiler with explicit, verified switches."""
-    names=(root/'platform/sources.txt').read_text('ascii').splitlines()
-    names.extend((root/'platform/inputs.txt').read_text('ascii').splitlines())
-    originals={name:(root/name).read_bytes() for name in names}
+    originals={name:(root/name).read_bytes() for name in compiler_inputs()}
     trees={}
     for label,switches in profiles.items():
         assert label.isidentifier() and len(set(switches))==len(switches)
@@ -109,3 +114,29 @@ def policies(work, profiles):
         if not switches: assert exe.read_bytes()==cc.read_bytes()
         trees[label]=exe
     return trees
+
+class ModuleBuilder:
+    """Exercise every artifact from one source in a fresh output slot."""
+    def __init__(self,work,check):
+        self.work=work
+        self.check=check
+        self.serial=0
+
+    def __call__(self,src,verb='build',err='',target=None,*,compiler=cc):
+        work,check=self.work,self.check
+        self.serial+=1
+        gy=work/'unit.gy'
+        gy.write_bytes(src.encode())
+        out=work/(str(self.serial)+(suffix if verb=='build' else '.out'))
+        cmd=[compiler,verb,gy]+(['--json'] if verb=='check' else ['-o',out])
+        if target: cmd+=['--target',target]
+        info=json.loads(invoke(cmd,work,int(bool(err))).stdout)
+        if err:
+            check(info.get('code')==err and not out.exists(),(verb,err,info,src[:240]))
+            return info
+        check(info=={'ok':True},info)
+        if verb=='check': return info
+        check(out.is_file(),cmd)
+        if verb=='build': return out
+        if verb=='proof': return json.loads(out.read_bytes())
+        return out.read_bytes()

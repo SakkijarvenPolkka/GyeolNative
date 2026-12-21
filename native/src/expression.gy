@@ -56,6 +56,7 @@ fn literal(negative: bool, destination: i64) -> i64 {
     if status < 0 { return status; }
     let n: i64 = get(C_PARSED_INTEGER);
     let recorded:i64 = ir_constant(origin,n,1);
+    if ir_capture() { return 1; }
     var ignored: i64 = 0;
     if destination == 0 && n == 0 {
         ignored = emit(17, 0);
@@ -75,14 +76,14 @@ fn local_read(destination: i64) -> i64 {
         let row_index:i64 = lookup_constant(here());
         if row_index < 0 { return fail_at(303, here()); }
         let next:i64 = advance();
-        let loaded:i64 = emit(destination, get(row_index + 1));
+        if !ir_capture() { let loaded:i64 = emit(destination, get(row_index + 1)); }
         let item:i64 = ir_constant(here()-1,get(row_index+1),get(row_index+2));
         return get(row_index+2);
     }
     if get(binding(slot) + 1) == 4096 { return fail_at(327, here()); }
     if collection_owner(get(binding(slot) + 1)) { return fail_at(334, here()); }
     var ignored: i64 = advance();
-    ignored = emit(32 + destination * 64 + slot, 0);
+    if !ir_capture() { ignored = emit(32 + destination * 64 + slot, 0); }
     ignored = ir_read(here()-1,slot);
     return get(binding(slot) + 1);
 }
@@ -160,6 +161,7 @@ fn call_expression(level: i64) -> i64 {
     let target: i64 = find_function(name);
     if target < 0 {
         if name >= 2 && tk(name - 1) == 46 { return fail_at(306, name); }
+        if obj_key(name) == 422944466291 { return byte_allocation(name,level); }
         let nominal_type:i64 = nominal(name);
         if nominal_type != 0 { return construct(name, level, nominal_type); }
         let float_op:i64 = word_range(name,K_WORD_TO_F64,K_WORD_SQRT);
@@ -196,7 +198,8 @@ fn call_expression(level: i64) -> i64 {
     var args:i64 = 0;
     var i: i64 = 0;
     let recur:bool = get(C_TAIL_ENABLED) != 0 && get(C_ACTIVE_FN) == target;
-    let direct: bool = !recur && expanded == 0 && count <= 4 && simple_arguments(here());
+    let guarded:bool = get(fn_data+15) != 0 && get(obj_meta(target)+SP_STYLE) == SP_RESULT && get(obj_meta(target)+OBJ_RANGES) != 0;
+    let direct: bool = !guarded && !recur && expanded == 0 && count <= 4 && simple_arguments(here());
     if kind() != 41 {
         var more: bool = true;
         while more {
@@ -221,16 +224,23 @@ fn call_expression(level: i64) -> i64 {
                 } else {
                     ignored = emit(128 + level + i, 0);
                 }
+                if guarded && ty == 1 {
+                    let range_check:i64 = sc_argument(obj_meta(target),i,first);
+                    if range_check < 0 { return range_check; }
+                }
             }
             args = ir_argument(args,i,ty,first);
-            if ty != get(formal(fn_data, i) + 1) { return mismatch(first, get(formal(fn_data, i) + 1), ty, name * 32 + i + 1); }
+            let want:i64 = get(formal(fn_data,i)+1);
+            if !argument_fits(want,ty) { return mismatch(first,want,ty,name*32+i+1); }
             i = i + 1;
             more = take(44);
         }
     }
     if !take(41) { return missing(); }
     if i != count { return arity_error(name, count); }
-    ignored = ir_call(name,target,args,get(fn_data+2));
+    var result:i64 = get(fn_data+2);
+    if result == K_BYTE_STATUS { result = 1; }
+    ignored = ir_call(name,target,args,result);
     if expanded != 0 {
         ignored = inline_value(expanded,get(expanded),level,level+count);
         ignored = ir_note(5,1);
@@ -269,12 +279,22 @@ fn call_expression(level: i64) -> i64 {
     }
     let site: i64 = emit(16, 0);
     ignored = fix(site, user_address(target));
-    return capture_result(get(fn_data + 2), name);
+    return capture_result(result,name);
 }
 
 fn atom(level: i64) -> i64 {
     let token: i64 = here();
     var ignored: i64 = 0;
+    if ir_capture() {
+        if kind() == 1 {
+            if tk(token+1) == 40 || tk(token+1) == 46 || tk(token+1) == 91 { return fail_at(350,token); }
+            let local:i64 = local_read(0);
+            if local < 0 { return local; }
+            if local != 1 { return mismatch(token,1,local,0); }
+            return local;
+        }
+        if kind() != 2 && kind() != 40 && kind() != 45 && kind() != 126 { return fail_at(350,token); }
+    }
     if kind() == 91 { return array_literal(level); }
     if kind() == 2 { return literal(false, 0); }
     if take(5) {
@@ -342,7 +362,7 @@ fn atom(level: i64) -> i64 {
         }
         if inner != 1 { return mismatch(token + 1, 1, inner, 0); }
         ignored = ir_unary(IR_NEG,token,1);
-        ignored = emit(2, 0);
+        if !ir_capture() { ignored = emit(2, 0); }
         return 1;
     }
     if take(126) {
@@ -351,7 +371,7 @@ fn atom(level: i64) -> i64 {
         if inner < 0 { return inner; }
         if inner != 1 { return mismatch(token + 1, 1, inner, 0); }
         ignored = ir_unary(IR_INVERT,token,1);
-        ignored = x64_rr(247, 0, 2);
+        if !ir_capture() { ignored = x64_rr(247, 0, 2); }
         return 1;
     }
     if take(33) {
@@ -411,7 +431,12 @@ fn expression(minimum: i64, level: i64) -> i64 {
         var ignored: i64 = advance();
         let second: i64 = here();
         ignored = expect_at(second, ty);
-        if prio <= 2 {
+        if ir_capture() {
+            if !sc_operator(ir_integer_op(op)) { return fail_at(350,op_site); }
+            let rhs:i64 = expression(prio+1,level+1);
+            if rhs < 0 { return rhs; }
+            if rhs != ty { return mismatch(second,ty,rhs,0); }
+        } else if prio <= 2 {
             var branch: i64 = 14;
             if prio == 1 { branch = 15; }
             let skip_other: i64 = emit(branch, 0);
@@ -433,7 +458,7 @@ fn expression(minimum: i64, level: i64) -> i64 {
             if prio == 3 || prio == 4 { ty = 2; }
         }
         ignored = ir_binary(op,op_site,left_ir,get(C_IR_LAST));
-        if pc() < 0 { return fail_at(405, start); }
+        if !ir_capture() && pc() < 0 { return fail_at(405, start); }
     }
     return ty;
 }

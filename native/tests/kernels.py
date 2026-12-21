@@ -95,11 +95,14 @@ with TemporaryDirectory(prefix='kernels-',dir=root/'build') as tmp:
         ('target: x86_64','target: arm64','S324'),('D9 C1','D9 C7','S321'),
         ('D9 C1','D9 C4','S321'),('D9 C1','D9 01','S322'),('66 0F','FF 0F','S322'),
         ('D9 C1','D9 f','S322'),('C2 C3','C2','S322'),('C2 C3','C2 C3 C3','S322'),
-        ('C2 C3','C2 0F 05 C3','S322'),('c:[i64;8]','c:[i64;7]','S305')]:
+        ('C2 C3','C2 0F 05 C3','S322'),('c:[i64;8]','c:[i64;7]','S320')]:
         assert old in raw
         make(raw.replace(old,new),expect)
     for old,new,expect in [('xmm1','xmm4','S321'),('xmm2','xmm6','S321'),('psubusw','padd','S322')]:
         make(versions[1].replace(old,new),expect)
+    # Declaration validation now precedes main. Keep a separate type
+    # error at a call to a well-formed kernel.
+    make(raw.split('fn main')[0]+'fn main()->unit{let x=damage([1],[2],[3]);}', 'S305')
     make(raw.split('fn main')[0].replace('c:[i64;8]','c:[i64;7]')+'fn main()->i64{return 0;}','S320')
     make('@machine_contract { max_bytes: 4 } fn main()->i64 {return 1;}','S324')
     make(example('sub32').replace('max_bytes: 8','require_simd:true'),'S324')

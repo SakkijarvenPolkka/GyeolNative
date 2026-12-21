@@ -1,10 +1,9 @@
 """Actual leaf bytes, bad encoder regression and nonzero effect fixtures."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from shutil import copyfile
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,win,host,suffix,invoke
+from variants import copy_compiler,root,cc,win,host,suffix,invoke
 n=0
 def check(ok,why):
     global n
@@ -90,16 +89,12 @@ with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
     # parser. The changed extension byte is not a supported encoding.
     # The candidate must reject it before an output file can be created.
     tree=w/'variant'; tree.mkdir()
-    units=(root/'platform/sources.txt').read_text('ascii').splitlines()
-    units.extend((root/'platform/inputs.txt').read_text('ascii').splitlines())
-    for path in units:
-        (tree/path).parent.mkdir(exist_ok=True)
-        copyfile(root/path,tree/path)
-    reg=tree/'src/registers.gy'
+    copy_compiler(tree)
+    reg=tree/'src/x64.gy'
     buf=reg.read_bytes()
-    needle=b'x64_byte(192 | (group << 3) | physical_xmm(dst))'
+    needle=b'x64_byte(192+8*buf_shift_group(op.kind)+op.dst)'
     check(buf.count(needle)==1,needle)
-    reg.write_bytes(buf.replace(needle,b'x64_byte(192 | physical_xmm(dst))'))
+    reg.write_bytes(buf.replace(needle,b'x64_byte(192+op.dst)'))
     variant=tree/('bad-encoder'+suffix)
     invoke([cc,'rebuild','-o',variant],tree)
     build(source(form),exe=variant,err='S324')

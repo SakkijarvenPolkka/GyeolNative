@@ -46,7 +46,7 @@ fn locate(offset: i64, scale: i64) -> i64 {
     var count: i64 = get(C_LINE_COUNT);
     var ignored: i64 = 0;
     if count == 0 {
-        if peek(0) == 239 && peek(1) == 187 && peek(2) == 191 { p = 3; }
+        if p == 0 && peek(0) == 239 && peek(1) == 187 && peek(2) == 191 { p = 3; }
         ignored = put(A_SOURCE_LINES, p);
         count = 1;
     }
@@ -134,7 +134,7 @@ fn punctuation(c: i64) -> bool {
 fn lex() -> i64 {
     let valid: i64 = validate_utf8();
     if valid < 0 { return valid; }
-    var p: i64 = 0;
+    var p: i64 = get(C_GIR_INPUT_END);
     var index: i64 = 0;
     var machine: i64 = 0;
     var ignored: i64 = 0;
@@ -173,7 +173,7 @@ fn lex() -> i64 {
             kind = 313;
             p = p+8;
         }
-        if c == 64 && kind == 0 && ((obj_requested() && sp_prefix(p)) ||
+        if c == 64 && kind == 0 && (sp_prefix(p) ||
               (keyword_at(p + 1, p + 17, 67) && !word_byte(peek(p + 17))) ||
               (keyword_at(p + 1, p + 7, 110) && !word_byte(peek(p + 7)))) {
             kind = 64;

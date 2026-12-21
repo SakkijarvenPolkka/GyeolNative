@@ -119,7 +119,7 @@ fn gir_reject(code:i64)->i64 {
 }
 fn gir_text_int()->i64 {
     var p:i64 = hs_word();
-    let end:i64 = get(H_IN);
+    let end:i64 = get(C_H_IN);
     if p < 0 { return gir_reject(343); }
     let negative:bool = peek(p) == 45;
     if negative { p = p+1; }
@@ -164,9 +164,10 @@ fn gir_write(tag:i64,n:i64)->i64 {
 }
 fn gir_word(tag:i64)->i64 {
     if get(C_GIR_ERROR) != 0 { return 0; }
+    if get(C_GIR_INPUT_END) != 0 && gir_next() >= get(C_GIR_INPUT_END) { return gir_reject(343); }
     var num:i64 = 0;
     if get(C_GIR_FORMAT) == 2 {
-        let p:i64 = get(H_IN);
+        let p:i64 = get(C_H_IN);
         var i:i64 = 0;
         while i < 8 {
             let octet:i64 = peek(p+i);
@@ -174,7 +175,7 @@ fn gir_word(tag:i64)->i64 {
             num = num | (octet << (8*i));
             i = i+1;
         }
-        let next:i64 = put(H_IN,p+8);
+        let next:i64 = put(C_H_IN,p+8);
         if tag != G_NUMBER && gir_spelling(tag,num) == 0 { return gir_reject(343); }
     } else {
         if tag == G_NUMBER { num = gir_text_int(); }
@@ -186,12 +187,12 @@ fn gir_word(tag:i64)->i64 {
             if num > G_FREE { return gir_reject(343); }
         }
     }
-    if get(H_BAD) != 0 || gir_write(tag,num) < 0 { return gir_reject(343); }
+    if get(C_H_BAD) != 0 || gir_write(tag,num) < 0 { return gir_reject(343); }
     return num;
 }
 fn gir_next()->i64 {
     if get(C_GIR_FORMAT) == 1 { return hs_skip(); }
-    return get(H_IN);
+    return get(C_H_IN);
 }
 fn gir_uint(limit:i64)->i64 {
     let n:i64 = gir_word(G_NUMBER);
@@ -200,26 +201,26 @@ fn gir_uint(limit:i64)->i64 {
 }
 fn gir_begin(format:i64)->i64 {
     var x:i64 = put(C_GIR_FORMAT,format);
-    x = put(H_IN,4);
-    x = put(H_BAD,0);
-    x = put(H_OUT,0);
+    x = put(C_H_IN,4);
+    x = put(C_H_BAD,0);
+    x = put(C_H_OUT,0);
     x = put(C_GIR_ERROR,0);
     x = put(C_GIR_SITE,0);
     x = put(C_GIR_VALUES,0);
     x = put(C_GIR_BLOCKS,0);
     x = put(C_GIR_INSNS,0);
-    x = put(C_FUNCTION_COUNT,0);
+    x = put(C_GIR_FUNCTIONS,0);
     x = put(C_ORIGIN_COUNT,0);
     if get(C_ARTIFACT_MODE) == 1 { x = hs_i(826427719); }
     if get(C_ARTIFACT_MODE) == 2 { x = hs_i(829581671); }
     return 0;
 }
 
-// Typed rows reuse idle legacy scratch space. No command-line program
-// can run both backends in the same compilation context.
+// Instruction and value tables belong to the active function pass. The
+// symbol directory and entry points must survive for the whole module.
 struct GirNode { op:i64, ty:i64, dest:i64, x:i64, y:i64, extra:i64, site:i64, block:i64, lift:i64 }
 fn gir_node_row(id:i64)->i64 {
-    return region_row(Region(A_IR_INSTRUCTIONS,N_IR_INSTRUCTIONS,W_IR_INSTRUCTIONS),id);
+    return ir_addr(id);
 }
 fn gir_node(id:i64)->GirNode {
     let row_id:i64 = gir_node_row(id);
@@ -237,7 +238,7 @@ const G_NODE_LIFT = 8;
 
 struct GirValue { ty:i64, block:i64, born:i64, last:i64, weight:i64, place:i64, fixed:i64, bits:i64 }
 fn gir_value_row(id:i64)->i64 {
-    return region_row(Region(A_IR_VALUES,N_IR_VALUES,W_IR_VALUES),id);
+    return ir_value(id);
 }
 fn gir_value(id:i64)->GirValue {
     let row_id:i64 = gir_value_row(id);
@@ -254,7 +255,7 @@ const G_VALUE_BITS = 7;
 
 struct GirBlock { owner:i64, first:i64, last:i64, params:i64, count:i64, exit:i64, depth:i64, pred:i64, dom:i64, address:i64, loops:i64, back:i64, site:i64, parent:i64, pre:i64, reach:i64 }
 fn gir_block_row(id:i64)->i64 {
-    return region_row(Region(A_IR_DEBUG,N_IR_DEBUG,W_IR_DEBUG),id);
+    return region_row(Region(A_FLOW_BLOCKS,N_FLOW_BLOCKS,W_FLOW_BLOCKS),id);
 }
 fn gir_block(id:i64)->GirBlock {
     let row_id:i64 = gir_block_row(id);
@@ -279,7 +280,7 @@ const G_BLOCK_REACH = 15;
 
 struct GirFn { entry:i64, limit:i64, ty:i64, start:i64, stop:i64, calls:i64, address:i64, spills:i64, site:i64 }
 fn gir_function_row(id:i64)->i64 {
-    return region_row(Region(A_IR_INLINE,N_IR_INLINE,W_IR_INLINE),id);
+    return region_row(Region(A_FLOW_FUNCTIONS,N_FLOW_FUNCTIONS,W_FLOW_FUNCTIONS),id);
 }
 fn gir_function(id:i64)->GirFn {
     let row_id:i64 = gir_function_row(id);

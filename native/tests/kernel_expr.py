@@ -74,7 +74,12 @@ def expressions():
     second=names[-1]
     for name in reversed(names[:-1]): second=f'sub_sat({second},{name})'
     pressure=pressure.replace('return '+expr+';',f'return sub_wrap({expr},{second});')
-    compile_one(pressure,error='S325')
+    report=compile_one(pressure,error='S325')['registerPressure']
+    check(report['phase']=='leaf' and report['pinnedMask']==0 and
+          len(report['liveDefinitions'])==report['available']==6 and report['requiredAtSite']==7,report)
+    deep='shl_words('*34+'rgba'+',1)'*34
+    bad=leaf[:leaf.index('        return')]+'return '+deep+'; } }'
+    check('registerPressure' not in compile_one(bad,error='S402'),bad)
 
 def maps():
     report=compile_one(source)

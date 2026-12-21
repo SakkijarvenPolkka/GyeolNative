@@ -192,8 +192,8 @@ fn ir_plan_loop(begin:i64)->i64 {
     return put(C_WANT_OPTIMIZE,1);
 }
 
-// Typed buffer stream for independent exports. The ordinary loop optimizer
-// is inactive here. A stream is built once and kept until ELF verification.
+// Typed buffer stream shared by applications and object files. Keep the
+// lowering trace in its own storage until translation checking completes.
 // Each block boundary is an explicit instruction. A stride is always bytes.
 const BUF_LOOP = 1;
 const BUF_NEXT = 2;
@@ -232,7 +232,8 @@ const BUF_PSRLQ = 33;
 const BUF_PSLLQ = 34;
 const BUF_PSHUFLW = 35;
 const BUF_PSHUFHW = 36;
-const BUF_END = 37;
+const BUF_BROADCAST = 37;
+const BUF_END = 38;
 const BUF_OPCODE = 0;
 const BUF_DST = 1;
 const BUF_SRC = 2;
@@ -251,22 +252,22 @@ const BUF_IN_LOOP = 36;
 const BUF_DATA_TOKEN = 37;
 
 fn buf_record(index:i64)->i64 {
-    return region_row(Region(A_IR_INSTRUCTIONS,N_IR_INSTRUCTIONS,W_IR_INSTRUCTIONS),index);
+    return region_row(Region(A_BUFFER_OPS,N_BUFFER_OPS,W_BUFFER_OPS),index);
 }
 fn buf_get(k:i64)->BufferOp {
     let b:i64 = buf_record(k);
     return BufferOp(get(b+BUF_OPCODE),get(b+BUF_DST),get(b+BUF_SRC),get(b+BUF_IMM));
 }
 fn buf_push(op:BufferOp,site:i64)->i64 {
-    let i:i64 = get(C_IR_COUNT);
-    if i >= N_IR_INSTRUCTIONS { return fail_at(405,site); }
+    let i:i64 = get(C_BUFFER_COUNT);
+    if i >= N_BUFFER_OPS { return fail_at(405,site); }
     let b:i64 = buf_record(i);
     var x:i64 = put(b+BUF_OPCODE,op.kind);
     x = put(b+BUF_DST,op.dst);
     x = put(b+BUF_SRC,op.src);
     x = put(b+BUF_IMM,op.imm);
     x = put(b+BUF_TOKEN,site);
-    x = put(C_IR_COUNT,i+1);
+    x = put(C_BUFFER_COUNT,i+1);
     return i;
 }
 fn buf_opcode(site:i64)->i64 {
@@ -363,12 +364,12 @@ fn buf_access(row:i64,insn:BufferOp,site:i64)->i64 {
     let delta:i64 = insn.imm;
     let stride:i64 = get(row+BUF_IN_LOOP);
     if reg < 0 || reg > BUF_EAX || stride <= 0 || delta < 0 || delta > stride-width { return fail_at(354,site); }
-    if width != 1 && width != 2 && width != 4 && width != 16 { return fail_at(354,site); }
-    if width == 16 && reg == BUF_EAX { return fail_at(354,site); }
+    if width != 1 && width != 2 && width != 4 && width != 8 && width != 16 { return fail_at(354,site); }
+    if width >= 8 && reg == BUF_EAX { return fail_at(354,site); }
     if width < 4 && reg != BUF_EAX {
-        // Only the generated word tail owns EAX as a scratch. Source
-        // asm bytes may have a live EAX, so a hidden clobber is forbidden.
-        if width != 2 || delta != 0 || stride != 2 || get(row+OBJ_ELEMENT) != 2 { return fail_at(354,site); }
+        // Narrow XMM transfers lower via EAX. A full-width access to the
+        // current step is legal only if it cannot clobber a live scalar.
+        if delta != 0 || stride != width || (get(row+BUF_LIVE) & (1 << BUF_EAX)) != 0 { return fail_at(354,site); }
     }
     let flag:i64 = 1 << reg;
     let live:i64 = get(row+BUF_LIVE);
@@ -428,6 +429,10 @@ fn buf_simd(row:i64,v:BufferOp,site:i64)->i64 {
     let rhs:i64 = 1 << src;
     var inputs:i64 = rhs;
     if op != BUF_MOVE && op < BUF_PSHUFLW { inputs = inputs | flag; }
+    if op == BUF_BROADCAST {
+        if dst != src || imm < 0 || imm > 65535 || (live & (1 << BUF_EAX)) != 0 { return fail_at(356,site); }
+        inputs = 0;
+    }
     if (op == BUF_PXOR || op == BUF_PCMPEQW || op == BUF_PSUBW || op == BUF_PSUBSW || op == BUF_PSUBUSW || op == BUF_PSUBUSB) && dst == src {
         if op != BUF_PXOR && op != BUF_PCMPEQW && (live & flag) == 0 { return fail_at(356,site); }
         inputs = 0;
@@ -468,11 +473,12 @@ fn buf_close(row:i64,head:i64,stride:i64,site:i64)->i64 {
 fn obj_buffer(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     let base:i64 = signature(id);
-    let first:i64 = get(C_IR_COUNT);
+    let first:i64 = get(C_BUFFER_COUNT);
     let site:i64 = here();
     var x:i64 = put(row+OBJ_TRACE_FIRST,first);
     x = put(row+BUF_DATA_TOKEN,get(base+4));
     x = put(row+OBJ_ELEMENT,0);
+    x = put(row+OBJ_MAP,0);
     x = put(row+BUF_INIT,0);
     if word_is(site,88) { return km_buffer(id,site); }
     if !obj_take(6386541) || !obj_take(422944466291) || !take(123) { return fail_at(355,site); }
@@ -504,7 +510,7 @@ fn obj_buffer(id:i64)->i64 {
 }
 fn buf_finish(id:i64,last:i64,groups:i64)->i64 {
     let row:i64 = obj_meta(id);
-    var x:i64 = put(row+OBJ_TRACE_END,get(C_IR_COUNT));
+    var x:i64 = put(row+OBJ_TRACE_END,get(C_BUFFER_COUNT));
     x = put(row+OBJ_STRIDE,last);
     x = put(row+OBJ_GROUPS,groups);
     return buf_encode(id);

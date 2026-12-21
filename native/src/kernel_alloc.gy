@@ -2,6 +2,40 @@
 // operation can reuse its left operand at the last use. Reversing a
 // commutative operator may instead retire its right operand. All other
 // live values are protected, including any unprocessed half of a slice.
+// The System V slice ABI permits all eight low XMM registers. The
+// application leaf ABI keeps its original six-register convention.
+const KG_ORIGIN = 10;
+fn ka_capacity()->i64 {
+    if get(kg_state()+KG_ROW) != 0 { return BUF_EAX; }
+    return N_IR_XMM;
+}
+fn ka_origin(r:i64,site:i64)->i64 {
+    return put(kg_state()+KG_ORIGIN+r,site);
+}
+fn ka_pressure(site:i64,limit:i64)->i64 {
+    // All slots are occupied at this point. Keep the defining source byte
+    // of each value in register order, even when no local name exists.
+    var x:i64 = put(C_SPAN_START,local_offset(pos(site)));
+    x = put(C_SPAN_END,local_offset(token_end(site)));
+    x = put(C_EXPECTED_TYPE,limit);
+    x = put(C_ACTUAL_TYPE,limit+1);
+    x = put(C_ERROR_FORM,7);
+    let s:i64 = kg_state();
+    var stage:i64 = 0;
+    if get(s+KG_ROW) != 0 {
+        stage = 1;
+        if get(s+KG_WIDTH) == 16 { stage = 2; }
+        if get(s+KG_WIDTH) > 0 && get(s+KG_WIDTH) < 16 { stage = 3; }
+    }
+    x = put(C_XMM_FROZEN,get(s+KG_FIXED));
+    x = put(C_XMM_PHASE,stage);
+    var i:i64 = 0;
+    while i < limit {
+        x = put(C_QUERY_NAME+i,local_offset(pos(get(kg_state()+KG_ORIGIN+i))));
+        i = i+1;
+    }
+    return fault(325,pos(site));
+}
 fn ka_hold(r:i64)->i64 {
     let slot:i64 = kg_state()+KG_BUSY;
     return put(slot,get(slot) | (1 << r));
@@ -13,14 +47,16 @@ fn ka_free(r:i64)->i64 {
 fn ka_take(site:i64)->i64 {
     let used:i64 = get(kg_state()+KG_BUSY);
     var r:i64 = 0;
-    while r < N_IR_XMM {
+    let limit:i64 = ka_capacity();
+    while r < limit {
         if (used & (1 << r)) == 0 {
             let x:i64 = ka_hold(r);
+            let def:i64 = ka_origin(r,site);
             return r;
         }
         r = r+1;
     }
-    return fail_at(325,site);
+    return ka_pressure(site,limit);
 }
 fn ka_ends(v:i64)->bool {
     return get(v+KG_LEFTOVER) == 0 && get(v+KG_PIN) == 0;
@@ -36,17 +72,125 @@ fn ka_emit(insn:BufferOp,t:i64)->i64 {
     let dst:i64 = insn.dst;
     let src:i64 = insn.src;
     let imm:i64 = insn.imm;
-    if dst < 0 || dst >= N_IR_XMM || src < 0 || src >= N_IR_XMM { return fault(501,0); }
+    let limit:i64 = ka_capacity();
+    if dst < 0 || dst >= limit || src < 0 || src >= limit { return fault(501,0); }
+    let def:i64 = ka_origin(dst,t);
     let row:i64 = get(kg_state()+KG_ROW);
     if row != 0 {
         var r:i64 = src;
         if op >= BUF_PSRLW && op < BUF_PSHUFLW { r = dst; }
         return buf_simd(row,BufferOp(op,dst,r,imm),t);
     }
-    var status:i64 = 0;
-    if op >= BUF_PSRLW { status = shift_word(buf_shift_group(op),dst,imm); }
-    else { status = vector_byte(buf_sse_code(op),dst,src); }
+    if get(get(kg_state()+KG_BASE)+2) == 1 { return sc_emit(insn,t); }
+    let status:i64 = vector_emit(op,dst,src,imm);
     if status < 0 { return fail_at(405,t); }
+    return 0;
+}
+// Estimate actual peak liveness for the two-address schedule. A live
+// unpacked high half (or completed low half) occupies one extra register.
+// No instruction is emitted and no verification input is consulted here.
+fn ka_peak(init:bool,bytes:bool)->i64 {
+    let s:i64 = kg_state();
+    var live:i64 = 0;
+    var p:i64 = get(s+KG_FIRST);
+    var x:i64 = 0;
+    while p != 0 {
+        x = put(p+KG_LEFTOVER,get(p+KG_EDGES));
+        let op:i64 = get(p+KG_OP);
+        if !init && (get(p+KG_PIN) != 0 || op == KG_ARG || op == KG_INPUT_VALUE) { live = live+1; }
+        p = get(p+KG_NEXT);
+    }
+    var peak:i64 = live;
+    if bytes && !init {
+        peak = live+2;
+        live = live+1;
+    }
+    p = get(s+KG_FIRST);
+    while p != 0 {
+        let op:i64 = get(p+KG_OP);
+        if kg_uniform(p) == init && op != KG_ARG && op != KG_INPUT_VALUE {
+            let a:i64 = get(p+KG_LEFT);
+            let b:i64 = get(p+KG_RIGHT);
+            if a != 0 { x = put(a+KG_LEFTOVER,get(a+KG_LEFTOVER)-1); }
+            if b != 0 { x = put(b+KG_LEFTOVER,get(b+KG_LEFTOVER)-1); }
+            let left:bool = a != 0 && ka_ends(a);
+            let right:bool = b != 0 && b != a && ka_ends(b);
+            if !left && !(right && kg_commutes(op)) && live+1 > peak { peak = live+1; }
+            live = live+1;
+            if left { live = live-1; }
+            if right { live = live-1; }
+        }
+        p = get(p+KG_NEXT);
+    }
+    return peak;
+}
+
+// Estimate both initialization and steady state before writing any bytes.
+// Try the opposite traversal and one flipped subtree at a time only when
+// the canonical traversal cannot fit. The number of trials is bounded by
+// the live graph. No fallback to memory or to another contract is allowed.
+fn ka_required(bytes:bool)->i64 {
+    let body:i64 = ka_peak(false,bytes);
+    if get(kg_state()+KG_ROW) == 0 { return body; }
+    let setup:i64 = ka_peak(true,bytes);
+    if setup > body { return setup; }
+    return body;
+}
+fn ka_fit(root:i64,bytes:bool)->bool {
+    let limit:i64 = ka_capacity();
+    var peak:i64 = ka_required(bytes);
+    if peak <= limit { return true; }
+    var choice:i64 = 0;
+    var node:i64 = -1;
+    var x:i64 = 0;
+    let n:i64 = get(kg_state()+KG_COUNT);
+    while node < n {
+        var flip:i64 = -1;
+        if node >= 0 { flip = kg_node(node); }
+        if flip < 0 || (get(flip+KG_EDGES) != 0 && get(flip+KG_RIGHT) != 0 && get(flip+KG_RIGHT) != get(flip+KG_LEFT)) {
+            x = kg_reorder(root,flip);
+            let trial:i64 = ka_required(bytes);
+            if trial <= limit { return true; }
+            if trial < peak { choice = flip; peak = trial; }
+        }
+        node = node+1;
+    }
+    x = kg_reorder(root,choice);
+    return false;
+}
+
+// A single-use literal with no invariant users can be rematerialized
+// immediately before its consumer. Prefer low instruction cost, then the
+// existing traversal order. Rebuild live edges after cutting its recipe.
+// Once ordinary registers are exhausted the allocator must still reject.
+fn ka_plan(root:i64,bytes:bool)->i64 {
+    let s:i64 = kg_state();
+    var x:i64 = 0;
+    while !ka_fit(root,bytes) {
+        var best:i64 = 0;
+        var cost:i64 = 4;
+        var p:i64 = get(s+KG_FIRST);
+        while p != 0 {
+            if get(p+KG_PIN) != 0 && get(p+KG_EDGES) == 1 && get(p+KG_LITERAL) >= 0 {
+                var price:i64 = 3;
+                if get(p+KG_OP) == KG_CLEAR || get(p+KG_OP) == KG_SET { price = 1; }
+                if price < cost {
+                    best = p;
+                    cost = price;
+                }
+            }
+            p = get(p+KG_NEXT);
+        }
+        if best == 0 { return 0; }
+        if cost == 3 {
+            x = put(best+KG_OP,BUF_BROADCAST);
+            x = put(best+KG_IMM,get(best+KG_LITERAL));
+            x = put(best+KG_LEFT,0);
+            x = put(best+KG_RIGHT,0);
+        }
+        x = put(best+KG_UNIFORM,0);
+        x = kg_reorder(root,0);
+    }
     return 0;
 }
 fn ka_operation(p:i64)->i64 {
@@ -54,12 +198,13 @@ fn ka_operation(p:i64)->i64 {
     let t:i64 = get(p+KG_SITE);
     let a:i64 = get(p+KG_LEFT);
     let b:i64 = get(p+KG_RIGHT);
-    if op == KG_CLEAR || op == KG_SET {
+    if op == KG_CLEAR || op == KG_SET || op == BUF_BROADCAST || op == KG_INT+IR_CONST {
         let reg:i64 = ka_take(t);
         if reg < 0 { return reg; }
         var setup:i64 = BUF_PXOR;
         if op == KG_SET { setup = BUF_PCMPEQW; }
-        let made:i64 = ka_emit(BufferOp(setup,reg,reg,0),t);
+        if op == BUF_BROADCAST || op == KG_INT+IR_CONST { setup = op; }
+        let made:i64 = ka_emit(BufferOp(setup,reg,reg,get(p+KG_IMM)),t);
         if made < 0 { return made; }
         return put(p+KG_REG,reg);
     }
@@ -79,7 +224,10 @@ fn ka_operation(p:i64)->i64 {
         }
         x = ka_emit(BufferOp(BUF_PSHUFLW,dst,left,get(p+KG_IMM)),t);
         if x < 0 { return x; }
-        if get(kg_state()+KG_WIDTH) != 4 {
+        // A group-only tail observes only the low half. The full body
+        // and hoisted constants must permute both halves.
+        let width:i64 = get(kg_state()+KG_WIDTH);
+        if width == 0 || width == 16 {
             x = ka_emit(BufferOp(BUF_PSHUFHW,dst,dst,get(p+KG_IMM)),t);
             if x < 0 { return x; }
         }
@@ -87,7 +235,7 @@ fn ka_operation(p:i64)->i64 {
     }
     // Prefer the ABI return register on ties. Swapping two last-use
     // inputs is legal only for a commutative operation.
-    let prefer_return:bool = get(kg_state()+KG_ROW) == 0 && right == 0;
+    let prefer_return:bool = get(kg_state()+KG_ROW) == 0 && right == ka_return_reg();
     if b != 0 && kg_commutes(op) && ka_ends(b) && (!ka_ends(a) || prefer_return) {
         dst = right;
         right = left;
@@ -128,20 +276,31 @@ fn ka_run(uniform:bool,input:i64)->i64 {
     }
     return 0;
 }
+fn ka_return_reg()->i64 {
+    if get(get(kg_state()+KG_BASE)+2) == 1 { return SC_RETURN; }
+    return 0;
+}
 fn ka_leaf(base:i64)->i64 {
-    let result:i64 = kg_parse(base,0);
+    return ka_schedule_leaf(base,kg_parse(base,0));
+}
+fn ka_schedule_leaf(base:i64,result:i64)->i64 {
     if result < 0 { return result; }
     var x:i64 = kg_mark(result);
+    let fits:bool = ka_fit(result,false);
+    // If no schedule fits, allocation reports the actual conflicting definitions.
     // Every used input arrives live at function entry, including one
     // whose first use appears late in the schedule.
     var arg:i64 = 0;
     while arg < get(base+1) {
-        if get(kg_node(arg)+KG_EDGES) > 0 { x = ka_hold(arg); }
+        if get(kg_node(arg)+KG_EDGES) > 0 {
+            x = ka_hold(arg);
+            x = ka_origin(arg,get(kg_node(arg)+KG_SITE));
+        }
         arg = arg+1;
     }
     x = ka_run(false,0);
     if x < 0 { return x; }
     let out:i64 = get(result+KG_REG);
-    if out != 0 { return ka_emit(BufferOp(BUF_MOVE,0,out,0),get(kg_state()+KG_RETURN)); }
+    if out != ka_return_reg() { return ka_emit(BufferOp(BUF_MOVE,ka_return_reg(),out,0),get(kg_state()+KG_RETURN)); }
     return 0;
 }

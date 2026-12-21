@@ -89,11 +89,12 @@ fn declaration(mutable: i64) -> i64 {
         return fail_at(338,get(C_MULTILINE_MINUS));
     }
     if ty == 0 { ty = value; }
-    if value != ty { return mismatch(first, ty, value, 0); }
+    if !argument_fits(ty,value) { return mismatch(first, ty, value, 0); }
     if !terminator() { return missing(); }
     let slot: i64 = declare(name, ty, mutable);
     if slot < 0 { return slot; }
     track = ir_bind(slot,name,mutable);
+    if ir_capture() { return 0; }
     let saved: i64 = bind_array(slot, ty, name, true);
     track = put(C_FRESH_STORAGE, 0);
     if saved < 0 { return saved; }
@@ -162,6 +163,10 @@ fn assignment() -> i64 {
     }
     let effect:i64 = life_write(slot);
     if collection_owner(get(binding(slot)+1)) || tk(name+1)==46 || tk(name+1)==91 { let memory:i64 = ir_effect(name); }
+    if byte_slice(get(binding(slot)+1)) {
+        if get(binding(slot)+1) != K_MUT_BYTES || tk(name+1) != 91 { return fail_at(304,name); }
+        return byte_store(slot,name);
+    }
     if collection_owner(get(binding(slot) + 1)) { return owner_update(slot, name); }
     if tk(name + 1) == 46 {
         if get(binding(slot)+2) == 0 { return fail_at(304,name); }
@@ -289,6 +294,7 @@ fn lower(id: i64) -> i64 {
     ignored = put(C_FRAME_WORDS_USED, 0);
     ignored = put(C_REPLACE_SITE, 0);
     ignored = put(C_STORED_DIRECT, 0);
+    if get(base+2) == K_BYTE_STATUS { return link_section(id,base); }
     if get(C_HAS_FRAME_STORAGE) == 1 {
         // Derive a stable, disjoint slice from the guarded RSP.
         ignored = emit(1073, 0);
@@ -315,6 +321,7 @@ fn lower(id: i64) -> i64 {
         result = return_value(true);
     } else {
         let mode: i64 = kernel_mode(here() + 1);
+        if get(base+15) != 0 { return link_section(id,base); }
         if mode != 0 { return lower_kernel(id, base, mode); }
         result = block();
     }
@@ -382,6 +389,7 @@ fn generate_body(expand: i64) -> i64 {
         let cursor: i64 = put(C_NEXT_ENTRY, first);
     }
     var id: i64 = 0;
+    if get(signature(0)) == 0 { id = 1; }
     while id < get(C_FUNCTION_COUNT) {
         if get(C_DIAGNOSTIC_MODE) == 1 {
             let cursor:i64 = put(C_RECOVER_FN, id + 1);
@@ -400,17 +408,24 @@ fn generate_body(expand: i64) -> i64 {
 }
 
 fn parse_program() -> i64 {
+    if get(C_HOST_KIND) == -1 { return hs_sources(); }
     if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
     let format:i64 = gir_format();
-    if obj_requested() {
-        if format != 0 || get(C_UNIT_COUNT) > 1 { return fault(350,0); }
-        var parsed:i64 = origin_tables();
-        if parsed < 0 { return parsed; }
-        parsed = lex();
-        if parsed < 0 { return parsed; }
-        return obj_module();
+    if format == 1 && get(C_UNIT_COUNT) > 1 && get(C_HOST_KIND) == 0 && get(C_ARTIFACT_MODE) == 0 {
+        // The first source supplies the entry point. Parse every remaining
+        // declaration once and verify all contracts before resolving calls.
+        let boundary:i64 = put(C_GIR_INPUT_END,get(file_cell(2)));
+        let checked:i64 = gy_module();
+        if checked < 0 { return checked; }
+        return gir_compile(format);
     }
-    if format != 0 || get(C_ARTIFACT_MODE) != 0 { return gir_compile(format); }
+    if format != 0 || (get(C_ARTIFACT_MODE) != 0 && !object_output()) {
+        if object_output() { return fault(350,0); }
+        return gir_compile(format);
+    }
+    return gy_module();
+}
+fn gy_module()->i64 {
     var status:i64 = origin_tables();
     if status < 0 { return status; }
     status = lex();
@@ -421,6 +436,10 @@ fn parse_program() -> i64 {
     if status < 0 { return status; }
     status = collect();
     if status < 0 { return status; }
+    if get(C_GIR_INPUT_END) != 0 && get(signature(0)) != 0 { return fail_at(349,get(signature(0))); }
+    status = module_sections();
+    if status < 0 { return status; }
+    if object_output() && get(signature(0)) == 0 && get(C_EXPORT_COUNT)+1 == get(C_FUNCTION_COUNT) { return 0; }
     if get(C_ELF_MODE) != 0 || get(C_FUNCTION_COUNT) > 8 || peek(65536) >= 0 || extended_layout() {
         let wide: i64 = put(C_PACKED_IMAGE, 1);
     }

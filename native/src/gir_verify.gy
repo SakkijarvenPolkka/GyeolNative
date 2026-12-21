@@ -109,7 +109,26 @@ fn gir_branch(edge:i64,b:i64,site:i64,conditional:bool)->i64 {
 }
 fn gir_check_call(i:i64,ty:i64,b:i64)->i64 {
     let callee:i64 = gir_edge(2*i).target;
-    if callee >= get(C_FUNCTION_COUNT) { return 346; }
+    if callee < 0 {
+        let formal_base:i64 = signature(-callee);
+        let args:i64 = gir_edge_row(2*i);
+        let count:i64 = get(args+G_EDGE_COUNT);
+        let slice:bool = get(formal_base+2) == K_BYTE_STATUS;
+        if ty != G_I64 || count != get(formal_base+1) { return 345; }
+        if !slice && get(obj_meta(-callee)+SP_STYLE) != SP_RESULT { return 345; }
+        var j:i64 = 0;
+        while j < count {
+            let actual:i64 = gir_use(get(args+G_EDGE_A+j),i,b);
+            if actual == 0 { return 344; }
+            var expected:i64 = G_I64;
+            if slice && j == 0 { expected = G_PTR; }
+            if actual != expected { return 345; }
+            j = j+1;
+        }
+        let used:i64 = put(C_GIR_CALLS,get(C_GIR_CALLS)+1);
+        return 0;
+    }
+    if callee >= get(C_GIR_FUNCTIONS) { return 346; }
     let target:GirFn = gir_function(callee);
     if target.ty != ty { return 345; }
     let at:i64 = gir_function_row(gir_block(b).owner)+G_FUNCTION_CALLS;
@@ -180,7 +199,7 @@ fn gir_check_insn(i:i64)->i64 {
 fn gir_verify()->i64 {
     var f:i64 = 0;
     var x:i64 = 0;
-    while f < get(C_FUNCTION_COUNT) {
+    while f < get(C_GIR_FUNCTIONS) {
         let regions:i64 = gir_regions(f);
         if regions < 0 { return regions; }
         let unit:GirFn = gir_function(f);
@@ -208,9 +227,9 @@ fn gir_verify()->i64 {
     // Transitive closure of the bounded call graph. This limits stack
     // use before any executable is built, including indirect recursion.
     var k:i64 = 0;
-    while k < get(C_FUNCTION_COUNT) {
+    while k < get(C_GIR_FUNCTIONS) {
         f = 0;
-        while f < get(C_FUNCTION_COUNT) {
+        while f < get(C_GIR_FUNCTIONS) {
             let row_id:i64 = gir_function_row(f)+G_FUNCTION_CALLS;
             if (get(row_id) & (1 << k)) != 0 { x = put(row_id,get(row_id) | gir_function(k).calls); }
             if (get(row_id) & (1 << f)) != 0 { return fault(348,gir_function(f).site); }

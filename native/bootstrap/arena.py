@@ -3,28 +3,36 @@ from pathlib import Path
 from types import SimpleNamespace
 import re,json
 ROOT=Path(__file__).resolve().parents[1]
-BASE_END=2169227
-EXTRA_FIRST=2173440
-EXTRA_WORDS=6291456+16*32768
+BASE_END=2218891
+EXTRA_FIRST=2228224
+EXTRA_WORDS=2629*32768
 LAST=EXTRA_FIRST+EXTRA_WORDS
 
 # Validate the consumers as well as the disjoint intervals. Shrinking a
 # row can be unsafe without moving a single region into another interval.
 # These are the minimum number of words read or written by each consumer.
 MIN_ROW={
+    'IMAGE_STATE':51,'FLOW_FUNCTIONS':10,'FLOW_BLOCKS':16,
+    'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,'H_BLOCKS':2,
     'LOCAL_BINDINGS':3,'LIFETIMES':6,'FUNCTIONS':32,'STRUCTS':56,'MODULES':2,
     'METADATA':4,'SUGGESTIONS':4,'REVERSE_EDGES':4,'MACHINE_RANGES':5,'UNITS':2,
     'LOCAL_CONSTANTS':2,'KERNEL_METRICS':12,'IR_SCHEDULE':10,'IR_EXPANDED':10,
     'IR_INSTRUCTIONS':12,'IR_BLOCKS':8,'IR_VALUES':8,'IR_INLINE':128,
     'IR_ANALYSIS':8,'IR_SPANS':4,'IR_DEBUG':16,'OWNER_TYPES':4,'INFERENCE':3,
     'LIFETIME_FNS':4,'TAIL_FUNCTIONS':2,'IR_BINDINGS':8,'IR_GPR':4,'IR_XMM':4,
-    'KERNEL_GRAPH':12,'KERNEL_NAMES':2,'KERNEL_STATE':10
+    'KERNEL_GRAPH':13,'KERNEL_NAMES':2,'KERNEL_STATE':18,'KERNEL_DECLS':128,'EXPORTS':1,'SECTION':1,
+    'SPEC_TEMP':8,'SPEC_NODES':8,'SPEC_OUTPUTS':10,'BUFFER_OPS':8,'DECODED':6
 }
 PER_FUNCTION=('METADATA','REVERSE_EDGES','MACHINE_RANGES','INFERENCE','IR_INLINE',
-              'IR_DEBUG','LIFETIME_FNS','KERNEL_METRICS','TAIL_FUNCTIONS')
+              'IR_DEBUG','LIFETIME_FNS','KERNEL_METRICS','TAIL_FUNCTIONS','KERNEL_DECLS','EXPORTS')
 def consumers(f):
     for k,n in MIN_ROW.items():
         if f['W_'+k]<n: raise ValueError('short row '+k)
+    # Smallest declaration: fn name ( ) { }. One spare row for main.
+    if (f['N_FUNCTIONS']!=1+(f['N_TOKENS']+f['N_TOKEN_OVERFLOW'])//6 or
+        f['N_UNITS']!=f['N_SOURCE_LINES']+f['N_LINE_OVERFLOW'] or
+        f['N_MODULES']!=1+f['N_UNITS']):
+        raise ValueError('symbol tables do not cover the lexer domain')
     if any(f['N_'+k]<f['N_FUNCTIONS'] for k in PER_FUNCTION):
         raise ValueError('short function table')
     if any(f['N_'+k]<f['N_LOCAL_BINDINGS'] for k in ('LOCAL_ARRAYS','LOCAL_CONSTANTS','IR_BINDINGS','OWNER_TYPES')):
@@ -40,7 +48,12 @@ def consumers(f):
         any(f['W_'+k]!=1 for k in ('TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW',
             'LOCAL_ARRAYS','ARRAY_WORDS','FUNCTION_NAMES','STABLE_IDS'))):
         raise ValueError('token, line or single-word table mismatch')
-    if f['N_IR_BLOCKS'] < 65 or f['N_IR_VALUES'] < 256 or f['N_IR_SCHEDULE'] < 20:
+    for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192,H_UNWIND=256,H_BLOCKS=301,
+                          HV_K=64,HV_W=64,HV_H=8,FLOW_FUNCTIONS=32,FLOW_BLOCKS=63).items():
+        if f['N_'+name]!=rows: raise ValueError('image workspace '+name)
+    if f['N_SECTION']<1048576: raise ValueError('kernel image too short')
+    if (f['N_SPEC_TEMP']<65 or f['N_SPEC_NODES']<4096 or f['N_SPEC_OUTPUTS']<40 or
+        f['N_DECODED']<f['N_BUFFER_OPS']):
         raise ValueError('short arithmetic proof workspace')
     for group in ('NAME NAME_SIZE','MODULE MODULE_SIZE','ID ID_SIZE','INTENT INTENT_SIZE',
                   'ITEM_NAME ITEM_SIZE','CODE_SIZE OPS STACK BRANCHES HEAP CALLS SPILLS SIMD CONTRACT',
@@ -53,12 +66,14 @@ def consumers(f):
 def language_limits(state,limits):
     # These bounds are public promises shared with the checked-in spec.
     for key,actual in (
-        ('functions',state.N_FUNCTIONS),('activeSlots',state.N_LOCAL_BINDINGS),
-        ('sourceFiles',state.N_UNITS),('structs',state.N_STRUCTS),
+        ('activeSlots',state.N_LOCAL_BINDINGS),
+        ('structs',state.N_STRUCTS),
         ('blockDepth',state.N_LIFETIMES-1),('constantArrayPoolBytes',state.N_ARRAY_WORDS*8),
         ('tokensIncludingEOF',state.N_TOKENS+state.N_TOKEN_OVERFLOW),
         ('sourceBytes',state.N_SOURCE_LINES+state.N_LINE_OVERFLOW-1)):
         if limits[key]!=actual: raise ValueError('language limit disagrees with table '+key)
+    if limits['functions'] is not None or limits['sourceFiles'] is not None:
+        raise ValueError('file and function counts use the input budgets')
     if state.N_CONSTANTS<=limits['constants']: raise ValueError('no empty constant slot')
 
 def named_access(text,path):
@@ -75,6 +90,9 @@ def named_access(text,path):
             raise ValueError('use a bounded region accessor for '+key+' in '+path)
 
 DIRECT={
+    'src/host_scan.gy':{'H_SYMBOLS','H_FIXUPS'},
+    'src/host_image.gy':{'H_BLOCKS'},
+    'src/host_data.gy':{'H_BLOCKS','HV_K','HV_W','HV_H'},
     'src/lex.gy':{'TOKENS','TOKEN_OVERFLOW','TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW'},
     'src/arrays.gy':{'ARRAY_WORDS'},'src/constants.gy':{'CONSTANTS'},
     'src/symbols.gy':{'FUNCTIONS','LOCAL_BINDINGS','FUNCTION_NAMES'},
@@ -104,6 +122,8 @@ def layout(text):
         fields['N_IR_FORMALS']<8 or fields['N_IR_SUBSTITUTE']<26 or
         any(fields['W_'+k]!=1 for k in ('IR_RENAME','IR_FORMALS','IR_SUBSTITUTE'))):
         raise ValueError('incompatible inline schedule tables')
+    if fields['K_EXTRA_WORDS']!=EXTRA_WORDS or fields['N_SUGGESTIONS']<fields['N_FUNCTIONS']+fields['N_STRUCTS']:
+        raise ValueError('invalid paged storage or diagnostic capacity')
     if (fields['K_F64']!=4095 or fields['W_CONSTANTS']!=3 or fields['N_DECIMAL_WORK']!=2 or
         fields['W_DECIMAL_WORK']<125):
         raise ValueError('invalid decimal scratch or constant row')
@@ -127,8 +147,8 @@ def layout(text):
     cells={}
     for k,value in fields.items():
         if not k.startswith('C_'): continue
-        length={'C_XMM_STATE':6,'C_CONTRACT_SEEN':8,'C_INLINE_ARGUMENTS':4,'C_SELECTOR_BYTES':257}.get(k,1)
-        if not any(start<=value and value+length<=end and name in ('CONTROL','QUERY_OUTPUT','SELECTOR','OPT_STATE')
+        length={'C_XMM_STATE':6,'C_CONTRACT_SEEN':8,'C_INLINE_ARGUMENTS':4,'C_SELECTOR_BYTES':257,'C_GX_IAT':9}.get(k,1)
+        if not any(start<=value and value+length<=end and name in ('CONTROL','QUERY_OUTPUT','SELECTOR','OPT_STATE','IMAGE_STATE')
                    for start,end,name in ranges):
             raise ValueError('invalid state cell '+k)
         for slot in range(value,value+length):
@@ -139,12 +159,12 @@ def layout(text):
 
 def validate(root=ROOT):
     state,ranges=layout((root/'src/arena.gy').read_text('ascii'))
-    if (state.A_CONTROL,state.A_TOKENS,state.A_ARRAY_WORDS,state.A_UNITS,
-        state.A_TOKEN_OVERFLOW)!=(0,1024,1119488,2169089,EXTRA_FIRST):
+    if (state.A_CONTROL,state.A_TOKENS,state.A_ARRAY_WORDS,
+        state.A_TOKEN_OVERFLOW)!=(0,1024,1169024,EXTRA_FIRST):
         raise ValueError('host ABI displacement mismatch')
     if (state.A_HOST_UNITS!=state.A_UNITS+state.N_UNITS*state.W_UNITS or
         state.N_HOST_UNITS!=5 or state.W_HOST_UNITS!=2 or
-        state.A_HOST_UNITS+state.N_HOST_UNITS*state.W_HOST_UNITS!=BASE_END):
+        state.A_UNITS<EXTRA_FIRST):
         raise ValueError('internal source rows must follow user units')
     language_limits(state,json.loads((root/'docs/language.json').read_text('utf8'))['limits'])
     for path in (root/'platform/sources.txt').read_text('ascii').splitlines():

@@ -1,0 +1,54 @@
+// Build this file for a complete application. The object and header
+// commands export the same verified function from this module.
+@spec { layout: u8x4 lanes: [x2, x1, x0, x3] }
+@machine_contract {
+    target: x86_64
+    max_bytes: 224
+    max_stack: 0
+    max_branches: 8
+    allow_spill: false
+    allow_calls: false
+    require_simd: true
+}
+fn swap_components(p:*mut u8, count:usize)->i32 {
+    kernel u8x4 {
+        let words = widen(p);
+        return pack_sat(shuffle(words,2,1,0,3));
+    }
+}
+
+fn fill(dst:[]mut u8, value:i64)->unit {
+    for i in 0..array_len(dst) { dst[i] = value; }
+}
+
+fn copy(dst:[]mut u8, src:[]u8)->unit {
+    assert(array_len(dst) >= array_len(src));
+    for i in 0..array_len(src) { dst[i] = src[i]; }
+}
+
+fn find(src:[]u8, value:i64)->i64 {
+    for i in 0..array_len(src) {
+        if src[i] == value { return i; }
+    }
+    return -1;
+}
+
+fn sum(src:[]u8)->i64 {
+    var total:i64 = 0;
+    for i in 0..array_len(src) { total += src[i]; }
+    return total;
+}
+
+fn main()->i64 {
+    let source:[]mut u8 = bytes(20);
+    let out:[]mut u8 = bytes(20);
+    fill(source,7);
+    source[0] = 13;
+    source[18] = 42;
+    copy(out,source);
+    assert(swap_components(out,array_len(out)) == 0);
+    assert(find(out,13) == 2);
+    assert(find(out,42) == 16);
+    assert(source[0] == 13);
+    return sum(out);
+}

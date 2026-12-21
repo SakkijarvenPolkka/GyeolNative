@@ -73,13 +73,32 @@ const OBJ_ELEMENT = 27;
 const OBJ_LOOP_BODY = 117;
 const OBJ_REG = 1;
 const OBJ_VEC = 12;
-const OBJ_DATA = 100;
-const OBJ_LEN = 101;
-const OBJ_STATUS = 102;
+const OBJ_START = 28;
+const OBJ_END = 29;
+const OBJ_WRITES = 127;
 
-fn obj_requested()->bool { return get(C_ARTIFACT_MODE) >= 3; }
+fn object_output()->bool { return get(C_ARTIFACT_MODE) >= 3 || get(C_CHECK_ONLY) == 2 || get(C_GIR_INPUT_END) != 0; }
+fn kernel_pass()->bool { return get(C_KERNEL_PASS) != 0; }
+fn export_slot(i:i64)->i64 {
+    return region_row(Region(A_EXPORTS,N_EXPORTS,W_EXPORTS),i);
+}
+fn export_id(i:i64)->i64 { return get(export_slot(i)); }
+fn section_cell(i:i64)->i64 {
+    return region_row(Region(A_SECTION,N_SECTION,W_SECTION),i);
+}
+// A module owns one stream of function bytes before either native writer
+// selects a container. Unaligned patches leave the neighboring bytes intact.
+fn section_word(at:i64)->i64 {
+    if at < 0 || at > OBJ_CAP+4 { return -1; }
+    let p:i64 = section_cell(at/4);
+    let shift:i64 = (at & 3)*8;
+    if shift == 0 { return get(p); }
+    return ((get(p) >>> shift) | (get(p+1) << (32-shift))) & 4294967295;
+}
+fn section_byte(at:i64)->i64 { return section_word(at) & 255; }
+
 fn obj_meta(id:i64)->i64 {
-    return region_row(Region(A_IR_INLINE,N_IR_INLINE,W_IR_INLINE),id);
+    return region_row(Region(A_KERNEL_DECLS,N_KERNEL_DECLS,W_KERNEL_DECLS),id);
 }
 fn obj_at()->i64 { return get(C_ARTIFACT_BYTES); }
 fn obj_abort()->i64 {
@@ -87,7 +106,15 @@ fn obj_abort()->i64 {
     return -1;
 }
 fn obj_put(at:i64,v:i64)->i64 {
-    if at < 0 || at > OBJ_CAP || obj_at() < 0 || write_word(at,v) < 0 { return obj_abort(); }
+    if at < 0 || at > OBJ_CAP || obj_at() < 0 { return obj_abort(); }
+    let p:i64 = section_cell(at/4);
+    let shift:i64 = (at & 3)*8;
+    let value:i64 = v & 4294967295;
+    if shift == 0 { let aligned:i64 = put(p,value); return 0; }
+    let keep:i64 = (1 << shift)-1;
+    var x:i64 = put(p,(get(p) & keep) | ((value << shift) & 4294967295));
+    if x < 0 { return obj_abort(); }
+    x = put(p+1,(get(p+1) & ~keep) | (value >>> (32-shift)));
     return 0;
 }
 fn obj_b(v:i64)->i64 {
@@ -133,6 +160,13 @@ fn obj_num(v:i64)->i64 {
         scale = scale/10;
     }
     return x;
+}
+fn obj_bound(v:i64)->i64 {
+    if v < 0 {
+        let sign:i64 = obj_b(45);
+        return obj_num(-v);
+    }
+    return obj_num(v);
 }
 fn obj_name(id:i64)->i64 {
     let token:i64 = get(signature(id));
@@ -186,8 +220,9 @@ fn obj_layout(n:i64)->i64 {
     var x:i64 = obj_b(0);
     var i:i64 = 0;
     while i < n {
-        x = put(obj_meta(i)+OBJ_SYMBOL,obj_at()-strings);
-        x = obj_name(i);
+        let id:i64 = export_id(i);
+        x = put(obj_meta(id)+OBJ_SYMBOL,obj_at()-strings);
+        x = obj_name(id);
         x = obj_b(0);
         i = i+1;
     }
@@ -196,8 +231,9 @@ fn obj_layout(n:i64)->i64 {
     x = obj_zero(24);
     i = 0;
     while i < n {
-        let code:CodeRange = code_range(i);
-        x = obj_word(get(obj_meta(i)+OBJ_SYMBOL));
+        let fn_id:i64 = export_id(i);
+        let code:CodeRange = code_range(fn_id);
+        x = obj_word(get(obj_meta(fn_id)+OBJ_SYMBOL));
         x = obj_word(65554);
         x = obj_word(code.leaf-OBJ_TEXT);
         x = obj_word(0);
@@ -227,9 +263,9 @@ fn obj_check_symbol(id:i64,sym:i64,strings:i64)->bool {
     let info:FunctionInfo = function_info(id);
     let code:CodeRange = code_range(id);
     let index:i64 = get(obj_meta(id)+OBJ_SYMBOL);
-    if output_at(sym) != index || output_at(sym+4) != 65554 { return false; }
-    if output_at(sym+8) != code.leaf-OBJ_TEXT || output_at(sym+12) != 0 { return false; }
-    if output_at(sym+16) != code.limit-code.leaf || output_at(sym+20) != 0 { return false; }
+    if section_word(sym) != index || section_word(sym+4) != 65554 { return false; }
+    if section_word(sym+8) != code.leaf-OBJ_TEXT || section_word(sym+12) != 0 { return false; }
+    if section_word(sym+16) != code.limit-code.leaf || section_word(sym+20) != 0 { return false; }
     if code.leaf < OBJ_TEXT || code.leaf % 16 != 0 || code.limit <= code.leaf || code.limit > strings { return false; }
     var p:i64 = pos(info.name);
     var k:i64 = strings+index;
@@ -329,7 +365,7 @@ fn obj_proof(id:i64)->i64 {
         // "false"
         x = obj_ascii(439721161573);
     }
-    if info.result == OBJ_STATUS {
+    if info.result == K_BYTE_STATUS {
         // ",\"loops\":"
         x = obj_ascii(3180223512743801634); x = obj_ascii(58);
         x = obj_num(get(row+OBJ_GROUPS));
@@ -359,10 +395,10 @@ fn obj_proof(id:i64)->i64 {
             x = obj_num(i);
             // ",\"min\":"
             x = obj_ascii(12422752290873914);
-            x = obj_num(get(row+OBJ_RANGE_LOW+i));
+            x = obj_bound(get(row+OBJ_RANGE_LOW+i));
             // ",\"max\":"
             x = obj_ascii(12422752157311546);
-            x = obj_num(get(row+OBJ_RANGE_HIGH+i));
+            x = obj_bound(get(row+OBJ_RANGE_HIGH+i));
             // ",\"check\":\"GYEOL_DEBUG header\"}"
             x = obj_ascii(3180213586905754402); x = obj_ascii(4188989052148468831); x = obj_ascii(4919411102005094501); x = obj_ascii(107083826602621);
         }
@@ -393,10 +429,10 @@ fn obj_view(n:i64)->i64 {
         x = obj_ascii(3180215854833824372); x = obj_ascii(1931623003);
     }
     while i < n {
-        if header { x = obj_declaration(i); }
+        if header { x = obj_declaration(export_id(i)); }
         else {
             if i != 0 { x = obj_b(44); }
-            x = obj_proof(i);
+            x = obj_proof(export_id(i));
         }
         i = i+1;
     }
@@ -407,20 +443,30 @@ fn obj_view(n:i64)->i64 {
         // "]}\n"
         x = obj_ascii(6126858);
     }
-    let len:i64 = obj_at()-base;
-    if len <= 0 || obj_at() > OBJ_CAP { return fail_at(352,here()); }
-    i = 0;
+    return publish_section(base,obj_at()-base);
+}
+// Only this writer can publish the section. Re-read each output word,
+// including the partial last one, before returning success to the host.
+fn publish_section(base:i64,len:i64)->i64 {
+    if base < 0 || len <= 0 || base+len > OBJ_CAP { return fail_at(352,here()); }
+    var i:i64 = 0;
     while i < len {
-        if obj_put(i,output_at(base+i)) < 0 { return fail_at(352,here()); }
+        let value:i64 = section_word(base+i);
+        if write_word(i,value) < 0 || output_at(i) != value { return fail_at(352,here()); }
         i = i+4;
     }
-    x = put(C_ARTIFACT_BYTES,len);
+    let done:i64 = put(C_ARTIFACT_BYTES,len);
     return 0;
 }
 
-fn obj_c_type(ty:i64)->i64 {
+fn obj_c_type(id:i64,ty:i64)->i64 {
     var x:i64 = 0;
-    if ty == OBJ_STATUS {
+    if get(obj_meta(id)+SP_STYLE) == SP_RESULT {
+        // "int64_t "
+        x = obj_ascii(7597137397576332320);
+        return x;
+    }
+    if ty == K_BYTE_STATUS {
         // "int "
         x = obj_ascii(1768846368);
     } else {
@@ -437,14 +483,14 @@ fn obj_c_type(ty:i64)->i64 {
 fn obj_params(id:i64,decl:bool)->i64 {
     let info:FunctionInfo = function_info(id);
     var x:i64 = obj_b(40);
-    if info.result == OBJ_STATUS {
+    if info.result == K_BYTE_STATUS {
         // "uint8_t *data, size_t byte_len"
         x = obj_ascii(8460414820433228832); x = obj_ascii(3054673599738421363); x = obj_ascii(7600498781785711225); x = obj_ascii(127978741458286);
     } else {
         var i:i64 = 0;
         while i < info.arity {
             if i > 0 { x = obj_b(44); }
-            if decl { x = obj_c_type(info.result); }
+            if decl { x = obj_c_type(id,info.result); }
             x = obj_ascii(29125399169228641); x = obj_num(i);
             i = i+1;
         }
@@ -454,7 +500,7 @@ fn obj_params(id:i64,decl:bool)->i64 {
 fn obj_declaration(id:i64)->i64 {
     let info:FunctionInfo = function_info(id);
     let row:i64 = obj_meta(id);
-    var x:i64 = obj_c_type(info.result);
+    var x:i64 = obj_c_type(id,info.result);
     // "GYEOL_SYSV "
     x = obj_ascii(5141216656506180441); x = obj_ascii(5461536);
     x = obj_name(id);
@@ -474,8 +520,13 @@ fn obj_declaration(id:i64)->i64 {
             let lo:i64 = get(row+OBJ_RANGE_LOW+i);
             let hi:i64 = get(row+OBJ_RANGE_HIGH+i);
             if info.result == OBJ_REG {
-                // "  if ((uint32_t)"
-                x = obj_ascii(2314966095815518325); x = obj_ascii(7597137384657876009);
+                if get(row+SP_STYLE) == SP_RESULT {
+                    // "  if ((uint64_t)"
+                    x = obj_ascii(2314966095815518325); x = obj_ascii(7597137397576332329);
+                } else {
+                    // "  if ((uint32_t)"
+                    x = obj_ascii(2314966095815518325); x = obj_ascii(7597137384657876009);
+                }
                 x = obj_ascii(29125399169228641); x = obj_num(i);
             } else {
                 // "  { uint16_t v[8]; __builtin_memcpy(v,&"
@@ -484,8 +535,15 @@ fn obj_declaration(id:i64)->i64 {
                 // ",16);\n    for (unsigned j=0;j<8;++j) if ((uint32_t)v[j]"
                 x = obj_ascii(3184385962239729696); x = obj_ascii(2314962837310548085); x = obj_ascii(7958820859448484896); x = obj_ascii(7655327973343246395); x = obj_ascii(3110696692499441184); x = obj_ascii(2893691856270668594); x = obj_ascii(26867844215695965);
             }
-            x = obj_b(45);
-            x = obj_num(lo);
+            // Compute (uint64_t)value - lower in unsigned arithmetic,
+            // including the negative half of a signed domain.
+            if lo < 0 {
+                x = obj_b(43);
+                x = obj_num(-lo);
+            } else {
+                x = obj_b(45);
+                x = obj_num(lo);
+            }
             // "u >"
             x = obj_ascii(7675966);
             x = obj_num(hi-lo);
@@ -507,7 +565,7 @@ fn obj_declaration(id:i64)->i64 {
     }
     // "  return 1;\n}\n#ifdef GYEOL_DEBUG\nstatic inline "
     x = obj_ascii(2314975988539552366); x = obj_ascii(2319700199306044265); x = obj_ascii(7378133578842331461); x = obj_ascii(5714046774050706759); x = obj_ascii(753073524614718240); x = obj_ascii(29676284458984736);
-    x = obj_c_type(info.result);
+    x = obj_c_type(id,info.result);
     // "GYEOL_SYSV gyeol_checked_"
     x = obj_ascii(5141216656506180441); x = obj_ascii(6005022781935546220); x = obj_ascii(6873452240966477156); x = obj_ascii(95);
     x = obj_name(id);
@@ -551,42 +609,42 @@ fn obj_section_check(at:i64,index:i64,start:i64,length:i64)->bool {
     if index == 1 { flags = 6; align = 16; }
     if index == 7 { kind = 2; align = 8; link = 3; info = 1; width = 24; }
     if index == 15 || index == 23 { kind = 3; }
-    if output_at(at) != index || output_at(at+4) != kind || output_at(at+8) != flags { return false; }
-    if !obj_clear(at+12,12) || output_at(at+24) != start || output_at(at+28) != 0 { return false; }
-    if output_at(at+32) != length || output_at(at+36) != 0 { return false; }
-    if output_at(at+40) != link || output_at(at+44) != info { return false; }
-    if output_at(at+48) != align || output_at(at+52) != 0 { return false; }
-    return output_at(at+56) == width && output_at(at+60) == 0;
+    if section_word(at) != index || section_word(at+4) != kind || section_word(at+8) != flags { return false; }
+    if !obj_clear(at+12,12) || section_word(at+24) != start || section_word(at+28) != 0 { return false; }
+    if section_word(at+32) != length || section_word(at+36) != 0 { return false; }
+    if section_word(at+40) != link || section_word(at+44) != info { return false; }
+    if section_word(at+48) != align || section_word(at+52) != 0 { return false; }
+    return section_word(at+56) == width && section_word(at+60) == 0;
 }
 fn obj_check_layout(n:i64,strings:i64,symbols:i64)->bool {
     let sh:i64 = obj_at()-384;
     let names:i64 = symbols+24*(n+1);
     if sh < names+49 || sh % 8 != 0 || symbols % 8 != 0 { return false; }
-    if output_at(0) != 1179403647 || output_at(4) != 65794 || !obj_clear(8,8) { return false; }
-    if output_at(16) != 4063233 || output_at(20) != 1 || !obj_clear(24,16) { return false; }
-    if output_at(40) != sh || !obj_clear(44,8) || output_at(52) != 64 { return false; }
-    if output_at(56) != 4194304 || output_at(60) != 262150 { return false; }
+    if section_word(0) != 1179403647 || section_word(4) != 65794 || !obj_clear(8,8) { return false; }
+    if section_word(16) != 4063233 || section_word(20) != 1 || !obj_clear(24,16) { return false; }
+    if section_word(40) != sh || !obj_clear(44,8) || section_word(52) != 64 { return false; }
+    if section_word(56) != 4194304 || section_word(60) != 262150 { return false; }
     if !obj_clear(sh,64) || !obj_clear(symbols,24) || emitted_byte(strings) != 0 { return false; }
-    let last:i64 = get(signature(n-1));
-    let size:i64 = get(obj_meta(n-1)+OBJ_SYMBOL)+token_end(last)-pos(last)+1;
+    let last:i64 = get(signature(export_id(n-1)));
+    let size:i64 = get(obj_meta(export_id(n-1))+OBJ_SYMBOL)+token_end(last)-pos(last)+1;
     if strings+size > symbols || !obj_clear(strings+size,symbols-strings-size) { return false; }
     if !obj_section_check(sh+64,1,64,strings-64) { return false; }
     if !obj_section_check(sh+128,7,symbols,24*(n+1)) { return false; }
     if !obj_section_check(sh+192,15,strings,size) { return false; }
     if !obj_section_check(sh+256,23,names,49) { return false; }
     // Exact section name table in little-endian words.
-    if output_at(names+0) != 1702112768 { return false; }
-    if output_at(names+4) != 771781752 { return false; }
-    if output_at(names+8) != 1953331571 { return false; }
-    if output_at(names+12) != 771777121 { return false; }
-    if output_at(names+16) != 1953657971 { return false; }
-    if output_at(names+20) != 771777121 { return false; }
-    if output_at(names+24) != 1953720435 { return false; }
-    if output_at(names+28) != 1650553970 { return false; }
-    if output_at(names+32) != 1869491712 { return false; }
-    if output_at(names+36) != 1194222964 { return false; }
-    if output_at(names+40) != 1932350798 { return false; }
-    if output_at(names+44) != 1801675124 { return false; }
+    if section_word(names+0) != 1702112768 { return false; }
+    if section_word(names+4) != 771781752 { return false; }
+    if section_word(names+8) != 1953331571 { return false; }
+    if section_word(names+12) != 771777121 { return false; }
+    if section_word(names+16) != 1953657971 { return false; }
+    if section_word(names+20) != 771777121 { return false; }
+    if section_word(names+24) != 1953720435 { return false; }
+    if section_word(names+28) != 1650553970 { return false; }
+    if section_word(names+32) != 1869491712 { return false; }
+    if section_word(names+36) != 1194222964 { return false; }
+    if section_word(names+40) != 1932350798 { return false; }
+    if section_word(names+44) != 1801675124 { return false; }
     if !obj_clear(names+48,sh-names-48) { return false; }
     return obj_section_check(sh+320,33,names+49,0);
 }

@@ -1,92 +1,83 @@
 # 결 · Gyeol
 
-**결은 연산과 기계어 제약을 함께 적는 x86-64 저레벨 언어입니다.** 컴파일러가 레지스터를 배정하고 SSE2 기계어를 직접 만듭니다. 내보낼 함수의 최종 바이트가 계약을 만족해야 파일을 씁니다.
+**0.2.0-preview.19-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.19-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-src.zip) · [MIT](LICENSE)
 
-**0.2.0-preview.18-dev** · [개발판 검증 결과](native/docs/preview18.md) · [English guide](native/README.md) · [MIT](LICENSE)
+결은 x86-64 기계어를 직접 생성하는 저레벨 언어입니다. 작성자는 함수가 무엇을 계산할지, 생성된 코드에 어떤 제약을 둘지 따로 적습니다. 결은 두 조건을 각각 검사하고 위반한 소스 위치와 이유를 돌려줍니다. AI가 작성한 코드를 검토할 때도 같은 정보를 쓸 수 있습니다.
 
-## 연산식과 정확성 검사
+## 계약이 잡아내는 실수
 
-[PCM16 예제](native/examples/pcm_double.gy)는 소리의 크기를 두 배로 키우고 부호 있는 16비트 범위를 벗어나면 양 끝값으로 제한합니다. `@spec`은 각 샘플의 기댓값을 수학식으로 정합니다. `kernel`에는 컴파일할 연산을 적습니다.
+[affine.gy](native/examples/affine.gy)는 세 정수를 받아 곱한 뒤 편향값을 더합니다. 아래는 파일의 첫 번째 함수입니다.
 
-~~~text
-@spec { layout: pcm16 sample: min(32767,max(sub(0,32768),mul(s,2))) }
-@machine_contract { target:x86_64 max_bytes:160 max_branches:8 require_simd:true }
-fn pcm_double(data:*mut u8, byte_len:usize)->i32 {
-    kernel i16 {
-        let sample:i16 = load(data);
-        return add_sat(sample,sample);
-    }
+~~~gy
+@spec { result: add(mul(x0, x1), x2) }
+@machine_contract {
+    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0
+    range0: 0 31 range1: 0 31 range2: 0 63
+}
+fn affine(value:i64, factor:i64, bias:i64)->i64 {
+    let product = value * factor;
+    return product + bias;
 }
 ~~~
 
-`add_sat`을 `add_wrap`으로 바꿔도 크기와 명령어 수는 135바이트, 33개로 같습니다. 결은 16바이트 본문과 2바이트 꼬리에서 샘플 사이의 독립성을 확인하고 65,536개 입력을 대조합니다. 바뀐 코드는 입력 `16384`에서 기댓값 `32767`과 실제값 `-32768`이 달라 `S324`로 거부됩니다.
+* `@spec`은 인자 세 개의 범위에서 가능한 32 × 32 × 64개 입력을 기준식과 대조합니다. `product - bias`로 잘못 쓰면 `S324`가 발생합니다. 첫 반례는 입력 `[0, 0, 1]`, 기대값 `1`, 실제값 `-1`입니다.
+* `@machine_contract`는 생성된 함수의 기계어를 다시 읽습니다. 이 함수는 11바이트, 명령어 4개로 스택 사용과 분기가 모두 0입니다. 크기 상한을 10바이트로 내리면 같은 결과를 계산해도 컴파일이 실패합니다.
 
-## 첫 프로그램 실행하기
+두 검사 모두 요청한 조건을 확인할 수 없으면 출력을 중단합니다. 기준식 자체가 의도에 맞는지, 실제 장비에서 얼마나 빠른지는 별도로 확인해야 합니다.
 
-[**Windows x64 다운로드**](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/Gyeol-0.2.0-preview.18-dev-win64.zip) · [**Linux x64 다운로드**](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/Gyeol-0.2.0-preview.18-dev-linux-x64.zip) · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.18-dev) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/SHA256SUMS)
+## 바로 실행하기
 
-운영체제에 맞는 ZIP을 풀고 그 안의 `native` 폴더에서 실행하세요. 배포된 컴파일러로 아래 예제를 빌드하는 데 Python, Node.js, C 컴파일러는 필요 없습니다. 출력 파일이 이미 있으면 새 이름을 사용하세요.
+배포 ZIP의 `native` 디렉터리에서 실행하세요. 출력 파일은 새 이름을 사용합니다.
 
-**Windows · PowerShell**
+**Windows PowerShell**
 
 ~~~powershell
-.\build\gyeol.exe --version
-.\build\gyeol.exe build examples\sum.gy -o build\sum.exe
-.\build\sum.exe 100
+.\build\gyeol.exe check examples\affine.gy --json
+.\build\gyeol.exe build examples\affine.gy -o build\affine.exe
+.\build\affine.exe
+.\build\gyeol.exe proof examples\affine.gy -o build\affine.json
 ~~~
 
-**Linux · x86-64**
+**Linux x86-64**
 
 ~~~sh
-./build/gyeol-linux-x64 --version
-./build/gyeol-linux-x64 build examples/sum.gy -o build/sum
-./build/sum 100
+./build/gyeol-linux-x64 check examples/affine.gy --json
+./build/gyeol-linux-x64 build examples/affine.gy -o build/affine
+./build/affine
+./build/gyeol-linux-x64 proof examples/affine.gy -o build/affine.json
 ~~~
 
-[sum.gy](native/examples/sum.gy)는 1부터 100까지 더해 `5050`을 출력합니다. Linux에서 압축을 풀 때 실행 권한이 사라졌다면 `chmod +x build/gyeol-linux-x64`를 먼저 실행하세요.
+실행 결과는 `41`입니다. Linux에서 압축을 푸는 과정에 실행 권한이 사라졌다면 `chmod +x build/gyeol-linux-x64`를 먼저 실행하세요.
 
-## 한 프레임을 한 번에 처리하는 커널
+## 한 파일에서 프로그램과 커널 만들기
 
-[RGBA8 예제](native/examples/premultiply_rgba8.gy)는 호출자가 제공한 이미지의 RGB에 알파를 곱하고 알파는 유지합니다. 16바이트씩 네 픽셀을 처리한 뒤 남은 픽셀은 4바이트씩 처리합니다. 3840×2160 프레임도 함수 한 번으로 처리합니다.
-
-~~~c
-int premultiply_rgba8(uint8_t *data, size_t byte_len);
-~~~
-
-다음 명령은 함수가 담긴 오브젝트, C 헤더, 기계어 검증 보고서를 각각 만듭니다. Windows에서는 `./build/gyeol-linux-x64` 자리에 `.\build\gyeol.exe`를 사용하세요.
+[byte_pipeline.gy](native/examples/byte_pipeline.gy)는 두 바이트 버퍼를 만들고 일반 함수로 채우기·복사·검색·합계를 수행합니다. 중간에 같은 파일의 SIMD 커널을 직접 호출해 첫째와 셋째 채널을 바꿉니다. 실행 결과는 `181`입니다. 같은 파일에서 검증한 함수만 ELF 오브젝트로 내보낼 수도 있습니다.
 
 ~~~sh
-./build/gyeol-linux-x64 object examples/premultiply_rgba8.gy -o build/rgba8.o
-./build/gyeol-linux-x64 header examples/premultiply_rgba8.gy -o build/rgba8.h
-./build/gyeol-linux-x64 proof examples/premultiply_rgba8.gy -o build/rgba8.json
+cc=./build/gyeol-linux-x64
+"$cc" check --export examples/byte_pipeline.gy --json
+"$cc" build examples/byte_pipeline.gy -o build/pipeline
+./build/pipeline
+"$cc" object examples/byte_pipeline.gy -o build/pipeline.o
+"$cc" header examples/byte_pipeline.gy -o build/pipeline.h
+"$cc" proof examples/byte_pipeline.gy -o build/pipeline.json
 ~~~
 
-두 호스트의 `object` 출력은 **System V AMD64용 ELF64 `.o`**입니다. 내보낸 함수는 결 런타임 없이 호출할 수 있습니다. Windows용 일반 실행 파일은 `build`로 만들 수 있으며, 커널의 Win64 COFF 직접 출력은 아직 지원하지 않습니다.
-
-### 기계어 계약이 확인하는 범위
-
-| [소스의 계약](native/examples/premultiply_rgba8.gy) | 생성된 함수 전체 |
+| 직접 확인할 내용 | 예제 |
 | --- | --- |
-| 최대 263바이트 | 262바이트, 명령어 62개 |
-| 분기 최대 8개 | 분기 8개, 목적지 8개 확인 |
-| 스택 프레임 0바이트, 스필 금지 | 명시적 스택 사용 0바이트, 스필 0회 |
-| 함수 호출과 힙 할당 금지 | 호출 0회, 힙 할당 0회 |
-| SIMD 필수 | SIMD 명령어 37개, 벡터 루프 1개 |
+| 세 입력 채널을 섞고 알파를 보존하는 24비트 검사 | [휘도 변환](native/examples/luma.gy) |
+| 부호 있는 입력의 포화 연산과 2바이트 꼬리 처리 | [PCM16](native/examples/pcm_double.gy) |
+| 한 번의 호출로 이미지 전체 처리 | [RGBA8](native/examples/premultiply_rgba8.gy) |
+| 결로 작성한 작은 번역기와 원본 UTF-8 위치 추적 | [계약 번역기](native/examples/contract_compiler.gy) |
 
-연산식은 XMM0~5를 사용합니다. [수동 어셈블리 예제](native/examples/premultiply_rgba8_asm.gy)와 비교할 때 전체 크기는 1바이트 작고 16바이트 루프의 명령은 19개로 한 개 더 많습니다. `proof.loopBodies`에서 경로별 비용을 확인할 수 있습니다.
+## 현재 범위
 
-`@spec`이 붙은 RGBA8과 PCM16 커널은 의존성과 유한 입력 전수 검사를 통과해야 `arithmetic`이 `exhaustive`가 됩니다. 검사하지 않은 함수는 `unverified`로 남습니다. 내장 검사는 작성한 수학식과 기계어 결과를 대조합니다. 실행 시간은 [별도 측정 기록](native/docs/windows-kernels18.json)에 있습니다.
+일반 정수 함수의 전수 검사는 분기·호출이 없는 순수 연산과 최대 65,536개 입력 조합을 지원합니다. SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
 
-## 배포 파일과 개발 문서
+신뢰하는 Preview 19 컴파일러가 있으면 결을 빌드하고 재빌드하는 데 외부 언어 도구가 필요하지 않습니다. 소스만으로 최초 시드를 생성하는 절차와 오프라인 검사에는 Python이 남아 있습니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64를 지원합니다.
 
-| 필요한 작업 | 시작점 |
-| --- | --- |
-| 소스에서 최초 컴파일러 만들기 | [소스 ZIP](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/Gyeol-0.2.0-preview.18-dev-src.zip) · [빌드와 테스트](native/README.md#build-from-source) |
-| 기존 결 컴파일러로 다음 컴파일러 만들기 | [재빌드 절차](native/docs/selfhost.md) · [Preview 17에서 변경된 점](native/docs/preview18.md) |
-| C/C++에서 커널 호출하기 | [RGBA8·PCM16 커널과 C 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/Gyeol-0.2.0-preview.18-dev-kernels.zip) · [메모리와 ABI 규칙](native/docs/kernel-abi.md) |
-| 다운로드와 검사 결과 확인하기 | [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/SHA256SUMS) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/verification.json) |
-| 이전 버전과 비교하기 | [Preview 17 릴리즈](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.17-dev) · [소스 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/Gyeol-0.2.0-preview.18-dev-from-abd0323.patch) |
+[개발 안내](native/README.md) · [AI용 언어 가이드](native/GPT.md) · [메모리와 모듈](native/docs/core19.md) · [기계어 계약과 ABI](native/docs/kernel-abi.md) · [검증과 제한](native/docs/preview19.md) · [재빌드](native/docs/selfhost.md) · [다음 작업](native/docs/next.md)
 
-같은 버전의 결 시드가 있으면 결 소스 64개와 텍스트 입력 5개로 컴파일러를 재빌드할 수 있습니다. 최초 시드를 소스에서 만드는 과정과 오프라인 테스트에는 Python 3.11 이상이 필요합니다.
+[커널 예제 묶음](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-kernels.zip) · [Preview 18 기준 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-from-744d03b.patch) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/SHA256SUMS)
 
-현재 개발은 [native/](native)에서 진행합니다. [언어 가이드](native/GPT.md) · [진단과 편집](native/docs/editing.md) · [개발 계획](native/docs/next.md) · [이전 Windows 전용 Preview 11 안내](README-preview11.md)
+현재 컴파일러는 [native/](native)에서 개발합니다. 저장소 루트의 기존 구현은 [Windows 전용 Preview 11](README-preview11.md)입니다.

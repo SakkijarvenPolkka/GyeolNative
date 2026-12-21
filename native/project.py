@@ -43,7 +43,7 @@ def snapshot(path):
     cfg=json.loads(manifest.decode('utf-8-sig'))
     ensure(isinstance(cfg,dict) and cfg.get('schema')==1,'expected project schema 1')
     names=cfg['sources']
-    ensure(isinstance(names,list) and 1<=len(names)<=64,'expected 1..64 sources')
+    ensure(isinstance(names,list) and names,'expected at least one source')
     units={}; size=0; seen=set()
     for name in names:
         p=filename(path.parent,name)

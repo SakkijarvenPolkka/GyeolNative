@@ -1,8 +1,8 @@
 # GIR1 for generated x86-64 programs
 
-GIR1 is a separate experimental input for executable programs. The
-[freestanding export ABI](kernel-abi.md) applies to contracted .gy
-kernels. Use that profile for C linkage.
+GIR1 is an experimental input for executable programs. A text GIR1 entry
+can call named .gy scalar and buffer functions through the same checked symbol used
+for [ELF export](kernel-abi.md). The numeric record format remains unchanged.
 
 ## Records
 
@@ -110,3 +110,25 @@ storing handles in memory are excluded. See [ir-regions.gir](../examples/ir-regi
 Internal calls pass up to four words in RCX, RDX, R8, R9 and return one
 word in RAX. Floating values cross this private boundary as bits. GIR1
 emits whole-program PE or ELF executables and has no public C ABI.
+
+## Calling a Gyeol buffer function
+
+Pass the text entry first. For an example run the following commands from
+`native`, using the compiler for your host.
+
+```sh
+./build/gyeol-linux-x64 check-many examples/ir-call.gir examples/pcm_double.gy
+./build/gyeol-linux-x64 build-many -o build/ir-call examples/ir-call.gir examples/pcm_double.gy
+./build/ir-call 18
+```
+
+The result is 42. In `call i64 6 pcm_double 2 3 1`, value 3 is a live
+region handle and value 1 is the number of bytes. Value 6 receives the
+function status. A stale handle traps with R007. A count beyond the region
+or a non-multiple of the element size returns failure and leaves the data
+untouched. The source file and span on the call travel with the diagnostic.
+Use ordinary numeric targets for local calls. The [scalar caller](../examples/ir-affine.gir) also passes word arguments
+by position to an ordinary contracted i64 function. A scalar input outside
+the declared range traps with R008 at the call. Both adapters reuse the
+verified symbol. Other signatures and external linking of GIR entry
+points are outside the current ABI.

@@ -17,9 +17,9 @@ fn hs_pdata(p:i64)->i64 {
     var i:i64 = 0;
     var ignored:i64 = 0;
     var last:i64 = 4096;
-    while i < get(H_FRAMES) {
+    while i < get(C_H_FRAMES) {
         let at:i64 = hs_frame_row(i);
-        if get(at) < last || get(at+1) <= get(at) || get(at+1) > get(H_RVA) { return hs_fail(); }
+        if get(at) < last || get(at+1) <= get(at) || get(at+1) > get(C_H_RVA) { return hs_fail(); }
         ignored = hs_dword(p+12*i,get(at));
         ignored = hs_dword(p+12*i+4,get(at+1));
         ignored = hs_dword(p+12*i+8,get(at+13));
@@ -30,12 +30,12 @@ fn hs_pdata(p:i64)->i64 {
 }
 fn hs_pe()->i64 {
     if hs_unwind() < 0 { return hs_fail(); }
-    let code:i64 = get(H_CODE)-1024;
-    let d:i64 = get(H_DATA);
-    let v:i64 = get(H_RVA);
-    let init:i64 = get(H_OUT)-d;
+    let code:i64 = get(C_H_CODE)-1024;
+    let d:i64 = get(C_H_DATA);
+    let v:i64 = get(C_H_RVA);
+    let init:i64 = get(C_H_OUT)-d;
     let pdata:i64 = hs_align(512);
-    let plen:i64 = (get(H_FRAMES)+1024)*12;
+    let plen:i64 = (get(C_H_FRAMES)+get(C_FUNCTION_COUNT))*12;
     let pv:i64 = hs_round(v+init,4096);
     if hs_reserve(plen) != pdata || hs_pdata(pdata) != 0 { return hs_fail(); }
     let reloc:i64 = hs_align(512);
@@ -47,7 +47,7 @@ fn hs_pe()->i64 {
     x = hs_i(40960);
     let raw:i64 = hs_align(512);
     var i:i64 = 0;
-    while i < get(H_BSS) {
+    while i < get(C_H_BSS) {
         let slot:i64 = HD_VARS+2*i;
         x = hs_bind(get(slot),base+get(slot+1));
         i = i+1;
@@ -64,7 +64,7 @@ fn hs_pe()->i64 {
     x = hs_dword(156,d-1024);
     x = hs_dword(160,raw-d);
     x = hs_dword(164,H_CORE_RVA-base+16777216);
-    x = hs_dword(168,get(H_ENTRY));
+    x = hs_dword(168,get(C_H_ENTRY));
     x = hs_dword(172,4096);
     x = hs_dword(176,1073741824);
     x = hs_dword(180,1);
@@ -110,14 +110,14 @@ fn hs_segment(i:i64,s:HostSegment)->i64 {
     return hs_dword(at+48,4096);
 }
 fn hs_elf()->i64 {
-    let data:i64 = get(H_DATA);
+    let data:i64 = get(C_H_DATA);
     let raw:i64 = hs_align(4096);
-    if get(H_BSS) != 0 || get(H_RVA) != data { return hs_fail(); }
+    if get(C_H_BSS) != 0 || get(C_H_RVA) != data { return hs_fail(); }
     var x:i64 = hs_dword(0,1179403647);
     x = hs_dword(4,65794);
     x = hs_dword(16,3 | (62 << 16));
     x = hs_dword(20,1);
-    x = hs_dword(24,get(H_ENTRY));
+    x = hs_dword(24,get(C_H_ENTRY));
     x = hs_dword(32,64);
     x = hs_dword(52,64 | (56 << 16));
     x = hs_dword(56,6);
@@ -125,7 +125,7 @@ fn hs_elf()->i64 {
     x = hs_segment(1,HostSegment(4096,4096,data-4096,data-4096,5));
     x = hs_segment(2,HostSegment(data,data,raw-data,raw-data,4));
     x = hs_segment(3,HostSegment(H_CORE_RVA,raw,0,0,5));
-    x = hs_segment(4,HostSegment(H_WORK,0,0,67108864+54525952-H_WORK,6));
+    x = hs_segment(4,HostSegment(H_WORK,0,0,67108864+K_EXTRA_WORDS*8-H_WORK,6));
     // PT_GNU_STACK, RW, no executable stack.
     x = hs_dword(344,1685382481);
     x = hs_dword(348,6);
@@ -138,12 +138,12 @@ fn hs_target()->i64 { return get(C_HOST_KIND); }
 
 fn hs_select(kind:i64)->i64 {
     if hs_key() != 1752134516 || hs_num() != kind { return hs_fail(); }
-    if kind == get(H_KIND) {
+    if kind == get(C_H_KIND) {
         if hs_code() < 0 || hs_literals() < 0 { return hs_fail(); }
     } else {
         // An unselected target cannot supply symbols or code.
         while hs_key() != 28550350175695732 {
-            if get(H_BAD) != 0 { return hs_fail(); }
+            if get(C_H_BAD) != 0 { return hs_fail(); }
         }
     }
     return 0;
@@ -152,26 +152,26 @@ fn hs_image()->i64 {
     let start:i64 = hs_source();
     let target:i64 = hs_target();
     if start <= 0 || start >= 4194304 || (target != 1 && target != 2) { return -1; }
-    var i:i64 = H_IN;
+    var i:i64 = C_H_IN;
     var x:i64 = 0;
-    while i < H_BLOCKS+602 {
+    while i < A_H_BLOCKS+N_H_BLOCKS*W_H_BLOCKS {
         x = put(i,0);
         i = i+1;
     }
-    x = put(H_IN,start);
-    x = put(H_KIND,target);
-    if target == 1 { x = put(H_TEXT,1024); } else { x = put(H_TEXT,4096); }
-    x = hs_seek(get(H_TEXT));
-    if hs_select(1) < 0 || hs_select(2) < 0 || get(H_BAD) != 0 { return -1; }
-    if hs_targets() < 0 || get(H_BAD) != 0 { return -1; }
+    x = put(C_H_IN,start);
+    x = put(C_H_KIND,target);
+    if target == 1 { x = put(C_H_TEXT,1024); } else { x = put(C_H_TEXT,4096); }
+    x = hs_seek(get(C_H_TEXT));
+    if hs_select(1) < 0 || hs_select(2) < 0 || get(C_H_BAD) != 0 { return -1; }
+    if hs_targets() < 0 || get(C_H_BAD) != 0 { return -1; }
     var raw:i64 = 0;
     if target == 1 { raw = hs_pe(); } else { raw = hs_elf(); }
-    if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(H_BAD) != 0 { return -1; }
-    if target == 1 { x = hs_dword(672,get(H_FRAMES)); }
-    x = hs_dword(676,get(H_UW));
+    if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(C_H_BAD) != 0 { return -1; }
+    if target == 1 { x = hs_dword(672,get(C_H_FRAMES)); }
+    x = hs_dword(676,get(C_H_UW));
     x = hs_dword(680,raw);
     x = hs_dword(684,H_CORE_RVA);
-    x = hs_dword(688,get(H_TRAP));
+    x = hs_dword(688,get(C_H_TRAP));
     x = hs_dword(692,12+target);
     x = hs_dword(696,H_WORK);
     return raw;

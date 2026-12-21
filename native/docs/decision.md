@@ -1,5 +1,7 @@
 # Scope and stopping rules for Preview 16
 
+This historical decision records the token pilot. The [current direction](next.md) centers on low-level contracts and compiler independence.
+
 The engineering budget is bounded to this one verification cycle on the
 existing Windows and Linux x86-64 hosts, with no paid API jobs, no package
 downloads and no new authoring runs after the six pilot submissions. A later

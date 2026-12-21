@@ -1,7 +1,7 @@
 // Read-only compiler queries. A successful validation pass provides all
 // names, types, source ranges and edges. Host code only serializes them.
-// 1111000..1117143 are bounded per-function code locations, six words
-// per entry. Cells 128..156 are scratch, consumed one row at a time.
+// Report executable image ranges for applications and ELF symbol offsets
+// for a module without an entry point. Keep physical IDs stable.
 fn query_text(cell:i64, token:i64, prefix:i64)->i64 {
     if token < 0 { return put(cell + 1, 0); }
     let start:i64 = pos(token) + prefix;
@@ -45,10 +45,26 @@ fn query_function(id:i64)->i64 {
     ignored = put(C_QUERY_ARITY,fn_info.arity);
     ignored = put(C_QUERY_EDGE,get(base + 24));
     let body:CodeRange = code_range(id);
+    let row:i64 = obj_meta(id);
+    ignored = put(C_QUERY_CASES,0);
+    ignored = put(C_QUERY_SYMBOL,0);
+    if get(base+15) != 0 {
+        ignored = put(C_QUERY_CASES,get(row+SP_CHECKED));
+        if fn_info.result == K_BYTE_STATUS || get(row+SP_STYLE) == SP_RESULT || get(C_QUERY_FIRST) != 0 {
+            ignored = put(C_QUERY_SYMBOL,1);
+        }
+    }
     ignored = put(C_QUERY_BODY,query_code(body.first));
     ignored = put(C_QUERY_BODY_LIMIT,query_code(body.last));
     ignored = put(C_QUERY_LEAF,query_code(body.leaf));
     ignored = put(C_QUERY_LEAF_LIMIT,query_code(body.limit));
+    if get(C_QUERY_FIRST) != 0 {
+        // A private helper has no bytes in an exported .o.
+        ignored = put(C_QUERY_BODY,get(row+OBJ_START));
+        ignored = put(C_QUERY_BODY_LIMIT,get(row+OBJ_END));
+        ignored = put(C_QUERY_LEAF,get(row+OBJ_START));
+        ignored = put(C_QUERY_LEAF_LIMIT,get(row+OBJ_END));
+    }
     ignored = put(C_QUERY_WORDS,body.words);
     ignored = put(C_QUERY_TAIL,get(tail_info(id)+1));
     let metrics:i64 = ir_metrics(id);
@@ -105,6 +121,7 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
         let pair:i64 = formal(base,item);
         ignored = query_text(C_QUERY_ITEM_NAME,get(pair),0);
         ignored = put(C_QUERY_ITEM_TYPE,get(pair + 1));
+        if get(base+2) == K_BYTE_STATUS && item == 0 { ignored = put(C_QUERY_ITEM_TYPE,-4); }
         return 0;
     }
     if mode != 2 || item <= 0 || item >= get(C_END_TOKEN) || tk(item) != 1 { return -1; }
@@ -131,7 +148,7 @@ fn selector_part(offset:i64, cell:i64)->bool {
 }
 
 fn select_symbol()->i64 {
-    var id:i64 = 0;
+    var id:i64 = get(C_QUERY_FIRST);
     while id < get(C_FUNCTION_COUNT) {
         var ignored:i64 = query_function(id);
         var match:bool = false;
@@ -156,8 +173,7 @@ fn select_symbol()->i64 {
 
 // Reverse the resolved edges into unused auxiliary words of their open
 // parentheses. The original edges, source and code remain intact. The
-// separate reverse-edge table holds four words per function, ending at
-// 1110895. Queue each affected node once, even for a recursive component.
+// separate reverse-edge table holds four words per function. Queue each affected node once, even for a recursive component.
 fn query_graph(root:i64)->i64 {
     let count:i64 = get(C_FUNCTION_COUNT);
     if root < 0 || root >= count { return -1; }

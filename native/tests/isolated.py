@@ -9,7 +9,7 @@ from shutil import copyfile
 import os,json,sys
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'build'
-names=(ROOT/'platform'/'sources.txt').read_text('ascii').splitlines()+(ROOT/'platform/inputs.txt').read_text('ascii').splitlines()
+names=['platform/sources.txt']+(ROOT/'platform'/'sources.txt').read_text('ascii').splitlines()+(ROOT/'platform/inputs.txt').read_text('ascii').splitlines()
 sysroot=Path(os.environ['SystemRoot']); system=sysroot/'System32'
 shell=system/'WindowsPowerShell'/'v1.0'/'powershell.exe'
 def fresh(folder,script):
@@ -71,7 +71,7 @@ if($restored -ne '55'){throw 'restore failed'}
 if(Get-ChildItem -LiteralPath . -Filter 'gyeol-local-*.exe'){throw 'unclean runner'}
 [ordered]@{absent=$absent;version=$version;sum=$sum;history=$log;verified=$verified;restored=$restored;nativeTests=1} | ConvertTo-Json -Compress
 """)
-        assert first['version']=='0.2.0-preview.18-dev'
+        assert first['version']=='0.2.0-preview.19-dev'
         assert first['verified']=='verified 2 revisions'
         cc=(stage/'cc.exe').read_bytes()
         assert (stage/'one.exe').read_bytes()==cc==(stage/'two.exe').read_bytes()

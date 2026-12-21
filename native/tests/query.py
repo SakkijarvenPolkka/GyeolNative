@@ -148,4 +148,42 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
         for key,code in [('absent','S509'),('@missing','S509'),('','S500'),('q'*258,'S500')]:
             assert run(cc,verb,*file,'--function',key,code=1)['code']==code
         assert run(cc,verb,*file,'--bad','main',code=1)['code']=='S500'
+    # No synthetic main for a standalone object. The reported ranges
+    # address its actual ELF text, even on the Linux host.
+    pcm=example('pcm_double')
+    block=pcm[pcm.index('@spec'):].strip()
+    rows=run(cc,'inspect',*prepare([pcm]),'--symbols','--json')['functions']
+    assert [row['name'] for row in rows]==['pcm_double']
+    info=query([pcm],'pcm_double',[],[],['pcm_double'])
+    assert info==rows[0]
+    assert info['parameters'][0]['type']=='*mut u8',info
+    extract([pcm],'pcm_double',block)
+    view=info['machine']
+    assert view['offsetBasis']=='object' and view['body']==view['leaf'],view
+    assert view['proof']['scope']=='function' and view['proof']['arithmetic']=='exhaustive',view
+    obj=work/'audio.o'
+    run(cc,'object',*prepare([pcm]),'-o',obj)
+    p=work/'audio.json'
+    run(cc,'proof',*prepare([pcm]),'-o',p)
+    entry=json.loads(p.read_bytes())['exports'][0]
+    assert part(obj.read_bytes(),view['body']).hex()==entry['hex']
+    assert view['proof']['casesPerPath']==entry['spec']['casesPerPath']
+    both=pcm+'\n'+example('affine').split('fn main')[0]+'fn helper(x:i64)->i64 {return affine(x,2,1);}\n'
+    rows=run(cc,'inspect',*prepare([both]))['functions']
+    assert [r['name'] for r in rows]==['pcm_double','affine','helper'],rows
+    assert rows[2]['machine']['body'] is None,rows[2]
+    query([both],'affine',[],['helper'],['affine','helper'])
+    # Executables hold an ABI adapter and a separate checked range.
+    for name,sym in [('byte_pipeline','swap_components'),('affine','affine')]:
+        f=prepare([example(name)])[0]
+        path=work/(name+suffix)
+        run(cc,'build',f,'-o',path)
+        desc=run(cc,'inspect',f)
+        meta=next(row['machine'] for row in desc['functions'] if row['name']==sym)
+        assert meta['body']['start']>0 and 'offsetBasis' not in meta,meta
+        assert meta['body']['end']<meta['leaf']['start']
+        proof=work/(name+'.json')
+        run(cc,'proof',f,'-o',proof)
+        data=json.loads(proof.read_bytes())['exports'][0]
+        assert part(path.read_bytes(),meta['leaf']).hex()==data['hex'],meta
     print(json.dumps(dict(host=host,passed=n,maxSymbols=1024,kernelBytes=9)))

@@ -70,7 +70,9 @@ def build(a,marker,bss=0,global_offsets=None,extra=None):
         pdata+=u32(TEXT+f.start)+u32(TEXT+f.end)+u32(unwind)
     if extra: extra['prepare'](a,data,external,dirs,pdata)
     prva=align(data.rva+len(data.raw),PAGE)
-    rrva=align(prva+len(pdata),PAGE)
+    unwind_size=(extra or {}).get('unwind_size',len(pdata))
+    assert unwind_size>=len(pdata)
+    rrva=align(prva+unwind_size,PAGE)
     brva=rrva+PAGE
     for key,off in (global_offsets or {}).items():
         assert 0<=off<=bss-8
@@ -80,7 +82,7 @@ def build(a,marker,bss=0,global_offsets=None,extra=None):
     sections=[
         ('.text',TEXT,a.resolve(TEXT,external),0x60000020,0),
         ('.rdata',data.rva,data.raw,0x40000040,0),
-        ('.pdata',prva,pdata,0x40000040,0),
+        ('.pdata',prva,pdata,0x40000040,unwind_size),
         ('.reloc',rrva,reloc,0x42000040,0)]
     if bss: sections.append(('.data',brva,b'',0xc0000080,bss))
     if extra: sections.extend(extra['sections'])

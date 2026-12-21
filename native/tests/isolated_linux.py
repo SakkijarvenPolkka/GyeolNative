@@ -7,7 +7,7 @@ import sys, json
 assert sys.platform=='linux'
 root=Path(__file__).resolve().parents[1]
 build=root/'build'
-units=(root/'platform'/'sources.txt').read_text('ascii').splitlines()+(root/'platform/inputs.txt').read_text('ascii').splitlines()
+units=['platform/sources.txt']+(root/'platform'/'sources.txt').read_text('ascii').splitlines()+(root/'platform/inputs.txt').read_text('ascii').splitlines()
 cc=build/'gyeol-linux-x64'
 total=0
 with TemporaryDirectory(prefix='offline-',dir=build) as tmp:

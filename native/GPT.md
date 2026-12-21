@@ -1,11 +1,32 @@
-# 결 / Gyeol 0.2.0-preview.18-dev · GPT
+# 결 / Gyeol 0.2.0-preview.19-dev · GPT
 
 Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
 ## Start
 
 Use `build/gyeol.exe` on Windows x64 and `build/gyeol-linux-x64` on Linux x64. Run `context --budget 2000` before generating source.
-Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to the original UTF-8 bytes. Check the source again before building.
+Use `check FILE --json` for programs or `check --export FILE --json` for exports. Keep `@spec` and `@machine_contract`. Use `proof FILE -o NEW.json` for verified exports. Inspect the first diagnostic. Apply byte offsets to the original UTF-8 bytes. Check the source again before building.
+
+## First contract
+
+~~~gy
+@spec { result: add(mul(x0, x1), x2) }
+@machine_contract {
+    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0
+    range0: 0 31 range1: 0 31 range2: 0 63
+}
+fn affine(value:i64, factor:i64, bias:i64)->i64 {
+    let product = value * factor;
+    return product + bias;
+}
+
+fn main()->i64 {
+    return affine(12, 3, 5);
+}
+~~~
+
+The executable prints 41. The same source can produce an object, header or proof for affine. Its reference covers 65,536 input tuples.
+Read contractFailure and origin before editing. Preserve the declared ranges, result formula and resource limits unless the requested behavior changes.
 
 ## Language
 
@@ -25,6 +46,7 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned, indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.
 - The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Inputs and outputs retain the 32 MiB text arena and 1 MiB per result limits.
 - Ordinary functions take up to eight parameters. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.
+- Source and token budgets cover all files and functions together. Null sourceFiles and functions mean no separate count quota. Each joined file adds one separator. OS argument length, available memory, final code and unwind size still apply.
 - Source indexing grows on demand above 262144 tokens or 1048576 newlines. Fixed arrays up to 2048 elements use checked frame storage for large literals. The separate 4480-word activation, constant pool and emitted code limits still apply.
 - Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Use var for direct field writes. Parameters and let stay immutable. A checked collection element or a mutable fixed array element supports field writes. Nominal types never convert implicitly.
 - Each struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. A group shares its type and occupies successive words from its first offset. Default offset is declaration index times eight. Padding is zeroed.
@@ -47,6 +69,10 @@ Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to 
 - f64 uses nearest-even binary64 with gradual underflow and IEEE operations + - * / and sqrt_f64. Use 2.0 or 2e0. No implicit integer conversion. Infinity or NaN can result from arithmetic, including division by zero. NaN compares unequal even to itself. All ordered comparisons involving NaN are false. Literal overflow gives S110.
 - to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.
 - For fixed arrays, T is one scalar or nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.
+- Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable requirement rejects every artifact. Execution time is measured separately.
+- Use bytes(n) for zero-filled byte storage, array_len(view) for its size and view[i] for checked byte access. Pass []mut u8 or []u8 to synchronous functions. Views cannot escape the owner. R007 reports an invalid index or a write outside 0..255. General views may alias.
+- No independent source file or function quota applies. The null entries in limits leave source, token, name, code, host argument size and storage budgets in force. A source boundary occupies one byte.
+- Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header.
 
 ## CLI
 
@@ -63,6 +89,7 @@ examples --compact
 explain array
 explain S305
 check FILE [--json [--fix-suggestions]]
+check --export FILE [--json]
 check-many FILE ... [--json --fix-suggestions]
 build FILE -o NEW [--timed] [--target OS]
 build-many [--timed] -o NEW FILE ... [--target OS]
@@ -85,8 +112,9 @@ test FILE ...
 Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Both hosts assemble their own platform sources.
 --timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.
 context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.
-inspect emits JSON after a successful check. Use the same source order and default host build to interpret machine body and optional leaf ranges in the ordinary output image. reservedWords counts per-frame aggregate storage.
+inspect reports machine byte intervals after a successful check. The offsetBasis identifies the executable or relocatable object. A module without main reports object offsets for exported symbols and no body interval for unexported helpers. reservedWords counts per-frame aggregate storage.
 query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.
+Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments.
 
 ## Spans
 
@@ -109,9 +137,9 @@ query returns direct dependencies, direct callers and transitive impact includin
 ~~~json
 {
   "sourceBytes": 4194304,
-  "sourceFiles": 64,
+  "sourceFiles": null,
   "tokensIncludingEOF": 1048576,
-  "functions": 1024,
+  "functions": null,
   "arguments": 8,
   "activeSlots": 32,
   "identifierBytes": 128,
@@ -142,9 +170,9 @@ query returns direct dependencies, direct callers and transitive impact includin
 
 ~~~ebnf
 program = sourceUnit, {sourceUnit} ;
-function = [identity], [intent], ["@tailrec"], [contract], "fn", name, "(", [param,{",",param}], ")", ["->",result], functionBody ;
+function = [identity], [intent], ["@tailrec"], [contracts], "fn", name, "(", [param,{",",param}], ")", ["->",result], functionBody ;
 param = name,{",",name},":",type ;
-type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" ;
+type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView ;
 result = type | "unit" ;
 block = "{", {stmt}, "}" ;
 stmt = "builder",name,terminator | "vec",name,[":",type], terminator | "map",name,[":",("i64" | "str"),[",",type]],terminator | binding | update | invocation, terminator | "return", [expr], terminator | ("continue" | "break"), terminator | conditional | "while",expr,block | "for", name, "in", expr, "..", expr, block ;
@@ -157,7 +185,7 @@ invocation = [moduleName,"."], name, "(", [expr,{",",expr}], ")" ;
 array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
 contract = "@machine_contract","{",field,{ [","],field },[","],"}" ;
-field = name,":",(uint | name | "true" | "false") ;
+field = name,":",(uint | name | "true" | "false") | ("range0" | "range1" | "range2" | "range3"),":",bound,bound ;
 kernel = ("kernel" | "simd"), ("u16x8","{",{"let",name,[":","u16x8"],"=",expr,";"},"return",expr,";","}" | "u32","{","return",expr,";","}") | "asm",lane,"{",{instruction},"ret",[";"],"}" | "machine","x86_64","{",{hexbyte},"C3","}" ;
 lane = "u16x8" | "u32" ;
 instruction = name,name,",",(name | uint),(";" | newline) ;
@@ -184,6 +212,8 @@ conditional = "if",expr,block,["else",(block | conditional)] ;
 character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;
 decimal = uint, (".",uint,[exponent] | exponent) ;
 exponent = ("e" | "E"), ["+" | "-"], uint ;
+byteView = "[","]",["mut"],"u8" ;
+bound = ["-"],uint ;
 ~~~
 
 Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >> >>>`, `+ -`, `* / %`, `unary ! - ~`, `index`.
@@ -191,11 +221,19 @@ Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `
 ## Export grammar
 
 ~~~ebnf
-mapExport = ([spec],contract | contract,spec),"fn",name,"(",name,":","*","mut","u8",",",name,":","usize",")","->","i32","{",(mapKernel | wordKernel),"}" ;
-mapKernel = "kernel","u8x4","{",{"let",name,[":","u16x4"],"=",expr,";"},"return","pack_sat","(",expr,")",";","}" ;
-wordKernel = "kernel","i16","{",{"let",name,[":","i16"],"=",expr,";"},"return",expr,";","}" ;
-spec = "@spec","{","layout",":",("rgba8","rgb",":",formula,"alpha",":",formula | "pcm16","sample",":",formula),"}" ;
-formula = "c" | "a" | "s" | uint | ("add" | "sub" | "mul" | "div" | "min" | "max"),"(",formula,",",formula,")" ;
+contracts = [spec],contract | contract,spec ;
+export = contracts,"fn",name,"(",[exportParam,{",",exportParam}],")","->",exportType,"{",(mapKernel | kernel | bytesKernel | scalarBody),"}" ;
+exportParam = name,{",",name},":",exportType ;
+exportType = "i64" | "u32" | "u16x8" | "[","i64",";","8","]" | "*","mut","u8" | "usize" | "i32" ;
+scalarBody = {"let",name,[":","i64"],"=",expr,terminator},"return",expr,terminator ;
+mapKernel = "kernel",layout,"{",{"let",name,[":",layout],"=",expr,";"},"return",expr,";","}" ;
+layout = "u8" | "u8x2" | "u8x4" | "u16" | "u16x2" | "u16x4" | "i16" | "i16x2" | "i16x4" ;
+bytesKernel = "asm","bytes","{",["init","{",{instruction},"}"],"loop",uint,"{",{byteOp},"}",{"loop",uint,"{",{byteOp},"}"},"ret",";","}" ;
+byteOp = instruction | "ld",width,name,",",name,",",uint,";" | "st",width,name,",",uint,",",name,";" ;
+width = "u8" | "u16" | "u32" | "v128" ;
+spec = "@spec","{",("result",":",formula | "layout",":",laneSpec),"}" ;
+laneSpec = layout,["budget",":",("8" | "16" | "24")],("each",":",formula | "lanes",":","[",formula,{",",formula},"]") | "rgba8","rgb",":",formula,"alpha",":",formula | "pcm16","sample",":",formula ;
+formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | uint | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor"),"(",formula,",",formula,")" ;
 ~~~
 
 ## Intrinsics
@@ -254,6 +292,9 @@ f64_bits(f64)->i64
 f64_from_bits(i64)->f64
 sqrt_f64(f64)->f64
 array_sum([f64;N])->f64
+bytes(i64)->[]mut u8
+array_len([]u8)->i64
+array_len([]mut u8)->i64
 ~~~
 
 ## Source libraries for build-many
@@ -344,11 +385,13 @@ text_count(s: str, part: str) -> i64
 
 ~~~json
 {
-  "expressionKernels": "A u16x8 leaf can bind immutable let expressions. A kernel u8x4 export transforms groups of four bytes. Widen the named pointer with widen(data), compute in u16x4 and return pack_sat(value). pack_sat interprets signed 16-bit lanes and clamps to 0..255. This map uses XMM0..5 and generates both 16-byte and 4-byte loops. Registers and code limits are strict.",
-  "mapOperations": "The u8x4 map supports u16x8 operations plus mul_hi(x,y) for the upper half of an unsigned product, splat(n), lane(i,n) for one nonzero lane, and shuffle(x,i,j,k,l) with selectors 0..3. Bind up to 128 names and 512 distinct nodes. Values are scoped to the kernel. Annotation c denotes a color channel and a denotes its own alpha. Only a may appear in the alpha formula.",
-  "arithmeticSpec": "Optional @spec { layout: rgba8 rgb: div(add(mul(c,a),127),255) alpha: a } or @spec { layout: pcm16 sample: s } on strict in-place exports. Check final SSE2 dependencies and all 65536 color/alpha pairs or signed samples in both paths. Unknown proofs fail. See docs/preview18.md.",
-  "freestanding": "object, header and proof use the same strict ELF64 System V AMD64 export path. Every function requires a machine contract. The code range includes guards, loops, tails and RET. Use range0: 0 255 for inclusive register input conditions checked by the generated GYEOL_DEBUG header. In-place byte kernels take (*mut u8,usize)->i32. See docs/kernel-abi.md.",
-  "scope": "Application inspect covers the register leaf only, excluding wrapper costs. Freestanding proof covers the complete exported symbol, including loop guards and both returns. Implicit RET stack access is excluded.",
+  "ordinaryFunctions": "Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and external entry points use the same checked bytes.",
+  "scalarSpec": "@spec { result: add(mul(x0,x1),x2) } uses input positions. Declare inclusive rangeN: LOW HIGH in @machine_contract for every input within -32768..65535. The product must fit 65536 cases. The reference uses signed 32-bit intermediate and result bounds. The decoder evaluates the actual 64-bit register operations.",
+  "expressionKernels": "One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.",
+  "mapOperations": "Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be resolved without spilling reports S325.",
+  "arithmeticSpec": "Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.",
+  "freestanding": "object, header and proof export the same contracted System V AMD64 functions. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns the storage. See docs/core19.md and docs/kernel-abi.md.",
+  "scope": "proof covers the entire exported symbol through RET, including in-place guards, body and tails. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover caller loops.",
   "sse2": "1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.",
   "u32": "Application leaves truncate two i64 parameters. Exports use two explicit u32 inputs. Both take EDI and ESI and return EAX. sub_sat(a,b) saturates to zero.",
   "registers": "Register leaves use asm u16x8, asm u32 or machine x86_64 without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are checked and re-encoded.",
@@ -518,6 +561,23 @@ fn main() = trunc_i64(sqrt_f64(1764.0))
 fn main(){var x=[0.5,1.5]; x[0]*=5.0; trunc_i64(array_sum(x))}
 ~~~
 {"output":"4"}
+
+~~~text
+@spec { result: add(mul(x0, x1), x2) }
+@machine_contract {
+    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0
+    range0: 0 31 range1: 0 31 range2: 0 63
+}
+fn affine(value:i64, factor:i64, bias:i64)->i64 {
+    let product = value * factor;
+    return product + bias;
+}
+
+fn main()->i64 {
+    return affine(12, 3, 5);
+}
+~~~
+{"output":"41"}
 
 ## Unsupported by the core
 

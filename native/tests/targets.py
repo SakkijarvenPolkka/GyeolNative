@@ -144,7 +144,7 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     work=Path(folder)
     check_elf(build/'gyeol-linux-x64',False)
     print('Host',TARGET,'compiler',digest(compiler),flush=True)
-    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.18-dev')
+    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.19-dev')
     assert cc('explain','S305')['code']=='S305'
     assert cc('unknown',code=1)['code']=='S500'
     hashes={}

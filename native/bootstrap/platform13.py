@@ -22,11 +22,14 @@ def core_work():
     assert work%4096==0 and CORE_RVA+1048576<=work<=16*1024*1024
     return work
 
+def function_count():
+    return sum(sum(s.startswith(b'fn ') for s in (ROOT/f).read_bytes().splitlines()) for f in UNITS)
+
 def core_layout(obj):
     # Stage zero has a small private exception table. Every normal, typed
     # compiler image uses the extended application layout and checked rows.
-    count=sum(sum(s.startswith(b'fn ') for s in (ROOT/f).read_bytes().splitlines()) for f in UNITS)
-    assert 29<=count<=1024
+    count=function_count()
+    assert 29<=count<=MEM.N_FUNCTIONS
     if obj[:2]==b'MZ':
         from extended import windows_template
         shape,_=windows_template(False)
@@ -60,7 +63,7 @@ def platform():
         info=bytes([1,f.prolog,len(f.unwind)//2,0])+f.unwind
         external['compiler-unwind']=data.put(info+bytes((-len(info))%4),4)
         assert len(pdata)==12*len(a.functions)
-        pdata.extend(bytes(1024*12))
+        pdata.extend(bytes(function_count()*12))
     def finish(header,body,external,prva):
         # GYLIB013 has no language frontend and no executable entry header.
         # Private metadata in the free header region describes the ABI slots.
@@ -87,7 +90,7 @@ def link(lib,obj):
     assert lib[:8]==b'GYLIB013' and word(lib,692)==13 and word(lib,680)==len(lib)
     assert word(obj,412)==1024 and word(obj,404)==4096
     length=word(obj,408)
-    assert 3072<=length<=1048576 and length%512==0
+    assert 3072<=length<=core_work()-CORE_RVA and length%512==0 and length+len(lib)<=MAX_IMAGE
     raw=len(lib); rva=word(lib,684)
     assert raw<=3145728 and rva==CORE_RVA
     image=bytearray(lib)+bytearray(length)

@@ -45,7 +45,7 @@ fn read_contract()->i64 {
     ignored = put(C_ALLOW_SPILL,0);
     if kind() == 125 { return fail_at(323, here()); }
     while !take(125) {
-        if obj_requested() && obj_range_index(here()) >= 0 {
+        if get(C_KERNEL_INPUT) != 0 && obj_range_index(here()) >= 0 {
             let range_status:i64 = obj_input_range();
             if range_status < 0 { return range_status; }
         } else {
@@ -83,6 +83,15 @@ fn read_contract()->i64 {
     return 0;
 }
 
+// Resolve the call only once the wrapper is complete. No caller needs
+// to know the instruction count or byte size of the host epilogue.
+fn finish_wrapper(id:i64,site:i64)->i64 {
+    let done:i64 = end_function(id);
+    if done < 0 { return done; }
+    if site < 0 || fix(site,pc()) < 0 { return fail_at(405,get(signature(id))); }
+    return 0;
+}
+
 // The wrapper loads array arguments in left-to-right order. For [i64;2],
 // each word already contains four lanes. For [i64;8], take low 16 bits
 // independently and zero-extend each result. No read beyond an array.
@@ -98,9 +107,7 @@ fn kernel_wrapper(id:i64, base:i64, ty:i64)->i64 {
         i = i + 1;
     }
     if ty == 1 { ignored = emit(1168, 0); } else { ignored = load_vectors(base); }
-    // The leaf begins immediately after the fixed 18-byte epilogue.
-    // First pass measures. The second pass binds this checked rel32.
-    ignored = fix(emit(16, 0), get(C_RETURN_TARGET) + 18);
+    let call_site:i64 = emit(16,0);
     if ty != 1 {
         let out:i64 = reserve_array(ty - 4, get(base));
         if out < 0 { return out; }
@@ -108,7 +115,79 @@ fn kernel_wrapper(id:i64, base:i64, ty:i64)->i64 {
         ignored = emit(0, ty - 4);
         ignored = emit(1079, 0);
     }
-    return end_function(id);
+    return finish_wrapper(id,call_site);
+}
+
+// The inner symbol obeys System V. The ordinary prologue has already
+// preserved RDI and RSI and moved the first arguments to RBX and RSI.
+// A stale or forged raw pointer cannot be supplied by a Gyeol caller.
+fn slice_wrapper(id:i64)->i64 {
+    // cmp rsi,[rbx] followed by a checked unsigned branch
+    var x:i64 = x64_byte(72);
+    x = x64_byte(59);
+    x = x64_byte(51);
+    x = x64_byte(15);
+    x = x64_byte(134);
+    let safe:i64 = x64_le(0,4);
+    x = emit(0,1);
+    x = fix(emit(13,0),get(C_RETURN_TARGET));
+    x = fix(safe,pc());
+    // lea rdi,[rbx+8] skips the private descriptor length.
+    x = x64_byte(72);
+    x = x64_byte(141);
+    x = x64_byte(123);
+    x = x64_byte(8);
+    return finish_wrapper(id,emit(16,0));
+}
+// Every executable image takes the exact verified range from the module.
+// Read the destination back, including in the resolving pass.
+fn install_section(id:i64,first:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let off:i64 = get(row+OBJ_START);
+    let n:i64 = get(row+OBJ_END)-off;
+    if first < 0 || n < 1 { return fail_at(405,get(signature(id))); }
+    var i:i64 = 0;
+    while i < n {
+        let b:i64 = section_byte(off+i);
+        if x64_byte(b) < 0 { return fail_at(405,get(signature(id))); }
+        var value:i64 = 0;
+        if get(C_GIR_FORMAT) != 0 { value = output_at(first+i) & 255; }
+        else { value = emit(K_FETCH_BYTE,first+i); }
+        if value != b { return fail_at(352,get(signature(id))); }
+        i = i+1;
+    }
+    return 0;
+}
+fn link_section(id:i64,base:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let ty:i64 = get(base+2);
+    var x:i64 = 0;
+    if get(row+SP_STYLE) == SP_RESULT { x = sc_wrapper(id); }
+    else if ty == K_BYTE_STATUS { x = slice_wrapper(id); }
+    else { x = kernel_wrapper(id,base,ty); }
+    if x < 0 { return x; }
+    let first:i64 = pc();
+    let off:i64 = get(row+OBJ_START);
+    let n:i64 = get(row+OBJ_END)-off;
+    if first < 0 || n < 1 { return fail_at(405,get(base)); }
+    x = install_section(id,first);
+    if x < 0 { return x; }
+    x = put(code_entry(id)+2,first);
+    x = put(code_entry(id)+3,first+n);
+    return record_leaf(base,first,first+n,get(row+OBJ_WRITES));
+}
+
+// Both contracted symbols and unannotated register leaves may participate
+// in application inlining. Finish publication under the same policy.
+fn record_leaf(base:i64,start:i64,end:i64,writes:i64)->i64 {
+    let ty:i64 = get(base+2);
+    var x:i64 = 0;
+    if (ty == OBJ_VEC || ty == 6) && end-start <= 129 && kernel_policy() > 0 && borrow_leaf() {
+        x = put(base+12,-1-writes);
+        x = put(C_WANT_OPTIMIZE,1);
+    }
+    x = put(C_NEXT_ENTRY,(end+31)/32*32);
+    return 0;
 }
 
 fn kernel_body(base:i64, mode:i64)->i64 {
@@ -134,14 +213,7 @@ fn kernel_body(base:i64, mode:i64)->i64 {
 
 fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
     let ty:i64 = get(base + 2);
-    let contract:i64 = get(base + 15);
-    var ignored:i64 = 0;
-    if contract != 0 {
-        ignored = put(C_TOKEN_CURSOR, contract);
-        let checked:i64 = read_contract();
-        if checked < 0 { return checked; }
-    }
-    ignored = put(C_TOKEN_CURSOR, get(base + 3) + 2);
+    var ignored:i64 = put(C_TOKEN_CURSOR,get(base+3)+2);
     if mode == 3 {
         if !word_is(here(), 39) { return fail_at(324, here()); }
     } else {
@@ -157,7 +229,6 @@ fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
     if wrapper < 0 { return wrapper; }
     let start:i64 = pc();
     if start < 0 { return fail_at(405, get(base)); }
-    if get(C_RESOLVE_PASS) != 0 && start != get(C_RETURN_TARGET) + 18 { return fault(501, 0); }
     let result:i64 = kernel_body(base, mode);
     if result < 0 { return result; }
     if !take(125) || !take(125) { return fail_at(322, here()); }
@@ -167,18 +238,9 @@ fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
         ignored = put(code_entry(id) + 2, start);
         ignored = put(code_entry(id) + 3, end);
     }
-    let verified:i64 = verify_leaf(id,start,end,contract);
+    let verified:i64 = verify_leaf(id,start,end,0);
     if verified < 0 { return verified; }
-    // Negative values in signature +12 identify validated small SIMD leaves.
-    // Only -1 preserves every input other than the accumulator. Unrolled
-    // expressions that write any other XMM still qualify for per-call use.
-    if ty != 1 && end - start <= 129 && kernel_policy() > 0 && borrow_leaf() {
-        ignored = put(base + 12, -1 - get(C_OTHER_XMM_WRITES));
-        ignored = put(C_WANT_OPTIMIZE, 1);
-    }
-    // Keep leaf code outside wrapper unwind entries and subsequent functions.
-    ignored = put(C_NEXT_ENTRY, (end + 31) / 32 * 32);
-    return 0;
+    return record_leaf(base,start,end,get(C_OTHER_XMM_WRITES));
 }
 
 // An export module is parsed directly from the common UTF-8 tokens. It
@@ -221,78 +283,94 @@ fn obj_input_range()->i64 {
     if index < 0 || (mask & (1 << index)) != 0 { return fail_at(353,at); }
     var x:i64 = advance();
     if !take(58) { return fail_at(353,at); }
-    let lo:i64 = obj_number(353);
+    let neg_low:bool = take(45);
+    var lo:i64 = obj_number(353);
     if lo < 0 { return lo; }
-    let hi:i64 = obj_number(353);
+    let neg_high:bool = take(45);
+    var hi:i64 = obj_number(353);
     if hi < 0 { return hi; }
-    if lo > hi || hi > 4294967295 { return fail_at(353,at); }
+    if neg_low { lo = -lo; }
+    if neg_high { hi = -hi; }
+    if lo < -32768 || lo > hi || hi > 4294967295 { return fail_at(353,at); }
     x = put(row+OBJ_RANGE_LOW+index,lo);
     x = put(row+OBJ_RANGE_HIGH+index,hi);
     x = put(row+OBJ_RANGES,mask | (1 << index));
     return 0;
 }
-fn obj_abi_type()->i64 {
-    if take(42) {
-        if !obj_take(7173492) || !obj_take(30008) { return fail_at(354,here()); }
-        return OBJ_DATA;
+// A contract only refines a normal signature. The same formal parser
+// checks names, punctuation and source boundaries for both writers.
+fn module_type(contract:i64)->i64 {
+    if contract != 0 {
+        if take(42) {
+            if !obj_take(7173492) || !obj_take(KM_U8) { return fail_at(354,here()); }
+            return K_MUT_BYTES;
+        }
+        if obj_take(504447466085) { return K_BYTE_COUNT; }
+        if obj_take(6894386) { return K_BYTE_STATUS; }
+        if obj_take(7680818) { return OBJ_REG; }
+        if obj_take(503336826936) { return OBJ_VEC; }
     }
-    if obj_take(504447466085) { return OBJ_LEN; }
-    if obj_take(6894386) { return OBJ_STATUS; }
-    if obj_take(7680818) { return OBJ_REG; }
-    if obj_take(503336826936) { return OBJ_VEC; }
-    if kind() == 91 {
-        let t:i64 = type_name();
-        if t < 0 || t == OBJ_VEC || t == 6 { return t; }
-    }
-    return fail_at(350,here());
+    return type_name();
 }
-fn obj_signature(id:i64)->i64 {
-    let base:i64 = signature(id);
-    var count:i64 = 0;
-    var x:i64 = put(C_ACTIVE_LOCALS,0);
-    if !take(40) { return missing(); }
-    while true {
-        let arg:i64 = here();
-        if count == 4 || !take(1) || !take(58) { return fail_at(350,arg); }
-        let ty:i64 = obj_abi_type();
-        if ty < 0 { return ty; }
-        let slot:i64 = declare(arg,ty,0);
-        if slot < 0 { return slot; }
-        x = put(formal(base,count),arg);
-        x = put(formal(base,count)+1,ty);
-        count = count+1;
-        if take(41) { return obj_result(id,count); }
-        if !take(44) { return missing(); }
+fn module_contract(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    var x:i64 = put(C_ACTIVE_FN,id);
+    x = put(C_KERNEL_INPUT,1);
+    if obj_key(here()+1) == 1936745827 {
+        let before:i64 = sp_clause(row);
+        if before < 0 { return before; }
     }
-    return -1;
+    if !take(64) { return fail_at(323,here()); }
+    let contract:i64 = here();
+    let c:i64 = read_contract();
+    if c < 0 { return c; }
+    x = put(C_KERNEL_INPUT,0);
+    x = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
+    x = put(row+OBJ_JUMPS,get(C_LIMIT_BRANCHES));
+    x = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
+    x = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
+    if kind() == 64 {
+        let after:i64 = sp_clause(row);
+        if after < 0 { return after; }
+    }
+    return contract;
 }
-fn obj_result(id:i64,count:i64)->i64 {
+fn module_kernel(id:i64)->i64 {
     let base:i64 = signature(id);
     let row:i64 = obj_meta(id);
-    let at:i64 = here();
-    if !take(256) { return fail_at(350,at); }
-    let ty:i64 = obj_abi_type();
-    if ty < 0 { return ty; }
-    let ranges:i64 = get(row+OBJ_RANGES);
-    if ranges >= (1 << count) { return fail_at(353,get(base)); }
-    if ty == OBJ_STATUS {
-        if count != 2 || get(base+5) != OBJ_DATA || get(base+7) != OBJ_LEN { return fail_at(354,at); }
-        if ranges != 0 { return fail_at(353,get(base)); }
+    let count:i64 = get(base+1);
+    let ty:i64 = get(base+2);
+    let at:i64 = get(base);
+    if count == 0 || count > 4 { return fail_at(320,at); }
+    if kernel_mode(here()) == 0 {
+        let valid:i64 = sc_signature(id,row);
+        if valid < 0 { return valid; }
     } else {
-        if ty != OBJ_VEC && ty != 6 && (ty != OBJ_REG || count != 2) { return fail_at(350,at); }
+        if get(row+SP_STYLE) == SP_RESULT || (get(row+SP_TOKEN) != 0 && ty != K_BYTE_STATUS) {
+            return fail_at(357,get(row+SP_TOKEN));
+        }
+    }
+    let ranges:i64 = get(row+OBJ_RANGES);
+    if ranges >= (1 << count) { return fail_at(353,at); }
+    if ty == K_BYTE_STATUS {
+        if count != 2 || get(base+5) != K_MUT_BYTES || get(base+7) != K_BYTE_COUNT { return fail_at(354,at); }
+        if (get(row+OBJ_MASK) & 3) != 3 { return fail_at(323,get(base+15)); }
+        if ranges != 0 { return fail_at(353,at); }
+    } else {
+        if ty != OBJ_VEC && ty != 6 && (ty != OBJ_REG || (count != 2 && get(row+SP_STYLE) != SP_RESULT)) { return fail_at(320,at); }
         var i:i64 = 0;
         while i < count {
-            if get(formal(base,i)+1) != ty { return fail_at(350,get(formal(base,i))); }
+            if get(formal(base,i)+1) != ty { return fail_at(320,get(formal(base,i))); }
+            if get(row+SP_STYLE) != SP_RESULT && get(row+OBJ_RANGE_LOW+i) < 0 { return fail_at(353,get(formal(base,i))); }
             if ty != OBJ_REG && get(row+OBJ_RANGE_HIGH+i) > 65535 { return fail_at(353,get(formal(base,i))); }
             i = i+1;
         }
     }
-    var x:i64 = put(base+1,count);
-    x = put(base+2,ty);
-    x = put(base+3,here());
-    if !take(123) { return missing(); }
-    return 0;
+    let index:i64 = get(C_EXPORT_COUNT);
+    let added:i64 = put(export_slot(index),id);
+    return put(C_EXPORT_COUNT,index+1);
 }
+
 fn obj_register_body(id:i64)->i64 {
     let base:i64 = signature(id);
     let mode:i64 = kernel_mode(here());
@@ -310,48 +388,32 @@ fn obj_register_body(id:i64)->i64 {
     x = obj_b(195);
     return 0;
 }
-fn obj_function(id:i64)->i64 {
-    let row:i64 = obj_meta(id);
+fn lower_section(id:i64)->i64 {
     let base:i64 = signature(id);
+    let row:i64 = obj_meta(id);
     var x:i64 = put(C_ACTIVE_FN,id);
-    x = put(row+SP_TOKEN,0);
-    x = put(row+SP_CHECKED,0);
-    if kind() == 64 && obj_key(here()+1) == 1936745827 {
-        let before:i64 = sp_clause(row);
-        if before < 0 { return before; }
+    x = put(C_ACTIVE_LOCALS,0);
+    x = put(C_TOKEN_CURSOR,get(base+3)+1);
+    var j:i64 = 0;
+    while j < get(base+1) {
+        let arg:i64 = formal(base,j);
+        let slot:i64 = declare(get(arg),get(arg+1),0);
+        if slot < 0 { return slot; }
+        j = j+1;
     }
-    if !take(64) { return fail_at(350,here()); }
-    let contract:i64 = here();
-    let c:i64 = read_contract();
-    if c < 0 { return c; }
-    if (get(C_CONTRACT_FLAGS) & 3) != 3 { return fail_at(323,contract); }
-    x = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
-    x = put(row+OBJ_JUMPS,get(C_LIMIT_BRANCHES));
-    x = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
-    x = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
-    x = put(base+15,contract);
-    if kind() == 64 {
-        let after:i64 = sp_clause(row);
-        if after < 0 { return after; }
-    }
-    if !take(300) { return fail_at(350,here()); }
-    let name:i64 = here();
-    if !take(1) || !obj_identifier(name) { return fail_at(351,name); }
-    let slot:i64 = name_slot(name,0);
-    if get(slot) != 0 { return fail_at(301,name); }
-    x = put(base,name);
-    x = put(slot,id+1);
-    var status:i64 = obj_signature(id);
-    if status < 0 { return status; }
-    if get(row+SP_TOKEN) != 0 && get(base+2) != OBJ_STATUS { return fail_at(357,get(row+SP_TOKEN)); }
     let first:i64 = obj_pad(16,144);
     x = put(code_entry(id)+2,first);
-    if get(base+2) == OBJ_STATUS { status = obj_buffer(id); }
+    x = put(row+OBJ_START,first);
+    var status:i64 = 0;
+    if get(row+SP_STYLE) == SP_RESULT { status = sc_body(id); }
+    else if get(base+2) == K_BYTE_STATUS { status = obj_buffer(id); }
     else { status = obj_register_body(id); }
     if status < 0 { return status; }
-    if !take(125) { return fail_at(350,here()); }
-    if first < OBJ_TEXT || obj_at() <= first || obj_at()-first > 65536 { return fail_at(405,name); }
+    if !take(125) || here() != get(base+31)+1 { return fail_at(350,here()); }
+    if first < OBJ_TEXT || obj_at() <= first || obj_at()-first > 65536 { return fail_at(405,get(base)); }
     x = put(code_entry(id)+3,obj_at());
+    x = put(row+OBJ_END,obj_at());
+    x = put(row+OBJ_WRITES,get(C_OTHER_XMM_WRITES));
     return 0;
 }
 fn obj_verify(id:i64)->i64 {
@@ -368,36 +430,57 @@ fn obj_verify(id:i64)->i64 {
     x = put(C_ALLOW_HEAP,0);
     x = put(C_ALLOW_CALLS,0);
     x = put(C_ALLOW_SPILL,0);
-    if get(signature(id)+2) == OBJ_STATUS {
-        let structural:i64 = obj_verify_buffer(id);
-        if structural < 0 || get(row+SP_TOKEN) == 0 { return structural; }
-        return sp_verify(id);
+    if get(signature(id)+2) == K_BYTE_STATUS {
+        return obj_verify_buffer(id);
     }
     return verify_leaf(id,code.leaf,code.limit,get(signature(id)+15));
 }
-fn obj_module()->i64 {
-    var x:i64 = put(C_ARTIFACT_BYTES,0);
-    x = obj_zero(OBJ_TEXT);
-    x = put(C_IR_COUNT,0);
-    x = put(C_SPEC_WORK,0);
-    var n:i64 = 0;
-    while kind() != 0 {
-        if n >= N_FUNCTIONS { return fail_at(406,here()); }
-        let status:i64 = obj_function(n);
-        if status < 0 { return status; }
-        n = n+1;
+// Kernels are ordinary module symbols. Complete their common section
+// once, before the optimizer starts iterating over executable bodies.
+fn module_sections()->i64 {
+    let n:i64 = get(C_EXPORT_COUNT);
+    if n == 0 {
+        if object_output() { return fail_at(350,here()); }
+        return 0;
     }
-    if n == 0 { return fail_at(350,here()); }
+    var x:i64 = put(C_KERNEL_PASS,1);
+    x = put(C_ARTIFACT_BYTES,0);
+    x = obj_zero(OBJ_TEXT);
+    x = put(C_BUFFER_COUNT,0);
+    x = put(C_SPEC_WORK,0);
+    var i:i64 = 0;
+    while i < n {
+        let id:i64 = export_id(i);
+        if object_output() {
+            if !obj_identifier(get(signature(id))) { return fail_at(351,get(signature(id))); }
+            if (get(obj_meta(id)+OBJ_MASK) & 3) != 3 { return fail_at(323,get(signature(id)+15)); }
+        }
+        let lowered:i64 = lower_section(id);
+        if lowered < 0 { return lowered; }
+        i = i+1;
+    }
     let strings:i64 = obj_at();
-    let symbols:i64 = obj_layout(n);
-    if symbols < 0 || !obj_check_layout(n,strings,symbols) { return fail_at(352,here()); }
-    var id:i64 = 0;
-    while id < n {
-        if !obj_check_symbol(id,symbols+(id+1)*24,strings) { return fail_at(352,get(signature(id))); }
+    var table:i64 = 0;
+    if object_output() {
+        let symbols:i64 = obj_layout(n);
+        if symbols < 0 || !obj_check_layout(n,strings,symbols) { return fail_at(352,here()); }
+        table = symbols;
+    }
+    i = 0;
+    while i < n {
+        let id:i64 = export_id(i);
+        if object_output() && !obj_check_symbol(id,table+(i+1)*24,strings) { return fail_at(352,get(signature(id))); }
         let proof:i64 = obj_verify(id);
         if proof < 0 { return proof; }
-        id = id+1;
+        i = i+1;
     }
-    if get(C_ARTIFACT_MODE) == 3 { return 0; }
-    return obj_view(n);
+    if get(C_ARTIFACT_MODE) >= 3 {
+        if get(C_ARTIFACT_MODE) == 3 { x = publish_section(0,obj_at()); }
+        else { x = obj_view(n); }
+        if x < 0 { return x; }
+    }
+    x = put(C_KERNEL_PASS,0);
+    x = put(C_ACTIVE_LOCALS,0);
+    x = put(C_BUFFER_COUNT,0);
+    return 0;
 }

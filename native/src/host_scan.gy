@@ -1,59 +1,67 @@
-// Host assembler. Only link_self enters this pass, after the final call to
-// generate. Lexical rows are dead here. Reuse the first 50,000 token words,
-// never a user-controlled pointer or a normal program service.
-// [1024,2048) scalars, [2048,26624) symbols, [27000,43384) relocations,
-// [44000,48096) frame rows, [50000,50602) application template offsets,
-// [50608,50744) SHA-256 verification state for the legacy target table.
-const H_IN = 1024;
-const H_BAD = 1025;
-const H_KIND = 1026;
-const H_OUT = 1027;
-const H_TEXT = 1028;
-const H_CODE = 1029;
-const H_DATA = 1030;
-const H_RVA = 1031;
-const H_END = 1032;
-const H_RELOCS = 1033;
-const H_FRAMES = 1034;
-const H_OPEN = 1035;
-const H_BSS = 1036;
-const H_IMPORTS = 1037;
-const H_IAT = 1038;
-const H_ENTRY = 1039;
-const H_TRAP = 1040;
-const H_UW = 1041;
-const H_LEXICON = 1042;
-const H_OPS = 1043;
-const H_LAYOUT = 1044;
-const H_ABI = 1045;
-const H_ELF_0 = 1046;
-const H_ELF_1 = 1047;
-const H_ELF_2 = 1048;
-const H_PAYLOAD = 1049;
-const H_HEAD = 1050;
-const H_LAST = 1051;
-const H_BLKS = 1052;
-const H_OP_COUNT = 1053;
-const H_EXT = 1054;
-const H_ELF_COUNT = 1055;
+// Image writer state has its own checked regions, separate from lexical rows.
 const H_LIMIT = 3145728;
 const H_CORE_RVA = 8388608;
-const H_WORK = 12632064;
-const H_SYMBOLS = 2048;
-const H_FIXUPS = 27000;
-const H_UNWIND = 44000;
-const H_BLOCKS = 50000;
+const H_WORK = 13406208;
+
+// The previous generation reads the new generation's source list. Validate
+// it before opening any named unit. The host checks platform/abi.gy again
+// byte for byte. The ordinary file reader replaces each temporary offset
+// with its joined source position as soon as it has consumed that path.
+fn hs_sources()->i64 {
+    var at:i64 = 0;
+    var count:i64 = 0;
+    while peek(at) >= 0 {
+        let start:i64 = at;
+        if count == 0 {
+            // The first source is fixed by the platform ABI.
+            if peek(at+0) != 112 ||
+               peek(at+1) != 108 ||
+               peek(at+2) != 97 ||
+               peek(at+3) != 116 ||
+               peek(at+4) != 102 ||
+               peek(at+5) != 111 ||
+               peek(at+6) != 114 ||
+               peek(at+7) != 109 ||
+               peek(at+8) != 47 ||
+               peek(at+9) != 97 ||
+               peek(at+10) != 98 ||
+               peek(at+11) != 105 ||
+               peek(at+12) != 46 ||
+               peek(at+13) != 103 ||
+               peek(at+14) != 121 { return -1; }
+            at = at+15;
+        } else {
+            // src/ followed by one ASCII stem and the .gy suffix.
+            if peek(at) != 115 || peek(at+1) != 114 || peek(at+2) != 99 || peek(at+3) != 47 { return -1; }
+            at = at+4;
+            while word_byte(peek(at)) || peek(at) == 45 { at = at+1; }
+            if at == start+4 || at-start > 4092 { return -1; }
+            if peek(at) != 46 || peek(at+1) != 103 || peek(at+2) != 121 { return -1; }
+            at = at+3;
+        }
+        if peek(at) == 13 {
+            if peek(at+1) != 10 { return -1; }
+            at = at+1;
+        }
+        if peek(at) == 10 { at = at+1; }
+        else { if peek(at) >= 0 { return -1; } }
+        count = count+1;
+        if count > N_UNITS-N_HOST_UNITS || put(file_cell(count),start) < 0 { return -1; }
+    }
+    if count < 2 { return -1; }
+    return count+N_HOST_UNITS;
+}
 
 fn hs_fail()->i64 {
-    if get(H_BAD) == 0 {
-        let err:i64 = put(H_BAD,get(H_IN)+1);
+    if get(C_H_BAD) == 0 {
+        let err:i64 = put(C_H_BAD,get(C_H_IN)+1);
     }
     return -1;
 }
 
 fn hs_round(n:i64, step:i64)->i64 { return (n+step-1)/step*step; }
 fn hs_skip()->i64 {
-    var p:i64 = get(H_IN);
+    var p:i64 = get(C_H_IN);
     while true {
         let c:i64 = peek(p);
         if c == 32 || c == 9 || c == 13 || c == 10 {
@@ -73,7 +81,7 @@ fn hs_word()->i64 {
     var b:i64 = a;
     while peek(b) > 32 { b = b+1; }
     if a == b { return hs_fail(); }
-    let saved:i64 = put(H_IN,b);
+    let saved:i64 = put(C_H_IN,b);
     return a;
 }
 
@@ -81,7 +89,7 @@ fn hs_word()->i64 {
 // remain spans into the original UTF-8 source, including embedded escapes.
 fn hs_key()->i64 {
     var p:i64 = hs_word();
-    let end:i64 = get(H_IN);
+    let end:i64 = get(C_H_IN);
     if p < 0 || end-p > 8 { return -1; }
     var k:i64 = 0;
     while p < end {
@@ -92,7 +100,7 @@ fn hs_key()->i64 {
 }
 fn hs_num()->i64 {
     var p:i64 = hs_word();
-    let end:i64 = get(H_IN);
+    let end:i64 = get(C_H_IN);
     if p < 0 { return -1; }
     let minus:bool = peek(p) == 45;
     if minus { p = p+1; }
@@ -126,7 +134,7 @@ fn hs_same(a:i64, b:i64, n:i64)->bool {
 }
 fn hs_symbol()->i64 {
     let a:i64 = hs_word();
-    let n:i64 = get(H_IN)-a;
+    let n:i64 = get(C_H_IN)-a;
     if a < 0 || n <= 0 || n > 128 { return hs_fail(); }
     var h:i64 = 0;
     var i:i64 = 0;
@@ -136,7 +144,7 @@ fn hs_symbol()->i64 {
     }
     i = 0;
     while i < 8192 {
-        let at:i64 = H_SYMBOLS+h*3;
+        let at:i64 = A_H_SYMBOLS+h*3;
         if get(at+1) == 0 {
             var ignored:i64 = put(at,a);
             ignored = put(at+1,n);
@@ -149,12 +157,12 @@ fn hs_symbol()->i64 {
     return hs_fail();
 }
 fn hs_bind(slot:i64, rva:i64)->i64 {
-    if slot < H_SYMBOLS || slot >= H_SYMBOLS+24576 || get(slot+2) != 0 ||
+    if slot < A_H_SYMBOLS || slot >= A_H_SYMBOLS+24576 || get(slot+2) != 0 ||
        rva < 1 || rva > 2147483647 { return hs_fail(); }
     return put(slot+2,rva);
 }
 fn hs_lookup(slot:i64)->i64 {
-    if slot < H_SYMBOLS || slot >= H_SYMBOLS+24576 || get(slot+2) == 0 { return hs_fail(); }
+    if slot < A_H_SYMBOLS || slot >= A_H_SYMBOLS+24576 || get(slot+2) == 0 { return hs_fail(); }
     return get(slot+2);
 }
 
@@ -174,32 +182,32 @@ fn hs_half(at:i64, v:i64)->i64 {
 }
 fn hs_seek(p:i64)->i64 {
     if p < 0 || p > H_LIMIT-4 { return hs_fail(); }
-    return put(H_OUT,p);
+    return put(C_H_OUT,p);
 }
-fn hs_align(n:i64)->i64 { return hs_seek(hs_round(get(H_OUT),n)); }
+fn hs_align(n:i64)->i64 { return hs_seek(hs_round(get(C_H_OUT),n)); }
 fn hs_reserve(n:i64)->i64 {
-    let at:i64 = get(H_OUT);
+    let at:i64 = get(C_H_OUT);
     if n < 0 || n > H_LIMIT || hs_seek(at+n) < 0 { return hs_fail(); }
     return at;
 }
 fn hs_b(v:i64)->i64 { return hs_byte(hs_reserve(1),v); }
 fn hs_i(v:i64)->i64 { return hs_dword(hs_reserve(4),v); }
-fn hs_addr()->i64 { return get(H_OUT)-get(H_TEXT)+4096; }
-fn hs_rdata(at:i64)->i64 { return at-get(H_DATA)+get(H_RVA); }
+fn hs_addr()->i64 { return get(C_H_OUT)-get(C_H_TEXT)+4096; }
+fn hs_rdata(at:i64)->i64 { return at-get(C_H_DATA)+get(C_H_RVA); }
 fn hs_ref(slot:i64)->i64 {
-    let n:i64 = get(H_RELOCS);
-    if n >= 8192 || slot < H_SYMBOLS { return hs_fail(); }
-    var ignored:i64 = put(H_FIXUPS+n*2,hs_reserve(4));
-    ignored = put(H_FIXUPS+n*2+1,slot);
-    return put(H_RELOCS,n+1);
+    let n:i64 = get(C_H_RELOCS);
+    if n >= 8192 || slot < A_H_SYMBOLS { return hs_fail(); }
+    var ignored:i64 = put(A_H_FIXUPS+n*2,hs_reserve(4));
+    ignored = put(A_H_FIXUPS+n*2+1,slot);
+    return put(C_H_RELOCS,n+1);
 }
 fn hs_resolve()->i64 {
     var i:i64 = 0;
-    while i < get(H_RELOCS) {
-        let at:i64 = get(H_FIXUPS+i*2);
-        let dest:i64 = hs_lookup(get(H_FIXUPS+i*2+1));
-        if dest <= 0 || at < get(H_TEXT) || at+4 > get(H_CODE) { return hs_fail(); }
-        let delta:i64 = dest-(4096+at-get(H_TEXT)+4);
+    while i < get(C_H_RELOCS) {
+        let at:i64 = get(A_H_FIXUPS+i*2);
+        let dest:i64 = hs_lookup(get(A_H_FIXUPS+i*2+1));
+        if dest <= 0 || at < get(C_H_TEXT) || at+4 > get(C_H_CODE) { return hs_fail(); }
+        let delta:i64 = dest-(4096+at-get(C_H_TEXT)+4);
         if delta < -2147483648 || delta > 2147483647 || hs_dword(at,delta) < 0 { return hs_fail(); }
         i = i+1;
     }

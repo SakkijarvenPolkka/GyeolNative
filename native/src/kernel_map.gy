@@ -1,19 +1,51 @@
-// Maps operate on a four-byte group or a signed little-endian word.
-// The first form widens to four lanes. The second uses one lane directly.
-// The scalar formula, any @spec, and the export name are unrelated to
-// instruction selection. Constants and data use the same expression DAG.
-//
-// Exact big-endian ASCII spellings used by obj_key, not hashes.
+// A map layout encodes a scalar type and a count, independent of its use.
+// Each logical group repeats within the 4 words of a shuffle half.
+// Width influences transfers, signedness selects word arithmetic.
+const KM_BYTE = 1;
+const KM_WORD = 2;
+const KM_SIGNED = 3;
+const KM_FIELDS = 4;
+const OBJ_MAP = 124; // export metadata after the seven loop metrics
+const KM_U8 = 30008; // u8
+const KM_U16 = 7680310; // u16
 const KM_I16 = 6893878; // i16
 const KM_LOAD = 1819238756; // load
+const KM_U8X2 = 1966635058; // u8x2
 const KM_U8X4 = 1966635060; // u8x4
+const KM_U16X2 = 503336826930; // u16x2
 const KM_U16X4 = 503336826932; // u16x4
+const KM_I16X2 = 451797219378; // i16x2
+const KM_I16X4 = 451797219380; // i16x4
 const KM_WIDEN = 512869295470; // widen
 const KM_SHUFFLE = 32484475760176229; // shuffle
 const KM_SPLAT = 495807390068; // splat
 const KM_LANE = 1818324581; // lane
 const KM_MUL_HI = 120351096793193; // mul_hi
 const KM_PACK_SAT = 8097862917802910068; // pack_sat
+
+fn km_shape(key:i64)->i64 {
+    var count:i64 = 1;
+    var scalar:i64 = key;
+    // The optional x2 / x4 suffix is part of the type, not a workload.
+    if (key & 65535) == 30770 || (key & 65535) == 30772 {
+        count = (key & 255)-48;
+        scalar = key >>> 16;
+    }
+    if scalar == KM_U8 { return count*KM_FIELDS+KM_BYTE; }
+    if scalar == KM_U16 { return count*KM_FIELDS+KM_WORD; }
+    if scalar == KM_I16 { return count*KM_FIELDS+KM_SIGNED; }
+    return 0;
+}
+fn km_lanes(shape:i64)->i64 { return shape/KM_FIELDS; }
+fn km_size(shape:i64)->i64 {
+    if shape % KM_FIELDS == KM_BYTE { return 1; }
+    return 2;
+}
+fn km_work_type(shape:i64)->i64 {
+    if km_size(shape) == 1 { return shape+KM_WORD-KM_BYTE; }
+    return shape;
+}
+fn km_active()->i64 { return get(get(kg_state()+KG_ROW)+OBJ_MAP); }
 
 // Build a repeated 16-bit value from its maximal runs of set bits.
 // A selected lane starts with the high word of each quadword and shifts
@@ -26,6 +58,12 @@ fn km_constant(n:i64,lane:i64,t:i64)->i64 {
         let byte:i64 = km_constant(n & 255,-1,t);
         if byte < 0 { return byte; }
         return kg_intern(KernelExpr(BUF_PACKUSWB,byte,byte,0),t);
+    }
+    // Two or more runs cost strictly more than an immediate broadcast.
+    // Repeated bytes were reduced above. A lane mask still needs shifts.
+    let starts:i64 = n & ~(n << 1);
+    if lane < 0 && (starts & (starts-1)) != 0 {
+        return kg_intern(KernelExpr(BUF_BROADCAST,0,0,n),t);
     }
     var one:i64 = kg_intern(KernelExpr(KG_SET,0,0,0),t);
     if lane >= 0 { one = kg_intern(KernelExpr(BUF_PSLLQ,one,0,48),t); }
@@ -46,13 +84,22 @@ fn km_constant(n:i64,lane:i64,t:i64)->i64 {
             if acc < 0 { return acc; }
         }
     }
-    if lane >= 0 && lane < 3 { acc = kg_intern(KernelExpr(BUF_PSRLQ,acc,0,(3-lane)*16),t); }
+    if lane >= 0 {
+        let count:i64 = km_lanes(km_active());
+        if count == 2 {
+            // Repeat the selected word in both logical pairs.
+            let other:i64 = kg_intern(KernelExpr(BUF_PSRLQ,acc,0,32),t);
+            acc = kg_intern(KernelExpr(BUF_POR,acc,other,0),t);
+            if acc < 0 { return acc; }
+        }
+        if lane < count-1 { acc = kg_intern(KernelExpr(BUF_PSRLQ,acc,0,(count-1-lane)*16),t); }
+    }
     return acc;
 }
 fn km_index()->i64 {
     let at:i64 = here();
     let v:i64 = obj_number(358);
-    if v > 3 { return fail_at(358,at); }
+    if v >= km_lanes(km_active()) { return fail_at(358,at); }
     return v;
 }
 fn km_input(t:i64,key:i64)->i64 {
@@ -77,25 +124,29 @@ fn km_input(t:i64,key:i64)->i64 {
     if n < 0 { return n; }
     if n > 65535 { return fail_at(358,at); }
     if !take(41) { return missing(); }
-    return km_constant(n,lane,t);
+    let constant:i64 = km_constant(n,lane,t);
+    if constant >= 0 && lane < 0 { let mark:i64 = put(constant+KG_LITERAL,n); }
+    return constant;
 }
 fn km_shuffle(t:i64,a:i64)->i64 {
     var i:i64 = 0;
     var mask:i64 = 0;
-    while i < 4 {
+    let count:i64 = km_lanes(km_active());
+    while i < count {
         let index:i64 = km_index();
         if index < 0 { return index; }
         mask = mask | (index << (2*i));
         i = i+1;
-        if i < 4 && !take(44) { return missing(); }
+        if i < count && !take(44) { return missing(); }
     }
     if !take(41) { return missing(); }
+    if count == 2 { mask = mask | ((mask | 10) << 4); }
     return kg_intern(KernelExpr(KG_SHUFFLE,a,0,mask),t);
 }
 
 // Emit explicit loads, widening, computations and packing. Values live
 // across evaluation of the other half stay allocated. A tail only reads
-// four bytes, then stores the low four bytes of the packed result.
+// one complete group, then stores exactly the corresponding output.
 fn km_loop(row:i64,result:i64,width:i64)->i64 {
     let s:i64 = kg_state();
     let site:i64 = get(s+KG_INPUT);
@@ -109,7 +160,7 @@ fn km_loop(row:i64,result:i64,width:i64)->i64 {
     if data < 0 { return data; }
     x = buf_access(row,BufferOp(BUF_LD,data,width,0),site);
     if x < 0 { return x; }
-    if get(row+OBJ_ELEMENT) == 2 {
+    if km_size(get(row+OBJ_MAP)) == 2 {
         x = ka_run(false,data);
         if x < 0 { return x; }
         x = buf_access(row,BufferOp(BUF_ST,get(result+KG_REG),width,0),last);
@@ -151,9 +202,10 @@ fn km_buffer(id:i64,site:i64)->i64 {
     let row:i64 = obj_meta(id);
     let base:i64 = signature(id);
     var x:i64 = advance();
-    var unit_bytes:i64 = 4;
-    if obj_take(KM_I16) { unit_bytes = 2; }
-    else { if !obj_take(KM_U8X4) { return fail_at(358,site); } }
+    let shape:i64 = km_shape(obj_key(here()));
+    if shape == 0 || !take(1) { return fail_at(358,here()); }
+    let unit_bytes:i64 = km_size(shape)*km_lanes(shape);
+    x = put(row+OBJ_MAP,shape);
     if !take(123) { return fail_at(358,site); }
     x = put(row+OBJ_ELEMENT,unit_bytes);
     let result:i64 = kg_parse(base,row);
@@ -163,10 +215,13 @@ fn km_buffer(id:i64,site:i64)->i64 {
     // data path, even when dead definitions mention the input.
     if kg_uniform(result) { return fail_at(358,get(result+KG_SITE)); }
     x = kg_mark(result);
+    x = ka_plan(result,km_size(shape) == 1);
     x = buf_start(row,0);
     x = ka_run(true,0);
     if x < 0 { return x; }
-    let fixed:i64 = get(row+BUF_LIVE);
+    // The emitter remembers every definition. Only the allocator knows
+    // which constants are still live at loop entry.
+    let fixed:i64 = get(kg_state()+KG_BUSY);
     x = put(row+BUF_INIT,fixed);
     x = put(kg_state()+KG_FIXED,fixed);
     x = km_loop(row,result,16);

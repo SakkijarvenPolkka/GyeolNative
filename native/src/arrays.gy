@@ -1,9 +1,15 @@
 // Fixed arrays share checked indexing and a length word across scalar types.
 // Cell 11 selects an array-capable PE. Cell 16 counts occupied 64-bit
-// words in 1119488..1120511, after the symbol and graph tables. Cell 17
+// words in A_ARRAY_WORDS, after the symbol and graph tables. Cell 17
 // holds an integer just parsed, including every possible signed value.
 fn array_type() -> i64 {
     let at:i64 = here();
+    if take(93) {
+        var view:i64 = K_READ_BYTES;
+        if obj_take(7173492) { view = K_MUT_BYTES; }
+        if !obj_take(KM_U8) { return fail_at(202,at); }
+        return view;
+    }
     if kind() == 91 { return fail_at(202,at); }
     let element:i64 = type_name();
     if element < 0 { return element; }
@@ -63,7 +69,7 @@ fn array_length(name: i64, level: i64) -> i64 {
     let first: i64 = here();
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if !array_kind(ty) && !record_array(ty) { return mismatch(first, -1, ty, name * 32 + 1); }
+    if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(first, -1, ty, name * 32 + 1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) { return missing(); }
     // Always evaluate the argument once, even if its type reveals N.
@@ -75,14 +81,14 @@ fn array_length(name: i64, level: i64) -> i64 {
 // nested calls in the index expression, with RAX restored just before CMP.
 fn postfix(level: i64) -> i64 {
     let ty: i64 = atom(level);
-    if ty < 0 { return ty; }
+    if ty < 0 || ir_capture() { return ty; }
     if kind() == 46 { return member(ty); }
     let bracket: i64 = here();
     // A scalar cannot be indexed. A new line can begin a returned array.
     // Keep multi-line subscripts valid for actual array values.
-    if kind() == 91 && !array_kind(ty) && !record_array(ty) && newline_before(here()) { return ty; }
+    if kind() == 91 && !byte_slice(ty) && !array_kind(ty) && !record_array(ty) && newline_before(here()) { return ty; }
     if !take(91) { return ty; }
-    if !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
+    if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
     var ignored: i64 = emit(128 + level, 0);
     let index: i64 = here();
     ignored = expect_at(index, 1);
@@ -91,6 +97,14 @@ fn postfix(level: i64) -> i64 {
     if result != 1 { return mismatch(index, 1, result, 0); }
     if !take(93) { return missing(); }
     if kind() == 91 { return mismatch(here(), -1, element_type(ty), 0); }
+    if byte_slice(ty) {
+        if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+        ignored = emit(1057,0);
+        ignored = emit(320+level,0);
+        ignored = ir_effect(bracket);
+        ignored = service_invoke(K_BYTES_GET,bracket);
+        return 1;
+    }
     ignored = emit(224 + level, 0);
     if record_array(ty) {
         ignored = record_address(ty,bracket);

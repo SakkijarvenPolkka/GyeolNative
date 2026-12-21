@@ -5,7 +5,7 @@ services differ between the Windows and Linux variants. No dynamic loader
 or language runtime is added to ordinary programs.
 """
 from x64 import *
-from target import PROLOGUE,EPILOGUE,RAW_END,MAX_IMAGE,POOL,ARRAY,LEGACY_ROWS,LAYOUT_ROWS,ROW_BYTES
+from target import PACKED_RANGES,PROLOGUE,EPILOGUE,RAW_END,MAX_IMAGE,POOL,ARRAY,LEGACY_ROWS,LAYOUT_ROWS,ROW_BYTES
 from functools import lru_cache
 from struct import pack_into
 from elf import Linux,elf_header,put32,PAGE,TEXT,R,W,X
@@ -15,7 +15,6 @@ M=1<<20
 FLOOR=524288
 POS=FLOOR+168
 NARGS=FLOOR+184
-CAPACITY=1024
 FIRST=24576
 GLOBALS={'slab':16*M,'index-store':48*M,'stdin-store':52*M,'argv-store':58*M,
          'file-store':75*M,'path-store':81*M,'argv-table':82*M,'input-chunk':83*M,'text-cache':83*M+65536}
@@ -264,8 +263,11 @@ def windows_template(owners=False):
         ext['options']=OPTIONS
         info=bytes([1,f.prolog,len(f.unwind)//2,0])+f.unwind
         uw=data.put(info+bytes((-len(info))%4),4)
-        pdata.extend((bytes(8)+u32(uw))*CAPACITY)
-        rva=align(align(data.rva+len(data.raw),PAGE)+len(pdata),PAGE)+PAGE
+        # Keep the pool RVA independent of the count. The placeholder
+        # supplies the common unwind RVA, the linker sizes the file table.
+        extra['unwind_size']=12*(helpers+PACKED_RANGES)
+        pdata.extend(bytes(8)+u32(uw))
+        rva=align(align(data.rva+len(data.raw),PAGE)+extra['unwind_size'],PAGE)+PAGE
         extra['sections']=[('.gstr',rva,bytes(POOL),0x40000040,0),
             ('.garr',rva+POOL,bytes(ARRAY),0x40000040,0),
             ('.gwork',rva+POOL+ARRAY,b'',0xc0000080,space)]
@@ -278,7 +280,7 @@ def windows_template(owners=False):
     image=pe.build(a,'GYEOL-EXT14',extra=extra)
     def word(p): return int.from_bytes(image[p:p+4],'little')
     assert len(image)<=MAX_IMAGE and word(452)==RAW_END
-    assert word(292)==12*(helpers+CAPACITY) and word(572)==len(image)-POOL-ARRAY
+    assert word(292)==12*(helpers+1) and word(572)==len(image)-POOL-ARRAY
     shape=[0]*44
     shape[1]=len(image); shape[2]=1024+FIRST
     shape[33]=word(572); shape[34]=word(564)-3072

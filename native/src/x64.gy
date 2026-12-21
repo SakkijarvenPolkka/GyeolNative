@@ -1,7 +1,7 @@
 // Private compiler encoder. The emission gate bounds-checks both byte
 // value and remaining function capacity. No user opcode bypasses a verifier.
 fn x64_byte(b:i64)->i64 {
-    if obj_requested() { return obj_b(b); }
+    if kernel_pass() { return obj_b(b); }
     if get(C_GIR_FORMAT) != 0 { return hs_b(b); }
     return emit(K_APPEND_BYTE, b);
 }
@@ -117,38 +117,58 @@ fn buf_shift_group(k:i64)->i64 {
     if k == BUF_PSRAW { return 4; }
     return 6;
 }
-fn buf_sse(op:BufferOp)->i64 {
+fn x64_simd(op:BufferOp)->i64 {
+    if op.dst < 0 || op.dst > 7 || op.src < 0 || op.src > 7 { return -1; }
+    if op.kind == BUF_BROADCAST {
+        // MOV eax,imm32 / MOVD xmm,eax / PSHUFD xmm,xmm,0. The
+        // duplicated word makes the immediate independent of endianness
+        // at the source level. EAX must be dead at this point.
+        if op.imm < 0 || op.imm > 65535 { return -1; }
+        var b:i64 = x64_byte(184);
+        b = x64_le(op.imm*65537,4);
+        b = x64_byte(102);
+        b = x64_byte(15);
+        b = x64_byte(110);
+        b = x64_byte(192+8*op.dst);
+        b = x64_byte(102);
+        b = x64_byte(15);
+        b = x64_byte(112);
+        b = x64_byte(192+9*op.dst);
+        return x64_byte(0);
+    }
+    let code:i64 = buf_sse_code(op.kind);
+    if code < 0 || op.imm < 0 || op.imm > 255 { return -1; }
     var prefix:i64 = 102;
     if op.kind == BUF_PSHUFLW { prefix = 242; }
     if op.kind == BUF_PSHUFHW { prefix = 243; }
-    var x:i64 = obj_b(prefix);
-    x = obj_b(15);
-    x = obj_b(buf_sse_code(op.kind));
+    var x:i64 = x64_byte(prefix);
+    x = x64_byte(15);
+    x = x64_byte(code);
     if op.kind >= BUF_PSRLW && op.kind < BUF_PSHUFLW {
-        x = obj_b(192+8*buf_shift_group(op.kind)+op.dst);
+        x = x64_byte(192+8*buf_shift_group(op.kind)+op.dst);
     } else {
-        x = obj_b(192+8*op.dst+op.src);
+        x = x64_byte(192+8*op.dst+op.src);
     }
-    if op.kind >= BUF_PSRLW { x = obj_b(op.imm); }
+    if op.kind >= BUF_PSRLW { x = x64_byte(op.imm); }
     return x;
 }
-// SSE2 has no single unaligned load/store for a lone 16-bit lane.
-// Load exactly two bytes via EAX, zeroing every other lane. Reverse
-// that transfer for a store. No extra memory operand or stack slot.
-fn buf_half(op:BufferOp)->i64 {
+// Narrow tails transfer exactly one or two bytes through volatile EAX.
+// MOVZX and MOVD clear the unused bits before any SIMD operation.
+fn buf_narrow(op:BufferOp)->i64 {
     var x:i64 = 0;
     if op.kind == BUF_LD {
-        x = obj_b(15); x = obj_b(183); x = obj_b(7); // movzx eax, word [rdi]
+        x = obj_b(15); x = obj_b(181+op.src); x = obj_b(7);
         x = obj_b(102); x = obj_b(15); x = obj_b(110);
-        return obj_b(192+8*op.dst); // movd xmmD, eax
+        return obj_b(192+8*op.dst);
     }
     x = obj_b(102); x = obj_b(15); x = obj_b(126);
-    x = obj_b(192+8*op.dst); // movd eax, xmmD
-    x = obj_b(102); x = obj_b(137);
-    return obj_b(7); // mov word [rdi], ax
+    x = obj_b(192+8*op.dst);
+    if op.src == 2 { x = obj_b(102); x = obj_b(137); }
+    else { x = obj_b(136); }
+    return obj_b(7);
 }
 fn buf_mem_code(op:BufferOp)->i64 {
-    if op.src == 2 && op.dst != BUF_EAX { return buf_half(op); }
+    if op.src <= 2 && op.dst != BUF_EAX { return buf_narrow(op); }
     let write:bool = op.kind == BUF_ST;
     var x:i64 = 0;
     var modrm:i64 = 7;
@@ -166,12 +186,18 @@ fn buf_mem_code(op:BufferOp)->i64 {
         }
     } else {
         modrm = modrm+8*op.dst;
-        if op.src == 16 {
-            x = obj_ascii(62223);
-            if write { x = obj_b(127); } else { x = obj_b(111); }
+        if op.src == 8 {
+            // MOVQ xmm,m64 (F3 0F 7E) or MOVQ m64,xmm (66 0F D6).
+            if write { x = obj_ascii(26127); x = obj_b(214); }
+            else { x = obj_ascii(62223); x = obj_b(126); }
         } else {
-            x = obj_ascii(26127);
-            if write { x = obj_b(126); } else { x = obj_b(110); }
+            if op.src == 16 {
+                x = obj_ascii(62223);
+                if write { x = obj_b(127); } else { x = obj_b(111); }
+            } else {
+                x = obj_ascii(26127);
+                if write { x = obj_b(126); } else { x = obj_b(110); }
+            }
         }
     }
     x = obj_b(modrm);
@@ -179,7 +205,7 @@ fn buf_mem_code(op:BufferOp)->i64 {
     return x;
 }
 fn buf_arithmetic(op:BufferOp)->i64 {
-    if op.kind >= BUF_MOVE { return buf_sse(op); }
+    if op.kind >= BUF_MOVE { return x64_simd(op); }
     if op.kind < BUF_XOR { return buf_mem_code(op); }
     var x:i64 = 0;
     if op.kind == BUF_XOR { x = obj_b(53); }

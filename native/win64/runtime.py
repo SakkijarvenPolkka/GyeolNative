@@ -4,6 +4,40 @@ R12=input. R13=length. R14=context. Invalid operations fail the current pass.
 from x64 import *
 from target import *
 
+def finish_unwind(a):
+    """Expand .pdata to the actual function count without moving any RVA.
+    RSI holds the number of packed functions. PE file offsets use image+64.
+    All lengths and offsets here are internal to the selected template.
+    """
+    a.load32(B,R14,64+292)
+    a.load32(A,R14,64+480); a.cmp(B,A); a.jumpIf(cc.above,'R_L24')
+    a.addI(B,511); a.shiftRight(B,9); a.mulI(B,512)
+    a.load32(A,R14,64+488); a.store32(R14,64+488,B)
+    a.sub(B,A); a.jumpIf(cc.below,'R_L24')
+    a.zero(B,'ranges-ready')
+    a.load(DI,R14,16); a.mov(A,DI); a.add(A,B)
+    a.branch(A,cc.above,MAX_IMAGE,'R_L24'); a.store(R14,16,A)
+    # Both hosts have the same forward-only copy primitive in the portable
+    # bootstrap. Move an overlapping suffix backward, a word at a time.
+    a.load32(R9,R14,64+532); a.cmp(R9,DI); a.jumpIf(cc.aboveEqual,'R_L24')
+    a.mov(A,DI); a.sub(A,R9); a.andI(A,7); a.nonzero(A,'R_L24')
+    a.add(DI,R14); a.add(R9,R14); a.mov(R8,DI); a.add(R8,B)
+    a.mark('unwind-move')
+    a.subI(DI,8); a.subI(R8,8); a.load(A,DI,64); a.store(R8,64,A)
+    a.cmp(DI,R9); a.jumpIf(cc.above,'unwind-move')
+    for p in (160,532,572,612):
+        a.load32(A,R14,64+p); a.add(A,B); a.store32(R14,64+p,A)
+    a.mark('ranges-ready')
+    a.load32(C,R14,64+492); a.add(C,R14); a.addI(C,64)
+    a.load32(A,R14,64+292); a.add(C,A)
+    a.mov(A,SI); a.mulI(A,12); a.sub(C,A)
+    a.load32(R11,C,8); a.lea(R10,R14,UNWIND_BUFFER)
+    a.mark('emit-unwind-range')
+    a.load(A,R10,0); a.store(C,0,A); a.store32(C,8,R11)
+    a.addI(R10,8); a.addI(C,12); a.subI(SI,1); a.jumpIf(cc.notEqual,'emit-unwind-range')
+    a.load32(R8,R14,64+532); a.add(R8,R14); a.addI(R8,64); a.sub(R8,C)
+    a.branch(R8,cc.above,511,'R_L24'); a.imm(D,0); a.imported('memset')
+
 def runtime(a,linux=False):
     # Extra lexical cells are cold. Windows allocates 256 KiB pages on
     # the first write. Linux uses a disjoint demand-zero ELF BSS range.
@@ -199,7 +233,8 @@ def runtime(a,linux=False):
     # An ordinary application never gains access to compiler memory.
     a.load(A,R14,ARENA+MEM.C_IMAGE_LAYOUT*8); a.zero(A,'ordinary-template')
     for i,cell in enumerate([MEM.A_FUNCTIONS+1,MEM.C_TEXT_ENTRY,MEM.C_UNIT_ENTRY,None,MEM.C_ARGV_ENTRY]):
-        a.load(A,R14,24 if cell is None else ARENA+cell*8)
+        if cell==MEM.A_FUNCTIONS+1: a.imm(C,cell); a.call('fn:get')
+        else: a.load(A,R14,24 if cell is None else ARENA+cell*8)
         a.store32(R14,64+768+i*4,A)
     a.mark('ordinary-template')
     a.load32(A,DI,132)
@@ -369,10 +404,12 @@ def runtime(a,linux=False):
     a.test(R11)
     a.jumpIf(cc.notEqual,"R_L22")
     a.load(R11,R14,ARENA+MEM.C_IMAGE_LAYOUT*8)
-    a.nonzero(R11,'large-pdata-index')
+    a.zero(R11,'legacy-pdata-index')
+    a.branch(C,cc.aboveEqual,PACKED_RANGES,'R_L22')
+    a.lea(D,R14,UNWIND_BUFFER-64); a.mulI(C,8); a.add(D,C)
+    a.jump('packed-end-range')
+    a.mark('legacy-pdata-index')
     a.branch(C,cc.aboveEqual,256,'R_L22')
-    a.mark('large-pdata-index')
-    a.branch(C,cc.aboveEqual,1024,'R_L22')
     a.load32(D,R10,172)
     a.cmpI(D,RAW_END)
     a.jumpIf(cc.below,"R_L22")
@@ -384,6 +421,7 @@ def runtime(a,linux=False):
     a.cmp(A,R11)
     a.jumpIf(cc.above,"R_L22")
     a.add(D,R14)
+    a.mark('packed-end-range')
     a.load(A,R14,40)
     a.load(B,R14,0)
     a.cmp(B,A)
@@ -434,7 +472,7 @@ def runtime(a,linux=False):
     a.imm(R8,256)
     a.load(R11,R14,ARENA+MEM.C_IMAGE_LAYOUT*8)
     a.zero(R11,'pdata-capacity')
-    a.imm(R8,1024)
+    a.imm(R8,PACKED_RANGES)
     a.mark('pdata-capacity')
     a.cmp(D,R8)
     a.jumpIf(cc.above,"R_L24")
@@ -479,6 +517,8 @@ def runtime(a,linux=False):
     a.add(A,SI)
     a.mulI(A,12)
     a.mem([0x89],A,R14,356,False)
+    a.load(R11,R14,ARENA+MEM.C_IMAGE_LAYOUT*8)
+    a.nonzero(R11,'compact-tail')
     a.load32(C,R10,172)
     a.cmpI(C,RAW_END)
     a.jumpIf(cc.below,"R_L24")
@@ -494,6 +534,7 @@ def runtime(a,linux=False):
     a.imm(D,0)
     a.sub(R8,SI)
     a.imported("memset")
+    a.mark('compact-tail')
     a.lea(C,R14,64)
     a.add(C,B)
     a.lea(D,R14,4195392)
@@ -505,6 +546,10 @@ def runtime(a,linux=False):
     a.load(A,R14,16)
     a.sub(A,DI)
     a.store(R14,16,A)
+    a.load(R11,R14,ARENA+MEM.C_IMAGE_LAYOUT*8)
+    a.zero(R11,'packed-complete')
+    finish_unwind(a)
+    a.mark('packed-complete')
     a.imm(A,0)
     a.jump("R_L25")
     a.mark("R_L24")

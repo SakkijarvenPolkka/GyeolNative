@@ -6,22 +6,23 @@ from elf import *
 from target import *
 from program import template
 from runtime import runtime
-from self_link import link_services
+from self_link import link_services,compiler_manifest,compiler_path,compiler_boundary
 from seed import core_object
 from platform13 import word,core_work
 from diagnostics import DIAGNOSTICS
-from report import report_details,begin_errors,next_error,check_success,inspect_symbols,selector
+from report import report_details,begin_errors,next_error,check_success,inspect_symbols,selector,checking,check_args
 from catalog import emit_catalog
 import json
 
-VERSION='0.2.0-preview.18-dev'
-HELP="""Gyeol compiler 0.2.0-preview.18-dev / Linux x64
+VERSION='0.2.0-preview.19-dev'
+HELP="""Gyeol compiler 0.2.0-preview.19-dev / Linux x64
   gyeol --version
   gyeol object|header|proof FILE.gy -o NEW  (ELF64 System V AMD64)
   gyeol ir-pack|ir-dump FILE -o NEW
   gyeol context --budget 2000
   gyeol spec|capabilities|stdlib --json
   gyeol examples --compact
+  gyeol check --export FILE [--json]
   gyeol check FILE [--json [--fix-suggestions]]
   gyeol extract|query FILE ... --function NAME|@ID
   gyeol inspect FILE ... [--symbols] [--json]
@@ -80,20 +81,14 @@ def parse_args(a):
     option(a,5,'linux-x64','self-win'); a.jump('self-options')
     a.mark('self-win'); option(a,5,'windows-x64','usage'); setq(a,REBUILD,1)
     a.mark('self-options'); option(a,2,'-o','usage')
-    setq(a,TARGET,0); setq(a,FIRST,0); setq(a,END,len(REBUILD_UNITS))
+    setq(a,TARGET,0); setq(a,FIRST,0); setq(a,END,1)
     a.load(A,B,24); a.store(SP,DEST,A)
-    # Only compiler sources, in the pinned slot order. No argv injection.
     a.ripAddress(B,'sources'); a.store(SP,ARGV,B)
-    for i,name in enumerate(REBUILD_UNITS):
-        a.string(A,name); a.store(B,i*8,A)
-    a.imm(SI,len(REBUILD_UNITS)); a.jump('multi')
+    a.string(A,'platform/sources.txt'); a.store(B,0,A)
+    a.imm(SI,1); a.jump('multi')
     a.mark('not-rebuild')
     option(a,1,'check','not-check')
-    a.branch(SI,cc.notEqual,5,'normal-check')
-    option(a,4,'--fix-suggestions','usage'); setq(a,MULTI_ERROR,1); a.subI(SI,1)
-    a.mark('normal-check')
-    a.branch(SI,cc.equal,3,'one-check'); a.branch(SI,cc.notEqual,4,'usage')
-    option(a,3,'--json','usage'); a.subI(SI,1)
+    check_args(a,True,FIRST,END,MULTI_ERROR)
     a.mark('one-check'); setq(a,FIRST,2); a.store(SP,END,SI); a.jump('prepare')
     a.mark('not-check')
     for verb,mode in [('extract',2),('query',3)]:
@@ -109,6 +104,7 @@ def parse_args(a):
     a.branch(SI,cc.equal,3,'one-check'); a.jump('check-multiple')
     a.mark('not-inspect')
     option(a,1,'check-many','building')
+    checking(a,True)
     a.branch(SI,cc.below,5,'check-multiple'); option(a,-1,'--fix-suggestions','check-multiple')
     option(a,-2,'--json','usage'); setq(a,MULTI_ERROR,1); a.subI(SI,2)
     a.mark('check-multiple'); setq(a,FIRST,2); a.store(SP,END,SI); a.jump('multi')
@@ -139,10 +135,8 @@ def parse_args(a):
     a.mark('many-dest'); a.store(SP,DEST,A); a.store(SP,END,SI)
     a.mark('multi')
     a.load(A,SP,FIRST); a.sub(SI,A); a.branch(SI,cc.below,1,'usage')
-    a.load(A,SP,REBUILD); a.zero(A,'user-count')
-    a.branch(SI,cc.notEqual,len(REBUILD_UNITS),'usage'); a.jump('save-count')
-    a.mark('user-count'); a.branch(SI,cc.above,64,'usage')
-    a.mark('save-count'); a.store(SP,NFILES,SI)
+    a.branch(SI,cc.above,MEM.N_UNITS,'usage')
+    a.store(SP,NFILES,SI)
     a.mark('prepare'); a.ripAddress(R14,'arena-start'); a.lea(R12,R14,INPUT)
     a.load(A,SP,MULTI_ERROR); a.store(R14,ARENA+MEM.C_DIAGNOSTIC_MODE*8,A)
     a.load(A,SP,INSPECT); a.store(R14,ARENA+MEM.C_QUERY_MODE*8,A)
@@ -157,9 +151,15 @@ def parse_args(a):
 def read_units(a):
     a.mark('read-unit')
     a.load(A,SP,INDEX); a.load(C,SP,FIRST); a.mov(D,A); a.sub(D,C); a.mulI(D,16)
-    a.add(D,R14); a.addI(D,ARENA+MEM.A_UNITS*8); a.store(SP,AT,D)
-    a.load(B,SP,TOTAL); a.store(D,0,B)
+    a.ripAddress(R10,'extra-rows'); a.add(D,R10)
+    a.addI(D,(MEM.A_UNITS-EXTRA_FIRST)*8); a.store(SP,AT,D)
+    a.load(C,SP,REBUILD); a.zero(C,'ordinary-unit')
+    a.load(C,SP,END); a.branch(C,cc.equal,1,'ordinary-unit')
+    compiler_path(a,True); a.mov(SI,C); a.jump('open-unit')
+    a.mark('ordinary-unit')
     a.load(C,SP,ARGV); a.mulI(A,8); a.add(C,A); a.load(SI,C)
+    a.mark('open-unit')
+    a.load(D,SP,AT); a.load(B,SP,TOTAL); a.store(D,0,B)
     a.imm(DI,-100); a.imm(D,0xa0800); a.imm(R10,0); a.syscall(257)
     a.branch(A,cc.less,0,'io'); a.mov(DI,A)
     a.lea(SI,SP,192); a.syscall(5); a.nonzero(A,'io')
@@ -184,13 +184,16 @@ def read_units(a):
     a.addI(SI,1); a.store(SP,TOTAL,SI); a.jump('read-unit')
     a.mark('joined'); a.mov(R13,SI)
     a.load(A,SP,REBUILD); a.zero(A,'checked-input')
-    a.load(A,R14,ARENA+(MEM.A_UNITS+MEM.W_UNITS)*8); a.branch(A,cc.notEqual,len(ABI)+1,'abi-error')
+    a.load(A,SP,END); a.branch(A,cc.notEqual,1,'manifest-ready')
+    compiler_manifest(a,True); a.store(SP,END,SI)
+    for slot in (TOTAL,RAW): setq(a,slot,0)
+    a.jump('multi')
+    a.mark('manifest-ready')
+    a.imm(C,MEM.A_UNITS+MEM.W_UNITS); a.call('fn:get'); a.branch(A,cc.notEqual,len(ABI)+1,'abi-error')
     a.mov(SI,R12); a.ripAddress(DI,'abi-source'); a.imm(C,len(ABI))
     a.emit(0xf3,0xa6); a.jumpIf(cc.notEqual,'abi-error')
     a.load(A,SP,REBUILD); a.store(R14,ARENA+MEM.C_HOST_KIND*8,A)
-    a.load(A,R14,ARENA+(MEM.A_UNITS+len(UNITS)*MEM.W_UNITS)*8)
-    a.store(R14,ARENA+MEM.C_HOST_SOURCE*8,A)
-    a.imm(A,len(UNITS)); a.store(R14,ARENA+MEM.C_UNIT_COUNT*8,A)
+    compiler_boundary(a)
     a.mark('checked-input')
     a.ripAddress(C,'payload'); a.ripStore('workspace',C)
     a.load(A,SP,TIMED); a.store(R14,ARENA+MEM.C_GIR_TIMED*8,A)

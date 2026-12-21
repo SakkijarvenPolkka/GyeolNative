@@ -24,7 +24,7 @@ def target_args(a):
 
 def rebuild_args(a):
     target_args(a)
-    # Form an in-process argument array for the existing build-many reader.
+    # The first read of rebuild only opens the source manifest.
     # The ordinary command does not obtain access to platform APIs.
     a.load(C,B,8); a.ripAddress(D,a.wide('rebuild')); a.imported('wcscmp')
     a.nonzero(A,'ordinary-command')
@@ -33,22 +33,63 @@ def rebuild_args(a):
     a.nonzero(A,'usage'); a.imm(A,1); a.ripStore('self',A)
     a.ripLoad(C,'linux'); a.add(A,C); a.store(R14,ARENA+MEM.C_HOST_KIND*8,A)
     a.load(A,B,24); a.ripAddress(B,'sources'); a.store(B,24,A)
-    for i,unit in enumerate(REBUILD_UNITS,4):
-        a.ripAddress(A,a.wide(unit.replace('/','\\'))); a.store(B,8*i,A)
-    a.imm(SI,len(REBUILD_UNITS)+4)
+    a.ripAddress(A,a.wide('platform/sources.txt')); a.store(B,32,A)
+    a.imm(SI,5)
     a.imm(A,4); a.store(SP,528,A); a.load(A,B,24); a.jump('have-output')
     a.mark('ordinary-command')
+
+def compiler_manifest(a,linux):
+    # The native frontend returns the size of the validated list, including
+    # the five fixed target inputs. Its names stay in the still-empty image
+    # until the last source has been loaded. No synthetic argv allocation.
+    a.imm(A,-1); a.store(R14,ARENA+8*MEM.C_HOST_KIND,A)
+    a.call('fn:parse_program')
+    a.branch(A,cc.lessEqual,len(INPUTS),'abi-error')
+    a.branch(A,cc.above,MEM.N_UNITS,'abi-error'); a.mov(SI,A)
+    a.load(A,R14,48); a.nonzero(A,'io')
+    a.lea(C,R14,64); a.mov(D,R12); a.mov(R8,R13); a.imported('memcpy')
+    a.mov(C,R14); a.add(C,R13); a.imm(A,0); a.storeByte(C,64,A)
+
+def compiler_path(a,linux):
+    # A = zero-based input index. C receives a path in host encoding.
+    # Never index a user-controlled argv with the compiler file count.
+    a.load(R10,R14,ARENA+8*MEM.C_UNIT_COUNT); a.subI(R10,len(INPUTS))
+    a.cmp(A,R10); a.jumpIf(cc.below,'compiler-unit-path')
+    a.sub(A,R10)
+    for i,name in enumerate(INPUTS):
+        if linux: a.string(C,name)
+        else: a.ripAddress(C,a.wide(name))
+        a.branch(A,cc.equal,i,'compiler-path-ready')
+    a.jump('abi-error')
+    a.mark('compiler-unit-path')
+    a.mov(C,A); a.mulI(C,MEM.W_UNITS); a.addI(C,MEM.A_UNITS); a.call('fn:get')
+    a.branch(A,cc.aboveEqual,SOURCE_CAP,'abi-error')
+    a.lea(R9,R14,64); a.add(R9,A); a.lea(C,R14,UNWIND_BUFFER); a.mov(R8,C)
+    a.imm(R10,4096)
+    a.mark('compiler-path-char')
+    a.loadByte(A,R9); a.branch(A,cc.belowEqual,13,'compiler-path-end')
+    if linux: a.storeByte(R8,0,A)
+    else: a.store16(R8,0,A)
+    a.addI(R8,1 if linux else 2); a.addI(R9,1); a.subI(R10,1)
+    a.jumpIf(cc.notEqual,'compiler-path-char'); a.jump('abi-error')
+    a.mark('compiler-path-end')
+    a.imm(A,0); a.store16(R8,0,A)
+    a.mark('compiler-path-ready')
+
+def compiler_boundary(a):
+    a.load(C,R14,ARENA+8*MEM.C_UNIT_COUNT); a.subI(C,len(INPUTS))
+    a.store(R14,ARENA+8*MEM.C_UNIT_COUNT,C)
+    a.mulI(C,MEM.W_UNITS); a.addI(C,MEM.A_UNITS); a.call('fn:get')
+    a.store(R14,ARENA+8*MEM.C_HOST_SOURCE,A)
 
 def require_abi(a):
     a.ripLoad(A,'self'); a.zero(A,'ordinary-source')
     # The ABI unit is the first physical file, with a synthetic LF after it.
-    a.load(A,R14,ARENA+(MEM.A_UNITS+MEM.W_UNITS)*8)
+    a.imm(C,MEM.A_UNITS+MEM.W_UNITS); a.call('fn:get')
     a.branch(A,cc.notEqual,len(ABI)+1,'abi-error')
     a.mov(C,R12); a.ripAddress(D,'abi-source'); a.imm(R8,len(ABI))
     a.imported('memcmp'); a.nonzero(A,'abi-error')
-    a.load(A,R14,ARENA+(MEM.A_UNITS+len(UNITS)*MEM.W_UNITS)*8)
-    a.store(R14,ARENA+MEM.C_HOST_SOURCE*8,A)
-    a.imm(A,len(UNITS)); a.store(R14,ARENA+MEM.C_UNIT_COUNT*8,A)
+    compiler_boundary(a)
     a.jump('parse-native')
     a.mark('ordinary-source')
     a.ripLoad(A,'linux'); a.zero(A,'parse-native')

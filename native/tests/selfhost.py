@@ -10,7 +10,7 @@ here,there=('windows-x64','linux-x64') if win else ('linux-x64','windows-x64')
 name='gyeol.exe' if win else 'gyeol-linux-x64'
 suffix='.exe' if win else ''
 seed=root/'build'/name
-units=[]
+units=['platform/sources.txt']
 for group in ('sources','inputs'):
     units.extend((root/'platform'/(group+'.txt')).read_text('ascii').splitlines())
 passed=0
@@ -49,7 +49,7 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     cc.write_bytes(seed.read_bytes())
     if not win: cc.chmod(0o755)
     version=run(cc,'--version')
-    check(version==b'0.2.0-preview.18-dev',version)
+    check(version==b'0.2.0-preview.19-dev',version)
     expected=digest(cc)
     for gen in (1,2,3):
         out=w/('native-'+str(gen)+suffix)
@@ -111,6 +111,38 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
         table.write_bytes(damaged)
         build(cc,bad,code='S508')
     table.write_bytes(raw)
+    # A seed reads the next compiler's list instead of carrying its filenames.
+    # Exercise more entries than the original 4 KiB argv workspace could hold.
+    manifest=w/'platform/sources.txt'
+    listing=manifest.read_bytes()
+    before=w/'src/kernel_alloc.gy'
+    renamed=w/'src/renamed-generic.gy'
+    renamed.write_bytes(before.read_bytes())
+    before.unlink()
+    moved=listing.replace(b'src/kernel_alloc.gy',b'src/renamed-generic.gy')
+    extra=[f'src/part_{i}.gy' for i in range(513)]
+    for name in extra: (w/name).write_bytes(b'// manifest test\n')
+    new_names=moved.rstrip(b'\n')+b'\n'+'\n'.join(extra).encode('ascii')
+    manifest.write_bytes(new_names.replace(b'\n',b'\r\n'))
+    shifted=w/('relocated'+suffix)
+    build(cc,shifted)
+    check(digest(shifted)==expected,'rename or comment-only units changed code')
+    last=w/extra[-1]
+    last.write_bytes(b'fn newly_listed()->i64{return 19;}\n')
+    modified=w/('added'+suffix)
+    build(shifted,modified)
+    check(digest(modified)!=expected,'new function ignored')
+    again=w/('added-again'+suffix)
+    build(modified,again)
+    check(digest(again)==digest(modified),'new function is not reproducible')
+    last.write_bytes(b'fn newly_listed()->i64{return false;}\n')
+    build(shifted,bad,code='S305')
+    for invalid in (b'../outside.gy',b'src/../outside.gy',b'src/x\x00.gy',b'src/sub\\x.gy',
+                    b'src/.gy',b'src/=',b'src/short.gy\r',b'src/x.gy extra'):
+        manifest.write_bytes(moved.rstrip(b'\n')+b'\n'+invalid)
+        build(cc,bad,code='S507')
+    before.write_bytes(renamed.read_bytes())
+    manifest.write_bytes(listing)
     # A compiler refusing to overwrite a source path must not truncate it.
     sentinel=w/('sentinel'+suffix)
     sentinel.write_bytes(b'preserve')

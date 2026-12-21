@@ -69,9 +69,15 @@ fn text_comparison(op: i64) -> i64 {
 fn file_cell(index: i64) -> i64 { return region_row(Region(A_UNITS,N_UNITS,W_UNITS),index - 1); }
 
 fn source_index(offset: i64) -> i64 {
-    var f: i64 = get(C_UNIT_COUNT);
-    while f > 1 && offset < get(file_cell(f)) { f = f - 1; }
-    return f;
+    var high:i64 = get(C_UNIT_COUNT);
+    if high < 2 { return high; }
+    var low:i64 = 1;
+    while low < high {
+        let mid:i64 = low + (high - low + 1) / 2;
+        if get(file_cell(mid)) <= offset { low = mid; }
+        else { high = mid - 1; }
+    }
+    return low;
 }
 
 // Synthetic separators behave as end-of-input inside a broken sequence.

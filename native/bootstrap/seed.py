@@ -146,7 +146,9 @@ class Emitter(Parser):
             self.need(self.expr()=='bool','expected condition')
             a.zero(A,no); yes_returns=self.block()
             if self.take('else'):
-                a.jump(done); a.mark(no); no_returns=self.block(); a.mark(done)
+                a.jump(done); a.mark(no)
+                no_returns=self.statement() if self.peek()=='if' else self.block()
+                a.mark(done)
                 return yes_returns and no_returns
             a.mark(no)
         else:
@@ -260,7 +262,7 @@ def core_object():
     decls={}; records={}; constants={}
     for unit in UNITS: Parser(list(tokens(ROOT/unit)),unit,records,constants).functions(decls)
     names=list(decls)
-    if len(names)>1024 or names[0]!='main': raise ValueError('invalid compiler interface')
+    if len(names)>MEM.N_FUNCTIONS or names[0]!='main': raise ValueError('invalid compiler interface')
     for i,expected in HOST.items():
         if names[i]!=expected: raise ValueError('platform slot mismatch')
     if [names[i] for i in EXPORTS]!=['main','unit_of','byte_of','where_at','link_self','describe']:

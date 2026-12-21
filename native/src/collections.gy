@@ -177,3 +177,47 @@ fn owner_update(slot:i64, name:i64)->i64 {
     }
     return 0;
 }
+
+// A slice can only be lent down the call stack. The abstraction is a
+// length and initialized payload, not the resizable vector descriptor.
+fn byte_slice(ty:i64)->bool { return ty == K_MUT_BYTES || ty == K_READ_BYTES; }
+fn argument_fits(want:i64,actual:i64)->bool {
+    if want == K_BYTE_COUNT { return actual == 1; }
+    if want == K_READ_BYTES { return byte_slice(actual); }
+    return want == actual;
+}
+fn byte_allocation(name:i64,level:i64)->i64 {
+    if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    var x:i64 = put(C_TOKEN_CURSOR,name+2);
+    if kind() == 41 { return arity_error(name,1); }
+    let at:i64 = here();
+    x = expect_at(at,1);
+    let ty:i64 = expression(1,level+1);
+    if ty < 0 { return ty; }
+    if ty != 1 { return mismatch(at,1,ty,name*32+1); }
+    if kind() == 44 { return arity_error(name,1); }
+    if !take(41) { return missing(); }
+    x = ir_effect(name);
+    x = life_effect(REGION_OWNERS,-1,0);
+    x = emit(1056,0);
+    x = service_invoke(K_BYTES_NEW,name);
+    return K_MUT_BYTES;
+}
+fn byte_store(slot:i64,name:i64)->i64 {
+    if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    let bracket:i64 = name+1;
+    let status:i64 = owner_index(slot,0,1);
+    if status < 0 { return status; }
+    if !take(61) { return missing(); }
+    let at:i64 = here();
+    var x:i64 = expect_at(at,1);
+    let ty:i64 = expression(1,2);
+    if ty < 0 { return ty; }
+    if ty != 1 { return mismatch(at,1,ty,0); }
+    if !terminator() { return missing(); }
+    x = emit(1058,0);
+    x = emit(320,0);
+    x = emit(417,0);
+    x = service_invoke(K_BYTES_SET,bracket);
+    return 0;
+}

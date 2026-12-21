@@ -59,21 +59,27 @@ def verify_win(file,records,pe):
         check(any(bytes.fromhex(f['hex']) in section for section in text),(file,f['symbol']))
     return len(records)
 
-def artifact(label,source,*,verified=(),signed=()):
+def artifact(label,source,*,verified=(),signed=(),lanes=None,results=None):
     p=out/(label+'.gy')
     p.write_bytes(source.encode('ascii'))
     for verb,ext in [('object','o'),('header','h'),('proof','json')]:
-        invoke([cc,verb,p,'-o',out/(label+'.'+ext)],out)
+        invoke([cc,verb,p,'-o',out/(label+'.'+ext)],out,timeout=300)
     report=json.loads((out/(label+'.json')).read_bytes())
     obj=out/(label+'.o')
-    validate_elf(obj.read_bytes(),report,verified,pcm=signed)
+    validate_elf(obj.read_bytes(),report,verified,pcm=signed,lanes=lanes,results=results)
     if win:
+        # The assembly must change when its input changes. Some assemblers
+        # cache an unchanged .incbin directive across different object files.
+        data=obj.read_bytes()
         lines=['.text']
         for f in report['exports']:
             name=f['symbol']
             check(re.fullmatch('[a-zA-Z][a-zA-Z0-9_]*',name),name)
-            lines+=['.p2align 4','.globl '+name,name+':',
-                    '.incbin "%s.o",%d,%d'%(label,f['offset'],f['proof']['bytes'])]
+            lines+=['.p2align 4','.globl '+name,name+':']
+            start=f['offset']
+            body=data[start:start+f['proof']['bytes']]
+            for pos in range(0,len(body),16):
+                lines.append('.byte '+','.join(map(str,body[pos:pos+16])))
         (out/(label+'.S')).write_bytes(('\n'.join(lines)+'\n').encode('ascii'))
         execute(cmd+['-target','x86_64-windows-gnu','-c',label+'.S','-o',label+'.obj'])
         verify_win(out/(label+'.obj'),report['exports'],False)
@@ -158,6 +164,7 @@ if __name__=='__main__':
     cli.add_argument('--out',type=Path,required=True)
     cli.add_argument('--mutations',action='store_true',help='also execute every structurally valid RGBA8 mutation')
     cli.add_argument('--all-pixels',action='store_true',help='long check of every 32-bit RGBA value in all seven positions')
+    cli.add_argument('--luma',action='store_true',help='compile and execute a three-input 24-bit proof')
     opts=cli.parse_args()
     out=opts.out.resolve()
     out.mkdir(exist_ok=False,parents=True)
@@ -180,7 +187,11 @@ if __name__=='__main__':
     records={'leaf3':artifact('leaf3',src+wrong+expr),
              'rgba8':artifact('rgba8',row,verified={'premultiply_rgba8'}),
              'pcm':artifact('pcm',pcm.module,signed=pcm.verified),
+             'affine':artifact('affine',(root/'examples/affine.gy').read_text('ascii'),results={'affine':65536}),
+             'offset':artifact('offset',(root/'examples/signed_offset.gy').read_text('ascii'),results={'signed_offset':65536}),
              'widths':artifact('widths',widths)}
+    plain=consume('scalar',root/'tests/check_scalar.c',['affine','offset'],True)
+    check(plain['comparisons']==131072 and plain['mismatches']==0,plain)
     leaf=consume('leaf',root/'tests/check_leaf.cpp',['leaf3'],True)
     widths=consume('width',root/'tests/check_width.c',['widths','rgba8'])
     signed=consume('pcm16',root/'tests/check_pcm.c',['pcm'])
@@ -191,9 +202,17 @@ if __name__=='__main__':
     check(len(g)==len(c)==len(rgba['order'])==32 and sum(rgba['order'])==16,rgba)
     summary=dict(host=platform.system(),cpu=platform.processor(),isa='x86-64 SSE2',
         flags='-O3 -msse2 -mno-avx',callerCompiler=compiler,seedSHA256=digest(cc),
-        objects={n:digest(out/(n+'.o')) for n in records},leaf=leaf,widths=widths,pcm16=signed,rgba=rgba,
+        objects={n:digest(out/(n+'.o')) for n in records},scalar=plain,leaf=leaf,widths=widths,pcm16=signed,rgba=rgba,
         gyeolMedianMs=1000*med(g)/hz,cppMedianMs=1000*med(c)/hz,medianRatio=med(g)/med(c),
         pairedRatio=med(x/y for x,y in zip(g,c)),payloadGBperSecond=rgba['frameBytes']*hz/med(g)/1e9)
+    if opts.luma:
+        for key,file,name,bits in [('pipeline','byte_pipeline','swap_components',8),('luma','luma','gray',24)]:
+            text=(root/'examples'/(file+'.gy')).read_text('ascii')
+            records[key]=artifact(key,text,lanes={name:('u8x4',bits)})
+            summary['objects'][key]=digest(out/(key+'.o'))
+        wide=consume('luma-check',root/'tests/check_luma.c',['pipeline','luma'])
+        check(wide['comparisons']==7*2**24 and wide['mismatches']==0,wide)
+        summary['luma']=wide
     if opts.all_pixels:
         full=consume('pixels',root/'tests/check_pixels.c',['rgba8'],timeout=1800)
         check(full['distinctPixels']==2**32 and full['comparisons']==7*2**32 and full['mismatches']==0,full)
@@ -201,6 +220,6 @@ if __name__=='__main__':
     if opts.mutations: summary['mutations']=native_mutations()
     (out/'measurements.json').write_bytes((json.dumps(summary,indent=2)+'\n').encode('ascii'))
     print(json.dumps(dict(ok=True,leafErrors=leaf['asmErrors'],mutant=leaf['mutantErrors'],
-        pcm16=signed,expressionErrors=leaf['exprErrors'],widthTests=widths['cWidthCases'],rgbaErrors=rgba['mismatches'],
+        scalar=plain,pcm16=signed,expressionErrors=leaf['exprErrors'],widthTests=widths['cWidthCases'],rgbaErrors=rgba['mismatches'],
         debugTrap=leaf['debugTrap'],native=summary['host'],linuxMatched=rgba['linux']['codeMatches'],
-        linuxRan=rgba['linux']['executed'],ratio=summary['medianRatio'],allPixels=summary.get('allPixels'),mutations=summary.get('mutations'))))
+        linuxRan=rgba['linux']['executed'],ratio=summary['medianRatio'],luma=summary.get('luma'),allPixels=summary.get('allPixels'),mutations=summary.get('mutations'))))

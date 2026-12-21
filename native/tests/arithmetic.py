@@ -1,11 +1,10 @@
 """Strict arithmetic export checks. No external assembler, solver or C toolchain."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from shutil import copyfile
 from hashlib import sha256
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import cc,root,suffix,invoke
+from variants import copy_compiler,cc,root,suffix,invoke
 from exports import validate_elf
 
 count=0
@@ -135,29 +134,26 @@ def negative():
     return bytes.fromhex(compile_one(source)['exports'][0]['hex'])
 
 def damage(code):
-    # In a private compiler copy inject changes AFTER the legacy trace
-    # checker succeeds. The strict arithmetic verifier must rediscover the
-    # physical operands, control flow and memory operations from .text.
+    # Damage the completed section before the shared decoding pass.
+    # Malformed bytes must fail structural checks first. Valid arithmetic
+    # mutations must be distinguished from changes in register dependencies.
     tree=work/'variant'
-    for part in ('sources','inputs'):
-        for name in (root/'platform'/(part+'.txt')).read_text('ascii').splitlines():
-            (tree/name).parent.mkdir(exist_ok=True,parents=True)
-            copyfile(root/name,tree/name)
+    copy_compiler(tree)
     machine=tree/'src/machine.gy'
     text=machine.read_text('ascii')
-    marker='return sp_verify(id);'
+    marker='return obj_verify_buffer(id);'
     check(text.count(marker)==1)
     mul=code.index(bytes.fromhex('660fd5c2'))
     load=code.index(bytes.fromhex('f30f6f07'))
     changes=[
         (mul+3,199,'spec_dependency'),     # second pixel pair's alpha
         (mul+2,253,'spec_mismatch'),       # add instead of multiply
-        (mul+2,0,'spec_path'),             # unknown opcode
-        (load+3,6,'spec_path'),            # wrong base
-        (load-4,code[load-4]^1,'spec_path'),
-        (code.index(bytes.fromhex('0f83'))+2,1,'spec_path'),
-        (mul+3,226,'spec_path'),           # writes a frozen initializer
-        (load+7,207,'spec_path'),          # reads an undefined register
+        (mul+2,0,'unexpected_instruction'),             # unknown opcode
+        (load+3,6,'memory_operand'),            # wrong base
+        (load-4,code[load-4]^1,'branch_target'),
+        (code.index(bytes.fromhex('0f83'))+2,1,'branch_target'),
+        (mul+3,226,'unexpected_instruction'),           # writes a frozen initializer
+        (load+7,207,'unexpected_instruction'),          # reads an undefined register
     ]
     signed=(root/'examples/pcm_double.gy').read_text('ascii')
     pcm=bytes.fromhex(compile_one(signed)['exports'][0]['hex'])
@@ -165,20 +161,30 @@ def damage(code):
     save=pcm.index(bytes.fromhex('660f7ec0668907'))
     originals=len(changes)
     changes.extend([
-        (tail+1,182,'spec_path'),               # byte instead of word
-        (tail+2,6,'spec_path'),                 # wrong pointer
-        (tail+6,193,'spec_path'),               # wrong GPR
+        (tail+1,182,'memory_operand'),               # byte instead of word
+        (tail+2,6,'memory_operand'),                 # wrong pointer
+        (tail+6,193,'unexpected_instruction'),               # wrong GPR
         (tail+9,253,'spec_mismatch'),           # only tail wraps
-        (save+3,200,'spec_path'),               # reads undefined XMM1
-        (save+5,136,'spec_path'),               # stores only a byte
-        (save+6,6,'spec_path'),                 # writes to [RSI]
+        (save+3,200,'memory_operand'),               # reads undefined XMM1
+        (save+5,136,'memory_operand'),               # stores only a byte
+        (save+6,6,'memory_operand'),                 # writes to [RSI]
     ])
     body='let selector:i64 = get(row+OBJ_LIMIT);\n'
     for j,(offset,b,_) in enumerate(changes):
         at=64+offset
-        body+='        if selector == %d { x = obj_put(%d,(output_at(%d) & 4294967040) | %d); }\n'%(600+j,at,at,b)
-    body+='        if selector == 700 { x = put(row+OBJ_TRACE_END,0); }\n        '+marker
+        body+='        if selector == %d { x = obj_put(%d,(section_word(%d) & 4294967040) | %d); }\n'%(600+j,at,at,b)
+    body+='        '+marker
     machine.write_bytes(text.replace(marker,body).encode('ascii'))
+    # Clear the lowering trace while the semantic checker runs.
+    verifier=tree/'src/contracts.gy'
+    before='let exact:i64 = sp_verify(id);'
+    replacement='''let saved:i64 = get(row+OBJ_TRACE_END);
+        var ignored:i64 = put(row+OBJ_TRACE_END,0);
+        let exact:i64 = sp_verify(id);
+        ignored = put(row+OBJ_TRACE_END,saved);'''
+    code_text=verifier.read_text('ascii')
+    check(code_text.count(before)==1,before)
+    verifier.write_bytes(code_text.replace(before,replacement).encode('ascii'))
     compiler=tree/('verify-after-trace'+suffix)
     invoke([cc,'rebuild','-o',compiler],tree)
     clean=compile_one(source)

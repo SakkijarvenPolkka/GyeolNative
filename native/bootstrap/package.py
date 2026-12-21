@@ -20,7 +20,7 @@ def source_files():
     if names!=sorted(set(names)) or len({v.casefold() for v in names})!=len(names):
         raise ValueError('duplicate or unsorted distribution manifest')
     required={'LICENSE','README.md','GPT.md','docs/language.json','docs/spec-lock.json',
-              'platform/targets.gyt','platform/distribution.txt','platform/inputs.txt','bootstrap/package.py'}
+              'platform/targets.gyt','platform/distribution.txt','platform/inputs.txt','platform/sources.txt','bootstrap/package.py'}
     required.update((ROOT/'platform'/'inputs.txt').read_text('ascii').splitlines())
     required.update((ROOT/'platform'/'sources.txt').read_text('ascii').splitlines())
     if not required.issubset(names): raise ValueError('incomplete distribution manifest')

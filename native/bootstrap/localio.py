@@ -115,6 +115,8 @@ def services(a,linux,owners=False):
     assert len(services)+len(OPS)==MEM.K_REWIND_SERVICE
     if owners: services+=OPS
     entries=list(enumerate(services))+[(MEM.K_REWIND_SERVICE,'rewind-temporaries')]
+    if owners:
+        entries.extend([(MEM.K_BYTES_NEW,'bytes-new'),(MEM.K_BYTES_GET,'bytes-get'),(MEM.K_BYTES_SET,'bytes-set')])
     for i,key in entries:
         nxt=a.unique(); a.branch(R10,cc.notEqual,i,nxt)
         if key=='argc': a.load(A,R15,FLOOR+184)

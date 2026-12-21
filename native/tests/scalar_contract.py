@@ -1,0 +1,223 @@
+"""Check ordinary i64 bodies at the language, object and machine boundaries."""
+import json, sys
+from pathlib import Path
+from random import Random
+from tempfile import TemporaryDirectory
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from variants import cc, root, host, invoke, suffix, copy_compiler, ModuleBuilder
+from exports import validate_elf
+
+checks=0
+def check(ok,why):
+    global checks
+    if not ok: raise AssertionError(why)
+    checks+=1
+
+def affine(source):
+    # The same symbol is present in all outputs. A caller is not a new export.
+    compile_one(source,'check')
+    proof=compile_one(source,'proof')
+    obj=compile_one(source,'object')
+    validate_elf(obj,proof,results={'affine':65536})
+    f,=proof['exports']
+    check(f['spec']['result']=='add(mul(x0,x1),x2)',f)
+    body=bytes.fromhex(f['hex'])
+    check(len(body)<=11 and body[-1]==195,f)
+    bare=source.split('\n',1)[1]
+    check(compile_one(bare,'object')==obj,'spec changed emitted bytes')
+    check(compile_one(bare,'proof')['exports'][0]['arithmetic']=='unverified',bare)
+    check(compile_one(source.replace('let product','let unused = bias + value; let product'),'object')==obj,'dead let')
+    head=compile_one(source,'header')
+    check(b'int64_t' in head and b'affine' in head and b'GYEOL_DEBUG' in head,head)
+    for system in ('windows-x64','linux-x64'):
+        exe=compile_one(source,target=system)
+        check(exe.read_bytes().count(body)==1,system)
+        if system==host: check(invoke([exe],work).stdout.strip()==b'41',system)
+    program=source.split('fn main')[0]+"""
+fn main()->i64 {
+    var count=0;
+    for x in 0..32 {
+        for y in 0..32 {
+            for z in 0..64 {
+                assert(affine(x,y,z)==x*y+z);
+                count+=1;
+            }
+        }
+    }
+    return count;
+}"""
+    check(invoke([compile_one(program)],work).stdout.strip()==b'65536','native sweep')
+    for args in ('-1,3,5','12,32,5','12,3,64','4294967296,1,1'):
+        prog=compile_one(source.replace('12, 3, 5',args))
+        e=invoke([prog],work,2)
+        check(e.stderr.startswith(b'R008 '),(e.stderr,args))
+
+def signed():
+    src=(root/'examples/signed_offset.gy').read_text('ascii')
+    proof=compile_one(src,'proof')
+    validate_elf(compile_one(src,'object'),proof,results={'signed_offset':65536})
+    check(invoke([compile_one(src)],work).stdout.strip()==b'-73',src)
+    def call(args): return compile_one(src.replace('-115, 42',args))
+    for args in ('-129, 0','-128, 128','0, -129','4294967295, 1'):
+        check(invoke([call(args)],work,2).stderr.startswith(b'R008 '),args)
+    for args,want in [('-128, -128',-256),('127, 127',254),('-1, 1',0)]:
+        check(int(invoke([call(args)],work).stdout)==want,args)
+    broken=src.replace('sample + delta','sample - delta')
+    failure=compile_one(broken,'proof','S324')['contractFailure']
+    check(failure['inputs']==[-128,-128] and failure['expected']==-256 and failure['actual']==0,failure)
+    narrow=src.replace('-128 127','-17 -12')
+    proof=compile_one(narrow,'proof')
+    validate_elf(compile_one(narrow,'object'),proof,results={'signed_offset':36})
+    for r in ('-32769 -32768','128 -128'):
+        compile_one(src.replace('-128 127',r),'proof','S353')
+    compile_one(src.replace('-128 127','-32768 32767'),'proof','S324')
+    byte_leaf='@machine_contract {target:x86_64 max_bytes:8 range0:-1 0}\nfn a(x:u32,y:u32)->u32 {kernel u32 {return sub_sat(x,y);}}\n'
+    compile_one(byte_leaf,'proof','S353')
+
+def reject(source):
+    entry='@machine_contract {target:x86_64 max_bytes:32}\nfn main(x:i64)->i64 {return x;}'
+    site=entry.index('machine_contract')
+    for verb in ('check','proof','object','header','build'):
+        info=compile_one(entry,verb,'S324')
+        check(info['span']==dict(start=site,end=site+len('machine_contract')),info)
+    wrong=source.replace(' + bias',' - bias')
+    pos=wrong.index('- bias')
+    mapped='//%gy1 1\n//% '+str(pos)+' '+str(pos+1)+' 7 11 14\n'+wrong
+    for verb in ('check','proof','object','header','build'):
+        info=compile_one(wrong,verb,'S324')
+        bad=info['contractFailure']
+        check(bad['reason']=='spec_mismatch' and bad['inputs']==[0,0,1],info)
+        check((bad['expected'],bad['actual'],bad['instruction'])==(1,-1,'sub r64'),bad)
+        check(info['span']==dict(start=pos,end=pos+1),info)
+        info=compile_one(mapped,verb,'S324')
+        check(info.get('origin')==dict(file=7,start=11,end=14),info)
+    for old,new,code in [
+        ('range0: 0 31','','S353'),('range0: 0 31','range0: 0 65536','S353'),
+        ('x2)','x3)','S357'),(' * factor',' / factor','S350'),
+        ('return product','let unused = bias / factor; return product','S350'),
+        ('return product','if true { return 2; } return product','S350'),
+        ('return product','return product / 0 + product','S350')]:
+        compile_one(source.replace(old,new),'proof',code)
+    for old,new,reason in [('range2: 0 63','range2: 0 64','spec_budget'),
+                           ('max_bytes: 32','max_bytes: 10','max_bytes'),
+                           ('add(mul(x0, x1), x2)','div(x1,x0)','spec_domain')]:
+        bad=compile_one(source.replace(old,new),'proof','S324')['contractFailure']
+        check(bad['reason']==reason,bad)
+        if reason=='spec_budget': check((bad['actual'],bad['limit'])==(66560,65536),bad)
+
+def simple():
+    # Exercise sign extension, nonzero lower bounds, a direct argument,
+    # both immediate widths, unary complement and the signed reference.
+    pairs=[('x','x0'),('~x','sub(sub(0,x0),1)'),('-x','sub(0,x0)'),
+           ('4294967296 + x - 4294967296','x0'),('x * 0 - 7','sub(0,7)'),
+           ('(x | 64) ^ 2','bxor(bor(x0,64),2)'),('x & 5','band(x0,5)'),
+           ('x * 8 + 3','add(mul(x0,8),3)')]
+    src=''
+    for i,(expr,ref) in enumerate(pairs):
+        src+='@spec { result: '+ref+' }\n@machine_contract {target:x86_64 max_bytes:96 range0:7 11}\n'
+        src+=f'fn single{i}(x:i64)->i64 {{return {expr};}}\n'
+    src+='fn main()->i64 { for i in 7..12 {\n'
+    src+=''.join('print(single%d(i));\n'%i for i in range(len(pairs)))+'} return 0; }\n'
+    proofs=compile_one(src,'proof')
+    validate_elf(compile_one(src,'object'),proofs,results={f'single{i}':5 for i in range(len(pairs))})
+    ran=invoke([compile_one(src)],work)
+    want=[n for x in range(7,12) for n in (x,~x,-x,x,-7,(x|64)^2,x&5,x*8+3)]+[0]
+    check(list(map(int,ran.stdout.split()))==want,ran.stdout)
+    mixed=src.split('fn main')[0]+(root/'examples/byte_pipeline.gy').read_text('ascii')
+    validate_elf(compile_one(mixed,'object'),compile_one(mixed,'proof'),
+                 results={f'single{i}':5 for i in range(len(pairs))},lanes={'swap_components':('u8x4',8)})
+    check(invoke([compile_one(mixed)],work).stdout.strip()==b'181','mixed exports')
+
+def differential():
+    # Python computes the oracle from values, without parsing either program.
+    import operator as op
+    ops=[('+','add',op.add),('-','sub',op.sub),('*','mul',op.mul),
+         ('&','band',op.and_),('|','bor',op.or_),('^','bxor',op.xor)]
+    rng=Random(190331)
+    domain=[(i,j) for i in range(3,12) for j in range(17,25)]
+    src=''
+    want=[]
+    for i in range(48):
+        operands=[('a','x0',[a for a,b in domain]),('b','x1',[b for a,b in domain])]
+        left,ref,values=rng.choice(operands)
+        for step in range(4):
+            k=rng.randrange(2,19)
+            right,other,vs=rng.choice(operands+[(str(k),str(k),[k]*len(domain))])
+            symbol,name,func=rng.choice(ops)
+            if rng.getrandbits(1): left,right,ref,other,values,vs=right,left,other,ref,vs,values
+            left=f'({left} {symbol} {right})'
+            ref=f'{name}({ref},{other})'
+            values=list(map(func,values,vs))
+        want.append(values)
+        src+=f'@spec {{result:{ref}}}\n@machine_contract {{target:x86_64 max_bytes:160 range0:3 11 range1:17 24}}\n'
+        src+=f'fn calc{i}(a:i64,b:i64)->i64 {{return {left};}}\n'
+    src+='fn main()->i64 {for a in 3..12 {for b in 17..25 {'
+    src+=''.join(f'print(calc{i}(a,b));' for i in range(len(want)))+'}} return 0;}\n'
+    validate_elf(compile_one(src,'object'),compile_one(src,'proof'),
+                 results={f'calc{i}':len(domain) for i in range(len(want))})
+    data=list(map(int,invoke([compile_one(src)],work).stdout.split()))
+    expected=[x for row in zip(*want) for x in row]+[0]
+    check(data==expected,[(i,a,b) for i,(a,b) in enumerate(zip(data,expected)) if a!=b][:4])
+    return len(expected)-1
+
+def translated():
+    # Feed the real Gyeol-built producer. The Python driver only supplies
+    # source and checks results. All tokenization and mapping run in Gyeol.
+    frontend=compile_one((root/'examples/contract_compiler.gy').read_text('ascii'))
+    for lf in (b'\n',b'\r\n'):
+        title='\uacb0 \U0001f331'.encode()+lf
+        for ref,body,oracle in [(b'x 3 * 7 +',b'7 x 3 * +',lambda x:3*x+7),
+                                (b'x 255 ^',b'255 x ^',lambda x:255^x),
+                                (b'9 x -',b'9 x -',lambda x:9-x)]:
+            src=title+ref+lf+body+lf
+            code=invoke([frontend],work,raw=src).stdout.decode('ascii')
+            proof=compile_one(code,'proof')
+            validate_elf(compile_one(code,'object'),proof,results={'apply':256})
+            exe=compile_one(code)
+            for x in (0,1,17,128,255):
+                check(int(invoke([exe,str(x)],work).stdout)==oracle(x),(src,x))
+        src=title+b'x 3 * 7 +'+lf+b'x 3 * 7 -'+lf
+        code=invoke([frontend],work,raw=src).stdout.decode('ascii')
+        op=src.index(b'-')
+        for verb in ('check','proof','object','build','header'):
+            err=compile_one(code,verb,'S324')
+            bad=err['contractFailure']
+            check(err['origin']==dict(file=1,start=op,end=op+1),err)
+            check((bad['inputs'],bad['expected'],bad['actual'])==([0],7,-7),bad)
+            check(code[err['span']['start']:err['span']['end']]=='-',err)
+        # Bad postfix is a failure of this small example frontend. It must
+        # reject the source before producing even a partial compilation unit.
+        for expr in (b'+',b'256',b'x x',b'x 1 /',b'x '*129):
+            bad=invoke([frontend],work,2,raw=title+b'x'+lf+expr+lf)
+            check(not bad.stdout and bad.stderr.startswith(b'R008 '),bad)
+
+def corrupt(source):
+    # Change emission only. The legal opcode swap must pass structural
+    # verification and fail the reference. A stack write must fail both.
+    tree=work/'compiler'
+    copy_compiler(tree)
+    path=tree/'src/scalar_contract.gy'
+    original=path.read_bytes()
+    pattern=b'if op == IR_ADD { return x64_rr(1,dst,src); }'
+    check(original.count(pattern)==1,pattern)
+    for i,mutation in enumerate((b'41,dst,src',b'1,4,src')):
+        path.write_bytes(original.replace(pattern,pattern.replace(b'1,dst,src',mutation)))
+        variant=tree/('mutant'+str(i)+suffix)
+        invoke([cc,'rebuild','-o',variant],tree)
+        result=compile_one(source,'proof','S324',compiler=variant)['contractFailure']
+        check(result['reason']==('unexpected_instruction' if i else 'spec_mismatch'),result)
+        plain=source.split('\n',1)[1]
+        compile_one(plain,'object','S324' if i else '',compiler=variant)
+
+with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
+    work=Path(d)
+    compile_one=ModuleBuilder(work,check)
+    src=(root/'examples/affine.gy').read_text('ascii')
+    affine(src)
+    reject(src)
+    signed()
+    simple()
+    comparisons=differential()
+    translated()
+    corrupt(src)
+    print(json.dumps(dict(passed=checks,host=host,nativeCases=65536,differential=comparisons,compilerMutants=2)))

@@ -181,8 +181,8 @@ fn hs_plain(k:i64)->i64 {
     if k == HX_CMPSB { ignored = hs_b(243); return hs_b(166); }
     if k == HX_MOVSB { ignored = hs_b(243); return hs_b(164); }
     if k == HX_STOSB { ignored = hs_b(243); return hs_b(170); }
-    if k == HX_SYSCALL && get(H_KIND) == 2 { ignored = hs_b(15); return hs_b(5); }
-    if k == HX_INVOKE && get(H_KIND) == 1 {
+    if k == HX_SYSCALL && get(C_H_KIND) == 2 { ignored = hs_b(15); return hs_b(5); }
+    if k == HX_INVOKE && get(C_H_KIND) == 1 {
         ignored = hs_b(255); ignored = hs_b(21);
         return hs_ref(hs_symbol());
     }
@@ -236,12 +236,12 @@ fn hs_plain(k:i64)->i64 {
 fn hs_code()->i64 {
     var k:i64 = hs_key();
     while k != HX_DATA {
-        if k <= 0 || hs_plain(k) < 0 || get(H_BAD) != 0 { return hs_fail(); }
+        if k <= 0 || hs_plain(k) < 0 || get(C_H_BAD) != 0 { return hs_fail(); }
         k = hs_key();
     }
-    if get(H_OPEN) != 0 || get(H_FRAMES) == 0 || hs_addr() >= 1048576 { return hs_fail(); }
-    let saved:i64 = put(H_CODE,get(H_OUT));
-    let rva:i64 = put(H_RVA,hs_round(hs_addr(),4096));
-    if get(H_KIND) == 1 { let pe:i64 = hs_align(512); } else { let elf:i64 = hs_align(4096); }
-    return put(H_DATA,get(H_OUT));
+    if get(C_H_OPEN) != 0 || get(C_H_FRAMES) == 0 || hs_addr() >= 1048576 { return hs_fail(); }
+    let saved:i64 = put(C_H_CODE,get(C_H_OUT));
+    let rva:i64 = put(C_H_RVA,hs_round(hs_addr(),4096));
+    if get(C_H_KIND) == 1 { let pe:i64 = hs_align(512); } else { let elf:i64 = hs_align(4096); }
+    return put(C_H_DATA,get(C_H_OUT));
 }

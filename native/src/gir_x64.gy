@@ -37,7 +37,7 @@ fn gx_branch(cond:i64)->i64 {
 }
 fn gx_patch(site:i64,target:i64)->i64 {
     if get(C_RESOLVE_PASS) == 0 { return gx_pc(); }
-    if site < get(H_TEXT)+4 || target < get(H_TEXT) || target > get(GX_CODE_END) ||
+    if site < get(C_H_TEXT)+4 || target < get(C_H_TEXT) || target > get(C_GX_CODE_END) ||
        site > gx_pc() || hs_dword(site-4,target-site) < 0 { return hs_fail(); }
     return gx_pc();
 }
@@ -322,6 +322,57 @@ fn gx_parameters(block:i64)->i64 {
     }
     return gx_pc();
 }
+// Both external forms call the canonical checked range. The word ABI
+// can keep other live values in RDI/RSI across a call. Stage all operands
+// in volatile registers before reusing those two for System V arguments.
+const GX_SECTION_ENTRY = 5;
+const GX_RANGE_FAULT = 15;
+fn gx_kernel(index:i64,site:i64)->i64 {
+    let edge:GirEdge = gir_edge(index);
+    let row:i64 = obj_meta(-edge.target);
+    let scalar:bool = get(row+SP_STYLE) == SP_RESULT;
+    var x:i64 = 0;
+    var rejected:i64 = 0;
+    if scalar {
+        let args:i64 = gir_edge_row(index)+G_EDGE_A;
+        var i:i64 = 0;
+        while i < edge.count {
+            let dst:i64 = gx_arg_register(i);
+            x = gx_load(get(args+i),dst);
+            if (get(row+OBJ_RANGES) & (1 << i)) != 0 {
+                x = gx_move(0,dst);
+                x = sc_test(row,i);
+                x = gx_trap_unless(6,GX_RANGE_FAULT,site);
+            }
+            i = i+1;
+        }
+    } else {
+        x = gx_load(edge.a,0);
+        x = gx_load(edge.b,10);
+        x = gx_region(site);
+        x = hs_mem(HX_LD,1,11,8);
+        x = hs_pair(57,10,1);
+        rejected = gx_branch(7);
+    }
+    x = hs_mem(HX_ST,7,4,32);
+    x = hs_mem(HX_ST,6,4,40);
+    if scalar {
+        x = gx_move(sc_register(0),gx_arg_register(0));
+        if edge.count >= 2 { x = gx_move(sc_register(1),gx_arg_register(1)); }
+        if edge.count >= 3 { x = gx_move(sc_register(2),gx_arg_register(2)); }
+    } else {
+        x = hs_mem(HX_LD,7,11,0);
+        x = gx_move(6,10);
+    }
+    x = gx_go(-2,get(code_entry(-edge.target)+GX_SECTION_ENTRY));
+    x = hs_mem(HX_LD,7,4,32);
+    x = hs_mem(HX_LD,6,4,40);
+    if scalar { return gx_pc(); }
+    let success:i64 = gx_branch(-1);
+    x = gx_patch(rejected,gx_pc());
+    x = hs_lit(0,1);
+    return gx_patch(success,gx_pc());
+}
 fn gx_edge(id:i64,call:bool)->i64 {
     let edge:GirEdge = gir_edge(id);
     let args:i64 = gir_edge_row(id)+G_EDGE_A;
@@ -342,7 +393,9 @@ fn gx_instruction(i:i64,q:GirNode)->i64 {
     if q.dest != 0 && gir_value(q.dest).fixed != 0 { return gx_pc(); }
     var x:i64 = 0;
     if op == G_CALL {
-        x = gx_edge(i*2,true);
+        let target:GirEdge = gir_edge(i*2);
+        if target.target < 0 { x = gx_kernel(i*2,q.site); }
+        else { x = gx_edge(i*2,true); }
         return gx_save(q.dest);
     }
     if op == G_JMP { return gx_edge(i*2,false); }
@@ -398,7 +451,7 @@ fn gx_frame(f:GirFn)->i64 {
         let q:GirNode = gir_node(i);
         let op:i64 = q.op;
         if op == G_CALL || op == G_LD || op == G_ST { if need < 32 { need = 32; } }
-        if op == G_ALLOC || op == G_FREE { need = 64; }
+        if op == G_ALLOC || op == G_FREE || (op == G_CALL && gir_edge(i*2).target < 0) { need = 64; }
         if (op == G_DIV || op == G_REM) && q.ty == G_I64 && need < 32 {
             let divisor:GirValue = gir_value(q.y);
             if divisor.fixed == 0 || divisor.bits == 0 { need = 32; }
@@ -438,34 +491,43 @@ fn gx_function(id:i64,entry:i64)->i64 {
     return gx_end();
 }
 fn gir_generate()->i64 {
-    var x:i64 = put(GX_HEAP,0);
+    var x:i64 = put(C_GX_HEAP,0);
     var i:i64 = 1;
     while i <= get(C_GIR_INSNS) {
         let q:GirNode = gir_node(i);
-        if get(GX_HEAP) == 0 && (q.op == G_ALLOC || q.op == G_FREE) { x = put(GX_HEAP,q.site); }
+        if get(C_GX_HEAP) == 0 && (q.op == G_ALLOC || q.op == G_FREE) { x = put(C_GX_HEAP,q.site); }
         i = i+1;
     }
     var start:i64 = 1024;
     if gx_linux() { start = 256; }
-    x = put(H_TEXT,start);
+    x = put(C_H_TEXT,start);
     var pass:i64 = 0;
     var length:i64 = 0;
     while pass < 2 {
         x = put(C_RESOLVE_PASS,pass);
-        x = put(H_FRAMES,0);
-        x = put(H_OPEN,0);
+        x = put(C_H_FRAMES,0);
+        x = put(C_H_OPEN,0);
         x = hs_seek(start);
-        if gx_start() < 0 || get(H_BAD) != 0 { return fault(405,0); }
+        if gx_start() < 0 || get(C_H_BAD) != 0 { return fault(405,0); }
         i = 0;
-        while i < get(C_FUNCTION_COUNT) {
+        while i < get(C_GIR_FUNCTIONS) {
             x = hs_align(16);
-            if gx_function(i,gx_pc()) < 0 || get(H_BAD) != 0 { return fault(405,gir_function(i).site); }
+            if gx_function(i,gx_pc()) < 0 || get(C_H_BAD) != 0 { return fault(405,gir_function(i).site); }
             i = i+1;
         }
-        if gx_mark(GX_CODE_END) < 0 { return fault(405,0); }
+        i = 0;
+        while i < get(C_EXPORT_COUNT) {
+            let id:i64 = export_id(i);
+            x = hs_align(16);
+            if gx_mark(code_entry(id)+GX_SECTION_ENTRY) < 0 { return fault(405,pos(get(signature(id)))); }
+            x = install_section(id,gx_pc());
+            if x < 0 { return x; }
+            i = i+1;
+        }
+        if gx_mark(C_GX_CODE_END) < 0 { return fault(405,0); }
         if pass == 0 {
             if gx_linux() { length = gx_elf(); } else { length = gx_pe(); }
-            if length <= 0 || get(H_BAD) != 0 { return fault(405,0); }
+            if length <= 0 || get(C_H_BAD) != 0 { return fault(405,0); }
         }
         pass = pass+1;
     }
@@ -473,7 +535,7 @@ fn gir_generate()->i64 {
     return 0;
 }
 fn gir_compile(format:i64)->i64 {
-    if format == 0 || get(C_UNIT_COUNT) != 0 || get(C_QUERY_MODE) > 1 || get(C_HOST_KIND) != 0 {
+    if format == 0 || (get(C_UNIT_COUNT) != 0 && get(C_GIR_INPUT_END) == 0) || get(C_QUERY_MODE) > 1 || get(C_HOST_KIND) != 0 {
         return fault(349,0);
     }
     var status:i64 = gir_decode(format);

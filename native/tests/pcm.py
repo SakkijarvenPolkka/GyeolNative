@@ -61,7 +61,6 @@ def cases():
         ('add_sat(splat(1),sample)','min(32767,add(s,1))'),
         ('sub_sat(sample,splat(1))','max(sub(0,32768),sub(s,1))'),
         ('mul_hi(sample,splat(32768))','sub(div(sub(32768,s),2),16384)'),
-        ('shl_words(sample,16)','0'),
         ('add_wrap(sample,splat(0))','s'),
         ('mul_lo(sample,splat(0))','0'),
         ('xor_bits(sample,splat(65535))','sub(sub(0,1),s)'),
@@ -70,6 +69,12 @@ def cases():
         s=change('transform',expr,ref).replace('let sample:i16','let sample')
         item=build(s)['exports'][0]
         check(item['arithmetic']=='exhaustive' and item['spec']['sample']==ref,item)
+    for expr in ('shl_words(sample,16)','shr_words(sample,16)','xor_bits(sample,sample)',
+                 'sub_wrap(sample,sample)'):
+        clear=change('clear',expr,'0')
+        build(clear,error='S324',reason='loop_requires_vector_path')
+        accepted=build(clear.replace('require_simd: true','require_simd: false'))['exports'][0]
+        check(accepted['arithmetic']=='exhaustive' and not any(accepted['spec']['inputMasks']['16']),accepted)
     identity='add_wrap(sample,splat(0))'
     # Only the last raw word, 0xffff, differs. Sampling cannot pass this gate.
     last=change('last',identity,'add(s,min(1,max(0,sub(1,max(add(1,s),sub(sub(0,1),s))))))')

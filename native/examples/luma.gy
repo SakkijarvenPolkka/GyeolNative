@@ -1,0 +1,21 @@
+@spec {
+    layout: u8x4 budget: 24
+    lanes: [
+        div(add(add(mul(x0,77),mul(x1,150)),add(mul(x2,29),128)),256),
+        div(add(add(mul(x0,77),mul(x1,150)),add(mul(x2,29),128)),256),
+        div(add(add(mul(x0,77),mul(x1,150)),add(mul(x2,29),128)),256),
+        x3
+    ]
+}
+@machine_contract { target:x86_64 max_bytes:640 max_branches:8 require_simd:true }
+fn gray(buf:*mut u8, size:usize)->i32 {
+    kernel u8x4 {
+        let p = widen(buf);
+        let r = mul_lo(shuffle(p,0,0,0,0),splat(77));
+        let g = mul_lo(shuffle(p,1,1,1,1),splat(150));
+        let b = mul_lo(shuffle(p,2,2,2,2),splat(29));
+        let y = shr_words(add_wrap(add_wrap(r,g),add_wrap(b,splat(128))),8);
+        let mask = lane(3,255);
+        return pack_sat(or_bits(and_bits(y,xor_bits(splat(65535),mask)),and_bits(p,mask)));
+    }
+}

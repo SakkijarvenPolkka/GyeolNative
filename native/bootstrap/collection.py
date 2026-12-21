@@ -26,6 +26,26 @@ OPS = ('owner-length','vector-get','vector-pop','vector-push','vector-set',
        'vector-clear','owner-length','table-get','table-default','table-has',
        'table-put','table-clear')
 
+def byte_slices(a):
+    # Activation-owned, aligned storage. Check the full-width size before
+    # adding the private header or rounding. A reused page is never exposed.
+    f=a.begin('bytes-new',[B,SI,DI])
+    a.branch(C,cc.above,BYTES-8,'collection-storage')
+    a.mov(SI,C); a.addI(C,15); a.andI(C,-8); a.call('owner-allocate')
+    a.mov(B,A); a.store(B,0,SI); a.lea(DI,B,8)
+    a.mov(C,SI); a.imm(A,0); a.emit(0xf3,0xaa)
+    a.mov(A,B); a.end(f)
+    for name in ('bytes-get','bytes-set'):
+        f=a.begin(name)
+        a.load(A,C); a.cmp(D,A); a.jumpIf(cc.aboveEqual,'collection-index')
+        a.add(C,D)
+        if name=='bytes-get':
+            a.loadByte(A,C,8)
+        else:
+            a.branch(R8,cc.above,255,'collection-index')
+            a.mov(A,R8); a.storeByte(C,8,A)
+        a.end(f)
+
 def storage(a):
     f=a.begin('owner-allocate')
     # Only checked internal capacities reach this point. No size is
@@ -310,6 +330,7 @@ def maps(a):
         a.end(f)
 
 def collections(a):
+    byte_slices(a)
     storage(a)
     rewind(a)
     vectors(a)

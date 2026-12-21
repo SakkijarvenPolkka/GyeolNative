@@ -1,37 +1,19 @@
-# Easy Assembly roadmap
+# After Preview 19
 
-Preview 18 targets expression-based in-place kernels for x86-64 SSE2.
-The [current experiments](preview18.md) cover RGBA8 and signed PCM16.
-See the [interface](kernel-abi.md) and [raw Windows results](windows-kernels18.json).
-The [Preview 17 record](preview17.md) describes the preceding object format
-and hand-authored baseline.
+The goal is an independent low-level compiler that another language can target. [Preview 19](preview19.md) lets a program and a library use the same checked function. The next work should extend that common path.
 
-## Gates for the current profile
+## Decisions before adding syntax
 
-1. Emit the same code with and without a passing arithmetic annotation.
-   Unknown operations, inputs outside the proof profile and missed
-   contracts must stop the export before a file is written.
-2. Confirm all channel and sample positions, guard pages and invalid
-   lengths with separate native consumers. Keep the 589 original edits
-   and 396 additional mutations. Every numerical counterexample must
-   reproduce on the actual exported code.
-3. Check the final instruction stream, including loop bodies, with the
-   lowering trace hidden. Separately confirm the bytes still represent
-   the intended instruction sequence. Reject surprises in either pass.
-4. Keep a manual comparison and a second workload. Reject a proposed
-   optimization if it needs function-name or workload-specific matching.
-5. Measure the same ISA against a C++ reference. The proposed median time
-   ratio of 1.15 is a review threshold for the measured workload.
-   Report timing and arithmetic separately. Claims about AI authoring
-   efficiency still need independent experiments.
+1. Choose one typed representation for blocks, parameters, memories and source spans. Move existing scalar and buffer operations into it in small groups. Remove each replaced lowering path after byte and result parity. Keep the decoder independent.
+2. Define buffer ownership, overlap, signed widths, error behavior and the ABI for a checked function taking multiple views. Exercise aliasing on copy and a reduction, plus zero lengths, address overflow and unwritable outputs. A new parameter must have a defined proof budget.
+3. Expand resource checks to new control flow only when every outgoing edge, register state and stack effect can be checked on the final bytes. Distinguish a proved counterexample from an unsupported proof. Keep the original source span in both cases.
+4. Use the [small translator](../examples/contract_compiler.gy) to test the public language interface. Next exercise binary I/O and a reusable parser state without privileged memory slots. Require a complete generated program and a failing source-level test before designing a broader upper language.
 
-## Remaining work
+## Release gates
 
-Run the Linux x86-64 executable and the link harness on a native Linux host.
-The current Windows record covers cross-linking only for that target.
-Before adding a runtime gain or more buffers, define parameter ranges,
-aliasing rules and a sound plan for larger input domains. A 16-bit sample
-and an unrestricted 16-bit gain already have 2^32 combinations.
-Decide separately on Win64 COFF, AVX2 and additional targets.
-Keep the ordinary application and GIR paths stable. The [earlier token
-experiment](decision.md) remains historical.
+* Retain the two independent checks for old and new examples. An unknown result must never count as verified. Keep invalid and deliberately mutated implementations in the suite.
+* Compare the same symbol in both executable formats and the ELF object. Run the native code against an independent reference. Treat timings as measurements with a machine and a workload attached.
+* Build with two generations, vary the source manifest, test ordinary modules above the old capacity limits, and record remaining byte and resource limits. Check Windows and Linux separately.
+* Stop adding special cases if a new workload needs a named formula or benchmark rule. Generalize the operation and delete any path it replaces before moving on.
+
+Native Windows COFF export, arbitrary pointers, a proof for unrestricted loops and a complete high-level language are open. AI editing speed and token savings require independent measurements.

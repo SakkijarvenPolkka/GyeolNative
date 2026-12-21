@@ -1,118 +1,108 @@
 # Gyeol · Easy Assembly for x86-64
 
-**0.2.0-preview.18-dev** · [Verification record in Korean](docs/preview18.md) · [Preview 18 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.18-dev) · [MIT](LICENSE)
+**0.2.0-preview.19-dev** · [Contract guide and scope](docs/preview19.md) · [Preview 19 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.19-dev) · [MIT](LICENSE)
 
-Gyeol emits x86-64 machine code. Its kernel compiler checks the **entire exported function** against an explicit machine contract before writing a file. Its application compiler builds standalone Windows PE32+ and Linux ELF64 programs.
+Gyeol compiles x86-64 programs for Linux and Windows. A function can specify both its result over a finite input domain and limits on its machine code. The compiler checks the completed bytes. A failed check explains the violation before an output file is created. A program can call the function directly or export it as a System V AMD64 ELF object for an external caller.
 
 ## Run your first program
 
-Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/Gyeol-0.2.0-preview.18-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.18-dev/Gyeol-0.2.0-preview.18-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [build the seed](#build-from-source) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [build the seed](#build-from-source) first. The CLI creates new files only. Use fresh output names when repeating commands.
 
 **Windows x64 · PowerShell**
 
 ~~~powershell
 .\build\gyeol.exe --version
-.\build\gyeol.exe build examples\sum.gy -o build\sum.exe
-.\build\sum.exe 100
+.\build\gyeol.exe build examples\affine.gy -o build\affine.exe
+.\build\affine.exe
 ~~~
 
 **Linux x86-64**
 
 ~~~sh
 ./build/gyeol-linux-x64 --version
-./build/gyeol-linux-x64 build examples/sum.gy -o build/sum
-./build/sum 100
+./build/gyeol-linux-x64 build examples/affine.gy -o build/affine
+./build/affine
 ~~~
 
-[sum.gy](examples/sum.gy) prints `5050` for this input. If your archive extractor dropped the Linux executable bit, run `chmod +x build/gyeol-linux-x64` first.
+[affine.gy](examples/affine.gy) prints `41` for this input. If your archive extractor dropped the Linux executable bit, run `chmod +x build/gyeol-linux-x64` first.
 
-## Write and check a kernel
+## Try two independent failures
 
-Write the implementation as immutable expressions and give a separate
-scalar reference for each output. For example, [PCM16](examples/pcm_double.gy)
-doubles a signed sample with saturation.
+The program you just ran calls an ordinary integer function.
 
-~~~text
-@spec { layout: pcm16 sample: min(32767,max(sub(0,32768),mul(s,2))) }
-@machine_contract { target:x86_64 max_bytes:160 max_branches:8 require_simd:true }
-fn pcm_double(data:*mut u8, byte_len:usize)->i32 {
-    kernel i16 {
-        let sample:i16 = load(data);
-        return add_sat(sample,sample);
-    }
+~~~gy
+@spec { result: add(mul(x0, x1), x2) }
+@machine_contract {
+    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0
+    range0: 0 31 range1: 0 31 range2: 0 63
+}
+fn affine(value:i64, factor:i64, bias:i64)->i64 {
+    let product = value * factor;
+    return product + bias;
 }
 ~~~
 
-The compiler assigns registers, emits a 16-byte loop and a 2-byte tail,
-then checks the final bytes against the declared formula. Replacing
-`add_sat` with `add_wrap` preserves the 135-byte size and 33 instructions.
-It fails with `S324` on sample 16384, where wrapping gives −32768 and
-the declaration requires 32767. Run `proof examples/pcm_double.gy -o build/pcm.json`
-with the same compiler as below.
-
-## Export an image kernel
-
-[premultiply_rgba8.gy](examples/premultiply_rgba8.gy) processes a caller-owned RGBA8 buffer in place. The first loop handles four pixels per iteration and the second handles the remaining pixels. One call covers the full frame.
-
-~~~c
-int premultiply_rgba8(uint8_t *data, size_t byte_len);
-~~~
-
-Pass the buffer size in **bytes**. It must be divisible by four. A zero-length call succeeds even with a null pointer. For positive lengths the caller must supply a valid, exclusively writable region. The function returns `0` on success and `1` for a rejected length, null address with positive length or address wrap. Read the [memory and ABI rules](docs/kernel-abi.md) before integrating it.
-
-**Windows x64 · PowerShell**
-
-~~~powershell
-.\build\gyeol.exe object examples\premultiply_rgba8.gy -o build\rgba8.o
-.\build\gyeol.exe header examples\premultiply_rgba8.gy -o build\rgba8.h
-.\build\gyeol.exe proof examples\premultiply_rgba8.gy -o build\rgba8.json
-~~~
-
-**Linux x86-64**
+From a Linux release directory, run the following commands. On Windows use `.\build\gyeol.exe` with the same arguments.
 
 ~~~sh
-./build/gyeol-linux-x64 object examples/premultiply_rgba8.gy -o build/rgba8.o
-./build/gyeol-linux-x64 header examples/premultiply_rgba8.gy -o build/rgba8.h
-./build/gyeol-linux-x64 proof examples/premultiply_rgba8.gy -o build/rgba8.json
+cc=./build/gyeol-linux-x64
+"$cc" context --budget 2000
+"$cc" check examples/affine.gy --json
+"$cc" proof examples/affine.gy -o build/affine.json
+"$cc" inspect examples/affine.gy
 ~~~
 
-Both hosts export a relocatable **ELF64 System V AMD64** object, a C header and a JSON report. Each command verifies the same module. The object needs no Gyeol runtime. The Windows integration test wraps the same function bytes in COFF for testing. The compiler does not export Win64 COFF directly.
+1. In a copy, change `return product + bias` to `return product - bias` and run `check` on that copy. The checker reports `S324 spec_mismatch` at the subtraction. For inputs `[0, 0, 1]` the reference returns 1 and the decoded code returns -1.
+2. Restore the addition. Change `max_bytes` to 10. The arithmetic is unchanged, but the emitted symbol occupies 11 bytes and the compiler rejects it.
 
-### Read the proof
+The signed argument ranges are inclusive. A scalar `@spec` checks at most 65,536 tuples. A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Signed offset](examples/signed_offset.gy) demonstrates negative endpoints.
 
-Open `build/rgba8.json` and inspect `exports[0].proof`. The object contains 840 bytes including ELF metadata. The contract applies to the 262 bytes of the function, including guards, loops, tails and returns.
+## Use the same code in an application and a library
 
-| Contract | Measured from the emitted function |
+[byte_pipeline.gy](examples/byte_pipeline.gy) allocates two byte slices and passes them to fill, copy, search and sum functions. Its channel swap is written as an expression with a lane formula. Build the complete program or export the checked symbol from that file.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" check --export examples/byte_pipeline.gy --json
+"$cc" build examples/byte_pipeline.gy -o build/pipeline
+./build/pipeline
+"$cc" object examples/byte_pipeline.gy -o build/pipeline.o
+"$cc" header examples/byte_pipeline.gy -o build/pipeline.h
+"$cc" proof examples/byte_pipeline.gy -o build/pipeline.json
+~~~
+
+The application prints `181`. The ELF object exports `swap_components` without application startup or a Gyeol runtime. A single symbol table drives both outputs. A module without `main` can be checked, queried, inspected, extracted and exported. The application build requires `main`.
+
+* [Core module and memory rules](docs/core19.md) cover byte views, ownership, bounds and the scalar profile.
+* [Machine and buffer ABI](docs/kernel-abi.md) documents SIMD layouts, native calling conventions, proof budgets and C interop.
+* [Preview 19](docs/preview19.md) describes what is checked, which paths share code and what remains separate.
+
+## Choose a reference formula
+
+| Example | Check |
 | --- | --- |
-| `max_bytes: 263` | 262 bytes, 62 instructions |
-| `max_branches: 8` | 8 branches with 8 verified targets |
-| `max_stack: 0` and `allow_spill: false` | 0 explicit stack bytes, 0 spills |
-| `allow_calls: false` and `allow_heap: false` | 0 calls, 0 allocations |
-| `require_simd: true` | 37 SIMD instructions, 1 vector loop |
+| [PCM16](examples/pcm_double.gy) | Signed saturation over every 16-bit input, including the two-byte tail |
+| [RGBA8](examples/premultiply_rgba8.gy) | Color and alpha over all 65,536 pairs per distinct result, with lane dependencies checked first |
+| [Luma](examples/luma.gy) | Weighted RGB conversion over 16,777,216 triples, plus alpha preservation |
+| [Small compiler](examples/contract_compiler.gy) | Translate separate postfix formulas for a reference and a body, mapping diagnostics to original UTF-8 bytes |
 
-The expression version uses 19 instructions in its wide loop and 10 in
-its tail. The [manual control](examples/premultiply_rgba8_asm.gy) uses
-18 and 9 respectively. See `proof.loopBodies` for decoded costs.
-The adjacent `spec` record shows the physical input masks and both
-verified paths. The compiler establishes independence per output, then
-checks all 65,536 input pairs against the supplied reference.
-`arithmetic` remains `unverified` for unannotated functions, including
-the [register example](examples/premul.gy). Timings come from a separate run.
+An exhaustive result concerns the stated formula and input domain. The machine limits apply to the byte interval named by the report. Neither test predicts runtime or proves that a formula expresses the intended behavior. Unverified arithmetic remains explicitly unverified.
 
-### Call the object from C++
-
-After the Linux export, use a C++17 compiler to build the [optional validation driver](bench/rgba.cpp). It compares the exported function to an independent reference and reports raw timings for a 3840 × 2160 frame.
+## Optional C++ comparison on Linux
 
 ~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" object examples/premultiply_rgba8.gy -o build/rgba8.o
+"$cc" header examples/premultiply_rgba8.gy -o build/rgba8.h
 c++ -std=c++17 -O3 -march=x86-64 -msse2 -mno-avx -Ibuild bench/rgba.cpp build/rgba8.o -o build/rgba
 ./build/rgba
 ~~~
 
-See [width examples](examples/widths.gy), [expression form](examples/premul_expr.gy) and [Windows measurements](docs/windows-kernels18.json).
+The [driver](bench/rgba.cpp) compares a single call over a 3840 × 2160 image with a separate SSE2 implementation. The object format is ELF64 even when generated on Windows. Native Win64 COFF export remains open.
 
 ## Rebuild with Gyeol
 
-A trusted Preview 18 seed reads 64 Gyeol sources and 5 text inputs. It assembles the host adapters and links the next compiler without an external language compiler, assembler or linker. The [native rebuild guide](docs/selfhost.md) describes the inputs and reproducibility checks.
+A trusted Preview 19 seed reads 65 Gyeol units, 5 host texts and the source manifest. It assembles the host adapters and links the next compiler without an external language compiler, assembler or linker. The [native rebuild guide](docs/selfhost.md) describes the inputs and reproducibility checks.
 
 ~~~powershell
 .\build\gyeol.exe rebuild -o build\next.exe
@@ -150,18 +140,14 @@ python3 -I -B -S tests/run.py
 python3 -I -B -S bootstrap/package.py --write
 ~~~
 
-The suite includes [arithmetic checks](tests/arithmetic.py),
-[expression tests](tests/kernel_expr.py), [signed audio](tests/pcm.py)
-and [985 mutations](tests/spec_mutations.py). It lists any skipped historical comparisons. The packaging command writes deterministic archives and per-file checksums under `build/packages`. For the separate C and C++ integration test, use `python3 -I -B -S tests/link_kernels.py --mutations --out build/measure` with `cc` and `c++` on Linux. Windows also requires `--zig PATH` pointing to an existing Zig executable.
+The [suite](tests/run.py) includes the [shared module](tests/unified.py), [scalar expressions and counterexamples](tests/scalar_contract.py), [equivalent rewrites](tests/contract_flow.py), [capacity](tests/scale.py) and [mutation](tests/spec_mutations.py) checks. It reports any skipped historical comparisons separately. The packaging command writes deterministic archives and per-file checksums under `build/packages`.
 
-Add `--all-pixels` for the optional long [pixel sweep](tests/check_pixels.c).
-It covers all 2^32 RGBA values at each of four vector positions and three
-tail positions. The [recorded Windows run](docs/windows-pixels18.json)
-compared 30,064,771,072 output pixels with zero discrepancies. It does not
-enumerate every joint combination of neighboring pixels.
+For optional integration tests on Linux with `cc` and `c++`, use a fresh output directory. On Windows supply `--zig PATH` for the validation driver.
 
-## Further reading
+~~~sh
+python3 -I -B -S tests/link_kernels.py --out build/measure --luma --mutations --all-pixels
+~~~
 
-- [Application language](GPT.md) · [Editing and diagnostics](docs/editing.md) · [Loop backend](docs/backend.md)
-- [Experimental generated IR](docs/target-v1.md) · [Roadmap](docs/next.md)
-- [Preview 16](docs/preview16.md) · [Historical measurements](docs/verification16.md) · [Preview 15](docs/preview15.md)
+The [pixel sweep](tests/check_pixels.c) covers every RGBA value at four vector positions and three tail positions. It does not enumerate all joint combinations of neighboring pixels. The [RGB check](tests/check_luma.c) sweeps the three independent color channels.
+
+[Language catalog](GPT.md) · [Editing](docs/editing.md) · [Generated IR](docs/target-v1.md) · [Roadmap](docs/next.md) · [Previous release](docs/preview18.md)

@@ -15,6 +15,9 @@ def libraries(root=ROOT):
     return {p.stem:re.findall(r'^fn ([^\n{]+)',p.read_text('utf8'),re.M)
             for p in sorted((root/'stdlib').glob('*.gy'))}
 
+def first_contract(s):
+    return next(row['source'] for row in s['examples'] if row['source'].startswith('@spec'))
+
 def docs(root=ROOT):
     s=canonical(root)
     lib=libraries(root)
@@ -22,7 +25,10 @@ def docs(root=ROOT):
            'Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.',
            '', '## Start', '',
            'Use `build/gyeol.exe` on Windows x64 and `build/gyeol-linux-x64` on Linux x64. Run `context --budget 2000` before generating source.',
-           'Use `check FILE --json` and inspect the first diagnostic. Apply byte offsets to the original UTF-8 bytes. Check the source again before building.',
+           'Use `check FILE --json` for programs or `check --export FILE --json` for exports. Keep `@spec` and `@machine_contract`. Use `proof FILE -o NEW.json` for verified exports. Inspect the first diagnostic. Apply byte offsets to the original UTF-8 bytes. Check the source again before building.',
+           '', '## First contract', '', '~~~gy',first_contract(s),'~~~','',
+           'The executable prints 41. The same source can produce an object, header or proof for affine. Its reference covers 65,536 input tuples.',
+           'Read contractFailure and origin before editing. Preserve the declared ranges, result formula and resource limits unless the requested behavior changes.',
            '', '## Language', '']
     lines+=['- '+x for x in s['semantics']]
     lines+=['','## CLI','']
@@ -73,6 +79,9 @@ def validate(root=ROOT,write=False):
 
 def snippets(s):
     yield s['name']+' '+s['version']
+    yield 'Program: check FILE --json. Export: check --export FILE --json (no output file); proof FILE -o NEW.json. Keep @spec (arithmetic) and @machine_contract (machine limits).'
+    yield first_contract(s)
+    yield 'Keep the contract when fixing the body. Read contractFailure inputs, expected, actual, instruction and origin. S324 also covers a proof budget. S325 reports register pressure.'
     yield s['examples'][0]['source']
     yield 'UTF8 .gy | '+', '.join(s['types'])
     for i in s['compactExamples']: yield s['examples'][i]['source']
@@ -89,7 +98,7 @@ def snippets(s):
     yield 'limits '+compact(s['limits'])
     yield 'spans '+compact(s['spans'])
     yield 'machine '+compact(s['machine'])
-    yield from s['grammar']
+    yield from s['grammar']+s['exportGrammar']
 
 def contents():
     s=canonical()

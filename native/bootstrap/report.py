@@ -2,6 +2,45 @@
 from x64 import *
 from target import ARENA,MEM
 
+def checking(a,linux,explicit=False):
+    if linux: a.ripAddress(R14,'arena-start')
+    a.imm(A,2 if explicit else 1); a.store(R14,ARENA+8*MEM.C_CHECK_ONLY,A)
+
+def check_args(a,linux,first,end=None,errors=None):
+    # Both hosts use B=argv, SI=argc. Export checks stop before publication.
+    def option(index,flag,miss):
+        a.load(C,B,index*8)
+        if linux:
+            a.string(D,flag); a.call('same-string'); a.zero(A,miss)
+        else:
+            a.ripAddress(D,a.wide(flag)); a.imported('wcscmp'); a.nonzero(A,miss)
+    def source(index):
+        a.imm(A,index); a.store(SP,first,A)
+        if linux:
+            a.addI(A,1); a.store(SP,end,A); a.jump('prepare')
+        else: a.jump('load')
+    checking(a,linux)
+    a.branch(SI,cc.above,5,'usage')
+    option(2,'--export','file-first')
+    a.branch(SI,cc.below,4,'usage')
+    a.branch(SI,cc.equal,4,'export-first')
+    option(4,'--json','usage')
+    a.mark('export-first'); checking(a,linux,True); source(3)
+    a.mark('file-first'); a.branch(SI,cc.equal,3,'program-check')
+    option(3,'--export','check-json')
+    a.branch(SI,cc.equal,4,'check-export')
+    option(4,'--json','usage')
+    a.mark('check-export'); checking(a,linux,True); source(2)
+    a.mark('check-json'); option(3,'--json','usage')
+    a.branch(SI,cc.equal,4,'program-check')
+    option(4,'--fix-suggestions','maybe-export')
+    a.imm(A,1)
+    if linux: a.store(SP,errors,A)
+    else: a.store(R14,ARENA+8*MEM.C_DIAGNOSTIC_MODE,A)
+    a.jump('program-check')
+    a.mark('maybe-export'); option(4,'--export','usage'); a.jump('check-export')
+    a.mark('program-check'); source(2)
+
 def json_fields(a,linux):
     def get(r,cell): a.load(r,R14,ARENA+8*cell)
     def string(s):
@@ -19,7 +58,7 @@ def json_fields(a,linux):
             a.ripAddress(C,a.literal('%I64d')); a.imported('printf')
     def type_name(cell):
         done=a.unique()
-        for i,label in [(-3,'[i64;N]|[f64;N]'),(-2,'i64|bool|str'),(-1,'[i64;N]'),(0,'unit'),(1,'i64'),(2,'bool'),(3,'str'),(MEM.K_F64,'f64'),(4096,'builder'),(4097,'Result'),(4098,'vec'),(4099,'map')]:
+        for i,label in [(-4,'*mut u8'),(-3,'[i64;N]|[f64;N]'),(-2,'i64|bool|str'),(-1,'[i64;N]'),(0,'unit'),(1,'i64'),(2,'bool'),(3,'str'),(MEM.K_F64,'f64'),(4096,'builder'),(4097,'Result'),(4098,'vec'),(4099,'map'),(MEM.K_MUT_BYTES,'[]mut u8'),(MEM.K_READ_BYTES,'[]u8'),(MEM.K_BYTE_COUNT,'usize'),(MEM.K_BYTE_STATUS,'i32')]:
             nxt=a.unique(); get(A,cell); a.branch(A,cc.notEqual,i,nxt)
             string('"'+label+'"'); a.jump(done); a.mark(nxt)
         for base,label in [(MEM.K_STR_ARRAY,'str'),(MEM.K_FLOAT_ARRAY,'f64'),(MEM.K_BOOL_ARRAY,'bool')]:
@@ -63,6 +102,28 @@ def report_details(a,linux):
     string(',"start":'); number(MEM.C_ORIGIN_START)
     string(',"end":'); number(MEM.C_ORIGIN_END); string('}')
     a.mark(unmapped)
+    # The live definition offsets are in XMM order. Emit them on the
+    # actual allocation failure, never on expression nesting errors.
+    with a.label_group('register-pressure'):
+        skip=a.unique(); close=a.unique()
+        get(A,MEM.C_ERROR_FORM); a.branch(A,cc.notEqual,7,skip)
+        string(',"span":{"start":'); number(MEM.C_SPAN_START)
+        string(',"end":'); number(MEM.C_SPAN_END)
+        string('},"registerPressure":{"class":"xmm","available":'); number(MEM.C_EXPECTED_TYPE)
+        string(',"requiredAtSite":'); number(MEM.C_ACTUAL_TYPE)
+        string(',"pinnedMask":'); number(MEM.C_XMM_FROZEN)
+        string(',"phase":"')
+        done=a.unique()
+        for phase,name in enumerate(('leaf','init','vector','tail')):
+            miss=a.unique(); get(A,MEM.C_XMM_PHASE); a.branch(A,cc.notEqual,phase,miss)
+            string(name); a.jump(done); a.mark(miss)
+        a.mark(done)
+        string('","liveDefinitions":[')
+        for i in range(8):
+            get(A,MEM.C_EXPECTED_TYPE); a.branch(A,cc.belowEqual,i,close)
+            if i: string(',')
+            number(MEM.C_QUERY_NAME+i)
+        a.mark(close); string(']}'); a.mark(skip)
     # Terminal object diagnostics use dedicated fields in the shared error record.
     no_contract=a.unique()
     get(A,MEM.C_ERROR_FORM); a.branch(A,cc.notEqual,6,no_contract)
@@ -82,7 +143,8 @@ def report_details(a,linux):
     string(',"instruction":"')
     printed=a.unique()
     for k,op in enumerate(('ret','call rel32','push','je rel32','jne rel32','jb rel32',
-                           'jae rel32','cmp rsi, imm8','test','movdqu','pshuflw','packed shift','movd'),1):
+                           'jae rel32','cmp rsi, imm8','test','movdqu','pshuflw','packed shift','movd',
+                           'add r64','sub r64','imul r64','and r64','or r64','xor r64','mov r64'),1):
         with a.label_group('spec-op-'+str(k) if k>=13 else None):
             skip=a.unique(); get(A,MEM.C_QUERY_ITEM_TYPE); a.branch(A,cc.notEqual,k,skip)
             string(op); a.jump(printed); a.mark(skip)
@@ -115,13 +177,33 @@ def report_details(a,linux):
             for key,cell in fields:
                 if key=='a': continue
                 if key=='c':
-                    rgba=a.unique(); shown=a.unique()
-                    get(A,MEM.C_SPEC_ELEMENT); a.branch(A,cc.notEqual,2,rgba)
-                    string(',"sample":'); number(MEM.C_SPEC_COLOR); a.jump(shown)
+                    rgba=a.unique(); pcm=a.unique(); shown=a.unique()
+                    get(A,MEM.C_SPEC_STYLE); a.branch(A,cc.equal,1,rgba)
+                    a.branch(A,cc.equal,2,pcm)
+                    # Bit i selects logical lane i. Inputs follow increasing lane order.
+                    scalar=a.unique(); a.branch(A,cc.equal,5,scalar)
+                    string(',"laneMask":'); number(MEM.C_SPEC_BINDINGS)
+                    a.mark(scalar)
+                    string(',"inputs":[')
+                    none=a.unique()
+                    get(A,MEM.C_SPEC_BINDINGS); a.branch(A,cc.equal,0,none)
+                    number(MEM.C_SPEC_COLOR)
+                    get(A,MEM.C_SPEC_BINDINGS)
+                    for lane in range(4): a.branch(A,cc.equal,1<<lane,none)
+                    string(','); number(MEM.C_SPEC_ALPHA)
+                    get(A,MEM.C_SPEC_BINDINGS)
+                    for pair in (3,5,6,9,10,12): a.branch(A,cc.equal,pair,none)
+                    string(','); number(MEM.C_SPEC_THIRD)
+                    a.mark(none); string(']'); a.jump(shown)
+                    a.mark(pcm); string(',"sample":'); number(MEM.C_SPEC_COLOR); a.jump(shown)
                     a.mark(rgba); string(',"c":'); number(MEM.C_SPEC_COLOR)
                     string(',"a":'); number(MEM.C_SPEC_ALPHA); a.mark(shown)
                 else:
+                    omit=a.unique()
+                    if key in ('pathBytes','outputByte'):
+                        get(A,MEM.C_SPEC_STYLE); a.branch(A,cc.equal,5,omit)
                     string(',"'+key+'":'); number(cell)
+                    a.mark(omit)
             a.mark(skip)
     string('}')
     a.mark(no_contract)
@@ -131,15 +213,15 @@ def report_details(a,linux):
     get(A,MEM.C_ERROR_FORM); a.branch(A,cc.equal,6,done); a.branch(A,cc.notEqual,5,other)
     string(',"span":{"start":'); number(MEM.C_SPAN_START); string(',"end":'); number(MEM.C_SPAN_END); string('}')
     for code,helptext in [
-        (350,'Export only explicitly typed, contracted functions without a runtime.'),
+        (350,'Use a contracted kernel or a straight-line i64 function with let and return.'),
         (351,'Choose a nonreserved ASCII C identifier.'),
         (352,'ELF layout, symbol bounds or artifact capacity check failed.'),
-        (353,'Specify an ordered inclusive input range within the argument width.'),
+        (353,'Use rangeN: LOW HIGH per input. Scalar @spec needs all ranges within -32768..65535.'),
         (354,'Check the slice type, access width, displacement, read order and full store coverage.'),
         (355,'Use decreasing power-of-two loop strides followed by ret.'),
         (356,'Check the opcode and initialize each register before use. Preserve initializer registers.'),
-        (357,'Use @spec { layout: rgba8 rgb: c alpha: a } or @spec { layout: pcm16 sample: s } with a matching slice.'),
-        (358,'Use widen(slice) and pack_sat for u8x4 or load(slice) and signed words for i16.'),
+        (357,'Use result: with x0..x2 for scalars, or a matching layout with each: x or lanes: [x1,x0].'),
+        (358,'Use widen(slice) and pack_sat for bytes or load(slice) for words. Check the group size.'),
         (359,'Reduce the kernel to 128 names and 512 unique expression nodes.'),
         (109,'Quote exactly one Unicode scalar or one escape in single quotes.'),
         (110,'Use a finite f64 decimal such as 1.0 or 2e-3. Supply digits on both sides of the decimal point.'),
@@ -193,9 +275,14 @@ def report_details(a,linux):
     a.zero(A,first); string(','); a.mark(first)
     string('{"name":"')
     text=a.unique(); ready=a.unique()
-    get(A,MEM.C_REPORT_CANDIDATE); a.mulI(A,MEM.W_SUGGESTIONS*8); a.add(A,R14)
-    a.load(R8,A,ARENA+MEM.A_SUGGESTIONS*8); a.load(D,A,ARENA+(MEM.A_SUGGESTIONS+1)*8)
-    a.load(R10,A,ARENA+(MEM.A_SUGGESTIONS+3)*8); a.store(R14,ARENA+MEM.C_REPORT_RANK*8,R10)
+    # The candidate table is sparse on both hosts. Keep the argument
+    # registers independent of the arena reader's clobber set.
+    def field(offset):
+        get(C,MEM.C_REPORT_CANDIDATE); a.mulI(C,MEM.W_SUGGESTIONS)
+        a.addI(C,MEM.A_SUGGESTIONS+offset); a.call('fn:get')
+    field(3); a.store(R14,ARENA+MEM.C_REPORT_RANK*8,A)
+    field(1); a.store(SP,32,A)
+    field(0); a.mov(R8,A); a.load(D,SP,32)
     a.branch(R8,cc.greaterEqual,0,text)
     a.neg(R8); a.mulI(R8,32); a.ripAddress(C,'grammar'); a.add(R8,C); a.jump(ready)
     a.mark(text); a.add(R8,R12); a.mark(ready)
@@ -288,7 +375,7 @@ def inspect_symbols(a,linux):
     get(A,MEM.C_GIR_FORMAT); a.zero(A,legacy)
     string('{"ok":true,"ir":{"version":1')
     for label,cell in (
-            ('functions',MEM.C_FUNCTION_COUNT),('blocks',MEM.C_GIR_BLOCKS),
+            ('functions',MEM.C_GIR_FUNCTIONS),('blocks',MEM.C_GIR_BLOCKS),
             ('operations',MEM.C_GIR_INSNS),('values',MEM.C_GIR_VALUES),
             ('loopDepth',MEM.C_GIR_DEPTH),('hoisted',MEM.C_GIR_HOISTS),
             ('spills',MEM.C_GIR_SPILLS),('constants',MEM.C_GIR_FOLDS),
@@ -325,8 +412,15 @@ def inspect_symbols(a,linux):
         first=a.unique(); get(A,cell); a.zero(A,first); string(','); a.mark(first)
     def rows(cell,limit,body):
         loop,end=a.unique(),a.unique()
-        setcell(cell,0); a.mark(loop); get(A,cell); get(C,limit)
-        a.cmp(A,C); a.jumpIf(cc.aboveEqual,end); comma(cell)
+        if limit==MEM.C_FUNCTION_COUNT:
+            get(A,MEM.C_QUERY_FIRST); a.store(R14,ARENA+8*cell,A)
+        else: setcell(cell,0)
+        a.mark(loop); get(A,cell); get(C,limit)
+        a.cmp(A,C); a.jumpIf(cc.aboveEqual,end)
+        if limit==MEM.C_FUNCTION_COUNT:
+            first=a.unique(); get(C,MEM.C_QUERY_FIRST); a.cmp(A,C); a.jumpIf(cc.equal,first)
+            string(','); a.mark(first)
+        else: comma(cell)
         body(); inc(cell); a.jump(loop); a.mark(end)
     def param(field=False):
         query(4 if field else 1,MEM.C_QUERY_SUBITEM)
@@ -350,14 +444,29 @@ def inspect_symbols(a,linux):
         a.mark(block); string('"block"'); a.mark(form_end)
         string(',"result":'); type_name(MEM.C_QUERY_RESULT)
         string(',"parameters":['); rows(MEM.C_QUERY_SUBITEM,MEM.C_QUERY_ARITY,param)
-        string('],"machine":{"body":'); span(MEM.C_QUERY_BODY,MEM.C_QUERY_BODY_LIMIT); string(',"leaf":')
+        string('],"machine":{')
+        app=a.unique(); get(A,MEM.C_QUERY_FIRST); a.zero(A,app)
+        string('"offsetBasis":"object",'); a.mark(app)
+        string('"body":')
+        empty,body_end=a.unique(),a.unique()
+        get(A,MEM.C_QUERY_BODY); a.zero(A,empty)
+        span(MEM.C_QUERY_BODY,MEM.C_QUERY_BODY_LIMIT); a.jump(body_end)
+        a.mark(empty); string('null'); a.mark(body_end); string(',"leaf":')
         no_leaf,leaf_end=a.unique(),a.unique()
         get(A,MEM.C_QUERY_LEAF); a.zero(A,no_leaf); span(MEM.C_QUERY_LEAF,MEM.C_QUERY_LEAF_LIMIT); a.jump(leaf_end)
         a.mark(no_leaf); string('null'); a.mark(leaf_end)
         string(',"proof":')
         skip,done=a.unique(),a.unique()
         get(A,MEM.C_QUERY_LEAF); a.zero(A,skip)
-        string('{"scope":"leaf","bytes":'); number(MEM.C_QUERY_CODE_SIZE)
+        leaf,scope_end=a.unique(),a.unique()
+        get(A,MEM.C_QUERY_SYMBOL); a.zero(A,leaf)
+        string('{"scope":"function","arithmetic":')
+        missing,tested=a.unique(),a.unique()
+        get(A,MEM.C_QUERY_CASES); a.zero(A,missing)
+        string('"exhaustive","casesPerPath":'); number(MEM.C_QUERY_CASES); a.jump(tested)
+        a.mark(missing); string('"unverified"'); a.mark(tested); a.jump(scope_end)
+        a.mark(leaf); string('{"scope":"leaf"'); a.mark(scope_end)
+        string(',"bytes":'); number(MEM.C_QUERY_CODE_SIZE)
         string(',"instructions":'); number(MEM.C_QUERY_OPS)
         string(',"stackBytes":'); number(MEM.C_QUERY_STACK)
         string(',"branches":'); number(MEM.C_QUERY_BRANCHES)

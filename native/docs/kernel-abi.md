@@ -1,4 +1,4 @@
-# Easy Assembly | Preview 18 freestanding x86-64 contract
+# Easy Assembly | Preview 19 freestanding x86-64 contract
 
 This profile compiles a complete, explicitly contracted kernel into an
 ELF64 relocatable object for System V AMD64. The Gyeol seed emits the
@@ -42,8 +42,9 @@ enter this profile.
   instruction or a branch outside the prescribed boundaries fail the
   build. Static counts include each encoded instruction once. RET has
   no explicit frame cost and is counted separately from conditional jumps.
-* For annotated slices, the arithmetic pass checks physical input
-  dependencies and compares every input in the declared domain.
+* For annotated functions, the arithmetic pass evaluates decoded operations
+  against the reference over each declared input domain. Slice proofs also
+  require a conservative physical dependency analysis.
   The optional C harness independently tests the linked function.
 * Timings are observations about a particular machine and workload.
   They cannot follow from the static proof.
@@ -54,11 +55,12 @@ specified below.
 
 ## Accepted source
 
-Use a single .gy file containing explicitly contracted functions.
-The export name is the source name with no prefix. Use nonreserved ASCII
-C names. The compiler reserves the gyeol_ prefix for header helpers and
-rejects nonportable names conservatively. No main, module statements or
-ordinary functions are accepted. Every contract must include target
+Use one .gy module for the caller and contracted functions. The compiler
+checks the entire source before selecting exports. The application needs
+a main function. The object, header and proof commands require at least
+one contracted symbol and exclude ordinary helpers and the entry point.
+Use nonreserved ASCII C names for exports. The gyeol_ prefix is reserved
+for header helpers. Every contract must include target
 x86_64 and max_bytes. Stack and branch limits default to zero. Operations
 outside the restricted profile are always rejected, even if a budget
 would otherwise allow them.
@@ -74,6 +76,24 @@ input. Each bound has two integer literals. The header provides validation
 functions and a GYEOL_DEBUG wrapper. Calling the exported symbol from
 another binding bypasses those header checks.
 
+## Ordinary integer expressions
+
+See [affine](../examples/affine.gy) and [signed offset](../examples/signed_offset.gy).
+One to three i64 arguments use RDI, RSI and RDX. Return an i64 in RAX.
+Use ordinary immutable let bindings and a final return. The supported
+operators are addition, subtraction, multiplication, bitwise AND/OR/XOR,
+unary minus and complement. A call, conditional, division or unsafe
+operation fails this profile even when its result is unused.
+
+A scalar `@spec { result: add(x0,x1) }` uses zero-based argument positions.
+For each argument give an inclusive rangeN within -32768 through 65535.
+The product of the range widths may be at most 65,536. The compiler
+evaluates that exact Cartesian product by decoding the final x86-64 bytes.
+Reference intermediates and results must fit signed 32 bits. Native
+operations keep their 64-bit semantics. The Gyeol caller checks the ranges
+and traps with R008 before entry. The debug C header checks int64_t
+arguments including high bits. Other external callers own these preconditions.
+
 ## Expression maps
 
 A slice accepts a typed expression body or the assembly form below.
@@ -83,23 +103,24 @@ See the [image example](../examples/premultiply_rgba8.gy) and
 
 | Body | Input | Intermediate values | Result | Iteration widths in bytes |
 |---|---|---|---|---|
-| `kernel u8x4` | `widen(data)` | `u16x4` | `pack_sat(value)` | 16, 4 |
-| `kernel i16` | `load(data)` | `i16` | a word expression | 16, 2 |
+| `u8`, `u8x2`, `u8x4` | `widen(data)` | matching u16 lanes | `pack_sat(value)` | 16, then 1, 2 or 4 |
+| `u16`, `u16x2`, `u16x4` | `load(data)` | unsigned words | word expression | 16, then 2, 4 or 8 |
+| `i16`, `i16x2`, `i16x4` | `load(data)` | signed words | word expression | 16, then 2, 4 or 8 |
 
 `data` means the first formal parameter. An immutable `let` binds a value.
 Its explicit type, when present, must match the kernel. A name cannot be
 rebound or shadow a parameter. The return value must reference the input.
 The compiler shares equivalent pure expressions, ignores unused definitions
 during lowering, hoists invariant calculations and reuses registers after
-their last use. Both maps use XMM0 through XMM5. Failing a register budget
+their last use. System V maps can use XMM0 through XMM7. Failing a register budget
 rejects the function. A register-only `kernel u16x8` also supports `let`.
 
 Use `add_wrap`, `sub_wrap`, `mul_lo`, `and_bits`, `or_bits`, `xor_bits`,
 `eq_words`, `shr_words`, `sar_words` and `shl_words` on word expressions.
 `splat(n)` takes a raw 16-bit pattern. `add_sat`, `sub_sat` and `mul_hi`
-interpret words as unsigned in an image map and signed in an audio map.
-Image maps also support `lane(i,n)` and `shuffle(value,i,j,k,l)`.
-Indices are 0 through 3 and refer to one pixel. The final `pack_sat`
+interpret words as unsigned for u8 and u16 and signed for i16.
+Groups of two or four support `lane(i,n)` and `shuffle(value,...)`.
+Use one zero-based selector per lane in the group. The final `pack_sat`
 interprets each word as signed and clamps it to 0 through 255. The PCM
 tail loads exactly two bytes through EAX and moves them to an XMM register.
 The store moves the low word back through EAX and writes AX only.
@@ -115,22 +136,32 @@ leaves the code and header of a successful export unchanged.
 @spec { layout: pcm16 sample: min(32767,max(sub(0,32768),mul(s,2))) }
 ~~~
 
-Use exactly one layout per function. For RGBA8 the RGB formula can use
+For the nine layouts above, use `each: formula` or
+`lanes: [formula,...]`. The variable x names the current lane and
+x0 through x3 select an input in this group. For example, the expression
+`@spec { layout: u8x2 lanes: [x1,x0] }` specifies a byte swap.
+The verifier takes the union of the formula and physical input dependencies
+per output. Each proof covers both paths and all lane positions.
+The default maximum is 16 input bits per output. Acceptable values of
+`budget` after the layout are 8, 16 and 24. See [luma](../examples/luma.gy)
+for an opt-in sweep over three independent bytes.
+
+The older layout names are shorthand for specific contracts. For RGBA8 the RGB formula can use
 the current component `c` and the same pixel's alpha `a`. The alpha formula
 can use only `a`. For PCM16 the signed sample `s` is little-endian.
 Formulas support integer literals from 0 through 65535 and binary
-`add`, `sub`, `mul`, `div`, `min` and `max`. Division truncates toward zero.
+`add`, `sub`, `mul`, `div`, `mod`, `min`, `max`, `band`, `bor` and `bxor`. Division truncates toward zero.
 Intermediates fit signed 32 bits and must also be nonnegative for RGBA8.
 Division by zero and an out-of-range intermediate or result fail the check.
 
-The decoder requires a 16-byte body followed by one 4-byte or 2-byte
+The decoder requires a 16-byte body followed by an element-group
 tail loop. Each path reads and writes its full stride once at offset zero.
 Input bytes carry a physical dependency mask through the decoded SSE2
-operations. Each output must be independent of other samples, pixels and
-unrelated color components. This conservative analysis can reject a
+operations. Each output must be independent of other groups and meet
+any stricter legacy lane rules. This conservative analysis can reject a
 mathematically equivalent program with cross-component cancellation.
 The compiler then compares distinct output and reference expression pairs
-over every value of the two input bytes. Equal expressions can share
+over every value of the relevant input lanes. Equal expressions can share
 one sweep after the physical masks of **all** positions have passed.
 No native code is executed during the check.
 
@@ -138,7 +169,9 @@ A reference has at most 32 nodes and depth 12, starting at zero.
 The proof supports 128 vector computations and 256 scalar nodes per
 function. Across a module, at most 256 units of work are accepted.
 A function uses one unit plus the number of live computed nodes and
-distinct expression pairs. Exceeding a bound rejects the export.
+distinct expression pairs for a full 16-bit sweep. Smaller domains are
+charged proportionally, rounded up. An extended sweep reserves 192 extra
+units. Exceeding a bound rejects the export.
 
 The result `arithmetic: "exhaustive"` covers the declared formula over
 this domain. An unannotated function reports `unverified`. A failed
@@ -164,9 +197,9 @@ st WIDTH DATA, OFFSET, REGISTER;
 
 The init block is optional. Use one or more loops of decreasing power-of-two
 strides between 64 and 1 bytes. DATA is the first formal parameter.
-OFFSET is an unsigned integer literal. A value written by the initializer
-is immutable throughout the loops. Other registers must be initialized
-within each iteration. A load from u8 or u16 zero-extends into eax. u32
+OFFSET is an unsigned integer literal. Only initializer values read before a new definition in a loop must
+remain invariant across iterations. Scratch registers that have no such
+uses can be overwritten. Other reads require a definition in that iteration. A load from u8 or u16 zero-extends into eax. u32
 can use eax or a zero-extended XMM register. v128 loads and stores use
 unaligned XMM accesses. An integer store writes the low bytes of its
 register. For strict SIMD, at least one loop must process 16 or more bytes.
@@ -184,8 +217,8 @@ does not decide arbitrary algebraic identities.
 | xmmD, xmmS, imm8 | pshuflw pshufhw |
 
 The slice form uses xmm0 through xmm7. Self-xor and self-compare can
-initialize a register. This profile allows 1,024 exports per module,
-4,096 buffer stream entries per module including loop delimiters and
+initialize a register. A module has a shared budget of
+4,096 buffer stream entries including loop delimiters and
 65,536 bytes per function, subject to the artifact workspace limit.
 
 ## Artifact contract

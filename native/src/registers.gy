@@ -1,46 +1,27 @@
-// A bounded expression allocator. Each pending use owns one reference.
-// Reuse the left operand when its last use dies. A copy never clobbers the
-// right operand. Do not silently generate a spill when all six XMMs are live.
-fn sse_code(op:i64)->i64 {
-    if op == 0 { return 217; }
-    if op == 1 { return 221; }
-    if op == 2 { return 249; }
-    if op == 3 { return 253; }
-    if op == 4 { return 213; }
-    if op == 5 { return 219; }
-    if op == 6 { return 235; }
-    if op == 7 { return 239; }
-    if op == 8 { return 117; }
-    if op == 9 { return 111; }
+// Both expression words and asm spellings map to one operation set.
+// Register leaves restrict the available operations and physical registers.
+// The encoding and its independent inverse are shared with buffer kernels.
+fn vector_kind(op:i64)->i64 {
+    if op == 0 { return BUF_PSUBUSW; } // sub_sat
+    if op == 1 { return BUF_PADDUSW; } // add_sat
+    if op == 2 { return BUF_PSUBW; } // sub_wrap
+    if op == 3 { return BUF_PADDW; } // add_wrap
+    if op == 4 { return BUF_PMULLW; } // mul_lo
+    if op == 5 { return BUF_PAND; } // and_bits
+    if op == 6 { return BUF_POR; } // or_bits
+    if op == 7 { return BUF_PXOR; } // xor_bits
+    if op == 8 { return BUF_PCMPEQW; } // eq_words
+    if op == 9 { return BUF_MOVE; }
     return -1;
 }
-
-fn vector_emit(op:i64, dst:i64, src:i64)->i64 {
-    if op < 0 || op >= 10 || dst < 0 || dst >= 6 || src < 0 || src >= 6 { return -1; }
-    return vector_byte(sse_code(op),dst,src);
+fn leaf_vector(op:i64)->bool {
+    return (op >= BUF_MOVE && op <= BUF_PMULLW) || op == BUF_POR || op == BUF_PAND ||
+           (op >= BUF_PSRLW && op <= BUF_PSLLW);
 }
-fn vector_byte(code:i64,dst:i64,src:i64)->i64 {
-    if code < 0 || dst < 0 || dst >= 6 || src < 0 || src >= 6 { return -1; }
-    if dst != 0 {
-        let changed:i64 = put(C_OTHER_XMM_WRITES, 1);
-    }
-    var ignored:i64 = x64_byte(102);
-    ignored = x64_byte(15);
-    ignored = x64_byte(code);
-    return x64_byte(192 | (physical_xmm(dst) << 3) | physical_xmm(src));
-}
-
-// Packed shifts have an opcode extension in the ModRM reg field.
-// All three source forms share the immediate and liveness checks.
-fn shift_word(group:i64, dst:i64, count:i64)->i64 {
-    if dst < 0 || dst >= 6 || (group != 2 && group != 4 && group != 6) || count < 0 || count > 255 { return -1; }
-    var ignored:i64 = 0;
-    if dst != 0 { ignored = put(C_OTHER_XMM_WRITES,1); }
-    ignored = x64_byte(102);
-    ignored = x64_byte(15);
-    ignored = x64_byte(113);
-    ignored = x64_byte(192 | (group << 3) | physical_xmm(dst));
-    return x64_byte(count);
+fn vector_emit(op:i64,dst:i64,src:i64,imm:i64)->i64 {
+    if !leaf_vector(op) || dst < 0 || dst >= N_IR_XMM || src < 0 || src >= N_IR_XMM { return -1; }
+    if dst != 0 { let changed:i64 = put(C_OTHER_XMM_WRITES,1); }
+    return x64_simd(BufferOp(op,physical_xmm(dst),physical_xmm(src),imm));
 }
 
 fn shift_count()->i64 {
@@ -68,20 +49,6 @@ fn value_kernel(base:i64,ty:i64)->i64 {
     return 0;
 }
 
-fn vector_opcode(b:i64)->i64 {
-    if b == 217 { return 0; }
-    if b == 221 { return 1; }
-    if b == 249 { return 2; }
-    if b == 253 { return 3; }
-    if b == 213 { return 4; }
-    if b == 219 { return 5; }
-    if b == 235 { return 6; }
-    if b == 239 { return 7; }
-    if b == 117 { return 8; }
-    if b == 111 { return 9; }
-    return -1;
-}
-
 fn vector_instruction(mode:i64)->i64 {
     let at:i64 = here();
     var op:i64 = 0;
@@ -90,7 +57,7 @@ fn vector_instruction(mode:i64)->i64 {
     var ignored:i64 = 0;
     if mode == 2 {
         let shift:i64 = word_range(at,K_WORD_SHIFT_ASM,K_WORD_SHIFT_ASM+2);
-        op = word_range(at, 47, 56) - 47;
+        op = vector_kind(word_range(at,47,56)-47);
         if op < 0 && shift < 0 { return fail_at(322, at); }
         ignored = advance();
         dst = word_range(here(), 41, 46) - 41;
@@ -100,7 +67,7 @@ fn vector_instruction(mode:i64)->i64 {
             let immediate:i64 = shift_count();
             if immediate < 0 { return immediate; }
             if get(xmm_live(dst)) == 0 { return fail_at(321,at); }
-            if shift_word(2*(shift-K_WORD_SHIFT_ASM+1),dst,immediate) < 0 { return fail_at(405,at); }
+            if vector_emit(BUF_PSRLW+shift-K_WORD_SHIFT_ASM,dst,dst,immediate) < 0 { return fail_at(405,at); }
             return 0;
         }
         src = word_range(here(), 41, 46) - 41;
@@ -119,11 +86,11 @@ fn vector_instruction(mode:i64)->i64 {
             let amount:i64 = kind()-1000;
             if amount < 0 || amount > 255 { return fail_at(322,here()); }
             ignored = advance();
-            if shift_word(group,dst,amount) < 0 { return fail_at(405,at); }
+            if vector_emit(buf_decoded_op(102,113,group),dst,dst,amount) < 0 { return fail_at(405,at); }
             return 0;
         }
-        op = vector_opcode(kind() - 1000);
-        if op < 0 { return fail_at(322, here()); }
+        op = buf_decoded_op(102,kind()-1000,0);
+        if !leaf_vector(op) || op >= BUF_PSRLW { return fail_at(322, here()); }
         ignored = advance();
         let modrm:i64 = kind() - 1000;
         if modrm < 192 || modrm > 255 { return fail_at(322, here()); }
@@ -132,11 +99,11 @@ fn vector_instruction(mode:i64)->i64 {
         if dst >= 6 || src >= 6 { return fail_at(321, here()); }
         ignored = advance();
     }
-    if !(op == 7 && dst == src) {
-        if (op != 9 && get(xmm_live(dst)) == 0) || get(xmm_live(src)) == 0 { return fail_at(321, at); }
+    if !(op == BUF_PXOR && dst == src) {
+        if (op != BUF_MOVE && get(xmm_live(dst)) == 0) || get(xmm_live(src)) == 0 { return fail_at(321, at); }
     }
     ignored = put(xmm_live(dst), 1);
-    if vector_emit(op, dst, src) < 0 { return fail_at(405, at); }
+    if vector_emit(op,dst,src,0) < 0 { return fail_at(405, at); }
     return 0;
 }
 

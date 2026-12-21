@@ -1,7 +1,7 @@
 // Stack and unwind rules are derived from the same frame declaration.
 // A frame row holds (start, end, count, size, prolog, saved[8], unwind).
 fn hs_frame_row(i:i64)->i64 {
-    return region_row(Region(H_UNWIND,256,16),i);
+    return region_row(Region(A_H_UNWIND,N_H_UNWIND,W_H_UNWIND),i);
 }
 fn hs_push(reg:i64, pop:bool)->i64 {
     if reg >= 8 { let prefix:i64 = hs_b(65); }
@@ -9,8 +9,8 @@ fn hs_push(reg:i64, pop:bool)->i64 {
     return hs_b(80+(reg & 7));
 }
 fn hs_frame()->i64 {
-    let id:i64 = get(H_FRAMES);
-    if id >= 255 || get(H_OPEN) != 0 { return hs_fail(); }
+    let id:i64 = get(C_H_FRAMES);
+    if id >= 255 || get(C_H_OPEN) != 0 { return hs_fail(); }
     let row_id:i64 = hs_frame_row(id);
     let name:i64 = hs_symbol();
     let slots:i64 = hs_natural(492);
@@ -35,11 +35,11 @@ fn hs_frame()->i64 {
     ignored = hs_alu(5,4,size);
     ignored = put(row_id+3,size);
     ignored = put(row_id+4,hs_addr()-get(row_id));
-    return put(H_OPEN,1);
+    return put(C_H_OPEN,1);
 }
 fn hs_close(returns:i64)->i64 {
-    if get(H_OPEN) != 1 { return hs_fail(); }
-    let id:i64 = get(H_FRAMES);
+    if get(C_H_OPEN) != 1 { return hs_fail(); }
+    let id:i64 = get(C_H_FRAMES);
     let slot:i64 = hs_frame_row(id);
     var ignored:i64 = 0;
     if returns == 1 {
@@ -52,8 +52,8 @@ fn hs_close(returns:i64)->i64 {
         ignored = hs_b(195);
     } else { ignored = hs_b(204); }
     ignored = put(slot+1,hs_addr());
-    ignored = put(H_OPEN,0);
-    return put(H_FRAMES,id+1);
+    ignored = put(C_H_OPEN,0);
+    return put(C_H_FRAMES,id+1);
 }
 
 fn hs_unwind_item(row_id:i64)->i64 {
@@ -65,7 +65,7 @@ fn hs_unwind_item(row_id:i64)->i64 {
     if size > 128 { count = count+1; }
     if size == 0 { bytes = 0; count = count-1; }
     var ignored:i64 = hs_align(4);
-    ignored = put(row_id+13,hs_rdata(get(H_OUT)));
+    ignored = put(row_id+13,hs_rdata(get(C_H_OUT)));
     ignored = hs_i(1 | (prolog << 8) | (count << 16));
     if size > 0 { ignored = hs_b(prolog); }
     if size > 0 && size <= 128 {
@@ -91,7 +91,7 @@ fn hs_unwind_item(row_id:i64)->i64 {
 
 fn hs_unwind()->i64 {
     var id:i64 = 0;
-    while id < get(H_FRAMES) {
+    while id < get(C_H_FRAMES) {
         if hs_unwind_item(hs_frame_row(id)) < 0 { return hs_fail(); }
         id = id+1;
     }
@@ -109,7 +109,7 @@ fn hs_unwind()->i64 {
     ignored = put(slot+10,14);
     ignored = put(slot+11,5);
     if hs_unwind_item(slot) < 0 { return hs_fail(); }
-    return put(H_UW,get(slot+13));
+    return put(C_H_UW,get(slot+13));
 }
 
 // Literal lines use backslash and two hexadecimal digits for one byte.
@@ -122,7 +122,7 @@ fn hs_hex_pair(p:i64)->i64 {
 }
 fn hs_string(wide:bool)->i64 {
     var p:i64 = hs_word();
-    let end:i64 = get(H_IN);
+    let end:i64 = get(C_H_IN);
     if p < 0 { return hs_fail(); }
     var ignored:i64 = 0;
     while p < end {
@@ -143,7 +143,7 @@ fn hs_imports()->i64 {
     if hs_key() != 29675202228155507 { return hs_fail(); }
     let libraries:i64 = hs_natural(8);
     let total:i64 = hs_natural(256);
-    if get(H_KIND) == 2 {
+    if get(C_H_KIND) == 2 {
         if libraries != 0 || total != 0 { return hs_fail(); }
         return 0;
     }
@@ -164,7 +164,7 @@ fn hs_imports()->i64 {
         if hs_key() != 6581356 { return hs_fail(); }
         let desc:i64 = table+20*i;
         ignored = hs_dword(desc,hs_rdata(names+slot*8));
-        ignored = hs_dword(desc+12,hs_rdata(get(H_OUT)));
+        ignored = hs_dword(desc+12,hs_rdata(get(C_H_OUT)));
         ignored = hs_dword(desc+16,hs_rdata(iat+slot*8));
         ignored = hs_string(false);
         ignored = hs_b(0);

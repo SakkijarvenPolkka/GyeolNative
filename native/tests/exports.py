@@ -1,10 +1,9 @@
 """Freestanding contract, ELF and decoder tests. No external compiler."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from shutil import copyfile
 import json, struct, sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,host,suffix,invoke
+from variants import copy_compiler,root,cc,host,suffix,invoke
 
 count=0
 def check(ok,why):
@@ -12,7 +11,7 @@ def check(ok,why):
     if not ok: raise AssertionError(why)
     count+=1
 
-def validate_elf(data,report,verified=frozenset(),*,pcm=frozenset()):
+def validate_elf(data,report,verified=frozenset(),*,pcm=frozenset(),lanes=None,results=None):
     """Parse ELF independently and bind reports by symbol, offset and length."""
     h=struct.unpack_from('<16sHHIQQQIHHHHHH',data)
     check(h[:6]==(b'\x7fELF\x02\x01\x01'+bytes(9),1,62,1,0,0),h)
@@ -54,6 +53,25 @@ def validate_elf(data,report,verified=frozenset(),*,pcm=frozenset()):
             check(spec['paths']==[16,4] and spec['domainBits']==16 and spec['casesPerPath']==65536,spec)
             check(spec['independentPixels'] is True and spec['independentChannels'] is True,spec)
             check(spec['evidence']=='decoded-sse2',spec)
+        elif results and f['symbol'] in results:
+            spec=f['spec']
+            check(f['arithmetic']=='exhaustive' and spec['domain']=='inputRanges',f)
+            check(spec['evidence']=='decoded-x86-64' and spec['cases']==results[f['symbol']],spec)
+            cases=1
+            for i,r in enumerate(f['inputRanges']):
+                check(r['argument']==i and -32768<=r['min']<=r['max']<65536,r)
+                cases*=r['max']-r['min']+1
+            check(cases==spec['cases'],spec)
+        elif lanes and f['symbol'] in lanes:
+            layout,bits=lanes[f['symbol']]
+            spec=f['spec']
+            word=8 if layout.startswith('u8') else 16
+            group=int(layout.split('x')[1]) if 'x' in layout else 1
+            check(f['arithmetic']=='exhaustive' and spec['layout']==layout,f)
+            check(spec['laneBits']==word and len(spec['lanes'])==group,spec)
+            check(spec['paths']==[16,group*word//8] and spec['domainBits']==bits,spec)
+            check(spec['casesPerPath']==1<<bits and spec['evidence']=='decoded-sse2',spec)
+            check(spec['independentGroups'] is True and len(spec['inputLaneMasks'])==group,spec)
         else:
             check(f['arithmetic']=='unverified' and 'spec' not in f,f)
         prev=start+size
@@ -158,8 +176,18 @@ if __name__=='__main__':
                    ('psrlq','660f73d7'),('psllq','660f73f7'),('pshuflw','f20f70ff'),('pshufhw','f30f70ff')]:
         args='xmm7,xmm7' if op.startswith('pshuf') else 'xmm7'
         s=kernel('loop 16 {ld v128 xmm7,p,0; %s %s,255; st v128 p,0,xmm7;}'%(op,args),True)
+        # A logical shift by 255 destroys every input bit. The encoding
+        # remains legal, but it cannot discharge a data-dependent SIMD claim.
+        cleared=op in ('psrlw','psllw','psrlq','psllq')
+        if cleared:
+            rejected=artifact(s,err='S324')
+            check(rejected['contractFailure']['reason']=='loop_requires_vector_path',rejected)
+            s=kernel('loop 16 {ld v128 xmm7,p,0; %s %s,255; st v128 p,0,xmm7;}'%(op,args))
         r=json.loads(artifact(s,'proof'))['exports'][0]
-        check(enc+'ff' in r['hex'] and r['proof']['vectorLoops']==1,r)
+        check(enc+'ff' in r['hex'] and r['proof']['vectorLoops']==int(not cleared),r)
+        s=kernel('loop 16 {ld v128 xmm7,p,0; %s %s,1; st v128 p,0,xmm7;}'%(op,args),True)
+        r=json.loads(artifact(s,'proof'))['exports'][0]
+        check(enc+'01' in r['hex'] and r['proof']['vectorLoops']==1,r)
     # Loading a single dword, a copy or a syntactic no-op is insufficient.
     for op in ('psrlw xmm0,0','psllq xmm0,0','pshufhw xmm0,xmm0,228',
                'por xmm0,xmm0','pand xmm0,xmm0','pavgb xmm0,xmm0','movdqa xmm0,xmm0'):
@@ -204,10 +232,7 @@ if __name__=='__main__':
     # Build one isolated diagnostic compiler. Damage the finished object
     # after encoding, with individual budgets selecting each corruption.
     tree=work/'variant';tree.mkdir()
-    for group in ('sources','inputs'):
-        for path in (root/'platform'/(group+'.txt')).read_text('ascii').splitlines():
-            (tree/path).parent.mkdir(exist_ok=True)
-            copyfile(root/path,tree/path)
+    copy_compiler(tree)
     file=tree/'src/machine.gy'
     buf=file.read_text('ascii')
     tag='let symbols:i64 = obj_layout(n);'
@@ -222,12 +247,12 @@ if __name__=='__main__':
        (code.index(bytes.fromhex('f20f70'))+4,253,'pshuflw','unexpected_instruction'),
        (code.index(bytes.fromhex('0f83'))+2,1,'jae rel32','branch_target'),
        (len(code)-1,144,'unclassified','unexpected_instruction')]
-    body=tag+'\n    let budget:i64 = get(obj_meta(0)+OBJ_LIMIT);\n'
+    body=tag+'\n    let budget:i64 = get(obj_meta(export_id(0))+OBJ_LIMIT);\n'
     for i,(off,byte,_,_) in enumerate(changes):
-        body+='    if budget == %d { x = obj_put(%d,(output_at(%d) & 4294967040) | %d); }\n'%(400+i,64+off,64+off,byte)
+        body+='    if budget == %d { x = obj_put(%d,(section_word(%d) & 4294967040) | %d); }\n'%(400+i,64+off,64+off,byte)
     body+='    if budget == 411 { x = obj_put(symbols+40,1); }\n'
-    body+='    if budget == 412 { x = obj_put(output_at(40)+72,7); }\n'
-    body+='    if budget == 413 { x = obj_put(output_at(40)+96,1); }\n'
+    body+='    if budget == 412 { x = obj_put(section_word(40)+72,7); }\n'
+    body+='    if budget == 413 { x = obj_put(section_word(40)+96,1); }\n'
     body+='    if budget == 414 { x = obj_put(16,4063234); }\n'
     body+='    if budget == 415 { x = obj_put(symbols+48,1); }\n'
     file.write_bytes(buf.replace(tag,body).encode('ascii'))
@@ -257,7 +282,16 @@ if __name__=='__main__':
     for i,(_,_,instruction,reason) in enumerate(changes):
         s=row.replace('max_bytes: 320','max_bytes: %d'%(400+i))
         for verb in ('object','header','proof'):
-            r=artifact(s,verb,'S324',variant)
+            # A legal shuffle that changes arithmetic now fails on its
+            # first affected store. With no @spec the separate lowering
+            # check must still reject the changed immediate itself.
+            if instruction=='pshuflw':
+                diag=artifact(s,verb,'S324',variant)['contractFailure']
+                check(diag['reason']=='spec_dependency' and diag['instruction']=='movdqu',diag)
+                plain=s[s.index('@machine_contract'):]
+                r=artifact(plain,verb,'S324',variant)
+            else:
+                r=artifact(s,verb,'S324',variant)
             detail=r['contractFailure']
             check(detail['reason']==reason and detail['instruction']==instruction and detail['byteWindow'],r)
             check(0<=r['span']['start']<r['span']['end']<=len(s),r)

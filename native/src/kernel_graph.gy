@@ -21,6 +21,7 @@ const KG_REG = 8;
 const KG_PIN = 9;
 const KG_SEEN = 10;
 const KG_NEXT = 11;
+const KG_LITERAL = 12;
 
 // State is per kernel, including during inline expansion.
 const KG_COUNT = 0;
@@ -67,6 +68,10 @@ fn kg_bind(t:i64,value:i64)->i64 {
     return put(s+KG_NAMES,count+1);
 }
 fn kg_commutes(op:i64)->bool {
+    if op >= KG_INT {
+        let ir:i64 = op-KG_INT;
+        return ir == IR_ADD || ir == IR_MUL || ir == IR_AND || ir == IR_OR || ir == IR_XOR;
+    }
     return op == BUF_PXOR || op == BUF_PCMPEQW || op == BUF_PADDW || op == BUF_PADDUSW ||
            op == BUF_PMULLW || op == BUF_PMULHUW || op == BUF_POR || op == BUF_PAND || op == BUF_PADDSW || op == BUF_PMULHW;
 }
@@ -102,12 +107,13 @@ fn kg_intern(expr:KernelExpr,site:i64)->i64 {
     x = put(p+KG_IMM,imm);
     x = put(p+KG_SITE,site);
     x = put(p+KG_UNIFORM,0);
-    if op != KG_ARG && op != KG_INPUT_VALUE && kg_uniform(a) && kg_uniform(b) {
+    if op < KG_INT && op != KG_ARG && op != KG_INPUT_VALUE && kg_uniform(a) && kg_uniform(b) {
         x = put(p+KG_UNIFORM,1);
     }
     x = put(p+KG_EDGES,0);
     x = put(p+KG_SEEN,0);
     x = put(p+KG_REG,-1);
+    x = put(p+KG_LITERAL,-1);
     x = put(p+KG_PIN,0);
     x = put(s+KG_COUNT,n+1);
     return p;
@@ -139,22 +145,14 @@ fn kg_begin(base:i64,row:i64)->i64 {
 // The register-only ABI supports a subset of the slice operations.
 fn kg_opcode(t:i64)->i64 {
     let word:i64 = word_range(t,57,65);
-    if word == 57 { return BUF_PSUBUSW; } // sub_sat
-    if word == 58 { return BUF_PADDUSW; } // add_sat
-    if word == 59 { return BUF_PSUBW; } // sub_wrap
-    if word == 60 { return BUF_PADDW; } // add_wrap
-    if word == 61 { return BUF_PMULLW; } // mul_lo
-    if word == 62 { return BUF_PAND; } // and_bits
-    if word == 63 { return BUF_POR; } // or_bits
-    if word == 64 { return BUF_PXOR; } // xor_bits
-    if word == 65 { return BUF_PCMPEQW; } // eq_words
+    if word >= 0 { return vector_kind(word-57); }
     let shift:i64 = word_range(t,K_WORD_SHIFT_EXPR,K_WORD_SHIFT_EXPR+2);
     if shift >= 0 { return BUF_PSRLW+shift-K_WORD_SHIFT_EXPR; }
     return -1;
 }
 fn kg_expr(depth:i64)->i64 {
     let t:i64 = here();
-    if depth > 32 { return fail_at(325,t); }
+    if depth > 32 { return fail_at(402,t); }
     if !take(1) { return fail_at(204,t); }
     if !take(40) {
         let value:i64 = kg_find(t);
@@ -166,15 +164,21 @@ fn kg_expr(depth:i64)->i64 {
     if row != 0 {
         let key:i64 = obj_key(t);
         if key == KM_SPLAT { return km_input(t,key); }
-        if get(row+OBJ_ELEMENT) == 2 {
+        let shape:i64 = get(row+OBJ_MAP);
+        if km_lanes(shape) > 1 {
+            if key == KM_LANE { return km_input(t,key); }
+            if key == KM_SHUFFLE { op = KG_SHUFFLE; }
+        }
+        if km_size(shape) == 1 {
+            if key == KM_WIDEN { return km_input(t,key); }
+        } else {
             if key == KM_LOAD { return km_input(t,key); }
+        }
+        if key == KM_MUL_HI { op = BUF_PMULHUW; }
+        if shape % KM_FIELDS == KM_SIGNED {
             if op == BUF_PADDUSW { op = BUF_PADDSW; }
             if op == BUF_PSUBUSW { op = BUF_PSUBSW; }
-            if key == KM_MUL_HI { op = BUF_PMULHW; }
-        } else {
-            if key == KM_WIDEN || key == KM_LANE { return km_input(t,key); }
-            if key == KM_SHUFFLE { op = KG_SHUFFLE; }
-            if key == KM_MUL_HI { op = BUF_PMULHUW; }
+            if op == BUF_PMULHUW { op = BUF_PMULHW; }
         }
     }
     if op < 0 { return fail_at(306,t); }
@@ -196,7 +200,7 @@ fn kg_expr(depth:i64)->i64 {
 }
 fn kg_parse(base:i64,row:i64)->i64 {
     var x:i64 = kg_begin(base,row);
-    let bytes:bool = row != 0 && get(row+OBJ_ELEMENT) == 4;
+    let bytes:bool = row != 0 && km_size(get(row+OBJ_MAP)) == 1;
     if x < 0 { return x; }
     while take(301) {
         let name:i64 = here();
@@ -206,7 +210,7 @@ fn kg_parse(base:i64,row:i64)->i64 {
                 if !word_is(here(),38) { return fail_at(320,here()); }
             } else {
                 let spelling:i64 = obj_key(here());
-                if (bytes && spelling != KM_U16X4) || (!bytes && spelling != KM_I16) { return fail_at(358,here()); }
+                if kind() != 1 || km_shape(spelling) != km_work_type(get(row+OBJ_MAP)) { return fail_at(358,here()); }
             }
             x = advance();
         }
@@ -227,6 +231,77 @@ fn kg_parse(base:i64,row:i64)->i64 {
     return result;
 }
 
+// Resolve ties by structural order, never by the first spelling interned
+// by a dead let. Before allocation KG_REG is a temporary dense rank and
+// KG_LEFTOVER the Sethi-Ullman number. Both fields are reset before use.
+fn kg_rank(p:i64)->i64 {
+    if p == 0 { return 0; }
+    return get(p+KG_REG);
+}
+fn kg_before(a:i64,b:i64)->bool {
+    let weight:i64 = get(a+KG_LEFTOVER)-get(b+KG_LEFTOVER);
+    if weight != 0 { return weight > 0; }
+    if kg_uniform(a) != kg_uniform(b) { return !kg_uniform(a); }
+    let op:i64 = get(a+KG_OP)-get(b+KG_OP);
+    if op != 0 { return op < 0; }
+    let imm:i64 = get(a+KG_IMM)-get(b+KG_IMM);
+    if imm != 0 { return imm < 0; }
+    let left:i64 = kg_rank(get(a+KG_LEFT))-kg_rank(get(b+KG_LEFT));
+    if left != 0 { return left < 0; }
+    return kg_rank(get(a+KG_RIGHT)) < kg_rank(get(b+KG_RIGHT));
+}
+fn kg_mark(root:i64)->i64 {
+    let n:i64 = get(kg_state()+KG_COUNT);
+    var x:i64 = 0;
+    var i:i64 = 0;
+    while i < n {
+        let node:i64 = kg_node(i);
+        let a:i64 = get(node+KG_LEFT);
+        let b:i64 = get(node+KG_RIGHT);
+        var demand:i64 = 1;
+        if a != 0 { demand = get(a+KG_LEFTOVER); }
+        if b != 0 && a != b {
+            let right:i64 = get(b+KG_LEFTOVER);
+            if right == demand { demand = demand+1; }
+            else { if right > demand { demand = right; } }
+            if kg_commutes(get(node+KG_OP)) && kg_rank(b) < kg_rank(a) {
+                x = put(node+KG_LEFT,b);
+                x = put(node+KG_RIGHT,a);
+            }
+        }
+        x = put(node+KG_LEFTOVER,demand);
+        var rank:i64 = 1;
+        var j:i64 = 0;
+        while j < i {
+            if kg_before(kg_node(j),node) { rank = rank+1; }
+            j = j+1;
+        }
+        j = 0;
+        while j < i {
+            let prev:i64 = kg_node(j);
+            if kg_rank(prev) >= rank { x = put(prev+KG_REG,kg_rank(prev)+1); }
+            j = j+1;
+        }
+        x = put(node+KG_REG,rank);
+        i = i+1;
+    }
+    return kg_reorder(root,0);
+}
+fn kg_reorder(root:i64,reverse:i64)->i64 {
+    var i:i64 = 0;
+    var x:i64 = 0;
+    while i < get(kg_state()+KG_COUNT) {
+        let p:i64 = kg_node(i);
+        x = put(p+KG_EDGES,0);
+        x = put(p+KG_SEEN,0);
+        x = put(p+KG_PIN,0);
+        x = put(p+KG_REG,-1);
+        x = put(p+KG_LEFTOVER,0);
+        i = i+1;
+    }
+    return kg_schedule(root,reverse);
+}
+
 // Count edges only from reachable definitions. Repeated operands of a
 // single instruction count twice. A loop-invariant child used by a loop
 // is pinned through the whole function, including every tail iteration.
@@ -241,7 +316,7 @@ fn kg_edge(p:i64,pin:bool)->i64 {
 // constants. Nodes are interned only after their children, so a node on
 // the active path cannot be visited again. KG_NEXT holds a parent while
 // descending and a schedule link once the node is complete.
-fn kg_mark(root:i64)->i64 {
+fn kg_schedule(root:i64,reverse:i64)->i64 {
     var x:i64 = kg_edge(root,true);
     x = put(root+KG_NEXT,0);
     var p:i64 = root;
@@ -251,7 +326,9 @@ fn kg_mark(root:i64)->i64 {
         if phase < 2 {
             x = put(p+KG_SEEN,phase+1);
             var child:i64 = get(p+KG_LEFT);
-            if phase != 0 { child = get(p+KG_RIGHT); }
+            // Scheduling the right subtree first never reverses the instruction.
+            // Only the separate canonicalizer exchanges commutative operands.
+            if (phase != 0) != (reverse == -1 || reverse == p) { child = get(p+KG_RIGHT); }
             if child != 0 {
                 x = kg_edge(child,!kg_uniform(p));
                 if get(child+KG_SEEN) == 0 {

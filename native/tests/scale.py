@@ -41,6 +41,11 @@ def unwind(data,expected):
     # Record range, export count, sort order and non-overlap in .pdata.
     u=lambda p:struct.unpack_from('<I',data,p)[0]
     assert data[:2]==b'MZ' and u(292)%12==0
+    # Extended output reserves virtual address space for the possible
+    # exception ranges but only stores records that belong to this image.
+    assert u(488)==(u(292)+511)//512*512,(expected,u(488),u(292))
+    assert u(492)+u(488)==u(532)
+    assert not any(data[u(492)+u(292):u(532)])
     entries=[struct.unpack_from('<III',data,u(492)+i*12) for i in range(u(292)//12)]
     assert all(s<e and uw!=0 for s,e,uw in entries)
     assert all(a[1]<=b[0] for a,b in zip(entries,entries[1:]))
@@ -54,17 +59,30 @@ def unwind(data,expected):
 with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
     work=Path(temp)
     tree={}
-    for n in (255,256,257,512,1024):
+    for n in (255,256,257,512,1024,1025,2048,2049,4097,8193):
         text=flat(n)
         file=build(text)
         output(file,expected=[n])
         pe=file if win else build(text,target='windows-x64')
         tree[n]=unwind(pe.read_bytes(),n) if n>256 else n
-        if n==1024:
+        if n==8193:
             assert file.read_bytes()==build(text).read_bytes()
             fingerprint=hashlib.sha256(file.read_bytes()).hexdigest()
-    build(flat(1025),'S406')
-    build(flat(1024)+'fn f1023()->i64{return 7;}','S301')
+    build(flat(8193)+'fn f8192()->i64{return 7;}','S301')
+    # Short relative names keep the command within the Windows argv limit.
+    names=[f'm{i}.gy' for i in range(513)]
+    for i,name in enumerate(names):
+        source=f'fn u{i}()->i64{{return {i};}}'
+        if i==0: source='fn main()->i64{return u64()+u128()+u256()+u512();}'
+        (work/name).write_bytes((b'\xef\xbb\xbf' if i%2==0 else b'')+source.encode())
+    joined=work/('many'+suffix)
+    run(cc,'build-many','-o',joined,*names)
+    output(joined,expected=[960])
+    last=b'\xef\xbb\xbf// \xe2\x98\x83\nfn u512()->i64{return false;}'
+    (work/names[-1]).write_bytes(last)
+    err=json.loads(run(cc,'check-many',*names,code=1).stdout)
+    assert (err['code'],err['fileIndex'])==('S305',len(names)),err
+    assert last[err['span']['start']:err['span']['end']]==b'false',err
     # A very long DAG needs guards regardless of cycle detection.
     output(build(chain(270)),expected=[73])
     trap(build(chain(1024)),'R004')
@@ -109,4 +127,4 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
  for i in 0..10 {if i==1 {continue;} if i==5 {break;} s+=weighted(1,2,3,4,5,6,7,8);}
  return s;}'''
     output(build(nested),expected=[816])
-    print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=8,deepDag='R004',image1024=fingerprint)))
+    print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=8,deepDag='R004',image8193=fingerprint,sourceFiles=len(names))))
