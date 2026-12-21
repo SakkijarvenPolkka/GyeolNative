@@ -49,7 +49,7 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     cc.write_bytes(seed.read_bytes())
     if not win: cc.chmod(0o755)
     version=run(cc,'--version')
-    check(version==b'0.2.0-preview.19-dev',version)
+    check(version==b'0.2.0-preview.20-dev',version)
     expected=digest(cc)
     for gen in (1,2,3):
         out=w/('native-'+str(gen)+suffix)
@@ -105,8 +105,11 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     abi.write_bytes(data)
     table=w/'platform/targets.gyt'
     raw=table.read_bytes()
-    for damaged in (raw.replace(b'op 2 48f7d8',b'op 2 48f7d9',1),
-                    raw.replace(b'sha256 982e',b'sha256 082e',1)):
+    # Both a changed entry and a corrupt digest must fail. Retired opcode
+    # directives must also fail, even when no generated code refers to one.
+    for damaged in (raw.replace(b'shape 0 85592 36352 1163 ',b'shape 0 85592 36352 1164 ',1),
+                    raw.replace(b'sha256 66e9',b'sha256 06e9',1),
+                    raw+b'\nop 2 48f7d8\n'):
         check(damaged!=raw,'digest fixture')
         table.write_bytes(damaged)
         build(cc,bad,code='S508')

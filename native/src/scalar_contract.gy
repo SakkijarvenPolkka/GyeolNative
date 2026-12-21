@@ -1,10 +1,8 @@
 // Ordinary Gyeol expressions use the application's IR and the same live
 // graph, scheduler and register allocator as the SIMD operators. Only the
 // target register bank, instruction selection and ABI adaptation differ.
-const KG_INT = 256;
 const SC_RETURN = 3;
 const SC_CASES = 65536;
-const SC_LITERAL = 100;
 
 fn sc_operator(op:i64)->bool {
     return op == IR_ADD || op == IR_SUB || op == IR_MUL ||
@@ -54,7 +52,7 @@ fn sc_wrapper(id:i64)->i64 {
     var x:i64 = 0;
     if get(signature(id)+1) == 3 { x = x64_rr(137,2,7); }
     x = x64_rr(137,7,3);
-    return finish_wrapper(id,emit(16,0));
+    return finish_wrapper(id,x64_branch(-2));
 }
 fn sc_argument(row:i64,index:i64,site:i64)->i64 {
     if (get(row+OBJ_RANGES) & (1 << index)) == 0 { return 0; }
@@ -76,69 +74,17 @@ fn sc_test(row:i64,index:i64)->i64 {
     return x64_le(get(row+OBJ_RANGE_HIGH+index)-low,4);
 }
 
-// The checked IR has been completed before this traversal. Its temporary
-// constant facts can now hold the canonical node for each IR definition.
-fn sc_value(i:i64)->i64 {
-    if i == 0 { return 0; }
-    return get(ir_value(i));
-}
-fn sc_graph(base:i64)->i64 {
-    let s:i64 = kg_state();
-    var x:i64 = kg_begin(base,0);
-    if x < 0 { return x; }
-    var i:i64 = 0;
-    while i < get(base+1) {
-        x = put(ir_local(i),kg_node(i));
-        i = i+1;
-    }
-    i = 1;
-    while i <= get(C_IR_COUNT) {
-        let ins:IRInst = ir_node(i);
-        let info:IRInfo = ir_info(i);
-        let t:i64 = info.site;
-        let a:i64 = sc_value(ins.left);
-        var v:i64 = 0;
-        if ins.ty != 1 { return fail_at(350,t); }
-        if ins.op == IR_RETURN {
-            if a <= 0 || i != get(C_IR_COUNT) { return fail_at(350,t); }
-            x = put(s+KG_RETURN,t);
-            if get(a+KG_OP) != KG_ARG {
-                x = put(obj_meta(get(C_ACTIVE_FN))+OBJ_RESULT,get(a+KG_SITE));
-            }
-            return ka_schedule_leaf(base,a);
-        }
-        if ins.op == IR_BIND {
-            v = a;
-            x = put(ir_local(ins.data),v);
-        } else if ins.op == IR_READ {
-            v = get(ir_local(ins.data));
-        } else if ins.op == IR_CONST {
-            v = kg_intern(KernelExpr(KG_INT+IR_CONST,0,0,ins.data),t);
-        } else if ins.op == IR_NEG || ins.op == IR_INVERT {
-            var literal_value:i64 = 0;
-            var op:i64 = IR_SUB;
-            if ins.op == IR_INVERT { literal_value = -1; op = IR_XOR; }
-            let literal_node:i64 = kg_intern(KernelExpr(KG_INT+IR_CONST,0,0,literal_value),t);
-            v = kg_intern(KernelExpr(KG_INT+op,literal_node,a,0),t);
-        } else if sc_operator(ins.op) {
-            v = kg_intern(KernelExpr(KG_INT+ins.op,a,sc_value(ins.right),0),t);
-        } else { return fail_at(350,t); }
-        if v < 0 { return v; }
-        if v == 0 { return fail_at(350,t); }
-        x = put(ir_value(i),v);
-        i = i+1;
-    }
-    return fail_at(350,get(base));
-}
 fn sc_body(id:i64)->i64 {
     let base:i64 = signature(id);
     let row:i64 = obj_meta(id);
     var x:i64 = put(C_IR_MODE,1);
     x = ir_begin(id);
+    x = kg_begin(base,0);
+    if x < 0 { return x; }
     x = put(C_BLOCK_DEPTH,1);
     var i:i64 = 0;
     while i < get(base+1) {
-        x = ir_clear_local(i);
+        x = put(ir_local(i),i+1);
         i = i+1;
     }
     while take(301) {
@@ -151,12 +97,15 @@ fn sc_body(id:i64)->i64 {
     if ty < 0 { return ty; }
     if ty != 1 { return mismatch(ret+1,1,ty,0); }
     if !terminator() || kind() != 125 { return fail_at(350,here()); }
-    x = ir_return(ret,ty);
-    if get(C_IR_TRUNCATED) != 0 || x <= 0 { return fail_at(359,ret); }
+    let result:i64 = get(C_IR_LAST);
+    if get(C_IR_TRUNCATED) < 0 { return get(C_IR_TRUNCATED); }
+    if get(C_IR_TRUNCATED) != 0 || result <= 0 { return fail_at(359,ret); }
     x = put(C_IR_MODE,0);
     x = put(C_BLOCK_DEPTH,0);
+    x = put(kg_state()+KG_RETURN,ret);
     x = put(row+OBJ_RESULT,ret);
-    x = sc_graph(base);
+    if get(ir_addr(result)) != IR_ARG { x = put(row+OBJ_RESULT,get(ir_addr(result)+7)); }
+    x = ka_schedule_leaf(base,result);
     if x < 0 { return x; }
     x = obj_b(195);
     return 0;
@@ -171,33 +120,18 @@ fn sc_register(r:i64)->i64 {
     if r == SC_RETURN { return 0; }
     return r+4;
 }
-fn sc_emit(insn:BufferOp,t:i64)->i64 {
-    let dst:i64 = sc_register(insn.dst);
-    let src:i64 = sc_register(insn.src);
-    if insn.kind == BUF_MOVE { return x64_rr(137,dst,src); }
-    let op:i64 = insn.kind-KG_INT;
+fn sc_emit(op:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
+    if op == IR_MOVE { return x64_rr(137,dst,src); }
     var x:i64 = 0;
     if op == IR_CONST {
-        if insn.imm >= -2147483648 && insn.imm <= 2147483647 {
+        if imm >= -2147483648 && imm <= 2147483647 {
             x = x64_rr(199,dst,0);
-            return x64_le(insn.imm,4);
+            return x64_le(imm,4);
         }
-        x = x64_byte(72 | (dst >> 3));
-        x = x64_byte(184+(dst & 7));
-        return x64_le(insn.imm,8);
+        return x64_movabs(dst,imm);
     }
-    if op == IR_ADD { return x64_rr(1,dst,src); }
-    if op == IR_SUB { return x64_rr(41,dst,src); }
-    if op == IR_AND { return x64_rr(33,dst,src); }
-    if op == IR_OR { return x64_rr(9,dst,src); }
-    if op == IR_XOR { return x64_rr(49,dst,src); }
-    if op == IR_MUL {
-        x = x64_byte(72 | ((dst >> 3) << 2) | (src >> 3));
-        x = x64_byte(15);
-        x = x64_byte(175);
-        return x64_byte(192 | ((dst & 7) << 3) | (src & 7));
-    }
-    return fail_at(350,t);
+    if !sc_operator(op) { return fail_at(350,t); }
+    return x64_select(IRInst(op,0,0,0,IR_I64),dst,src,0,t);
 }
 
 // Verification starts again from the physical System V registers. Never
@@ -236,71 +170,30 @@ fn sc_literal(value:i64)->i64 {
 fn sc_reg_allowed(r:i64)->bool {
     return r == 0 || r == 2 || r == 6 || r == 7 || r == 8 || r == 9;
 }
-fn sc_decode(at:i64,stop:i64,arithmetic:bool)->i64 {
-    if at+3 > stop { return -1; }
-    let rex:i64 = emitted_byte(at);
-    if rex < 72 || rex > 77 || (rex & 2) != 0 { return -1; }
-    var op:i64 = emitted_byte(at+1);
-    var next:i64 = at+2;
-    var dst:i64 = 0;
+fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
+    if !sc_reg_allowed(v.dst) { return false; }
     var value:i64 = 0;
     var origin:i64 = at;
-    var width:i64 = 0;
-    if op >= 184 && op <= 191 {
-        if (rex & 4) != 0 { return -1; }
-        dst = op-184+(rex & 1)*8;
-        width = 8;
+    if v.kind == MD_WIDE+MD_IMM {
+        if arithmetic { value = sc_literal(v.imm); }
     } else {
-        if op == 15 {
-            if at+4 > stop || emitted_byte(next) != 175 { return -1; }
-            next = next+1;
-        }
-        let mode:i64 = emitted_byte(next);
-        if mode < 192 { return -1; }
-        next = next+1;
-        let reg:i64 = ((mode >> 3) & 7)+(rex & 4)*2;
-        dst = (mode & 7)+(rex & 1)*8;
-        if op == 199 {
-            if reg != 0 { return -1; }
-            width = 4;
+        if !sc_reg_allowed(v.src) { return false; }
+        let rhs:i64 = get(sc_slot(v.src));
+        if rhs < 0 { return false; }
+        if v.kind == MD_WIDE+MD_MOV {
+            value = rhs;
+            let prior:i64 = get(sc_slot(v.src)+1);
+            if prior >= 0 { origin = prior; }
         } else {
-            var src:i64 = reg;
-            var kind_id:i64 = 0;
-            if op == 15 { src = dst; dst = reg; kind_id = IR_MUL; }
-            if op == 1 { kind_id = IR_ADD; }
-            if op == 41 { kind_id = IR_SUB; }
-            if op == 33 { kind_id = IR_AND; }
-            if op == 9 { kind_id = IR_OR; }
-            if op == 49 { kind_id = IR_XOR; }
-            if !sc_reg_allowed(src) { return -1; }
-            let rhs:i64 = get(sc_slot(src));
-            if rhs < 0 { return -1; }
-            if op == 137 {
-                value = rhs;
-                let prior:i64 = get(sc_slot(src)+1);
-                if prior >= 0 { origin = prior; }
-            }
-            else {
-                if kind_id == 0 || !sc_reg_allowed(dst) { return -1; }
-                let lhs:i64 = get(sc_slot(dst));
-                if lhs < 0 { return -1; }
-                if arithmetic { value = sv_make(KG_INT+kind_id,lhs,rhs); }
-            }
+            if v.kind < MD_WIDE+MD_ADD || v.kind > MD_WIDE+MD_XOR { return false; }
+            let lhs:i64 = get(sc_slot(v.dst));
+            if lhs < 0 { return false; }
+            if arithmetic { value = sv_make(v.kind,lhs,rhs); }
         }
     }
-    if !sc_reg_allowed(dst) || next+width > stop { return -1; }
-    if width > 0 {
-        var i:i64 = 0;
-        while i < width {
-            value = value | (emitted_byte(next+i) << (8*i));
-            i = i+1;
-        }
-        if width == 4 { value = (value << 32) >> 32; }
-        if arithmetic { value = sc_literal(value); } else { value = 0; }
-    }
-    var saved:i64 = put(sc_slot(dst),value);
-    saved = put(sc_slot(dst)+1,origin);
-    return next+width;
+    var x:i64 = put(sc_slot(v.dst),value);
+    x = put(sc_slot(v.dst)+1,origin);
+    return true;
 }
 fn sc_verify(row:i64,at:i64)->i64 {
     let cases:i64 = get(row+SP_ELEMENT);
@@ -338,14 +231,14 @@ fn sc_report(row:i64)->i64 {
     if cases <= 0 || cases > SC_CASES || cases != get(row+SP_ELEMENT) { return obj_abort(); }
     var x:i64 = 0;
     // "],\"arithmetic\":\"exhaustive\",\"spec\":{\"result\":\""
-    x = obj_ascii(6713778946429252712); x = obj_ascii(7882834718765496866); x = obj_ascii(7311708762827617385); x = obj_ascii(8531262642075168869); x = obj_ascii(7143336259496338803); x = obj_ascii(129108665317922);
+    x = image_ascii(6713778946429252712); x = image_ascii(7882834718765496866); x = image_ascii(7311708762827617385); x = image_ascii(8531262642075168869); x = image_ascii(7143336259496338803); x = image_ascii(129108665317922);
     x = sp_spelling(row,0);
     // "\",\"cases\":"
-    x = obj_ascii(2462380906496877939); x = obj_ascii(8762);
+    x = image_ascii(2462380906496877939); x = image_ascii(8762);
     x = obj_num(cases);
     // ",\"evidence\":\"decoded-x86-64\""
-    x = obj_ascii(3180215846125725038); x = obj_ascii(7162168415483094371); x = obj_ascii(8026651916815054902); x = obj_ascii(758527010);
+    x = image_ascii(3180215846125725038); x = image_ascii(7162168415483094371); x = image_ascii(8026651916815054902); x = image_ascii(758527010);
     // ",\"domain\":\"inputRanges\"},\"performance\":\"unmeasured\"}"
-    x = obj_ascii(3180214716616239470); x = obj_ascii(2466321582158542196); x = obj_ascii(5936147174213755517); x = obj_ascii(3180227867890315122); x = obj_ascii(7881702196052638242); x = obj_ascii(8461821032069821810); x = obj_ascii(1701061245);
+    x = image_ascii(3180214716616239470); x = image_ascii(2466321582158542196); x = image_ascii(5936147174213755517); x = image_ascii(3180227867890315122); x = image_ascii(7881702196052638242); x = image_ascii(8461821032069821810); x = image_ascii(1701061245);
     return x;
 }

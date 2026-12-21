@@ -28,7 +28,7 @@ fn ir_scalar_leaf(id:i64)->i64 {
         if ins.op == IR_READ {
             if ins.data < 0 || ins.data >= arity { return 0; }
         } else {
-            if ins.op != IR_CONST && (ins.op < IR_NEG || ins.op > IR_CMP) { return 0; }
+            if ins.op != IR_CONST && ins.op != IR_NOT && !ir_arithmetic(ins.op) && !ir_compare(ins.op) { return 0; }
         }
         // Division is pure only when it cannot trap.
         var arg:i64 = ins.data;
@@ -38,11 +38,7 @@ fn ir_scalar_leaf(id:i64)->i64 {
             arg = d.value;
         }
         let dst:i64 = inline_addr(base,i);
-        ignored = put(dst,ins.op);
-        ignored = put(dst+1,ins.left);
-        ignored = put(dst+2,ins.right);
-        ignored = put(dst+3,arg);
-        ignored = put(dst+4,ins.ty);
+        ignored = ir_write(dst,IRInst(ins.op,ins.left,ins.right,arg,ins.ty));
         i = i+1;
     }
     ignored = put(base,count-1);
@@ -62,7 +58,7 @@ fn mark_leaves()->bool {
     while id < get(C_FUNCTION_COUNT) {
         let base:i64 = signature(id);
         let summary:i64 = ir_inline_row(id);
-        if get(summary) > 0 && get(base+12) == 0 && get(base+25) != 0 {
+        if get(summary) > 0 && get(base+12) == 0 && get(base+17) != 0 {
             let changed:i64 = put(base+12,summary);
             any = true;
         }
@@ -71,53 +67,62 @@ fn mark_leaves()->bool {
     return any;
 }
 
-fn value_slot(name: i64) -> i64 {
-    let base: i64 = get(C_INLINE_BASE);
-    if base == 0 { return find_local(name); }
-    var i: i64 = 0;
-    while i < get(base + 1) {
-        if same(name, get(base + 4 + 2 * i)) { return get(C_INLINE_ARGUMENTS + i); }
-        i = i + 1;
-    }
-    return -1;
+// Both a normal call and a call inside a loop instantiate the same checked
+// tree. The call site supplies either captured stack words (key zero) or
+// the actual argument definitions already replayed into the current block.
+struct InlineSite { base:i64, key:i64, args:i64, site:i64 }
+fn replay_value(q:IRInst,site:i64)->i64 {
+    if get(C_IR_COUNT) >= K_REGION_VALUES || q.left < 0 || q.right < 0 { return -1; }
+    let id:i64 = ir_append(q,site,site+1,site,1);
+    if id == 0 { return -1; }
+    return id;
 }
-
-// Arguments are captured in distinct expression words before entering
-// this routine. Unused arguments still run. Reloading a repeated argument
-// never replays an input operation, a trap or a side effect.
-fn inline_value(base:i64, id:i64, level:i64, temp:i64)->i64 {
-    if id < 1 || id > get(base) || temp >= 91 { return x64_byte(-1); }
-    let at:i64 = inline_addr(base,id);
-    let op:i64 = get(at);
-    let data:i64 = get(at+3);
-    if op == IR_CONST { return emit(0,data); }
-    if op == IR_READ { return x64_mem(139,0,4,K_FRAME_TEMP_BASE+8*(level+data)); }
-    var ignored:i64 = inline_value(base,get(at+1),level,temp);
-    if op == IR_NEG { return emit(2,0); }
-    if op == IR_NOT { return emit(3,0); }
-    if op == IR_INVERT { return x64_rr(247,0,2); }
-    if op == IR_DIV { return divide_constant(47,data); }
-    if op == IR_REM { return divide_constant(37,data); }
-    // Immediate operands and captured parameters need no new spill.
-    // The caller evaluated each actual once, even when used repeatedly.
-    let rhs:i64 = inline_addr(base,get(at+2));
-    if get(rhs) == IR_CONST {
-        let value:i64 = get(rhs+3);
-        if op >= IR_ADD && op <= IR_OR { return integer_imm(op,0,value); }
-        ignored = emit(1,value);
-        return binary_value(data,0);
+fn inline_tree(ctx:InlineSite,i:i64)->i64 {
+    if i < 1 || i > get(ctx.base) { return -1; }
+    let q:IRInst = ir_at(inline_addr(ctx.base,i));
+    if q.op == IR_CONST { return replay_value(q,ctx.site); }
+    if q.op == IR_READ {
+        if ctx.key == 0 { return replay_value(IRInst(IR_READ,0,0,ctx.args+q.data,q.ty),ctx.site); }
+        var index:i64 = ctx.args;
+        while index > 0 {
+            let arg:IRInst = ir_at(frozen(ctx.key+index));
+            if arg.op != IR_ARG || arg.ty != IR_I64 || arg.left >= index { return -1; }
+            if arg.data == q.data { return get(frozen(ctx.key+arg.right)+6); }
+            index = arg.left;
+        }
+        return -1;
     }
-    if get(rhs) == IR_READ {
-        ignored = x64_mem(139,10,4,K_FRAME_TEMP_BASE+8*(level+get(rhs+3)));
-        return binary_value(data,0);
+    let a:i64 = inline_tree(ctx,q.left);
+    if a <= 0 { return -1; }
+    var b:i64 = 0;
+    if q.op == IR_DIV || q.op == IR_REM {
+        if q.data == 0 || !divide_policy() { return -1; }
+        b = replay_value(IRInst(IR_CONST,0,0,q.data,IR_I64),ctx.site);
+    } else if q.right != 0 { b = inline_tree(ctx,q.right); }
+    return replay_value(IRInst(q.op,a,b,0,q.ty),ctx.site);
+}
+fn inline_value(id:i64,temp:i64)->i64 {
+    if id < 1 || temp >= 91 { return x64_byte(-1); }
+    let ins:IRInst = ir_node(id);
+    if ins.op == IR_CONST { return x64_movabs(0,ins.data); }
+    if ins.op == IR_READ { return move_word(0,temp_place(ins.data),false); }
+    var x:i64 = inline_value(ins.left,temp);
+    if ins.right == 0 { return x64_select(ins,0,0,0,0); }
+    let rhs:IRInst = ir_node(ins.right);
+    if rhs.op == IR_CONST {
+        if ins.op >= IR_ADD && ins.op <= IR_OR { return x64_select(ins,0,IR_IMMEDIATE,rhs.data,0); }
+        x = x64_movabs(10,rhs.data);
+    } else if rhs.op == IR_READ {
+        x = move_word(10,temp_place(rhs.data),false);
+    } else {
+        x = save_temp(temp);
+        x = inline_value(ins.right,temp+1);
+        x = restore_temp(temp);
     }
-    ignored = emit(128+temp,0);
-    ignored = inline_value(base,get(at+2),level,temp+1);
-    ignored = emit(224+temp,0);
-    return binary_value(data,0);
+    return x64_select(ins,0,10,0,0);
 }
 fn inline_target(base:i64, level:i64)->i64 {
-    if get(C_IR_MODE) != 2 || get(C_STACK_GUARD) != 0 { return 0; }
+    if get(C_IR_MODE) != 2 || get(C_STACK_GUARD) != 0 || get(base+1) > 8 { return 0; }
     let row_index:i64 = get(base+12);
     if row_index < A_IR_INLINE || row_index >= A_IR_INLINE+W_IR_INLINE*N_IR_INLINE { return 0; }
     if get(row_index) < 1 || get(row_index)>INLINE_CAP || get(row_index+1) != get(base+1) { return 0; }

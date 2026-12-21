@@ -12,7 +12,6 @@ const HD_SHAPE = 495672455269;
 const HD_BLOCK = 422726034283;
 const HD_AT = 24948;
 const HD_FILL = 1718185068;
-const HD_OP = 28528;
 const HD_EXTEND = 111568023285348;
 const HD_ELF = 6646886;
 const HD_DONE = 1685024357;
@@ -77,7 +76,7 @@ fn hs_literals()->i64 {
     }
     if hs_key() != 127961611920755 { return hs_fail(); }
     i = 0;
-    while i < 7 {
+    while i < 6 {
         ignored = put(C_H_LEXICON+i,hs_symbol());
         i = i+1;
     }
@@ -177,15 +176,6 @@ fn hs_patch(k:i64)->i64 {
     }
     return 0;
 }
-fn hs_opcode()->i64 {
-    let id:i64 = hs_natural(K_OP_COUNT-1);
-    let at:i64 = get(C_H_OPS)+32*id;
-    if (output_at(at) & 255) != 0 { return hs_fail(); }
-    let n:i64 = hs_hex(at+1,31);
-    if n <= 0 || hs_byte(at,n) < 0 { return hs_fail(); }
-    return put(C_H_OP_COUNT,get(C_H_OP_COUNT)+1);
-}
-
 fn hs_extra(k:i64)->i64 {
     let id:i64 = hs_num();
     let size:i64 = hs_natural(131072);
@@ -215,7 +205,6 @@ fn hs_targets()->i64 {
     if hs_words() < 0 || hs_key() != 126892144473398 { return hs_fail(); }
     let expected:i64 = hs_word();
     if expected < 0 || get(C_H_IN)-expected != 64 { return hs_fail(); }
-    if hs_table(C_H_OPS) < 0 || hs_reserve(K_OP_COUNT*32) < 0 { return hs_fail(); }
     let table:i64 = hs_table(C_H_LAYOUT);
     if table <= 0 || hs_reserve(HD_ROWS*HD_STRIDE) < 0 { return hs_fail(); }
     var i:i64 = 0;
@@ -237,12 +226,11 @@ fn hs_targets()->i64 {
         var status:i64 = -1;
         if k == HD_BLOCK { status = hs_new_block(); }
         if k == HD_AT || k == HD_FILL { status = hs_patch(k); }
-        if k == HD_OP { status = hs_opcode(); }
         if k == HD_EXTEND || k == HD_ELF { status = hs_extra(k); }
         if status < 0 || get(C_H_BAD) != 0 { return hs_fail(); }
         k = hs_key();
     }
-    if get(C_H_BLKS) != 299 || get(C_H_OP_COUNT) != 1193 || get(C_H_EXT) != 2 ||
+    if get(C_H_BLKS) != 299 || get(C_H_EXT) != 2 ||
        get(C_H_ELF_COUNT) != 3 || peek(hs_skip()) >= 0 { return hs_fail(); }
     i = 0;
     while i < HD_ROWS {
@@ -258,7 +246,6 @@ fn hs_targets()->i64 {
 // Work in that original byte order without allocating another image.
 const HV_MASK = 4294967295;
 const HV_BASE_SIZE = 2059704;
-const HV_OP_SIZE = 35904;
 fn hv_init()->i64 {
     var x:i64 = 0;
     x = put(A_HV_K+0,1116352408);
@@ -336,16 +323,15 @@ fn hv_init()->i64 {
     return 0;
 }
 fn hv_word(pos:i64,last:i64)->i64 {
-    if pos == HV_BASE_SIZE+HV_OP_SIZE { return 2147483648; }
-    if pos == last-4 { return (HV_BASE_SIZE+HV_OP_SIZE)*8; }
-    if pos > HV_BASE_SIZE+HV_OP_SIZE { return 0; }
+    if pos == HV_BASE_SIZE { return 2147483648; }
+    if pos == last-4 { return (HV_BASE_SIZE)*8; }
+    if pos > HV_BASE_SIZE { return 0; }
     var word:i64 = 0;
     if pos < 298*HD_STRIDE {
         word = output_at(get(C_H_LAYOUT)+pos);
         if pos%HD_STRIDE == 0 { word = word-HD_EXTRA; }
     } else {
-        if pos < HV_BASE_SIZE { word = output_at(get(C_H_LAYOUT)+HD_EXTRA+pos); }
-        else { word = output_at(get(C_H_OPS)+pos-HV_BASE_SIZE); }
+        word = output_at(get(C_H_LAYOUT)+HD_EXTRA+pos);
     }
     return ((word & 255) << 24) | ((word & 65280) << 8) | ((word >>> 8) & 65280) | (word >>> 24);
 }
@@ -392,7 +378,7 @@ fn hv_block(first:i64,last:i64)->i64 {
 }
 fn hv_check(expected:i64)->i64 {
     var x:i64 = hv_init();
-    let end:i64 = hs_round(HV_BASE_SIZE+HV_OP_SIZE+9,64);
+    let end:i64 = hs_round(HV_BASE_SIZE+9,64);
     var p:i64 = 0;
     while p < end {
         x = hv_block(p,end);

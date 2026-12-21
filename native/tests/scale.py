@@ -30,6 +30,78 @@ def trap(program,err,*args):
     p=run(program,*map(str,args),code=2)
     assert p.stderr.startswith(err.encode()+b' '),(p.stderr[:200],err)
 
+def wide_frames():
+    # All these values depend on a runtime input. The call uses every one
+    # after the final declaration, so dead-code removal cannot hide a cap.
+    for n in (9,31,32,33,63,64,65,100,129):
+        names=[f'p{i}' for i in range(n)]
+        locals_=[f'v{i}' for i in range(n)]
+        args=','.join(locals_)
+        decl=''.join(f'let v{i}=seed+{i};' for i in range(n))
+        fields=','.join(names)+':i64'
+        total='+'.join(f'{x}*{i+1}' for i,x in enumerate(names))
+        prefix=f'fn weigh({fields})->i64{{return {total};}}'
+        src=prefix+f'fn main(seed:i64)->i64{{{decl}return weigh({args});}}'
+        binary=build(src)
+        for seed in (-19,0,31):
+            answer=sum((i+seed)*(i+1) for i in range(n))
+            output(binary,seed,expected=[answer])
+        if n==100:
+            bad=src.replace('v98,v99);','v98,false);')
+            report=build(bad,'S305')
+            assert (report['symbol'],report['argIndex'])==('weigh',100),report
+            assert bad[report['span']['start']:report['span']['end']]=='false',report
+            report=build(src.replace(',v99);',');'),'S307')
+            assert (report['expected'],report['actual'],report['argIndex'])==(100,99,100),report
+    # The low frontier holds two 2,049-word snapshots. After the first
+    # 32 bindings, locals grow down from word 4,480. Touch both frontiers.
+    for n in (410,411,412):
+        bindings=''.join(f'let v{i}=seed+{i};' for i in range(n))
+        arrays='var a=[0;2048];var b=[0;2048];'
+        for body in (bindings+arrays,arrays+bindings):
+            src='fn main(seed:i64)->i64{'+body+f'a[0]=v0;b[2047]=seed+444;return a[0]+b[2047]+v{n-1};}}'
+            if n==412:
+                err=build(src,'S410')
+                span=err['span']
+                assert src[span['start']:span['end']]==('b' if body.startswith(bindings) else 'v411'),err
+            else:
+                output(build(src),11,expected=[3*11+444+n-1])
+    # The ninth argument is itself a wide call. Observe the full order.
+    mark='fn mark(x:i64)->i64{print(x);return x;}'
+    ids=','.join(f'p{i}' for i in range(9))
+    total='+'.join(f'p{i}*{i+1}' for i in range(9))
+    fn=f'fn sum9({ids}:i64)->i64{{return {total};}}'
+    inner='sum9('+','.join(f'mark({i})' for i in range(9,18))+')'
+    outer='sum9('+','.join(f'mark({i})' for i in range(1,9))+','+inner+')'
+    out=build(mark+fn+'fn main()->i64{return '+outer+';}')
+    output(out,expected=[*range(1,18),204+9*sum((9+i)*(1+i) for i in range(9))])
+    # Distinct values 64 slots apart must never share a write or use bit.
+    locals_=''.join(f'var v{i}=seed+{i};' for i in range(100))
+    loop='for i in 0..20 {v1+=i;v65+=v1*3;v99+=v65+v1;}'
+    read='+'.join(f'v{i}' for i in range(100))
+    exe=build(f'fn main(seed:i64)->i64{{{locals_}{loop}return {read};}}')
+    vals=list(range(11,111))
+    for i in range(20):
+        vals[1]+=i
+        vals[65]+=vals[1]*3
+        vals[99]+=vals[65]+vals[1]
+    output(exe,11,expected=[sum(vals)])
+    # Mixed aggregates stay disjoint from high slots before and after a call.
+    pair='fn probe(a,b,c,d,e,f,g,h:i64,flag:bool,t:str,p:[i64;2])->i64{if !flag{return 0;}return a+h+codepoint_count(t)+p[1];}'
+    call='probe(v0,2,3,4,5,6,7,v99,true,"abc",p)'
+    exe=build(pair+f'fn main(seed:i64)->i64{{{locals_}var p=[v39,v98];let z={call};return z+p[0]+v99;}}')
+    output(exe,1,expected=[1+100+3+99+40+100])
+    # Private call frames and tail transfer both preserve simultaneous rebinding.
+    names=','.join(f'p{i}' for i in range(40))
+    rotate=','.join(f'p{(i+1)%40}' for i in range(40))
+    first=','.join(map(str,range(40)))
+    fn=f'fn roll(n,{names}:i64)->i64{{if n==0{{return p0*100+p39;}}return roll(n-1,{rotate});}}'
+    call=f'fn main(n:i64)->i64{{return roll(n,{first});}}'
+    exe=build(fn+call)
+    output(exe,43,expected=[302])
+    trap(exe,'R004',5000)
+    output(build('@tailrec '+fn+call),100003,expected=[302])
+
 def flat(n):
     return ''.join('fn f%d()->i64{return %d;}\n'%(i,i) for i in range(1,n))+'fn main()->i64{return f%d()+f1();}'%(n-1)
 def chain(n):
@@ -58,6 +130,7 @@ def unwind(data,expected):
 
 with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
     work=Path(temp)
+    wide_frames()
     tree={}
     for n in (255,256,257,512,1024,1025,2048,2049,4097,8193):
         text=flat(n)
@@ -108,7 +181,7 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
     assert data['argIndex']==8 and data['expected']==8 and data['actual']==7,data
     data=build(x.replace(',7,8);',',7,8,9);'),'S307')
     assert data['argIndex']==9 and data['expected']==8 and data['actual']==9
-    build(x.replace(',h:i64)',',h:i64,i:i64)'),'S404')
+    output(build(x.replace(',h:i64)',',h:i64,i:i64)').replace(',7,8);',',7,8,9);')),expected=[204])
     build('fn main(a:i64,b:i64,c:i64,d:i64,e:i64)->i64{return e;}','S308')
     build('fn bad(a:[i64;2],b:[i64;2],c:[i64;2],d:[i64;2],e:[i64;2])->[i64;2]{kernel u16x8{return e;}}fn main()->i64{return 0;}','S320')
     output(build(x.replace('7,8);','7,weighted(1,2,3,4,5,6,7,8));')),expected=[204-64+8*204])
@@ -127,4 +200,4 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
  for i in 0..10 {if i==1 {continue;} if i==5 {break;} s+=weighted(1,2,3,4,5,6,7,8);}
  return s;}'''
     output(build(nested),expected=[816])
-    print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=8,deepDag='R004',image8193=fingerprint,sourceFiles=len(names))))
+    print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=129,liveLocals=129,frameWords=4480,deepDag='R004',image8193=fingerprint,sourceFiles=len(names))))

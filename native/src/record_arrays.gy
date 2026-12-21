@@ -9,84 +9,18 @@ fn record_array(ty:i64)->bool {
 fn record_count(ty:i64)->i64 { return ty & K_RECORD_ARRAY_MASK; }
 fn record_type(ty:i64)->i64 { return K_NOMINAL_BASE + ((ty-K_RECORD_ARRAY_TAG) >>> K_RECORD_ARRAY_SHIFT); }
 fn record_stride(ty:i64)->i64 { return get(row(record_type(ty))+2)+1; }
-fn array_of_record(element:i64, n:i64, site:i64)->i64 {
-    if !is_record(element) { return fail_at(202,site); }
+fn array_shape(element:i64, n:i64, site:i64)->i64 {
+    if !is_record(element) { return array_of_scalar(element,n); }
     if n < 0 || n > K_RECORD_ARRAY_MASK || n*(get(row(element)+2)+1) > 2048 {
         return fail_at(409,site);
     }
     return K_RECORD_ARRAY_TAG + ((element-K_NOMINAL_BASE) << K_RECORD_ARRAY_SHIFT) + n;
 }
 
-// All copies here have a positive static width. RAX is the source,
-// R11 is the destination. No other operand may observe a partial copy.
-fn copy_words(width:i64)->i64 {
-    if width < 1 || width > 2049 { return x64_byte(-1); }
-    var ignored:i64 = emit(1,width);
-    ignored = emit(1077,0);
-    return emit(1078,0);
-}
-
-fn record_literal(first:i64, level:i64, element:i64, count:i64)->i64 {
-    let ty:i64 = array_of_record(element,count,first);
-    if ty < 0 { return ty; }
-    let width:i64 = record_stride(ty);
-    let out:i64 = reserve_array(width*count,first);
-    if out < 0 { return out; }
-    var ignored:i64 = 0;
-    var i:i64 = 0;
-    while i < count {
-        if i > 0 {
-            if !take(44) { return missing(); }
-            let at:i64 = here();
-            ignored = expect_at(at,element);
-            let actual:i64 = expression(1,level+1);
-            if actual < 0 { return actual; }
-            if actual != element { return mismatch(at,element,actual,0); }
-        }
-        ignored = emit(1075,out+1+width*i);
-        ignored = copy_words(width);
-        i = i + 1;
-    }
-    if !take(93) { return missing(); }
-    ignored = emit(0,count);
-    ignored = emit(1075,out);
-    ignored = emit(1079,0);
-    if first == get(C_INITIALIZER) && boundary(here()) { ignored = put(C_FRESH_STORAGE,out+1); }
-    return ty;
-}
-
-// A repeated aggregate has one evaluated initializer, including count zero.
-// Keep the source in R8. The copy loop advances R11 by exactly one stride.
-fn repeat_records(first:i64, element:i64, count:i64)->i64 {
-    let ty:i64 = array_of_record(element,count,first);
-    if ty < 0 { return ty; }
-    let width:i64 = record_stride(ty);
-    let out:i64 = reserve_array(width*count,first);
-    if out < 0 { return out; }
-    var ignored:i64 = 0;
-    if count > 0 {
-        ignored = emit(1058,0);
-        ignored = emit(0,count);
-        ignored = emit(1059,0);
-        ignored = emit(1075,out+1);
-        let top:i64 = pc();
-        ignored = x64_rr(137,0,8);
-        ignored = copy_words(width);
-        ignored = x64_rr(131,9,5);
-        ignored = x64_byte(1);
-        ignored = fix(emit(915,0),top);
-    }
-    ignored = emit(0,count);
-    ignored = emit(1075,out);
-    ignored = emit(1079,0);
-    if first == get(C_INITIALIZER) && boundary(here()) { ignored = put(C_FRESH_STORAGE,out+1); }
-    return ty;
-}
-
 // RAX points to a checked array and R10 contains an index. The unsigned
 // bound check always precedes the multiply, even for an empty array.
 fn record_address(ty:i64, bracket:i64)->i64 {
-    let safe:i64 = emit(1071,0);
+    let safe:i64 = index_guard(false);
     var ignored:i64 = replacement_error(bracket);
     ignored = fix(safe,pc());
     ignored = x64_rr(105,10,10);
@@ -105,23 +39,21 @@ fn store_record(name:i64, slot:i64)->i64 {
     if status < 0 { return status; }
     var ignored:i64 = 0;
     if kind() == 46 {
-        ignored = emit(224,0);
+        ignored = restore_temp(0);
         ignored = record_address(ty,bracket);
         return edit_field(record_type(ty),0,-1);
     }
     if !take(61) { return fail_at(312,here()); }
-    let rhs:i64 = here();
-    ignored = expect_at(rhs,record_type(ty));
-    let actual:i64 = expression(1,2);
+    let actual:i64 = checked_operand(record_type(ty),2,0);
     if actual < 0 { return actual; }
-    if actual != record_type(ty) { return mismatch(rhs,record_type(ty),actual,0); }
     if !terminator() { return missing(); }
-    ignored = emit(225,0);
-    ignored = emit(1082,0);
-    ignored = emit(224,0);
+    ignored = restore_temp(1);
+    ignored = move_word(8,10,false);
+    ignored = move_word(9,0,false);
+    ignored = restore_temp(0);
     ignored = record_address(ty,bracket);
     ignored = x64_rr(137,11,0);
     ignored = x64_rr(137,0,8);
-    ignored = copy_words(record_stride(ty));
+    ignored = fill_words(record_stride(ty),true);
     return 0;
 }

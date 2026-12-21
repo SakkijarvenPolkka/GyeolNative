@@ -1,13 +1,25 @@
 # Checked IR and x86-64 lowering
 
-The compiler validates the original program before substitution.
-During the final ordinary pass, the same type checker emits a flat,
-typed three-address instruction stream in [ir.gy](../src/ir.gy).
-Instruction numbers are virtual values. Each instruction records a
-result type, source interval, source operation, block, two input IDs,
-an immediate or resolved binding, a use count and last use. Immutable
-facts are scoped by the declaration's identity. The compiler has 30
-operation kinds, including explicit unknown and effect barriers.
+The source parser and the GIR1 reader produce typed [IR instructions](../src/ir.gy).
+Each instruction carries an operation, two operand IDs, an immediate or
+binding and an input type. The associated records hold its result value,
+half-open source interval, block, uses, lifetime and assigned location.
+Wire numbers stay stable. Internal operations represent effects, local
+bindings and SIMD values. A comparison produces a boolean in Gyeol and
+an integer in GIR1. Conversions retain their source and result types.
+
+[The selector](../src/loop_scalar.gy) accepts the same typed arithmetic
+from a streaming expression, a scheduled region, a scalar contract or a
+GIR1 block. Blocks with explicit IDs keep their dominance checks.
+[The scan](../src/allocator.gy) consumes birth-ordered intervals with
+target-specific register masks. Ordinary values may spill. A strict
+kernel must find a legal placement or reject the contract. Destructive
+two-address instructions and the ABI's live inputs constrain the choice.
+
+[Final-byte decoding](../src/contracts.gy) starts from the bounded symbol.
+It checks instruction lengths and branch destinations before any consumer
+uses the decoded operands. The arithmetic evaluator and its source formula
+are independent of optimized IR. See [the scope of each check](preview20.md).
 
 [Control flow](../src/ir_flow.gy) records structured branches and
 natural loops. Each block has an instruction interval, two successors,
@@ -16,7 +28,7 @@ header, a straight-line body, a latch with a backedge to that header,
 and an exit. Unknown control transfers, memory updates, unsupported
 calls, possible traps and early exits prevent whole-body scheduling.
 An unsupported expression can still have safe optimizations in its
-subexpressions. The remaining control flow uses the checked emitter.
+subexpressions. The remaining control flow uses the same selector as instructions arrive.
 This is a bounded regional representation. It makes no whole-program
 SSA, alias analysis or optimal register allocation claim.
 
@@ -27,7 +39,7 @@ SSA, alias analysis or optimal register allocation claim.
   every one exactly once, including unused arguments, before expanding
   the callee. IR operand IDs bind to saved values. Effects, mutable
   state, calls and unproved divisors exclude a tree. Cycle guards stay
-  on the ordinary ABI path. [Regional inlining](../src/ir_expand.gy)
+  on the ordinary ABI path. [Regional inlining](../src/inline.gy)
   substitutes scalar arguments by value ID after all pure leaves have
   summaries. This handles forward calls and repeated reads. Each
   rewritten region has fresh use counts and last-use positions before
@@ -87,7 +99,7 @@ Flags are a bit mask.
 | 4 | A loop has resident vector values |
 | 8 | Invariant arithmetic was hoisted |
 
-The function workspace has 4,095 usable instruction IDs and 511 block
+The ordinary function workspace has 4,095 usable instruction IDs and 511 block
 IDs. A schedule has at most 512 body nodes. 8,191 rows are shared by
 loop schedules, including headers. The site table has 8,192 slots and
 16 probes. An unresolved collision cannot select another site's plan.

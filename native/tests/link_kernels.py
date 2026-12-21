@@ -158,6 +158,24 @@ def native_mutations():
     result['replay']=metrics
     return result
 
+def timing(sample):
+    """Preserve all pairs and report dispersion, including an inconclusive result."""
+    g,c,order=sample['gyeolTicks'],sample['intrinsicTicks'],sample['order']
+    width=sample['blockSize']
+    check(width==16 and len(g)==len(c)==len(order)==9*width and min(g+c)>0,'timing sample')
+    check(all(sorted(order[i:i+2])==[0,1] for i in range(0,len(order),2)),'unbalanced timing')
+    # A common slowdown within a pair cancels in the ratio. A consistent
+    # first/second penalty cancels in the geometric mean of the two orders.
+    pairs=[x/y for x,y in zip(g,c)]
+    blocks=[]
+    for i in range(0,len(pairs),width):
+        first,second=[statistics.median(pairs[j] for j in range(i,i+width) if order[j]==k)
+                      for k in (0,1)]
+        blocks.append((first*second)**0.5)
+    q1,mid,q3=statistics.quantiles(blocks,n=4,method='inclusive')
+    return dict(blocks=blocks,median=mid,q1=q1,q3=q3,limit=1.15,
+                outcome='within' if q3<=1.15 else 'over' if q1>1.15 else 'inconclusive')
+
 if __name__=='__main__':
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--zig',type=Path,required=win)
@@ -199,12 +217,12 @@ if __name__=='__main__':
     rgba=consume('rgba',root/'bench/rgba.cpp',['rgba8'])
     g=rgba['gyeolTicks']; c=rgba['intrinsicTicks']; hz=rgba['frequency']
     med=statistics.median
-    check(len(g)==len(c)==len(rgba['order'])==32 and sum(rgba['order'])==16,rgba)
+    comparison=timing(rgba)
     summary=dict(host=platform.system(),cpu=platform.processor(),isa='x86-64 SSE2',
         flags='-O3 -msse2 -mno-avx',callerCompiler=compiler,seedSHA256=digest(cc),
         objects={n:digest(out/(n+'.o')) for n in records},scalar=plain,leaf=leaf,widths=widths,pcm16=signed,rgba=rgba,
         gyeolMedianMs=1000*med(g)/hz,cppMedianMs=1000*med(c)/hz,medianRatio=med(g)/med(c),
-        pairedRatio=med(x/y for x,y in zip(g,c)),payloadGBperSecond=rgba['frameBytes']*hz/med(g)/1e9)
+        pairedRatio=med(x/y for x,y in zip(g,c)),timing=comparison,payloadGBperSecond=rgba['frameBytes']*hz/med(g)/1e9)
     if opts.luma:
         for key,file,name,bits in [('pipeline','byte_pipeline','swap_components',8),('luma','luma','gray',24)]:
             text=(root/'examples'/(file+'.gy')).read_text('ascii')
@@ -222,4 +240,4 @@ if __name__=='__main__':
     print(json.dumps(dict(ok=True,leafErrors=leaf['asmErrors'],mutant=leaf['mutantErrors'],
         scalar=plain,pcm16=signed,expressionErrors=leaf['exprErrors'],widthTests=widths['cWidthCases'],rgbaErrors=rgba['mismatches'],
         debugTrap=leaf['debugTrap'],native=summary['host'],linuxMatched=rgba['linux']['codeMatches'],
-        linuxRan=rgba['linux']['executed'],ratio=summary['medianRatio'],luma=summary.get('luma'),allPixels=summary.get('allPixels'),mutations=summary.get('mutations'))))
+        linuxRan=rgba['linux']['executed'],ratio=comparison['median'],timing=comparison,luma=summary.get('luma'),allPixels=summary.get('allPixels'),mutations=summary.get('mutations'))))

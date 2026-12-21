@@ -19,19 +19,49 @@ fn constant_tokens(first: i64) -> bool {
 fn reserve_array(n: i64, site: i64) -> i64 {
     if n < 0 || n > 2048 { return fail_at(409, site); }
     let start: i64 = get(C_FRAME_WORDS_USED);
-    if start + 1 + n > 4480 { return fail_at(410, site); }
+    if frame_used() + 1 + n > K_FRAME_WORDS { return fail_at(410, site); }
     let ignored: i64 = put(C_FRAME_WORDS_USED, start + 1 + n);
     return start;
+}
+
+// R11 already addresses the reserved aggregate, RAX holds the value.
+// Keep one generator for record snapshots, zeroing, and array fills.
+fn fill_words(count:i64,copy:bool)->i64 {
+    if count < 0 || count > 2049 || (copy && count == 0) { return x64_byte(-1); }
+    var x:i64 = x64_movabs(10,count);
+    x = move_word(1,0,false);
+    x = move_word(0,11,false);
+    var empty:i64 = 0;
+    if !copy {
+        x = x64_address(HX_ST,10,11,0,true);
+        x = x64_rr(133,10,10);
+        empty = x64_branch(4);
+    }
+    let top:i64 = x64_pc();
+    if copy {
+        x = x64_address(HX_LD,2,1,0,true);
+        x = x64_address(HX_ST,2,11,0,true);
+        x = x64_alu(0,1,8);
+    }
+    x = x64_alu(0,11,8);
+    if !copy { x = x64_address(HX_ST,1,11,0,true); }
+    x = x64_alu(5,10,1);
+    x = x64_patch(x64_branch(5),top);
+    if !copy { x = x64_patch(empty,x64_pc()); }
+    return x64_pc();
+}
+
+fn seal_value()->i64 {
+    let write:i64 = x64_address(HX_ST,0,11,0,true);
+    return move_word(0,11,false);
 }
 
 // The count comes from the static type, never a source-level integer.
 // Source and destination are disjoint or exactly the same binding.
 // No call occurs from receiving RAX until the last word has been copied.
 fn snapshot(start: i64, ty: i64) -> i64 {
-    var ignored: i64 = emit(1075, start);
-    ignored = emit(1, aggregate_words(ty) + 1);
-    ignored = emit(1077, 0);
-    ignored = emit(1078, 0);
+    var ignored: i64 = x64_frame(start);
+    ignored = fill_words(aggregate_words(ty)+1,true);
     return ty;
 }
 
@@ -86,79 +116,79 @@ fn initializer_shape(first: i64) -> i64 {
     return fail_at(201, first);
 }
 
-fn computed_element(level:i64, expected:i64) -> i64 {
-    let first: i64 = here();
-    let want:i64 = expect_at(first,expected);
-    let ty: i64 = expression(1, level + 1);
-    if ty < 0 { return ty; }
-    if expected == 0 {
-        if is_record(ty) || scalar_type(ty) { return ty; }
-        return mismatch(first,1,ty,0);
+// The repeated initializer is evaluated once even for an empty array.
+// For records R8 holds the original and R11 advances by one stride.
+fn repeat_value(out:i64,count:i64,width:i64,record:bool)->i64 {
+    var ignored:i64 = 0;
+    if !record {
+        ignored = x64_frame(out);
+        return fill_words(count,false);
     }
-    if ty != expected { return mismatch(first,expected,ty,0); }
-    return ty;
+    if count > 0 {
+        ignored = move_word(8,0,false);
+        ignored = x64_movabs(0,count);
+        ignored = move_word(9,0,false);
+        ignored = x64_frame(out+1);
+        let top:i64 = pc();
+        ignored = x64_rr(137,0,8);
+        ignored = fill_words(width,true);
+        ignored = x64_rr(131,9,5);
+        ignored = x64_byte(1);
+        ignored = fix(x64_branch(5),top);
+    }
+    return 0;
 }
 
-fn repeat_array(first: i64, level: i64) -> i64 {
-    // The value expression runs exactly once, including when N is zero.
-    let ty: i64 = computed_element(level,0);
-    if ty < 0 { return ty; }
-    if !take(59) { return missing(); }
-    let size: i64 = here();
-    if kind() != 2 { return fail_at(409, size); }
-    let status: i64 = read_integer(false);
-    if status < 0 { return status; }
-    let n: i64 = get(C_PARSED_INTEGER);
-    if n > 2048 { return fail_at(409, size); }
-    if !take(93) { return missing(); }
-    if is_record(ty) { return repeat_records(first,ty,n); }
-    let out: i64 = reserve_array(n, first);
-    if out < 0 { return out; }
-    var ignored: i64 = emit(1075, out);
-    ignored = emit(1, n);
-    ignored = emit(1080, 0);
-    ignored = emit(1081, 0);
-    if first == get(C_INITIALIZER) && n > 1023 && boundary(here()) { ignored = put(C_FRESH_STORAGE, out + 1); }
-    return array_of_scalar(ty,n);
-}
-
-fn array_literal(level: i64) -> i64 {
-    let first: i64 = here();
-    if constant_tokens(first) {
-        // The immutable static pool retains its original 1024-word layout.
-        // Larger single literals must use a private, checked frame record.
-        if initializer_shape(first) <= 1023 { return constant_array(); }
-    }
-    // Private retry token. The top-level pass selects a fresh image with
-    // per-activation storage before generating any publishable code.
+fn array_literal(level:i64)->i64 {
+    let first:i64 = here();
+    var n:i64 = initializer_shape(first);
+    // Only the signed integer pool has the static 1,024-word layout.
+    if n <= 1023 && constant_tokens(first) { return constant_array(); }
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
-    let n: i64 = initializer_shape(first);
     if n < 0 { return n; }
-    var ignored: i64 = advance();
-    if n == 0 { return repeat_array(first, level); }
-    let head:i64 = computed_element(level,0);
+    let repeat:bool = n == 0;
+    var ignored:i64 = advance();
+    let start:i64 = here();
+    ignored = expect_at(start,0);
+    let head:i64 = expression(1,level+1);
     if head < 0 { return head; }
-    if is_record(head) { return record_literal(first,level,head,n); }
-    let out: i64 = reserve_array(n, first);
-    if out < 0 { return out; }
-    var i: i64 = 0;
-    while i < n {
-        if i > 0 {
-            if !take(44) { return missing(); }
-            let ty: i64 = computed_element(level,head);
-            if ty < 0 { return ty; }
-        }
-        // A later call may overwrite volatile registers. Recreate the
-        // destination only after finishing each initializer.
-        ignored = emit(1075, out + 1 + i);
-        ignored = emit(1076, 0);
-        i = i + 1;
+    let record:bool = is_record(head);
+    if !record && !scalar_type(head) { return mismatch(start,1,head,0); }
+    if repeat {
+        n = repeat_count();
+        if n < 0 { return n; }
     }
-    if !take(93) { return missing(); }
-    // Expose the address only after all values are available.
-    ignored = emit(0, n);
-    ignored = emit(1075, out);
-    ignored = emit(1079, 0);
-    if first == get(C_INITIALIZER) && n > 1023 && boundary(here()) { ignored = put(C_FRESH_STORAGE, out + 1); }
-    return array_of_scalar(head,n);
+    let ty:i64 = array_shape(head,n,first);
+    if ty < 0 { return ty; }
+    var width:i64 = 1;
+    if record { width = record_stride(ty); }
+    let out:i64 = reserve_array(width*n,first);
+    if out < 0 { return out; }
+    if repeat { ignored = repeat_value(out,n,width,record); }
+    else {
+        var i:i64 = 0;
+        while i < n {
+            if i > 0 {
+                if !take(44) { return missing(); }
+                let next:i64 = checked_operand(head,level+1,0);
+                if next < 0 { return next; }
+            }
+            // Recreate the destination after any calls in this element.
+            ignored = x64_frame(out+1+width*i);
+            if record { ignored = fill_words(width,true); }
+            else { ignored = x64_address(HX_ST,0,11,0,true); }
+            i = i+1;
+        }
+        if !take(93) { return missing(); }
+    }
+    // Scalar repeats already installed the length as part of their fill.
+    if !repeat || record {
+        ignored = x64_movabs(0,n);
+        ignored = x64_frame(out);
+        ignored = seal_value();
+    }
+    if (record || n > 1023) && first == get(C_INITIALIZER) && boundary(here()) {
+        ignored = put(C_FRESH_STORAGE,out+1);
+    }
+    return ty;
 }

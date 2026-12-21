@@ -2,7 +2,7 @@
 
 ## What the seed consumes
 
-Start with a trusted Preview 19 compiler for this host. Run from the directory
+Start with a trusted Preview 20 compiler for this host. Run from the directory
 containing `platform`, `host` and `src`. A portable archive places these
 under `native`. Choose fresh output names. No C compiler, external linker,
 Python, Node, Git or package lookup is part of the rebuild.
@@ -27,14 +27,31 @@ The seed reads `platform/sources.txt` on every rebuild. The first unit is
 with letters, digits, underscore and hyphen in NAME. A missing, malformed
 or unsafe entry fails the build. Renaming a module only requires an updated
 manifest. The five host inputs in `platform/inputs.txt` are separate.
-This revision uses 65 Gyeol units, five host texts and one source manifest.
+This revision uses 64 Gyeol units, five host texts and one source manifest.
 See [the rebuild tests](../tests/selfhost.py) for a changed manifest,
 additional sources, a late diagnostic and cross-target byte comparisons.
 
-A Preview 18 seed contains the former file list. Use a trusted compiler
-from this release, or follow the clean bootstrap in [the guide](../README.md).
-The test that crossed the old file boundary used an intermediate compiler
-that already read the manifest while still fitting into 64 units.
+## Crossing the Preview 19 boundary
+
+Preview 20 removed 1,193 pre-encoded operations from the platform tables.
+A Preview 19 seed expects the old host inputs. To reproduce the native
+transition, use two clean source trees and an empty staging directory.
+
+1. Copy `platform/sources.txt` and the 64 files that it names from Preview 20
+   into the staging directory, keeping the paths relative to `native`.
+2. Copy only the five paths in `platform/inputs.txt` from the
+   [Preview 19 tree](https://github.com/SakkijarvenPolkka/GyeolNative/tree/6caff888c88aebaa6f5805a8ee2b291407c5a7ea/native).
+   The files include both host sources, the words, targets and programs.
+3. Run Preview 19's `rebuild` in staging. Write the intermediate compiler to
+   a new path outside the source trees.
+4. Run that compiler's `rebuild` from the complete Preview 20 `native`
+   directory. Use the current host inputs for this and later generations.
+   Compare a subsequent native rebuild with the first Preview 20 output.
+
+The Windows transition produced the same Windows and Linux compiler files
+as a cold bootstrap followed by the native cross build. Staging needs no
+edits to the compiler sources. The release archives contain a current seed
+for users who only need the normal rebuild procedure.
 
 ## Trust boundary
 

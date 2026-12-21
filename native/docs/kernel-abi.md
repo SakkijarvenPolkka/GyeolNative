@@ -1,4 +1,4 @@
-# Easy Assembly | Preview 19 freestanding x86-64 contract
+# Easy Assembly | Preview 20 freestanding x86-64 contract
 
 This profile compiles a complete, explicitly contracted kernel into an
 ELF64 relocatable object for System V AMD64. The Gyeol seed emits the

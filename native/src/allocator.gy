@@ -1,17 +1,66 @@
 // Internal locations. Negative locations are frame homes, 0..15 are
-// architectural GPRs and LOOP_IMMEDIATE is a rematerializable value.
+// architectural GPRs and IR_IMMEDIATE is a rematerializable value.
 // Keep RSP, R15 and the encoder's scratch registers out of both pools.
 // Live-through loop bindings span the backedge. Select their seven homes
 // by weighted use, then linear-scan single-definition intermediates.
 fn alloc_slot(slot:i64)->i64 {
     return region_row(Region(A_IR_BINDINGS,N_IR_BINDINGS,W_IR_BINDINGS),slot);
 }
-fn alloc_reg(reg:i64)->i64 {
-    return region_row(Region(A_IR_GPR,N_IR_GPR,W_IR_GPR),reg);
+// A register file is a set of four-word rows. An exclusive end of zero
+// marks an empty row. A nonzero home is the value's spillable placement
+// cell. Home zero pins a value until its last use or explicit release.
+// Word three retains a binding or diagnostic origin for the ABI adapter.
+struct LiveSpan { start:i64, end:i64, weight:i64, home:i64 }
+fn gpr_file()->Region { return Region(A_IR_GPR,N_IR_GPR,W_IR_GPR); }
+fn xmm_file()->Region { return Region(A_IR_XMM,N_IR_XMM,W_IR_XMM); }
+fn alloc_clear(bank:Region)->i64 {
+    var i:i64 = 0;
+    while i < bank.rows {
+        let p:i64 = region_row(bank,i);
+        var x:i64 = put(p,0);
+        x = put(p+3,0);
+        i = i+1;
+    }
+    return 0;
 }
-fn alloc_temp(spill:i64)->i64 {
-    return region_row(Region(A_IR_SPANS,N_IR_SPANS,W_IR_SPANS),spill);
+fn alloc_pick(bank:Region,mask:i64,span:LiveSpan)->i64 {
+    var r:i64 = 0;
+    var candidate:i64 = -1;
+    var weight:i64 = span.weight;
+    var last:i64 = span.end;
+    while r < bank.rows && (mask >>> r) != 0 {
+        if (mask & (1 << r)) != 0 {
+            let p:i64 = region_row(bank,r);
+            let deadline:i64 = get(p);
+            if deadline <= span.start { candidate = r; r = bank.rows; }
+            else if span.home != 0 && get(p+2) != 0 {
+                let cost:i64 = get(p+1);
+                if cost < weight || (cost == weight && deadline > last) {
+                    candidate = r;
+                    weight = cost;
+                    last = deadline;
+                }
+            }
+        }
+        r = r+1;
+    }
+    if candidate < 0 { return -1; }
+    let cell:i64 = region_row(bank,candidate);
+    var x:i64 = 0;
+    if get(cell) > span.start { x = put(get(cell+2),0); }
+    x = put(cell,span.end);
+    x = put(cell+1,span.weight);
+    x = put(cell+2,span.home);
+    return candidate;
 }
+fn alloc_spill(bank:Region,high:i64,span:LiveSpan)->i64 {
+    var slot:i64 = 0;
+    while slot < high && get(region_row(bank,slot)) > span.start { slot = slot+1; }
+    if slot >= bank.rows { return -1; }
+    let x:i64 = put(region_row(bank,slot),span.end);
+    return slot;
+}
+
 fn reg_home(slot:i64)->i64 {
     if slot == 0 { return 3; }
     if slot == 1 { return 6; }
@@ -21,26 +70,24 @@ fn reg_home(slot:i64)->i64 {
 }
 fn slot_place(slot:i64)->i64 { return get(alloc_slot(slot)+1); }
 
-fn reset_allocation()->i64 {
+fn reset_allocation(slots:i64)->i64 {
     var i:i64 = 0;
     var ignored:i64 = put(C_IR_MAX_SPILL,0);
     ignored = put(C_IR_LIFTED,0);
     ignored = put(C_IR_XMM_TOTAL,0);
-    while i < N_IR_BINDINGS {
+    while i < slots {
         let base:i64 = alloc_slot(i);
         ignored = put(base,0);
-        ignored = put(base+1,-1-i);
+        ignored = put(base+1,frame_home(i));
         ignored = put(base+2,0);
         ignored = put(base+3,0);
         ignored = put(base+4,0);
         ignored = put(base+5,0);
-        if i < N_IR_GPR {
-            ignored = put(alloc_reg(i),0);
-            ignored = put(alloc_reg(i)+1,0);
-        }
+        ignored = put(base+6,0);
         i = i+1;
     }
-    return 0;
+    ignored = alloc_clear(xmm_file());
+    return alloc_clear(gpr_file());
 }
 
 fn weight_use(slot:i64, count:i64, at:i64)->i64 {
@@ -50,13 +97,15 @@ fn weight_use(slot:i64, count:i64, at:i64)->i64 {
     return put(base+3,at);
 }
 
-fn weight_bindings(key:i64, header:LoopHeader)->i64 {
+fn weight_bindings(header:LoopHeader)->i64 {
     let scale:i64 = 1+header.depth*header.depth;
-    var ignored:i64 = weight_use(header.counter,scale*4,key);
-    ignored = weight_use(header.limit,scale*3,key);
-    var i:i64 = key+1;
-    while i <= key+header.count {
-        let ins:LoopOp = loop_op(i);
+    var ignored:i64 = weight_use(header.counter,scale*4,0);
+    ignored = weight_use(header.limit,scale*3,0);
+    if header.step == 0 { ignored = put(alloc_slot(header.counter)+6,1); }
+    var i:i64 = 1;
+    while i <= header.count {
+        let ins:IRInst = ir_node(i);
+        if ins.op == IR_BIND || ins.op == IR_STORE { ignored = put(alloc_slot(ins.data)+6,1); }
         if ins.ty == 1 {
             if ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE {
                 ignored = weight_use(ins.data,scale,i);
@@ -69,12 +118,12 @@ fn weight_bindings(key:i64, header:LoopHeader)->i64 {
 
 // Pin an already suitable home before allocating any displaced value.
 // Late slots with more uses can therefore evict cold early declarations.
-fn choose_bindings()->i64 {
+fn choose_bindings(slots:i64)->i64 {
     var n:i64 = 0;
     var i:i64 = 0;
     var ignored:i64 = 0;
-    var count:i64 = 32;
-    if !promote_policy() { count = 7; }
+    var count:i64 = slots;
+    if !promote_policy() && count > 7 { count = 7; }
     while n < 7 {
         var best:i64 = -1;
         var score:i64 = 0;
@@ -91,122 +140,211 @@ fn choose_bindings()->i64 {
             ignored = put(alloc_slot(best)+4,1);
             if best < 7 {
                 ignored = put(alloc_slot(best)+1,reg_home(best));
-                ignored = put(alloc_reg(reg_home(best)),best+1);
+                let pinned:i64 = alloc_pick(gpr_file(),1 << reg_home(best),LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0));
+                if pinned < 0 { return -1; }
+                ignored = put(region_row(gpr_file(),pinned)+3,best+1);
             }
             n = n+1;
         }
     }
     i = 7;
-    var next:i64 = 0;
     while i < count {
         if get(alloc_slot(i)+4) == 1 {
-            while next < 7 && get(alloc_reg(reg_home(next))) != 0 { next = next+1; }
-            if next >= 7 { return -1; }
-            let reg:i64 = reg_home(next);
-            ignored = put(alloc_slot(i)+1,reg);
-            ignored = put(alloc_reg(reg),i+1);
+            let dest:i64 = alloc_pick(gpr_file(),saved_registers(),LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0));
+            if dest < 0 { return -1; }
+            ignored = put(alloc_slot(i)+1,dest);
+            ignored = put(region_row(gpr_file(),dest)+3,i+1);
         }
         i = i+1;
     }
     return 0;
 }
 
-fn loop_invariant(id:i64, written:i64)->bool {
-    let ins:LoopOp = loop_op(id);
+fn loop_invariant(id:i64)->bool {
+    let ins:IRInst = ir_node(id);
     if ins.ty != 1 { return false; }
     if ins.op == IR_CONST { return true; }
-    if ins.op == IR_READ { return (written & (1 << ins.data)) == 0; }
-    if ins.op < IR_NEG || ins.op > IR_SHR || ins.left == 0 { return false; }
+    if ins.op == IR_READ { return get(alloc_slot(ins.data)+6) == 0; }
+    if !ir_arithmetic(ins.op) || ins.left == 0 { return false; }
     if (loop_flags(ins.left) & LOOP_INVARIANT) == 0 { return false; }
     return ins.right == 0 || (loop_flags(ins.right) & LOOP_INVARIANT) != 0;
 }
 
-// Find a free register for [birth,last use]. A value dying at the
-// destination instruction can donate its register to that instruction.
-// Spill homes are reused by nonoverlapping intervals and never overlap
-// saved results, call marks, the aggregate pointer or local slots.
-fn scan_interval(birth:i64, last:i64, active:i64)->i64 {
-    var i:i64 = 0;
-    var ignored:i64 = 0;
-    while i < 9 {
-        var reg:i64 = 8+i;
-        if i >= 2 {
-            reg = reg_home(i-2);
-        }
-        let at:i64 = alloc_reg(reg);
-        if (i < 2 || i-2 >= active) && get(at) == 0 && get(at+1) <= birth {
-            ignored = put(at+1,last);
-            return reg;
-        }
-        i = i+1;
+// Birth-index buckets retain a linear walk even when LICM reorders values.
+// Each span also carries the number of calls already issued at this point.
+const IR_BATCH_HEAD = 0;
+const IR_BATCH_NEXT = 1;
+const IR_BATCH_CALLS = 2;
+const IR_BATCH_LIFT = 3;
+fn ir_batch(i:i64)->i64 {
+    return region_row(Region(A_IR_SPANS,N_IR_SPANS,W_IR_SPANS),i);
+}
+fn saved_registers()->i64 {
+    return (1 << 3) | (1 << 5) | (1 << 6) | (1 << 7) | (7 << 12);
+}
+fn gir_preserved(r:i64)->bool {
+    return r >= 0 && r < 16 && (saved_registers() & (1 << r)) != 0;
+}
+fn ir_place(id:i64)->i64 { return get(ir_value(id)+IR_VALUE_PLACE); }
+fn ir_assign(id:i64,place:i64)->i64 { return put(ir_value(id)+IR_VALUE_PLACE,place); }
+fn loop_flags(i:i64)->i64 { return get(ir_batch(i)+IR_BATCH_LIFT); }
+
+// Inputs and loop-carried values are pinned by ABI policy before the
+// scan. Intermediates use physical register numbers in both readers.
+fn assign_value(id:i64,v:IRValue,loop:bool,allow:i64)->i64 {
+    var end:i64 = v.last+1;
+    if loop && v.last > v.born { end = v.last; }
+    let span:LiveSpan = LiveSpan(v.born,end,v.weight,ir_value(id)+IR_VALUE_PLACE);
+    var r:i64 = -1;
+    if v.ty == K_F64 {
+        // XMM2..5 are volatile across calls.
+        if v.last > v.born && get(ir_batch(v.last-1)+IR_BATCH_CALLS) > get(ir_batch(v.born)+IR_BATCH_CALLS) { return 0; }
+        r = alloc_pick(xmm_file(),15 << 2,span);
+        if r >= 0 { r = r+16; }
+    } else {
+        r = alloc_pick(gpr_file(),allow,span);
     }
-    i = 0;
-    while i < get(C_IR_MAX_SPILL) && get(alloc_temp(i)) > birth { i = i+1; }
-    if K_FRAME_TEMP_BASE+8*i >= K_SAVED_RESULT { return LOOP_UNKNOWN; }
-    if i == get(C_IR_MAX_SPILL) { ignored = put(C_IR_MAX_SPILL,i+1); }
-    ignored = put(alloc_temp(i),last);
-    return -33-i;
+    if r >= 0 { return put(span.home,r); }
+    return 0;
 }
 
-fn allocate_loop(key:i64)->bool {
-    let header:LoopHeader = loop_header(key);
-    var ignored:i64 = reset_allocation();
-    ignored = weight_bindings(key,header);
-    if choose_bindings() != 0 { return false; }
-    let end:i64 = key+header.count;
-    // Identify invariants first. Leave ordinary constants as immediates.
-    var i:i64 = key+1;
-    while i <= end {
-        let ins:LoopOp = loop_op(i);
-        ignored = put(loop_row(i)+9,0);
-        if ins.ty == 1 {
-            if ins.op == IR_CONST { ignored = loop_assign(i,LOOP_IMMEDIATE); }
-            if ins.op == IR_READ || ins.op == IR_STORE || ins.op == IR_BIND {
-                ignored = loop_assign(i,slot_place(ins.data));
+// Allocate in birth order, then place evicted intervals. Each physical
+// spill word has one calendar entry, never a row in the saved instruction
+// stream. A negative active count denotes an explicit block function.
+fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
+    let loop:bool = active >= 0;
+    var x:i64 = 0;
+    var mask:i64 = saved_registers();
+    var base:i64 = 64;
+    var slots:i64 = N_IR_SPILLS;
+    if loop {
+        mask = mask | (3 << 8);
+        base = K_FRAME_TEMP_BASE;
+        slots = (K_SAVED_RESULT-base)/8;
+        var fixed:i64 = 0;
+        while fixed < active && fixed < 7 {
+            mask = mask & ~(1 << reg_home(fixed));
+            fixed = fixed+1;
+        }
+    } else {
+        x = alloc_clear(gpr_file());
+        x = alloc_clear(xmm_file());
+    }
+    var calls:i64 = 0;
+    var i:i64 = first;
+    while i <= last {
+        if !loop && i > first {
+            let op:i64 = ir_node(i).op;
+            if op == IR_CALL || op == IR_ALLOC || op == IR_FREE { calls = calls+1; }
+        }
+        x = put(ir_batch(i)+IR_BATCH_CALLS,calls);
+        x = put(ir_batch(i)+IR_BATCH_HEAD,0);
+        i = i+1;
+    }
+    i = stop;
+    while i > start {
+        i = i-1;
+        let v:IRValue = ir_value_info(i);
+        if v.fixed == 0 && v.place == 0 && (!loop || (v.ty == IR_I64 && ir_arithmetic(ir_node(i).op))) {
+            if v.born < first || v.born > last || v.last < v.born { return -1; }
+            let head:i64 = ir_batch(v.born)+IR_BATCH_HEAD;
+            x = put(ir_batch(i)+IR_BATCH_NEXT,get(head));
+            x = put(head,i);
+        }
+    }
+    return scan_values(first,last,RegisterPolicy(mask,base,slots,loop,false,0));
+}
+
+// All readers supply definitions in birth order. No-spill sections use a
+// single pass with two-address constraints. An ordinary block can evict
+// a less valuable interval and assigns its stack word after placement.
+struct RegisterPolicy { mask:i64, base:i64, slots:i64, loop:bool, uniform:bool, input:i64 }
+fn scan_values(first:i64,last:i64,policy:RegisterPolicy)->i64 {
+    let spills:Region = Region(A_IR_SPILLS,policy.slots,W_IR_SPILLS);
+    var x:i64 = 0;
+    var i:i64 = 0;
+    var pass:i64 = 0;
+    var high:i64 = 0;
+    while pass < 2 {
+        i = first;
+        while i <= last {
+            var id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
+            while id != 0 {
+                let v:IRValue = ir_value_info(id);
+                if policy.slots == 0 {
+                    if kg_uniform(id) == policy.uniform {
+                        x = assign_strict(id,v,policy.input);
+                        if x < 0 { return x; }
+                    }
+                } else if pass == 0 { x = assign_value(id,v,policy.loop,policy.mask); }
+                else if v.place == 0 {
+                    let slot:i64 = alloc_spill(spills,high,LiveSpan(v.born,v.last+1,0,0));
+                    if slot < 0 { return -1; }
+                    if slot == high { high = high+1; }
+                    x = ir_assign(id,-policy.base-slot*8);
+                    if !policy.loop { x = put(C_GIR_SPILLS,get(C_GIR_SPILLS)+1); }
+                }
+                id = get(ir_batch(id)+IR_BATCH_NEXT);
             }
-            if hoist_policy() && loop_invariant(i,header.written) {
-                ignored = put(loop_row(i)+9,LOOP_INVARIANT);
-                if ins.op >= IR_NEG && ins.op <= IR_SHR {
-                    ignored = put(loop_row(i)+9,LOOP_INVARIANT | LOOP_PREHEADER);
-                    ignored = put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
+            i = i+1;
+        }
+        if policy.slots == 0 { return 0; }
+        pass = pass+1;
+    }
+    return high;
+}
+
+fn allocate_loop(header:LoopHeader)->bool {
+    if header.slots > K_HOME_WORDS && reserve_high(header.slots-K_HOME_WORDS,header.resume) < 0 { return false; }
+    var x:i64 = reset_allocation(header.slots);
+    x = weight_bindings(header);
+    if choose_bindings(header.slots) != 0 { return false; }
+    let end:i64 = header.count;
+    var i:i64 = 1;
+    while i <= end {
+        let q:IRInst = ir_node(i);
+        let flags:i64 = ir_batch(i)+IR_BATCH_LIFT;
+        x = put(flags,0);
+        if q.ty == IR_I64 {
+            if q.op == IR_CONST { x = ir_assign(i,IR_IMMEDIATE); }
+            if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { x = ir_assign(i,slot_place(q.data)); }
+            if hoist_policy() && loop_invariant(i) {
+                x = put(flags,LOOP_INVARIANT);
+                if ir_arithmetic(q.op) {
+                    x = put(flags,LOOP_INVARIANT | LOOP_PREHEADER);
+                    x = put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
                 }
             }
         }
         i = i+1;
     }
-    // Number the preheader before the body. A single user that is also
-    // hoisted can consume and expire its operand within the preheader.
-    // All other lifted results cross the backedge and remain live.
-    i = key+1;
+    // Number the preheader before the body. A result crossing the loop
+    // edge stays live until the latch, including at the next iteration.
+    i = 1;
     while i <= end {
-        if (loop_flags(i) & LOOP_PREHEADER) != 0 {
-            let lifted:LoopOp = loop_op(i);
-            var death:i64 = 2*end+1;
-            if lifted.uses == 1 && lifted.last > i && (loop_flags(lifted.last) & LOOP_PREHEADER) != 0 {
-                death = lifted.last;
-            }
-            let where:i64 = scan_interval(i,death,header.active);
-            if where == LOOP_UNKNOWN { return false; }
-            ignored = loop_assign(i,where);
-        }
-        i = i+1;
-    }
-    i = key+1;
-    while i <= end {
-        let ins:LoopOp = loop_op(i);
-        if ins.ty == 1 && ins.op >= IR_NEG && ins.op <= IR_SHR && (loop_flags(i) & LOOP_PREHEADER) == 0 {
-            var dest:i64 = LOOP_UNKNOWN;
-            if ins.uses == 1 && ins.last == i+1 && i < end {
-                let consumer:LoopOp = loop_op(i+1);
+        let q:IRInst = ir_node(i);
+        if q.ty == IR_I64 && ir_arithmetic(q.op) {
+            let use:IRInfo = ir_info(i);
+            var birth:i64 = i+end;
+            var death:i64 = use.last+end;
+            if (loop_flags(i) & LOOP_PREHEADER) != 0 {
+                birth = i;
+                death = 2*end+1;
+                if use.uses == 1 && use.last > i && (loop_flags(use.last) & LOOP_PREHEADER) != 0 { death = use.last; }
+            } else if use.uses == 1 && use.last == i+1 && i < end {
+                let consumer:IRInst = ir_node(i+1);
                 if (consumer.op == IR_BIND || consumer.op == IR_STORE) && consumer.left == i {
-                    dest = slot_place(consumer.data);
+                    x = ir_assign(i,slot_place(consumer.data));
                 }
             }
-            if dest == LOOP_UNKNOWN { dest = scan_interval(i+end,ins.last+end,header.active); }
-            if dest == LOOP_UNKNOWN { return false; }
-            ignored = loop_assign(i,dest);
+            x = put(ir_value(i)+IR_VALUE_BORN,birth);
+            x = put(ir_value(i)+IR_VALUE_LAST,death);
+            x = put(ir_value(i)+IR_VALUE_WEIGHT,use.uses);
         }
         i = i+1;
     }
+    let high:i64 = allocate_values(1,end+1,1,2*end,header.active);
+    if high < 0 { return false; }
+    x = put(C_IR_MAX_SPILL,high);
     return true;
 }

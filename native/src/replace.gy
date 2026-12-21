@@ -2,9 +2,9 @@
 // run once in source order. A value error can precede the outer R007.
 // No user CALL occurs between the bounds check and the final store.
 fn replacement_error(name: i64) -> i64 {
-    var ignored: i64 = emit(0, location(pos(name)));
-    ignored = emit(1056, 0);
-    ignored = fix(emit(16, 0), address(11));
+    var ignored: i64 = x64_movabs(0,location(pos(name)));
+    ignored = move_word(1,0,false);
+    ignored = fix(x64_branch(-2), address(11));
     return 0;
 }
 
@@ -19,28 +19,23 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     let source: i64 = here();
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if !array_kind(ty) && !record_array(ty) { return mismatch(source, -1, ty, name * 32 + 1); }
+    if !array_kind(ty) && !record_array(ty) { return mismatch(source, -1, ty, (name << 32)+ 1); }
     if kind() == 41 { return arity_error(name, 3); }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, 3); }
-    ignored = emit(128 + level, 0);
+    ignored = save_temp(level);
 
-    let index: i64 = here();
-    ignored = expect_at(index, 1);
-    let index_type: i64 = expression(1, level + 2);
+    let index_type: i64 = checked_operand(1,level + 2,(name << 32)+ 2);
     if index_type < 0 { return index_type; }
-    if index_type != 1 { return mismatch(index, 1, index_type, name * 32 + 2); }
     if kind() == 41 { return arity_error(name, 3); }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, 3); }
-    ignored = emit(128 + level + 1, 0);
+    ignored = save_temp(level+1);
 
     let value: i64 = here();
     let element:i64 = element_type(ty);
-    ignored = expect_at(value, element);
-    let value_type: i64 = expression(1, level + 3);
+    let value_type: i64 = checked_operand(element,level + 3,(name << 32)+ 3);
     if value_type < 0 { return value_type; }
-    if value_type != element { return mismatch(value, element, value_type, name * 32 + 3); }
     if kind() == 44 { return arity_error(name, 3); }
     if !take(41) { return missing(); }
 
@@ -55,21 +50,22 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     }
     // Form R8=value, R9=index, R10=index and RAX=source. Neither source
     // nor index is recomputed even if the value expression makes calls.
-    ignored = emit(224 + level + 1, 0);
-    ignored = emit(1082, 0);
-    ignored = emit(224 + level, 0);
+    ignored = restore_temp(level+1);
+    ignored = move_word(8,10,false);
+    ignored = move_word(9,0,false);
+    ignored = restore_temp(level);
     if record_array(ty) {
         ignored = snapshot(out,ty);
         ignored = x64_rr(137,10,9);
         ignored = record_address(ty,name);
         ignored = x64_rr(137,11,0);
         ignored = x64_rr(137,0,8);
-        ignored = copy_words(record_stride(ty));
-        ignored = emit(1075,out);
+        ignored = fill_words(record_stride(ty),true);
+        ignored = x64_frame(out);
         ignored = x64_rr(137,0,11);
         return ty;
     }
-    let safe: i64 = emit(1071, 0);
+    let safe: i64 = index_guard(false);
     ignored = replacement_error(name);
     ignored = fix(safe, pc());
 
@@ -81,7 +77,7 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     } else {
         ignored = snapshot(out, ty);
     }
-    ignored = emit(1083, 0);
+    ignored = x64_index(137,8,0,9);
     return ty;
 }
 
@@ -92,60 +88,44 @@ fn store_element(name:i64, slot:i64)->i64 {
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
     let bracket:i64 = name + 1;
     var ignored:i64 = put(C_TOKEN_CURSOR, name + 2);
-    ignored = emit(32 + slot, 0);
-    ignored = emit(128, 0);
-    let index:i64 = here();
-    ignored = expect_at(index, 1);
-    let it:i64 = expression(1, 1);
+    ignored = move_word(0,local_place(slot),true);
+    ignored = save_temp(0);
+    let it:i64 = checked_operand(1,1,0);
     if it < 0 { return it; }
-    if it != 1 { return mismatch(index, 1, it, 0); }
     if !take(93) { return missing(); }
-    let operator:i64 = here();
-    let op:i64 = kind();
-    if op != 61 && (op < 264 || op > 268) { return fail_at(312, operator); }
-    ignored = advance();
-    ignored = emit(129, 0);
     let array:i64 = get(binding(slot)+1);
     let element:i64 = element_type(array);
+    let op:i64 = member_update(element);
+    if op < 0 { return op; }
+    ignored = save_temp(1);
     var level:i64 = 2;
-    if op != 61 {
-        if element != 1 && !(element == K_F64 && f64_op(compound_op(op))) {
-            return mismatch(operator,1,element,0);
-        }
+    if op != 0 {
         // Read-modify-write checks the index before evaluating the RHS.
         // Save the old element across arbitrary calls. The private array
         // cannot be rebound by an expression, so one guard is sufficient.
-        ignored = emit(224, 0);
-        let read_ok:i64 = emit(1071, 0);
+        ignored = restore_temp(0);
+        let read_ok:i64 = index_guard(false);
         ignored = replacement_error(bracket);
         ignored = fix(read_ok, pc());
-        ignored = emit(1072, 0);
-        ignored = emit(130, 0);
+        ignored = index_read(false);
         level = 3;
     }
-    let rhs:i64 = here();
-    ignored = expect_at(rhs,element);
-    let ty:i64 = expression(1, level);
-    if ty < 0 { return ty; }
-    if ty != element { return mismatch(rhs,element,ty,0); }
-    if !terminator() { return missing(); }
+    let value:i64 = store_operand(op,element,level);
+    if value < 0 { return value; }
     if array_words(array) == 0 {
-        if op != 61 { return 0; }
+        if op != 0 { return 0; }
         return replacement_error(bracket);
     }
-    if op != 61 {
-        ignored = emit(226, 0);
-        ignored = typed_binary(element,compound_op(op),pos(operator));
-    }
-    ignored = emit(225, 0);
-    ignored = emit(1082, 0);
-    ignored = emit(224, 0);
-    if op == 61 {
-        let safe:i64 = emit(1071, 0);
+    ignored = restore_temp(1);
+    ignored = move_word(8,10,false);
+    ignored = move_word(9,0,false);
+    ignored = restore_temp(0);
+    if op == 0 {
+        let safe:i64 = index_guard(false);
         ignored = replacement_error(bracket);
         ignored = fix(safe, pc());
     }
-    ignored = emit(1083, 0);
+    ignored = x64_index(137,8,0,9);
     return 0;
 }
 

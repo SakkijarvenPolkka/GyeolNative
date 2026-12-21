@@ -1,5 +1,5 @@
 """Constants and deterministic reader for the native x64 program templates.
-The .gyt source contains shape records, shared byte ranges and individual opcodes.
+The .gyt source contains shape records and shared ranges of runtime bytes.
 A shape defines entry ABI, constant sections, trap positions and jump targets.
 """
 from x64 import *
@@ -76,8 +76,6 @@ assert all(fullmatch(r'src/[A-Za-z0-9_-]+\.gy',n) and len(n)<=4095 for n in UNIT
 def read_tables():
     header=[]
     blocks={}
-    names=set()
-    ops=bytearray(1122*32)
     expected=None
     for line in (PLATFORM/'targets.gyt').read_text('ascii').splitlines():
         if line.startswith('#') or not line: continue
@@ -100,11 +98,6 @@ def read_tables():
             else: raw=bytes.fromhex(p[1])
             assert 0<=off<=len(block)-len(raw)
             block[off:off+len(raw)]=raw
-        elif kind=='op':
-            n=int(p[0]); op=bytes.fromhex(p[1])
-            assert 0<=n<1122 and n not in names and 0<len(op)<=31
-            names.add(n)
-            ops[32*n]=len(op); ops[32*n+1:32*n+1+len(op)]=op
         else: raise ValueError('unknown directive '+kind)
     assert len(header)==LEGACY_ROWS and len(blocks)==LEGACY_ROWS+1
     layout=bytearray(b''.join(pack('<44I',*row) for row in header))
@@ -114,56 +107,17 @@ def read_tables():
         assert row[1]<=MAX_IMAGE and row[2]<=len(blocks[i])
         assert row[41]==(RAW_END if i>=240 else 0)
         layout.extend(blocks[i])
-    assert sha256(layout+ops).hexdigest()==expected
+    assert sha256(layout).hexdigest()==expected
     assert [header[250][n] for n in (2,26,29,42)]==[3552,2117,2389,10]
-    return layout,ops
-
-def kernel_ops(ops):
-    # IDs after 1121 are an extension of the immutable template table.
-    # No compiler operation copies arbitrary source bytes into executable code.
-    def add(raw):
-        assert 1<=len(raw)<=31
-        ops.extend(bytes([len(raw)])+raw+bytes(31-len(raw)))
-    addresses=[b'\x41',b'\x4a',b'\x50',b'\x59']  # xmm0..3, rcx/rdx/r8/r9 + disp8
-    for i,m in enumerate(addresses):
-        add(b'\xf3'+(b'\x41' if i>=2 else b'')+b'\x0f\x6f'+m+b'\x08')
-    for i,m in enumerate(addresses):
-        for lane in range(8):
-            add(b'\x66'+(b'\x41' if i>=2 else b'')+b'\x0f\xc4'+m+bytes([8+lane*8,lane]))
-    for lane in range(8):
-        add(bytes.fromhex('660fc5c8')+bytes([lane])+bytes.fromhex('49894b')+bytes([8+lane*8]))
-    for raw in ('f3410f7f4308','c3','89df','31c0','29f7','0f43c7','89f8','89f0',
-                '01f0','29f0','0fafc6','21f0','09f0','31f0'):
-        add(bytes.fromhex(raw))
-    # Gyeol now encodes the SIMD register pairs without 360 prebuilt rows.
-    assert len(ops)==MEM.K_OP_OUT_ARG*32
-    # Extra user argument words are copied to the outgoing home area,
-    # then read at incoming RSP + 7 pushes + 1056 bytes + return address.
-    assert len(PROLOGUE)==29 and PROLOGUE[10:17]==bytes.fromhex('4881ec20040000')
-    for slot in range(4):
-        add(bytes.fromhex('48894424')+bytes([slot*8]))
-    for slot in range(4):
-        add(bytes.fromhex('488b8424')+pack('<I',1120+slot*8))
-    assert len(ops)==MEM.K_OP_FIELD*32
-    # Project one word from a statically checked record. The first
-    # qword is the private length and never a user-supplied offset.
-    for slot in range(16):
-        delta=(slot+1)*8
-        add(bytes.fromhex('488b40')+bytes([delta]) if delta<128 else bytes.fromhex('488b80')+pack('<I',delta))
-    # Select a safe payload or the eager fallback in R10.
-    for op in (0x44,0x45):
-        add(bytes.fromhex('4883780800488b4010490f')+bytes([op,0xc2]))
-    assert len(ops)==MEM.K_OP_COUNT*32
+    return layout
 
 def embed(a):
     words=(PLATFORM/'words.txt').read_text('ascii').split()
     assert len(words)==KEYWORDS and all(0<len(w)<32 for w in words)
-    layout,ops=read_tables()
-    kernel_ops(ops)
+    layout=read_tables()
     from extended import extend_layout
     a.blob('layout',extend_layout(layout))
     a.blob('grammar',b''.join(w.encode().ljust(32,b'\0') for w in words))
-    a.blob('opcodes',ops)
     a.blob('packed-prologue',PROLOGUE)
     a.blob('packed-epilogue',EPILOGUE)
     a.blob('abi-source',ABI)

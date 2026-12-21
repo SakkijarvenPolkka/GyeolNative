@@ -47,19 +47,20 @@ fn emit_print() -> i64 {
     let ty: i64 = expression(1, 0);
     if ty < 0 { return ty; }
     if ty == K_F64 { return fail_at(341,arg); }
-    if ty >= 4 { return mismatch(arg, -2, ty, name * 32 + 1); }
+    if ty >= 4 { return mismatch(arg, -2, ty, (name << 32)+ 1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) || !terminator() { return missing(); }
-    ignored = emit(1056, 0);
-    ignored = fix(emit(16, 0), address(1 + ty));
+    ignored = move_word(1,0,false);
+    ignored = fix(x64_branch(-2), address(1 + ty));
     return 0;
 }
 
 fn text_comparison(op: i64) -> i64 {
-    if priority(op) == 4 { return x64_utf8_order(op); }
-    var ignored: i64 = emit(1121, 0);
-    ignored = fix(emit(16, 0), address(1));
-    if op == 258 { ignored = emit(3, 0); }
+    if op >= IR_LT { return x64_utf8_order(op); }
+    var ignored: i64 = move_word(1,0,false);
+    ignored = move_word(2,10,false);
+    ignored = fix(x64_branch(-2), address(1));
+    if op == IR_NE { ignored = x64_compare(IR_NOT); }
     return 0;
 }
 
@@ -120,32 +121,13 @@ fn service_call(name:i64, level:i64, id:i64)->i64 {
     var n:i64 = 0;
     if id == 1 || id == 2 { n = 1; }
     if id == 3 { n = 2; }
-    var i:i64 = 0;
-    while i < n {
-        if kind() == 41 { return arity_error(name, n); }
-        if i > 0 && !take(44) { return missing(); }
-        if kind() == 41 { return arity_error(name, n); }
-        let at:i64 = here();
-        var expected:i64 = 3;
-        if id == 1 { expected = 1; }
-        ignored = expect_at(at, expected);
-        let ty:i64 = expression(1, level + i + 1);
-        if ty < 0 { return ty; }
-        if ty != expected { return mismatch(at, expected, ty, name * 32 + i + 1); }
-        ignored = emit(128 + level + i, 0);
-        i = i + 1;
-    }
-    if kind() != 41 { return arity_error(name, n); }
-    ignored = advance();
-    i = 0;
-    while i < n {
-        ignored = emit(320 + i * 96 + level + i, 0);
-        i = i + 1;
-    }
-    ignored = emit(0, location(pos(name)));
-    ignored = emit(1059, 0);
-    ignored = emit(1, id);
-    ignored = fix(emit(16, 0), address(6));
+    var first:i64 = 3;
+    if id == 1 { first = 1; }
+    let args:i64 = builtin_operands(name,level,n,first,3,0);
+    if args < 0 { return args; }
+    if !take(41) { return arity_error(name,n); }
+    ignored = pass_arguments(n,level,0);
+    ignored = service_invoke(id,name);
     if id == 0 { return 1; }
     if id == 3 || id >= 5 { return 2; }
     return 3;

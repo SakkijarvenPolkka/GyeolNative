@@ -4,13 +4,20 @@
 // live values are protected, including any unprocessed half of a slice.
 // The System V slice ABI permits all eight low XMM registers. The
 // application leaf ABI keeps its original six-register convention.
-const KG_ORIGIN = 10;
+// Each section now finishes before the enclosing function is compiled.
+// Release on the last scheduled reference in the ordinary register files.
+fn ka_file()->Region {
+    let s:i64 = kg_state();
+    if get(s+KG_ROW) == 0 && get(get(s+KG_BASE)+2) == IR_I64 { return gpr_file(); }
+    return xmm_file();
+}
+fn ka_row(r:i64)->i64 { return region_row(ka_file(),r); }
 fn ka_capacity()->i64 {
     if get(kg_state()+KG_ROW) != 0 { return BUF_EAX; }
-    return N_IR_XMM;
+    return K_LEAF_XMM;
 }
 fn ka_origin(r:i64,site:i64)->i64 {
-    return put(kg_state()+KG_ORIGIN+r,site);
+    return put(ka_row(r)+3,site);
 }
 fn ka_pressure(site:i64,limit:i64)->i64 {
     // All slots are occupied at this point. Keep the defining source byte
@@ -31,111 +38,114 @@ fn ka_pressure(site:i64,limit:i64)->i64 {
     x = put(C_XMM_PHASE,stage);
     var i:i64 = 0;
     while i < limit {
-        x = put(C_QUERY_NAME+i,local_offset(pos(get(kg_state()+KG_ORIGIN+i))));
+        x = put(C_QUERY_NAME+i,local_offset(pos(get(ka_row(i)+3))));
         i = i+1;
     }
     return fault(325,pos(site));
 }
-fn ka_hold(r:i64)->i64 {
-    let slot:i64 = kg_state()+KG_BUSY;
-    return put(slot,get(slot) | (1 << r));
-}
-fn ka_free(r:i64)->i64 {
-    let slot:i64 = kg_state()+KG_BUSY;
-    return put(slot,get(slot) & ~(1 << r));
-}
-fn ka_take(site:i64)->i64 {
-    let used:i64 = get(kg_state()+KG_BUSY);
+fn ka_hold(r:i64)->i64 { return put(ka_row(r),N_IR_INSTRUCTIONS+1); }
+fn ka_free(r:i64)->i64 { return put(ka_row(r),0); }
+fn ka_live()->i64 {
+    var mask:i64 = 0;
     var r:i64 = 0;
-    let limit:i64 = ka_capacity();
-    while r < limit {
-        if (used & (1 << r)) == 0 {
-            let x:i64 = ka_hold(r);
-            let def:i64 = ka_origin(r,site);
-            return r;
-        }
+    while r < ka_capacity() {
+        if get(ka_row(r)) != 0 { mask = mask | (1 << r); }
         r = r+1;
     }
-    return ka_pressure(site,limit);
+    return mask;
 }
-fn ka_ends(v:i64)->bool {
-    return get(v+KG_LEFTOVER) == 0 && get(v+KG_PIN) == 0;
+fn ka_take(site:i64)->i64 {
+    let limit:i64 = ka_capacity();
+    let r:i64 = alloc_pick(ka_file(),(1 << limit)-1,LiveSpan(0,N_IR_INSTRUCTIONS+1,0,0));
+    if r < 0 { return ka_pressure(site,limit); }
+    let def:i64 = ka_origin(r,site);
+    return r;
 }
-fn ka_drop(v:i64)->i64 {
-    if v == 0 { return 0; }
-    if get(v+KG_PIN) != 0 { return 0; }
-    if get(v+KG_LEFTOVER) < 1 || get(v+KG_REG) < 0 { return fault(501,0); }
-    return put(v+KG_LEFTOVER,get(v+KG_LEFTOVER)-1);
+// Both scheduling and physical placement use the same last-use rule.
+// A register holding a later operand stays protected for this instruction.
+fn ka_last(v:i64,time:i64)->bool {
+    return v != 0 && get(ir_value(v)+IR_VALUE_LAST) == time;
 }
-fn ka_emit(insn:BufferOp,t:i64)->i64 {
-    let op:i64 = insn.kind;
-    let dst:i64 = insn.dst;
-    let src:i64 = insn.src;
-    let imm:i64 = insn.imm;
+fn ka_donor(q:IRInst,time:i64,prefer:bool)->i64 {
+    let left:bool = ka_last(q.left,time);
+    if (!left || prefer) && ka_last(q.right,time) && kg_commutes(q.op) { return q.right; }
+    if left { return q.left; }
+    return 0;
+}
+fn assign_strict(id:i64,v:IRValue,input:i64)->i64 {
+    let q:IRInst = ir_node(id);
+    let t:i64 = ir_info(id).site;
+    let limit:i64 = ka_capacity();
+    var reg:i64 = input;
+    if q.op == IR_ARG || q.op == IR_READ {
+        if q.op == IR_ARG { reg = q.data; }
+        let live:i64 = put(ka_row(reg),v.last+1);
+    } else {
+        let prefer:bool = get(kg_state()+KG_ROW) == 0 && q.right != 0 && ir_place(q.right) == ka_return_reg();
+        let reuse:i64 = ka_donor(q,v.born,prefer);
+        var mask:i64 = (1 << limit)-1;
+        if reuse != 0 {
+            mask = 1 << ir_place(reuse);
+            let free:i64 = ka_free(ir_place(reuse));
+        }
+        reg = alloc_pick(ka_file(),mask,LiveSpan(v.born,v.last+1,0,0));
+        if reg < 0 { return ka_pressure(t,limit); }
+        let origin:i64 = ka_origin(reg,t);
+    }
+    return ir_assign(id,reg);
+}
+fn ka_emit(ir:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
     let limit:i64 = ka_capacity();
     if dst < 0 || dst >= limit || src < 0 || src >= limit { return fault(501,0); }
     let def:i64 = ka_origin(dst,t);
     let row:i64 = get(kg_state()+KG_ROW);
+    if row == 0 && get(get(kg_state()+KG_BASE)+2) == 1 {
+        return sc_emit(ir,sc_register(dst),sc_register(src),imm,t);
+    }
+    var op:i64 = ir-IR_VECTOR;
+    if ir == IR_MOVE { op = BUF_MOVE; }
     if row != 0 {
         var r:i64 = src;
         if op >= BUF_PSRLW && op < BUF_PSHUFLW { r = dst; }
-        return buf_simd(row,BufferOp(op,dst,r,imm),t);
+        return buf_push(BufferOp(op,dst,r,imm),t);
     }
-    if get(get(kg_state()+KG_BASE)+2) == 1 { return sc_emit(insn,t); }
     let status:i64 = vector_emit(op,dst,src,imm);
     if status < 0 { return fail_at(405,t); }
     return 0;
 }
-// Estimate actual peak liveness for the two-address schedule. A live
-// unpacked high half (or completed low half) occupies one extra register.
-// No instruction is emitted and no verification input is consulted here.
-fn ka_peak(init:bool,bytes:bool)->i64 {
-    let s:i64 = kg_state();
-    var live:i64 = 0;
-    var p:i64 = get(s+KG_FIRST);
-    var x:i64 = 0;
-    while p != 0 {
-        x = put(p+KG_LEFTOVER,get(p+KG_EDGES));
-        let op:i64 = get(p+KG_OP);
-        if !init && (get(p+KG_PIN) != 0 || op == KG_ARG || op == KG_INPUT_VALUE) { live = live+1; }
-        p = get(p+KG_NEXT);
+// A byte map needs three registers to unpack and keeps the other half
+// live while evaluating the expression. The two phases share constants.
+fn ka_required(bytes:bool)->i64 {
+    let n:i64 = get(kg_state()+KG_LENGTH);
+    var body:i64 = 0;
+    var i:i64 = 1;
+    while i <= n {
+        let id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
+        let op:i64 = get(ir_addr(id));
+        if op == IR_ARG || op == IR_READ || (kg_uniform(id) && ka_last(id,N_IR_INSTRUCTIONS)) { body = body+1; }
+        i = i+1;
     }
-    var peak:i64 = live;
-    if bytes && !init {
-        peak = live+2;
-        live = live+1;
-    }
-    p = get(s+KG_FIRST);
-    while p != 0 {
-        let op:i64 = get(p+KG_OP);
-        if kg_uniform(p) == init && op != KG_ARG && op != KG_INPUT_VALUE {
-            let a:i64 = get(p+KG_LEFT);
-            let b:i64 = get(p+KG_RIGHT);
-            if a != 0 { x = put(a+KG_LEFTOVER,get(a+KG_LEFTOVER)-1); }
-            if b != 0 { x = put(b+KG_LEFTOVER,get(b+KG_LEFTOVER)-1); }
-            let left:bool = a != 0 && ka_ends(a);
-            let right:bool = b != 0 && b != a && ka_ends(b);
-            if !left && !(right && kg_commutes(op)) && live+1 > peak { peak = live+1; }
+    var peak:i64 = body;
+    if bytes { peak = body+2; body = body+1; }
+    var setup:i64 = 0;
+    i = 1;
+    while i <= n {
+        let p:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
+        let q:IRInst = ir_node(p);
+        if q.op != IR_ARG && q.op != IR_READ {
+            var live:i64 = body;
+            if kg_uniform(p) { live = setup; }
+            if ka_donor(q,i,false) == 0 && live+1 > peak { peak = live+1; }
             live = live+1;
-            if left { live = live-1; }
-            if right { live = live-1; }
+            if ka_last(q.left,i) { live = live-1; }
+            if q.left != q.right && ka_last(q.right,i) { live = live-1; }
+            if kg_uniform(p) { setup = live; } else { body = live; }
         }
-        p = get(p+KG_NEXT);
+        i = i+1;
     }
     return peak;
 }
-
-// Estimate both initialization and steady state before writing any bytes.
-// Try the opposite traversal and one flipped subtree at a time only when
-// the canonical traversal cannot fit. The number of trials is bounded by
-// the live graph. No fallback to memory or to another contract is allowed.
-fn ka_required(bytes:bool)->i64 {
-    let body:i64 = ka_peak(false,bytes);
-    if get(kg_state()+KG_ROW) == 0 { return body; }
-    let setup:i64 = ka_peak(true,bytes);
-    if setup > body { return setup; }
-    return body;
-}
+// Try the opposite traversal and then one flipped subtree at a time.
 fn ka_fit(root:i64,bytes:bool)->bool {
     let limit:i64 = ka_capacity();
     var peak:i64 = ka_required(bytes);
@@ -143,11 +153,11 @@ fn ka_fit(root:i64,bytes:bool)->bool {
     var choice:i64 = 0;
     var node:i64 = -1;
     var x:i64 = 0;
-    let n:i64 = get(kg_state()+KG_COUNT);
+    let n:i64 = get(C_IR_COUNT);
     while node < n {
         var flip:i64 = -1;
-        if node >= 0 { flip = kg_node(node); }
-        if flip < 0 || (get(flip+KG_EDGES) != 0 && get(flip+KG_RIGHT) != 0 && get(flip+KG_RIGHT) != get(flip+KG_LEFT)) {
+        if node >= 0 { flip = node+1; }
+        if flip < 0 || (get(ir_addr(flip)+9) != 0 && get(ir_addr(flip)+2) != 0 && get(ir_addr(flip)+2) != get(ir_addr(flip)+1)) {
             x = kg_reorder(root,flip);
             let trial:i64 = ka_required(bytes);
             if trial <= limit { return true; }
@@ -169,110 +179,79 @@ fn ka_plan(root:i64,bytes:bool)->i64 {
     while !ka_fit(root,bytes) {
         var best:i64 = 0;
         var cost:i64 = 4;
-        var p:i64 = get(s+KG_FIRST);
-        while p != 0 {
-            if get(p+KG_PIN) != 0 && get(p+KG_EDGES) == 1 && get(p+KG_LITERAL) >= 0 {
+        var i:i64 = 1;
+        while i <= get(s+KG_LENGTH) {
+            let p:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
+            if kg_uniform(p) && ka_last(p,N_IR_INSTRUCTIONS) && ir_info(p).uses == 1 && ir_known(p).known != 0 {
                 var price:i64 = 3;
-                if get(p+KG_OP) == KG_CLEAR || get(p+KG_OP) == KG_SET { price = 1; }
+                if get(ir_addr(p)) == IR_ZERO || get(ir_addr(p)) == IR_ONES { price = 1; }
                 if price < cost {
                     best = p;
                     cost = price;
                 }
             }
-            p = get(p+KG_NEXT);
+            i = i+1;
         }
         if best == 0 { return 0; }
         if cost == 3 {
-            x = put(best+KG_OP,BUF_BROADCAST);
-            x = put(best+KG_IMM,get(best+KG_LITERAL));
-            x = put(best+KG_LEFT,0);
-            x = put(best+KG_RIGHT,0);
+            x = put(ir_addr(best),IR_VECTOR+BUF_BROADCAST);
+            x = put(ir_addr(best)+3,get(ir_value(best)+1));
+            x = put(ir_addr(best)+1,0);
+            x = put(ir_addr(best)+2,0);
         }
-        x = put(best+KG_UNIFORM,0);
+        x = put(ir_batch(best)+IR_BATCH_LIFT,0);
         x = kg_reorder(root,0);
     }
     return 0;
 }
 fn ka_operation(p:i64)->i64 {
-    let op:i64 = get(p+KG_OP);
-    let t:i64 = get(p+KG_SITE);
-    let a:i64 = get(p+KG_LEFT);
-    let b:i64 = get(p+KG_RIGHT);
-    if op == KG_CLEAR || op == KG_SET || op == BUF_BROADCAST || op == KG_INT+IR_CONST {
-        let reg:i64 = ka_take(t);
-        if reg < 0 { return reg; }
-        var setup:i64 = BUF_PXOR;
-        if op == KG_SET { setup = BUF_PCMPEQW; }
-        if op == BUF_BROADCAST || op == KG_INT+IR_CONST { setup = op; }
-        let made:i64 = ka_emit(BufferOp(setup,reg,reg,get(p+KG_IMM)),t);
-        if made < 0 { return made; }
-        return put(p+KG_REG,reg);
+    let q:IRInst = ir_node(p);
+    let op:i64 = q.op;
+    let t:i64 = ir_info(p).site;
+    let dst:i64 = ir_place(p);
+    if op == IR_ARG || op == IR_READ { return 0; }
+    if q.left == 0 {
+        var setup:i64 = op;
+        if op == IR_ZERO { setup = IR_VECTOR+BUF_PXOR; }
+        if op == IR_ONES { setup = IR_VECTOR+BUF_PCMPEQW; }
+        return ka_emit(setup,dst,dst,q.data,t);
     }
-    if a == 0 { return fault(501,0); }
-    var x:i64 = ka_drop(a);
-    if x < 0 { return x; }
-    x = ka_drop(b);
-    if x < 0 { return x; }
-    let left:i64 = get(a+KG_REG);
-    var right:i64 = left;
-    if b != 0 { right = get(b+KG_REG); }
-    var dst:i64 = left;
-    if op == KG_SHUFFLE {
-        if !ka_ends(a) {
-            dst = ka_take(t);
-            if dst < 0 { return dst; }
-        }
-        x = ka_emit(BufferOp(BUF_PSHUFLW,dst,left,get(p+KG_IMM)),t);
-        if x < 0 { return x; }
-        // A group-only tail observes only the low half. The full body
-        // and hoisted constants must permute both halves.
+    let left:i64 = ir_place(q.left);
+    if op == IR_SHUFFLE {
+        let x:i64 = ka_emit(IR_VECTOR+BUF_PSHUFLW,dst,left,q.data,t);
         let width:i64 = get(kg_state()+KG_WIDTH);
-        if width == 0 || width == 16 {
-            x = ka_emit(BufferOp(BUF_PSHUFHW,dst,dst,get(p+KG_IMM)),t);
-            if x < 0 { return x; }
-        }
-        return put(p+KG_REG,dst);
+        if x < 0 || (width != 0 && width != 16) { return x; }
+        return ka_emit(IR_VECTOR+BUF_PSHUFHW,dst,dst,q.data,t);
     }
-    // Prefer the ABI return register on ties. Swapping two last-use
-    // inputs is legal only for a commutative operation.
-    let prefer_return:bool = get(kg_state()+KG_ROW) == 0 && right == ka_return_reg();
-    if b != 0 && kg_commutes(op) && ka_ends(b) && (!ka_ends(a) || prefer_return) {
-        dst = right;
-        right = left;
-    } else {
-        if !ka_ends(a) {
-            dst = ka_take(t);
-            if dst < 0 { return dst; }
-            x = ka_emit(BufferOp(BUF_MOVE,dst,left,0),t);
-            if x < 0 { return x; }
+    var right:i64 = left;
+    if q.right != 0 { right = ir_place(q.right); }
+    if dst != left {
+        if dst == right { right = left; }
+        else {
+            let moved:i64 = ka_emit(IR_MOVE,dst,left,0,t);
+            if moved < 0 { return moved; }
         }
     }
-    x = ka_emit(BufferOp(op,dst,right,get(p+KG_IMM)),t);
-    if x < 0 { return x; }
-    if left != dst && ka_ends(a) { x = ka_free(left); }
-    if b != 0 && get(b+KG_REG) != dst && ka_ends(b) { x = ka_free(get(b+KG_REG)); }
-    return put(p+KG_REG,dst);
+    return ka_emit(op,dst,right,q.data,t);
 }
 fn ka_run(uniform:bool,input:i64)->i64 {
-    var p:i64 = get(kg_state()+KG_FIRST);
-    while p != 0 {
-        let edges:i64 = get(p+KG_EDGES);
-        if edges != 0 && kg_uniform(p) == uniform {
-            var x:i64 = put(p+KG_LEFTOVER,edges);
-            let op:i64 = get(p+KG_OP);
-            if op == KG_ARG {
-                let reg:i64 = get(p+KG_IMM);
-                x = put(p+KG_REG,reg);
-                x = ka_hold(reg);
-            } else {
-                if op == KG_INPUT_VALUE { x = put(p+KG_REG,input); }
-                else {
-                    x = ka_operation(p);
-                    if x < 0 { return x; }
-                }
-            }
+    let n:i64 = get(kg_state()+KG_LENGTH);
+    var x:i64 = scan_values(1,n,RegisterPolicy(0,0,0,false,uniform,input));
+    if x < 0 { return x; }
+    var i:i64 = 1;
+    while i <= n {
+        let id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
+        if kg_uniform(id) == uniform {
+            x = ka_operation(id);
+            if x < 0 { return x; }
         }
-        p = get(p+KG_NEXT);
+        i = i+1;
+    }
+    // Only constants, retained halves and the final result cross a phase.
+    i = 0;
+    while i < ka_capacity() {
+        if get(ka_row(i)) <= N_IR_INSTRUCTIONS { x = ka_free(i); }
+        i = i+1;
     }
     return 0;
 }
@@ -292,15 +271,15 @@ fn ka_schedule_leaf(base:i64,result:i64)->i64 {
     // whose first use appears late in the schedule.
     var arg:i64 = 0;
     while arg < get(base+1) {
-        if get(kg_node(arg)+KG_EDGES) > 0 {
+        if get(ir_addr(arg+1)+9) > 0 {
             x = ka_hold(arg);
-            x = ka_origin(arg,get(kg_node(arg)+KG_SITE));
+            x = ka_origin(arg,get(ir_addr(arg+1)+7));
         }
         arg = arg+1;
     }
     x = ka_run(false,0);
     if x < 0 { return x; }
-    let out:i64 = get(result+KG_REG);
-    if out != ka_return_reg() { return ka_emit(BufferOp(BUF_MOVE,ka_return_reg(),out,0),get(kg_state()+KG_RETURN)); }
+    let out:i64 = get(ir_value(result)+IR_VALUE_PLACE);
+    if out != ka_return_reg() { return ka_emit(IR_MOVE,ka_return_reg(),out,0,get(kg_state()+KG_RETURN)); }
     return 0;
 }

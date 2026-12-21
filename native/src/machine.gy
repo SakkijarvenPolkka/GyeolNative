@@ -1,6 +1,6 @@
 // Verified x86-64 leaf functions. The private ABI contains only registers.
 // The normal wrapper owns saved registers, argument conversion and result storage.
-// Contract state 40..51 and register liveness 60..69 are local to lowering one leaf.
+// Decode final instruction bytes to check defined registers and flag uses.
 fn hex_digit(c:i64)->i64 {
     if c >= 48 && c <= 57 { return c - 48; }
     if c >= 65 && c <= 70 { return c - 55; }
@@ -96,24 +96,15 @@ fn finish_wrapper(id:i64,site:i64)->i64 {
 // each word already contains four lanes. For [i64;8], take low 16 bits
 // independently and zero-extend each result. No read beyond an array.
 fn kernel_wrapper(id:i64, base:i64, ty:i64)->i64 {
-    let count:i64 = get(base + 1);
-    if count < 1 || count > 4 || (ty != 6 && ty != 12 && ty != 1) || (ty == 1 && count != 2) {
-        return fail_at(320, get(base));
-    }
-    var i:i64 = 0;
     var ignored:i64 = 0;
-    while i < count {
-        if get(base + 5 + i * 2) != ty { return fail_at(320, get(base + 4 + i * 2)); }
-        i = i + 1;
-    }
-    if ty == 1 { ignored = emit(1168, 0); } else { ignored = load_vectors(base); }
-    let call_site:i64 = emit(16,0);
+    if ty == 1 { ignored = x64_word_pair(137,7,3); } else { ignored = load_vectors(base); }
+    let call_site:i64 = x64_branch(-2);
     if ty != 1 {
         let out:i64 = reserve_array(ty - 4, get(base));
         if out < 0 { return out; }
         ignored = store_vector(ty, out);
-        ignored = emit(0, ty - 4);
-        ignored = emit(1079, 0);
+        ignored = x64_movabs(0,ty - 4);
+        ignored = seal_value();
     }
     return finish_wrapper(id,call_site);
 }
@@ -129,15 +120,15 @@ fn slice_wrapper(id:i64)->i64 {
     x = x64_byte(15);
     x = x64_byte(134);
     let safe:i64 = x64_le(0,4);
-    x = emit(0,1);
-    x = fix(emit(13,0),get(C_RETURN_TARGET));
+    x = x64_movabs(0,1);
+    x = fix(x64_branch(-1),get(C_RETURN_TARGET));
     x = fix(safe,pc());
     // lea rdi,[rbx+8] skips the private descriptor length.
     x = x64_byte(72);
     x = x64_byte(141);
     x = x64_byte(123);
     x = x64_byte(8);
-    return finish_wrapper(id,emit(16,0));
+    return finish_wrapper(id,x64_branch(-2));
 }
 // Every executable image takes the exact verified range from the module.
 // Read the destination back, including in the resolving pass.
@@ -190,74 +181,11 @@ fn record_leaf(base:i64,start:i64,end:i64,writes:i64)->i64 {
     return 0;
 }
 
-fn kernel_body(base:i64, mode:i64)->i64 {
-    let ty:i64 = get(base + 2);
-    let count:i64 = get(base + 1);
-    var ignored:i64 = put(C_OTHER_XMM_WRITES, 0);
-    ignored = put(C_EAX_DEFINED,0);
-    ignored = put(C_CARRY_DEFINED,0);
-    var i:i64 = C_XMM_STATE;
-    while i < C_XMM_STATE + 6 {
-        ignored = put(i, 0);
-        if mode != 1 && i >= C_XMM_STATE && i < C_XMM_STATE + count { ignored = put(i, 1); }
-        i = i + 1;
-    }
-    var result:i64 = 0;
-    if mode == 1 {
-        result = value_kernel(base,ty);
-    } else {
-        result = register_kernel(mode, ty);
-    }
-    return result;
-}
-
-fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
-    let ty:i64 = get(base + 2);
-    var ignored:i64 = put(C_TOKEN_CURSOR,get(base+3)+2);
-    if mode == 3 {
-        if !word_is(here(), 39) { return fail_at(324, here()); }
-    } else {
-        if ty == 1 {
-            if !word_is(here(), 76) { return fail_at(320, here()); }
-        } else {
-            if !word_is(here(), 38) { return fail_at(320, here()); }
-        }
-    }
-    ignored = advance();
-    if !take(123) { return missing(); }
-    let wrapper:i64 = kernel_wrapper(id, base, ty);
-    if wrapper < 0 { return wrapper; }
-    let start:i64 = pc();
-    if start < 0 { return fail_at(405, get(base)); }
-    let result:i64 = kernel_body(base, mode);
-    if result < 0 { return result; }
-    if !take(125) || !take(125) { return fail_at(322, here()); }
-    let end:i64 = emit(1167, 0);
-    if end <= start { return fail_at(405, get(base)); }
-    if get(C_QUERY_MODE) != 0 {
-        ignored = put(code_entry(id) + 2, start);
-        ignored = put(code_entry(id) + 3, end);
-    }
-    let verified:i64 = verify_leaf(id,start,end,0);
-    if verified < 0 { return verified; }
-    return record_leaf(base,start,end,get(C_OTHER_XMM_WRITES));
-}
-
 // An export module is parsed directly from the common UTF-8 tokens. It
 // never creates a main, startup stub, frame, call thunk or runtime image.
 fn obj_key(t:i64)->i64 {
     if tk(t) != 1 { return -1; }
-    var p:i64 = pos(t);
-    let end:i64 = token_end(t);
-    if end-p > 8 { return -1; }
-    var k:i64 = 0;
-    while p < end {
-        let c:i64 = peek(p);
-        if c > 127 { return -1; }
-        k = k*256+c;
-        p = p+1;
-    }
-    return k;
+    return ascii_key(pos(t),token_end(t));
 }
 fn obj_take(key:i64)->bool {
     if obj_key(here()) != key { return false; }
@@ -366,6 +294,13 @@ fn module_kernel(id:i64)->i64 {
             i = i+1;
         }
     }
+    // Exported IDs grow from the front. Private leaves grow from the
+    // other end of the same module list and never enter a public header.
+    if get(base+15) == 0 {
+        let index:i64 = get(C_PRIVATE_COUNT);
+        let saved:i64 = put(export_slot(N_EXPORTS-1-index),id);
+        return put(C_PRIVATE_COUNT,index+1);
+    }
     let index:i64 = get(C_EXPORT_COUNT);
     let added:i64 = put(export_slot(index),id);
     return put(C_EXPORT_COUNT,index+1);
@@ -379,10 +314,16 @@ fn obj_register_body(id:i64)->i64 {
     var lane:i64 = 38;
     if get(base+2) == OBJ_REG { lane = 76; }
     if mode == 3 { lane = 39; }
-    if !word_is(here(),lane) { return fail_at(350,here()); }
+    if !word_is(here(),lane) {
+        if get(base+15) != 0 { return fail_at(350,here()); }
+        if mode == 3 { return fail_at(324,here()); }
+        return fail_at(320,here());
+    }
     x = advance();
     if !take(123) { return missing(); }
-    let status:i64 = kernel_body(base,mode);
+    var status:i64 = 0;
+    if mode == 1 { status = value_kernel(base,get(base+2)); }
+    else { status = register_kernel(mode,get(base+2)); }
     if status < 0 { return status; }
     if !take(125) { return fail_at(322,here()); }
     x = obj_b(195);
@@ -409,11 +350,10 @@ fn lower_section(id:i64)->i64 {
     else if get(base+2) == K_BYTE_STATUS { status = obj_buffer(id); }
     else { status = obj_register_body(id); }
     if status < 0 { return status; }
-    if !take(125) || here() != get(base+31)+1 { return fail_at(350,here()); }
+    if !take(125) || here() != get(base+23)+1 { return fail_at(350,here()); }
     if first < OBJ_TEXT || obj_at() <= first || obj_at()-first > 65536 { return fail_at(405,get(base)); }
     x = put(code_entry(id)+3,obj_at());
     x = put(row+OBJ_END,obj_at());
-    x = put(row+OBJ_WRITES,get(C_OTHER_XMM_WRITES));
     return 0;
 }
 fn obj_verify(id:i64)->i64 {
@@ -441,7 +381,7 @@ fn module_sections()->i64 {
     let n:i64 = get(C_EXPORT_COUNT);
     if n == 0 {
         if object_output() { return fail_at(350,here()); }
-        return 0;
+        if get(C_PRIVATE_COUNT) == 0 { return 0; }
     }
     var x:i64 = put(C_KERNEL_PASS,1);
     x = put(C_ARTIFACT_BYTES,0);
@@ -474,11 +414,26 @@ fn module_sections()->i64 {
         if proof < 0 { return proof; }
         i = i+1;
     }
+    let private_at:i64 = obj_at();
     if get(C_ARTIFACT_MODE) >= 3 {
         if get(C_ARTIFACT_MODE) == 3 { x = publish_section(0,obj_at()); }
         else { x = obj_view(n); }
         if x < 0 { return x; }
     }
+    // A private section shares the checked bytes, without exposing local
+    // symbols or changing the size of a published object or report.
+    let size:i64 = obj_at();
+    x = put(C_ARTIFACT_BYTES,private_at);
+    i = 0;
+    while i < get(C_PRIVATE_COUNT) {
+        let id:i64 = export_id(N_EXPORTS-1-i);
+        let built:i64 = lower_section(id);
+        if built < 0 { return built; }
+        let checked:i64 = obj_verify(id);
+        if checked < 0 { return checked; }
+        i = i+1;
+    }
+    x = put(C_ARTIFACT_BYTES,size);
     x = put(C_KERNEL_PASS,0);
     x = put(C_ACTIVE_LOCALS,0);
     x = put(C_BUFFER_COUNT,0);

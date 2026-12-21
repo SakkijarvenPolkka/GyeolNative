@@ -18,13 +18,14 @@ const K_READ_BYTES = 4103;
 const K_NOMINAL_BASE = 5000;
 const K_APPEND_BYTE = 1600;
 const K_FETCH_BYTE = 1601;
-const K_OP_OUT_ARG = 1180;
-const K_OP_IN_ARG = 1184;
-const K_OP_FIELD = 1188;
-const K_OP_RESULT = 1204;
-const K_OP_COUNT = 1206;
-const K_WORD_SHIFT_ASM = 130;
+const K_CALLER_HOME = 1120;
+// Bounded image-relative references retain their host service numbers.
+const K_TEXT_REF = 1064;
+const K_ARRAY_REF = 1069;
+const K_WORK_REF = 1073;
 const K_WORD_SHIFT_EXPR = 133;
+const K_HOME_WORDS = 32;
+const K_FRAME_WORDS = 4480;
 const K_FRAME_TEMP_BASE = 288;
 const K_SAVED_RESULT = 1016;
 const K_CALL_TEXT_MARK = 1024;
@@ -59,11 +60,11 @@ const W_SELECTOR = 258;
 const A_OPT_STATE = 458;
 const N_OPT_STATE = 1;
 const W_OPT_STATE = 54;
-const A_LOCAL_BINDINGS = 512;
-const N_LOCAL_BINDINGS = 32;
+const A_LOCAL_BINDINGS = 9164288;
+const N_LOCAL_BINDINGS = 4512;
 const W_LOCAL_BINDINGS = 3;
-const A_LOCAL_ARRAYS = 640;
-const N_LOCAL_ARRAYS = 32;
+const A_LOCAL_ARRAYS = 9177824;
+const N_LOCAL_ARRAYS = 4512;
 const W_LOCAL_ARRAYS = 1;
 const A_LIFETIMES = 688;
 const N_LIFETIMES = 49;
@@ -80,7 +81,12 @@ const W_TOKEN_META = 1;
 // Access to these ranges is paged. Empty rows need no physical storage.
 const A_FUNCTIONS = 10747904;
 const N_FUNCTIONS = 174763;
-const W_FUNCTIONS = 32;
+const W_FUNCTIONS = 24;
+// Each additional parameter needs a name and a separator. Its pair is
+// indexed by half the declaration's token position plus the ordinal.
+const A_FORMALS = 14942216;
+const N_FORMALS = 524288;
+const W_FORMALS = 2;
 const A_FUNCTION_NAMES = 16340320;
 const N_FUNCTION_NAMES = 349529;
 const W_FUNCTION_NAMES = 1;
@@ -131,44 +137,37 @@ const W_LINE_OVERFLOW = 1;
 const A_CONSTANTS = 8519680;
 const N_CONSTANTS = 2053;
 const W_CONSTANTS = 3;
-const A_LOCAL_CONSTANTS = 8525952;
-const N_LOCAL_CONSTANTS = 32;
+const A_LOCAL_CONSTANTS = 9182336;
+const N_LOCAL_CONSTANTS = 4512;
 const W_LOCAL_CONSTANTS = 2;
 const A_KERNEL_METRICS = 63352581;
 const N_KERNEL_METRICS = 174763;
 const W_KERNEL_METRICS = 12;
-const A_IR_EXPANDED = 8550656;
-const N_IR_EXPANDED = 513;
-const W_IR_EXPANDED = 10;
-const A_IR_RENAME = 8555904;
-const N_IR_RENAME = 513;
-const W_IR_RENAME = 1;
-const A_IR_FORMALS = 8556544;
-const N_IR_FORMALS = 8;
-const W_IR_FORMALS = 1;
-const A_IR_SUBSTITUTE = 8556672;
-const N_IR_SUBSTITUTE = 26;
-const W_IR_SUBSTITUTE = 1;
+// One spill calendar for all functions. A slot holds its exclusive end.
+const A_IR_SPILLS = 8550656;
+const N_IR_SPILLS = 120;
+const W_IR_SPILLS = 1;
 const A_IR_INSTRUCTIONS = 8556800;
 const N_IR_INSTRUCTIONS = 4096;
 const W_IR_INSTRUCTIONS = 12;
-const A_IR_BLOCKS = 8605952;
+const A_IR_LOOPS = 8605952;
+const N_IR_LOOPS = 512;
+const W_IR_LOOPS = 6;
+const A_IR_BLOCKS = 8649472;
 const N_IR_BLOCKS = 512;
-const W_IR_BLOCKS = 8;
+const W_IR_BLOCKS = 16;
 const A_IR_VALUES = 8610048;
 const N_IR_VALUES = 4096;
 const W_IR_VALUES = 8;
-// Dedicated kernel expression scratch. Ordinary IR can remain live while
-// an inline SIMD leaf is reparsed. These rows use the paged workspace.
-const A_KERNEL_GRAPH = 10675200;
-const N_KERNEL_GRAPH = 512;
-const W_KERNEL_GRAPH = 13;
+// Scheduling facts only. Operands, definitions, spans and placements
+// live in IR_INSTRUCTIONS and IR_VALUES for every kind of function.
+const K_REGION_VALUES = 512;
 const A_KERNEL_NAMES = 8648960;
 const N_KERNEL_NAMES = 128;
 const W_KERNEL_NAMES = 2;
 const A_KERNEL_STATE = 8649216;
 const N_KERNEL_STATE = 1;
-const W_KERNEL_STATE = 18;
+const W_KERNEL_STATE = 10;
 const A_IR_INLINE = 37487657;
 const N_IR_INLINE = 174763;
 const W_IR_INLINE = 128;
@@ -181,8 +180,8 @@ const W_IR_SPANS = 4;
 const A_IR_DEBUG = 59857321;
 const N_IR_DEBUG = 174763;
 const W_IR_DEBUG = 16;
-const A_OWNER_TYPES = 9026176;
-const N_OWNER_TYPES = 1024;
+const A_OWNER_TYPES = 9227456;
+const N_OWNER_TYPES = 4512;
 const W_OWNER_TYPES = 4;
 const A_DECIMAL_WORK = 9030272;
 const N_DECIMAL_WORK = 2;
@@ -198,15 +197,16 @@ const N_TAIL_FUNCTIONS = 174763;
 const W_TAIL_FUNCTIONS = 2;
 const A_IR_SCHEDULE = 9049088;
 const N_IR_SCHEDULE = 8192;
-const W_IR_SCHEDULE = 10;
-const A_IR_BINDINGS = 9131008;
-const N_IR_BINDINGS = 32;
+const W_IR_SCHEDULE = 7;
+const A_IR_BINDINGS = 9191360;
+const N_IR_BINDINGS = 4512;
 const W_IR_BINDINGS = 8;
 const A_IR_GPR = 9131264;
 const N_IR_GPR = 16;
 const W_IR_GPR = 4;
 const A_IR_XMM = 9131392;
-const N_IR_XMM = 6;
+const N_IR_XMM = 8;
+const K_LEAF_XMM = 6;
 const W_IR_XMM = 4;
 
 // Control words, report arguments and the selector buffer.
@@ -218,11 +218,9 @@ const C_FUNCTION_COUNT = 4;
 const C_END_TOKEN = 5;
 const C_OPTIMIZE_PASS = 6;
 const C_STACK_GUARD = 7;
-const C_INLINE_BASE = 8;
 const C_TEXT_POOL_TOP = 9;
 const C_USE_TEXT = 10;
 const C_USE_ARRAYS = 11;
-const C_INLINE_ARGUMENTS = 12;
 const C_ARRAY_POOL_TOP = 16;
 const C_PARSED_INTEGER = 17;
 const C_FRAME_WORDS_USED = 18;
@@ -259,17 +257,14 @@ const C_ARG_NUMBER = 56;
 const C_SPAN_START = 57;
 const C_SPAN_END = 58;
 const C_ERROR_FORM = 59;
-const C_EAX_DEFINED = 60;
-const C_CARRY_DEFINED = 61;
 const C_LIMIT_STACK = 62;
 const C_LIMIT_BRANCHES = 63;
-const C_XMM_STATE = 64;
 const C_IMAGE_LAYOUT = 70;
 const C_ARGV_ENTRY = 71;
 const C_ALLOW_HEAP = 72;
 const C_HOST_TIMER = 73;
 const C_TEXT_ACCUMULATOR = 74;
-const C_OTHER_XMM_WRITES = 75;
+const C_PRIVATE_COUNT = 75;
 const C_REGION_MODE = 76;
 const C_REGION_POSSIBLE = 77;
 const C_ALLOCATES_TEXT = 78;
@@ -304,7 +299,6 @@ const C_RECOVERY_SKIP = 106;
 const C_STATEMENT_START = 107;
 const C_DFS_NODE = 108;
 const C_NEEDS_SERVICES = 110;
-const C_HAS_BIT_OPERATORS = 111;
 const C_CONSTANT_COUNT = 112;
 const C_IR_MODE = 113;
 const C_IR_COUNT = 114;
@@ -400,7 +394,6 @@ const C_SPEC_COLOR = 479;
 const C_SPEC_ALPHA = 480;
 const C_IR_ACC_SITE = 481;
 const C_IR_BUILDER_NEED = 482;
-const C_IR_XMM_ACTIVE = 483;
 const C_IR_XMM_TOTAL = 484;
 const C_IR_LIFTED = 485;
 const C_SPEC_ELEMENT = 486;
@@ -455,7 +448,7 @@ fn region_row(area:Region, index:i64)->i64 {
 // Fixed-size compiler tables. Keep physical layout at this boundary.
 // Structured reads preserve the meaning of each column in the compiler.
 struct BufferOp { kind:i64, dst:i64, src:i64, imm:i64 }
-struct BufferStep { kind:i64, dst:i64, src:i64, imm:i64, next:i64 }
+struct Decoded { kind:i64, dst:i64, src:i64, imm:i64, next:i64 }
 struct CodeRange { first:i64, last:i64, leaf:i64, limit:i64, words:i64 }
 struct FunctionInfo { name:i64, arity:i64, result:i64, body:i64, finish:i64 }
 struct FunctionMeta { first:i64, identity:i64, intent:i64, equation:i64 }
@@ -467,14 +460,13 @@ fn code_range(id:i64)->CodeRange {
 }
 fn function_info(id:i64)->FunctionInfo {
     let base:i64 = signature(id);
-    return FunctionInfo(get(base),get(base + 1),get(base + 2),get(base + 3),get(base + 31));
+    return FunctionInfo(get(base),get(base + 1),get(base + 2),get(base + 3),get(base + 23));
 }
 fn metadata(id:i64)->i64 { return region_row(Region(A_METADATA,N_METADATA,W_METADATA),id); }
 fn function_meta(id:i64)->FunctionMeta {
     let base:i64 = metadata(id);
     return FunctionMeta(get(base),get(base + 1),get(base + 2),get(base + 3));
 }
-fn xmm_live(reg:i64)->i64 { return C_XMM_STATE + reg; }
 
 fn inference_entry(index:i64)->i64 {
     return region_row(Region(A_INFERENCE,N_INFERENCE,W_INFERENCE),index);
@@ -501,10 +493,12 @@ const C_XMM_FROZEN = 191;
 const C_XMM_PHASE = 192;
 const A_BUFFER_OPS = 10584064;
 const N_BUFFER_OPS = 4096;
-const W_BUFFER_OPS = 8;
-const A_DECODED = 10616832;
-const N_DECODED = 4096;
-const W_DECODED = 6;
+const W_BUFFER_OPS = 7;
+// Physical instructions are checked before compacting grouped memory
+// operations. This span also covers a 64 KiB register leaf of 2-byte ops.
+const A_DECODED = 8657664;
+const N_DECODED = 32768;
+const W_DECODED = 7;
 const A_SPEC_NODES = 10641408;
 const N_SPEC_NODES = 4096;
 const W_SPEC_NODES = 8;
@@ -522,6 +516,8 @@ const C_GIR_FUNCTIONS = 194;
 const C_QUERY_FIRST = 195;
 const C_QUERY_SYMBOL = 196;
 const C_QUERY_CASES = 197;
+const C_FRAME_HIGH = 198;
+const C_ARG_WORDS = 199;
 const A_IMAGE_STATE = 10682368;
 const N_IMAGE_STATE = 1;
 const W_IMAGE_STATE = 64;
@@ -543,8 +539,7 @@ const C_H_IAT = 10682382;
 const C_H_ENTRY = 10682383;
 const C_H_TRAP = 10682384;
 const C_H_UW = 10682385;
-const C_H_LEXICON = 10682386;
-const C_H_OPS = 10682387;
+const C_H_LEXICON = 10682387;
 const C_H_LAYOUT = 10682388;
 const C_H_ABI = 10682389;
 const C_H_ELF_0 = 10682390;
@@ -554,7 +549,6 @@ const C_H_PAYLOAD = 10682393;
 const C_H_HEAD = 10682394;
 const C_H_LAST = 10682395;
 const C_H_BLKS = 10682396;
-const C_H_OP_COUNT = 10682397;
 const C_H_EXT = 10682398;
 const C_H_ELF_COUNT = 10682399;
 const C_GX_HEAP = 10682400;
@@ -586,6 +580,3 @@ const W_HV_H = 1;
 const A_FLOW_FUNCTIONS = 10728226;
 const N_FLOW_FUNCTIONS = 32;
 const W_FLOW_FUNCTIONS = 10;
-const A_FLOW_BLOCKS = 10728546;
-const N_FLOW_BLOCKS = 63;
-const W_FLOW_BLOCKS = 16;

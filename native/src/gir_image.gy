@@ -16,10 +16,9 @@ const GX_GENERATION = 262144;
 const GX_DATA_MAX = 2147483647;
 
 fn gx_linux()->bool { return get(C_ELF_MODE) != 0; }
-fn gx_pc()->i64 { return get(C_H_OUT); }
 fn gx_mark(slot:i64)->i64 {
-    if get(C_RESOLVE_PASS) == 0 { return put(slot,gx_pc()); }
-    if get(slot) != gx_pc() { return hs_fail(); }
+    if get(C_RESOLVE_PASS) == 0 { return put(slot,x64_pc()); }
+    if get(slot) != x64_pc() { return hs_fail(); }
     return 0;
 }
 fn gx_api(id:i64)->i64 {
@@ -29,215 +28,92 @@ fn gx_api(id:i64)->i64 {
     return hs_i(get(C_GX_IAT+id)-hs_addr()-4);
 }
 fn gx_sys(id:i64)->i64 {
-    var x:i64 = hs_lit(0,id);
+    var x:i64 = x64_lit(0,id);
     x = hs_b(15);
     return hs_b(5);
 }
-fn gx_text(word:i64)->i64 {
-    var s:i64 = 56;
-    while s >= 0 {
-        let c:i64 = (word >>> s) & 255;
-        if c != 0 { let written:i64 = hs_b(c); }
-        s = s-8;
-    }
-    return 0;
-}
 fn gx_idata(id:i64)->i64 {
     var x:i64 = 0;
-    if id == GX_CMD { x = gx_text(5144645982321732961); x = gx_text(31072526787306839); }
-    if id == GX_STD { x = gx_text(5144646051124496481); x = gx_text(1852075109); }
-    if id == GX_WRITE { x = gx_text(6301214777280981356); x = gx_text(101); }
-    if id == GX_EXIT { x = gx_text(5005866934109106019); x = gx_text(6648691); }
+    if id == GX_CMD { x = image_ascii(5144645982321732961); x = image_ascii(31072526787306839); }
+    if id == GX_STD { x = image_ascii(5144646051124496481); x = image_ascii(1852075109); }
+    if id == GX_WRITE { x = image_ascii(6301214777280981356); x = image_ascii(101); }
+    if id == GX_EXIT { x = image_ascii(5005866934109106019); x = image_ascii(6648691); }
     if id == GX_TIMER || id == GX_FREQ {
-        x = gx_text(5869709231683298674); x = gx_text(7381244128395158373);
-        if id == GX_TIMER { x = gx_text(18981373594592626); }
-        else { x = gx_text(5076231267975261795); x = gx_text(121); }
+        x = image_ascii(5869709231683298674); x = image_ascii(7381244128395158373);
+        if id == GX_TIMER { x = image_ascii(18981373594592626); }
+        else { x = image_ascii(5076231267975261795); x = image_ascii(121); }
     }
-    if id == GX_ALLOC { x = gx_text(6226633804327513153); x = gx_text(1819045731); }
-    if id == GX_RELEASE { x = gx_text(6226633804327513158); x = gx_text(7497061); }
-    if id == GX_ARGV { x = gx_text(4859222839509541964); x = gx_text(7597121034738823783); x = gx_text(30295); }
+    if id == GX_ALLOC { x = image_ascii(6226633804327513153); x = image_ascii(1819045731); }
+    if id == GX_RELEASE { x = image_ascii(6226633804327513158); x = image_ascii(7497061); }
+    if id == GX_ARGV { x = image_ascii(4859222839509541964); x = image_ascii(7597121034738823783); x = image_ascii(30295); }
     return hs_b(0);
 }
-fn gx_imports()->i64 {
-    let table:i64 = hs_reserve(60);
-    var x:i64 = hs_align(8);
-    let names:i64 = hs_reserve(88);
-    let imports:i64 = hs_reserve(88);
-    x = hs_dword(272,hs_rdata(table));
-    x = hs_dword(276,60);
-    var lib:i64 = 0;
-    var slot:i64 = 0;
-    var total:i64 = 0;
-    while lib < 2 {
-        let desc:i64 = table+lib*20;
-        x = hs_dword(desc,hs_rdata(names+slot*8));
-        x = hs_dword(desc+12,hs_rdata(gx_pc()));
-        x = hs_dword(desc+16,hs_rdata(imports+slot*8));
-        if lib == 0 { x = gx_text(7738717353179624242); } else { x = gx_text(32484407141741362); }
-        x = gx_text(778333292); x = hs_b(0);
-        var limit:i64 = 8;
-        if lib == 1 { limit = 9; }
-        while total < limit {
-            let id:i64 = total;
-            total = total+1;
-            let clock:bool = id == GX_TIMER || id == GX_FREQ;
-            let memory:bool = id == GX_ALLOC || id == GX_RELEASE;
-            if (!clock || get(C_GIR_TIMED) != 0) && (!memory || get(C_GX_HEAP) != 0) {
-                x = hs_align(2);
-                let hint:i64 = hs_rdata(hs_reserve(2));
-                x = gx_idata(id);
-                x = hs_dword(names+slot*8,hint);
-                x = hs_dword(imports+slot*8,hint);
-                x = put(C_GX_IAT+id,hs_rdata(imports+slot*8));
-                slot = slot+1;
-            }
-        }
-        slot = slot+1;
-        lib = lib+1;
-    }
-    x = hs_dword(360,hs_rdata(imports));
-    return hs_dword(364,slot*8);
+fn gx_required(id:i64)->bool {
+    if id == GX_TIMER || id == GX_FREQ { return get(C_GIR_TIMED) != 0; }
+    if id == GX_ALLOC || id == GX_RELEASE { return get(C_GX_HEAP) != 0; }
+    return true;
 }
 
-// Only registers actually owned by the function are saved. A leaf without
-// nonvolatile registers or spills has no stack adjustment or unwind entry.
-fn gx_begin(mask:i64,bytes:i64)->i64 {
-    if get(C_H_OPEN) != 0 || get(C_H_FRAMES) >= 255 { return hs_fail(); }
-    if mask == 0 && bytes == 0 { return 0; }
-    let slot:i64 = hs_frame_row(get(C_H_FRAMES));
-    var x:i64 = put(slot,hs_addr());
-    var i:i64 = 0;
-    var n:i64 = 0;
-    while i < 16 {
-        if (mask & (1 << i)) != 0 {
-            if n >= 8 || (!gir_preserved(i) && i != 15) { return hs_fail(); }
-            x = put(slot+5+n,i);
-            x = hs_push(i,false);
-            n = n+1;
-        }
-        i = i+1;
-    }
-    var size:i64 = bytes;
-    if size > 0 {
-        if (size+n*8)%16 != 8 { size = size+8; }
-        if size > 3968 { return hs_fail(); }
-        x = hs_alu(5,4,size);
-    }
-    x = put(slot+2,n);
-    x = put(slot+3,size);
-    x = put(slot+4,hs_addr()-get(slot));
-    return put(C_H_OPEN,1);
-}
 fn gx_end()->i64 {
     if get(C_H_OPEN) == 0 { return hs_b(195); }
     return hs_close(1);
-}
-fn gx_pe()->i64 {
-    let code:i64 = gx_pc()-1024;
-    let d:i64 = hs_align(512);
-    let v:i64 = hs_round(code+4096,4096);
-    var x:i64 = put(C_H_DATA,d);
-    x = put(C_H_RVA,v);
-    // One relocatable anchor, followed by imports, unwind data and pdata.
-    x = hs_i(1073745920); x = hs_i(1);
-    if gx_imports() < 0 { return hs_fail(); }
-    var i:i64 = 0;
-    while i < get(C_H_FRAMES) {
-        if hs_unwind_item(hs_frame_row(i)) < 0 { return hs_fail(); }
-        i = i+1;
-    }
-    let plen:i64 = get(C_H_FRAMES)*12;
-    let pdata:i64 = hs_reserve(plen);
-    if hs_pdata(pdata) < 0 { return hs_fail(); }
-    let reloc:i64 = gx_pc();
-    x = hs_i(v); x = hs_i(12); x = hs_i(40960);
-    let init:i64 = gx_pc()-d;
-    let raw:i64 = hs_align(512);
-    x = hs_dword(0,23117); x = hs_dword(60,128);
-    x = hs_dword(128,17744); x = hs_dword(132,34404 | (2 << 16));
-    x = hs_dword(148,240 | (34 << 16)); x = hs_dword(152,523 | (1 << 16));
-    x = hs_dword(156,d-1024); x = hs_dword(160,raw-d);
-    x = hs_dword(168,4096); x = hs_dword(172,4096);
-    x = hs_dword(176,1073741824); x = hs_dword(180,1);
-    x = hs_dword(184,4096); x = hs_dword(188,512);
-    x = hs_dword(192,6); x = hs_dword(200,6);
-    x = hs_dword(208,hs_round(v+init,4096)); x = hs_dword(212,1024);
-    x = hs_dword(220,3 | (33120 << 16));
-    x = hs_dword(224,1048576); x = hs_dword(232,4096);
-    x = hs_dword(240,1048576); x = hs_dword(248,4096);
-    x = hs_dword(260,16); x = hs_dword(288,hs_rdata(pdata));
-    x = hs_dword(292,plen); x = hs_dword(304,hs_rdata(reloc)); x = hs_dword(308,12);
-    x = hs_section(0,HostSection(500236121134,code,4096,d-1024,1024,1610612768));
-    x = hs_section(1,HostSection(107152478073390,init,v,raw-d,d,1073741888));
-    return raw;
-}
-fn gx_elf()->i64 {
-    let end:i64 = gx_pc();
-    var x:i64 = hs_dword(0,1179403647);
-    x = hs_dword(4,65794); x = hs_dword(16,3 | (62 << 16));
-    x = hs_dword(20,1); x = hs_dword(24,get(C_H_TEXT));
-    x = hs_dword(32,64); x = hs_dword(52,64 | (56 << 16));
-    x = hs_dword(56,2);
-    x = hs_segment(0,HostSegment(0,0,end,end,5));
-    x = hs_dword(120,1685382481); x = hs_dword(124,6); x = hs_dword(168,16);
-    return end;
 }
 // Runtime support uses OS calls directly. The startup stub is emitted only
 // for the entry signature in this module. SysV startup and Win64 both call
 // user functions with the same four word registers.
 fn gx_go(cond:i64,target:i64)->i64 {
-    return gx_patch(gx_branch(cond),target);
+    return x64_patch(x64_branch(cond),target);
 }
 fn gx_putchar(c:i64)->i64 {
-    var x:i64 = hs_alu(5,7,1);
-    x = hs_lit(2,c);
-    return hs_mem(HX_ST8,2,7,0);
+    var x:i64 = x64_alu(5,7,1);
+    x = x64_lit(2,c);
+    return x64_address(HX_ST8,2,7,0,true);
 }
 fn gx_number(separator:i64)->i64 {
     // Input in RAX. Write backwards from RDI, keeping the magnitude
     // unsigned so INT64_MIN has a defined decimal representation.
     var x:i64 = gx_putchar(separator);
-    x = gx_move(10,0);
-    x = hs_pair(133,0,0);
-    let positive:i64 = gx_branch(9);
-    x = hs_pair(247,0,3);
-    x = gx_patch(positive,gx_pc());
-    x = hs_lit(11,10);
-    let digit:i64 = gx_pc();
-    x = hs_lit(2,0);
-    x = hs_pair(247,11,6);
-    x = hs_alu(0,2,48);
-    x = hs_alu(5,7,1);
-    x = hs_mem(HX_ST8,2,7,0);
-    x = hs_pair(133,0,0);
+    x = move_word(10,0,true);
+    x = x64_rr(133,0,0);
+    let positive:i64 = x64_branch(9);
+    x = x64_rr(247,0,3);
+    x = x64_patch(positive,x64_pc());
+    x = x64_lit(11,10);
+    let digit:i64 = x64_pc();
+    x = x64_lit(2,0);
+    x = x64_rr(247,11,6);
+    x = x64_alu(0,2,48);
+    x = x64_alu(5,7,1);
+    x = x64_address(HX_ST8,2,7,0,true);
+    x = x64_rr(133,0,0);
     x = gx_go(5,digit);
-    x = hs_pair(133,10,10);
-    let nonnegative:i64 = gx_branch(9);
+    x = x64_rr(133,10,10);
+    let nonnegative:i64 = x64_branch(9);
     x = gx_putchar(45);
-    return gx_patch(nonnegative,gx_pc());
+    return x64_patch(nonnegative,x64_pc());
 }
 fn gx_print(status:i64)->i64 {
     // Buffer in RDX, byte length in R8. Callers reserve at least 64 bytes.
     var x:i64 = 0;
     if gx_linux() {
-        x = gx_move(6,2); x = gx_move(2,8);
-        if status == 0 { x = hs_lit(7,1); } else { x = hs_lit(7,2); }
+        x = move_word(6,2,true); x = move_word(2,8,true);
+        if status == 0 { x = x64_lit(7,1); } else { x = x64_lit(7,2); }
         x = gx_sys(1);
-        x = hs_lit(7,status);
+        x = x64_lit(7,status);
         x = gx_sys(60);
     } else {
-        x = hs_mem(HX_ST,2,4,48);
-        x = hs_mem(HX_ST,8,4,56);
-        if status == 0 { x = hs_lit(1,-11); } else { x = hs_lit(1,-12); }
+        x = x64_address(HX_ST,2,4,48,true);
+        x = x64_address(HX_ST,8,4,56,true);
+        if status == 0 { x = x64_lit(1,-11); } else { x = x64_lit(1,-12); }
         x = gx_api(GX_STD);
-        x = gx_move(1,0);
-        x = hs_mem(HX_LD,2,4,48);
-        x = hs_mem(HX_LD,8,4,56);
-        x = hs_mem(HX_LEA,9,4,40);
-        x = hs_lit(0,0);
-        x = hs_mem(HX_ST,0,4,32);
+        x = move_word(1,0,true);
+        x = x64_address(HX_LD,2,4,48,true);
+        x = x64_address(HX_LD,8,4,56,true);
+        x = x64_address(HX_LEA,9,4,40,true);
+        x = x64_lit(0,0);
+        x = x64_address(HX_ST,0,4,32,true);
         x = gx_api(GX_WRITE);
-        x = hs_lit(1,status);
+        x = x64_lit(1,status);
         x = gx_api(GX_EXIT);
     }
     return hs_b(204);
@@ -247,13 +123,13 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
     var x:i64 = hs_b(65); x = hs_b(184);
     let length:i64 = hs_reserve(4);
     x = gx_go(-2,get(C_GX_ERROR));
-    let first:i64 = gx_pc();
-    if service == 0 { x = gx_text(5922286501841957479); x = gx_text(129112713622643); }
+    let first:i64 = x64_pc();
+    if service == 0 { x = image_ascii(5922286501841957479); x = image_ascii(129112713622643); }
     else {
-        if service == GX_RANGE_FAULT { x = gx_text(352995784736); }
-        else if service == 8 { x = gx_text(352995782944); }
+        if service == GX_RANGE_FAULT { x = image_ascii(352995784736); }
+        else if service == 8 { x = image_ascii(352995782944); }
         else {
-            if service == 14 { x = gx_text(352995849248); } else { x = gx_text(352995784480); }
+            if service == 14 { x = image_ascii(352995849248); } else { x = image_ascii(352995784480); }
         }
         let location_id:i64 = gx_position(site);
         x = gir_digits(-(location_id/ORIGIN_FILE_SCALE));
@@ -263,135 +139,135 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
         x = gir_digits(-(location_id%ORIGIN_SCALE));
         if service == GX_RANGE_FAULT {
             // " input outside contract"
-            x = gx_text(2335519311054250095); x = gx_text(8463516496229113955); x = gx_text(31365168829129588);
-        } else if service == 8 { x = gx_text(2334106464180004128); x = gx_text(27717728117027439); }
+            x = image_ascii(2335519311054250095); x = image_ascii(8463516496229113955); x = image_ascii(31365168829129588);
+        } else if service == 8 { x = image_ascii(2334106464180004128); x = image_ascii(27717728117027439); }
         else {
-            if service == 14 { x = gx_text(2337215873249404448); x = gx_text(120282395144825); }
-            else { x = gx_text(2335519336488003940); x = gx_text(9132979106967406); }
+            if service == 14 { x = image_ascii(2337215873249404448); x = image_ascii(120282395144825); }
+            else { x = image_ascii(2335519336488003940); x = image_ascii(9132979106967406); }
         }
     }
     x = hs_b(10);
-    return hs_dword(length,gx_pc()-first);
+    return hs_dword(length,x64_pc()-first);
 }
 fn gx_arg(i:i64)->i64 {
     var kind:i64 = HX_LD16;
     var step:i64 = 2;
     if gx_linux() { kind = HX_LD8; step = 1; }
-    var x:i64 = hs_mem(HX_LD,10,12,8+i*8);
-    x = hs_lit(0,0);
-    x = hs_mem(kind,11,10,0);
-    x = hs_alu(7,11,45);
-    let minus:i64 = gx_branch(4);
-    x = hs_alu(7,11,43);
-    let plain:i64 = gx_branch(5);
-    x = gx_patch(minus,gx_pc());
-    x = hs_alu(0,10,step);
-    x = gx_patch(plain,gx_pc());
-    x = hs_mem(kind,2,10,0);
-    let digit:i64 = gx_pc();
-    x = hs_alu(5,2,48);
-    x = hs_alu(7,2,9);
+    var x:i64 = x64_address(HX_LD,10,12,8+i*8,true);
+    x = x64_lit(0,0);
+    x = x64_address(kind,11,10,0,true);
+    x = x64_alu(7,11,45);
+    let minus:i64 = x64_branch(4);
+    x = x64_alu(7,11,43);
+    let plain:i64 = x64_branch(5);
+    x = x64_patch(minus,x64_pc());
+    x = x64_alu(0,10,step);
+    x = x64_patch(plain,x64_pc());
+    x = x64_address(kind,2,10,0,true);
+    let digit:i64 = x64_pc();
+    x = x64_alu(5,2,48);
+    x = x64_alu(7,2,9);
     x = gx_go(7,get(C_GX_USAGE));
-    x = hs_pair(107,0,0); x = hs_b(10);
+    x = x64_rr(107,0,0); x = hs_b(10);
     x = gx_go(0,get(C_GX_USAGE));
-    x = hs_pair(41,0,2);
+    x = x64_rr(41,0,2);
     x = gx_go(0,get(C_GX_USAGE));
-    x = hs_alu(0,10,step);
-    x = hs_mem(kind,2,10,0);
-    x = hs_pair(133,2,2);
+    x = x64_alu(0,10,step);
+    x = x64_address(kind,2,10,0,true);
+    x = x64_rr(133,2,2);
     x = gx_go(5,digit);
-    x = hs_alu(7,11,45);
-    let negative:i64 = gx_branch(4);
-    x = hs_pair(247,0,3);
+    x = x64_alu(7,11,45);
+    let negative:i64 = x64_branch(4);
+    x = x64_rr(247,0,3);
     x = gx_go(0,get(C_GX_USAGE));
-    x = gx_patch(negative,gx_pc());
-    return hs_mem(HX_ST,0,4,64+8*i);
+    x = x64_patch(negative,x64_pc());
+    return x64_address(HX_ST,0,4,64+8*i,true);
 }
 fn gx_clock(offset:i64)->i64 {
     if gx_linux() {
-        let kind:i64 = hs_lit(7,1);
-        let dst:i64 = hs_mem(HX_LEA,6,4,offset);
+        let kind:i64 = x64_lit(7,1);
+        let dst:i64 = x64_address(HX_LEA,6,4,offset,true);
         return gx_sys(228);
     }
-    let out:i64 = hs_mem(HX_LEA,1,4,offset);
+    let out:i64 = x64_address(HX_LEA,1,4,offset,true);
     return gx_api(GX_TIMER);
 }
 fn gx_ticks()->i64 {
     var x:i64 = 0;
     if gx_linux() {
-        x = hs_lit(0,1000000000);
+        x = x64_lit(0,1000000000);
         x = gx_number(10);
-        x = hs_mem(HX_LD,0,4,120);
-        x = hs_mem(HX_LD,10,4,104);
-        x = hs_pair(41,0,10);
-        x = hs_lit(10,1000000000);
-        x = gx_multiply(0,10);
-        x = hs_mem(HX_LD,10,4,128);
-        x = hs_pair(1,0,10);
-        x = hs_mem(HX_LD,10,4,112);
+        x = x64_address(HX_LD,0,4,120,true);
+        x = x64_address(HX_LD,10,4,104,true);
+        x = x64_rr(41,0,10);
+        x = x64_lit(10,1000000000);
+        x = integer_rr(IR_MUL,0,10);
+        x = x64_address(HX_LD,10,4,128,true);
+        x = x64_rr(1,0,10);
+        x = x64_address(HX_LD,10,4,112,true);
     } else {
-        x = hs_mem(HX_LEA,1,4,112);
+        x = x64_address(HX_LEA,1,4,112,true);
         x = gx_api(GX_FREQ);
-        x = hs_mem(HX_LD,0,4,112);
+        x = x64_address(HX_LD,0,4,112,true);
         x = gx_number(10);
-        x = hs_mem(HX_LD,0,4,120);
-        x = hs_mem(HX_LD,10,4,104);
+        x = x64_address(HX_LD,0,4,120,true);
+        x = x64_address(HX_LD,10,4,104,true);
     }
-    x = hs_pair(41,0,10);
+    x = x64_rr(41,0,10);
     return gx_number(32);
 }
 fn gx_start()->i64 {
-    let n:i64 = gir_block(0).count;
+    let n:i64 = ir_block_info(0).count;
     let timed:bool = get(C_GIR_TIMED) != 0;
     var x:i64 = 0;
-    if gx_linux() { x = hs_alu(5,4,8); }
+    if gx_linux() { x = x64_alu(5,4,8); }
     // The buffer [144,224) also fits three signed decimal fields.
-    x = gx_begin((1 << 12) | (1 << 15) | (1 << 7),224);
+    x = image_frame((1 << 12) | (1 << 15) | (1 << 7),224,0);
     if gx_linux() {
-        x = hs_mem(HX_LD,0,4,256);
-        x = hs_mem(HX_LEA,12,4,264);
+        x = x64_address(HX_LD,0,4,256,true);
+        x = x64_address(HX_LEA,12,4,264,true);
     } else {
         x = gx_api(GX_CMD);
-        x = gx_move(1,0);
-        x = hs_mem(HX_LEA,2,4,96);
+        x = move_word(1,0,true);
+        x = x64_address(HX_LEA,2,4,96,true);
         x = gx_api(GX_ARGV);
-        x = hs_pair(133,0,0);
+        x = x64_rr(133,0,0);
         x = gx_go(4,get(C_GX_USAGE));
-        x = gx_move(12,0);
-        x = hs_mem(HX_LD32,0,4,96);
+        x = move_word(12,0,true);
+        x = x64_address(HX_LD32,0,4,96,true);
     }
-    x = hs_alu(7,0,n+1);
+    x = x64_alu(7,0,n+1);
     x = gx_go(5,get(C_GX_USAGE));
     var i:i64 = 0;
     while i < n { x = gx_arg(i); i = i+1; }
     if get(C_GX_HEAP) != 0 {
-        x = hs_lit(0,(GX_HANDLES+1)*GX_CELL);
+        x = x64_lit(0,(GX_HANDLES+1)*GX_CELL);
         x = gx_request(get(C_GX_HEAP));
-        x = gx_move(15,0);
+        x = move_word(15,0,true);
     }
     if timed { x = gx_clock(104); }
     i = 0;
     while i < n {
-        x = hs_mem(HX_LD,gx_arg_register(i),4,64+8*i);
+        x = x64_address(HX_LD,word_arg(i),4,64+8*i,true);
         i = i+1;
     }
     x = gx_go(-2,gir_function(0).address);
-    x = hs_mem(HX_ST,0,4,96);
+    x = x64_address(HX_ST,0,4,96,true);
     if timed { x = gx_clock(120); }
-    x = hs_mem(HX_LEA,7,4,224);
+    x = x64_address(HX_LEA,7,4,224,true);
     if timed { x = gx_ticks(); }
-    x = hs_mem(HX_LD,0,4,96);
+    x = x64_address(HX_LD,0,4,96,true);
     x = gx_number(10);
-    x = gx_move(2,7);
-    x = hs_mem(HX_LEA,8,4,224);
-    x = hs_pair(41,8,2);
+    x = move_word(2,7,true);
+    x = x64_address(HX_LEA,8,4,224,true);
+    x = x64_rr(41,8,2);
     x = gx_print(0);
     x = gx_mark(C_GX_USAGE);
     x = gx_fault_text(0,0);
     x = hs_close(0);
     x = gx_mark(C_GX_ERROR);
-    x = gx_begin(0,64);
-    x = hs_mem(HX_LD,2,4,72);
+    x = image_frame(0,64,0);
+    x = x64_address(HX_LD,2,4,72,true);
     x = gx_print(2);
     return hs_close(0);
 }

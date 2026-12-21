@@ -138,4 +138,37 @@ with TemporaryDirectory(dir=root/'build',prefix='ir-') as tmp:
     exe,data=build(source)
     check(stats(data[0])['flags']&1,data)
     check(outcome(exe)[0]==b'1250\n')
-    print(json.dumps(dict(host=host,passed=checks,divisors=len(divisors),quotientRemainderPairs=pairs)))
+    # The same checked expression can update a register, fixed home or
+    # extended frame slot. Require left-to-right effects and signed wrapping.
+    assignment_cases=0
+    for width in (5,13,101):
+        names=[f'r{i}' for i in range(width)]
+        body=['fn mark(x:i64)->i64{print(x);return x;}', 'fn main(seed:i64)->unit{']
+        body.extend(f'var {v}=seed+{k};' for k,v in enumerate(names))
+        changes=[]
+        for i in range(120):
+            a=rng.choice((0,1,4,width-1,rng.randrange(width)))
+            b=rng.choice((a,width-1,rng.randrange(width)))
+            op=rng.choice('+-*')
+            k=rng.choice((low,high,0,1,127,128,-128,-129,1<<31,-1<<31,rng.randint(low,high)))
+            mode=i%5
+            rhs=[names[b],f'({k})',f'({names[b]}+({k}))',f'mark({names[b]})',f'(({k})*3)'][mode]
+            lhs=names[a]
+            expr=f'{lhs}{op}={rhs}' if i%2 else f'{lhs}=(({lhs}){op}{rhs})'
+            body.append(f'{expr};print({lhs});')
+            changes.append((a,b,k,op,mode))
+        exe,_=build(''.join(body)+'}')
+        for seed in [low,-177,-1,0,1,183,high]:
+            def wrap(v): return (v-low)%(1<<64)+low
+            vals=[wrap(seed+i) for i in range(width)]
+            expected=[]
+            for a,b,k,op,mode in changes:
+                left=vals[a]; right=[vals[b],k,vals[b]+k,vals[b],k*3][mode]
+                if mode==3: expected.append(right)
+                vals[a]=wrap({'+':left+right,'-':left-right,'*':left*right}[op])
+                expected.append(vals[a])
+            observed,errors=outcome(exe,0,seed)
+            results=list(map(int,observed.splitlines()))
+            check(not errors and results==expected,(width,seed,errors,[(p,x,y) for p,(x,y) in enumerate(zip(results,expected)) if x!=y][:4]))
+            assignment_cases+=len(changes)
+    print(json.dumps(dict(host=host,passed=checks,divisors=len(divisors),quotientRemainderPairs=pairs,assignmentCases=assignment_cases)))

@@ -2,7 +2,7 @@
 // An unknown result, dynamic divisor, short circuit or potential trap never
 // becomes a compile-time value. In particular, multiplying a call by zero
 // cannot erase the call. The target and compiler both wrap at 64 bits.
-fn ir_integer_op(op:i64)->i64 {
+fn ir_operator(op:i64)->i64 {
     if op == 43 { return IR_ADD; }
     if op == 45 { return IR_SUB; }
     if op == 42 { return IR_MUL; }
@@ -14,6 +14,12 @@ fn ir_integer_op(op:i64)->i64 {
     if op == 269 { return IR_SHL; }
     if op == 270 { return IR_SAR; }
     if op == 271 { return IR_SHR; }
+    if op == 257 { return IR_EQ; }
+    if op == 258 { return IR_NE; }
+    if op == 60 { return IR_LT; }
+    if op == 259 { return IR_LE; }
+    if op == 62 { return IR_GT; }
+    if op == 260 { return IR_GE; }
     return IR_UNKNOWN;
 }
 fn ir_evaluate(op:i64, x:i64, y:i64)->i64 {
@@ -27,67 +33,84 @@ fn ir_evaluate(op:i64, x:i64, y:i64)->i64 {
     if op == IR_XOR { return x ^ y; }
     if op == IR_SHL { return x << y; }
     if op == IR_SAR { return x >> y; }
-    return x >>> y;
+    if op == IR_SHR { return x >>> y; }
+    if op == IR_ROL { return (x << y) | (x >>> (-y)); }
+    if op == IR_ROR { return (x >>> y) | (x << (-y)); }
+    if op == IR_NEG { return -x; }
+    if op == IR_INVERT { return ~x; }
+    if op == IR_NOT { return x ^ 1; }
+    if op == IR_TO_U8 { return x & 255; }
+    if op == IR_TO_I64 || op == IR_BITS || op == IR_FROMBITS { return x; }
+    if (op == IR_EQ && x == y) || (op == IR_NE && x != y) ||
+       (op == IR_LT && x < y) || (op == IR_LE && x <= y) ||
+       (op == IR_GT && x > y) || (op == IR_GE && x >= y) { return 1; }
+    return 0;
 }
 
-fn ir_unary(op:i64, site:i64, ty:i64)->i64 {
-    if get(C_IR_MODE) != 1 { return 0; }
+// Both streams supply a checked, pure operation. Keep IEEE bits as data.
+// Unknown operands, numeric float conversions and traps must stay dynamic.
+fn ir_fold_value(id:i64,q:IRInst)->bool {
+    let op:i64 = q.op;
+    if id == 0 || op == IR_CALL { return false; }
+    if op == IR_CONST { let literal:i64 = ir_fact(id,q.data); return true; }
+    if op == IR_SQRT || op == IR_TO_F64 || (q.ty == K_F64 && op != IR_BITS) { return false; }
+    let a:IRConst = ir_known(q.left);
+    if a.known == 0 { return false; }
+    let b:IRConst = ir_known(q.right);
+    if q.right != 0 && b.known == 0 { return false; }
+    if (op == IR_DIV || op == IR_REM) && b.value == 0 { return false; }
+    let folded:i64 = ir_fact(id,ir_evaluate(op,a.value,b.value));
+    return true;
+}
+
+fn ir_unary(op:i64,site:i64,ty:i64)->i64 {
     let arg:i64 = get(C_IR_LAST);
-    let id:i64 = ir_emit(IRInst(op,arg,0,0,ty),site,site);
-    let operand:IRConst = ir_known(arg);
-    if operand.known != 0 {
-        if op == IR_NEG { return ir_fact(id,-operand.value); }
-        if op == IR_INVERT { return ir_fact(id,~operand.value); }
-        if op == IR_NOT { return ir_fact(id,operand.value ^ 1); }
-    }
+    let ins:IRInst = IRInst(op,arg,0,0,ty);
+    if !ir_capture() { let issued:i64 = x64_select(ins,0,10,0,site); }
+    if get(C_IR_MODE) != 1 { return 0; }
+    let id:i64 = ir_emit(ins,site,site);
+    if op == IR_NEG || op == IR_INVERT || op == IR_NOT { let folded:bool = ir_fold_value(id,ins); }
     return id;
 }
 
-fn ir_div_plan(site:i64, rhs:i64, divisor:i64, op:i64)->i64 {
-    if divisor == 0 || !divide_policy() { return 0; }
-    let info:IRInfo = ir_info(rhs);
-    if info.first != site+1 || info.end != here() { return 0; }
-    let at:i64 = ir_lookup(site,PLAN_DIVISOR,true);
+fn ir_binary_plan(site:i64,op:i64,src:i64,value:i64)->i64 {
+    let at:i64 = ir_lookup(site,PLAN_BINARY,true);
     if at == 0 { return 0; }
-    var ignored:i64 = put(at+4,here());
-    ignored = put(at+5,divisor);
-    ignored = put(at+6,op);
+    var x:i64 = put(at+4,here());
+    x = put(at+5,value);
+    x = put(at+6,op);
+    x = put(at+7,src);
     return put(C_WANT_OPTIMIZE,1);
 }
+// Fold the final store into the operation when its left operand already
+// occupies the destination. Use the checked tree, including parentheses.
+fn ir_coalesce(slot:i64,site:i64,q:IRInst)->i64 {
+    if q.left == 0 || q.right == 0 || q.op < IR_ADD || q.op > IR_MUL { return 0; }
+    let a:IRInst = ir_node(q.left);
+    if a.op != IR_READ || a.data != slot { return 0; }
+    let b:IRInst = ir_node(q.right);
+    if b.op == IR_READ { return ir_binary_plan(site,q.op,local_place(b.data),0); }
+    let c:IRConst = ir_known(q.right);
+    if c.known != 0 { return ir_binary_plan(site,q.op,IR_IMMEDIATE,c.value); }
+    return 0;
+}
 
-fn ir_binary(op:i64, site:i64, left:i64, right:i64)->i64 {
-    if get(C_IR_MODE) != 1 || left == 0 || right == 0 { return 0; }
-    let first:i64 = get(ir_addr(left)+5);
-    let ty:i64 = get(ir_addr(left)+4);
-    if priority(op) <= 2 { return ir_opaque(first,2); }
-    if priority(op) <= 4 { return ir_emit(IRInst(IR_CMP,left,right,op,2),first,site); }
-    let kind_id:i64 = ir_integer_op(op);
-    if ty != 1 || kind_id == IR_UNKNOWN { return ir_opaque(first,ty); }
-    let id:i64 = ir_emit(IRInst(kind_id,left,right,op,ty),first,site);
-    let b:IRConst = ir_known(right);
-    if b.known == 0 || id == 0 { return id; }
-    if kind_id == IR_DIV || kind_id == IR_REM {
+// Stream large or effectful functions through the same selector. Only
+// retaining a value for later scheduling needs room in the per-body table.
+fn ir_binary(ins:IRInst,site:i64,dst:i64,src:i64,imm:i64)->i64 {
+    if !ir_capture() { let issued:i64 = x64_select(ins,dst,src,imm,site); }
+    if get(C_IR_MODE) != 1 || ins.left == 0 || ins.right == 0 { return 0; }
+    let id:i64 = ir_emit(ins,get(ir_addr(ins.left)+5),site);
+    if id == 0 || ins.ty != IR_I64 || ir_compare(ins.op) { return id; }
+    let b:IRConst = ir_known(ins.right);
+    if b.known == 0 { return id; }
+    if ins.op == IR_DIV || ins.op == IR_REM {
         if b.value == 0 { return id; }
-        let planned:i64 = ir_div_plan(site,right,b.value,op);
+        let info:IRInfo = ir_info(ins.right);
+        if divide_policy() && info.first == site+1 && info.end == here() {
+            let plan:i64 = ir_binary_plan(site,ins.op,IR_IMMEDIATE,b.value);
+        }
     }
-    let a:IRConst = ir_known(left);
-    if a.known != 0 {
-        let fact:i64 = ir_fact(id,ir_evaluate(kind_id,a.value,b.value));
-    }
+    let folded:bool = ir_fold_value(id,ins);
     return id;
-}
-
-fn ir_update(slot:i64, op:i64, rhs:i64, left:i64)->i64 {
-    if get(C_IR_MODE) != 1 { return 0; }
-    let value:i64 = ir_binary(op,rhs-1,left,get(C_IR_LAST));
-    return ir_store(slot,rhs-2);
-}
-
-fn ir_quick_update(slot:i64, op:i64, rhs:i64, other:i64)->i64 {
-    if get(C_IR_MODE) != 1 { return 0; }
-    let left:i64 = ir_read(rhs-2,slot);
-    var ignored:i64 = 0;
-    if other < 0 { ignored = ir_constant(rhs,1,1); }
-    else { ignored = ir_read(rhs,other); }
-    return ir_update(slot,op,rhs,left);
 }

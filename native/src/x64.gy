@@ -2,8 +2,21 @@
 // value and remaining function capacity. No user opcode bypasses a verifier.
 fn x64_byte(b:i64)->i64 {
     if kernel_pass() { return obj_b(b); }
-    if get(C_GIR_FORMAT) != 0 { return hs_b(b); }
+    if get(C_GIR_FORMAT) != 0 || get(C_H_KIND) != 0 { return hs_b(b); }
     return emit(K_APPEND_BYTE, b);
+}
+
+// Object reports, GIR text records and PE import names all store
+// nonzero ASCII bytes from the same big-endian mnemonic representation.
+fn image_ascii(v:i64)->i64 {
+    var shift:i64 = 56;
+    var x:i64 = 0;
+    while shift >= 0 {
+        let ch:i64 = (v >>> shift) & 255;
+        if ch != 0 { x = x64_byte(ch); }
+        shift = shift-8;
+    }
+    return x;
 }
 
 // REX.W and register ModRM, r/m operand first. A group instruction
@@ -15,16 +28,13 @@ fn x64_rr(op:i64, dst:i64, src:i64)->i64 {
     return x64_byte(192 | ((src & 7) << 3) | (dst & 7));
 }
 
-fn x64_bits(op:i64)->i64 {
-    if op == 38 { return x64_rr(33,0,10); }
-    if op == 124 { return x64_rr(9,0,10); }
-    if op == 94 { return x64_rr(49,0,10); }
-    // CL supplies the low six count bits for all 64-bit shifts.
-    let moved:i64 = x64_rr(137,1,10);
-    if op == 269 { return x64_rr(211,0,4); }
-    if op == 270 { return x64_rr(211,0,7); }
-    if op == 271 { return x64_rr(211,0,5); }
-    return x64_byte(-1);
+fn x64_ext(prefix:i64, rex:i64, opcode:i64, modrm:i64)->i64 {
+    var ignored:i64 = 0;
+    if prefix != 0 { ignored = x64_byte(prefix); }
+    if rex != 0 { ignored = x64_byte(rex); }
+    ignored = x64_byte(15);
+    ignored = x64_byte(opcode);
+    return x64_byte(modrm);
 }
 
 // Write low bytes little-endian. Signed immediates already have the
@@ -40,18 +50,153 @@ fn x64_le(value:i64, width:i64)->i64 {
     return end;
 }
 
-// MOV r64,[base+disp32] (139) and MOV [base+disp32],r64 (137).
-// RSP and R12 require the no-index SIB even with displacement.
-fn x64_mem(op:i64, reg:i64, base:i64, displacement:i64)->i64 {
-    if (op != 137 && op != 139) || reg < 0 || reg >= 16 || base < 0 || base >= 16 ||
-       displacement < -2147483648 || displacement > 2147483647 { return x64_byte(-1); }
-    var ignored:i64 = x64_byte(72 | ((reg >> 3) << 2) | (base >> 3));
-    ignored = x64_byte(op);
-    ignored = x64_byte(128 | ((reg & 7) << 3) | (base & 7));
-    if (base & 7) == 4 { ignored = x64_byte(36); }
-    return x64_le(displacement,4);
+fn x64_word_pair(op:i64,dst:i64,src:i64)->i64 {
+    let x:i64 = x64_byte(op);
+    return x64_mod(3,src,dst);
+}
+fn x64_int_op(op:i64)->i64 {
+    if op == IR_ADD { return 1; }
+    if op == IR_SUB { return 41; }
+    if op == IR_AND { return 33; }
+    if op == IR_XOR { return 49; }
+    if op == IR_OR { return 9; }
+    return -1;
+}
+fn scalar_emit(op:i64)->i64 {
+    if op == U32_ZERO { return x64_lit(0,0); }
+    if op == U32_DIFF { return x64_word_pair(41,7,6); }
+    if op == U32_IF_NC { return x64_ext(0,0,67,199); }
+    if op == U32_FIRST { return x64_word_pair(137,0,7); }
+    if op == U32_SECOND { return x64_word_pair(137,0,6); }
+    if op == IR_MUL { return x64_ext(0,0,175,198); }
+    let code:i64 = x64_int_op(op);
+    if code < 0 { return x64_byte(-1); }
+    return x64_word_pair(code,0,6);
+}
+fn x64_lane(prefix:i64,op:i64,r:i64,b:i64,disp:i64)->i64 {
+    if !x64_small(disp) || (b & 7) == 4 || r < 0 || r > 7 || b < 0 || b > 15 { return x64_byte(-1); }
+    var rex:i64 = 0;
+    if b >= 8 { rex = 65; }
+    let mem:i64 = x64_ext(prefix,rex,op,64 | (r << 3) | (b & 7));
+    return x64_byte(disp & 255);
+}
+fn x64_small(n:i64)->bool { return n >= -128 && n <= 127; }
+fn x64_wide(n:i64)->bool { return n >= -2147483648 && n <= 2147483647; }
+
+fn x64_rex(r:i64,b:i64,wide:bool)->i64 {
+    var prefix:i64 = 64 | ((r >> 3) << 2) | (b >> 3);
+    if wide { prefix = prefix | 8; }
+    if prefix == 64 { return 0; }
+    return x64_byte(prefix);
+}
+fn x64_mod(mode:i64,r:i64,b:i64)->i64 {
+    return x64_byte((mode << 6) | ((r & 7) << 3) | (b & 7));
+}
+fn x64_lit(reg:i64,v:i64)->i64 {
+    if reg < 0 || reg > 15 { return x64_byte(-1); }
+    var ignored:i64 = 0;
+    if v == 0 {
+        ignored = x64_rex(reg,reg,false);
+        ignored = x64_byte(49);
+        return x64_mod(3,reg,reg);
+    }
+    if v < 0 || v > 4294967295 { return x64_movabs(reg,v); }
+    ignored = x64_rex(0,reg,false);
+    ignored = x64_byte(184+(reg & 7));
+    return x64_le(v,4);
+}
+// The short form may clobber flags for zero. Use MOVABS explicitly for
+// fixed-size application patches and across flag-producing comparisons.
+fn x64_movabs(reg:i64, value:i64)->i64 {
+    if reg < 0 || reg > 15 { return x64_byte(-1); }
+    var ignored:i64 = x64_byte(72 | (reg >> 3));
+    ignored = x64_byte(184 | (reg & 7));
+    return x64_le(value,8);
 }
 
+fn x64_literal(reg:i64,value:i64)->i64 {
+    if value == 0 { return x64_rr(49,reg,reg); }
+    return x64_movabs(reg,value);
+}
+
+fn x64_alu(group:i64,reg:i64,n:i64)->i64 {
+    if !x64_wide(n) { return x64_byte(-1); }
+    var code:i64 = 129;
+    var width:i64 = 4;
+    if x64_small(n) { code = 131; width = 1; }
+    var field:i64 = group;
+    if group == -1 { code = code-24; field = reg; }
+    let encoded:i64 = x64_rr(code,reg,field);
+    return x64_le(n,width);
+}
+fn x64_address(k:i64,r:i64,b:i64,d:i64,compact:bool)->i64 {
+    var mode:i64 = 2;
+    if compact && x64_small(d) { mode = 1; }
+    return x64_displaced(k,r,b,d,mode);
+}
+
+// Callers with relocation slots keep their chosen displacement size.
+// Register-indirect buffer accesses use mod=0 when no offset is needed.
+fn x64_displaced(k:i64,r:i64,b:i64,d:i64,mode:i64)->i64 {
+    if r < 0 || r > 15 || b < 0 || b > 15 || !x64_wide(d) || mode < 0 || mode > 2 { return x64_byte(-1); }
+    if mode == 0 && (d != 0 || (b & 7) == 5) { return x64_byte(-1); }
+    if mode == 1 && !x64_small(d) { return x64_byte(-1); }
+    var ignored:i64 = 0;
+    if k == HX_ST16 { ignored = x64_byte(102); }
+    if k == HX_ST8 && r >= 4 && r <= 7 && b < 8 { ignored = x64_byte(64); }
+    ignored = x64_rex(r,b,k == HX_LD || k == HX_ST || k == HX_LEA);
+    var op:i64 = 139;
+    if k == HX_ST || k == HX_ST32 || k == HX_ST16 { op = 137; }
+    if k == HX_ST8 { op = 136; }
+    if k == HX_LEA { op = 141; }
+    if k == HX_LD8 || k == HX_LD16 {
+        ignored = x64_byte(15);
+        op = 182;
+        if k == HX_LD16 { op = 183; }
+    }
+    ignored = x64_byte(op);
+    ignored = x64_mod(mode,r,b);
+    if (b & 7) == 4 { ignored = x64_byte(36); }
+    if mode == 0 { return ignored; }
+    if mode == 1 { return x64_byte(d & 255); }
+    return x64_le(d,4);
+}
+// Frame accesses in an existing application retain disp32 patch slots.
+fn x64_mem(op:i64,reg:i64,base:i64,d:i64)->i64 {
+    if op == 139 { return x64_address(HX_LD,reg,base,d,false); }
+    if op == 137 { return x64_address(HX_ST,reg,base,d,false); }
+    return x64_byte(-1);
+}
+
+// Scale a checked word index by eight. All uses address a payload
+// after the length word, including a zero-based index into a snapshot.
+fn x64_index(code:i64,reg:i64,base:i64,index:i64)->i64 {
+    if reg < 0 || reg > 15 || index < 0 || index > 15 || index == 4 || base < 0 || base > 15 { return x64_byte(-1); }
+    var x:i64 = x64_byte(72 | ((reg >> 3) << 2) | ((index >> 3) << 1) | (base >> 3));
+    x = x64_byte(code);
+    x = x64_mod(1,reg,4);
+    x = x64_byte(192 | ((index & 7) << 3) | (base & 7));
+    return x64_byte(8);
+}
+fn x64_frame(slot:i64)->i64 {
+    if slot < 0 || slot >= get(C_FRAME_WORDS_USED) || frame_used() > K_FRAME_WORDS { return x64_byte(-1); }
+    let base:i64 = x64_mem(139,11,4,K_RECORD_AREA);
+    return x64_address(HX_LEA,11,11,slot*8,false);
+}
+fn x64_guard()->i64 {
+    var x:i64 = x64_address(HX_LEA,11,4,-K_CALLER_HOME,false);
+    x = x64_rr(57,11,15);
+    return x64_branch(3);
+}
+fn x64_fallback(test:i64)->i64 {
+    if test < 0 || test > 1 { return x64_byte(-1); }
+    var x:i64 = x64_byte(72);
+    x = x64_byte(131);
+    x = x64_mod(1,7,0);
+    x = x64_le(8,2);
+    x = x64_address(HX_LD,0,0,16,true);
+    return x64_ext(0,73,68+test,194);
+}
 // Compiler-controlled fields in an owner descriptor. The checked
 // initializer has just placed its frame address in RAX.
 fn x64_field(offset:i64, value:i64)->i64 {
@@ -67,21 +212,46 @@ fn x64_field(offset:i64, value:i64)->i64 {
 // nominal array's length is its element count, not its physical word count.
 fn x64_shape(words:i64, header:i64)->i64 {
     if words < 1 || words > 2049 || header < 0 || header >= words { return x64_byte(-1); }
-    let loaded:i64 = emit(1,words | (header << 32));
+    let loaded:i64 = x64_movabs(10,words | (header << 32));
     return x64_mem(137,10,0,32);
 }
 
 // x86-64 System V, RDI holds the next byte, RSI the remaining length.
 // Branch displacements are relative to the end of an instruction.
-fn buf_jcc(cc:i64)->i64 {
-    var x:i64 = obj_b(15);
-    x = obj_b(cc);
-    return obj_word(0);
+// All relative sites are measured at the end of the instruction. The
+// storage adapter alone translates an end offset into a patch address.
+fn x64_pc()->i64 {
+    if kernel_pass() { return obj_at(); }
+    if get(C_GIR_FORMAT) != 0 || get(C_H_KIND) != 0 { return get(C_H_OUT); }
+    return pc();
 }
-fn buf_bind(rel:i64,target:i64)->i64 {
-    if rel < OBJ_TEXT || rel+4 > obj_at() || target < OBJ_TEXT || target > obj_at() { return obj_abort(); }
-    return obj_put(rel,target-rel-4);
+fn x64_test_branch(cond:i64)->i64 {
+    let test:i64 = x64_rr(133,0,0);
+    return x64_branch(cond);
 }
+fn x64_branch(cond:i64)->i64 {
+    var x:i64 = 0;
+    if cond < 0 {
+        if cond == -1 { x = x64_byte(233); } else { x = x64_byte(232); }
+    } else {
+        x = x64_byte(15);
+        x = x64_byte(128+cond);
+    }
+    x = x64_le(0,4);
+    return x64_pc();
+}
+fn x64_patch(site:i64,target:i64)->i64 {
+    if kernel_pass() {
+        if site < OBJ_TEXT+4 || site > obj_at() || target < OBJ_TEXT || target > obj_at() { return obj_abort(); }
+        return obj_put(site-4,target-site);
+    }
+    if get(C_GIR_FORMAT) == 0 { return fix(site,target); }
+    if get(C_RESOLVE_PASS) == 0 { return x64_pc(); }
+    if site < get(C_H_TEXT)+4 || target < get(C_H_TEXT) || target > get(C_GX_CODE_END) ||
+       site > x64_pc() || hs_dword(site-4,target-site) < 0 { return hs_fail(); }
+    return x64_pc();
+}
+
 fn buf_sse_code(k:i64)->i64 {
     if k == BUF_MOVE { return 111; } // movdqa
     if k == BUF_PXOR { return 239; } // pxor
@@ -152,56 +322,36 @@ fn x64_simd(op:BufferOp)->i64 {
     if op.kind >= BUF_PSRLW { x = x64_byte(op.imm); }
     return x;
 }
-// Narrow tails transfer exactly one or two bytes through volatile EAX.
-// MOVZX and MOVD clear the unused bits before any SIMD operation.
-fn buf_narrow(op:BufferOp)->i64 {
-    var x:i64 = 0;
-    if op.kind == BUF_LD {
-        x = obj_b(15); x = obj_b(181+op.src); x = obj_b(7);
-        x = obj_b(102); x = obj_b(15); x = obj_b(110);
-        return obj_b(192+8*op.dst);
-    }
-    x = obj_b(102); x = obj_b(15); x = obj_b(126);
-    x = obj_b(192+8*op.dst);
-    if op.src == 2 { x = obj_b(102); x = obj_b(137); }
-    else { x = obj_b(136); }
-    return obj_b(7);
-}
+// The byte-view ABI keeps the base in RDI. Narrow vector tails use
+// MOVZX and MOVD through EAX, with exactly one memory operation.
 fn buf_mem_code(op:BufferOp)->i64 {
-    if op.src <= 2 && op.dst != BUF_EAX { return buf_narrow(op); }
     let write:bool = op.kind == BUF_ST;
+    var mode:i64 = 0;
+    if op.imm > 0 { mode = 1; }
     var x:i64 = 0;
-    var modrm:i64 = 7;
-    if op.imm > 0 { modrm = 71; }
-    if op.dst == BUF_EAX {
-        if write {
-            if op.src == 2 { x = obj_b(102); }
-            if op.src == 1 { x = obj_b(136); } else { x = obj_b(137); }
-        } else {
-            if op.src == 4 { x = obj_b(139); }
-            else {
-                x = obj_b(15);
-                x = obj_b(181+op.src);
-            }
+    if op.dst == BUF_EAX || op.src <= 2 {
+        let narrow:bool = op.dst != BUF_EAX;
+        var kind:i64 = HX_LD32;
+        if write { kind = HX_ST32; }
+        if op.src == 1 {
+            if write { kind = HX_ST8; } else { kind = HX_LD8; }
+        } else if op.src == 2 {
+            if write { kind = HX_ST16; } else { kind = HX_LD16; }
         }
-    } else {
-        modrm = modrm+8*op.dst;
-        if op.src == 8 {
-            // MOVQ xmm,m64 (F3 0F 7E) or MOVQ m64,xmm (66 0F D6).
-            if write { x = obj_ascii(26127); x = obj_b(214); }
-            else { x = obj_ascii(62223); x = obj_b(126); }
-        } else {
-            if op.src == 16 {
-                x = obj_ascii(62223);
-                if write { x = obj_b(127); } else { x = obj_b(111); }
-            } else {
-                x = obj_ascii(26127);
-                if write { x = obj_b(126); } else { x = obj_b(110); }
-            }
-        }
+        if narrow && write { x = x64_ext(102,0,126,192+8*op.dst); }
+        x = x64_displaced(kind,0,7,op.imm,mode);
+        if narrow && !write { return x64_ext(102,0,110,192+8*op.dst); }
+        return x;
     }
-    x = obj_b(modrm);
-    if op.imm > 0 { x = obj_b(op.imm); }
+    var prefix:i64 = 102;
+    var code:i64 = 110;
+    if op.src == 16 { prefix = 243; code = 111; }
+    if write { code = code+16; }
+    if op.src == 8 {
+        if write { code = 214; } else { prefix = 243; code = 126; }
+    }
+    x = x64_ext(prefix,0,code,mode*64+8*op.dst+7);
+    if mode == 1 { return x64_byte(op.imm); }
     return x;
 }
 fn buf_arithmetic(op:BufferOp)->i64 {
@@ -215,58 +365,49 @@ fn buf_arithmetic(op:BufferOp)->i64 {
     if op.kind == BUF_OR { x = obj_b(13); }
     return obj_word(op.imm);
 }
-fn buf_emit_loop(k:i64,op:BufferOp)->i64 {
-    let row:i64 = buf_record(k);
-    var x:i64 = 0;
-    if op.kind == BUF_LOOP {
-        x = obj_ascii(4752382);
-        x = obj_b(op.imm);
-        return buf_jcc(130);
-    }
-    let head:i64 = buf_record(get(row+BUF_TARGET));
-    x = obj_ascii(4752327);
-    x = obj_b(op.imm);
-    x = obj_ascii(4752366);
-    x = obj_b(op.imm);
-    x = obj_ascii(4752382);
-    x = obj_b(op.imm);
-    let back:i64 = buf_jcc(131);
-    x = buf_bind(back,get(head+BUF_LIMIT));
-    return buf_bind(get(head+BUF_LIMIT)-4,obj_at());
-}
 fn buf_encode(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     // test rsi,rsi / jz success. Empty slices need no valid pointer.
-    var x:i64 = obj_ascii(4752886);
-    let empty:i64 = buf_jcc(132);
-    x = put(row+OBJ_BR_SITE,empty-2);
-    x = obj_ascii(4752895);
-    let null_data:i64 = buf_jcc(132);
-    x = obj_ascii(4257478);
-    x = obj_b(get(row+OBJ_STRIDE)-1);
-    let partial:i64 = buf_jcc(133);
-    x = obj_ascii(79757429965297);
-    let wrap:i64 = buf_jcc(130);
+    var x:i64 = x64_rr(133,6,6);
+    let empty:i64 = x64_branch(4);
+    x = put(row+OBJ_BR_SITE,empty-6);
+    x = x64_rr(133,7,7);
+    let null_data:i64 = x64_branch(4);
+    x = x64_byte(64); x = x64_byte(246); x = x64_byte(198);
+    x = x64_byte(get(row+OBJ_STRIDE)-1);
+    let partial:i64 = x64_branch(5);
+    x = x64_rr(137,1,7);
+    x = x64_rr(1,1,6);
+    let wrap:i64 = x64_branch(2);
+    var head:i64 = 0;
     var k:i64 = get(row+OBJ_TRACE_FIRST);
     while k < get(row+OBJ_TRACE_END) {
         let entry:i64 = buf_record(k);
         let op:BufferOp = buf_get(k);
         x = put(entry+BUF_OFFSET,obj_at());
-        if op.kind == BUF_LOOP || op.kind == BUF_NEXT { x = buf_emit_loop(k,op); }
-        else { x = buf_arithmetic(op); }
+        if op.kind == BUF_LOOP {
+            x = x64_alu(7,6,op.imm);
+            head = x64_branch(2);
+        } else if op.kind == BUF_NEXT {
+            x = x64_alu(0,7,op.imm);
+            x = x64_alu(5,6,op.imm);
+            x = x64_alu(7,6,op.imm);
+            x = x64_patch(x64_branch(3),head);
+            x = x64_patch(head,obj_at());
+        } else { x = buf_arithmetic(op); }
         if obj_at() < OBJ_TEXT { return fail_at(352,get(entry+BUF_TOKEN)); }
         x = put(entry+BUF_LIMIT,obj_at());
         k = k+1;
     }
     x = put(row+OBJ_BODY,obj_at());
-    x = buf_bind(empty,obj_at());
-    x = obj_ascii(3260611);
-    x = buf_bind(null_data,obj_at());
-    x = buf_bind(partial,obj_at());
-    x = buf_bind(wrap,obj_at());
-    x = obj_b(184);
-    x = obj_word(1);
-    x = obj_b(195);
+    x = x64_patch(empty,obj_at());
+    x = x64_lit(0,0);
+    x = x64_byte(195);
+    x = x64_patch(null_data,obj_at());
+    x = x64_patch(partial,obj_at());
+    x = x64_patch(wrap,obj_at());
+    x = x64_lit(0,1);
+    x = x64_byte(195);
     if obj_at() < OBJ_TEXT { return fail_at(352,get(row+OBJ_RESULT)); }
     return 0;
 }
@@ -277,10 +418,10 @@ fn buf_encode(id:i64)->i64 {
 // RSI and RDI in volatile registers and restore them without changing flags.
 fn x64_utf8_order(op:i64)->i64 {
     var select:i64 = 146;
-    if op == 257 { select = 148; }
-    if op == 259 { select = 150; }
-    if op == 62 { select = 151; }
-    if op == 260 { select = 147; }
+    if op == IR_EQ { select = 148; }
+    if op == IR_LE { select = 150; }
+    if op == IR_GT { select = 151; }
+    if op == IR_GE { select = 147; }
     var ignored:i64 = x64_rr(137,8,6);
     ignored = x64_rr(137,9,7);
     // lea rsi,[rax+8] / lea rdi,[r10+8]

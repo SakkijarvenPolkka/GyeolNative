@@ -4,76 +4,85 @@ fn kernel_policy()->i64 { return 2; }
 
 // The parameters are already in RCX/RDX/R8/R9. Only volatile XMMs are
 // used, and every lane is initialized even for an unaligned byte address.
+fn load_vector(index:i64,addr:i64,ty:i64)->i64 {
+    if ty == 6 { return x64_lane(243,111,index,addr,8); }
+    var lane:i64 = 0;
+    while lane < 8 {
+        let load:i64 = x64_lane(102,196,index,addr,8+8*lane);
+        let select:i64 = x64_byte(lane);
+        lane = lane+1;
+    }
+    return x64_pc();
+}
 fn load_vectors(base:i64)->i64 {
     var i:i64 = 0;
-    var ignored:i64 = 0;
-    while i < get(base + 1) {
-        if get(base + 2) == 6 {
-            ignored = emit(1122 + i, 0);
-        } else {
-            var lane:i64 = 0;
-            while lane < 8 {
-                ignored = emit(1126 + 8 * i + lane, 0);
-                lane = lane + 1;
-            }
-        }
-        i = i + 1;
+    while i < get(base+1) {
+        let loaded:i64 = load_vector(i,word_arg(i),get(base+2));
+        i = i+1;
     }
-    return 0;
+    return x64_pc();
 }
 
 fn store_vector(ty:i64, out:i64)->i64 {
-    var ignored:i64 = emit(1075, out);
+    var ignored:i64 = x64_frame(out);
     if ty == 6 {
-        ignored = emit(1166, 0);
+        ignored = x64_lane(243,127,0,11,8);
     } else {
         var lane:i64 = 0;
         while lane < 8 {
-            ignored = emit(1158 + lane, 0);
+            ignored = x64_ext(102,0,197,200);
+            ignored = x64_byte(lane);
+            ignored = x64_address(HX_ST,1,11,8+8*lane,true);
             lane = lane + 1;
         }
     }
     return 0;
 }
 
-// Replay the verified instruction selection, never copy source bytes.
-// No statement, call, memory access, trap or branch is legal inside the
-// register leaf. Map formal parameter names to their own XMM numbers.
-fn splice_vector(base:i64)->i64 {
-    let restore:i64 = here();
-    let start:i64 = get(base + 3) + 1;
-    let mode:i64 = kernel_mode(start);
-    if get(C_INLINE_BASE) != 0 || mode == 0 { return fault(501, 0); }
-    var ignored:i64 = put(C_INLINE_BASE, base);
+// The completed section is the only source of register leaf bodies.
+// The loop scheduler can rename operands but cannot add an operation.
+// No token cursor, parser environment or pre-verification trace is used.
+fn splice_vector(id:i64,remap:bool)->i64 {
+    let row:i64 = obj_meta(id);
+    let count:i64 = get(signature(id)+1);
+    let read:i64 = md_decode(id,get(row+OBJ_START),get(row+OBJ_END),false);
+    if read < 0 { return read; }
+    let stop:i64 = get(C_DECODE_COUNT)-1;
+    if !md_is(stop,MD_RET,0,0) { return fault(501,0); }
     var i:i64 = 0;
-    while i < get(base + 1) {
-        ignored = put(C_INLINE_ARGUMENTS + i, i);
-        i = i + 1;
+    while i < stop {
+        let op:Decoded = bd_read(i);
+        var dst:i64 = op.dst;
+        var src:i64 = op.src;
+        if remap {
+            if dst != 0 || src >= count { return fault(501,0); }
+            dst = get(xmm_binding(dst)+3);
+            src = get(xmm_binding(src)+3);
+        }
+        if vector_emit(op.kind,dst,src,op.imm) < 0 { return fail_at(405,get(signature(id))); }
+        i = i+1;
     }
-    ignored = put(C_TOKEN_CURSOR, start + 3);
-    let result:i64 = kernel_body(base, mode);
-    ignored = put(C_INLINE_BASE, 0);
-    ignored = put(C_TOKEN_CURSOR, restore);
-    return result;
+    return 0;
 }
 
 // Every actual was evaluated exactly once before entering this path.
 // Preserve the conservative record budget. A complete assignment can
 // store directly into its private destination after the last input read.
-fn inline_vector(base:i64, name:i64)->i64 {
+fn inline_vector(id:i64, name:i64)->i64 {
+    let base:i64 = signature(id);
     let ty:i64 = get(base + 2);
     let out:i64 = reserve_array(ty - 4, name);
     if out < 0 { return out; }
     var ignored:i64 = load_vectors(base);
-    let result:i64 = splice_vector(base);
+    let result:i64 = splice_vector(id,false);
     if result < 0 { return result; }
     if get(C_VECTOR_ASSIGNMENT) == name && boundary(here()) {
         ignored = store_vector(ty, get(local_array_entry(get(C_VECTOR_DESTINATION))));
         ignored = put(C_STORED_DIRECT, 1);
     } else {
         ignored = store_vector(ty, out);
-        ignored = emit(0, ty - 4);
-        ignored = emit(1079, 0);
+        ignored = x64_movabs(0,ty - 4);
+        ignored = seal_value();
     }
     return ty;
 }
@@ -81,12 +90,12 @@ fn inline_vector(base:i64, name:i64)->i64 {
 fn vector_branch(left:i64, right:i64, again:i64)->i64 {
     var ignored:i64 = 0;
     if left < 7 && right < 7 {
-        ignored = emit(851 + left * 7 + right, 0);
-        if again == 1 { return emit(916, 0); }
-        return emit(919, 0);
+        ignored = x64_rr(57,reg_home(left),reg_home(right));
+        if again == 1 { return x64_branch(12); }
+        return x64_branch(13);
     }
-    ignored = emit(32 + left, 0);
-    ignored = emit(96 + right, 0);
-    ignored = emit(9, 0);
-    return emit(14 + again, 0);
+    ignored = move_word(0,local_place(left),true);
+    ignored = move_word(10,local_place(right),true);
+    ignored = x64_compare(IR_LT);
+    return x64_test_branch(4+again);
 }

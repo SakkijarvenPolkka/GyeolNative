@@ -1,6 +1,7 @@
 // The decoder gives every physical byte/word its own symbol. A stored
 // result can enter the small evaluation domain only after its complete
 // dependencies fit the declared input lanes of the same element.
+const SC_LITERAL = 100;
 const SV_EXPR = 4294967295;
 const SV_JOIN = 37;
 const SV_LOW = 38;
@@ -407,8 +408,16 @@ fn sv_check(row:i64)->i64 {
             let a:i64 = sv_get(get(p+2));
             let b:i64 = sv_get(get(p+3));
             var value:i64 = 0;
-            if op >= KG_INT {
-                value = ir_evaluate(op-KG_INT,a,b);
+            if op >= MD_WIDE {
+                // Physical scalar instructions wrap at 64 bits. They have
+                // no access to the optimizer or the formula evaluator.
+                if op == MD_WIDE+MD_ADD { value = a+b; }
+                else if op == MD_WIDE+MD_SUB { value = a-b; }
+                else if op == MD_WIDE+MD_MUL { value = a*b; }
+                else if op == MD_WIDE+MD_AND { value = a & b; }
+                else if op == MD_WIDE+MD_OR { value = a | b; }
+                else if op == MD_WIDE+MD_XOR { value = a ^ b; }
+                else { return sp_reject(SP_PATH,get(row+OBJ_BODY),0,0); }
             } else {
                 if op < SP_ADD { value = sv_sse(op,a,b); }
                 else { value = sv_reference(op,a,b); }

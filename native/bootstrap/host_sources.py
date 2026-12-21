@@ -101,7 +101,7 @@ def source(host):
         lines.append('dll %s %d'%(dll,len(items)))
         for item in items:lines.append('api '+item+' iat:'+item)
     for text,name in a.data.items():lines.append('text %s %s'%(sym(name),escape(text.encode()+b'\0')))
-    embedded=('layout','grammar','opcodes','abi-source','collection-elf-runtime','extended-elf-runtime','elf-runtime')
+    embedded=('layout','grammar','abi-source','collection-elf-runtime','extended-elf-runtime','elf-runtime')
     for key,b in a.blobs.items():
         if key in embedded:continue
         kind='bytes'
@@ -119,7 +119,7 @@ def source(host):
             lines.append('virtual '+n+' '+str(o))
     lines.append('entry entry internal-fault')
     for i,n in HOST.items():lines.append('gate '+str(i)+' gate:'+n)
-    lines.append('tables grammar opcodes layout abi-source elf-runtime extended-elf-runtime collection-elf-runtime')
+    lines.append('tables grammar layout abi-source elf-runtime extended-elf-runtime collection-elf-runtime')
     lines.append('endhost')
     name='host/windows.gya' if host==1 else 'host/linux.gya'
     data=('\n'.join(lines)+'\n').encode()
@@ -138,10 +138,6 @@ def patches(raw):
         else:lines.append('at %d %s'%(k,b.hex()))
     return lines
 lines=['# Extended application target data with two rows per Windows template.']
-layout,ops=read_tables();kernel_ops(ops)
-for n in range(1122,len(ops)//32):
-    b=ops[n*32:n*32+32]
-    lines.append('op %d %s'%(n,b[1:1+b[0]].hex()))
 for owner in (False,True):
     shape,raw=extended.windows_template(owner)
     lines.append('extend %d %d %s'%(298+int(owner)*2,len(raw),' '.join(map(str,shape[1:]))))

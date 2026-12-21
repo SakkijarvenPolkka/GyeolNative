@@ -1,46 +1,103 @@
-// Direct encoding of allocated integer operations. Scratch registers
-// are disjoint from the linear-scan bank. Frame locations have explicit
-// limits. No index is ever accepted from application source as an address.
-fn frame_displacement(place:i64)->i64 {
-    if place >= 0 || place < -123 { return -1; }
-    return 32+(-place-1)*8;
+// Word homes in the fixed stack frame come first. Further live bindings
+// grow down from the high end of the per-activation storage. Arrays and
+// owner descriptors grow up. Both frontiers are checked before emission.
+fn extra_locals()->i64 {
+    let n:i64 = get(C_ACTIVE_LOCALS)-K_HOME_WORDS;
+    if n < 0 { return 0; }
+    return n;
+}
+fn frame_used()->i64 { return get(C_FRAME_WORDS_USED)+get(C_FRAME_HIGH); }
+fn reserve_high(words:i64,site:i64)->i64 {
+    if words < 0 || get(C_FRAME_WORDS_USED)+words > K_FRAME_WORDS { return fail_at(410,site); }
+    if get(C_HAS_FRAME_STORAGE) == 0 || get(C_PACKED_IMAGE) == 0 { return -590; }
+    if words > get(C_FRAME_HIGH) { let saved:i64 = put(C_FRAME_HIGH,words); }
+    return 0;
 }
 
-fn x64_literal(reg:i64, value:i64)->i64 {
-    if reg < 0 || reg > 15 { return x64_byte(-1); }
-    if value == 0 { return x64_rr(49,reg,reg); }
-    var ignored:i64 = x64_byte(72 | (reg >> 3));
-    ignored = x64_byte(184 | (reg & 7));
-    return x64_le(value,8);
+// Negative places are byte displacements below the location tag zero.
+// The activation extension starts just beyond the last fixed word.
+// Immediates and physical registers never share a location number.
+fn frame_home(slot:i64)->i64 {
+    if slot < K_HOME_WORDS { return -32-8*slot; }
+    return -K_RECORD_AREA-8*(slot-K_HOME_WORDS+1);
 }
-
-fn loop_move(dst:i64, src:i64, constant:i64)->i64 {
-    if dst > 15 || src > LOOP_IMMEDIATE || dst < -123 || src < -123 { return x64_byte(-1); }
-    if dst == src { return pc(); }
-    var ignored:i64 = 0;
-    if dst < 0 {
-        var reg:i64 = src;
-        if src == LOOP_IMMEDIATE { ignored = x64_literal(0,constant); reg = 0; }
-        if src < 0 { ignored = x64_mem(139,0,4,frame_displacement(src)); reg = 0; }
-        return x64_mem(137,reg,4,frame_displacement(dst));
+fn local_place(slot:i64)->i64 {
+    if slot < 7 { return reg_home(slot); }
+    return frame_home(slot);
+}
+fn frame_op(op:i64,r:i64,place:i64,compact:bool)->i64 {
+    let offset:i64 = -place;
+    if offset < 32 || (offset & 7) != 0 { return x64_byte(-1); }
+    if offset < K_RECORD_AREA+8 { return x64_address(op,r,4,offset,compact); }
+    let displacement:i64 = K_FRAME_WORDS*8-(offset-K_RECORD_AREA);
+    if r == 11 || displacement < 0 || displacement < (K_FRAME_WORDS-get(C_FRAME_HIGH))*8 {
+        return x64_byte(-1);
     }
-    if src < 0 { return x64_mem(139,dst,4,frame_displacement(src)); }
-    if src == LOOP_IMMEDIATE { return x64_literal(dst,constant); }
+    let load:i64 = x64_mem(139,11,4,K_RECORD_AREA);
+    return x64_address(op,r,11,displacement,compact);
+}
+fn move_word(dst:i64,src:i64,compact:bool)->i64 {
+    if dst > 15 || src > 15 { return x64_byte(-1); }
+    if dst == src { return x64_pc(); }
+    if src < 0 {
+        if dst >= 0 { return frame_op(HX_LD,dst,src,compact); }
+        let load:i64 = frame_op(HX_LD,0,src,compact);
+        return frame_op(HX_ST,0,dst,compact);
+    }
+    if dst < 0 { return frame_op(HX_ST,src,dst,compact); }
     return x64_rr(137,dst,src);
 }
+fn temp_place(level:i64)->i64 {
+    let offset:i64 = K_FRAME_TEMP_BASE+level*8;
+    if level < 0 || offset >= K_SAVED_RESULT { return LOOP_UNKNOWN; }
+    return -offset;
+}
+fn save_temp(level:i64)->i64 { return move_word(temp_place(level),0,false); }
+fn restore_temp(level:i64)->i64 {
+    let rhs:i64 = move_word(10,0,false);
+    return move_word(0,temp_place(level),false);
+}
+fn loop_move(dst:i64,src:i64,constant:i64)->i64 {
+    if src != IR_IMMEDIATE { return move_word(dst,src,false); }
+    if dst >= 0 { return x64_literal(dst,constant); }
+    let load:i64 = x64_literal(0,constant);
+    return move_word(dst,0,false);
+}
 
+fn word_arg(i:i64)->i64 {
+    if i == 0 { return 1; }
+    if i == 1 { return 2; }
+    return i+6;
+}
+
+fn x64_compare(op:i64)->i64 {
+    var cc:i64 = 4;
+    if op == IR_NE { cc = 5; }
+    if op == IR_LT { cc = 12; }
+    if op == IR_LE { cc = 14; }
+    if op == IR_GT { cc = 15; }
+    if op == IR_GE { cc = 13; }
+    var x:i64 = 0;
+    if op == IR_NOT { x = x64_rr(133,0,0); } else { x = x64_rr(57,0,10); }
+    x = x64_ext(0,0,144+cc,192);
+    return x64_ext(0,0,182,192);
+}
+fn x64_shift_group(op:i64)->i64 {
+    if op == IR_ROL { return 0; }
+    if op == IR_ROR { return 1; }
+    if op == IR_SHL { return 4; }
+    if op == IR_SAR { return 7; }
+    if op == IR_SHR { return 5; }
+    return -1;
+}
 fn integer_rr(op:i64, dst:i64, src:i64)->i64 {
-    if op == IR_ADD { return x64_rr(1,dst,src); }
-    if op == IR_SUB { return x64_rr(41,dst,src); }
-    if op == IR_AND { return x64_rr(33,dst,src); }
-    if op == IR_XOR { return x64_rr(49,dst,src); }
-    if op == IR_OR { return x64_rr(9,dst,src); }
+    if op == IR_NEG { return x64_rr(247,dst,3); }
+    if op == IR_INVERT { return x64_rr(247,dst,2); }
+    let code:i64 = x64_int_op(op);
+    if code >= 0 { return x64_rr(code,dst,src); }
     if op != IR_MUL { return x64_byte(-1); }
     // IMUL r64,r/m64 uses the opposite ModRM operand direction.
-    var ignored:i64 = x64_byte(72 | ((dst >> 3) << 2) | (src >> 3));
-    ignored = x64_byte(15);
-    ignored = x64_byte(175);
-    return x64_byte(192 | ((dst & 7) << 3) | (src & 7));
+    return x64_ext(0,72 | ((dst >> 3) << 2) | (src >> 3),175,192 | ((dst & 7) << 3) | (src & 7));
 }
 
 fn integer_imm(op:i64, dst:i64, value:i64)->i64 {
@@ -48,63 +105,95 @@ fn integer_imm(op:i64, dst:i64, value:i64)->i64 {
         let ready:i64 = x64_literal(10,value);
         return integer_rr(op,dst,10);
     }
-    var width:i64 = 4;
-    var code:i64 = 129;
-    if value >= -128 && value <= 127 { width = 1; code = 131; }
-    var group:i64 = 0;
-    if op == IR_SUB { group = 5; }
-    if op == IR_AND { group = 4; }
-    if op == IR_XOR { group = 6; }
-    if op == IR_OR { group = 1; }
-    if op == IR_MUL { code = code-24; group = dst; }
-    let encoded:i64 = x64_rr(code,dst,group);
-    return x64_le(value,width);
+    if op == IR_MUL { return x64_alu(-1,dst,value); }
+    let code:i64 = x64_int_op(op);
+    if code < 0 { return x64_byte(-1); }
+    return x64_alu(code >> 3,dst,value);
 }
 
-fn encoded_right(op:i64, dst:i64, right:i64)->i64 {
-    let where:i64 = loop_place(right);
-    let data:i64 = get(loop_row(right)+3);
-    if op >= IR_SHL && op <= IR_SHR {
-        var group:i64 = 4;
-        if op == IR_SAR { group = 7; }
-        if op == IR_SHR { group = 5; }
-        if where == LOOP_IMMEDIATE { return x64_shift(dst,group,data & 63); }
-        let count:i64 = loop_move(1,where,0);
+// The two executable hosts have different fault-reporting ABIs. All
+// variable integer divisions share the zero test and overflow semantics.
+fn x64_checked_divide(op:i64,site:i64)->i64 {
+    var x:i64 = x64_rr(133,10,10);
+    if get(C_GIR_FORMAT) != 0 { x = gx_trap_unless(5,8,site); }
+    else {
+        let ordinary:i64 = x64_branch(5);
+        x = x64_movabs(0,location(pos(site)));
+        x = move_word(1,0,false);
+        x = fix(x64_branch(-2),address(8));
+        x = x64_patch(ordinary,pc());
+    }
+    return x64_divide(op);
+}
+
+// All readers pass a typed instruction plus its physical operands. Scalar
+// conversions and comparisons use RAX/R10. Scheduled integer operations can
+// use arbitrary registers, a reload, or an immediate in the same selector.
+fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
+    let op:i64 = ins.op;
+    let ty:i64 = ins.ty;
+    if op == IR_BITS || op == IR_FROMBITS { return x64_pc(); }
+    if op == IR_TO_I64 {
+        if ty == K_F64 { return f64_truncate(); }
+        return x64_pc();
+    }
+    if op == IR_TO_F64 {
+        let converted:i64 = x64_ext(242,72,42,192);
+        return f64_result();
+    }
+    if op == IR_TO_U8 { return integer_imm(IR_AND,0,255); }
+    if ty == K_F64 {
+        if op == IR_NEG {
+            let sign:i64 = x64_movabs(10,1 << 63);
+            return integer_rr(IR_XOR,0,10);
+        }
+        if op == IR_SQRT {
+            var x:i64 = x64_ext(102,72,110,192);
+            x = x64_ext(242,0,81,192);
+            return f64_result();
+        }
+        return f64_binary(op);
+    }
+    if ty == 3 && (op >= IR_LT || get(C_TEXT_ENTRY) == 1 || get(C_EXTENDED_TEXT) == 1) { return text_comparison(op); }
+    if ir_compare(op) || op == IR_NOT { return x64_compare(op); }
+    if op == IR_DIV || op == IR_REM {
+        if src == IR_IMMEDIATE { return divide_constant(op,imm); }
+        return x64_checked_divide(op,site);
+    }
+    let group:i64 = x64_shift_group(op);
+    if group >= 0 {
+        if src == IR_IMMEDIATE { return x64_shift(dst,group,imm & 63); }
+        let count:i64 = loop_move(1,src,0);
         return x64_rr(211,dst,group);
     }
-    if where == LOOP_IMMEDIATE { return integer_imm(op,dst,data); }
-    if where < 0 {
-        let loaded:i64 = loop_move(10,where,0);
+    if src == IR_IMMEDIATE { return integer_imm(op,dst,imm); }
+    if src < 0 {
+        let loaded:i64 = loop_move(10,src,0);
         return integer_rr(op,dst,10);
     }
-    return integer_rr(op,dst,where);
+    return integer_rr(op,dst,src);
 }
-
 fn scalar_inst(id:i64)->i64 {
-    let ins:LoopOp = loop_op(id);
+    let ins:IRInst = ir_node(id);
     if ins.op == IR_READ || ins.op == IR_CONST { return 0; }
-    let out:i64 = loop_place(id);
-    let lhs:i64 = loop_place(ins.left);
-    let data:i64 = get(loop_row(ins.left)+3);
+    let out:i64 = ir_place(id);
+    let lhs:i64 = ir_place(ins.left);
+    let data:i64 = get(ir_addr(ins.left)+3);
     if ins.op == IR_STORE || ins.op == IR_BIND { return loop_move(out,lhs,data); }
     var dst:i64 = out;
     // x = y - x needs the original right operand up to the subtraction,
     // even if the allocator can expire it at this instruction.
-    if out < 0 || (ins.right != 0 && out == loop_place(ins.right) && out != lhs) { dst = 0; }
+    if out < 0 || (ins.right != 0 && out == ir_place(ins.right) && out != lhs) { dst = 0; }
     if ins.op == IR_DIV || ins.op == IR_REM { dst = 0; }
     var ignored:i64 = loop_move(dst,lhs,data);
-    if ins.op == IR_NEG { ignored = x64_rr(247,dst,3); }
-    else {
-        if ins.op == IR_INVERT { ignored = x64_rr(247,dst,2); }
-        else {
-            if ins.op == IR_DIV || ins.op == IR_REM {
-                ignored = divide_constant(ins.data,get(loop_row(ins.right)+3));
-                ignored = ir_note(6,1);
-            } else {
-                ignored = encoded_right(ins.op,dst,ins.right);
-            }
-        }
+    var src:i64 = 0;
+    var imm:i64 = 0;
+    if ins.right != 0 {
+        src = ir_place(ins.right);
+        imm = get(ir_addr(ins.right)+3);
     }
+    if ins.op == IR_DIV || ins.op == IR_REM { ignored = ir_note(6,1); src = IR_IMMEDIATE; }
+    ignored = x64_select(ins,dst,src,imm,ir_info(id).site);
     return loop_move(out,dst,0);
 }
 
@@ -116,16 +205,16 @@ fn loop_homes(header:LoopHeader, preload:bool)->i64 {
     var ignored:i64 = 0;
     while i < 7 {
         let reg:i64 = reg_home(i);
-        let late:i64 = get(alloc_reg(reg))-1;
+        let late:i64 = get(region_row(gpr_file(),reg_home(i))+3)-1;
         if late >= 7 {
             if preload {
-                if i < header.active { ignored = loop_move(-1-i,reg,0); }
-                if late < header.active { ignored = loop_move(reg,-1-late,0); }
+                if i < header.active { ignored = loop_move(frame_home(i),reg,0); }
+                if late < header.active { ignored = loop_move(reg,frame_home(late),0); }
             } else {
-                if late < header.active && (header.written & (1 << late)) != 0 {
-                    ignored = loop_move(-1-late,reg,0);
+                if late < header.active && get(alloc_slot(late)+6) != 0 {
+                    ignored = loop_move(frame_home(late),reg,0);
                 }
-                if i < header.active { ignored = loop_move(reg,-1-i,0); }
+                if i < header.active { ignored = loop_move(reg,frame_home(i),0); }
             }
         }
         i = i+1;
@@ -144,5 +233,5 @@ fn loop_backedge(header:LoopHeader, entry:i64)->i64 {
     }
     if right < 0 { ignored = loop_move(10,right,0); right = 10; }
     ignored = x64_rr(57,left,right);
-    return fix(emit(916,0),entry);
+    return fix(x64_branch(12),entry);
 }

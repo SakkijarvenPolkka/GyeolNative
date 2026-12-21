@@ -144,7 +144,7 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     work=Path(folder)
     check_elf(build/'gyeol-linux-x64',False)
     print('Host',TARGET,'compiler',digest(compiler),flush=True)
-    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.19-dev')
+    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.20-dev')
     assert cc('explain','S305')['code']=='S305'
     assert cc('unknown',code=1)['code']=='S500'
     hashes={}
@@ -170,6 +170,14 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
                     if timed:
                         assert data.startswith(lines) and re.fullmatch(rb'\d+ [1-9]\d*\n',data[len(lines):]),(name,data)
                     else: assert data==lines,(name,data,lines)
+                    if name=='expressions' and not (timed or previous or stable):
+                        # Coalescing a compound assignment must keep the rhs array
+                        # read and signed division semantics on both host ABIs.
+                        rows=[(i,i%31-17,1+i%33) for i in range(10000)]
+                        inputs=''.join(f'{v}*({k})-(-8/{d})\n' for v,k,d in rows)
+                        expected=[str(v*k+8//d).encode() for v,k,d in rows]
+                        results=run(dest,raw=inputs.encode())
+                        assert not results.stderr and results.stdout.splitlines()==expected
     def source(name,body):
         p=work/(name+'.gy'); p.write_bytes(body.encode() if isinstance(body,str) else body); return p
     def local(name,body):

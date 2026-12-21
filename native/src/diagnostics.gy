@@ -3,14 +3,14 @@
 // except an ASCII identifier already accepted by the lexer.
 fn mismatch(at:i64, expected:i64, actual:i64, context:i64)->i64 {
     var name:i64 = get(signature(get(C_ACTIVE_FN)));
-    if context != 0 { name = context / 32; }
+    if context != 0 { name = context >>> 32; }
     var end:i64 = token_end(at);
     if here() > at { end = token_end(here() - 1); }
     var ignored:i64 = put(C_ERROR_WIDTH, token_end(name) - pos(name));
     ignored = put(C_ERROR_NAME, pos(name));
     ignored = put(C_EXPECTED_TYPE, expected);
     ignored = put(C_ACTUAL_TYPE, actual);
-    ignored = put(C_ARG_NUMBER, context % 32);
+    ignored = put(C_ARG_NUMBER, context & 4294967295);
     ignored = put(C_SPAN_START, local_offset(pos(at)));
     ignored = put(C_SPAN_END, local_offset(end));
     ignored = put(C_ERROR_FORM, 0);
@@ -174,7 +174,7 @@ fn expected_name(token:i64)->i64 {
         return common_element(stop);
     }
     if get(C_EXPECTED_AT) == token + 1 && left >= right && left > 0 { return get(C_LOOKUP_TYPE); }
-    if right == 4 || right == 3 || f64_op(t) {
+    if right == 4 || right == 3 || f64_op(ir_operator(t)) {
         var value:i64 = stop+1;
         if tk(value) == 45 { value = value+1; }
         if tk(value) == 5 { return K_F64; }
@@ -214,7 +214,7 @@ fn spelling_order(a:i64, n:i64, b:i64, m:i64)->i64 {
     return n - m;
 }
 
-// At most 32 locals or N_FUNCTIONS functions + 128 constructors + intrinsics.
+// At most N_LOCAL_BINDINGS locals or N_FUNCTIONS functions + 128 constructors + intrinsics.
 // Rows 1102000..1106799 each hold start, size, result type and type rank.
 // Keep every tie. A spelling is never an instruction to modify a source.
 fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
@@ -339,7 +339,7 @@ fn name_help(code:i64, token:i64)->i64 {
     var i:i64 = 0;
     while i < get(C_FUNCTION_COUNT) {
         let fn_name:i64 = get(signature(i));
-        if is_namespace(space, get(signature(i) + 30)) {
+        if is_namespace(space, get(signature(i) + 22)) {
             ignored = suggest(token, pos(fn_name), token_end(fn_name) - pos(fn_name), get(signature(i) + 2));
         }
         i = i + 1;
@@ -366,7 +366,8 @@ fn name_help(code:i64, token:i64)->i64 {
 // Discard a failed lowering's local emitter and diagnostic state. Keep
 // signatures, the source and the host's layout selection intact.
 fn reset_scratch()->i64 {
-    var ignored:i64 = put(C_INLINE_BASE, 0);
+    var ignored:i64 = put(C_ARG_WORDS,0);
+    ignored = put(C_FRAME_HIGH,0);
     ignored = put(C_IR_MODE,0);
     ignored = put(C_ARRAY_POOL_TOP, 0);
     ignored = put(C_LOOP_DEPTH, 0);
@@ -408,6 +409,7 @@ fn recover_body()->i64 {
         ignored = put(C_ARRAY_POOL_TOP,0);
         ignored = put(C_FRAME_WORDS_USED,get(C_SAVED_WORDS));
         ignored = put(C_ACTIVE_LOCALS,get(C_SAVED_LOCALS));
+        ignored = put(C_FRAME_HIGH,extra_locals());
         ignored = put(C_CURRENT_RESULT,get(C_SAVED_RESULT));
         ignored = put(C_TOKEN_CURSOR,restart);
         ignored = put(C_RETURN_TARGET,packed_first());
@@ -480,7 +482,7 @@ fn resume_token()->i64 {
     if k != 301 && k != 302 && k != 1 { return 0; }
     if k == 1 && (word_is(start,18) || word_is(start,19) || word_is(start,20) || word_is(start,97) ||
             word_is(start,115) || word_is(start,116)) { return 0; }
-    let end:i64 = get(signature(get(C_ACTIVE_FN)) + 31);
+    let end:i64 = get(signature(get(C_ACTIVE_FN)) + 23);
     var i:i64 = start;
     var parens:i64 = 0;
     var brackets:i64 = 0;

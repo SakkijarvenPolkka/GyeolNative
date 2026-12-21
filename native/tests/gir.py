@@ -185,6 +185,9 @@ ret f64 7'''),True,True)
                 result(ref(a,d),a)
             if d in (10,65536,97):
                 direct=exe.read_bytes()
+                # An immediate divisor must not be materialized and then
+                # discarded on the way to the shared division selector.
+                check(b'\x41\xba'+struct.pack('<I',d) not in direct,('unused MOV r10d',op,d))
                 info=compile_ir(unit(1,f'imm i64 2 {d-1}\nimm i64 3 1\nadd i64 4 2 3\n{op} i64 5 1 4\nret i64 5'),stats=True)
                 check(info['reducedDivisions']==1 and info['constants']==3,info)
                 check(direct==exe.read_bytes(),('constant expression changed emitted bytes',op,d))

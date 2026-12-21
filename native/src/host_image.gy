@@ -28,43 +28,72 @@ fn hs_pdata(p:i64)->i64 {
     }
     return 0;
 }
-fn hs_pe()->i64 {
-    if hs_unwind() < 0 { return hs_fail(); }
+// The executable and the bootstrap compiler differ in their section
+// layout. They share alignment, relocation, unwind and PE32+ serialization.
+fn image_pe(compiler:bool)->i64 {
+    var x:i64 = 0;
+    if !compiler {
+        x = put(C_H_CODE,x64_pc());
+        x = put(C_H_DATA,hs_align(512));
+        x = put(C_H_RVA,hs_round(get(C_H_CODE)-1024+4096,4096));
+        if image_imports(2,9,false) < 0 { return hs_fail(); }
+    }
+    if hs_unwind(compiler) < 0 { return hs_fail(); }
     let code:i64 = get(C_H_CODE)-1024;
     let d:i64 = get(C_H_DATA);
     let v:i64 = get(C_H_RVA);
-    let init:i64 = get(C_H_OUT)-d;
-    let pdata:i64 = hs_align(512);
-    let plen:i64 = (get(C_H_FRAMES)+get(C_FUNCTION_COUNT))*12;
-    let pv:i64 = hs_round(v+init,4096);
-    if hs_reserve(plen) != pdata || hs_pdata(pdata) != 0 { return hs_fail(); }
-    let reloc:i64 = hs_align(512);
-    let rv:i64 = hs_round(pv+plen,4096);
-    let base:i64 = rv+4096;
-    if base+4096 > H_CORE_RVA { return hs_fail(); }
-    var x:i64 = hs_i(v);
+    var init:i64 = get(C_H_OUT)-d;
+    var plen:i64 = get(C_H_FRAMES)*12;
+    if compiler { x = hs_align(512); plen = plen+get(C_FUNCTION_COUNT)*12; }
+    let pdata:i64 = hs_reserve(plen);
+    if pdata < 0 || hs_pdata(pdata) < 0 { return hs_fail(); }
+    if compiler { x = hs_align(512); }
+    let reloc:i64 = get(C_H_OUT);
+    x = hs_i(v);
     x = hs_i(12);
     x = hs_i(40960);
+    if !compiler { init = get(C_H_OUT)-d; }
     let raw:i64 = hs_align(512);
-    var i:i64 = 0;
-    while i < get(C_H_BSS) {
-        let slot:i64 = HD_VARS+2*i;
-        x = hs_bind(get(slot),base+get(slot+1));
-        i = i+1;
+    var data_end:i64 = raw;
+    var pv:i64 = hs_rdata(pdata);
+    var rv:i64 = hs_rdata(reloc);
+    var base:i64 = 0;
+    var image:i64 = hs_round(v+init,4096);
+    var bss:i64 = 0;
+    var sections:i64 = 2;
+    var stack:i64 = 1048576;
+    var entry:i64 = 4096;
+    if compiler {
+        data_end = pdata;
+        pv = image;
+        rv = hs_round(pv+plen,4096);
+        base = rv+4096;
+        if base+4096 > H_CORE_RVA { return hs_fail(); }
+        image = H_WORK+16777216;
+        bss = H_CORE_RVA-base+16777216;
+        sections = 7;
+        stack = 2097152;
+        entry = get(C_H_ENTRY);
+        var i:i64 = 0;
+        while i < get(C_H_BSS) {
+            let slot:i64 = HD_VARS+2*i;
+            x = hs_bind(get(slot),base+get(slot+1));
+            i = i+1;
+        }
+        x = hs_dword(64,1329944903);
+        x = hs_dword(68,1163078988);
+        x = hs_dword(72,925976140);
     }
     x = hs_dword(0,23117);
     x = hs_dword(60,128);
-    x = hs_dword(64,1329944903);
-    x = hs_dword(68,1163078988);
-    x = hs_dword(72,925976140);
     x = hs_dword(128,17744);
-    x = hs_dword(132,34404 | (7 << 16));
+    x = hs_dword(132,34404 | (sections << 16));
     x = hs_dword(148,240 | (34 << 16));
     x = hs_dword(152,523 | (1 << 16));
     x = hs_dword(156,d-1024);
     x = hs_dword(160,raw-d);
-    x = hs_dword(164,H_CORE_RVA-base+16777216);
-    x = hs_dword(168,get(C_H_ENTRY));
+    x = hs_dword(164,bss);
+    x = hs_dword(168,entry);
     x = hs_dword(172,4096);
     x = hs_dword(176,1073741824);
     x = hs_dword(180,1);
@@ -72,10 +101,10 @@ fn hs_pe()->i64 {
     x = hs_dword(188,512);
     x = hs_dword(192,6);
     x = hs_dword(200,6);
-    x = hs_dword(208,H_WORK+16777216);
+    x = hs_dword(208,image);
     x = hs_dword(212,1024);
     x = hs_dword(220,3 | (33120 << 16));
-    x = hs_dword(224,2097152);
+    x = hs_dword(224,stack);
     x = hs_dword(232,4096);
     x = hs_dword(240,1048576);
     x = hs_dword(248,4096);
@@ -86,7 +115,8 @@ fn hs_pe()->i64 {
     x = hs_dword(308,12);
     // .text, .rdata, .pdata, .reloc, .data, .core and .records
     x = hs_section(0,HostSection(500236121134,code,4096,d-1024,1024,1610612768));
-    x = hs_section(1,HostSection(107152478073390,init,v,pdata-d,d,1073741888));
+    x = hs_section(1,HostSection(107152478073390,init,v,data_end-d,d,1073741888));
+    if !compiler { return raw; }
     x = hs_section(2,HostSection(107152478072878,plen,pv,reloc-pdata,pdata,1073741888));
     x = hs_section(3,HostSection(109330211107374,12,rv,512,reloc,1107296320));
     x = hs_section(4,HostSection(418564367406,H_CORE_RVA-base,base,0,0,3221225600));
@@ -94,7 +124,6 @@ fn hs_pe()->i64 {
     x = hs_section(6,HostSection(8314896634767307310,16777216,H_WORK,0,0,3221225600));
     return raw;
 }
-
 struct HostSegment { address:i64, offset:i64, file:i64, memory:i64, flags:i64 }
 fn hs_segment(i:i64,s:HostSegment)->i64 {
     if i < 0 || i > 4 || s.file > s.memory || s.file < 0 ||
@@ -109,27 +138,38 @@ fn hs_segment(i:i64,s:HostSegment)->i64 {
     x = hs_dword(at+40,s.memory);
     return hs_dword(at+48,4096);
 }
-fn hs_elf()->i64 {
+fn image_elf(compiler:bool)->i64 {
     let data:i64 = get(C_H_DATA);
-    let raw:i64 = hs_align(4096);
-    if get(C_H_BSS) != 0 || get(C_H_RVA) != data { return hs_fail(); }
+    var raw:i64 = get(C_H_OUT);
+    var entry:i64 = get(C_H_TEXT);
+    var loads:i64 = 1;
+    if compiler {
+        if get(C_H_BSS) != 0 || get(C_H_RVA) != data { return hs_fail(); }
+        raw = hs_align(4096);
+        entry = get(C_H_ENTRY);
+        loads = 5;
+    }
     var x:i64 = hs_dword(0,1179403647);
     x = hs_dword(4,65794);
     x = hs_dword(16,3 | (62 << 16));
     x = hs_dword(20,1);
-    x = hs_dword(24,get(C_H_ENTRY));
+    x = hs_dword(24,entry);
     x = hs_dword(32,64);
     x = hs_dword(52,64 | (56 << 16));
-    x = hs_dword(56,6);
+    x = hs_dword(56,loads+1);
+    let stack:i64 = 64+56*loads;
+    x = hs_dword(stack,1685382481);
+    x = hs_dword(stack+4,6);
+    x = hs_dword(stack+48,16);
+    if !compiler {
+        x = hs_segment(0,HostSegment(0,0,raw,raw,5));
+        return raw;
+    }
     x = hs_segment(0,HostSegment(0,0,4096,4096,4));
     x = hs_segment(1,HostSegment(4096,4096,data-4096,data-4096,5));
     x = hs_segment(2,HostSegment(data,data,raw-data,raw-data,4));
     x = hs_segment(3,HostSegment(H_CORE_RVA,raw,0,0,5));
     x = hs_segment(4,HostSegment(H_WORK,0,0,67108864+K_EXTRA_WORDS*8-H_WORK,6));
-    // PT_GNU_STACK, RW, no executable stack.
-    x = hs_dword(344,1685382481);
-    x = hs_dword(348,6);
-    x = hs_dword(392,16);
     return raw;
 }
 
@@ -165,7 +205,7 @@ fn hs_image()->i64 {
     if hs_select(1) < 0 || hs_select(2) < 0 || get(C_H_BAD) != 0 { return -1; }
     if hs_targets() < 0 || get(C_H_BAD) != 0 { return -1; }
     var raw:i64 = 0;
-    if target == 1 { raw = hs_pe(); } else { raw = hs_elf(); }
+    if target == 1 { raw = image_pe(true); } else { raw = image_elf(true); }
     if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(C_H_BAD) != 0 { return -1; }
     if target == 1 { x = hs_dword(672,get(C_H_FRAMES)); }
     x = hs_dword(676,get(C_H_UW));

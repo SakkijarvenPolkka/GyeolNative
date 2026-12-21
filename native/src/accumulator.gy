@@ -67,22 +67,22 @@ fn ir_install_builder(begin:i64, end:i64, slot:i64)->i64 {
     return 1;
 }
 fn ir_text_loop(begin:i64, words:i64)->i64 {
-    if !builder_policy() || words+5 > 4480 { return 0; }
-    let aux:i64 = ir_value(begin);
+    if !builder_policy() || words+5 > K_FRAME_WORDS { return 0; }
+    let aux:i64 = ir_loop_info(begin);
     // A for loop evaluates both bounds before installing the descriptor.
     // A general while loop may inspect the accumulated string in its test.
-    if get(aux+4) != 0 { return 0; }
-    let end:i64 = get(aux+6);
-    let active:i64 = get(aux+5);
+    if get(aux+2) != 0 { return 0; }
+    let end:i64 = get(aux+4);
+    let active:i64 = get(aux+3);
     var i:i64 = begin+1;
-    var tried:i64 = 0;
+    let visit:i64 = ir_info(begin).site+1;
     while i < end {
         let ins:IRInst = ir_node(i);
         if ins.op == IR_STORE && ins.ty == 3 && ins.data < active {
-            let bit:i64 = 1 << ins.data;
-            if (tried & bit) == 0 {
+            let mark:i64 = alloc_slot(ins.data)+7;
+            if get(mark) != visit {
                 if ir_accumulator(begin,end,ins.data) { return ir_install_builder(begin,end,ins.data); }
-                tried = tried | bit;
+                let done:i64 = put(mark,visit);
             }
         }
         i = i+1;
@@ -92,7 +92,7 @@ fn ir_text_loop(begin:i64, words:i64)->i64 {
 
 fn ir_loops()->i64 {
     var i:i64 = 1;
-    var words:i64 = get(C_FRAME_WORDS_USED);
+    var words:i64 = frame_used();
     while i <= get(C_IR_COUNT) {
         if get(ir_addr(i)) == IR_LOOP {
             let attempts:i64 = ir_note(9,1);
@@ -134,29 +134,29 @@ fn accumulator_append(name:i64, level:i64)->bool {
     let link:i64 = ir_lookup(name,PLAN_APPEND,false);
     if link == 0 || get(link+4) != get(C_IR_ACC_SITE) { return false; }
     let frame:i64 = get(C_TEXT_ACCUMULATOR)-1;
-    var ignored:i64 = emit(1075,frame);
+    var ignored:i64 = x64_frame(frame);
     ignored = x64_mem(139,0,11,24);
-    let exists:i64 = emit(15,0);
+    let exists:i64 = x64_test_branch(5);
     ignored = x64_rr(137,1,11);
-    ignored = emit(416+level,0);
+    ignored = move_word(2,temp_place(level),false);
     ignored = service_invoke(9,name);
     ignored = fix(exists,pc());
-    ignored = emit(1075,frame);
+    ignored = x64_frame(frame);
     ignored = x64_rr(137,1,11);
-    ignored = emit(416+level+1,0);
+    ignored = move_word(2,temp_place(level+1),false);
     ignored = service_invoke(9,name);
-    ignored = emit(224+level,0);
+    ignored = restore_temp(level);
     return true;
 }
 
 fn accumulator_end(key:i64)->i64 {
     if key == 0 { return 0; }
-    var ignored:i64 = emit(1075,get(C_TEXT_ACCUMULATOR)-1);
+    var ignored:i64 = x64_frame(get(C_TEXT_ACCUMULATOR)-1);
     ignored = x64_mem(139,0,11,24);
-    let empty:i64 = emit(14,0);
+    let empty:i64 = x64_test_branch(4);
     ignored = x64_rr(137,1,11);
     ignored = service_invoke(11,get(C_IR_ACC_SITE));
-    ignored = emit(64+get(key+4)-1,0);
+    ignored = move_word(local_place(get(key+4)-1),0,true);
     ignored = fix(empty,pc());
     ignored = put(C_IR_ACC_SITE,0);
     ignored = put(C_TEXT_ACCUMULATOR,0);

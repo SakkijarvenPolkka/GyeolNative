@@ -47,7 +47,7 @@ fn x64_quotient(d:i64)->i64 {
         ignored = x64_rr(1,0,11);
         return x64_shift(0,7,plan.shift);
     }
-    ignored = emit(1,plan.multiplier);
+    ignored = x64_movabs(10,plan.multiplier);
     ignored = x64_rr(247,10,5);
     if plan.multiplier < 0 { ignored = x64_rr(1,2,11); }
     ignored = x64_shift(2,7,plan.shift);
@@ -59,32 +59,45 @@ fn x64_quotient(d:i64)->i64 {
 fn divide_constant(op:i64, divisor:i64)->i64 {
     if divisor == 0 { return x64_byte(-1); }
     if divisor == 1 || divisor == -1 {
-        if op == 37 { return emit(17,0); }
-        if divisor == -1 { return emit(2,0); }
-        return pc();
+        if op == IR_REM { return x64_lit(0,0); }
+        if divisor == -1 { return integer_rr(IR_NEG,0,0); }
+        return x64_pc();
     }
     var ignored:i64 = x64_rr(137,11,0);
     var d:i64 = divisor;
     if d < 0 { d = -d; }
     if d < 0 {
         // The magnitude 2^63 has no positive i64 representation.
-        ignored = emit(1,d);
-        ignored = emit(7,0);
+        ignored = x64_movabs(10,d);
+        ignored = x64_compare(IR_EQ);
     } else {
         ignored = x64_quotient(d);
-        if op == 47 && divisor < 0 { ignored = emit(2,0); }
+        if op == IR_DIV && divisor < 0 { ignored = integer_rr(IR_NEG,0,0); }
     }
-    if op == 47 { return pc(); }
+    if op == IR_DIV { return x64_pc(); }
     // n - trunc(n/d)*d is independent of the sign of d.
-    if d > 0 && d < 128 {
-        ignored = x64_rr(107,0,0);
-        ignored = x64_byte(d);
-    } else {
-        ignored = emit(1,d);
-        ignored = emit(6,0);
+    if d > 0 && d < 128 { ignored = integer_imm(IR_MUL,0,d); }
+    else {
+        ignored = x64_movabs(10,d);
+        ignored = integer_rr(IR_MUL,0,10);
     }
     ignored = x64_rr(41,11,0);
     return x64_rr(137,0,11);
+}
+
+// The caller inserts its source-aware zero-divisor trap. INT64_MIN / -1
+// wraps instead of raising the hardware exception in either frontend.
+fn x64_divide(op:i64)->i64 {
+    var x:i64 = x64_alu(7,10,-1);
+    let normal:i64 = x64_branch(5);
+    if op == IR_DIV { x = integer_rr(IR_NEG,0,0); } else { x = x64_lit(0,0); }
+    let done:i64 = x64_branch(-1);
+    x = x64_patch(normal,x64_pc());
+    x = x64_byte(72);
+    x = x64_byte(153);
+    x = x64_rr(247,10,7);
+    if op == IR_REM { x = x64_rr(137,0,2); }
+    return x64_patch(done,x64_pc());
 }
 
 // Cell 33 requests a speculative pass after ordinary code generation has
@@ -98,15 +111,25 @@ fn fast_pass() -> bool {
     return false;
 }
 
-// Only skip a subtree whose entire, typed result was proved constant.
-// A failing divisor, unknown name, call, load or runtime check stays in place.
-fn fast_division(op:i64, slot:i64)->bool {
-    if (op != 47 && op != 37) || get(C_IR_MODE) != 2 { return false; }
-    let plan:i64 = ir_lookup(here()-1,PLAN_DIVISOR,false);
-    if plan == 0 || get(plan+6) != op || get(plan+5) == 0 || get(plan+4) <= here() { return false; }
-    var ignored:i64 = put(C_TOKEN_CURSOR,get(plan+4));
-    if slot >= 0 { ignored = emit(32+slot,0); }
-    ignored = divide_constant(op,get(plan+5));
-    ignored = ir_note(6,1);
+// Replay a validated destination or constant divisor. Never skip the
+// evaluation of a call, a memory access or a potentially failing operand.
+fn replay_binary(site:i64,slot:i64,op:i64)->bool {
+    if get(C_IR_MODE) != 2 || (op != 0 && op != IR_DIV && op != IR_REM) { return false; }
+    let p:i64 = ir_lookup(site,PLAN_BINARY,false);
+    if p == 0 || get(p+4) <= here() { return false; }
+    let code:i64 = get(p+6);
+    var dst:i64 = 0;
+    var x:i64 = 0;
+    if op == 0 {
+        if code < IR_ADD || code > IR_MUL { return false; }
+        dst = local_place(slot);
+    } else {
+        if code != op || get(p+5) == 0 { return false; }
+        if slot >= 0 { x = move_word(0,local_place(slot),true); }
+        x = ir_note(6,1);
+    }
+    x = put(C_TOKEN_CURSOR,get(p+4));
+    x = x64_select(IRInst(code,0,0,0,IR_I64),dst,get(p+7),get(p+5),site);
+    if op != 0 && slot >= 0 { x = move_word(local_place(slot),0,true); }
     return true;
 }

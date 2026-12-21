@@ -196,16 +196,25 @@ def corrupt(source):
     # verification and fail the reference. A stack write must fail both.
     tree=work/'compiler'
     copy_compiler(tree)
-    path=tree/'src/scalar_contract.gy'
+    path=tree/'src/loop_scalar.gy'
     original=path.read_bytes()
-    pattern=b'if op == IR_ADD { return x64_rr(1,dst,src); }'
+    pattern=b'if code >= 0 { return x64_rr(code,dst,src); }'
     check(original.count(pattern)==1,pattern)
+    # Also corrupt the optimizer in the opposite direction. A decoder
+    # that invokes its evaluator on SUB would now hide the ADD->SUB error.
+    folding=tree/'src/ir_fold.gy'
+    op=b'if op == IR_SUB { return x-y; }'
+    text=folding.read_bytes()
+    check(text.count(op)==1,op)
+    folding.write_bytes(text.replace(op,op.replace(b'x-y',b'x+y')))
     for i,mutation in enumerate((b'41,dst,src',b'1,4,src')):
-        path.write_bytes(original.replace(pattern,pattern.replace(b'1,dst,src',mutation)))
+        path.write_bytes(original.replace(pattern,b'if op == IR_ADD { return x64_rr('+mutation+b'); }\n    '+pattern))
         variant=tree/('mutant'+str(i)+suffix)
         invoke([cc,'rebuild','-o',variant],tree)
         result=compile_one(source,'proof','S324',compiler=variant)['contractFailure']
         check(result['reason']==('unexpected_instruction' if i else 'spec_mismatch'),result)
+        if not i:
+            check((result['inputs'],result['expected'],result['actual'])==([0,0,1],1,-1),result)
         plain=source.split('\n',1)[1]
         compile_one(plain,'object','S324' if i else '',compiler=variant)
 

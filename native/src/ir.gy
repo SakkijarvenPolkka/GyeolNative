@@ -1,39 +1,85 @@
-// Flat checked IR. Instruction numbers are value names. Zero is never a
-// usable value. Tables are scratch for one function. Only bounded summaries,
-// constant-divisor decisions and verified loop schedules survive a reset.
-const IR_UNKNOWN = 1;
-const IR_CONST = 2;
-const IR_READ = 3;
-const IR_BIND = 4;
-const IR_STORE = 5;
-const IR_NEG = 6;
-const IR_NOT = 7;
-const IR_INVERT = 8;
-const IR_ADD = 9;
-const IR_SUB = 10;
-const IR_MUL = 11;
-const IR_DIV = 12;
-const IR_REM = 13;
-const IR_AND = 14;
-const IR_OR = 15;
-const IR_XOR = 16;
-const IR_SHL = 17;
-const IR_SAR = 18;
-const IR_SHR = 19;
-const IR_CMP = 20;
-const IR_ARG = 21;
-const IR_CALL = 22;
-const IR_RETURN = 23;
-const IR_CONCAT = 24;
-const IR_TEST = 25;
-const IR_LOOP = 26;
-const IR_NEXT = 27;
-const IR_EXIT = 28;
-const IR_EFFECT = 29;
-const IR_JOIN = 30;
+// Canonical operation numbers 1..35 and 41 are also the GIR1 wire values.
+// 36..40 are record delimiters. Application-only effects follow the wire
+// range and cannot be injected by a binary module. Rotate, compare and
+// conversion nodes carry the same meanings in folding and code generation.
+const IR_CONST = 1;
+const IR_ROL = 2;
+const IR_ROR = 3;
+const IR_ADD = 4;
+const IR_SUB = 5;
+const IR_MUL = 6;
+const IR_DIV = 7;
+const IR_REM = 8;
+const IR_AND = 9;
+const IR_OR = 10;
+const IR_XOR = 11;
+const IR_INVERT = 12;
+const IR_SHL = 13;
+const IR_SAR = 14;
+const IR_SHR = 15;
+const IR_EQ = 16;
+const IR_NE = 17;
+const IR_LT = 18;
+const IR_LE = 19;
+const IR_GT = 20;
+const IR_GE = 21;
+const IR_TO_F64 = 22;
+const IR_TO_I64 = 23;
+const IR_TO_U8 = 24;
+const IR_BITS = 25;
+const IR_FROMBITS = 26;
+const IR_ALLOC = 27;
+const IR_LD = 28;
+const IR_ST = 29;
+const IR_CALL = 30;
+const IR_JMP = 31;
+const IR_BR = 32;
+const IR_RETURN = 33;
+const IR_NEG = 34;
+const IR_SQRT = 35;
+const IR_FREE = 41;
+const IR_UNKNOWN = 42;
+const IR_READ = 43;
+const IR_BIND = 44;
+const IR_STORE = 45;
+const IR_NOT = 46;
+const IR_ARG = 47;
+const IR_CONCAT = 48;
+const IR_TEST = 49;
+const IR_LOOP = 50;
+const IR_NEXT = 51;
+const IR_EFFECT = 52;
+const IR_JOIN = 53;
+// The same typed tuple holds pure scalar and SIMD expressions. The vector
+// member at IR_VECTOR+k denotes operation k on the lane pack, independent
+// of whether the surrounding ABI takes a register or a byte slice.
+const IR_ZERO = 54;
+const IR_ONES = 55;
+const IR_SHUFFLE = 56;
+const IR_MOVE = 57;
+const IR_VECTOR = 64;
+const IR_V128 = 4106;
+const IR_I64 = 1;
+const IR_U8 = 4104;
+const IR_PTR = 4105;
+
+fn ir_arithmetic(op:i64)->bool {
+    return op == IR_NEG || (op >= IR_ADD && op <= IR_SHR);
+}
+fn ir_compare(op:i64)->bool { return op >= IR_EQ && op <= IR_GE; }
+
+// ty is the input domain of a computation. Its result can have a
+// different width. GIR1 encodes tests as i64 and .gy uses bool.
+fn ir_result_type(op:i64,ty:i64,truth:i64)->i64 {
+    if ir_compare(op) { return truth; }
+    if op == IR_TO_I64 || op == IR_BITS { return IR_I64; }
+    if op == IR_TO_F64 || op == IR_FROMBITS { return K_F64; }
+    if op == IR_TO_U8 { return IR_U8; }
+    return ty;
+}
 
 struct IRInst { op:i64, left:i64, right:i64, data:i64, ty:i64 }
-struct IRInfo { first:i64, end:i64, site:i64, block:i64, uses:i64, last:i64 }
+struct IRInfo { first:i64, end:i64, site:i64, block:i64, uses:i64, last:i64, dest:i64 }
 struct IRConst { known:i64, value:i64 }
 
 // A contracted expression is parsed once into this same IR. Suppress
@@ -42,13 +88,13 @@ fn ir_capture()->bool { return kernel_pass() && get(C_IR_MODE) == 1; }
 fn ir_addr(id:i64)->i64 {
     return region_row(Region(A_IR_INSTRUCTIONS,N_IR_INSTRUCTIONS,W_IR_INSTRUCTIONS),id);
 }
-fn ir_node(id:i64)->IRInst {
-    let at:i64 = ir_addr(id);
+fn ir_node(id:i64)->IRInst { return ir_at(ir_addr(id)); }
+fn ir_at(at:i64)->IRInst {
     return IRInst(get(at),get(at+1),get(at+2),get(at+3),get(at+4));
 }
 fn ir_info(id:i64)->IRInfo {
     let at:i64 = ir_addr(id);
-    return IRInfo(get(at+5),get(at+6),get(at+7),get(at+8),get(at+9),get(at+10));
+    return IRInfo(get(at+5),get(at+6),get(at+7),get(at+8),get(at+9),get(at+10),get(at+11));
 }
 fn ir_metrics(id:i64)->i64 {
     return region_row(Region(A_IR_DEBUG,N_IR_DEBUG,W_IR_DEBUG),id);
@@ -58,6 +104,29 @@ fn ir_local(slot:i64)->i64 {
 }
 fn ir_value(id:i64)->i64 {
     return region_row(Region(A_IR_VALUES,N_IR_VALUES,W_IR_VALUES),id);
+}
+// Constants have one representation, whether the value was explicitly
+// numbered, derived from a source expression or installed as a block input.
+struct IRValue { fixed:i64, bits:i64, ty:i64, block:i64, born:i64, last:i64, weight:i64, place:i64 }
+const IR_VALUE_BORN = 4;
+const IR_VALUE_LAST = 5;
+const IR_VALUE_WEIGHT = 6;
+const IR_VALUE_PLACE = 7;
+
+fn ir_value_info(id:i64)->IRValue {
+    let at:i64 = ir_value(id);
+    return IRValue(get(at),get(at+1),get(at+2),get(at+3),get(at+4),get(at+5),get(at+6),get(at+7));
+}
+fn ir_define(id:i64,ty:i64,block:i64,born:i64)->i64 {
+    let at:i64 = ir_value(id);
+    var x:i64 = put(at,0);
+    x = put(at+1,0);
+    x = put(at+2,ty);
+    x = put(at+3,block);
+    x = put(at+IR_VALUE_BORN,born);
+    x = put(at+IR_VALUE_LAST,born);
+    x = put(at+IR_VALUE_WEIGHT,1);
+    return put(at+IR_VALUE_PLACE,0);
 }
 fn ir_known(id:i64)->IRConst {
     let at:i64 = ir_value(id);
@@ -78,7 +147,7 @@ fn ir_note(col:i64, value:i64)->i64 {
 // A site key is a token index from the checked tree, never a spelling.
 // Bounded probing, exact site and epoch checks. A collision that cannot
 // be resolved leaves the ordinary lowering in place.
-const PLAN_DIVISOR = 1;
+const PLAN_BINARY = 1;
 const PLAN_LOOP = 2;
 const PLAN_BUILDER = 3;
 const PLAN_APPEND = 4;
@@ -109,7 +178,6 @@ fn ir_lookup(site:i64, mode:i64, install:bool)->i64 {
 fn ir_pass(expand:i64)->i64 {
     var ignored:i64 = put(C_IR_MODE,0);
     ignored = put(C_IR_LAST,0);
-    ignored = put(C_IR_XMM_ACTIVE,0);
     ignored = put(C_IR_ACC_SITE,0);
     ignored = put(C_TEXT_ACCUMULATOR,0);
     if !borrow_leaf() { return 0; }
@@ -162,23 +230,36 @@ fn ir_use(id:i64, user:i64)->i64 {
     return put(base+10,user);
 }
 
+// The same five fields prefix scheduled rows, pure expressions and
+// block instructions. A snapshot can relocate IDs without re-parsing tokens.
+fn ir_write(at:i64,ins:IRInst)->i64 {
+    var x:i64 = put(at,ins.op);
+    x = put(at+1,ins.left);
+    x = put(at+2,ins.right);
+    x = put(at+3,ins.data);
+    return put(at+4,ins.ty);
+}
+fn ir_record(id:i64,ins:IRInst,first:i64,end:i64,site:i64,block:i64,dest:i64)->i64 {
+    let at:i64 = ir_addr(id);
+    var x:i64 = ir_write(at,ins);
+    x = put(at+5,first);
+    x = put(at+6,end);
+    x = put(at+7,site);
+    x = put(at+8,block);
+    x = put(at+9,0);
+    x = put(at+10,id);
+    return put(at+11,dest);
+}
 fn ir_emit(ins:IRInst, first:i64, site:i64)->i64 {
     if get(C_IR_MODE) != 1 || get(C_IR_TRUNCATED) != 0 { return 0; }
+    if ir_capture() { return ir_pure(ins,site); }
+    return ir_append(ins,first,here(),site,get(C_IR_BLOCK));
+}
+fn ir_append(ins:IRInst,first:i64,end:i64,site:i64,block:i64)->i64 {
     let id:i64 = get(C_IR_COUNT)+1;
     if id >= N_IR_INSTRUCTIONS || ins.left >= id || ins.right >= id { return ir_give_up(); }
-    let at:i64 = ir_addr(id);
-    var ignored:i64 = put(at,ins.op);
-    ignored = put(at+1,ins.left);
-    ignored = put(at+2,ins.right);
-    ignored = put(at+3,ins.data);
-    ignored = put(at+4,ins.ty);
-    ignored = put(at+5,first);
-    ignored = put(at+6,here());
-    ignored = put(at+7,site);
-    ignored = put(at+8,get(C_IR_BLOCK));
-    ignored = put(at+9,0);
-    ignored = put(at+10,id);
-    ignored = put(ir_value(id),0);
+    var ignored:i64 = ir_record(id,ins,first,end,site,block,id);
+    ignored = ir_define(id,ir_result_type(ins.op,ins.ty,2),block,id);
     ignored = ir_use(ins.left,id);
     ignored = ir_use(ins.right,id);
     ignored = put(C_IR_COUNT,id);
@@ -202,9 +283,10 @@ fn ir_effect(site:i64)->i64 {
 fn ir_result(first:i64, ty:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     let id:i64 = get(C_IR_LAST);
+    if ir_capture() { return id; }
     if id != 0 {
         let at:i64 = ir_addr(id);
-        if get(at+5) == first && get(at+6) == here() && get(at+4) == ty { return id; }
+        if get(at+5) == first && get(at+6) == here() && get(ir_value(id)+2) == ty { return id; }
     }
     return ir_opaque(first,ty);
 }
@@ -226,6 +308,7 @@ fn ir_constant(site:i64, value:i64, ty:i64)->i64 {
 
 fn ir_read(site:i64, slot:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
+    if ir_capture() { return put(C_IR_LAST,get(ir_local(slot))); }
     let name:i64 = binding(slot);
     let id:i64 = ir_emit(IRInst(IR_READ,0,0,slot,get(name+1)),site,site);
     let info:i64 = ir_local(slot);
@@ -235,12 +318,14 @@ fn ir_read(site:i64, slot:i64)->i64 {
 
 fn ir_clear_local(slot:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
+    let x:i64 = put(alloc_slot(slot)+7,0);
     return put(ir_local(slot),0);
 }
 
 fn ir_bind(slot:i64, site:i64, mutable:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     let id:i64 = get(C_IR_LAST);
+    if ir_capture() { return put(ir_local(slot),id); }
     let ty:i64 = get(binding(slot)+1);
     if mutable == 0 && ty == 1 && id > 0 {
         let fact:IRConst = ir_known(id);
@@ -253,7 +338,10 @@ fn ir_bind(slot:i64, site:i64, mutable:i64)->i64 {
 }
 fn ir_store(slot:i64, site:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
-    return ir_emit(IRInst(IR_STORE,get(C_IR_LAST),0,slot,get(binding(slot)+1)),site,site);
+    let id:i64 = get(C_IR_LAST);
+    let ty:i64 = get(binding(slot)+1);
+    if id != 0 && ty == IR_I64 && slot < 7 { let saved:i64 = ir_coalesce(slot,site,ir_node(id)); }
+    return ir_emit(IRInst(IR_STORE,id,0,slot,ty),site,site);
 }
 fn ir_argument(args:i64, item:i64, ty:i64, site:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }

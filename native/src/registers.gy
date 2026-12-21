@@ -19,9 +19,8 @@ fn leaf_vector(op:i64)->bool {
            (op >= BUF_PSRLW && op <= BUF_PSLLW);
 }
 fn vector_emit(op:i64,dst:i64,src:i64,imm:i64)->i64 {
-    if !leaf_vector(op) || dst < 0 || dst >= N_IR_XMM || src < 0 || src >= N_IR_XMM { return -1; }
-    if dst != 0 { let changed:i64 = put(C_OTHER_XMM_WRITES,1); }
-    return x64_simd(BufferOp(op,physical_xmm(dst),physical_xmm(src),imm));
+    if !leaf_vector(op) || dst < 0 || dst >= K_LEAF_XMM || src < 0 || src >= K_LEAF_XMM { return -1; }
+    return x64_simd(BufferOp(op,dst,src,imm));
 }
 
 fn shift_count()->i64 {
@@ -42,71 +41,20 @@ fn value_kernel(base:i64,ty:i64)->i64 {
     ignored = advance();
     if !take(40) || find_local(here()) != 0 || !take(1) { return fail_at(320, here()); }
     if !take(44) || find_local(here()) != 1 || !take(1) || !take(41) { return fail_at(320, here()); }
-    ignored = scalar_emit(1169);
-    ignored = scalar_emit(1170);
-    ignored = scalar_emit(1171);
+    ignored = scalar_emit(U32_ZERO);
+    ignored = scalar_emit(U32_DIFF);
+    ignored = scalar_emit(U32_IF_NC);
     if !take(59) { return missing(); }
     return 0;
 }
 
-fn vector_instruction(mode:i64)->i64 {
-    let at:i64 = here();
-    var op:i64 = 0;
-    var dst:i64 = 0;
-    var src:i64 = 0;
-    var ignored:i64 = 0;
-    if mode == 2 {
-        let shift:i64 = word_range(at,K_WORD_SHIFT_ASM,K_WORD_SHIFT_ASM+2);
-        op = vector_kind(word_range(at,47,56)-47);
-        if op < 0 && shift < 0 { return fail_at(322, at); }
-        ignored = advance();
-        dst = word_range(here(), 41, 46) - 41;
-        if dst < 0 || !take(1) { return fail_at(321, here()); }
-        if !take(44) { return missing(); }
-        if shift >= 0 {
-            let immediate:i64 = shift_count();
-            if immediate < 0 { return immediate; }
-            if get(xmm_live(dst)) == 0 { return fail_at(321,at); }
-            if vector_emit(BUF_PSRLW+shift-K_WORD_SHIFT_ASM,dst,dst,immediate) < 0 { return fail_at(405,at); }
-            return 0;
-        }
-        src = word_range(here(), 41, 46) - 41;
-        if src < 0 || !take(1) { return fail_at(321, here()); }
-    } else {
-        // Decode, check, then re-encode. Only mod=11 register operands.
-        if !take(1102) || !take(1015) { return fail_at(322, at); }
-        if take(1113) {
-            let encoded:i64 = kind()-1000;
-            if encoded < 192 || encoded > 255 { return fail_at(322,here()); }
-            let group:i64 = (encoded >> 3) & 7;
-            if group != 2 && group != 4 && group != 6 { return fail_at(322,here()); }
-            dst = encoded & 7;
-            if dst >= 6 || get(xmm_live(dst)) == 0 { return fail_at(321,here()); }
-            ignored = advance();
-            let amount:i64 = kind()-1000;
-            if amount < 0 || amount > 255 { return fail_at(322,here()); }
-            ignored = advance();
-            if vector_emit(buf_decoded_op(102,113,group),dst,dst,amount) < 0 { return fail_at(405,at); }
-            return 0;
-        }
-        op = buf_decoded_op(102,kind()-1000,0);
-        if !leaf_vector(op) || op >= BUF_PSRLW { return fail_at(322, here()); }
-        ignored = advance();
-        let modrm:i64 = kind() - 1000;
-        if modrm < 192 || modrm > 255 { return fail_at(322, here()); }
-        dst = (modrm - 192) / 8;
-        src = modrm % 8;
-        if dst >= 6 || src >= 6 { return fail_at(321, here()); }
-        ignored = advance();
-    }
-    if !(op == BUF_PXOR && dst == src) {
-        if (op != BUF_MOVE && get(xmm_live(dst)) == 0) || get(xmm_live(src)) == 0 { return fail_at(321, at); }
-    }
-    ignored = put(xmm_live(dst), 1);
-    if vector_emit(op,dst,src,0) < 0 { return fail_at(405, at); }
-    return 0;
-}
-
+// Explicit 32-bit register forms share the integer operations. The
+// remaining forms record their operand and flag constraints.
+const U32_ZERO = 256;
+const U32_DIFF = 257;
+const U32_IF_NC = 258;
+const U32_FIRST = 259;
+const U32_SECOND = 260;
 fn scalar_asm()->i64 {
     let op:i64 = word_range(here(), 77, 87);
     if op < 0 || !take(1) { return -1; }
@@ -114,89 +62,95 @@ fn scalar_asm()->i64 {
     if !take(1) || !take(44) { return -1; }
     let src:i64 = word_range(here(), 80, 82);
     if !take(1) { return -1; }
-    if op == 78 && dst == 81 && src == 82 { return 1170; }
+    if op == 78 && dst == 81 && src == 82 { return U32_DIFF; }
     if dst != 80 { return -1; }
-    if op == 77 && src == 80 { return 1169; }
-    if op == 79 && src == 81 { return 1171; }
-    if op == 83 && src == 81 { return 1172; }
+    if op == 77 && src == 80 { return U32_ZERO; }
+    if op == 79 && src == 81 { return U32_IF_NC; }
+    if op == 83 && src == 81 { return U32_FIRST; }
     if src != 82 { return -1; }
-    if op == 83 { return 1173; }
-    if op == 84 { return 1174; }
-    if op == 78 { return 1175; }
-    if op == 85 { return 1176; }
-    if op == 86 { return 1177; }
-    if op == 87 { return 1178; }
-    if op == 77 { return 1179; }
+    if op == 83 { return U32_SECOND; }
+    if op == 84 { return IR_ADD; }
+    if op == 78 { return IR_SUB; }
+    if op == 85 { return IR_MUL; }
+    if op == 86 { return IR_AND; }
+    if op == 87 { return IR_OR; }
+    if op == 77 { return IR_XOR; }
     return -1;
 }
 
-fn scalar_machine()->i64 {
-    let op:i64 = kind() - 1000;
-    var ignored:i64 = advance();
-    if op == 49 && take(1192) { return 1169; }
-    if op == 41 && take(1247) { return 1170; }
-    if op == 15 {
-        if take(1067) && take(1199) { return 1171; }
-        if take(1175) && take(1198) { return 1176; }
-        return -1;
-    }
-    if op == 137 && take(1248) { return 1172; }
-    if !take(1240) { return -1; }
-    if op == 137 { return 1173; }
-    if op == 1 { return 1174; }
-    if op == 41 { return 1175; }
-    if op == 33 { return 1177; }
-    if op == 9 { return 1178; }
-    if op == 49 { return 1179; }
-    return -1;
-}
 
-fn scalar_instruction(mode:i64)->i64 {
-    let first:i64 = here();
-    var op:i64 = 0;
-    if mode == 2 { op = scalar_asm(); } else { op = scalar_machine(); }
-    if op < 0 { return fail_at(322, first); }
-    var ignored:i64 = 0;
-    if op == 1169 || op == 1172 || op == 1173 {
-        ignored = put(C_EAX_DEFINED, 1);
-    } else {
-        if op != 1170 && get(C_EAX_DEFINED) == 0 { return fail_at(321, first); }
+// Read at most one allowed leaf instruction. Use the common decoder
+// on bounded source bytes, encode its operands and check the round trip.
+// The independent contract pass decodes the published section again.
+fn machine_instruction(ty:i64,site:i64)->i64 {
+    let at:i64 = obj_at();
+    var n:i64 = 0;
+    while n < 5 && tk(site+n) >= 1000 && tk(site+n) <= 1255 {
+        if obj_put(at+n,tk(site+n)-1000) < 0 { return fail_at(405,site); }
+        n = n+1;
     }
-    if op == 1171 && get(C_CARRY_DEFINED) == 0 { return fail_at(321, first); }
-    if op == 1170 {
-        ignored = put(C_CARRY_DEFINED, 1);
+    if n < 2 { return fail_at(322,site); }
+    let v:Decoded = md_step(at,at+n);
+    if v.next <= at || v.next > at+n { return fail_at(322,site); }
+    if ty == 1 {
+        let op:i64 = u32_form(v);
+        if op < 0 { return fail_at(322,site); }
+        if scalar_emit(op) < 0 { return fail_at(405,site); }
     } else {
-        if op < 1171 || op > 1173 { ignored = put(C_CARRY_DEFINED, 0); }
+        if !leaf_vector(v.kind) { return fail_at(322,site); }
+        if v.dst >= K_LEAF_XMM || v.src >= K_LEAF_XMM { return fail_at(321,site+3); }
+        if vector_emit(v.kind,v.dst,v.src,v.imm) < 0 { return fail_at(405,site); }
     }
-    if scalar_emit(op) < 0 { return fail_at(405, first); }
+    if obj_at() != v.next { return fail_at(324,site); }
+    var i:i64 = at;
+    while i < v.next {
+        if section_byte(i) != kind()-1000 { return fail_at(324,here()); }
+        let step:i64 = advance();
+        i = i+1;
+    }
     return 0;
 }
-
-fn register_kernel(mode:i64, ty:i64)->i64 {
-    var status:i64 = 0;
+fn u32_form(v:Decoded)->i64 {
+    if v.kind == MD_SUB && v.dst == 7 && v.src == 6 { return U32_DIFF; }
+    if v.dst != 0 { return -1; }
+    if v.kind == MD_XOR && v.src == 0 { return U32_ZERO; }
+    if v.kind == MD_ABOVE && v.src == 7 { return U32_IF_NC; }
+    if v.kind == MD_MOV && v.src == 7 { return U32_FIRST; }
+    if v.src != 6 { return -1; }
+    if v.kind == MD_MOV { return U32_SECOND; }
+    if v.kind == MD_ADD { return IR_ADD; }
+    if v.kind == MD_SUB { return IR_SUB; }
+    if v.kind == MD_MUL { return IR_MUL; }
+    if v.kind == MD_AND { return IR_AND; }
+    if v.kind == MD_OR { return IR_OR; }
+    if v.kind == MD_XOR { return IR_XOR; }
+    return -1;
+}
+fn register_kernel(mode:i64,ty:i64)->i64 {
+    var x:i64 = 0;
     while true {
-        if mode == 2 && word_is(here(), 40) {
-            status = advance();
-            if take(59) { status = 0; }
-            if ty == 1 && get(C_EAX_DEFINED) == 0 { return fail_at(321, here()); }
-            return 0;
-        }
-        if mode == 3 && take(1195) {
-            if ty == 1 && get(C_EAX_DEFINED) == 0 { return fail_at(321, here()); }
-            return 0;
-        }
-        if kind() == 125 || kind() == 0 { return fail_at(322, here()); }
-        if ty == 1 {
-            status = scalar_instruction(mode);
+        let at:i64 = here();
+        if mode == 3 {
+            if take(1195) { return 0; }
+            x = machine_instruction(ty,at);
         } else {
-            status = vector_instruction(mode);
-        }
-        if status < 0 { return status; }
-        if mode == 2 && !take(59) {
-            if locate(pos(here() - 1), 10000000) / 10000000 == locate(pos(here()), 10000000) / 10000000 {
-                return missing();
+            if word_is(at,40) {
+                x = advance();
+                if take(59) { return 0; }
+                return 0;
             }
+            if ty == 1 {
+                let scalar:i64 = scalar_asm();
+                if scalar < 0 { return fail_at(322,at); }
+                if scalar_emit(scalar) < 0 { return fail_at(405,at); }
+            } else {
+                let op:i64 = buf_opcode(at);
+                if !leaf_vector(op) || !take(1) { return fail_at(322,at); }
+                x = buf_math(op,at,true);
+            }
+            if x >= 0 && !take(59) && !newline_before(here()) { return missing(); }
         }
+        if x < 0 { return x; }
     }
     return -1;
 }

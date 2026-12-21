@@ -14,8 +14,8 @@ from report import report_details,begin_errors,next_error,check_success,inspect_
 from catalog import emit_catalog
 import json
 
-VERSION='0.2.0-preview.19-dev'
-HELP="""Gyeol compiler 0.2.0-preview.19-dev / Linux x64
+VERSION='0.2.0-preview.20-dev'
+HELP="""Gyeol compiler 0.2.0-preview.20-dev / Linux x64
   gyeol --version
   gyeol object|header|proof FILE.gy -o NEW  (ELF64 System V AMD64)
   gyeol ir-pack|ir-dump FILE -o NEW

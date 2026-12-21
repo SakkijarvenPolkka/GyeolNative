@@ -167,7 +167,7 @@ def utf8(a):
 
 @lru_cache(maxsize=1)
 def template():
-    layout,_=read_tables(); shape=unpack_from('<44I',layout,274*176)
+    layout=read_tables(); shape=unpack_from('<44I',layout,274*176)
     first=shape[2]-1024
     ro=TEXT+shape[34]-1024
     work=TEXT+shape[39]-1024

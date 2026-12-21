@@ -77,7 +77,7 @@ class Parser:
             if not self.take(')'):
                 while True:
                     n=self.name(); self.require(':')
-                    self.need(n not in params and len(params)<4,'invalid parameters')
+                    self.need(n not in params and len(params)<127,'invalid parameters')
                     params[n]=self.type()
                     if self.take(')'): break
                     self.require(',')
@@ -91,7 +91,6 @@ class Parser:
 def stack(index):
     if not 0<=index<128: raise ValueError('stack slot out of range')
     return 32+index*8
-def temp(index): return stack(32+index)
 
 class Emitter(Parser):
     def __init__(self,a,decls,name,records,constants):
@@ -110,11 +109,22 @@ class Emitter(Parser):
         a.store(SP,stack(127),A)
         for i,(n,ty) in enumerate(params.items()):
             self.env[n]=(i,ty,False)
-            a.store(SP,stack(i),args[i])
+            reg=args[i] if i<len(args) else R10
+            if i>=len(args):
+                if len(params)<=8: a.load(R10,SP,1120+8*(i-len(args)))
+                else:
+                    a.load(R10,SP,1120)
+                    a.load(R10,R10,8*i)
+            a.store(SP,stack(i),reg)
         self.need(self.block(),'missing return')
         self.need(not self.peek(),'trailing tokens')
         a.mark(self.exit); a.end(f)
         self.need(f.end-f.start<=65536,'bootstrap body too large')
+
+    def temp(self,index):
+        index+=len(self.env)
+        self.need(index<127,'seed work frame exhausted')
+        return stack(index)
 
     def block(self):
         self.require('{'); saved=self.env.copy(); returns=False
@@ -131,7 +141,7 @@ class Emitter(Parser):
             self.require(';'); a.jump(self.exit); return True
         if self.peek() in ('let','var'):
             mutable=self.pop()=='var'; n=self.name()
-            self.need(n not in self.env and len(self.env)<32,'invalid binding')
+            self.need(n not in self.env and len(self.env)<127,'invalid binding')
             self.require(':'); ty=self.type(); self.require('=')
             self.need(not mutable or ty not in self.records,'seed records are immutable')
             self.need(self.expr()==ty,'initializer type mismatch')
@@ -207,9 +217,14 @@ class Emitter(Parser):
             for i,expected in enumerate(params.values()):
                 if i: self.require(',')
                 self.need(self.expr(1,d+i+1)==expected,'parameter type mismatch')
-                a.store(SP,temp(d+i),A)
+                a.store(SP,self.temp(d+i),A)
             self.require(')')
-            for i in range(len(params)): a.load(args[i],SP,temp(d+i))
+            for i,reg in enumerate(args[:len(params)]): a.load(reg,SP,self.temp(d+i))
+            if len(params)>8:
+                a.lea(R10,SP,self.temp(d)); a.store(SP,0,R10)
+            else:
+                for i in range(len(args),len(params)):
+                    a.load(R10,SP,self.temp(d+i)); a.store(SP,(i-len(args))*8,R10)
             a.lea(R10,SP,-1120); a.cmp(R10,R15); a.jumpIf(cc.below,'stack-fault')
             a.call('gy:'+t)
             if ty in self.records:
@@ -235,10 +250,10 @@ class Emitter(Parser):
                 a.jumpIf(cc.equal if op=='&&' else cc.notEqual,done)
                 self.need(self.expr(ORDER[op]+1,d+1)=='bool','boolean expected')
                 a.mark(done); continue
-            a.store(SP,temp(d),A)
+            a.store(SP,self.temp(d),A)
             other=self.expr(ORDER[op]+1,d+1)
             self.need(ty==other and (ty=='i64' or op in ('==','!=')),'operand mismatch')
-            a.mov(R10,A); a.load(A,SP,temp(d))
+            a.mov(R10,A); a.load(A,SP,self.temp(d))
             if op in COMPARE:
                 a.cmp(A,R10); a.boolean(COMPARE[op]); ty='bool'
             elif op in ('&','|','^'):

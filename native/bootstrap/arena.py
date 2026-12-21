@@ -12,16 +12,16 @@ LAST=EXTRA_FIRST+EXTRA_WORDS
 # row can be unsafe without moving a single region into another interval.
 # These are the minimum number of words read or written by each consumer.
 MIN_ROW={
-    'IMAGE_STATE':51,'FLOW_FUNCTIONS':10,'FLOW_BLOCKS':16,
+    'IMAGE_STATE':51,'FLOW_FUNCTIONS':10,
     'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,'H_BLOCKS':2,
-    'LOCAL_BINDINGS':3,'LIFETIMES':6,'FUNCTIONS':32,'STRUCTS':56,'MODULES':2,
+    'LOCAL_BINDINGS':3,'LIFETIMES':6,'FUNCTIONS':24,'FORMALS':2,'STRUCTS':56,'MODULES':2,
     'METADATA':4,'SUGGESTIONS':4,'REVERSE_EDGES':4,'MACHINE_RANGES':5,'UNITS':2,
-    'LOCAL_CONSTANTS':2,'KERNEL_METRICS':12,'IR_SCHEDULE':10,'IR_EXPANDED':10,
-    'IR_INSTRUCTIONS':12,'IR_BLOCKS':8,'IR_VALUES':8,'IR_INLINE':128,
+    'LOCAL_CONSTANTS':2,'KERNEL_METRICS':12,'IR_SCHEDULE':7,'IR_SPILLS':1,
+    'IR_INSTRUCTIONS':12,'IR_BLOCKS':16,'IR_LOOPS':6,'IR_VALUES':8,'IR_INLINE':128,
     'IR_ANALYSIS':8,'IR_SPANS':4,'IR_DEBUG':16,'OWNER_TYPES':4,'INFERENCE':3,
     'LIFETIME_FNS':4,'TAIL_FUNCTIONS':2,'IR_BINDINGS':8,'IR_GPR':4,'IR_XMM':4,
-    'KERNEL_GRAPH':13,'KERNEL_NAMES':2,'KERNEL_STATE':18,'KERNEL_DECLS':128,'EXPORTS':1,'SECTION':1,
-    'SPEC_TEMP':8,'SPEC_NODES':8,'SPEC_OUTPUTS':10,'BUFFER_OPS':8,'DECODED':6
+    'KERNEL_NAMES':2,'KERNEL_STATE':10,'KERNEL_DECLS':128,'EXPORTS':1,'SECTION':1,
+    'SPEC_TEMP':8,'SPEC_NODES':8,'SPEC_OUTPUTS':10,'BUFFER_OPS':7,'DECODED':7
 }
 PER_FUNCTION=('METADATA','REVERSE_EDGES','MACHINE_RANGES','INFERENCE','IR_INLINE',
               'IR_DEBUG','LIFETIME_FNS','KERNEL_METRICS','TAIL_FUNCTIONS','KERNEL_DECLS','EXPORTS')
@@ -35,13 +35,21 @@ def consumers(f):
         raise ValueError('symbol tables do not cover the lexer domain')
     if any(f['N_'+k]<f['N_FUNCTIONS'] for k in PER_FUNCTION):
         raise ValueError('short function table')
+    if (f['N_FORMALS']*2<f['N_TOKENS']+f['N_TOKEN_OVERFLOW'] or
+        f['K_HOME_WORDS']*8+32!=f['K_FRAME_TEMP_BASE'] or
+        f['N_LOCAL_BINDINGS']!=f['K_HOME_WORDS']+f['K_FRAME_WORDS']):
+        raise ValueError('short formal table or frame home overlap')
     if any(f['N_'+k]<f['N_LOCAL_BINDINGS'] for k in ('LOCAL_ARRAYS','LOCAL_CONSTANTS','IR_BINDINGS','OWNER_TYPES')):
         raise ValueError('short local table')
     if (min(f['N_FUNCTION_NAMES'],f['N_STABLE_IDS'])<=f['N_FUNCTIONS'] or
         f['N_CONSTANTS']<=1024 or f['N_MODULES']<=f['N_UNITS']):
         raise ValueError('missing hash sentinel or module zero')
-    if (f['N_IR_VALUES']<f['N_IR_INSTRUCTIONS'] or f['N_IR_GPR']<16 or f['N_IR_XMM']<6 or
-        f['N_IR_EXPANDED']<513 or f['N_IR_SPANS']<513 or f['N_IR_ANALYSIS']&(f['N_IR_ANALYSIS']-1)):
+    if (f['N_IR_BLOCKS']<512 or f['N_IR_LOOPS']<f['N_IR_BLOCKS'] or
+        f['N_IR_INSTRUCTIONS']<4096 or f['N_IR_SPANS']<f['N_IR_INSTRUCTIONS'] or
+        f['N_IR_ANALYSIS']<2*f['N_IR_INSTRUCTIONS'] or
+        f['N_IR_VALUES']<f['N_IR_INSTRUCTIONS'] or f['N_IR_GPR']<16 or f['N_IR_XMM']<8 or
+        f['K_REGION_VALUES']<512 or 2*f['K_REGION_VALUES']>=f['N_IR_SPANS'] or f['K_LEAF_XMM']!=6 or
+        f['N_IR_SPILLS']<120 or f['N_IR_SCHEDULE']<8192 or f['N_IR_ANALYSIS']&(f['N_IR_ANALYSIS']-1)):
         raise ValueError('invalid optimizer scratch dimensions')
     if (f['W_TOKENS']!=3 or f['W_TOKEN_OVERFLOW']!=3 or
         f['N_TOKENS']!=f['N_TOKEN_META'] or f['N_TOKEN_OVERFLOW']!=f['N_AUX_OVERFLOW'] or
@@ -49,11 +57,11 @@ def consumers(f):
             'LOCAL_ARRAYS','ARRAY_WORDS','FUNCTION_NAMES','STABLE_IDS'))):
         raise ValueError('token, line or single-word table mismatch')
     for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192,H_UNWIND=256,H_BLOCKS=301,
-                          HV_K=64,HV_W=64,HV_H=8,FLOW_FUNCTIONS=32,FLOW_BLOCKS=63).items():
+                          HV_K=64,HV_W=64,HV_H=8,FLOW_FUNCTIONS=32).items():
         if f['N_'+name]!=rows: raise ValueError('image workspace '+name)
     if f['N_SECTION']<1048576: raise ValueError('kernel image too short')
     if (f['N_SPEC_TEMP']<65 or f['N_SPEC_NODES']<4096 or f['N_SPEC_OUTPUTS']<40 or
-        f['N_DECODED']<f['N_BUFFER_OPS']):
+        f['N_DECODED']<max(32768,3*f['N_BUFFER_OPS']+32)):
         raise ValueError('short arithmetic proof workspace')
     for group in ('NAME NAME_SIZE','MODULE MODULE_SIZE','ID ID_SIZE','INTENT INTENT_SIZE',
                   'ITEM_NAME ITEM_SIZE','CODE_SIZE OPS STACK BRANCHES HEAP CALLS SPILLS SIMD CONTRACT',
@@ -66,14 +74,14 @@ def consumers(f):
 def language_limits(state,limits):
     # These bounds are public promises shared with the checked-in spec.
     for key,actual in (
-        ('activeSlots',state.N_LOCAL_BINDINGS),
+        ('computedArrayWordsPerFrame',state.K_FRAME_WORDS),
         ('structs',state.N_STRUCTS),
         ('blockDepth',state.N_LIFETIMES-1),('constantArrayPoolBytes',state.N_ARRAY_WORDS*8),
         ('tokensIncludingEOF',state.N_TOKENS+state.N_TOKEN_OVERFLOW),
         ('sourceBytes',state.N_SOURCE_LINES+state.N_LINE_OVERFLOW-1)):
         if limits[key]!=actual: raise ValueError('language limit disagrees with table '+key)
-    if limits['functions'] is not None or limits['sourceFiles'] is not None:
-        raise ValueError('file and function counts use the input budgets')
+    if any(limits[k] is not None for k in ('functions','sourceFiles','activeSlots','arguments')):
+        raise ValueError('counts use the input and activation budgets')
     if state.N_CONSTANTS<=limits['constants']: raise ValueError('no empty constant slot')
 
 def named_access(text,path):
@@ -97,7 +105,7 @@ DIRECT={
     'src/arrays.gy':{'ARRAY_WORDS'},'src/constants.gy':{'CONSTANTS'},
     'src/symbols.gy':{'FUNCTIONS','LOCAL_BINDINGS','FUNCTION_NAMES'},
     'src/namespaces.gy':{'STABLE_IDS'},'src/inline.gy':{'IR_INLINE'},
-    'src/decimal.gy':{'DECIMAL_WORK'},'src/ir_expand.gy':{'IR_RENAME','IR_SUBSTITUTE','IR_FORMALS'}
+    'src/decimal.gy':{'DECIMAL_WORK'}
 }
 
 def layout(text):
@@ -118,10 +126,6 @@ def layout(text):
     if array_mask!=4095 or any(fields['K_'+name+'_ARRAY']!=array_base+i*(array_mask+1)
                                for i,name in enumerate(('BOOL','FLOAT','STR'))):
         raise ValueError('overlapping scalar or record array tags')
-    if (fields['W_IR_EXPANDED']!=fields['W_IR_SCHEDULE'] or fields['N_IR_RENAME']<513 or
-        fields['N_IR_FORMALS']<8 or fields['N_IR_SUBSTITUTE']<26 or
-        any(fields['W_'+k]!=1 for k in ('IR_RENAME','IR_FORMALS','IR_SUBSTITUTE'))):
-        raise ValueError('incompatible inline schedule tables')
     if fields['K_EXTRA_WORDS']!=EXTRA_WORDS or fields['N_SUGGESTIONS']<fields['N_FUNCTIONS']+fields['N_STRUCTS']:
         raise ValueError('invalid paged storage or diagnostic capacity')
     if (fields['K_F64']!=4095 or fields['W_CONSTANTS']!=3 or fields['N_DECIMAL_WORK']!=2 or
@@ -147,7 +151,7 @@ def layout(text):
     cells={}
     for k,value in fields.items():
         if not k.startswith('C_'): continue
-        length={'C_XMM_STATE':6,'C_CONTRACT_SEEN':8,'C_INLINE_ARGUMENTS':4,'C_SELECTOR_BYTES':257,'C_GX_IAT':9}.get(k,1)
+        length={'C_CONTRACT_SEEN':8,'C_INLINE_ARGUMENTS':4,'C_SELECTOR_BYTES':257,'C_GX_IAT':9}.get(k,1)
         if not any(start<=value and value+length<=end and name in ('CONTROL','QUERY_OUTPUT','SELECTOR','OPT_STATE','IMAGE_STATE')
                    for start,end,name in ranges):
             raise ValueError('invalid state cell '+k)

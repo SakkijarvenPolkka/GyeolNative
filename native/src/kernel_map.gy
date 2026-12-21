@@ -10,12 +10,7 @@ const KM_U8 = 30008; // u8
 const KM_U16 = 7680310; // u16
 const KM_I16 = 6893878; // i16
 const KM_LOAD = 1819238756; // load
-const KM_U8X2 = 1966635058; // u8x2
 const KM_U8X4 = 1966635060; // u8x4
-const KM_U16X2 = 503336826930; // u16x2
-const KM_U16X4 = 503336826932; // u16x4
-const KM_I16X2 = 451797219378; // i16x2
-const KM_I16X4 = 451797219380; // i16x4
 const KM_WIDEN = 512869295470; // widen
 const KM_SHUFFLE = 32484475760176229; // shuffle
 const KM_SPLAT = 495807390068; // splat
@@ -52,21 +47,21 @@ fn km_active()->i64 { return get(get(kg_state()+KG_ROW)+OBJ_MAP); }
 // down. Each operation participates in normal value numbering. For a
 // repeated byte, packing the same unsigned byte-valued words is cheaper.
 fn km_constant(n:i64,lane:i64,t:i64)->i64 {
-    if n == 0 { return kg_intern(KernelExpr(KG_CLEAR,0,0,0),t); }
-    if n == 65535 && lane < 0 { return kg_intern(KernelExpr(KG_SET,0,0,0),t); }
+    if n == 0 { return kg_intern(IRInst(IR_ZERO,0,0,0,IR_V128),t); }
+    if n == 65535 && lane < 0 { return kg_intern(IRInst(IR_ONES,0,0,0,IR_V128),t); }
     if lane < 0 && (n & 255) == (n >>> 8) {
         let byte:i64 = km_constant(n & 255,-1,t);
         if byte < 0 { return byte; }
-        return kg_intern(KernelExpr(BUF_PACKUSWB,byte,byte,0),t);
+        return kg_intern(IRInst(IR_VECTOR+BUF_PACKUSWB,byte,byte,0,IR_V128),t);
     }
     // Two or more runs cost strictly more than an immediate broadcast.
     // Repeated bytes were reduced above. A lane mask still needs shifts.
     let starts:i64 = n & ~(n << 1);
     if lane < 0 && (starts & (starts-1)) != 0 {
-        return kg_intern(KernelExpr(BUF_BROADCAST,0,0,n),t);
+        return kg_intern(IRInst(IR_VECTOR+BUF_BROADCAST,0,0,n,IR_V128),t);
     }
-    var one:i64 = kg_intern(KernelExpr(KG_SET,0,0,0),t);
-    if lane >= 0 { one = kg_intern(KernelExpr(BUF_PSLLQ,one,0,48),t); }
+    var one:i64 = kg_intern(IRInst(IR_ONES,0,0,0,IR_V128),t);
+    if lane >= 0 { one = kg_intern(IRInst(IR_VECTOR+BUF_PSLLQ,one,0,48,IR_V128),t); }
     if one < 0 { return one; }
     var acc:i64 = 0;
     var i:i64 = 0;
@@ -76,11 +71,11 @@ fn km_constant(n:i64,lane:i64,t:i64)->i64 {
             let start:i64 = i;
             while ((n >>> i) & 1) != 0 { i = i+1; }
             var run:i64 = one;
-            if i-start < 16 { run = kg_intern(KernelExpr(BUF_PSRLW,run,0,16-i+start),t); }
-            if start > 0 { run = kg_intern(KernelExpr(BUF_PSLLW,run,0,start),t); }
+            if i-start < 16 { run = kg_intern(IRInst(IR_VECTOR+BUF_PSRLW,run,0,16-i+start,IR_V128),t); }
+            if start > 0 { run = kg_intern(IRInst(IR_VECTOR+BUF_PSLLW,run,0,start,IR_V128),t); }
             if run < 0 { return run; }
             if acc == 0 { acc = run; }
-            else { acc = kg_intern(KernelExpr(BUF_POR,acc,run,0),t); }
+            else { acc = kg_intern(IRInst(IR_VECTOR+BUF_POR,acc,run,0,IR_V128),t); }
             if acc < 0 { return acc; }
         }
     }
@@ -88,11 +83,11 @@ fn km_constant(n:i64,lane:i64,t:i64)->i64 {
         let count:i64 = km_lanes(km_active());
         if count == 2 {
             // Repeat the selected word in both logical pairs.
-            let other:i64 = kg_intern(KernelExpr(BUF_PSRLQ,acc,0,32),t);
-            acc = kg_intern(KernelExpr(BUF_POR,acc,other,0),t);
+            let other:i64 = kg_intern(IRInst(IR_VECTOR+BUF_PSRLQ,acc,0,32,IR_V128),t);
+            acc = kg_intern(IRInst(IR_VECTOR+BUF_POR,acc,other,0,IR_V128),t);
             if acc < 0 { return acc; }
         }
-        if lane < count-1 { acc = kg_intern(KernelExpr(BUF_PSRLQ,acc,0,(count-1-lane)*16),t); }
+        if lane < count-1 { acc = kg_intern(IRInst(IR_VECTOR+BUF_PSRLQ,acc,0,(count-1-lane)*16,IR_V128),t); }
     }
     return acc;
 }
@@ -108,7 +103,7 @@ fn km_input(t:i64,key:i64)->i64 {
         let arg:i64 = here();
         if !take(1) || !same(arg,get(get(s+KG_BASE)+4)) { return fail_at(354,arg); }
         if !take(41) { return missing(); }
-        let v:i64 = kg_intern(KernelExpr(KG_INPUT_VALUE,0,0,0),t);
+        let v:i64 = kg_intern(IRInst(IR_READ,0,0,0,IR_V128),t);
         if v < 0 { return v; }
         let x:i64 = put(s+KG_INPUT,t);
         return v;
@@ -125,7 +120,7 @@ fn km_input(t:i64,key:i64)->i64 {
     if n > 65535 { return fail_at(358,at); }
     if !take(41) { return missing(); }
     let constant:i64 = km_constant(n,lane,t);
-    if constant >= 0 && lane < 0 { let mark:i64 = put(constant+KG_LITERAL,n); }
+    if constant >= 0 && lane < 0 { let mark:i64 = ir_fact(constant,n); }
     return constant;
 }
 fn km_shuffle(t:i64,a:i64)->i64 {
@@ -141,7 +136,7 @@ fn km_shuffle(t:i64,a:i64)->i64 {
     }
     if !take(41) { return missing(); }
     if count == 2 { mask = mask | ((mask | 10) << 4); }
-    return kg_intern(KernelExpr(KG_SHUFFLE,a,0,mask),t);
+    return kg_intern(IRInst(IR_SHUFFLE,a,0,mask,IR_V128),t);
 }
 
 // Emit explicit loads, widening, computations and packing. Values live
@@ -152,51 +147,54 @@ fn km_loop(row:i64,result:i64,width:i64)->i64 {
     let site:i64 = get(s+KG_INPUT);
     let last:i64 = get(s+KG_RETURN);
     var x:i64 = put(s+KG_WIDTH,width);
-    x = put(s+KG_BUSY,get(s+KG_FIXED));
+    var r:i64 = 0;
+    while r < ka_capacity() {
+        if (get(s+KG_FIXED) & (1 << r)) == 0 { x = ka_free(r); }
+        r = r+1;
+    }
     let head:i64 = buf_push(BufferOp(BUF_LOOP,0,0,width),site);
     if head < 0 { return head; }
-    x = buf_start(row,width);
     let data:i64 = ka_take(site);
     if data < 0 { return data; }
-    x = buf_access(row,BufferOp(BUF_LD,data,width,0),site);
+    x = buf_push(BufferOp(BUF_LD,data,width,0),site);
     if x < 0 { return x; }
     if km_size(get(row+OBJ_MAP)) == 2 {
         x = ka_run(false,data);
         if x < 0 { return x; }
-        x = buf_access(row,BufferOp(BUF_ST,get(result+KG_REG),width,0),last);
+        x = buf_push(BufferOp(BUF_ST,get(ir_value(result)+IR_VALUE_PLACE),width,0),last);
         if x < 0 { return x; }
-        return buf_close(row,head,width,last);
+        return buf_push(BufferOp(BUF_NEXT,0,0,width),last);
     }
     let zero:i64 = ka_take(site);
     if zero < 0 { return zero; }
-    x = ka_emit(BufferOp(BUF_PXOR,zero,zero,0),site);
+    x = ka_emit(IR_VECTOR+BUF_PXOR,zero,zero,0,site);
     if x < 0 { return x; }
     var low:i64 = data;
     if width == 16 {
         low = ka_take(site);
         if low < 0 { return low; }
-        x = ka_emit(BufferOp(BUF_MOVE,low,data,0),site);
+        x = ka_emit(IR_MOVE,low,data,0,site);
         if x < 0 { return x; }
-        x = ka_emit(BufferOp(BUF_PUNPCKHBW,data,zero,0),site);
+        x = ka_emit(IR_VECTOR+BUF_PUNPCKHBW,data,zero,0,site);
         if x < 0 { return x; }
     }
-    x = ka_emit(BufferOp(BUF_PUNPCKLBW,low,zero,0),site);
+    x = ka_emit(IR_VECTOR+BUF_PUNPCKLBW,low,zero,0,site);
     if x < 0 { return x; }
     x = ka_free(zero);
     x = ka_run(false,low);
     if x < 0 { return x; }
-    let lo:i64 = get(result+KG_REG);
+    let lo:i64 = get(ir_value(result)+IR_VALUE_PLACE);
     var hi:i64 = lo;
     if width == 16 {
         x = ka_run(false,data);
         if x < 0 { return x; }
-        hi = get(result+KG_REG);
+        hi = get(ir_value(result)+IR_VALUE_PLACE);
     }
-    x = ka_emit(BufferOp(BUF_PACKUSWB,lo,hi,0),last);
+    x = ka_emit(IR_VECTOR+BUF_PACKUSWB,lo,hi,0,last);
     if x < 0 { return x; }
-    x = buf_access(row,BufferOp(BUF_ST,lo,width,0),last);
+    x = buf_push(BufferOp(BUF_ST,lo,width,0),last);
     if x < 0 { return x; }
-    return buf_close(row,head,width,last);
+    return buf_push(BufferOp(BUF_NEXT,0,0,width),last);
 }
 fn km_buffer(id:i64,site:i64)->i64 {
     let row:i64 = obj_meta(id);
@@ -213,21 +211,16 @@ fn km_buffer(id:i64,site:i64)->i64 {
     if !take(125) { return fail_at(358,here()); }
     // The map profile transforms input. A constant output has no vector
     // data path, even when dead definitions mention the input.
-    if kg_uniform(result) { return fail_at(358,get(result+KG_SITE)); }
+    if kg_uniform(result) { return fail_at(358,get(ir_addr(result)+7)); }
     x = kg_mark(result);
     x = ka_plan(result,km_size(shape) == 1);
-    x = buf_start(row,0);
     x = ka_run(true,0);
     if x < 0 { return x; }
-    // The emitter remembers every definition. Only the allocator knows
-    // which constants are still live at loop entry.
-    let fixed:i64 = get(kg_state()+KG_BUSY);
-    x = put(row+BUF_INIT,fixed);
-    x = put(kg_state()+KG_FIXED,fixed);
+    x = put(kg_state()+KG_FIXED,ka_live());
     x = km_loop(row,result,16);
     if x < 0 { return x; }
     x = km_loop(row,result,unit_bytes);
     if x < 0 { return x; }
     x = put(row+OBJ_RESULT,get(kg_state()+KG_RETURN));
-    return buf_finish(id,unit_bytes,2);
+    return buf_finish(id,unit_bytes);
 }

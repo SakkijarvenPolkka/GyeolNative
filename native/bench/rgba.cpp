@@ -178,18 +178,18 @@ int main() {
     verify(image && scratch && expected,"frame buffers");
     random_fill(image,n);
     memcpy(expected,image,n); reference(expected,n);
-    constexpr int rounds=32;
+    constexpr int blocks=9, block_size=16, rounds=blocks*block_size;
     uint64_t elapsed[2][rounds]={};
     const uint64_t hz=frequency();
-    // Balanced AB/BA pairs, one call per full frame. Reset outside the
-    // interval. Validate all bytes after every sample, including warmup.
+    // Interleave locally. Each adjacent pair of frames uses both orders.
+    // Generate the full plan before timing. Every frame starts from the
+    // same bytes and must match the scalar reference, warmups included.
     int order[rounds];
-    for(int i=0;i<rounds;++i) order[i]=i%2;
-    for(int i=rounds-1;i>0;--i) {
-        unsigned j=next_bits()%(i+1);
-        int t=order[i]; order[i]=order[j]; order[j]=t;
+    for(int i=0;i<rounds;i+=2) {
+        order[i]=next_bits()&1;
+        order[i+1]=1-order[i];
     }
-    for(int i=-4;i<rounds;++i) for(int j=0;j<2;++j) {
+    for(int i=-8;i<rounds;++i) for(int j=0;j<2;++j) {
         const int mode=(i<0?(i&1):order[i])^j;
         memcpy(scratch,image,n);
         __asm__ volatile(""::"r"(scratch):"memory");
@@ -206,8 +206,8 @@ int main() {
     }
     printf("{\"pairs\":65536,\"rotations\":4,\"channels\":3,\"tailSlots\":3,\"pairCalls\":786432,\"canaries\":%d,\"protectedPages\":%d,"
            "\"invalidPointers\":2,\"frameBytes\":%zu,\"callsPerFrame\":1,"
-           "\"frequency\":%llu,\"warmups\":4,\"order\":[",canaries,boundaries,n,
-           (unsigned long long)hz);
+           "\"frequency\":%llu,\"warmups\":8,\"blockSize\":%d,\"order\":[",canaries,boundaries,n,
+           (unsigned long long)hz,block_size);
     for(int i=0;i<rounds;++i) printf("%s%d",i?",":"",order[i]);
     for(int m=0;m<2;++m) {
         printf("],\"%s\":[",m?"intrinsicTicks":"gyeolTicks");

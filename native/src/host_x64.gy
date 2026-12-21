@@ -103,72 +103,12 @@ fn hs_cc(k:i64)->i64 {
     if k == HX_JO { return 0; }
     return -1;
 }
-fn hs_small(n:i64)->bool { return n >= -128 && n <= 127; }
-fn hs_wide(n:i64)->bool { return n >= -2147483648 && n <= 2147483647; }
-
-fn hs_rex(r:i64,b:i64,wide:bool)->i64 {
-    var prefix:i64 = 64 | ((r >> 3) << 2) | (b >> 3);
-    if wide { prefix = prefix | 8; }
-    if prefix == 64 { return 0; }
-    return hs_b(prefix);
-}
-fn hs_mod(mode:i64,r:i64,b:i64)->i64 {
-    return hs_b((mode << 6) | ((r & 7) << 3) | (b & 7));
-}
-fn hs_pair(op:i64,d:i64,s:i64)->i64 {
-    var ignored:i64 = hs_rex(s,d,true);
-    ignored = hs_b(op);
-    return hs_mod(3,s,d);
-}
-fn hs_lit(reg:i64,v:i64)->i64 {
-    var ignored:i64 = 0;
-    if v == 0 {
-        ignored = hs_rex(reg,reg,false);
-        ignored = hs_b(49);
-        return hs_mod(3,reg,reg);
-    }
-    let wide:bool = v < 0 || v > 4294967295;
-    ignored = hs_rex(0,reg,wide);
-    ignored = hs_b(184+(reg & 7));
-    ignored = hs_i(v);
-    if wide { ignored = hs_i(v >>> 32); }
-    return 0;
-}
-fn hs_alu(group:i64,reg:i64,n:i64)->i64 {
-    if !hs_wide(n) { return hs_fail(); }
-    var ignored:i64 = hs_rex(group,reg,true);
-    if hs_small(n) { ignored = hs_b(131); } else { ignored = hs_b(129); }
-    ignored = hs_mod(3,group,reg);
-    if hs_small(n) { return hs_b(n & 255); }
-    return hs_i(n);
-}
-fn hs_mem(k:i64,r:i64,b:i64,d:i64)->i64 {
-    if !hs_wide(d) { return hs_fail(); }
-    var ignored:i64 = 0;
-    if k == HX_ST16 { ignored = hs_b(102); }
-    if k == HX_ST8 && r >= 4 && r <= 7 && b < 8 { ignored = hs_b(64); }
-    ignored = hs_rex(r,b,k == HX_LD || k == HX_ST || k == HX_LEA);
-    var op:i64 = 139;
-    if k == HX_ST || k == HX_ST32 || k == HX_ST16 { op = 137; }
-    if k == HX_ST8 { op = 136; }
-    if k == HX_LEA { op = 141; }
-    if k == HX_LD8 || k == HX_LD16 {
-        ignored = hs_b(15);
-        op = 182;
-        if k == HX_LD16 { op = 183; }
-    }
-    ignored = hs_b(op);
-    if hs_small(d) { ignored = hs_mod(1,r,b); } else { ignored = hs_mod(2,r,b); }
-    if (b & 7) == 4 { ignored = hs_b(36); }
-    if hs_small(d) { return hs_b(d & 255); }
-    return hs_i(d);
-}
 fn hs_rip(k:i64,r:i64,slot:i64)->i64 {
-    var ignored:i64 = hs_rex(r,0,true);
-    if k == HX_ADDR { ignored = hs_b(141); }
-    if k == HX_GETRIP { ignored = hs_b(139); }
-    if k == HX_PUTRIP { ignored = hs_b(137); }
-    ignored = hs_mod(0,r,5);
+    var ignored:i64 = x64_rex(r,0,true);
+    if k == HX_ADDR { ignored = x64_byte(141); }
+    if k == HX_GETRIP { ignored = x64_byte(139); }
+    if k == HX_PUTRIP { ignored = x64_byte(137); }
+    ignored = x64_mod(0,r,5);
     return hs_ref(slot);
 }
 fn hs_plain(k:i64)->i64 {
@@ -176,60 +116,52 @@ fn hs_plain(k:i64)->i64 {
     if k == HX_LABEL { return hs_bind(hs_symbol(),hs_addr()); }
     if k == HX_FRAME { return hs_frame(); }
     if k == HX_END { return hs_close(hs_natural(1)); }
-    if k == HX_INT3 { return hs_b(204); }
-    if k == HX_WORD { return hs_b(102); }
-    if k == HX_CMPSB { ignored = hs_b(243); return hs_b(166); }
-    if k == HX_MOVSB { ignored = hs_b(243); return hs_b(164); }
-    if k == HX_STOSB { ignored = hs_b(243); return hs_b(170); }
-    if k == HX_SYSCALL && get(C_H_KIND) == 2 { ignored = hs_b(15); return hs_b(5); }
+    if k == HX_INT3 { return x64_byte(204); }
+    if k == HX_WORD { return x64_byte(102); }
+    if k == HX_CMPSB { ignored = x64_byte(243); return x64_byte(166); }
+    if k == HX_MOVSB { ignored = x64_byte(243); return x64_byte(164); }
+    if k == HX_STOSB { ignored = x64_byte(243); return x64_byte(170); }
+    if k == HX_SYSCALL && get(C_H_KIND) == 2 { ignored = x64_byte(15); return x64_byte(5); }
     if k == HX_INVOKE && get(C_H_KIND) == 1 {
-        ignored = hs_b(255); ignored = hs_b(21);
+        ignored = x64_byte(255); ignored = x64_byte(21);
         return hs_ref(hs_symbol());
     }
     if k == HX_CALL || k == HX_JMP {
-        if k == HX_JMP { ignored = hs_b(233); } else { ignored = hs_b(232); }
+        if k == HX_JMP { ignored = x64_byte(233); } else { ignored = x64_byte(232); }
         return hs_ref(hs_symbol());
     }
     let cc:i64 = hs_cc(k);
     if cc >= 0 {
-        ignored = hs_b(15);
-        ignored = hs_b(128+cc);
+        ignored = x64_byte(15);
+        ignored = x64_byte(128+cc);
         return hs_ref(hs_symbol());
     }
     let r:i64 = hs_reg();
-    if k == HX_IMM { return hs_lit(r,hs_num()); }
-    if k == HX_MOV { return hs_pair(137,r,hs_reg()); }
-    if k == HX_ADD { return hs_pair(1,r,hs_reg()); }
-    if k == HX_SUB { return hs_pair(41,r,hs_reg()); }
-    if k == HX_CMP { return hs_pair(57,r,hs_reg()); }
-    if k == HX_TEST { return hs_pair(133,r,r); }
-    if k == HX_NEG { return hs_pair(247,r,3); }
+    if k == HX_IMM { return x64_lit(r,hs_num()); }
+    if k == HX_MOV { return x64_rr(137,r,hs_reg()); }
+    if k == HX_ADD { return x64_rr(1,r,hs_reg()); }
+    if k == HX_SUB { return x64_rr(41,r,hs_reg()); }
+    if k == HX_CMP { return x64_rr(57,r,hs_reg()); }
+    if k == HX_TEST { return x64_rr(133,r,r); }
+    if k == HX_NEG { return x64_rr(247,r,3); }
     if k == HX_DIVIDE {
-        ignored = hs_b(72); ignored = hs_b(153);
-        return hs_pair(247,r,7);
+        ignored = x64_byte(72); ignored = x64_byte(153);
+        return x64_rr(247,r,7);
     }
-    if k == HX_ADDI { return hs_alu(0,r,hs_num()); }
-    if k == HX_SUBI { return hs_alu(5,r,hs_num()); }
-    if k == HX_CMPI { return hs_alu(7,r,hs_num()); }
-    if k == HX_ANDI { return hs_alu(4,r,hs_num()); }
+    if k == HX_ADDI { return x64_alu(0,r,hs_num()); }
+    if k == HX_SUBI { return x64_alu(5,r,hs_num()); }
+    if k == HX_CMPI { return x64_alu(7,r,hs_num()); }
+    if k == HX_ANDI { return x64_alu(4,r,hs_num()); }
     if k == HX_SHR {
-        ignored = hs_pair(193,r,5);
-        return hs_b(hs_natural(63));
+        ignored = x64_rr(193,r,5);
+        return x64_byte(hs_natural(63));
     }
-    if k == HX_MULI {
-        let n:i64 = hs_num();
-        if !hs_wide(n) { return hs_fail(); }
-        ignored = hs_rex(r,r,true);
-        if hs_small(n) { ignored = hs_b(107); } else { ignored = hs_b(105); }
-        ignored = hs_mod(3,r,r);
-        if hs_small(n) { return hs_b(n & 255); }
-        return hs_i(n);
-    }
+    if k == HX_MULI { return x64_alu(-1,r,hs_num()); }
     if k == HX_ADDR || k == HX_GETRIP || k == HX_PUTRIP { return hs_rip(k,r,hs_symbol()); }
     if k == HX_LD || k == HX_LD8 || k == HX_LD16 || k == HX_LD32 || k == HX_ST ||
        k == HX_ST8 || k == HX_ST16 || k == HX_ST32 || k == HX_LEA {
         let b:i64 = hs_reg();
-        return hs_mem(k,r,b,hs_num());
+        return x64_address(k,r,b,hs_num(),true);
     }
     return hs_fail();
 }

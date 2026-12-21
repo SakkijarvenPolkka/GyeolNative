@@ -36,13 +36,16 @@ check(state.A_UNITS>=EXTRA_FIRST and state.A_FUNCTIONS>=EXTRA_FIRST)
 for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_CONSTANTS',state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW-1),
             ('A_FUNCTIONS',state.A_LOCAL_BINDINGS),('A_SELECTOR',state.A_QUERY_OUTPUT),
             ('A_INFERENCE',state.A_REVERSE_EDGES),('C_TOKEN_CURSOR',state.C_ACTIVE_FN),
-            ('C_XMM_STATE',state.C_CARRY_DEFINED),('C_XMM_STATE',state.C_IMAGE_LAYOUT-1),
+            ('C_CONTRACT_SEEN',state.C_LIMIT_STACK-7),('C_SELECTOR_BYTES',state.C_IMAGE_LAYOUT-1),
             ('A_OWNER_TYPES',LAST-1),('A_IR_BLOCKS',EXTRA_FIRST-1),
-            ('W_KERNEL_GRAPH',11),('W_KERNEL_NAMES',1),('W_KERNEL_STATE',17),
-            ('N_SPEC_TEMP',64),('N_SPEC_OUTPUTS',39),('N_SPEC_NODES',4095),('N_DECODED',4095),('W_BUFFER_OPS',7),('N_TOKENS',0),('W_MACHINE_RANGES',1000000),
-            ('W_STRUCTS',55),('W_FUNCTIONS',31),('W_INFERENCE',2),('W_REVERSE_EDGES',3),
+            ('K_REGION_VALUES',511),('K_REGION_VALUES',2048),('W_IR_SPANS',3),('N_IR_XMM',7),('K_LEAF_XMM',7),
+            ('W_KERNEL_NAMES',1),('W_KERNEL_STATE',9),
+            ('N_SPEC_TEMP',64),('N_SPEC_OUTPUTS',39),('N_SPEC_NODES',4095),('N_DECODED',32767),('W_DECODED',6),('W_BUFFER_OPS',6),('N_TOKENS',0),('W_MACHINE_RANGES',1000000),
+            ('W_STRUCTS',55),('W_FUNCTIONS',23),('W_FORMALS',1),('N_FORMALS',524287),('N_LOCAL_BINDINGS',4511),('W_INFERENCE',2),('W_REVERSE_EDGES',3),
             ('N_LIFETIME_FNS',2047),('N_MODULES',128),('N_LOCAL_ARRAYS',31),
-            ('W_TOKEN_OVERFLOW',2),('N_IR_VALUES',4095),('N_IR_ANALYSIS',8191),
+            ('W_TOKEN_OVERFLOW',2),('N_IR_LOOPS',511),('N_IR_SPANS',4095),('W_IR_BLOCKS',15),
+            ('N_IR_VALUES',4095),('N_IR_ANALYSIS',8191),('W_IR_SCHEDULE',6),('N_IR_SCHEDULE',8191),
+            ('N_IR_SPILLS',119),('W_IR_SPILLS',0),('A_IR_SPILLS',state.A_IR_INSTRUCTIONS-119),
             ('N_STABLE_IDS',2048),('K_EXTRA_WORDS',1),('N_SUGGESTIONS',2048),('C_QUERY_IR_FLAGS',187),('K_INVALID_ROW',17),('C_LOOP_DEPTH',state.A_FUNCTIONS)]:
     bad,n=re.subn(r'^const '+k+r' = \d+;',f'const {k} = {v};',src,flags=re.M)
     assert n==1,k
@@ -60,7 +63,7 @@ for source in ('return get(42);','return put (\n ( 42 ),1);','v = get(-1);',
     else: raise AssertionError(('accepted unnamed or unbounded addressing',source))
 named_access('// put(42,0)\nreturn get(C_ACTIVE_FN);','src/new.gy')
 limits=json.loads((root/'docs/language.json').read_text('utf8'))['limits']
-for limit in ('functions','sourceFiles','activeSlots','constantArrayPoolBytes','tokensIncludingEOF','sourceBytes'):
+for limit in ('functions','sourceFiles','arguments','activeSlots','computedArrayWordsPerFrame','constantArrayPoolBytes','tokensIncludingEOF','sourceBytes'):
     try: language_limits(state,{**limits,limit:(limits[limit] or 0)+1})
     except ValueError: check(True)
     else: raise AssertionError(('unchecked published limit',limit))

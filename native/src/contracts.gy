@@ -41,96 +41,68 @@ fn proof_query(id:i64)->i64 {
     return 0;
 }
 
-fn emitted_byte(offset:i64)->i64 {
-    if kernel_pass() { return section_word(offset) & 255; }
-    return emit(K_FETCH_BYTE,offset);
-}
-
-// Decode the final instruction stream independently of the source form.
-// The accepted instructions have only register operands and imm8 data.
-// Thus each has zero stack, branch, heap, call and spill effects. RET is
-// counted as one instruction, excluded from branch/stack usage by definition.
+// RET is included in the byte and instruction limits. The implicit
+// return address does not consume the leaf's own stack budget.
 fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
     let info:FunctionInfo = function_info(id);
-    var at:i64 = first;
+    if end <= first { return leaf_reject(id,first,0); }
+    let decoded:i64 = md_decode(id,first,end,false);
+    if decoded < 0 { return decoded; }
+    let stop:i64 = get(C_DECODE_COUNT)-1;
+    if !md_is(stop,MD_RET,0,0) { return leaf_reject(id,bd_at(stop),stop); }
+    let row:i64 = obj_meta(id);
+    let scalar:bool = get(row+SP_STYLE) == SP_RESULT;
+    let arithmetic:bool = scalar && get(row+SP_TOKEN) != 0;
+    if scalar { let fresh:i64 = sc_reset(id); }
     var live:i64 = (1 << info.arity)-1;
     var carry:bool = false;
     var eax:bool = false;
     var count:i64 = 0;
     var vectors:i64 = 0;
-    if end <= first || emitted_byte(end-1) != 195 { return leaf_reject(id,end-1,65536); }
-    let stop:i64 = end-1;
-    let row:i64 = obj_meta(id);
-    let scalar:bool = kernel_pass() && get(row+SP_STYLE) == SP_RESULT;
-    let arithmetic:bool = scalar && get(row+SP_TOKEN) != 0;
-    if scalar { let fresh:i64 = sc_reset(id); }
-    while at < stop {
-        if at+2 > stop { return leaf_reject(id,at,count); }
-        let a:i64 = emitted_byte(at);
-        let b:i64 = emitted_byte(at+1);
+    while count < stop {
+        let at:i64 = bd_at(count);
+        let v:Decoded = bd_read(count);
+        let op:i64 = v.kind;
         if scalar {
-            let next:i64 = sc_decode(at,stop,arithmetic);
-            if next <= at { return leaf_reject(id,at,count); }
-            at = next;
+            if !sc_accept(v,at,arithmetic) { return leaf_reject(id,at,count); }
             eax = get(sc_slot(0)) >= 0;
         } else if info.result == 1 {
-            if a == 15 {
-                if at+3 > stop || !eax { return leaf_reject(id,at,count); }
-                let c:i64 = emitted_byte(at+2);
-                if b == 67 && c == 199 && carry {
-                    at = at+3;
-                } else {
-                    if b != 175 || c != 198 { return leaf_reject(id,at,count); }
-                    carry = false;
-                    at = at+3;
-                }
-            } else {
-                if a == 41 && b == 247 {
-                    carry = true;
-                } else {
-                    if a == 137 && (b == 248 || b == 240) {
-                        eax = true;
-                    } else {
-                        if a == 49 && b == 192 {
-                            eax = true;
-                        } else {
-                            if !eax || b != 240 || (a != 1 && a != 41 && a != 33 && a != 9 && a != 49) {
-                                return leaf_reject(id,at,count);
-                            }
-                        }
-                        carry = false;
-                    }
-                }
-                at = at+2;
+            if op == MD_SUB && v.dst == 7 && v.src == 6 { carry = true; }
+            else if v.dst != 0 { return leaf_reject(id,at,count); }
+            else if op == MD_ABOVE && v.src == 7 {
+                if !eax || !carry { return leaf_undefined(id,at,count); }
             }
+            else if op == MD_MOV && (v.src == 7 || v.src == 6) { eax = true; }
+            else if op == MD_XOR && v.src == 0 { eax = true; carry = false; }
+            else if op >= MD_ADD && op <= MD_XOR && v.src == 6 {
+                if !eax { return leaf_undefined(id,at,count); }
+                carry = false;
+            }
+            else { return leaf_reject(id,at,count); }
         } else {
-            let step:BufferStep = bd_vector(at,stop);
-            if step.next < 0 || !leaf_vector(step.kind) || step.dst >= N_IR_XMM || step.src >= N_IR_XMM {
+            if !leaf_vector(op) || v.dst >= K_LEAF_XMM || v.src >= K_LEAF_XMM {
                 return leaf_reject(id,at,count);
             }
-            let define:i64 = 1 << step.dst;
-            if step.kind != BUF_PXOR || step.dst != step.src {
-                if (live & (1 << step.src)) == 0 { return leaf_reject(id,at,count); }
-                if step.kind != BUF_MOVE && (live & define) == 0 { return leaf_reject(id,at,count); }
-            }
-            live = live | define;
-            at = step.next;
+            var need:i64 = bd_uses(v);
+            if op == BUF_PCMPEQW && kernel_mode(info.body+1) != 1 { need = need | (1 << v.dst); }
+            if (need & ~live) != 0 { return leaf_undefined(id,at,count); }
+            if v.dst != 0 { let mark:i64 = put(row+OBJ_WRITES,1); }
+            live = live | (1 << v.dst);
             vectors = vectors+1;
         }
         count = count+1;
     }
-    if at != stop || (info.result == 1 && !eax) { return leaf_reject(id,at,count); }
+    if info.result == 1 && !eax { return leaf_undefined(id,bd_at(stop),count); }
     let fact:LeafProof = LeafProof(end-first,count+1,0,0,0,0,0,vectors);
     var mask:i64 = 0;
     if contract != 0 {
         if !meets_limits(current_limits(),fact) {
-            if kernel_pass() { return obj_budget(id,fact,contract); }
-            return fail_at(324,contract);
+            return obj_budget(id,fact,contract);
         }
         mask = get(C_CONTRACT_FLAGS);
     }
     let ignored:i64 = save_proof(id,fact,mask);
-    if arithmetic { return sc_verify(row,stop); }
+    if arithmetic { return sc_verify(row,bd_at(stop)); }
     return 0;
 }
 
@@ -191,28 +163,13 @@ fn obj_identifier(t:i64)->bool {
     if h == 775234228 || h == 959049623 { return false; }
     return true;
 }
-fn scalar_emit(op:i64)->i64 {
-    if !kernel_pass() { return emit(op,0); }
-    if op == 1169 { return obj_ascii(12736); } // 31c0
-    if op == 1170 { return obj_ascii(10743); } // 29f7
-    if op == 1171 { return obj_ascii(1000391); } // 0f43c7
-    if op == 1172 { return obj_ascii(35320); } // 89f8
-    if op == 1173 { return obj_ascii(35312); } // 89f0
-    if op == 1174 { return obj_ascii(496); } // 01f0
-    if op == 1175 { return obj_ascii(10736); } // 29f0
-    if op == 1176 { return obj_ascii(1028038); } // 0fafc6
-    if op == 1177 { return obj_ascii(8688); } // 21f0
-    if op == 1178 { return obj_ascii(2544); } // 09f0
-    if op == 1179 { return obj_ascii(12784); } // 31f0
-    return obj_abort();
-}
 fn obj_failure(reason:i64,site:i64,at:i64,actual:i64)->i64 {
     var x:i64 = put(C_ARG_NUMBER,reason);
     x = put(C_ERROR_FORM,6);
     x = put(C_SPAN_START,local_offset(pos(site)));
     x = put(C_SPAN_END,local_offset(token_end(site)));
     x = put(C_ERROR_NAME,at);
-    x = put(C_ERROR_WIDTH,emitted_byte(at));
+    x = put(C_ERROR_WIDTH,section_byte(at));
     x = obj_window(at);
     x = put(C_ACTUAL_TYPE,actual);
     return fail_at(324,site);
@@ -247,29 +204,6 @@ fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
     return obj_failure(why,t,at,actual);
 }
 
-// A narrow XMM transfer owns EAX for both instructions. A load always
-// clears unused bits. Decode the actual access width and next byte.
-fn bd_narrow(at:i64,end:i64,store:bool)->BufferStep {
-    if store {
-        if at+6 > end || !buf_matches(at,102,15,126) { return bd_bad(6); }
-        let dst:i64 = emitted_byte(at+3);
-        if (dst & 199) != 192 { return bd_bad(6); }
-        if emitted_byte(at+4) == 136 && emitted_byte(at+5) == 7 {
-            return BufferStep(BUF_ST,(dst >>> 3) & 7,1,0,at+6);
-        }
-        if at+7 <= end && buf_matches(at+4,102,137,7) {
-            return BufferStep(BUF_ST,(dst >>> 3) & 7,2,0,at+7);
-        }
-    } else {
-        if at+7 > end || emitted_byte(at) != 15 || emitted_byte(at+2) != 7 { return bd_bad(6); }
-        let width:i64 = emitted_byte(at+1)-181;
-        let src:i64 = emitted_byte(at+6);
-        if (width == 1 || width == 2) && buf_matches(at+3,102,15,110) && (src & 199) == 192 {
-            return BufferStep(BUF_LD,(src >>> 3) & 7,width,0,at+7);
-        }
-    }
-    return bd_bad(6);
-}
 fn buf_decoded_op(prefix:i64,code:i64,reg:i64)->i64 {
     if prefix == 242 && code == 112 { return BUF_PSHUFLW; }
     if prefix == 243 && code == 112 { return BUF_PSHUFHW; }
@@ -309,36 +243,32 @@ fn buf_decoded_op(prefix:i64,code:i64,reg:i64)->i64 {
 }
 // Decode only the export ISA. The byte cursor advances without looking at
 // an encoder record. Negative next values identify malformed operations.
-fn bd_bad(reason:i64)->BufferStep { return BufferStep(0,0,0,0,-reason); }
-fn bd_vector(at:i64,end:i64)->BufferStep {
-    if at+4 > end || emitted_byte(at+1) != 15 { return bd_bad(4); }
-    let mr:i64 = emitted_byte(at+3);
+fn bd_bad(reason:i64)->Decoded { return Decoded(0,0,0,0,-reason); }
+fn bd_vector(at:i64,end:i64)->Decoded {
+    if at+4 > end || section_byte(at+1) != 15 { return bd_bad(4); }
+    let mr:i64 = section_byte(at+3);
     var dst:i64 = (mr >>> 3) & 7;
     let src:i64 = mr & 7;
-    let op:i64 = buf_decoded_op(emitted_byte(at),emitted_byte(at+2),dst);
+    let op:i64 = buf_decoded_op(section_byte(at),section_byte(at+2),dst);
     if mr < 192 || op < BUF_MOVE || op >= BUF_END { return bd_bad(4); }
     var next:i64 = at+4;
     var imm:i64 = 0;
     if op >= BUF_PSRLW {
         if next >= end { return bd_bad(4); }
-        imm = emitted_byte(next);
+        imm = section_byte(next);
         next = next+1;
         if op < BUF_PSHUFLW { dst = src; }
     }
-    return BufferStep(op,dst,src,imm,next);
+    return Decoded(op,dst,src,imm,next);
 }
 
 // Accept only [RDI + disp8] or a narrow transfer. No negative offset.
-fn bd_memory(at:i64,end:i64)->BufferStep {
+fn bd_memory(at:i64,end:i64)->Decoded {
     if at+2 > end { return bd_bad(6); }
-    let a:i64 = emitted_byte(at);
-    let b:i64 = emitted_byte(at+1);
+    let a:i64 = section_byte(at);
+    let b:i64 = section_byte(at+1);
     var c:i64 = 0;
-    if at+3 <= end { c = emitted_byte(at+2); }
-    if a == 15 || (a == 102 && b == 15 && c == 126) {
-        let narrow:BufferStep = bd_narrow(at,end,a == 102);
-        if narrow.next > 0 { return narrow; }
-    }
+    if at+3 <= end { c = section_byte(at+2); }
     var width:i64 = 0;
     var prefix:i64 = 1;
     var store:bool = false;
@@ -353,9 +283,10 @@ fn bd_memory(at:i64,end:i64)->BufferStep {
         if a == 243 && (c == 111 || c == 127) { width = 16; prefix = 3; store = c == 127; }
         if a == 102 && (c == 110 || c == 126) { width = 4; prefix = 3; store = c == 126; }
     }
-    if width == 0 { return bd_bad(4); }
+    // An invalid width prefix is a memory operand failure.
+    if width == 0 { return bd_bad(6); }
     if at+prefix >= end { return bd_bad(6); }
-    let mr:i64 = emitted_byte(at+prefix);
+    let mr:i64 = section_byte(at+prefix);
     if (mr & 7) != 7 || mr >= 128 { return bd_bad(6); }
     var dst:i64 = (mr >>> 3) & 7;
     if prefix != 3 {
@@ -366,146 +297,290 @@ fn bd_memory(at:i64,end:i64)->BufferStep {
     var offset:i64 = 0;
     if mr >= 64 {
         if next >= end { return bd_bad(6); }
-        offset = emitted_byte(next);
+        offset = section_byte(next);
         if offset < 1 || offset > 63 { return bd_bad(6); }
         next = next+1;
     }
-    if store { return BufferStep(BUF_ST,dst,width,offset,next); }
-    return BufferStep(BUF_LD,dst,width,offset,next);
+    if store { return Decoded(BUF_ST,dst,width,offset,next); }
+    return Decoded(BUF_LD,dst,width,offset,next);
 }
 
-fn bd_step(at:i64,end:i64)->BufferStep {
-    if at >= end { return bd_bad(7); }
-    let a:i64 = emitted_byte(at);
-    if a == 184 {
-        if at+14 > end || !buf_matches(at+5,102,15,110) || !buf_matches(at+9,102,15,112) {
-            return bd_bad(4);
+// One decoder for all checked machine ranges. Its opcodes describe the
+// physical instruction. No choices made by instruction selection, register
+// allocation or constant folding participate in this interpretation.
+const MD_RET = 40;
+const MD_JCC = 41;
+const MD_MASK = 42;
+const MD_TO_XMM = 43;
+const MD_TO_EAX = 44;
+const MD_SHUFFLE = 45;
+const MD_CMP = 46;
+const MD_BUMP = 47;
+const MD_DROP = 48;
+const MD_MOV = 49;
+const MD_IMM = 50;
+const MD_TEST = 51;
+const MD_ABOVE = 52;
+const MD_ADD = 53;
+const MD_SUB = 54;
+const MD_MUL = 55;
+const MD_AND = 56;
+const MD_OR = 57;
+const MD_XOR = 58;
+const MD_WIDE = 256;
+
+fn md_number(at:i64,n:i64)->i64 {
+    var bits:i64 = 0;
+    var i:i64 = n;
+    while i > 0 {
+        i = i-1;
+        bits = (bits << 8) | section_byte(at+i);
+    }
+    return bits;
+}
+
+fn md_register(at:i64,end:i64)->Decoded {
+    var cursor:i64 = at;
+    var ext:i64 = 0;
+    var wide:i64 = 0;
+    var op:i64 = section_byte(at);
+    if op >= 72 && op <= 77 {
+        if (op & 2) != 0 || at+3 > end { return bd_bad(4); }
+        ext = op & 7;
+        wide = MD_WIDE;
+        cursor = cursor+1;
+        op = section_byte(cursor);
+    }
+    cursor = cursor+1;
+    if op >= 184 && op <= 191 {
+        var size:i64 = 4;
+        if wide != 0 { size = 8; }
+        if (ext & 4) != 0 || cursor+size > end { return bd_bad(4); }
+        return Decoded(wide+MD_IMM,op-184+(ext & 1)*8,0,md_number(cursor,size),cursor+size);
+    }
+    if op == 15 {
+        if cursor+2 > end { return bd_bad(4); }
+        op = 256+section_byte(cursor);
+        cursor = cursor+1;
+    }
+    if cursor >= end { return bd_bad(4); }
+    let m:i64 = section_byte(cursor);
+    if m < 192 { return bd_bad(4); }
+    let reg:i64 = ((m >> 3) & 7)+(ext & 4)*2;
+    let rm:i64 = (m & 7)+(ext & 1)*8;
+    cursor = cursor+1;
+    if op == 199 && wide != 0 && reg == 0 && cursor+4 <= end {
+        return Decoded(wide+MD_IMM,rm,0,(md_number(cursor,4) << 32) >> 32,cursor+4);
+    }
+    if op == 131 && ext == 0 && wide != 0 && cursor < end {
+        let stride:i64 = section_byte(cursor);
+        if m == 254 { return Decoded(MD_CMP,rm,0,stride,cursor+1); }
+        if m == 199 { return Decoded(MD_BUMP,rm,0,stride,cursor+1); }
+        if m == 238 { return Decoded(MD_DROP,rm,0,stride,cursor+1); }
+    }
+    if op == 431 { return Decoded(wide+MD_MUL,reg,rm,0,cursor); }
+    if op == 323 { return Decoded(wide+MD_ABOVE,reg,rm,0,cursor); }
+    var k:i64 = 0;
+    if op == 1 { k = MD_ADD; }
+    if op == 41 { k = MD_SUB; }
+    if op == 33 { k = MD_AND; }
+    if op == 9 { k = MD_OR; }
+    if op == 49 { k = MD_XOR; }
+    if op == 137 { k = MD_MOV; }
+    if op == 133 { k = MD_TEST; }
+    if k == 0 { return bd_bad(4); }
+    return Decoded(wide+k,rm,reg,0,cursor);
+}
+
+fn md_step(at:i64,end:i64)->Decoded {
+    let a:i64 = section_byte(at);
+    if a == 195 { return Decoded(MD_RET,0,0,0,at+1); }
+    if at+2 > end { return bd_bad(4); }
+    let b:i64 = section_byte(at+1);
+    if a == 15 && b >= 128 && b <= 143 {
+        if at+6 > end { return bd_bad(5); }
+        let rel:i64 = (md_number(at+2,4) << 32) >> 32;
+        return Decoded(MD_JCC,b,0,at+6+rel,at+6);
+    }
+    if a == 64 && b == 246 && at+4 <= end && section_byte(at+2) == 198 {
+        return Decoded(MD_MASK,6,0,section_byte(at+3),at+4);
+    }
+    if at+4 <= end && b == 15 && (a == 102 || a == 242 || a == 243) && section_byte(at+3) >= 192 {
+        let op:i64 = section_byte(at+2);
+        let rm:i64 = section_byte(at+3) & 7;
+        let reg:i64 = (section_byte(at+3) >> 3) & 7;
+        if a == 102 {
+            if op == 110 && rm == 0 { return Decoded(MD_TO_XMM,reg,0,0,at+4); }
+            if op == 126 && rm == 0 { return Decoded(MD_TO_EAX,reg,0,0,at+4); }
+            if op == 112 && at+5 <= end { return Decoded(MD_SHUFFLE,reg,rm,section_byte(at+4),at+5); }
         }
-        let word:i64 = section_word(at+1) & 4294967295;
-        let dst:i64 = emitted_byte(at+8);
-        let r:i64 = (dst >>> 3) & 7;
-        if (dst & 199) != 192 || (word & 65535) != (word >>> 16) ||
-            emitted_byte(at+12) != 192+9*r || emitted_byte(at+13) != 0 { return bd_bad(4); }
-        return BufferStep(BUF_BROADCAST,r,r,word & 65535,at+14);
+        return bd_vector(at,end);
     }
-    if a == 72 {
-        if at+10 > end { return bd_bad(4); }
-        let stride:i64 = emitted_byte(at+3);
-        if buf_matches(at,72,131,254) { return BufferStep(BUF_LOOP,0,0,stride,at+10); }
-        if at+18 > end || !buf_matches(at,72,131,199) { return bd_bad(4); }
-        if !buf_matches(at+4,72,131,238) || emitted_byte(at+7) != stride { return bd_bad(4); }
-        if !buf_matches(at+8,72,131,254) || emitted_byte(at+11) != stride { return bd_bad(4); }
-        return BufferStep(BUF_NEXT,0,0,stride,at+18);
-    }
+    if a == 102 || a == 243 || a == 139 || a == 136 || (a == 137 && b < 192) ||
+       (a == 15 && (b == 182 || b == 183)) { return bd_memory(at,end); }
     var scalar:i64 = 0;
     if a == 53 { scalar = BUF_XOR; }
     if a == 5 { scalar = BUF_ADD; }
     if a == 37 { scalar = BUF_AND; }
     if a == 45 { scalar = BUF_SUB; }
     if a == 13 { scalar = BUF_OR; }
-    if scalar != 0 {
-        if at+5 > end { return bd_bad(4); }
-        return BufferStep(scalar,BUF_EAX,BUF_EAX,section_word(at+1) & 4294967295,at+5);
-    }
-    if at+4 <= end && emitted_byte(at+1) == 15 && emitted_byte(at+3) >= 192 {
-        if a == 102 && emitted_byte(at+2) == 126 { return bd_memory(at,end); }
-        if a == 102 || a == 242 || a == 243 { return bd_vector(at,end); }
-    }
-    return bd_memory(at,end);
+    if scalar != 0 && at+5 <= end { return Decoded(scalar,BUF_EAX,BUF_EAX,md_number(at+1,4),at+5); }
+    return md_register(at,end);
 }
-fn buf_branch(at:i64,cc:i64,dest:i64)->bool {
-    if emitted_byte(at) != 15 || emitted_byte(at+1) != cc { return false; }
-    let delta:i64 = (section_word(at+2) << 32) >> 32;
-    return at+6+delta == dest;
-}
-fn buf_matches(at:i64,a:i64,b:i64,c:i64)->bool {
-    return emitted_byte(at) == a && emitted_byte(at+1) == b && emitted_byte(at+2) == c;
-}
-// Record decoded operands in a dedicated table. The structural proof,
-// the arithmetic checker and the translation check use these same rows.
-// No lowering-trace field determines where instructions begin or end.
-fn bd_row(i:i64)->i64 {
-    return region_row(Region(A_DECODED,N_DECODED,W_DECODED),i);
-}
-fn bd_read(i:i64)->BufferStep {
+
+// The fallthrough successor is the next row. Every conditional edge is
+// resolved to a row before checking any profile. No interior byte can be
+// a landing site, even when it happens to be a legal opcode.
+fn bd_row(i:i64)->i64 { return region_row(Region(A_DECODED,N_DECODED,W_DECODED),i); }
+fn bd_read(i:i64)->Decoded {
     let p:i64 = bd_row(i);
-    return BufferStep(get(p),get(p+1),get(p+2),get(p+3),get(p+4));
+    return Decoded(get(p),get(p+1),get(p+2),get(p+3),get(p+4));
 }
 fn bd_at(i:i64)->i64 { return get(bd_row(i)+5); }
-fn bd_decode(first:i64,end:i64)->i64 {
+fn md_save(i:i64,at:i64,v:Decoded)->i64 {
+    let p:i64 = bd_row(i);
+    var x:i64 = put(p,v.kind);
+    x = put(p+1,v.dst);
+    x = put(p+2,v.src);
+    x = put(p+3,v.imm);
+    x = put(p+4,v.next);
+    return put(p+5,at);
+}
+fn md_target(dest:i64,count:i64)->i64 {
+    var lo:i64 = 0;
+    var hi:i64 = count;
+    while lo < hi {
+        let mid:i64 = (lo+hi) >>> 1;
+        let pc:i64 = bd_at(mid);
+        if pc == dest { return mid; }
+        if pc < dest { lo = mid+1; } else { hi = mid; }
+    }
+    return -1;
+}
+fn md_decode(id:i64,first:i64,end:i64,buffer:bool)->i64 {
     var i:i64 = 0;
     var at:i64 = first;
     var x:i64 = put(C_DECODE_COUNT,0);
     while at < end {
-        if i >= N_DECODED { return bd_reject(7,at); }
-        let v:BufferStep = bd_step(at,end);
-        if v.next < 0 { return bd_reject(-v.next,at); }
-        if v.next <= at || v.next > end { return bd_reject(7,at); }
-        let p:i64 = bd_row(i);
-        x = put(p,v.kind);
-        x = put(p+1,v.dst);
-        x = put(p+2,v.src);
-        x = put(p+3,v.imm);
-        x = put(p+4,v.next);
-        x = put(p+5,at);
+        let v:Decoded = md_step(at,end);
+        if i >= N_DECODED || v.next <= at || v.next > end {
+            if !buffer { return leaf_reject(id,at,i); }
+            if v.next < 0 { return bd_reject(-v.next,at); }
+            return bd_reject(7,at);
+        }
+        x = md_save(i,at,v);
         at = v.next;
         i = i+1;
     }
     x = put(C_DECODE_COUNT,i);
-    return i;
+    var j:i64 = 0;
+    var edges:i64 = 0;
+    while j < i {
+        let p:i64 = bd_row(j);
+        if get(p) == MD_JCC {
+            if !buffer { return leaf_reject(id,bd_at(j),j); }
+            let target:i64 = md_target(get(p+3),i);
+            if target < 0 || j+1 == i { return bd_reject(5,bd_at(j)); }
+            x = put(p+3,target);
+            let row:i64 = obj_meta(id);
+            if edges == get(row+OBJ_JUMPS) { x = put(row+OBJ_BR_SITE,bd_at(j)); }
+            edges = edges+1;
+        }
+        j = j+1;
+    }
+    return edges;
+}
+fn md_is(i:i64,op:i64,dst:i64,src:i64)->bool {
+    let p:i64 = bd_row(i);
+    return get(p) == op && get(p+1) == dst && get(p+2) == src;
+}
+fn md_edge(i:i64,cc:i64,dest:i64)->bool {
+    return md_is(i,MD_JCC,cc,0) && get(bd_row(i)+3) == dest;
 }
 
-// Follow rel32 targets to the two exit blocks. Consume instructions
-// from a cursor, without trusting header sizes or emitter patch sites.
-fn bd_edge(index:i64,at:i64,end:i64,cc:i64)->i64 {
-    let row:i64 = obj_meta(get(C_ACTIVE_FN));
-    if index == get(row+OBJ_JUMPS) { let mark:i64 = put(row+OBJ_BR_SITE,at); }
-    if at+6 > end || emitted_byte(at) != 15 || emitted_byte(at+1) != cc { return -1; }
-    let target:i64 = at+6+((section_word(at+2) << 32) >> 32);
-    if target < at+6 || target >= end { return -1; }
-    return target;
-}
-fn bd_guards(code:CodeRange,row:i64,site:i64)->i64 {
-    var at:i64 = code.leaf;
-    let end:i64 = code.limit;
-    if at+3 > end || !buf_matches(at,72,133,246) { return obj_failure(4,site,at,0); }
-    at = at+3;
-    let success:i64 = bd_edge(0,at,end,132);
-    if success < 0 || success+3 > end || !buf_matches(success,49,192,195) {
-        return obj_failure(5,site,at,0);
-    }
-    at = at+6;
-    if at+3 > success || !buf_matches(at,72,133,255) { return obj_failure(4,site,at,0); }
-    at = at+3;
-    let bad:i64 = bd_edge(1,at,end,132);
-    if bad != success+3 { return obj_failure(5,site,at,0); }
-    at = at+6;
-    if at+4 > success || !buf_matches(at,64,246,198) { return obj_failure(4,site,at,0); }
-    let stride:i64 = emitted_byte(at+3)+1;
-    at = at+4;
-    if bd_edge(2,at,end,133) != bad { return obj_failure(5,site,at,0); }
-    at = at+6;
-    if at+3 > success || !buf_matches(at,72,137,249) { return obj_failure(4,site,at,0); }
-    at = at+3;
-    if at+3 > success || !buf_matches(at,72,1,241) { return obj_failure(4,site,at,0); }
-    at = at+3;
-    if bd_edge(3,at,end,130) != bad { return obj_failure(5,site,at,0); }
-    at = at+6;
-    let result:i64 = get(row+OBJ_RESULT);
-    if bad+6 != end || emitted_byte(bad) != 184 || section_word(bad+1) != 1 {
-        return obj_failure(4,result,bad,0);
-    }
-    if emitted_byte(bad+5) != 195 { return obj_failure(4,result,bad+5,0); }
-    if at >= success { return obj_failure(7,site,at,0); }
-    var x:i64 = put(row+OBJ_BODY,success);
-    x = put(row+OBJ_STRIDE,stride);
-    return at;
+// Check the export ABI over physical instructions. The true edge of the
+// empty-length test reaches success. All invalid inputs reach failure.
+fn bd_guards(total:i64,row:i64)->i64 {
+    let done:i64 = total-4;
+    if done <= 9 || !md_is(0,MD_WIDE+MD_TEST,6,6) { return bd_reject(4,bd_at(0)); }
+    if !md_edge(1,132,done) { return bd_reject(5,bd_at(1)); }
+    if !md_is(2,MD_WIDE+MD_TEST,7,7) { return bd_reject(4,bd_at(2)); }
+    if !md_edge(3,132,done+2) { return bd_reject(5,bd_at(3)); }
+    if !md_is(4,MD_MASK,6,0) { return bd_reject(4,bd_at(4)); }
+    if !md_edge(5,133,done+2) { return bd_reject(5,bd_at(5)); }
+    if !md_is(6,MD_WIDE+MD_MOV,1,7) { return bd_reject(4,bd_at(6)); }
+    if !md_is(7,MD_WIDE+MD_ADD,1,6) { return bd_reject(4,bd_at(7)); }
+    if !md_edge(8,130,done+2) { return bd_reject(5,bd_at(8)); }
+    if !md_is(done,MD_XOR,0,0) || !md_is(done+1,MD_RET,0,0) { return bd_reject(4,bd_at(done)); }
+    if !md_is(done+2,MD_IMM,0,0) || get(bd_row(done+2)+3) != 1 { return bd_reject(4,bd_at(done+2)); }
+    if !md_is(done+3,MD_RET,0,0) { return bd_reject(4,bd_at(done+3)); }
+    var x:i64 = put(row+OBJ_BODY,bd_at(done));
+    x = put(row+OBJ_STRIDE,get(bd_row(4)+3)+1);
+    return done;
 }
 
-// A vector path requires a full-width input, computation and a full-width
-// output for each store. Reconstruct it after emission. A copy, zero shift
-// or identity permutation can carry a result but cannot create one.
-fn bd_copy(v:BufferStep)->bool {
+// Reduce verified instruction groups in place. A loop owns exactly one
+// forward exit and one back edge, both proved from the CFG above. Keep
+// the byte span of every group for diagnostics and the translation check.
+fn bd_groups(end:i64)->i64 {
+    var i:i64 = 9;
+    var out:i64 = 0;
+    var open:i64 = 0;
+    var exit_row:i64 = 0;
+    var exit_at:i64 = 0;
+    var x:i64 = 0;
+    while i < end {
+        let at:i64 = bd_at(i);
+        let v:Decoded = bd_read(i);
+        let k:i64 = v.kind;
+        var next:i64 = i+1;
+        if k == MD_CMP {
+            if open != 0 || i+2 >= end || !md_is(i+1,MD_JCC,130,0) { return bd_reject(5,at); }
+            open = i;
+            exit_row = get(bd_row(i+1)+3);
+            exit_at = bd_at(i+1);
+            next = i+2;
+            x = md_save(out,at,Decoded(BUF_LOOP,0,0,v.imm,bd_at(next)));
+        } else if k == MD_BUMP {
+            next = i+4;
+            if open == 0 || next > end || !md_is(i+1,MD_DROP,6,0) || !md_is(i+2,MD_CMP,6,0) ||
+               get(bd_row(i+1)+3) != v.imm || get(bd_row(i+2)+3) != v.imm { return bd_reject(5,at); }
+            if exit_row != next { return bd_reject(5,exit_at); }
+            if !md_edge(i+3,131,open+2) { return bd_reject(5,bd_at(i+3)); }
+            x = md_save(out,at,Decoded(BUF_NEXT,0,0,v.imm,bd_at(next)));
+            open = 0;
+        } else if k == MD_IMM {
+            next = i+3;
+            if v.dst != 0 || next > end || (v.imm & 65535) != (v.imm >>> 16) { return bd_reject(4,at); }
+            let move:Decoded = bd_read(i+1);
+            if move.kind != MD_TO_XMM || !md_is(i+2,MD_SHUFFLE,move.dst,move.dst) ||
+               get(bd_row(i+2)+3) != 0 { return bd_reject(4,at); }
+            x = md_save(out,at,Decoded(BUF_BROADCAST,move.dst,move.dst,v.imm & 65535,bd_at(next)));
+        } else if k == MD_TO_EAX {
+            next = i+2;
+            if next > end { return bd_reject(6,at); }
+            let save:Decoded = bd_read(i+1);
+            if save.kind != BUF_ST || save.dst != BUF_EAX || save.src > 2 || save.imm != 0 { return bd_reject(6,at); }
+            x = md_save(out,at,Decoded(BUF_ST,v.dst,save.src,0,save.next));
+        } else if k == BUF_LD && v.dst == BUF_EAX && v.src <= 2 && v.imm == 0 && i+1 < end && get(bd_row(i+1)) == MD_TO_XMM {
+            let move:Decoded = bd_read(i+1);
+            x = md_save(out,at,Decoded(BUF_LD,move.dst,v.src,0,move.next));
+            next = i+2;
+        } else if k < BUF_LD || k >= BUF_BROADCAST {
+            if k == MD_JCC { return bd_reject(5,at); }
+            return bd_reject(4,at);
+        } else { x = md_save(out,at,v); }
+        x = put(bd_row(out)+6,next-i);
+        out = out+1;
+        i = next;
+    }
+    if open != 0 { return bd_reject(5,exit_at); }
+    x = put(C_DECODE_COUNT,out);
+    return out;
+}
+
+// Moves and identity operations alone do not establish SIMD work.
+fn bd_copy(v:Decoded)->bool {
     if v.kind == BUF_MOVE { return true; }
     if v.kind >= BUF_PSRLW && v.kind < BUF_PSHUFLW { return v.imm == 0; }
     if v.kind >= BUF_PSHUFLW { return v.imm == 228; } // selectors 0,1,2,3
@@ -516,7 +591,7 @@ fn bd_copy(v:BufferStep)->bool {
 // at every iteration. A later path may still need the initial value, so
 // the union protects it in earlier paths too. Check definitions and
 // writes again in the main walk. Never take this set from the allocator.
-fn bd_uses(v:BufferStep)->i64 {
+fn bd_uses(v:Decoded)->i64 {
     if v.kind == BUF_LD || v.kind == BUF_BROADCAST { return 0; }
     let flag:i64 = 1 << v.dst;
     if v.kind < BUF_MOVE { return flag; }
@@ -530,7 +605,7 @@ fn bd_invariants(first:i64,end:i64)->i64 {
     var defined:i64 = 0;
     var keep:i64 = 0;
     while i < end {
-        let v:BufferStep = bd_read(i);
+        let v:Decoded = bd_read(i);
         if v.kind == BUF_LOOP { defined = 0; }
         else {
             if v.kind != BUF_NEXT {
@@ -549,7 +624,7 @@ fn bd_reset(row:i64)->i64 {
     x = put(row+BUF_STORED,1);
     return put(row+BUF_WRITTEN,0);
 }
-fn bd_access(row:i64,v:BufferStep,width:i64)->bool {
+fn bd_access(row:i64,v:Decoded,width:i64)->bool {
     let flag:i64 = 1 << v.dst;
     let live:i64 = get(row+BUF_LIVE);
     let written:i64 = get(row+BUF_WRITTEN);
@@ -570,7 +645,7 @@ fn bd_access(row:i64,v:BufferStep,width:i64)->bool {
     }
     return true;
 }
-fn bd_math(row:i64,v:BufferStep)->bool {
+fn bd_math(row:i64,v:Decoded)->bool {
     let flag:i64 = 1 << v.dst;
     let live:i64 = get(row+BUF_LIVE);
     if (get(row+BUF_INIT) & flag) != 0 { return false; }
@@ -602,17 +677,18 @@ fn bd_math(row:i64,v:BufferStep)->bool {
 fn bd_walk(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     let code:CodeRange = code_range(id);
-    let info:FunctionInfo = function_info(id);
-    var at:i64 = bd_guards(code,row,info.name);
-    if at < 0 { return at; }
+    let branches:i64 = md_decode(id,code.leaf,code.limit,true);
+    if branches < 0 { return branches; }
+    let count:i64 = get(C_DECODE_COUNT);
+    let done:i64 = bd_guards(count,row);
+    if done < 0 { return done; }
+    let total:i64 = bd_groups(done);
+    if total < 0 { return total; }
     let end:i64 = get(row+OBJ_BODY);
     let stride:i64 = get(row+OBJ_STRIDE);
-    let total:i64 = bd_decode(at,end);
-    if total < 0 { return total; }
     var index:i64 = 0;
     var body:i64 = 0;
-    var count:i64 = 13;
-    var branches:i64 = 4;
+    var ops:i64 = 0;
     var simd:i64 = 0;
     var paths:i64 = 0;
     var head:i64 = 0;
@@ -621,52 +697,49 @@ fn bd_walk(id:i64)->i64 {
     var first:i64 = 0;
     var x:i64 = put(row+BUF_INIT,0);
     x = bd_reset(row);
-    let limit:i64 = get(row+OBJ_JUMPS);
     while index < total {
-        let insn:BufferStep = bd_read(index);
+        let at:i64 = bd_at(index);
+        let insn:Decoded = bd_read(index);
         let op:i64 = insn.kind;
-        if insn.next < 0 { return bd_reject(-insn.next,at); }
         if op == BUF_LOOP || op == BUF_NEXT {
-            if branches == limit { x = put(row+OBJ_BR_SITE,insn.next-6); }
-            branches = branches+1;
             if op == BUF_LOOP {
                 if head != 0 || insn.imm == 0 || insn.imm >= last || (insn.imm & (insn.imm-1)) != 0 {
                     return bd_reject(5,at);
                 }
-                if groups == 0 { x = put(row+BUF_INIT,get(row+BUF_LIVE) & bd_invariants(index,total)); }
+                if groups == 0 {
+                    // Assembly declares all initializer outputs read-only.
+                    // Generated setup also uses scratch registers.
+                    var keep:i64 = get(row+BUF_LIVE);
+                    if get(row+OBJ_MAP) != 0 { keep = keep & bd_invariants(index,total); }
+                    x = put(row+BUF_INIT,keep);
+                }
                 x = bd_reset(row);
                 head = at;
                 body = insn.next;
                 last = insn.imm;
-                count = count+2;
-                first = count;
+                first = ops;
             } else {
                 if head == 0 || insn.imm != last { return bd_reject(5,at); }
-                if get(row+BUF_WRITTEN) != last { return bd_reject(6,at); }
-                if !buf_branch(body-6,130,insn.next) { return bd_reject(5,body-6); }
-                if !buf_branch(insn.next-6,131,body) { return bd_reject(5,insn.next-6); }
+                if get(row+BUF_WRITTEN) != last { return bd_source_error(row,index,6); }
                 if get(row+BUF_STORED) != 0 { paths = paths+1; }
                 else {
                     if last >= 16 && get(row+OBJ_SIMD) != 0 { return bd_reject(8,head); }
                 }
-                x = put(row+OBJ_LOOP_BODY+groups,last | ((count-first) << 8) | ((at-body) << 24));
+                x = put(row+OBJ_LOOP_BODY+groups,last | ((ops-first) << 8) | ((at-body) << 24));
                 groups = groups+1;
                 head = 0;
-                count = count+4;
             }
         } else {
             if head == 0 && groups != 0 { return bd_reject(7,at); }
             if op == BUF_LD || op == BUF_ST {
-                if head == 0 || !bd_access(row,insn,last) { return bd_reject(6,at); }
-                if insn.src <= 2 && insn.dst != BUF_EAX { count = count+1; }
+                if head == 0 || !bd_access(row,insn,last) { return bd_source_error(row,index,6); }
             } else {
-                if !bd_math(row,insn) { return bd_reject(4,at); }
-                if op == BUF_BROADCAST { count = count+2; simd = simd+1; }
+                if !bd_math(row,insn) { return bd_source_error(row,index,4); }
+                if op == BUF_BROADCAST { simd = simd+1; }
             }
-            count = count+1;
+            ops = ops+get(bd_row(index)+6);
             if insn.dst != BUF_EAX { simd = simd+1; }
         }
-        at = insn.next;
         index = index+1;
     }
     if head != 0 || groups == 0 || last != stride { return bd_reject(5,end); }
@@ -689,6 +762,21 @@ fn obj_verify_buffer(id:i64)->i64 {
         let exact:i64 = sp_verify(id);
         if exact < 0 { return exact; }
     }
+    return bd_translation(row);
+}
+
+// A rejected instruction is a source error only if the handwritten
+// operands match the entire decoded stream. A faulty translation or a
+// missing trace can never turn a rejected function into an accepted one.
+fn bd_source_error(row:i64,index:i64,reason:i64)->i64 {
+    if get(row+OBJ_MAP) != 0 || get(row+OBJ_TRACE_END) == 0 { return bd_reject(reason,bd_at(index)); }
+    let changed:i64 = bd_translation(row);
+    if changed < 0 { return changed; }
+    let site:i64 = get(buf_record(get(row+OBJ_TRACE_FIRST)+index)+BUF_TOKEN);
+    if reason == 6 { return fail_at(354,site); }
+    return fail_at(356,site);
+}
+fn bd_translation(row:i64)->i64 {
     let begin:i64 = get(row+OBJ_TRACE_FIRST);
     let limit:i64 = get(row+OBJ_TRACE_END);
     if begin < 0 || limit > get(C_BUFFER_COUNT) || limit-begin != get(C_DECODE_COUNT) {
@@ -699,7 +787,7 @@ fn obj_verify_buffer(id:i64)->i64 {
         let at:i64 = bd_at(k-begin);
         let record:i64 = buf_record(k);
         if at != get(record+BUF_OFFSET) { return bd_reject(7,at); }
-        let v:BufferStep = bd_read(k-begin);
+        let v:Decoded = bd_read(k-begin);
         let intent:BufferOp = buf_get(k);
         if v.kind != intent.kind || v.dst != intent.dst || v.src != intent.src || v.imm != intent.imm {
             if intent.kind == BUF_LD || intent.kind == BUF_ST { return bd_reject(6,at); }
@@ -715,8 +803,8 @@ fn obj_verify_buffer(id:i64)->i64 {
 // inactive query output is scratch storage for this one JSON diagnostic.
 fn obj_window(at:i64)->i64 {
     let code:CodeRange = code_range(get(C_ACTIVE_FN));
-    let a:i64 = emitted_byte(at);
-    let b:i64 = emitted_byte(at+1);
+    let a:i64 = section_byte(at);
+    let b:i64 = section_byte(at+1);
     var kind:i64 = 0;
     if a == 195 { kind = 1; }
     if a == 232 { kind = 2; }
@@ -725,16 +813,16 @@ fn obj_window(at:i64)->i64 {
     if a == 15 && b == 133 { kind = 5; }
     if a == 15 && b == 130 { kind = 6; }
     if a == 15 && b == 131 { kind = 7; }
-    if a == 72 && b == 131 && emitted_byte(at+2) == 254 { kind = 8; }
+    if a == 72 && b == 131 && section_byte(at+2) == 254 { kind = 8; }
     if a == 72 && b == 133 { kind = 9; }
-    if a == 243 && b == 15 && (emitted_byte(at+2) == 111 || emitted_byte(at+2) == 127) { kind = 10; }
-    if a == 242 && b == 15 && emitted_byte(at+2) == 112 { kind = 11; }
-    if a == 102 && b == 15 && emitted_byte(at+2) == 113 { kind = 12; }
-    if a == 102 && b == 15 && emitted_byte(at+2) == 126 { kind = 13; }
+    if a == 243 && b == 15 && (section_byte(at+2) == 111 || section_byte(at+2) == 127) { kind = 10; }
+    if a == 242 && b == 15 && section_byte(at+2) == 112 { kind = 11; }
+    if a == 102 && b == 15 && section_byte(at+2) == 113 { kind = 12; }
+    if a == 102 && b == 15 && section_byte(at+2) == 126 { kind = 13; }
     if a >= 72 && a <= 77 {
         if b == 1 { kind = 14; }
         if b == 41 { kind = 15; }
-        if b == 15 && emitted_byte(at+2) == 175 { kind = 16; }
+        if b == 15 && section_byte(at+2) == 175 { kind = 16; }
         if b == 33 { kind = 17; }
         if b == 9 { kind = 18; }
         if b == 49 { kind = 19; }
@@ -743,14 +831,13 @@ fn obj_window(at:i64)->i64 {
     var x:i64 = put(C_QUERY_ITEM_TYPE,kind);
     var i:i64 = 0;
     while i < 8 && at+i < code.limit {
-        x = put(C_QUERY_NAME+i,emitted_byte(at+i));
+        x = put(C_QUERY_NAME+i,section_byte(at+i));
         i = i+1;
     }
     return put(C_QUERY_OFFSET,i);
 }
-fn leaf_reject(id:i64,at:i64,count:i64)->i64 {
+fn leaf_site(id:i64,at:i64,count:i64)->i64 {
     let info:FunctionInfo = function_info(id);
-    if !kernel_pass() { return fail_at(324,info.name); }
     let code:CodeRange = code_range(id);
     let mode:i64 = kernel_mode(info.body+1);
     var site:i64 = info.body+4;
@@ -764,5 +851,14 @@ fn leaf_reject(id:i64,at:i64,count:i64)->i64 {
             i = i+1;
         }
     }
-    return obj_failure(4,site,at,0);
+    return site;
+}
+fn leaf_reject(id:i64,at:i64,count:i64)->i64 {
+    if get(signature(id)+15) == 0 { return fail_at(324,get(signature(id))); }
+    return obj_failure(4,leaf_site(id,at,count),at,0);
+}
+fn leaf_undefined(id:i64,at:i64,count:i64)->i64 {
+    let mode:i64 = kernel_mode(function_info(id).body+1);
+    if mode == 2 || mode == 3 { return fail_at(321,leaf_site(id,at,count)); }
+    return leaf_reject(id,at,count);
 }

@@ -3,12 +3,10 @@
 // code positions before patching a relative branch in the current slot.
 fn conditional() -> i64 {
     let first: i64 = here();
-    let expected:i64 = expect_at(first, 2);
-    let test: i64 = expression(1, 0);
+    let test: i64 = checked_operand(2,0,0);
     if test < 0 { return test; }
-    if test != 2 { return mismatch(first, 2, test, 0); }
     let decision:i64 = ir_test(first);
-    let otherwise: i64 = emit(14, 0);
+    let otherwise: i64 = x64_test_branch(4);
     let yes: i64 = block();
     if yes < 0 { return yes; }
     var ignored: i64 = 0;
@@ -19,7 +17,7 @@ fn conditional() -> i64 {
     }
     let yes_end:i64 = ir_else(decision,yes);
     var done: i64 = 0;
-    if yes == 0 { done = emit(13, 0); }
+    if yes == 0 { done = x64_branch(-1); }
     ignored = fix(otherwise, pc());
     var no:i64 = 0;
     if take(303) {
@@ -52,12 +50,12 @@ fn loop_block() -> i64 {
     if test < 0 { return test; }
     if test != 2 { return mismatch(start, 2, test, 0); }
     let release:i64 = condition_end(start-1);
-    let out: i64 = emit(14, 0);
+    let out: i64 = x64_test_branch(4);
     let body: i64 = loop_body(-1,-1,1,start);
     if body < 0 { return body; }
     var ignored: i64 = 0;
     if body == 0 {
-        let back: i64 = emit(13, 0);
+        let back: i64 = x64_branch(-1);
         ignored = fix(back, top);
     }
     ignored = fix(out, pc());
@@ -98,59 +96,7 @@ fn declaration(mutable: i64) -> i64 {
     let saved: i64 = bind_array(slot, ty, name, true);
     track = put(C_FRESH_STORAGE, 0);
     if saved < 0 { return saved; }
-    let ignored: i64 = emit(64 + slot, 0);
-    return 0;
-}
-
-fn simple_update(slot: i64, op: i64, rhs: i64) -> i64 {
-    var ignored: i64 = 0;
-    if tk(rhs + 1) != 40 && boundary(rhs + 1) {
-        if tk(rhs) == 1 {
-            let source: i64 = find_local(rhs);
-            if source >= 0 && source < 7 && get(binding(source) + 1) == 1 {
-                ignored = ir_quick_update(slot,op,rhs,source);
-                ignored = emit(704 + (operation(op) - 4) * 49 + slot * 7 + source, 0);
-                ignored = finish_at(rhs + 1);
-                return 1;
-            }
-        }
-        if tk(rhs) == 2 && token_end(rhs) - pos(rhs) == 1 && peek(pos(rhs)) == 49 && op != 42 {
-            ignored = ir_quick_update(slot,op,rhs,-1);
-            var code: i64 = 900;
-            if op == 45 { code = 907; }
-            ignored = emit(code + slot, 0);
-            ignored = finish_at(rhs + 1);
-            return 1;
-        }
-    }
-    return 0;
-}
-
-// Called only for a mutable i64 register and a matching left operand.
-// 1 means the whole statement was handled. 0 selects the normal path.
-fn update_register(slot: i64) -> i64 {
-    let first: i64 = here();
-    if kind() != 1 || find_local(first) != slot { return 0; }
-    let op: i64 = tk(first + 1);
-    if op != 43 && op != 45 && op != 42 { return 0; }
-    let rhs: i64 = first + 2;
-    var ignored: i64 = 0;
-    if simple_update(slot, op, rhs) == 1 { return 1; }
-    // All calls are by value. A callee cannot mutate this local. Regrouping
-    // the RHS of x = x + expression preserves wrapping sums only when a
-    // lower-precedence integer operator cannot bind to the whole sum.
-    if op == 43 && get(C_HAS_BIT_OPERATORS) == 0 {
-        let old:i64 = ir_read(first,slot);
-        ignored = put(C_TOKEN_CURSOR, rhs);
-        ignored = expect_at(rhs, 1);
-        let ty: i64 = expression(1, 0);
-        if ty < 0 { return ty; }
-        if ty != 1 { return mismatch(rhs, 1, ty, 0); }
-        ignored = ir_update(slot,op,rhs,old);
-        if !terminator() { return missing(); }
-        ignored = emit(920 + slot, 0);
-        return 1;
-    }
+    let ignored: i64 = move_word(local_place(slot),0,true);
     return 0;
 }
 
@@ -168,40 +114,30 @@ fn assignment() -> i64 {
         return byte_store(slot,name);
     }
     if collection_owner(get(binding(slot) + 1)) { return owner_update(slot, name); }
-    if tk(name + 1) == 46 {
-        if get(binding(slot)+2) == 0 { return fail_at(304,name); }
-        var selected:i64 = advance();
-        selected = emit(32+slot,0);
-        return edit_field(get(binding(slot)+1),0,-1);
+    let ty:i64 = get(binding(slot)+1);
+    if tk(name+1) == 91 && !array_kind(ty) && !record_array(ty) { return mismatch(name+1,-1,ty,0); }
+    if get(binding(slot)+2) == 0 { return fail_at(304,name); }
+    if tk(name+1) == 46 {
+        let selected:i64 = advance();
+        let loaded:i64 = move_word(0,local_place(slot),true);
+        return edit_field(ty,0,-1);
     }
-    if tk(name + 1) == 91 {
-        if record_array(get(binding(slot)+1)) {
-            if get(binding(slot)+2) == 0 { return fail_at(304,name); }
-            return store_record(name,slot);
-        }
-        if !array_kind(get(binding(slot) + 1)) { return mismatch(name + 1, -1, get(binding(slot) + 1), 0); }
-        if get(binding(slot) + 2) == 0 { return fail_at(304, name); }
-        return store_element(name, slot);
+    if tk(name+1) == 91 {
+        if record_array(ty) { return store_record(name,slot); }
+        return store_element(name,slot);
     }
-    if get(binding(slot) + 2) == 0 { return fail_at(304, name); }
-    var ignored: i64 = advance();
-    if kind() >= 264 && kind() <= 268 { return compound(slot, name); }
+    if ty == IR_I64 && slot < 7 && replay_binary(name,slot,0) { return 0; }
+    var ignored:i64 = advance();
+    if kind() >= 264 && kind() <= 268 { return compound(slot,name); }
     if !take(61) { return missing(); }
-    if slot < 7 && get(binding(slot) + 1) == 1 {
-        let handled: i64 = update_register(slot);
-        if handled < 0 { return handled; }
-        if handled == 1 { return 0; }
-    }
     let first: i64 = here();
     ignored = record_destination(name, slot, first);
     ignored = put(C_VECTOR_ASSIGNMENT, first);
     ignored = put(C_VECTOR_DESTINATION, slot);
-    ignored = expect_at(first, get(binding(slot) + 1));
-    let value: i64 = expression(1, 0);
+    let value:i64 = checked_operand(ty,0,0);
     ignored = put(C_REPLACE_SITE, 0);
     ignored = put(C_VECTOR_ASSIGNMENT, 0);
     if value < 0 { return value; }
-    if value != get(binding(slot) + 1) { return mismatch(first, get(binding(slot) + 1), value, 0); }
     if !terminator() { return missing(); }
     ignored = ir_store(slot,name);
     if get(C_STORED_DIRECT) == 1 {
@@ -210,7 +146,7 @@ fn assignment() -> i64 {
     }
     let saved: i64 = bind_array(slot, value, name, false);
     if saved < 0 { return saved; }
-    ignored = emit(64 + slot, 0);
+    ignored = move_word(local_place(slot),0,true);
     return 0;
 }
 
@@ -292,13 +228,19 @@ fn lower(id: i64) -> i64 {
     ignored = put(C_RETURN_TARGET, epilogue);
     if get(C_QUERY_MODE) != 0 { ignored = put(code_entry(id), pc()); }
     ignored = put(C_FRAME_WORDS_USED, 0);
+    ignored = put(C_FRAME_HIGH,0);
+    ignored = put(C_ARG_WORDS,0);
     ignored = put(C_REPLACE_SITE, 0);
     ignored = put(C_STORED_DIRECT, 0);
     if get(base+2) == K_BYTE_STATUS { return link_section(id,base); }
     if get(C_HAS_FRAME_STORAGE) == 1 {
         // Derive a stable, disjoint slice from the guarded RSP.
-        ignored = emit(1073, 0);
-        ignored = emit(1074, 0);
+        ignored = emit(K_WORK_REF,0);
+        ignored = move_word(10,4,false);
+        ignored = integer_rr(IR_SUB,10,15);
+        ignored = x64_alu(-1,10,32);
+        ignored = integer_rr(IR_ADD,0,10);
+        ignored = x64_mem(137,0,4,K_RECORD_AREA);
         ignored = owner_checkpoint(true);
         ignored = function_text_begin(id,get(base+2));
     }
@@ -308,9 +250,14 @@ fn lower(id: i64) -> i64 {
         let slot: i64 = declare(get(pair), get(pair + 1), 0);
         if slot < 0 { return slot; }
         if i >= 4 {
-            // Copy the four possible home words before any further call.
-            ignored = emit(K_OP_IN_ARG + i - 4, 0);
-            ignored = emit(64 + i, 0);
+            // Read the private home words before calling user code.
+            if get(base+1) <= 8 {
+                ignored = x64_mem(139,0,4,K_CALLER_HOME+8*(i-4));
+            } else {
+                ignored = x64_mem(139,0,4,K_CALLER_HOME);
+                ignored = x64_address(HX_LD,0,0,8*i,true);
+            }
+            ignored = move_word(local_place(i),0,true);
         }
         i = i + 1;
     }
@@ -320,9 +267,7 @@ fn lower(id: i64) -> i64 {
         ignored = advance();
         result = return_value(true);
     } else {
-        let mode: i64 = kernel_mode(here() + 1);
-        if get(base+15) != 0 { return link_section(id,base); }
-        if mode != 0 { return lower_kernel(id, base, mode); }
+        if get(obj_meta(id)+OBJ_START) != 0 { return link_section(id,base); }
         result = block();
     }
     if result < 0 { return result; }
@@ -346,7 +291,7 @@ fn lower(id: i64) -> i64 {
         // Explicit returns bypass this instruction. No caller may read RAX.
         ignored = function_text_end();
         ignored = owner_checkpoint(false);
-        ignored = emit(17, 0);
+        ignored = x64_lit(0,0);
     } else {
         if result == 0 { return fail_at(309, get(base)); }
     }
@@ -445,42 +390,7 @@ fn gy_module()->i64 {
     }
     // Keep original diagnostics and the original capacity check even when
     // the optimized output would fit. Check all cycles before substitution.
-    status = generate_checked();
-    // Optional layouts each activate at most once.
-    while status == -591 || status == -594 || status == -595 || status == -596 || status == -598 || status == -599 {
-        if status == -591 {
-            if get(C_IMAGE_LAYOUT) == 2 { return fault(501, 0); }
-            var owned:i64 = put(C_IMAGE_LAYOUT, 2);
-            owned = put(C_EXTENDED_TEXT, 1);
-            owned = put(C_PACKED_IMAGE, 1);
-            owned = put(C_HAS_FRAME_STORAGE, 1);
-        }
-        if status == -594 {
-            if get(C_IMAGE_LAYOUT) != 0 { return fault(501, 0); }
-            let services: i64 = put(C_IMAGE_LAYOUT, 1);
-            let wide_services: i64 = put(C_PACKED_IMAGE, 1);
-            let dynamic_services: i64 = put(C_EXTENDED_TEXT, 1);
-        }
-        if status == -595 {
-            if get(C_EXTENDED_TEXT) != 0 { return fault(501, 0); }
-            let strings: i64 = put(C_EXTENDED_TEXT, 1);
-            let wide_text: i64 = put(C_PACKED_IMAGE, 1);
-        }
-        if status == -596 {
-            if get(C_USE_OUTPUT) != 0 { return fault(501, 0); }
-            let output: i64 = put(C_USE_OUTPUT, 1);
-            let large: i64 = put(C_PACKED_IMAGE, 1);
-        }
-        if status == -598 {
-            if get(C_CHECK_ASSERT) != 0 { return fault(501, 0); }
-            let assertions: i64 = put(C_CHECK_ASSERT, 1);
-        }
-        if status == -599 {
-            if get(C_HAS_FRAME_STORAGE) != 0 { return fault(501, 0); }
-            let computed: i64 = put(C_HAS_FRAME_STORAGE, 1);
-        }
-        status = generate_checked();
-    }
+    status = generate_layout();
     if status < 0 { return status; }
     status = install_builder_layout();
     if status < 0 { return status; }

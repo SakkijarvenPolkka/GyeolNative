@@ -1,8 +1,16 @@
 # 결 · Gyeol
 
-**0.2.0-preview.19-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.19-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-src.zip) · [MIT](LICENSE)
+**0.2.0-preview.20-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.20-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-src.zip) · [MIT](LICENSE)
 
 결은 x86-64 기계어를 직접 생성하는 저레벨 언어입니다. 작성자는 함수가 무엇을 계산할지, 생성된 코드에 어떤 제약을 둘지 따로 적습니다. 결은 두 조건을 각각 검사하고 위반한 소스 위치와 이유를 돌려줍니다. AI가 작성한 코드를 검토할 때도 같은 정보를 쓸 수 있습니다.
+
+## Preview 20에서 바뀐 점
+
+기존 문법을 유지하고 일반 함수와 커널, 생성된 GIR의 중복 코드를 정리했습니다. 세 경로가 같은 타입별 명령 표현과 레지스터 할당 절차를 사용합니다. 계약 검증기는 최종 기계어에서 명령과 분기 목적지를 독립적으로 읽습니다.
+
+일반 함수에서 인자 8개, 지역 변수 32개라는 개수 제한을 걷어냈습니다. [용량 검사](native/tests/scale.py)는 129개 지역 값을 129개 인자로 한 번에 전달하고, 배열과 지역 변수가 같은 프레임을 채우는 경계도 확인합니다. 프레임 확장 공간은 호출당 4,480워드입니다. `main`과 커널은 각 호출 규약을 따릅니다.
+
+[구현과 남은 경계](native/docs/preview20.md) · [Preview 19에서 재빌드하기](native/docs/selfhost.md)
 
 ## 계약이 잡아내는 실수
 
@@ -74,10 +82,10 @@ cc=./build/gyeol-linux-x64
 
 일반 정수 함수의 전수 검사는 분기·호출이 없는 순수 연산과 최대 65,536개 입력 조합을 지원합니다. SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
 
-신뢰하는 Preview 19 컴파일러가 있으면 결을 빌드하고 재빌드하는 데 외부 언어 도구가 필요하지 않습니다. 소스만으로 최초 시드를 생성하는 절차와 오프라인 검사에는 Python이 남아 있습니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64를 지원합니다.
+신뢰하는 Preview 20 컴파일러가 있으면 결을 빌드하고 재빌드하는 데 외부 언어 도구가 필요하지 않습니다. 소스만으로 최초 시드를 생성하는 절차와 오프라인 검사에는 Python이 남아 있습니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64를 지원합니다.
 
-[개발 안내](native/README.md) · [AI용 언어 가이드](native/GPT.md) · [메모리와 모듈](native/docs/core19.md) · [기계어 계약과 ABI](native/docs/kernel-abi.md) · [검증과 제한](native/docs/preview19.md) · [재빌드](native/docs/selfhost.md) · [다음 작업](native/docs/next.md)
+[개발 안내](native/README.md) · [AI용 언어 가이드](native/GPT.md) · [메모리와 모듈](native/docs/core19.md) · [기계어 계약과 ABI](native/docs/kernel-abi.md) · [통합 범위와 검증](native/docs/preview20.md) · [재빌드](native/docs/selfhost.md) · [다음 작업](native/docs/next.md)
 
-[커널 예제 묶음](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-kernels.zip) · [Preview 18 기준 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-from-744d03b.patch) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/SHA256SUMS)
+[커널 예제 묶음](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-kernels.zip) · [Preview 19 기준 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-from-6caff88.patch) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/SHA256SUMS)
 
 현재 컴파일러는 [native/](native)에서 개발합니다. 저장소 루트의 기존 구현은 [Windows 전용 Preview 11](README-preview11.md)입니다.

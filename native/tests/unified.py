@@ -256,9 +256,31 @@ def channel_maps():
             check(got==target,(name,size,got[:24],target[:24],s))
     return len(cases)
 
+def timing_controls():
+    from link_kernels import timing
+    # Alternating order reverses the first-run penalty. Block medians
+    # must survive both machine-wide drift and an isolated slow pair.
+    def paired(blocks):
+        data=dict(blockSize=16,order=[0,1,1,0]*36,gyeolTicks=[],intrinsicTicks=[])
+        for i,k in enumerate(data['order']):
+            scale=1000*(i+1)
+            data['gyeolTicks'].append(scale*blocks[i//16]*(1+k))
+            data['intrinsicTicks'].append(scale*100*(2-k))
+        data['gyeolTicks'][0]*=100
+        return data
+    for ratios,verdict in [([105]*9,'within'),([120]*9,'over'),([110]*5+[125]*4,'inconclusive')]:
+        result=timing(paired(ratios))
+        check(result['outcome']==verdict and abs(result['median']-ratios[0]/100)<1e-8,result)
+    bad=paired([100]*9)
+    bad['order'][0]=bad['order'][1]
+    try: timing(bad)
+    except RuntimeError: check(True,'imbalanced pair rejected')
+    else: check(False,'ambiguous order accepted')
+
 with TemporaryDirectory(dir=root/'build',prefix='unified-') as tmp:
     work=Path(tmp)
     compile_one=ModuleBuilder(work,check)
+    timing_controls()
     pipeline()
     gir_calls()
     gir_scalars()

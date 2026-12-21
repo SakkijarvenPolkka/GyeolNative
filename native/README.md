@@ -1,12 +1,16 @@
 # Gyeol · Easy Assembly for x86-64
 
-**0.2.0-preview.19-dev** · [Contract guide and scope](docs/preview19.md) · [Preview 19 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.19-dev) · [MIT](LICENSE)
+**0.2.0-preview.20-dev** · [Backend and scope](docs/preview20.md) · [Preview 20 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.20-dev) · [MIT](LICENSE)
 
 Gyeol compiles x86-64 programs for Linux and Windows. A function can specify both its result over a finite input domain and limits on its machine code. The compiler checks the completed bytes. A failed check explains the violation before an output file is created. A program can call the function directly or export it as a System V AMD64 ELF object for an external caller.
 
+Preview 20 keeps the language surface stable. Application expressions, checked functions and GIR1 now use common typed instructions. One interval scan places scheduled values. An independent decoder supplies instruction and control-flow facts to the machine and arithmetic checks. [The implementation notes](docs/preview20.md) list the remaining ABI and input-specific work.
+
+Ordinary functions can pass more than eight arguments and keep more than 32 locals alive. Arrays, extra bindings and wide calls share a checked 4,480-word extension per activation. Entry points and kernel ABIs retain their existing signatures.
+
 ## Run your first program
 
-Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.19-dev/Gyeol-0.2.0-preview.19-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [build the seed](#build-from-source) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.20-dev/Gyeol-0.2.0-preview.20-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [build the seed](#build-from-source) first. The CLI creates new files only. Use fresh output names when repeating commands.
 
 **Windows x64 · PowerShell**
 
@@ -98,11 +102,11 @@ c++ -std=c++17 -O3 -march=x86-64 -msse2 -mno-avx -Ibuild bench/rgba.cpp build/rg
 ./build/rgba
 ~~~
 
-The [driver](bench/rgba.cpp) compares a single call over a 3840 × 2160 image with a separate SSE2 implementation. The object format is ELF64 even when generated on Windows. Native Win64 COFF export remains open.
+The [driver](bench/rgba.cpp) compares a single call over a 3840 × 2160 image with a separate SSE2 implementation. Nine balanced blocks of sixteen pairs report order-sensitive timing differences and an interquartile interval. The object format is ELF64 even when generated on Windows. Native Win64 COFF export remains open.
 
 ## Rebuild with Gyeol
 
-A trusted Preview 19 seed reads 65 Gyeol units, 5 host texts and the source manifest. It assembles the host adapters and links the next compiler without an external language compiler, assembler or linker. The [native rebuild guide](docs/selfhost.md) describes the inputs and reproducibility checks.
+A trusted Preview 20 seed reads 64 Gyeol units, 5 host texts and the source manifest. It assembles the host adapters and links the next compiler without an external language compiler, assembler or linker. The [native rebuild guide](docs/selfhost.md) describes the inputs and reproducibility checks.
 
 ~~~powershell
 .\build\gyeol.exe rebuild -o build\next.exe
@@ -150,4 +154,4 @@ python3 -I -B -S tests/link_kernels.py --out build/measure --luma --mutations --
 
 The [pixel sweep](tests/check_pixels.c) covers every RGBA value at four vector positions and three tail positions. It does not enumerate all joint combinations of neighboring pixels. The [RGB check](tests/check_luma.c) sweeps the three independent color channels.
 
-[Language catalog](GPT.md) · [Editing](docs/editing.md) · [Generated IR](docs/target-v1.md) · [Roadmap](docs/next.md) · [Previous release](docs/preview18.md)
+[Language catalog](GPT.md) · [Editing](docs/editing.md) · [Generated IR](docs/target-v1.md) · [Roadmap](docs/next.md) · [Previous release](docs/preview19.md)

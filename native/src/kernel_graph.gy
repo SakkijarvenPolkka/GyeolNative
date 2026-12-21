@@ -1,45 +1,16 @@
-// Expressions are pure. A value has one definition, one type in its
-// kernel, and any number of uses. Children precede parents. Neither
-// @spec nor any symbol name participates in instruction selection.
-//
-// This graph has its own bounded workspace. An ordinary application can
-// inline a leaf while the caller's loop IR and bindings are still live.
-const KG_ARG = 1;
-const KG_INPUT_VALUE = 2;
-const KG_CLEAR = 3;
-const KG_SET = 4;
-const KG_SHUFFLE = 5;
-const KG_OP = 0;
-const KG_LEFT = 1;
-const KG_RIGHT = 2;
-const KG_IMM = 3;
-const KG_SITE = 4;
-const KG_UNIFORM = 5;
-const KG_EDGES = 6;
-const KG_LEFTOVER = 7;
-const KG_REG = 8;
-const KG_PIN = 9;
-const KG_SEEN = 10;
-const KG_NEXT = 11;
-const KG_LITERAL = 12;
-
-// State is per kernel, including during inline expansion.
-const KG_COUNT = 0;
+// The expression scheduler operates on ordinary IR value IDs. Only the
+// dependency traversal needs extra state. The verifier has its own input.
 const KG_NAMES = 1;
 const KG_ROW = 2;
 const KG_BASE = 3;
-const KG_BUSY = 4;
 const KG_FIXED = 5;
 const KG_RETURN = 6;
 const KG_WIDTH = 7;
 const KG_INPUT = 8;
-const KG_FIRST = 9;
+const KG_LENGTH = 9;
 
 fn kg_state()->i64 {
     return region_row(Region(A_KERNEL_STATE,N_KERNEL_STATE,W_KERNEL_STATE),0);
-}
-fn kg_node(i:i64)->i64 {
-    return region_row(Region(A_KERNEL_GRAPH,N_KERNEL_GRAPH,W_KERNEL_GRAPH),i);
 }
 fn kg_name(i:i64)->i64 {
     return region_row(Region(A_KERNEL_NAMES,N_KERNEL_NAMES,W_KERNEL_NAMES),i);
@@ -67,72 +38,84 @@ fn kg_bind(t:i64,value:i64)->i64 {
     x = put(p+1,value);
     return put(s+KG_NAMES,count+1);
 }
-fn kg_commutes(op:i64)->bool {
-    if op >= KG_INT {
-        let ir:i64 = op-KG_INT;
+fn kg_commutes(ir:i64)->bool {
+    if ir < IR_VECTOR {
         return ir == IR_ADD || ir == IR_MUL || ir == IR_AND || ir == IR_OR || ir == IR_XOR;
     }
+    let op:i64 = ir-IR_VECTOR;
     return op == BUF_PXOR || op == BUF_PCMPEQW || op == BUF_PADDW || op == BUF_PADDUSW ||
            op == BUF_PMULLW || op == BUF_PMULHUW || op == BUF_POR || op == BUF_PAND || op == BUF_PADDSW || op == BUF_PMULHW;
 }
 fn kg_uniform(v:i64)->bool {
-    return v == 0 || get(v+KG_UNIFORM) != 0;
+    return v == 0 || (loop_flags(v) & LOOP_INVARIANT) != 0;
 }
-struct KernelExpr { op:i64, left:i64, right:i64, imm:i64 }
-fn kg_intern(expr:KernelExpr,site:i64)->i64 {
+// Immutable bindings refer directly to their definition. Normalize the
+// two unary forms before interning so there is no second scalar graph.
+fn ir_pure(ins:IRInst,site:i64)->i64 {
+    var id:i64 = 0;
+    if ins.op == IR_NEG || ins.op == IR_INVERT {
+        var value:i64 = 0;
+        var op:i64 = IR_SUB;
+        if ins.op == IR_INVERT { value = -1; op = IR_XOR; }
+        let lhs:i64 = kg_intern(IRInst(IR_CONST,0,0,value,IR_I64),site);
+        id = kg_intern(IRInst(op,lhs,ins.left,0,IR_I64),site);
+    } else if ins.ty == IR_I64 && (ins.op == IR_CONST || sc_operator(ins.op)) {
+        id = kg_intern(ins,site);
+    } else { id = fail_at(350,site); }
+    if id < 0 {
+        let error:i64 = put(C_IR_TRUNCATED,id);
+        id = 0;
+    }
+    let latest:i64 = put(C_IR_LAST,id);
+    return id;
+}
+fn kg_intern(expr:IRInst,site:i64)->i64 {
     let op:i64 = expr.op;
     let a:i64 = expr.left;
     let b:i64 = expr.right;
-    let imm:i64 = expr.imm;
+    let imm:i64 = expr.data;
     if a < 0 { return a; }
     if b < 0 { return b; }
-    let s:i64 = kg_state();
-    let n:i64 = get(s+KG_COUNT);
+    let n:i64 = get(C_IR_COUNT);
     var i:i64 = 0;
     while i < n {
-        let old:i64 = kg_node(i);
-        if get(old+KG_OP) == op && get(old+KG_IMM) == imm {
-            let l:i64 = get(old+KG_LEFT);
-            let r:i64 = get(old+KG_RIGHT);
+        let old:i64 = i+1;
+        if get(ir_addr(old)) == op && get(ir_addr(old)+3) == imm && get(ir_addr(old)+4) == expr.ty {
+            let l:i64 = get(ir_addr(old)+1);
+            let r:i64 = get(ir_addr(old)+2);
             if l == a && r == b { return old; }
             if l == b && r == a && kg_commutes(op) { return old; }
         }
         i = i+1;
     }
-    if n >= N_KERNEL_GRAPH { return fail_at(359,site); }
-    let p:i64 = kg_node(n);
-    var x:i64 = put(p+KG_OP,op);
-    x = put(p+KG_LEFT,a);
-    x = put(p+KG_RIGHT,b);
-    x = put(p+KG_IMM,imm);
-    x = put(p+KG_SITE,site);
-    x = put(p+KG_UNIFORM,0);
-    if op < KG_INT && op != KG_ARG && op != KG_INPUT_VALUE && kg_uniform(a) && kg_uniform(b) {
-        x = put(p+KG_UNIFORM,1);
+    if n >= K_REGION_VALUES { return fail_at(359,site); }
+    let p:i64 = n+1;
+    var x:i64 = ir_record(p,expr,site,here(),site,0,p);
+    x = ir_define(p,expr.ty,0,p);
+    x = put(ir_batch(p)+IR_BATCH_LIFT,0);
+    if expr.ty == IR_V128 && op != IR_ARG && op != IR_READ && kg_uniform(a) && kg_uniform(b) {
+        x = put(ir_batch(p)+IR_BATCH_LIFT,LOOP_INVARIANT);
     }
-    x = put(p+KG_EDGES,0);
-    x = put(p+KG_SEEN,0);
-    x = put(p+KG_REG,-1);
-    x = put(p+KG_LITERAL,-1);
-    x = put(p+KG_PIN,0);
-    x = put(s+KG_COUNT,n+1);
+    x = put(C_IR_COUNT,n+1);
     return p;
 }
 fn kg_begin(base:i64,row:i64)->i64 {
     let s:i64 = kg_state();
-    var x:i64 = put(s+KG_COUNT,0);
+    var x:i64 = put(C_IR_COUNT,0);
     x = put(s+KG_NAMES,0);
-    x = put(s+KG_BUSY,0);
     x = put(s+KG_FIXED,0);
     x = put(s+KG_ROW,row);
     x = put(s+KG_BASE,base);
+    x = alloc_clear(ka_file());
     x = put(s+KG_WIDTH,0);
     x = put(s+KG_INPUT,0);
     if row != 0 { return 0; }
     var i:i64 = 0;
     while i < get(base+1) {
         let token:i64 = get(formal(base,i));
-        let v:i64 = kg_intern(KernelExpr(KG_ARG,0,0,i),token);
+        var ty:i64 = IR_V128;
+        if get(base+2) == 1 { ty = IR_I64; }
+        let v:i64 = kg_intern(IRInst(IR_ARG,0,0,i,ty),token);
         if v < 0 { return v; }
         x = kg_bind(token,v);
         if x < 0 { return x; }
@@ -167,7 +150,7 @@ fn kg_expr(depth:i64)->i64 {
         let shape:i64 = get(row+OBJ_MAP);
         if km_lanes(shape) > 1 {
             if key == KM_LANE { return km_input(t,key); }
-            if key == KM_SHUFFLE { op = KG_SHUFFLE; }
+            if key == KM_SHUFFLE { op = IR_SHUFFLE; }
         }
         if km_size(shape) == 1 {
             if key == KM_WIDEN { return km_input(t,key); }
@@ -185,7 +168,7 @@ fn kg_expr(depth:i64)->i64 {
     let a:i64 = kg_expr(depth+1);
     if a < 0 { return a; }
     if !take(44) { return missing(); }
-    if op == KG_SHUFFLE { return km_shuffle(t,a); }
+    if op == IR_SHUFFLE { return km_shuffle(t,a); }
     var b:i64 = 0;
     var imm:i64 = 0;
     if op >= BUF_PSRLW {
@@ -196,7 +179,7 @@ fn kg_expr(depth:i64)->i64 {
         if b < 0 { return b; }
     }
     if !take(41) { return missing(); }
-    return kg_intern(KernelExpr(op,a,b,imm),t);
+    return kg_intern(IRInst(IR_VECTOR+op,a,b,imm,IR_V128),t);
 }
 fn kg_parse(base:i64,row:i64)->i64 {
     var x:i64 = kg_begin(base,row);
@@ -232,118 +215,108 @@ fn kg_parse(base:i64,row:i64)->i64 {
 }
 
 // Resolve ties by structural order, never by the first spelling interned
-// by a dead let. Before allocation KG_REG is a temporary dense rank and
-// KG_LEFTOVER the Sethi-Ullman number. Both fields are reset before use.
+// by a dead let. Before allocation the place holds a dense rank and
+// the weight the Sethi-Ullman number. Both expire before the scan.
 fn kg_rank(p:i64)->i64 {
     if p == 0 { return 0; }
-    return get(p+KG_REG);
+    return ir_place(p);
 }
 fn kg_before(a:i64,b:i64)->bool {
-    let weight:i64 = get(a+KG_LEFTOVER)-get(b+KG_LEFTOVER);
+    let weight:i64 = get(ir_value(a)+IR_VALUE_WEIGHT)-get(ir_value(b)+IR_VALUE_WEIGHT);
     if weight != 0 { return weight > 0; }
     if kg_uniform(a) != kg_uniform(b) { return !kg_uniform(a); }
-    let op:i64 = get(a+KG_OP)-get(b+KG_OP);
+    let op:i64 = get(ir_addr(a))-get(ir_addr(b));
     if op != 0 { return op < 0; }
-    let imm:i64 = get(a+KG_IMM)-get(b+KG_IMM);
+    let imm:i64 = get(ir_addr(a)+3)-get(ir_addr(b)+3);
     if imm != 0 { return imm < 0; }
-    let left:i64 = kg_rank(get(a+KG_LEFT))-kg_rank(get(b+KG_LEFT));
+    let left:i64 = kg_rank(get(ir_addr(a)+1))-kg_rank(get(ir_addr(b)+1));
     if left != 0 { return left < 0; }
-    return kg_rank(get(a+KG_RIGHT)) < kg_rank(get(b+KG_RIGHT));
+    return kg_rank(get(ir_addr(a)+2)) < kg_rank(get(ir_addr(b)+2));
 }
 fn kg_mark(root:i64)->i64 {
-    let n:i64 = get(kg_state()+KG_COUNT);
+    let n:i64 = get(C_IR_COUNT);
     var x:i64 = 0;
     var i:i64 = 0;
     while i < n {
-        let node:i64 = kg_node(i);
-        let a:i64 = get(node+KG_LEFT);
-        let b:i64 = get(node+KG_RIGHT);
+        let node:i64 = i+1;
+        let a:i64 = get(ir_addr(node)+1);
+        let b:i64 = get(ir_addr(node)+2);
         var demand:i64 = 1;
-        if a != 0 { demand = get(a+KG_LEFTOVER); }
+        if a != 0 { demand = get(ir_value(a)+IR_VALUE_WEIGHT); }
         if b != 0 && a != b {
-            let right:i64 = get(b+KG_LEFTOVER);
+            let right:i64 = get(ir_value(b)+IR_VALUE_WEIGHT);
             if right == demand { demand = demand+1; }
             else { if right > demand { demand = right; } }
-            if kg_commutes(get(node+KG_OP)) && kg_rank(b) < kg_rank(a) {
-                x = put(node+KG_LEFT,b);
-                x = put(node+KG_RIGHT,a);
+            if kg_commutes(get(ir_addr(node))) && kg_rank(b) < kg_rank(a) {
+                x = put(ir_addr(node)+1,b);
+                x = put(ir_addr(node)+2,a);
             }
         }
-        x = put(node+KG_LEFTOVER,demand);
+        x = put(ir_value(node)+IR_VALUE_WEIGHT,demand);
         var rank:i64 = 1;
         var j:i64 = 0;
         while j < i {
-            if kg_before(kg_node(j),node) { rank = rank+1; }
+            if kg_before((j+1),node) { rank = rank+1; }
             j = j+1;
         }
         j = 0;
         while j < i {
-            let prev:i64 = kg_node(j);
-            if kg_rank(prev) >= rank { x = put(prev+KG_REG,kg_rank(prev)+1); }
+            let prev:i64 = j+1;
+            if kg_rank(prev) >= rank { x = ir_assign(prev,kg_rank(prev)+1); }
             j = j+1;
         }
-        x = put(node+KG_REG,rank);
+        x = ir_assign(node,rank);
         i = i+1;
     }
     return kg_reorder(root,0);
 }
-fn kg_reorder(root:i64,reverse:i64)->i64 {
-    var i:i64 = 0;
-    var x:i64 = 0;
-    while i < get(kg_state()+KG_COUNT) {
-        let p:i64 = kg_node(i);
-        x = put(p+KG_EDGES,0);
-        x = put(p+KG_SEEN,0);
-        x = put(p+KG_PIN,0);
-        x = put(p+KG_REG,-1);
-        x = put(p+KG_LEFTOVER,0);
-        i = i+1;
-    }
-    return kg_schedule(root,reverse);
-}
 
-// Count edges only from reachable definitions. Repeated operands of a
-// single instruction count twice. A loop-invariant child used by a loop
-// is pinned through the whole function, including every tail iteration.
-fn kg_edge(p:i64,pin:bool)->i64 {
-    if p == 0 { return 0; }
-    if pin && kg_uniform(p) {
-        let keep:i64 = put(p+KG_PIN,1);
-    }
-    return put(p+KG_EDGES,get(p+KG_EDGES)+1);
+// Postorder builds the same birth buckets as a block function. A parent
+// link occupies NEXT until the node enters its (single-value) bucket.
+// Each live operation is visited once, even if two uses share its result.
+fn kg_edge(child:i64,time:i64,variant:bool)->i64 {
+    if child == 0 { return 0; }
+    let x:i64 = ir_use(child,time);
+    let end:i64 = ir_value(child)+IR_VALUE_LAST;
+    if variant && kg_uniform(child) { return put(end,N_IR_INSTRUCTIONS); }
+    if get(end) < time { return put(end,time); }
+    return 0;
 }
-// Postorder of the live root, independent of definition order and dead
-// constants. Nodes are interned only after their children, so a node on
-// the active path cannot be visited again. KG_NEXT holds a parent while
-// descending and a schedule link once the node is complete.
-fn kg_schedule(root:i64,reverse:i64)->i64 {
-    var x:i64 = kg_edge(root,true);
-    x = put(root+KG_NEXT,0);
-    var p:i64 = root;
-    var tail:i64 = 0;
+fn kg_reorder(root:i64,reverse:i64)->i64 {
+    var p:i64 = get(C_IR_COUNT);
+    var x:i64 = 0;
+    while p > 0 {
+        x = put(ir_addr(p)+9,0);
+        x = put(ir_value(p)+IR_VALUE_LAST,0);
+        x = ir_assign(p,0);
+        p = p-1;
+    }
+    p = root;
+    x = put(ir_batch(p)+IR_BATCH_NEXT,0);
+    var time:i64 = 0;
     while p != 0 {
-        let phase:i64 = get(p+KG_SEEN);
+        let phase:i64 = ir_place(p);
+        let q:IRInst = ir_node(p);
         if phase < 2 {
-            x = put(p+KG_SEEN,phase+1);
-            var child:i64 = get(p+KG_LEFT);
-            // Scheduling the right subtree first never reverses the instruction.
-            // Only the separate canonicalizer exchanges commutative operands.
-            if (phase != 0) != (reverse == -1 || reverse == p) { child = get(p+KG_RIGHT); }
-            if child != 0 {
-                x = kg_edge(child,!kg_uniform(p));
-                if get(child+KG_SEEN) == 0 {
-                    x = put(child+KG_NEXT,p);
-                    p = child;
-                }
+            x = ir_assign(p,phase+1);
+            var child:i64 = q.left;
+            // Changing traversal never changes the operand order.
+            if (phase != 0) != (reverse == -1 || reverse == p) { child = q.right; }
+            if child != 0 && ir_place(child) == 0 {
+                x = put(ir_batch(child)+IR_BATCH_NEXT,p);
+                p = child;
             }
         } else {
-            let parent:i64 = get(p+KG_NEXT);
-            x = put(p+KG_NEXT,0);
-            if tail == 0 { x = put(kg_state()+KG_FIRST,p); }
-            else { x = put(tail+KG_NEXT,p); }
-            tail = p;
+            time = time+1;
+            let parent:i64 = get(ir_batch(p)+IR_BATCH_NEXT);
+            x = put(ir_batch(time)+IR_BATCH_HEAD,p);
+            x = put(ir_batch(p)+IR_BATCH_NEXT,0);
+            x = put(ir_value(p)+IR_VALUE_BORN,time);
+            x = kg_edge(q.left,time,!kg_uniform(p));
+            x = kg_edge(q.right,time,!kg_uniform(p));
             p = parent;
         }
     }
-    return 0;
+    x = kg_edge(root,N_IR_INSTRUCTIONS,false);
+    return put(kg_state()+KG_LENGTH,time);
 }

@@ -88,12 +88,17 @@ fn hs_word()->i64 {
 // Short mnemonics are their big-endian ASCII spelling. Long operands
 // remain spans into the original UTF-8 source, including embedded escapes.
 fn hs_key()->i64 {
-    var p:i64 = hs_word();
-    let end:i64 = get(C_H_IN);
+    let p:i64 = hs_word();
+    return ascii_key(p,get(C_H_IN));
+}
+fn ascii_key(first:i64,end:i64)->i64 {
+    var p:i64 = first;
     if p < 0 || end-p > 8 { return -1; }
     var k:i64 = 0;
     while p < end {
-        k = (k << 8) | peek(p);
+        let c:i64 = peek(p);
+        if c > 127 { return -1; }
+        k = (k << 8) | c;
         p = p+1;
     }
     return k;
@@ -175,10 +180,6 @@ fn hs_dword(at:i64,v:i64)->i64 {
 fn hs_byte(at:i64, v:i64)->i64 {
     if at < 0 || at > H_LIMIT-4 || v < 0 || v > 255 { return hs_fail(); }
     return hs_dword(at,(output_at(at) & 4294967040) | v);
-}
-fn hs_half(at:i64, v:i64)->i64 {
-    if at < 0 || at > H_LIMIT-4 || v < 0 || v > 65535 { return hs_fail(); }
-    return hs_dword(at,(output_at(at) & 4294901760) | v);
 }
 fn hs_seek(p:i64)->i64 {
     if p < 0 || p > H_LIMIT-4 { return hs_fail(); }

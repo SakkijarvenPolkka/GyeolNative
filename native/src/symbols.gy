@@ -1,14 +1,13 @@
-// Signatures use W_FUNCTIONS words per row in the bounded function table.
-// +0 name, +1 arity, +2 result, +3 brace, +4..11 parameter pairs 0..3,
-// +12..15 existing code metadata, +16..23 parameter pairs 4..7.
-// +24..29 hold one edge-list head, a called bit, and iterative DFS state.
+// The compact signature holds the name, arity, result and body, then
+// the four entry registers, code metadata and graph traversal state.
+// Additional parameter records are billed to the shared token budget.
 fn signature(id: i64) -> i64 {
     if id < 0 || id >= N_FUNCTIONS { return -K_INVALID_ROW; }
     return A_FUNCTIONS + id * W_FUNCTIONS;
 }
 fn formal(base:i64, index:i64)->i64 {
     if index < 4 { return base + 4 + 2 * index; }
-    return base + 8 + 2 * index;
+    return region_row(Region(A_FORMALS,N_FORMALS,W_FORMALS),get(base)/2+index);
 }
 fn binding(slot: i64) -> i64 {
     if slot < 0 || slot >= N_LOCAL_BINDINGS { return -K_INVALID_ROW; }
@@ -55,7 +54,7 @@ fn name_slot(name:i64, space:i64) -> i64 {
     }
     while get(A_FUNCTION_NAMES + index) != 0 {
         let id: i64 = get(A_FUNCTION_NAMES + index) - 1;
-        if is_namespace(space, get(signature(id) + 30)) && same(name, get(signature(id))) { return A_FUNCTION_NAMES + index; }
+        if is_namespace(space, get(signature(id) + 22)) && same(name, get(signature(id))) { return A_FUNCTION_NAMES + index; }
         index = (index + 1) % N_FUNCTION_NAMES;
     }
     return A_FUNCTION_NAMES + index;
@@ -79,7 +78,11 @@ fn find_local(name: i64) -> i64 {
 fn declare(name: i64, ty: i64, mutable: i64) -> i64 {
     if find_local(name) >= 0 { return fail_at(302, name); }
     let count: i64 = get(C_ACTIVE_LOCALS);
-    if count >= 32 { return fail_at(403, name); }
+    if count >= K_HOME_WORDS && !ir_capture() {
+        let space:i64 = reserve_high(count+1-K_HOME_WORDS,name);
+        if space < 0 { return space; }
+    }
+    if count >= N_LOCAL_BINDINGS { return fail_at(410,name); }
     let base: i64 = binding(count);
     var ignored: i64 = put(base, name);
     ignored = put(base + 1, ty);
@@ -149,7 +152,7 @@ fn collect() -> i64 {
         }
         let base: i64 = signature(id);
         ignored = put(base, name);
-        ignored = put(base + 30, space);
+        ignored = put(base + 22, space);
         ignored = put(metadata(id), declaration_start);
         ignored = put(metadata(id) + 1, stable);
         ignored = put(metadata(id) + 2, intent);
@@ -189,11 +192,9 @@ fn collect() -> i64 {
         } else {
             if !take(123) { return missing(); }
             if kernel_mode(here()) != 0 || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
-                if contract != 0 {
-                    let registered:i64 = module_kernel(id);
-                    if registered < 0 { return registered; }
-                }
                 if result_type == 8192 { return fail_at(333, name); }
+                let registered:i64 = module_kernel(id);
+                if registered < 0 { return registered; }
                 ignored = put(C_PACKED_IMAGE, 1);
                 if result_type >= 4 && result_type != K_BYTE_STATUS {
                     ignored = put(C_USE_ARRAYS, 1);
@@ -214,7 +215,7 @@ fn collect() -> i64 {
                 ignored = advance();
             }
         }
-        ignored = put(base + 31, here() - 1);
+        ignored = put(base + 23, here() - 1);
         if get(C_UNIT_COUNT) != 0 && source_index(pos(declaration_start)) != source_index(pos(here() - 1)) {
             return fail_at(316, name - 1);
         }
@@ -239,9 +240,9 @@ fn record_call(target:i64, name:i64)->i64 {
     let at:i64 = auxiliary(name);
     if get(at) != 0 { return 0; }
     let caller:i64 = signature(get(C_ACTIVE_FN));
-    var ignored:i64 = put(at, get(caller + 24) * N_FUNCTIONS + target + 1);
-    ignored = put(caller + 24, name);
-    return put(signature(target) + 25, 1);
+    var ignored:i64 = put(at, get(caller + 16) * N_FUNCTIONS + target + 1);
+    ignored = put(caller + 16, name);
+    return put(signature(target) + 17, 1);
 }
 
 // Iterative DFS consumes no native frames per graph level. Propagate a
@@ -251,29 +252,29 @@ fn needs_guard(root:i64)->bool {
     var base:i64 = root;
     var ignored:i64 = 0;
     while base != 0 {
-        if get(base + 26) == 0 {
-            ignored = put(base + 26, 1);
-            ignored = put(base + 27, get(base + 24));
-            ignored = put(base + 29, 1);
+        if get(base + 18) == 0 {
+            ignored = put(base + 18, 1);
+            ignored = put(base + 19, get(base + 16));
+            ignored = put(base + 21, 1);
         }
-        let edge:i64 = get(base + 27);
+        let edge:i64 = get(base + 19);
         if edge == 0 {
-            ignored = put(base + 26, 2);
-            base = get(base + 28);
+            ignored = put(base + 18, 2);
+            base = get(base + 20);
         } else {
             let link:i64 = get(auxiliary(edge)) - 1;
             let child:i64 = signature(link % N_FUNCTIONS);
-            let color:i64 = get(child + 26);
+            let color:i64 = get(child + 18);
             if color == 1 && (base != child || get(tail_info(link % N_FUNCTIONS)) == 0) { return true; }
             if color == 0 {
-                ignored = put(child + 28, base);
+                ignored = put(child + 20, base);
                 base = child;
             } else {
                 var height:i64 = 0;
-                if child != base { height = get(child + 29)+1; }
+                if child != base { height = get(child + 21)+1; }
                 if height > 256 { return true; }
-                if height > get(base + 29) { ignored = put(base + 29, height); }
-                ignored = put(base + 27, link / N_FUNCTIONS);
+                if height > get(base + 21) { ignored = put(base + 21, height); }
+                ignored = put(base + 19, link / N_FUNCTIONS);
             }
         }
     }
@@ -284,7 +285,7 @@ fn guarded_graph() -> bool {
     var id: i64 = 0;
     while id < get(C_FUNCTION_COUNT) {
         let base:i64 = signature(id);
-        if get(base + 26) == 0 && needs_guard(base) { return true; }
+        if get(base + 18) == 0 && needs_guard(base) { return true; }
         id = id + 1;
     }
     return false;

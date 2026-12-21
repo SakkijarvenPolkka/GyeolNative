@@ -8,7 +8,7 @@ fn loop_jump(list: i64) -> i64 {
     let token: i64 = here();
     if get(C_LOOP_DEPTH) == 0 { return fail_at(314 + list - C_BREAK_HEAD, token); }
     let released:i64 = life_leave(get(C_LOOP_DEPTH));
-    let site: i64 = emit(13, 0);
+    let site: i64 = x64_branch(-1);
     if site < 0 { return fail_at(405, token); }
     var ignored: i64 = put(auxiliary(token), site * 1048576 + get(list));
     ignored = put(list, token);
@@ -63,30 +63,28 @@ fn range_loop() -> i64 {
     let name: i64 = here();
     if !take(1) || !word_is(here(), 21) { return missing(); }
     ignored = advance();
-    let first: i64 = here();
-    ignored = expect_at(first, 1);
-    let lo: i64 = expression(1, 0);
+    let lo: i64 = checked_operand(1,0,0);
     if lo < 0 { return lo; }
-    if lo != 1 { return mismatch(first, 1, lo, 0); }
     if !take(263) { return missing(); }
-    ignored = emit(128, 0);
-    let second: i64 = here();
-    ignored = expect_at(second, 1);
-    let hi: i64 = expression(1, 1);
+    ignored = save_temp(0);
+    let hi: i64 = checked_operand(1,1,0);
     if hi < 0 { return hi; }
-    if hi != 1 { return mismatch(second, 1, hi, 0); }
     let saved: i64 = get(C_ACTIVE_LOCALS);
     let i: i64 = declare(name, 1, 0);
     if i < 0 { return i; }
     let stop: i64 = i + 1;
-    if stop >= 32 { return fail_at(403, name); }
+    if stop >= K_HOME_WORDS {
+        let space:i64 = reserve_high(stop+1-K_HOME_WORDS,name);
+        if space < 0 { return space; }
+    }
     ignored = put(binding(stop), get(C_END_TOKEN));
     ignored = put(binding(stop) + 1, 1);
     ignored = put(binding(stop) + 2, 0);
     ignored = put(C_ACTIVE_LOCALS, stop + 1);
-    ignored = emit(64 + stop, 0);
-    ignored = emit(224, 0);
-    ignored = emit(64 + i, 0);
+    ignored = ir_clear_local(stop);
+    ignored = move_word(local_place(stop),0,true);
+    ignored = restore_temp(0);
+    ignored = move_word(local_place(i),0,true);
     let vector:i64 = emit_schedule(here());
     if vector != 0 {
         ignored = put(C_ACTIVE_LOCALS, saved);
@@ -95,29 +93,29 @@ fn range_loop() -> i64 {
     }
     let accumulator:i64 = accumulator_begin(here());
     if accumulator < 0 { return accumulator; }
-    let initial: i64 = emit(13, 0);
+    let initial: i64 = x64_branch(-1);
     let entry: i64 = pc();
     let body: i64 = loop_body(i,stop,0,here());
     if body < 0 { return body; }
     // i < stop at body entry, hence i + 1 cannot overflow i64.
     let again: i64 = pc();
     if i < 7 {
-        ignored = emit(900 + i, 0);
+        ignored = integer_imm(IR_ADD,reg_home(i),1);
     } else {
-        ignored = emit(32 + i, 0);
-        ignored = emit(1, 1);
-        ignored = emit(4, 0);
-        ignored = emit(64 + i, 0);
+        ignored = move_word(0,local_place(i),true);
+        ignored = x64_movabs(10,1);
+        ignored = integer_rr(IR_ADD,0,10);
+        ignored = move_word(local_place(i),0,true);
     }
     ignored = fix(initial, pc());
     if stop < 7 {
-        ignored = emit(851 + i * 7 + stop, 0);
-        ignored = fix(emit(916, 0), entry);
+        ignored = x64_rr(57,reg_home(i),reg_home(stop));
+        ignored = fix(x64_branch(12), entry);
     } else {
-        ignored = emit(32 + i, 0);
-        ignored = emit(96 + stop, 0);
-        ignored = emit(9, 0);
-        ignored = fix(emit(15, 0), entry);
+        ignored = move_word(0,local_place(i),true);
+        ignored = move_word(10,local_place(stop),true);
+        ignored = x64_compare(IR_LT);
+        ignored = fix(x64_test_branch(5), entry);
     }
     ignored = put(C_ACTIVE_LOCALS, saved);
     let result:i64 = close_loop(again);
@@ -132,28 +130,47 @@ fn assertion() -> i64 {
     var ignored: i64 = put(C_TOKEN_CURSOR, token + 2);
     let first: i64 = here();
     if kind() == 41 { return arity_error(token, 1); }
-    ignored = expect_at(first, 2);
-    let test: i64 = expression(1, 0);
+    let test: i64 = checked_operand(2,0,(token << 32)+ 1);
     if test < 0 { return test; }
-    if test != 2 { return mismatch(first, 2, test, token * 32 + 1); }
     if kind() == 44 { return arity_error(token, 1); }
     if !take(41) || !terminator() { return missing(); }
-    return assertion_guard(emit(15,0),token);
+    return assertion_guard(x64_test_branch(5),token);
 }
 fn assertion_guard(ok:i64,token:i64)->i64 {
-    var ignored:i64 = emit(0, location(pos(token)));
-    ignored = emit(1056, 0);
-    ignored = fix(emit(16, 0), address(12));
+    var ignored:i64 = x64_movabs(0,location(pos(token)));
+    ignored = move_word(1,0,false);
+    ignored = fix(x64_branch(-2), address(12));
     ignored = fix(ok, pc());
     return 0;
 }
 
 fn compound_op(token:i64)->i64 {
-    if token == 265 { return 45; }
-    if token == 266 { return 42; }
-    if token == 267 { return 47; }
-    if token == 268 { return 37; }
-    return 43;
+    // The compound tokens follow the contiguous ADD..REM order.
+    return IR_ADD+token-264;
+}
+
+// A composite store computes and checks its address once. The old word
+// (if any) remains live across arbitrary calls on the right-hand side.
+fn member_update(ty:i64)->i64 {
+    if take(61) { return 0; }
+    if kind() < 264 || kind() > 268 { return fail_at(312,here()); }
+    let op:i64 = compound_op(kind());
+    let x:i64 = advance();
+    if ty != IR_I64 && !(ty == K_F64 && f64_op(op)) { return mismatch(here()-1,IR_I64,ty,0); }
+    return op;
+}
+fn store_operand(op:i64,ty:i64,level:i64)->i64 {
+    let site:i64 = here()-1;
+    var x:i64 = 0;
+    if op != 0 { x = save_temp(level-1); }
+    let rhs:i64 = checked_operand(ty,level,0);
+    if rhs < 0 { return rhs; }
+    if !terminator() { return missing(); }
+    if op != 0 {
+        x = restore_temp(level-1);
+        x = x64_select(IRInst(op,0,0,0,ty),0,10,0,site);
+    }
+    return 0;
 }
 
 // Compound assignment uses the same division checks and i64 wraparound
@@ -161,40 +178,33 @@ fn compound_op(token:i64)->i64 {
 fn compound(slot: i64, name: i64) -> i64 {
     let ty:i64 = get(binding(slot)+1);
     if ty != 1 && !(ty == K_F64 && f64_op(compound_op(kind()))) { return mismatch(name,1,ty,0); }
-    let operator: i64 = here();
     let op:i64 = compound_op(kind());
-    var ignored: i64 = advance();
-    let first: i64 = here();
-    ignored = expect_at(first, ty);
-    if ty == 1 && fast_division(op, slot) {
+    var x:i64 = advance();
+    if ty == IR_I64 && replay_binary(name+1,slot,op) {
         if !terminator() { return missing(); }
-        ignored = emit(64 + slot, 0);
         return 0;
     }
-    if ty == 1 && slot < 7 && (op == 43 || op == 45 || op == 42) {
-        if simple_update(slot, op, first) == 1 { return 0; }
-        if op == 43 {
-            let left:i64 = ir_read(name,slot);
-            let value: i64 = expression(1, 0);
-            if value < 0 { return value; }
-            if value != 1 { return mismatch(first, 1, value, 0); }
-            if !terminator() { return missing(); }
-            ignored = ir_update(slot,op,first,left);
-            ignored = emit(920 + slot, 0);
-            return 0;
-        }
-    }
     let prior:i64 = ir_read(name,slot);
-    ignored = emit(32 + slot, 0);
-    ignored = emit(128, 0);
-    let rhs: i64 = expression(1, 1);
+    // A scalar local cannot be rebound by an expression. Consume the
+    // checked RHS directly when the destination is a saved register.
+    var dst:i64 = 0;
+    var src:i64 = 10;
+    var level:i64 = 1;
+    if ty == IR_I64 && slot < 7 && op <= IR_MUL {
+        dst = local_place(slot);
+        src = 0;
+        level = 0;
+    } else {
+        x = move_word(0,local_place(slot),true);
+        x = save_temp(0);
+    }
+    let rhs:i64 = checked_operand(ty,level,0);
     if rhs < 0 { return rhs; }
-    if rhs != ty { return mismatch(first, ty, rhs, 0); }
-    ignored = ir_update(slot,op,first,prior);
+    if level != 0 { x = restore_temp(0); }
+    x = ir_binary(IRInst(op,prior,get(C_IR_LAST),0,ty),name+1,dst,src,0);
     if !terminator() { return missing(); }
-    ignored = emit(224, 0);
-    ignored = typed_binary(ty,op,pos(operator));
-    ignored = emit(64 + slot, 0);
+    x = ir_store(slot,name);
+    if dst == 0 { x = move_word(local_place(slot),0,true); }
     return 0;
 }
 
@@ -237,11 +247,12 @@ fn tail_transfer()->i64 {
     ignored = owner_checkpoint(false);
     var i:i64 = 0;
     while i < get(base+1) {
-        ignored = emit(224+level+i,0);
-        ignored = emit(64+i,0);
+        var src:i64 = temp_place(level+i);
+        if level < 0 { src = frame_home(-level-i); }
+        ignored = move_word(local_place(i),src,false);
         i = i+1;
     }
-    ignored = fix(emit(13,0),get(C_TAIL_BEGIN));
+    ignored = fix(x64_branch(-1),get(C_TAIL_BEGIN));
     ignored = put(C_TAIL_SITES,get(C_TAIL_SITES)+1);
     ignored = put(C_TAIL_CALL,0);
     return 1;
