@@ -196,9 +196,9 @@ def corrupt(source):
     # verification and fail the reference. A stack write must fail both.
     tree=work/'compiler'
     copy_compiler(tree)
-    path=tree/'src/loop_scalar.gy'
-    original=path.read_bytes()
     pattern=b'if code >= 0 { return x64_rr(code,dst,src); }'
+    path,=(p for p in (tree/'src').glob('*.gy') if pattern in p.read_bytes())
+    original=path.read_bytes()
     check(original.count(pattern)==1,pattern)
     # Also corrupt the optimizer in the opposite direction. A decoder
     # that invokes its evaluator on SUB would now hide the ADD->SUB error.
