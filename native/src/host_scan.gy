@@ -1,0 +1,207 @@
+// Host assembler. Only link_self enters this pass, after the final call to
+// generate. Lexical rows are dead here. Reuse the first 50,000 token words,
+// never a user-controlled pointer or a normal program service.
+// [1024,2048) scalars, [2048,26624) symbols, [27000,43384) relocations,
+// [44000,48096) frame rows, [50000,50602) application template offsets,
+// [50608,50744) SHA-256 verification state for the legacy target table.
+const H_IN = 1024;
+const H_BAD = 1025;
+const H_KIND = 1026;
+const H_OUT = 1027;
+const H_TEXT = 1028;
+const H_CODE = 1029;
+const H_DATA = 1030;
+const H_RVA = 1031;
+const H_END = 1032;
+const H_RELOCS = 1033;
+const H_FRAMES = 1034;
+const H_OPEN = 1035;
+const H_BSS = 1036;
+const H_IMPORTS = 1037;
+const H_IAT = 1038;
+const H_ENTRY = 1039;
+const H_TRAP = 1040;
+const H_UW = 1041;
+const H_LEXICON = 1042;
+const H_OPS = 1043;
+const H_LAYOUT = 1044;
+const H_ABI = 1045;
+const H_ELF_0 = 1046;
+const H_ELF_1 = 1047;
+const H_ELF_2 = 1048;
+const H_PAYLOAD = 1049;
+const H_HEAD = 1050;
+const H_LAST = 1051;
+const H_BLKS = 1052;
+const H_OP_COUNT = 1053;
+const H_EXT = 1054;
+const H_ELF_COUNT = 1055;
+const H_LIMIT = 3145728;
+const H_CORE_RVA = 8388608;
+const H_WORK = 12632064;
+const H_SYMBOLS = 2048;
+const H_FIXUPS = 27000;
+const H_UNWIND = 44000;
+const H_BLOCKS = 50000;
+
+fn hs_fail()->i64 {
+    if get(H_BAD) == 0 {
+        let err:i64 = put(H_BAD,get(H_IN)+1);
+    }
+    return -1;
+}
+
+fn hs_round(n:i64, step:i64)->i64 { return (n+step-1)/step*step; }
+fn hs_skip()->i64 {
+    var p:i64 = get(H_IN);
+    while true {
+        let c:i64 = peek(p);
+        if c == 32 || c == 9 || c == 13 || c == 10 {
+            p = p+1;
+        } else {
+            if c == 35 {
+                while peek(p) >= 0 && peek(p) != 10 { p = p+1; }
+            } else {
+                return p;
+            }
+        }
+    }
+    return p;
+}
+fn hs_word()->i64 {
+    let a:i64 = hs_skip();
+    var b:i64 = a;
+    while peek(b) > 32 { b = b+1; }
+    if a == b { return hs_fail(); }
+    let saved:i64 = put(H_IN,b);
+    return a;
+}
+
+// Short mnemonics are their big-endian ASCII spelling. Long operands
+// remain spans into the original UTF-8 source, including embedded escapes.
+fn hs_key()->i64 {
+    var p:i64 = hs_word();
+    let end:i64 = get(H_IN);
+    if p < 0 || end-p > 8 { return -1; }
+    var k:i64 = 0;
+    while p < end {
+        k = (k << 8) | peek(p);
+        p = p+1;
+    }
+    return k;
+}
+fn hs_num()->i64 {
+    var p:i64 = hs_word();
+    let end:i64 = get(H_IN);
+    if p < 0 { return -1; }
+    let minus:bool = peek(p) == 45;
+    if minus { p = p+1; }
+    if p >= end || end-p > 10 { return hs_fail(); }
+    var n:i64 = 0;
+    while p < end {
+        let c:i64 = peek(p);
+        if !digit(c) { return hs_fail(); }
+        n = n*10+c-48;
+        p = p+1;
+    }
+    if minus { return -n; }
+    return n;
+}
+fn hs_natural(limit:i64)->i64 {
+    let n:i64 = hs_num();
+    if n < 0 || n > limit {
+        let err:i64 = hs_fail();
+        return 0;
+    }
+    return n;
+}
+
+fn hs_same(a:i64, b:i64, n:i64)->bool {
+    var i:i64 = 0;
+    while i < n {
+        if peek(a+i) != peek(b+i) { return false; }
+        i = i+1;
+    }
+    return true;
+}
+fn hs_symbol()->i64 {
+    let a:i64 = hs_word();
+    let n:i64 = get(H_IN)-a;
+    if a < 0 || n <= 0 || n > 128 { return hs_fail(); }
+    var h:i64 = 0;
+    var i:i64 = 0;
+    while i < n {
+        h = (h*131 + peek(a+i)) & 8191;
+        i = i+1;
+    }
+    i = 0;
+    while i < 8192 {
+        let at:i64 = H_SYMBOLS+h*3;
+        if get(at+1) == 0 {
+            var ignored:i64 = put(at,a);
+            ignored = put(at+1,n);
+            return at;
+        }
+        if get(at+1) == n && hs_same(get(at),a,n) { return at; }
+        h = (h+1) & 8191;
+        i = i+1;
+    }
+    return hs_fail();
+}
+fn hs_bind(slot:i64, rva:i64)->i64 {
+    if slot < H_SYMBOLS || slot >= H_SYMBOLS+24576 || get(slot+2) != 0 ||
+       rva < 1 || rva > 2147483647 { return hs_fail(); }
+    return put(slot+2,rva);
+}
+fn hs_lookup(slot:i64)->i64 {
+    if slot < H_SYMBOLS || slot >= H_SYMBOLS+24576 || get(slot+2) == 0 { return hs_fail(); }
+    return get(slot+2);
+}
+
+// The platform exports only a checked little-endian 32-bit read/write pair.
+// Byte patches preserve their neighbors. Every forward cursor is bounded.
+fn hs_dword(at:i64,v:i64)->i64 {
+    if at < 0 || at > H_LIMIT-4 || write_word(at,v) < 0 { return hs_fail(); }
+    return 0;
+}
+fn hs_byte(at:i64, v:i64)->i64 {
+    if at < 0 || at > H_LIMIT-4 || v < 0 || v > 255 { return hs_fail(); }
+    return hs_dword(at,(output_at(at) & 4294967040) | v);
+}
+fn hs_half(at:i64, v:i64)->i64 {
+    if at < 0 || at > H_LIMIT-4 || v < 0 || v > 65535 { return hs_fail(); }
+    return hs_dword(at,(output_at(at) & 4294901760) | v);
+}
+fn hs_seek(p:i64)->i64 {
+    if p < 0 || p > H_LIMIT-4 { return hs_fail(); }
+    return put(H_OUT,p);
+}
+fn hs_align(n:i64)->i64 { return hs_seek(hs_round(get(H_OUT),n)); }
+fn hs_reserve(n:i64)->i64 {
+    let at:i64 = get(H_OUT);
+    if n < 0 || n > H_LIMIT || hs_seek(at+n) < 0 { return hs_fail(); }
+    return at;
+}
+fn hs_b(v:i64)->i64 { return hs_byte(hs_reserve(1),v); }
+fn hs_i(v:i64)->i64 { return hs_dword(hs_reserve(4),v); }
+fn hs_addr()->i64 { return get(H_OUT)-get(H_TEXT)+4096; }
+fn hs_rdata(at:i64)->i64 { return at-get(H_DATA)+get(H_RVA); }
+fn hs_ref(slot:i64)->i64 {
+    let n:i64 = get(H_RELOCS);
+    if n >= 8192 || slot < H_SYMBOLS { return hs_fail(); }
+    var ignored:i64 = put(H_FIXUPS+n*2,hs_reserve(4));
+    ignored = put(H_FIXUPS+n*2+1,slot);
+    return put(H_RELOCS,n+1);
+}
+fn hs_resolve()->i64 {
+    var i:i64 = 0;
+    while i < get(H_RELOCS) {
+        let at:i64 = get(H_FIXUPS+i*2);
+        let dest:i64 = hs_lookup(get(H_FIXUPS+i*2+1));
+        if dest <= 0 || at < get(H_TEXT) || at+4 > get(H_CODE) { return hs_fail(); }
+        let delta:i64 = dest-(4096+at-get(H_TEXT)+4);
+        if delta < -2147483648 || delta > 2147483647 || hs_dword(at,delta) < 0 { return hs_fail(); }
+        i = i+1;
+    }
+    return 0;
+}

@@ -1,0 +1,488 @@
+// Direct x86-64 encoder for GIR1. RAX/R10 are operands. R11, RCX and RDX
+// are scratch. Calls and parallel block edges use the four word registers.
+const GX_RET_PC = 9;
+fn gx_move(dst:i64,src:i64)->i64 {
+    if dst == src { return gx_pc(); }
+    return x64_rr(137,dst,src);
+}
+fn gx_xmm(code:i64,xmm:i64,r:i64)->i64 {
+    if xmm < 2 || xmm > 5 || r < 0 || r > 15 { return x64_byte(-1); }
+    return f64_code(102,72 | (r >> 3),code,192 | (xmm << 3) | (r & 7));
+}
+fn gx_load(id:i64,r:i64)->i64 {
+    let v:GirValue = gir_value(id);
+    if v.fixed != 0 { return hs_lit(r,v.bits); }
+    if v.place < 0 { return hs_mem(HX_LD,r,4,-v.place); }
+    if v.place >= 18 { return gx_xmm(126,v.place-16,r); }
+    if !gir_preserved(v.place) { return x64_byte(-1); }
+    return gx_move(r,v.place);
+}
+fn gx_save(id:i64)->i64 {
+    let dest:i64 = gir_value(id).place;
+    if dest < 0 { return hs_mem(HX_ST,0,4,-dest); }
+    if dest >= 18 { return gx_xmm(110,dest-16,0); }
+    if !gir_preserved(dest) { return x64_byte(-1); }
+    return gx_move(dest,0);
+}
+fn gx_branch(cond:i64)->i64 {
+    var x:i64 = 0;
+    if cond < 0 {
+        if cond == -1 { x = x64_byte(233); } else { x = x64_byte(232); }
+    } else {
+        x = x64_byte(15);
+        x = x64_byte(128+cond);
+    }
+    let space:i64 = hs_reserve(4);
+    return space+4;
+}
+fn gx_patch(site:i64,target:i64)->i64 {
+    if get(C_RESOLVE_PASS) == 0 { return gx_pc(); }
+    if site < get(H_TEXT)+4 || target < get(H_TEXT) || target > get(GX_CODE_END) ||
+       site > gx_pc() || hs_dword(site-4,target-site) < 0 { return hs_fail(); }
+    return gx_pc();
+}
+// A fault without a supplied source span uses a stable operation index.
+// Newlines in the binary representation carry no semantic information.
+fn gx_position(site:i64)->i64 {
+    let origin:i64 = mapped_position(site);
+    if origin != 0 { return origin; }
+    var lo:i64 = 1;
+    var hi:i64 = get(C_GIR_INSNS)+1;
+    while lo < hi {
+        let mid:i64 = (lo+hi)/2;
+        if gir_node(mid).site < site { lo = mid+1; } else { hi = mid; }
+    }
+    return 999*ORIGIN_FILE_SCALE+lo*ORIGIN_SCALE+1;
+}
+fn gx_trap_unless(cond:i64,service:i64,site:i64)->i64 {
+    let ok:i64 = gx_branch(cond);
+    let text:i64 = gx_fault_text(service,site);
+    return gx_patch(ok,gx_pc());
+}
+fn gx_cmp(op:i64)->i64 {
+    var cc:i64 = 4;
+    if op == G_NE { cc = 5; }
+    if op == G_LT { cc = 12; }
+    if op == G_LE { cc = 14; }
+    if op == G_GT { cc = 15; }
+    if op == G_GE { cc = 13; }
+    var x:i64 = x64_rr(57,0,10);
+    x = f64_code(0,0,144+cc,192);
+    return f64_code(0,0,182,192);
+}
+fn gx_multiply(dst:i64,src:i64)->i64 {
+    return f64_code(0,72 | ((dst >> 3) << 2) | (src >> 3),175,192 | ((dst & 7) << 3) | (src & 7));
+}
+fn gx_constant_div(op:i64,divisor:i64)->i64 {
+    if divisor == 1 || divisor == -1 {
+        if op == G_REM { return hs_lit(0,0); }
+        if divisor == -1 { return x64_rr(247,0,3); }
+        return gx_pc();
+    }
+    var x:i64 = gx_move(11,0);
+    var d:i64 = divisor;
+    if d < 0 { d = -d; }
+    if d < 0 {
+        x = hs_lit(10,d);
+        x = gx_cmp(G_EQ);
+    } else {
+        let plan:Reciprocal = reciprocal(d);
+        if plan.power {
+            x = x64_shift(0,7,63);
+            x = x64_shift(0,5,64-plan.shift);
+            x = x64_rr(1,0,11);
+            x = x64_shift(0,7,plan.shift);
+        } else {
+            x = hs_lit(10,plan.multiplier);
+            x = x64_rr(247,10,5);
+            if plan.multiplier < 0 { x = x64_rr(1,2,11); }
+            x = x64_shift(2,7,plan.shift);
+            x = gx_move(0,11);
+            x = x64_shift(0,5,63);
+            x = x64_rr(1,0,2);
+        }
+        if op == G_DIV && divisor < 0 { x = x64_rr(247,0,3); }
+    }
+    if op == G_DIV { return gx_pc(); }
+    x = hs_lit(10,d);
+    x = gx_multiply(0,10);
+    x = x64_rr(41,11,0);
+    return gx_move(0,11);
+}
+fn gx_divide(q:GirNode)->i64 {
+    let rhs:GirValue = gir_value(q.y);
+    if rhs.fixed != 0 && rhs.bits != 0 {
+        if get(C_RESOLVE_PASS) != 0 { let record:i64 = put(C_GIR_DIVIDES,get(C_GIR_DIVIDES)+1); }
+        return gx_constant_div(q.op,rhs.bits);
+    }
+    var x:i64 = x64_rr(133,10,10);
+    x = gx_trap_unless(5,8,q.site);
+    x = x64_rr(131,10,7);
+    x = x64_byte(255);
+    let normal:i64 = gx_branch(5);
+    if q.op == G_DIV { x = x64_rr(247,0,3); } else { x = hs_lit(0,0); }
+    let done:i64 = gx_branch(-1);
+    x = gx_patch(normal,gx_pc());
+    x = x64_byte(72);
+    x = x64_byte(153);
+    x = x64_rr(247,10,7);
+    if q.op == G_REM { x = gx_move(0,2); }
+    return gx_patch(done,gx_pc());
+}
+fn gx_real(op:i64)->i64 {
+    if op == G_ADD { return f64_binary(43); }
+    if op == G_SUB { return f64_binary(45); }
+    if op == G_MUL { return f64_binary(42); }
+    if op == G_DIV { return f64_binary(47); }
+    if op == G_EQ { return f64_binary(257); }
+    if op == G_NE { return f64_binary(258); }
+    if op == G_LT { return f64_binary(60); }
+    if op == G_LE { return f64_binary(259); }
+    if op == G_GT { return f64_binary(62); }
+    if op == G_GE { return f64_binary(260); }
+    var x:i64 = 0;
+    if op == G_NEG {
+        x = hs_lit(10,-9223372036854775807-1);
+        return x64_rr(49,0,10);
+    }
+    if op == G_SQRT {
+        x = f64_code(102,72,110,192);
+        x = f64_code(242,0,81,192);
+        return f64_result();
+    }
+    if op == G_TO_I64 {
+        x = hs_lit(10,1086 << 52);
+        x = f64_registers();
+        x = f64_code(242,72,44,192);
+        x = f64_code(102,0,46,193);
+        x = hs_lit(10,9223372036854775807);
+        x = f64_code(0,73,67,194);
+        // mov r10d,0 preserves PF for the NaN case.
+        x = x64_byte(65); x = x64_byte(186); x = x64_le(0,4);
+        return f64_code(0,73,74,194);
+    }
+    return x64_byte(-1);
+}
+fn gx_integer(q:GirNode)->i64 {
+    let op:i64 = q.op;
+    if op >= G_EQ && op <= G_GE { return gx_cmp(op); }
+    if op == G_ADD { return x64_rr(1,0,10); }
+    if op == G_SUB { return x64_rr(41,0,10); }
+    if op == G_MUL { return gx_multiply(0,10); }
+    if op == G_DIV || op == G_REM { return gx_divide(q); }
+    if op == G_AND { return x64_rr(33,0,10); }
+    if op == G_OR { return x64_rr(9,0,10); }
+    if op == G_XOR { return x64_rr(49,0,10); }
+    if op == G_NOT { return x64_rr(247,0,2); }
+    if op == G_NEG { return x64_rr(247,0,3); }
+    if op == G_TO_I64 { return gx_pc(); }
+    if op == G_TO_U8 {
+        let mask:i64 = x64_rr(129,0,4);
+        return x64_le(255,4);
+    }
+    if op == G_TO_F64 {
+        let cvt:i64 = f64_code(242,72,42,192);
+        return f64_result();
+    }
+    let moved:i64 = gx_move(1,10);
+    if op == G_ROL { return x64_rr(211,0,0); }
+    if op == G_ROR { return x64_rr(211,0,1); }
+    if op == G_SHL { return x64_rr(211,0,4); }
+    if op == G_SHR { return x64_rr(211,0,5); }
+    if op == G_SAR { return x64_rr(211,0,7); }
+    return x64_byte(-1);
+}
+
+// OS-backed byte regions. A pointer is an opaque generation and table offset,
+// never a raw address. Table fields are base, length, live token and freelist link.
+// The first row holds a high-water offset, free head and next generation.
+// Reusing an address or a descriptor cannot revive a released handle.
+fn gx_request(site:i64)->i64 {
+    var x:i64 = 0;
+    if gx_linux() {
+        x = hs_mem(HX_ST,7,4,32); x = hs_mem(HX_ST,6,4,40);
+        x = gx_move(6,0); x = hs_lit(7,0); x = hs_lit(2,3);
+        x = hs_lit(10,34); x = hs_lit(8,-1); x = hs_lit(9,0);
+        x = gx_sys(9);
+        x = hs_mem(HX_LD,7,4,32); x = hs_mem(HX_LD,6,4,40);
+        x = hs_pair(133,0,0); x = gx_trap_unless(15,14,site);
+    } else {
+        x = gx_move(2,0); x = hs_lit(1,0); x = hs_lit(8,12288); x = hs_lit(9,4);
+        x = gx_api(GX_ALLOC);
+        x = hs_pair(133,0,0); x = gx_trap_unless(5,14,site);
+    }
+    return gx_pc();
+}
+fn gx_allocate(site:i64)->i64 {
+    var x:i64 = hs_alu(7,0,GX_DATA_MAX);
+    x = gx_trap_unless(6,11,site);
+    x = hs_mem(HX_ST,0,4,48);
+    // A logical empty allocation still has its own token. No byte is readable.
+    x = hs_pair(133,0,0);
+    let nonempty:i64 = gx_branch(5);
+    x = hs_lit(0,1);
+    x = gx_patch(nonempty,gx_pc());
+    x = gx_request(site);
+    x = hs_mem(HX_LD,10,15,8);
+    x = hs_pair(133,10,10);
+    let recycle:i64 = gx_branch(5);
+    x = hs_mem(HX_LD,10,15,0);
+    x = hs_alu(0,10,GX_CELL);
+    x = hs_alu(7,10,GX_HANDLES*GX_CELL);
+    x = gx_trap_unless(6,14,site);
+    x = hs_mem(HX_ST,10,15,0);
+    let ready:i64 = gx_branch(-1);
+    x = gx_patch(recycle,gx_pc());
+    x = gx_move(11,15); x = hs_pair(1,11,10);
+    x = hs_mem(HX_LD,11,11,24);
+    x = hs_mem(HX_ST,11,15,8);
+    x = gx_patch(ready,gx_pc());
+    x = gx_move(11,15); x = hs_pair(1,11,10);
+    x = hs_mem(HX_ST,0,11,0);
+    x = hs_mem(HX_LD,0,4,48);
+    x = hs_mem(HX_ST,0,11,8);
+    x = hs_mem(HX_LD,0,15,16);
+    x = hs_alu(0,0,GX_GENERATION);
+    x = gx_trap_unless(3,14,site);
+    x = hs_mem(HX_ST,0,15,16);
+    x = hs_pair(9,0,10);
+    return hs_mem(HX_ST,0,11,16);
+}
+fn gx_region(site:i64)->i64 {
+    // Only alloc creates a handle. A load, store or release checks its
+    // generation before dereferencing the base, even through a copied alias.
+    var x:i64 = gx_move(11,0);
+    x = hs_alu(4,11,GX_GENERATION-1);
+    x = hs_pair(1,11,15);
+    x = hs_mem(HX_LD,1,11,16);
+    x = hs_pair(57,0,1);
+    return gx_trap_unless(4,11,site);
+}
+fn gx_release(site:i64)->i64 {
+    var x:i64 = gx_region(site);
+    x = hs_mem(HX_ST,11,4,48);
+    if gx_linux() {
+        x = hs_mem(HX_ST,7,4,32); x = hs_mem(HX_ST,6,4,40);
+        x = hs_mem(HX_LD,7,11,0);
+        x = hs_mem(HX_LD,6,11,8);
+        x = hs_pair(133,6,6);
+        let full:i64 = gx_branch(5);
+        x = hs_lit(6,1);
+        x = gx_patch(full,gx_pc());
+        x = gx_sys(11);
+        x = hs_mem(HX_LD,7,4,32); x = hs_mem(HX_LD,6,4,40);
+        x = hs_pair(133,0,0); x = gx_trap_unless(4,11,site);
+    } else {
+        x = hs_mem(HX_LD,1,11,0); x = hs_lit(2,0); x = hs_lit(8,32768);
+        x = gx_api(GX_RELEASE);
+        x = hs_pair(133,0,0); x = gx_trap_unless(5,11,site);
+    }
+    x = hs_mem(HX_LD,11,4,48);
+    x = hs_lit(0,0);
+    x = hs_mem(HX_ST,0,11,16); x = hs_mem(HX_ST,0,11,0);
+    x = hs_mem(HX_LD,10,15,8); x = hs_mem(HX_ST,10,11,24);
+    x = hs_pair(41,11,15);
+    return hs_mem(HX_ST,11,15,8);
+}
+fn gx_memory(q:GirNode)->i64 {
+    var x:i64 = gx_region(q.site);
+    x = hs_mem(HX_LD,0,11,0);
+    x = hs_mem(HX_LD,11,11,8);
+    // Unsigned offset rejects negative indices. Width is checked using
+    // remaining space so offset+width cannot overflow into a valid range.
+    x = hs_pair(57,10,11);
+    x = gx_trap_unless(2,11,q.site);
+    if q.ty != G_U8 {
+        x = hs_pair(41,11,10);
+        x = hs_alu(7,11,8);
+        x = gx_trap_unless(3,11,q.site);
+    }
+    x = hs_pair(1,0,10);
+    if q.op == G_LD {
+        if q.ty != G_U8 { return hs_mem(HX_LD,0,0,0); }
+        return hs_mem(HX_LD8,0,0,0);
+    }
+    x = gx_load(q.extra,10);
+    if q.ty != G_U8 { return hs_mem(HX_ST,10,0,0); }
+    return hs_mem(HX_ST8,10,0,0);
+}
+fn gx_arg_register(i:i64)->i64 {
+    if i == 0 { return 1; }
+    if i == 1 { return 2; }
+    return i+6;
+}
+fn gx_parameters(block:i64)->i64 {
+    let b:GirBlock = gir_block(block);
+    var i:i64 = 0;
+    var x:i64 = 0;
+    while i < b.count {
+        x = gx_move(0,gx_arg_register(i));
+        x = gx_save(b.params+i);
+        i = i+1;
+    }
+    return gx_pc();
+}
+fn gx_edge(id:i64,call:bool)->i64 {
+    let edge:GirEdge = gir_edge(id);
+    let args:i64 = gir_edge_row(id)+G_EDGE_A;
+    var x:i64 = 0;
+    var i:i64 = 0;
+    // All argument registers are outside the allocation set. Reading all
+    // sources first implements parallel copies without stack staging.
+    while i < edge.count {
+        x = gx_load(get(args+i),gx_arg_register(i));
+        i = i+1;
+    }
+    if call { return gx_go(-2,gir_function(edge.target).address); }
+    x = gx_parameters(edge.target);
+    return gx_go(-1,gir_block(edge.target).address);
+}
+fn gx_instruction(i:i64,q:GirNode)->i64 {
+    let op:i64 = q.op;
+    if q.dest != 0 && gir_value(q.dest).fixed != 0 { return gx_pc(); }
+    var x:i64 = 0;
+    if op == G_CALL {
+        x = gx_edge(i*2,true);
+        return gx_save(q.dest);
+    }
+    if op == G_JMP { return gx_edge(i*2,false); }
+    x = gx_load(q.x,0);
+    if op == G_RET {
+        let fn_slot:i64 = gir_function_row(gir_block(q.block).owner);
+        return gx_patch(gx_branch(-1),get(fn_slot+GX_RET_PC));
+    }
+    if op == G_BR {
+        x = x64_rr(133,0,0);
+        let no:i64 = gx_branch(4);
+        x = gx_edge(i*2,false);
+        x = gx_patch(no,gx_pc());
+        return gx_edge(i*2+1,false);
+    }
+    if q.y != 0 { x = gx_load(q.y,10); }
+    if op == G_FREE { return gx_release(q.site); }
+    if op == G_ST { return gx_memory(q); }
+    if op == G_LD { x = gx_memory(q); }
+    else {
+        if op == G_ALLOC { x = gx_allocate(q.site); }
+        else {
+            if op != G_BITS && op != G_FROMBITS {
+                if q.ty == G_F64 { x = gx_real(op); }
+                else { x = gx_integer(q); }
+            }
+        }
+    }
+    return gx_save(q.dest);
+}
+fn gx_lifted(header:i64)->i64 {
+    let h:GirBlock = gir_block(header);
+    var i:i64 = h.first;
+    let last:i64 = gir_block(h.exit-1).last;
+    while i <= last {
+        let q:GirNode = gir_node(i);
+        if q.lift == header+1 && gx_instruction(i,q) < 0 { return -1; }
+        i = i+1;
+    }
+    return gx_pc();
+}
+fn gx_frame(f:GirFn)->i64 {
+    var mask:i64 = 0;
+    var i:i64 = f.start;
+    while i < f.stop {
+        let r:i64 = gir_value(i).place;
+        if gir_preserved(r) { mask = mask | (1 << r); }
+        i = i+1;
+    }
+    var need:i64 = 0;
+    i = gir_block(f.entry).first;
+    while i <= gir_block(f.limit-1).last {
+        let q:GirNode = gir_node(i);
+        let op:i64 = q.op;
+        if op == G_CALL || op == G_LD || op == G_ST { if need < 32 { need = 32; } }
+        if op == G_ALLOC || op == G_FREE { need = 64; }
+        if (op == G_DIV || op == G_REM) && q.ty == G_I64 && need < 32 {
+            let divisor:GirValue = gir_value(q.y);
+            if divisor.fixed == 0 || divisor.bits == 0 { need = 32; }
+        }
+        i = i+1;
+    }
+    if f.spills != 0 { need = 64+f.spills*8; }
+    return gx_begin(mask,need);
+}
+
+fn gx_function(id:i64,entry:i64)->i64 {
+    let slot:i64 = gir_function_row(id);
+    let f:GirFn = gir_function(id);
+    var x:i64 = 0;
+    if get(C_RESOLVE_PASS) == 0 { x = put(slot+G_FUNCTION_ADDRESS,entry); }
+    else { if f.address != entry { return -1; } }
+    if gx_frame(f) < 0 || gx_parameters(f.entry) < 0 { return -1; }
+    var b:i64 = f.entry;
+    while b < f.limit {
+        let block:GirBlock = gir_block(b);
+        if get(C_RESOLVE_PASS) == 0 { x = put(gir_block_row(b)+G_BLOCK_ADDRESS,gx_pc()); }
+        else { if block.address != gx_pc() { return -1; } }
+        var i:i64 = block.first;
+        while i <= block.last {
+            let q:GirNode = gir_node(i);
+            if i == block.last && q.op == G_JMP && b+1 < f.limit &&
+               gir_block(b+1).exit != 0 && get(C_GIR_HOISTS) != 0 {
+                if gx_lifted(b+1) < 0 { return -1; }
+            }
+            if q.lift == 0 && gx_instruction(i,q) < 0 { return -1; }
+            i = i+1;
+        }
+        b = b+1;
+    }
+    if get(C_RESOLVE_PASS) == 0 { x = put(slot+GX_RET_PC,gx_pc()); }
+    else { if get(slot+GX_RET_PC) != gx_pc() { return -1; } }
+    return gx_end();
+}
+fn gir_generate()->i64 {
+    var x:i64 = put(GX_HEAP,0);
+    var i:i64 = 1;
+    while i <= get(C_GIR_INSNS) {
+        let q:GirNode = gir_node(i);
+        if get(GX_HEAP) == 0 && (q.op == G_ALLOC || q.op == G_FREE) { x = put(GX_HEAP,q.site); }
+        i = i+1;
+    }
+    var start:i64 = 1024;
+    if gx_linux() { start = 256; }
+    x = put(H_TEXT,start);
+    var pass:i64 = 0;
+    var length:i64 = 0;
+    while pass < 2 {
+        x = put(C_RESOLVE_PASS,pass);
+        x = put(H_FRAMES,0);
+        x = put(H_OPEN,0);
+        x = hs_seek(start);
+        if gx_start() < 0 || get(H_BAD) != 0 { return fault(405,0); }
+        i = 0;
+        while i < get(C_FUNCTION_COUNT) {
+            x = hs_align(16);
+            if gx_function(i,gx_pc()) < 0 || get(H_BAD) != 0 { return fault(405,gir_function(i).site); }
+            i = i+1;
+        }
+        if gx_mark(GX_CODE_END) < 0 { return fault(405,0); }
+        if pass == 0 {
+            if gx_linux() { length = gx_elf(); } else { length = gx_pe(); }
+            if length <= 0 || get(H_BAD) != 0 { return fault(405,0); }
+        }
+        pass = pass+1;
+    }
+    x = put(C_ARTIFACT_BYTES,length);
+    return 0;
+}
+fn gir_compile(format:i64)->i64 {
+    if format == 0 || get(C_UNIT_COUNT) != 0 || get(C_QUERY_MODE) > 1 || get(C_HOST_KIND) != 0 {
+        return fault(349,0);
+    }
+    var status:i64 = gir_decode(format);
+    if status < 0 { return status; }
+    status = gir_verify();
+    if status < 0 { return status; }
+    status = gir_allocate();
+    if status < 0 { return status; }
+    if get(C_ARTIFACT_MODE) != 0 { return 0; }
+    return gir_generate();
+}
+

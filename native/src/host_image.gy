@@ -1,0 +1,178 @@
+// PE32+ and static PIE ELF64 are written into a fresh host workspace.
+// Section and segment bounds are independent of the previous executable.
+struct HostSection { name:i64, length:i64, address:i64, size:i64, offset:i64, flags:i64 }
+fn hs_section(i:i64,s:HostSection)->i64 {
+    let p:i64 = 392+i*40;
+    if i < 0 || i > 6 || s.length <= 0 || s.address%4096 != 0 ||
+       s.size%512 != 0 || s.offset%512 != 0 || s.size < 0 { return hs_fail(); }
+    var ignored:i64 = hs_dword(p,s.name);
+    ignored = hs_dword(p+4,s.name >>> 32);
+    ignored = hs_dword(p+8,s.length);
+    ignored = hs_dword(p+12,s.address);
+    ignored = hs_dword(p+16,s.size);
+    ignored = hs_dword(p+20,s.offset);
+    return hs_dword(p+36,s.flags);
+}
+fn hs_pdata(p:i64)->i64 {
+    var i:i64 = 0;
+    var ignored:i64 = 0;
+    var last:i64 = 4096;
+    while i < get(H_FRAMES) {
+        let at:i64 = hs_frame_row(i);
+        if get(at) < last || get(at+1) <= get(at) || get(at+1) > get(H_RVA) { return hs_fail(); }
+        ignored = hs_dword(p+12*i,get(at));
+        ignored = hs_dword(p+12*i+4,get(at+1));
+        ignored = hs_dword(p+12*i+8,get(at+13));
+        last = get(at+1);
+        i = i+1;
+    }
+    return 0;
+}
+fn hs_pe()->i64 {
+    if hs_unwind() < 0 { return hs_fail(); }
+    let code:i64 = get(H_CODE)-1024;
+    let d:i64 = get(H_DATA);
+    let v:i64 = get(H_RVA);
+    let init:i64 = get(H_OUT)-d;
+    let pdata:i64 = hs_align(512);
+    let plen:i64 = (get(H_FRAMES)+1024)*12;
+    let pv:i64 = hs_round(v+init,4096);
+    if hs_reserve(plen) != pdata || hs_pdata(pdata) != 0 { return hs_fail(); }
+    let reloc:i64 = hs_align(512);
+    let rv:i64 = hs_round(pv+plen,4096);
+    let base:i64 = rv+4096;
+    if base+4096 > H_CORE_RVA { return hs_fail(); }
+    var x:i64 = hs_i(v);
+    x = hs_i(12);
+    x = hs_i(40960);
+    let raw:i64 = hs_align(512);
+    var i:i64 = 0;
+    while i < get(H_BSS) {
+        let slot:i64 = HD_VARS+2*i;
+        x = hs_bind(get(slot),base+get(slot+1));
+        i = i+1;
+    }
+    x = hs_dword(0,23117);
+    x = hs_dword(60,128);
+    x = hs_dword(64,1329944903);
+    x = hs_dword(68,1163078988);
+    x = hs_dword(72,925976140);
+    x = hs_dword(128,17744);
+    x = hs_dword(132,34404 | (7 << 16));
+    x = hs_dword(148,240 | (34 << 16));
+    x = hs_dword(152,523 | (1 << 16));
+    x = hs_dword(156,d-1024);
+    x = hs_dword(160,raw-d);
+    x = hs_dword(164,H_CORE_RVA-base+16777216);
+    x = hs_dword(168,get(H_ENTRY));
+    x = hs_dword(172,4096);
+    x = hs_dword(176,1073741824);
+    x = hs_dword(180,1);
+    x = hs_dword(184,4096);
+    x = hs_dword(188,512);
+    x = hs_dword(192,6);
+    x = hs_dword(200,6);
+    x = hs_dword(208,H_WORK+16777216);
+    x = hs_dword(212,1024);
+    x = hs_dword(220,3 | (33120 << 16));
+    x = hs_dword(224,2097152);
+    x = hs_dword(232,4096);
+    x = hs_dword(240,1048576);
+    x = hs_dword(248,4096);
+    x = hs_dword(260,16);
+    x = hs_dword(288,pv);
+    x = hs_dword(292,plen);
+    x = hs_dword(304,rv);
+    x = hs_dword(308,12);
+    // .text, .rdata, .pdata, .reloc, .data, .core and .records
+    x = hs_section(0,HostSection(500236121134,code,4096,d-1024,1024,1610612768));
+    x = hs_section(1,HostSection(107152478073390,init,v,pdata-d,d,1073741888));
+    x = hs_section(2,HostSection(107152478072878,plen,pv,reloc-pdata,pdata,1073741888));
+    x = hs_section(3,HostSection(109330211107374,12,rv,512,reloc,1107296320));
+    x = hs_section(4,HostSection(418564367406,H_CORE_RVA-base,base,0,0,3221225600));
+    x = hs_section(5,HostSection(435711599406,H_WORK-H_CORE_RVA,H_CORE_RVA,0,0,1610612768));
+    x = hs_section(6,HostSection(8314896634767307310,16777216,H_WORK,0,0,3221225600));
+    return raw;
+}
+
+struct HostSegment { address:i64, offset:i64, file:i64, memory:i64, flags:i64 }
+fn hs_segment(i:i64,s:HostSegment)->i64 {
+    if i < 0 || i > 4 || s.file > s.memory || s.file < 0 ||
+       s.address%4096 != s.offset%4096 || s.flags < 4 || s.flags > 6 { return hs_fail(); }
+    let at:i64 = 64+56*i;
+    var x:i64 = hs_dword(at,1);
+    x = hs_dword(at+4,s.flags);
+    x = hs_dword(at+8,s.offset);
+    x = hs_dword(at+16,s.address);
+    x = hs_dword(at+24,s.address);
+    x = hs_dword(at+32,s.file);
+    x = hs_dword(at+40,s.memory);
+    return hs_dword(at+48,4096);
+}
+fn hs_elf()->i64 {
+    let data:i64 = get(H_DATA);
+    let raw:i64 = hs_align(4096);
+    if get(H_BSS) != 0 || get(H_RVA) != data { return hs_fail(); }
+    var x:i64 = hs_dword(0,1179403647);
+    x = hs_dword(4,65794);
+    x = hs_dword(16,3 | (62 << 16));
+    x = hs_dword(20,1);
+    x = hs_dword(24,get(H_ENTRY));
+    x = hs_dword(32,64);
+    x = hs_dword(52,64 | (56 << 16));
+    x = hs_dword(56,6);
+    x = hs_segment(0,HostSegment(0,0,4096,4096,4));
+    x = hs_segment(1,HostSegment(4096,4096,data-4096,data-4096,5));
+    x = hs_segment(2,HostSegment(data,data,raw-data,raw-data,4));
+    x = hs_segment(3,HostSegment(H_CORE_RVA,raw,0,0,5));
+    x = hs_segment(4,HostSegment(H_WORK,0,0,67108864+54525952-H_WORK,6));
+    // PT_GNU_STACK, RW, no executable stack.
+    x = hs_dword(344,1685382481);
+    x = hs_dword(348,6);
+    x = hs_dword(392,16);
+    return raw;
+}
+
+fn hs_source()->i64 { return get(C_HOST_SOURCE); }
+fn hs_target()->i64 { return get(C_HOST_KIND); }
+
+fn hs_select(kind:i64)->i64 {
+    if hs_key() != 1752134516 || hs_num() != kind { return hs_fail(); }
+    if kind == get(H_KIND) {
+        if hs_code() < 0 || hs_literals() < 0 { return hs_fail(); }
+    } else {
+        // An unselected target cannot supply symbols or code.
+        while hs_key() != 28550350175695732 {
+            if get(H_BAD) != 0 { return hs_fail(); }
+        }
+    }
+    return 0;
+}
+fn hs_image()->i64 {
+    let start:i64 = hs_source();
+    let target:i64 = hs_target();
+    if start <= 0 || start >= 4194304 || (target != 1 && target != 2) { return -1; }
+    var i:i64 = H_IN;
+    var x:i64 = 0;
+    while i < H_BLOCKS+602 {
+        x = put(i,0);
+        i = i+1;
+    }
+    x = put(H_IN,start);
+    x = put(H_KIND,target);
+    if target == 1 { x = put(H_TEXT,1024); } else { x = put(H_TEXT,4096); }
+    x = hs_seek(get(H_TEXT));
+    if hs_select(1) < 0 || hs_select(2) < 0 || get(H_BAD) != 0 { return -1; }
+    if hs_targets() < 0 || get(H_BAD) != 0 { return -1; }
+    var raw:i64 = 0;
+    if target == 1 { raw = hs_pe(); } else { raw = hs_elf(); }
+    if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(H_BAD) != 0 { return -1; }
+    if target == 1 { x = hs_dword(672,get(H_FRAMES)); }
+    x = hs_dword(676,get(H_UW));
+    x = hs_dword(680,raw);
+    x = hs_dword(684,H_CORE_RVA);
+    x = hs_dword(688,get(H_TRAP));
+    x = hs_dword(692,12+target);
+    x = hs_dword(696,H_WORK);
+    return raw;
+}

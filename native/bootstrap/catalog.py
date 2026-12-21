@@ -48,6 +48,7 @@ def docs(root=ROOT):
     locked=['docs/language.json','platform/words.txt','platform/sources.txt',
             'bootstrap/arena.py','bootstrap/catalog.py','bootstrap/seed.py','bootstrap/platform13.py','bootstrap/portable.py','linux64/elf.py','bootstrap/report.py','win64/diagnostics.py',
             'win64/cli.py','win64/target.py','win64/runtime.py','linux64/compiler.py','bootstrap/extended.py','bootstrap/localio.py','bootstrap/builder.py','bootstrap/collection.py','linux64/text.py']
+    locked+=['platform/inputs.txt']+(root/'platform/inputs.txt').read_text('ascii').splitlines()
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
     locked+=[p.relative_to(root).as_posix() for p in (root/'driver').glob('*.py')]

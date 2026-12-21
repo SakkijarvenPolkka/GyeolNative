@@ -6,7 +6,7 @@ from pe import build,TEXT
 from target import *
 from cli import cli
 from runtime import runtime
-from self_link import GLOBALS,bridges,link_services,platform_io
+from self_link import GLOBALS,bridges,link_services
 
 def word(data,offset):
     return unpack_from('<I',data,offset)[0]
@@ -46,7 +46,7 @@ def core_layout(obj):
 
 def platform():
     a=Assembler()
-    embed(a); cli(a); runtime(a); bridges(a); platform_io(a); link_services(a)
+    embed(a); cli(a); runtime(a); bridges(a); link_services(a)
     # Compiler functions have a common frame; obtain it from the same ABI
     # definition and verify each ABI byte before creating a single unwind item.
     probe=Assembler()
@@ -56,7 +56,6 @@ def platform():
     probe.end(f)
     assert probe.bytes==PROLOGUE+EPILOGUE
     def prepare(asm,data,external,dirs,pdata):
-        external['platform-sha256']=80
         for n,name in enumerate(EXPORTS.values()): external['guest:'+name]=CORE_RVA+n*8
         info=bytes([1,f.prolog,len(f.unwind)//2,0])+f.unwind
         external['compiler-unwind']=data.put(info+bytes((-len(info))%4),4)
@@ -81,7 +80,7 @@ def platform():
     extra=dict(prepare=prepare,finish=finish,sections=[
         ('.core',CORE_RVA,b'',0x60000020,core_work()-CORE_RVA),
         ('.records',core_work(),b'',0xc0000080,16*1024*1024)])
-    return build(a,'GYEOL-SELF13',4096,GLOBALS,extra)
+    return build(a,'GYEOL-SELF17',4096,GLOBALS,extra)
 
 def link(lib,obj):
     """Independent initial port of src/link.gy for the first generation only."""
@@ -93,7 +92,6 @@ def link(lib,obj):
     assert raw<=3145728 and rva==CORE_RVA
     image=bytearray(lib)+bytearray(length)
     image[:8]=b'MZ'+bytes(6)
-    image[80:112]=sha256(lib).digest()
     total=word(lib,672)
     out=word(lib,492)+total*12
     n,first_entry,lower,traps=core_layout(obj)

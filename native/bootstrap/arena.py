@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import re,json
 ROOT=Path(__file__).resolve().parents[1]
-BASE_END=2169217
+BASE_END=2169227
 EXTRA_FIRST=2173440
 EXTRA_WORDS=6291456+16*32768
 LAST=EXTRA_FIRST+EXTRA_WORDS
@@ -139,6 +139,10 @@ def validate(root=ROOT):
     if (state.A_CONTROL,state.A_TOKENS,state.A_ARRAY_WORDS,state.A_UNITS,
         state.A_TOKEN_OVERFLOW)!=(0,1024,1119488,2169089,EXTRA_FIRST):
         raise ValueError('host ABI displacement mismatch')
+    if (state.A_HOST_UNITS!=state.A_UNITS+state.N_UNITS*state.W_UNITS or
+        state.N_HOST_UNITS!=5 or state.W_HOST_UNITS!=2 or
+        state.A_HOST_UNITS+state.N_HOST_UNITS*state.W_HOST_UNITS!=BASE_END):
+        raise ValueError('internal source rows must follow user units')
     language_limits(state,json.loads((root/'docs/language.json').read_text('utf8'))['limits'])
     for path in (root/'platform/sources.txt').read_text('ascii').splitlines():
         named_access((root/path).read_text('utf8'),path)

@@ -1,0 +1,135 @@
+// Optional source map carried by a generated unit. Offsets in its table
+// are local to the first byte after the table. A FILE is the producer's
+// stable numeric source ID. A reported original span is always half open.
+const ORIGIN_SCALE = 10000000;
+const ORIGIN_FILE_SCALE = 100000000000000;
+const ORIGIN_TAG = 1000;
+struct OriginalSpan { file:i64, start:i64, end:i64 }
+fn origin_row(i:i64)->i64 {
+    return region_row(Region(A_ORIGINS,N_ORIGINS,W_ORIGINS),i);
+}
+fn origin_valid(file:i64,start:i64,end:i64)->bool {
+    return file >= 1 && file <= 65535 && start >= 0 && start < end && end < ORIGIN_SCALE;
+}
+fn origin_add(first:i64,last:i64,source:OriginalSpan)->i64 {
+    let count:i64 = get(C_ORIGIN_COUNT);
+    if count >= N_ORIGINS || first < 0 || first >= last || last > 4194304 ||
+       !origin_valid(source.file,source.start,source.end) { return -1; }
+    if count > 0 && get(origin_row(count-1)+1) > first { return -1; }
+    let at:i64 = origin_row(count);
+    var ignored:i64 = put(at,first);
+    ignored = put(at+1,last);
+    ignored = put(at+2,source.file);
+    ignored = put(at+3,source.start*ORIGIN_SCALE+source.end);
+    return put(C_ORIGIN_COUNT,count+1);
+}
+fn origin_find(offset:i64)->i64 {
+    var lo:i64 = 0;
+    var hi:i64 = get(C_ORIGIN_COUNT);
+    while lo < hi {
+        let mid:i64 = (lo+hi)/2;
+        if get(origin_row(mid)) <= offset { lo = mid+1; }
+        else { hi = mid; }
+    }
+    if lo == 0 { return -1; }
+    let at:i64 = origin_row(lo-1);
+    if offset >= get(at+1) { return -1; }
+    return at;
+}
+fn mapped_position(offset:i64)->i64 {
+    let at:i64 = origin_find(offset);
+    if at < 0 { return 0; }
+    return (get(at+2)+ORIGIN_TAG)*ORIGIN_FILE_SCALE+get(at+3);
+}
+fn origin_report(offset:i64)->i64 {
+    let at:i64 = origin_find(offset);
+    if at < 0 { return put(C_ORIGIN_FILE,0); }
+    let packed:i64 = get(at+3);
+    var ignored:i64 = put(C_ORIGIN_START,packed/ORIGIN_SCALE);
+    ignored = put(C_ORIGIN_END,packed%ORIGIN_SCALE);
+    return put(C_ORIGIN_FILE,get(at+2));
+}
+fn origin_number()->i64 {
+    var p:i64 = get(C_ORIGIN_CURSOR);
+    if peek(p) != 32 { return -1; }
+    p = p+1;
+    if !digit(peek(p)) { return -1; }
+    var v:i64 = 0;
+    while digit(peek(p)) {
+        v = v*10+peek(p)-48;
+        if v >= ORIGIN_SCALE { return -1; }
+        p = p+1;
+    }
+    let next:i64 = put(C_ORIGIN_CURSOR,p);
+    return v;
+}
+fn origin_lf()->i64 {
+    var p:i64 = get(C_ORIGIN_CURSOR);
+    if peek(p) == 13 { p = p+1; }
+    if peek(p) != 10 || separator(p) { return -1; }
+    return put(C_ORIGIN_CURSOR,p+1);
+}
+fn origin_marker(p:i64)->bool {
+    return peek(p) == 47 && peek(p+1) == 47 && peek(p+2) == 37;
+}
+fn origin_boundary(p:i64)->bool {
+    let c:i64 = peek(p);
+    return c < 128 || c >= 192;
+}
+fn origin_unit(first:i64,limit:i64)->i64 {
+    var p:i64 = first;
+    if peek(p) == 239 && peek(p+1) == 187 && peek(p+2) == 191 { p = p+3; }
+    if !origin_marker(p) || peek(p+3) != 103 || peek(p+4) != 121 { return 0; }
+    if peek(p+5) != 49 || peek(p+6) != 32 { return fault(342,p); }
+    var ignored:i64 = put(C_ORIGIN_CURSOR,p+6);
+    let count:i64 = origin_number();
+    let begin:i64 = get(C_ORIGIN_COUNT);
+    if count < 1 || count > N_ORIGINS-begin || origin_lf() < 0 { return fault(342,p); }
+    // Determine the body base before translating any relative rows. Never
+    // read a synthetic separator as part of a preceding unit's map.
+    let table:i64 = get(C_ORIGIN_CURSOR);
+    var body:i64 = table;
+    var lines:i64 = 0;
+    while lines < count {
+        if body >= limit || peek(body) < 0 || !origin_marker(body) { return fault(342,body); }
+        while body < limit && peek(body) >= 0 && peek(body) != 10 { body = body+1; }
+        if body >= limit || peek(body) != 10 || separator(body) { return fault(342,body); }
+        body = body+1;
+        lines = lines+1;
+    }
+    var i:i64 = 0;
+    while i < count {
+        p = get(C_ORIGIN_CURSOR);
+        ignored = put(C_ORIGIN_CURSOR,p+3);
+        let a:i64 = origin_number();
+        let b:i64 = origin_number();
+        let file:i64 = origin_number();
+        let start:i64 = origin_number();
+        let end:i64 = origin_number();
+        if a < 0 || b <= a || body+b > limit || peek(body+b-1) < 0 || origin_lf() < 0 ||
+           !origin_boundary(body+a) || !origin_boundary(body+b) ||
+           origin_add(body+a,body+b,OriginalSpan(file,start,end)) < 0 { return fault(342,p); }
+        i = i+1;
+    }
+    return 0;
+}
+fn origin_tables()->i64 {
+    var ignored:i64 = put(C_ORIGIN_COUNT,0);
+    let n:i64 = get(C_UNIT_COUNT);
+    var i:i64 = 1;
+    while i <= n || (n == 0 && i == 1) {
+        var first:i64 = 0;
+        var limit:i64 = 4194304;
+        if n > 0 { first = get(file_cell(i)); }
+        if i < n { limit = get(file_cell(i+1))-1; }
+        let status:i64 = origin_unit(first,limit);
+        if status < 0 { return status; }
+        i = i+1;
+    }
+    if get(C_ORIGIN_COUNT) > 0 {
+        ignored = put(C_IMAGE_LAYOUT,1);
+        ignored = put(C_EXTENDED_TEXT,1);
+        ignored = put(C_PACKED_IMAGE,1);
+    }
+    return 0;
+}

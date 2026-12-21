@@ -9,7 +9,7 @@ from shutil import copyfile
 import os,json,sys
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'build'
-names=(ROOT/'platform'/'sources.txt').read_text('ascii').splitlines()
+names=(ROOT/'platform'/'sources.txt').read_text('ascii').splitlines()+(ROOT/'platform/inputs.txt').read_text('ascii').splitlines()
 sysroot=Path(os.environ['SystemRoot']); system=sysroot/'System32'
 shell=system/'WindowsPowerShell'/'v1.0'/'powershell.exe'
 def fresh(folder,script):
@@ -41,14 +41,14 @@ def isolated(compiler='gyeol.exe',history='gyeol-history.exe'):
     with TemporaryDirectory(prefix='independent-',dir=BUILD) as d:
         d=Path(d)
         stage=d/'compiler'; out=d/'programs'
-        for n in (stage,out,stage/'platform',stage/'src'): n.mkdir()
-        for n in names+['platform/windows-x64.gyl']: copyfile(ROOT/n,stage/n)
+        for n in (stage,out,stage/'platform',stage/'src',stage/'host'): n.mkdir()
+        for n in names: copyfile(ROOT/n,stage/n)
         copyfile(BUILD/compiler,stage/'cc.exe'); copyfile(BUILD/history,stage/'history.exe')
         for n in ['sum','format','streamtest']: copyfile(ROOT/'examples'/(n+'.gy'),stage/(n+'.gy'))
         # No bootstrap scripts, interpreted source, previous builds or other tools.
         before=sorted(n.relative_to(stage).as_posix() for n in stage.rglob('*') if n.is_file())
-        assert len(before)==len(names)+6
-        assert all(n.endswith(('.exe','.gy','.gyl')) for n in before)
+        assert len(before)==len(names)+5
+        assert all(n.endswith(('.exe','.gy','.gya','.gyt','.txt')) for n in before)
         first=fresh(stage,r"""
 $version=Invoke-GyeolChecked '.\cc.exe' @('--version')
 $null=Invoke-GyeolChecked '.\cc.exe' @('rebuild','-o','one.exe')
@@ -71,7 +71,7 @@ if($restored -ne '55'){throw 'restore failed'}
 if(Get-ChildItem -LiteralPath . -Filter 'gyeol-local-*.exe'){throw 'unclean runner'}
 [ordered]@{absent=$absent;version=$version;sum=$sum;history=$log;verified=$verified;restored=$restored;nativeTests=1} | ConvertTo-Json -Compress
 """)
-        assert first['version']=='0.2.0-preview.16'
+        assert first['version']=='0.2.0-preview.17-dev'
         assert first['verified']=='verified 2 revisions'
         cc=(stage/'cc.exe').read_bytes()
         assert (stage/'one.exe').read_bytes()==cc==(stage/'two.exe').read_bytes()

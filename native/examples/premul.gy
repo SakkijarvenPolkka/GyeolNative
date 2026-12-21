@@ -1,0 +1,24 @@
+@machine_contract {
+    target: x86_64
+    range0: 0 255
+    range1: 0 255
+    range2: 128 128
+    max_bytes: 27
+    max_stack: 0
+    max_branches: 0
+    allow_calls: false
+    allow_spill: false
+    allow_heap: false
+    require_simd: true
+}
+fn premul(rgba:[i64;8], scale:[i64;8], bias:[i64;8])->[i64;8] {
+    asm u16x8 {
+        pmullw xmm0, xmm1
+        paddw xmm0, xmm2
+        movdqa xmm4, xmm0
+        psrlw xmm4, 8
+        paddw xmm0, xmm4
+        psrlw xmm0, 8
+        ret
+    }
+}

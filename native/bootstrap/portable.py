@@ -12,9 +12,6 @@ import argparse,json,os,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/d) for d in ('bootstrap','win64','linux64')]
 from catalog import validate
-from platform13 import platform,link,core_layout
-from compiler import compiler_image
-from target import UNITS
 
 def pair():
     if not __debug__: raise RuntimeError('verification requires assertions')
@@ -26,19 +23,14 @@ def pair():
     env={'PATH':''}
     if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
     with TemporaryDirectory(prefix='portable-',dir=ROOT/'build') as folder:
-        obj=Path(folder)/'compiler-core.exe'
-        # Reuse the compiler's ordinary packed code and function table.
-        # The platform placeholders are regular declarations in this pass.
-        p=subprocess.run([host,'build-many','-o',obj,*UNITS,'--target','windows-x64'],
-                         cwd=ROOT,env=env,input=b'',capture_output=True,timeout=60)
-        if p.returncode or p.stderr or json.loads(p.stdout)!={'ok':True}:
-            raise RuntimeError((p.returncode,p.stdout[:256],p.stderr[:256]))
-        core=obj.read_bytes()
-    core_layout(core)
-    lib=platform()
-    pe=link(lib,core)
-    elf=compiler_image(core)
-    products={'gyeol.exe':pe,'gyeol-linux-x64':elf,'windows-x64.gyl':lib}
+        products={}
+        for target,filename in [('windows-x64','gyeol.exe'),('linux-x64','gyeol-linux-x64')]:
+            out=Path(folder)/filename
+            p=subprocess.run([host,'rebuild','-o',out,'--target',target],
+                             cwd=ROOT,env=env,input=b'',capture_output=True,timeout=120)
+            if p.returncode or p.stderr or json.loads(p.stdout)!={'ok':True}:
+                raise RuntimeError((target,p.returncode,p.stdout[:256],p.stderr[:256]))
+            products[filename]=out.read_bytes()
     if products[name]!=host.read_bytes(): raise ValueError('portable image does not match the native rebuild')
     return products
 

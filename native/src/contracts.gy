@@ -41,7 +41,10 @@ fn proof_query(id:i64)->i64 {
     return 0;
 }
 
-fn emitted_byte(offset:i64)->i64 { return emit(K_FETCH_BYTE,offset); }
+fn emitted_byte(offset:i64)->i64 {
+    if obj_requested() { return output_at(offset) & 255; }
+    return emit(K_FETCH_BYTE,offset);
+}
 
 // Decode the final instruction stream independently of the source form.
 // The accepted instructions have only register operands and imm8 data.
@@ -55,20 +58,20 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
     var eax:bool = false;
     var count:i64 = 0;
     var vectors:i64 = 0;
-    if end <= first || emitted_byte(end-1) != 195 { return fail_at(324,info.name); }
+    if end <= first || emitted_byte(end-1) != 195 { return leaf_reject(id,end-1,65536); }
     let stop:i64 = end-1;
     while at < stop {
-        if at+2 > stop { return fail_at(324,info.name); }
+        if at+2 > stop { return leaf_reject(id,at,count); }
         let a:i64 = emitted_byte(at);
         let b:i64 = emitted_byte(at+1);
         if info.result == 1 {
             if a == 15 {
-                if at+3 > stop || !eax { return fail_at(324,info.name); }
+                if at+3 > stop || !eax { return leaf_reject(id,at,count); }
                 let c:i64 = emitted_byte(at+2);
                 if b == 67 && c == 199 && carry {
                     at = at+3;
                 } else {
-                    if b != 175 || c != 198 { return fail_at(324,info.name); }
+                    if b != 175 || c != 198 { return leaf_reject(id,at,count); }
                     carry = false;
                     at = at+3;
                 }
@@ -83,7 +86,7 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
                             eax = true;
                         } else {
                             if !eax || b != 240 || (a != 1 && a != 41 && a != 33 && a != 9 && a != 49) {
-                                return fail_at(324,info.name);
+                                return leaf_reject(id,at,count);
                             }
                         }
                         carry = false;
@@ -92,23 +95,23 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
                 at = at+2;
             }
         } else {
-            if a != 102 || b != 15 || at+4 > stop { return fail_at(324,info.name); }
+            if a != 102 || b != 15 || at+4 > stop { return leaf_reject(id,at,count); }
             let op:i64 = emitted_byte(at+2);
             let mr:i64 = emitted_byte(at+3);
-            if mr < 192 { return fail_at(324,info.name); }
+            if mr < 192 { return leaf_reject(id,at,count); }
             let reg:i64 = (mr >> 3) & 7;
             let rm:i64 = mr & 7;
-            if rm >= 6 { return fail_at(324,info.name); }
+            if rm >= 6 { return leaf_reject(id,at,count); }
             if op == 113 {
                 if at+5 > stop || (reg != 2 && reg != 4 && reg != 6) || (live & (1 << rm)) == 0 {
-                    return fail_at(324,info.name);
+                    return leaf_reject(id,at,count);
                 }
                 at = at+5;
             } else {
-                if reg >= 6 || vector_opcode(op) < 0 { return fail_at(324,info.name); }
+                if reg >= 6 || vector_opcode(op) < 0 { return leaf_reject(id,at,count); }
                 if op != 239 || reg != rm {
-                    if (live & (1 << rm)) == 0 { return fail_at(324,info.name); }
-                    if op != 111 && (live & (1 << reg)) == 0 { return fail_at(324,info.name); }
+                    if (live & (1 << rm)) == 0 { return leaf_reject(id,at,count); }
+                    if op != 111 && (live & (1 << reg)) == 0 { return leaf_reject(id,at,count); }
                 }
                 live = live | (1 << reg);
                 at = at+4;
@@ -117,13 +120,390 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
         }
         count = count+1;
     }
-    if at != stop || (info.result == 1 && !eax) { return fail_at(324,info.name); }
+    if at != stop || (info.result == 1 && !eax) { return leaf_reject(id,at,count); }
     let fact:LeafProof = LeafProof(end-first,count+1,0,0,0,0,0,vectors);
     var mask:i64 = 0;
     if contract != 0 {
-        if !meets_limits(current_limits(),fact) { return fail_at(324,contract); }
+        if !meets_limits(current_limits(),fact) {
+            if obj_requested() { return obj_budget(id,fact,contract); }
+            return fail_at(324,contract);
+        }
         mask = get(C_CONTRACT_FLAGS);
     }
     let ignored:i64 = save_proof(id,fact,mask);
     return 0;
+}
+
+// Reserve the finite C/C++ keyword and header namespace on both paths.
+// This filter may conservatively reject a hash collision. Symbol equality
+// itself always checks every source byte.
+fn obj_identifier(t:i64)->bool {
+    var p:i64 = pos(t);
+    let limit:i64 = token_end(t);
+    if peek(p) == 95 { return false; }
+    var h:i64 = 0;
+    while p < limit {
+        let c:i64 = peek(p);
+        if c > 127 || (c == 95 && peek(p+1) == 95) { return false; }
+        h = (h*131+c) % 2147483647;
+        p = p+1;
+        if p-pos(t) == 6 && h == 198931850 { return false; }
+    }
+    // alignas alignof and and_eq asm auto
+    if h == 1418356130 || h == 1418357951 || h == 1679127 || h == 1703172417 || h == 1679791 || h == 220087971 { return false; }
+    // bitand bitor bool break case catch
+    if h == 191461761 || h == 1181759733 || h == 222232438 || h == 1201733296 || h == 224240792 || h == 1458273344 { return false; }
+    // char char8_t char16_t char32_t class compl
+    if h == 224358574 || h == 1155268568 || h == 999884245 || h == 1004311783 || h == 1482678393 || h == 1489628198 { return false; }
+    // concept const consteval constexpr constinit const_cast
+    if h == 129341389 || h == 1489645760 || h == 171363015 || h == 171399308 || h == 180219147 || h == 1311489920 { return false; }
+    // continue co_await co_return co_yield decltype default
+    if h == 484342420 || h == 343299764 || h == 1928296101 || h == 937442674 || h == 732807101 || h == 1552886378 { return false; }
+    // delete do double dynamic_cast else enum
+    if h == 992598437 || h == 13211 || h == 1810294288 || h == 1045187365 || h == 228925745 || h == 228960337 { return false; }
+    // explicit export extern false float for
+    if h == 1351822754 || h == 79593727 || h == 88414475 || h == 194154265 || h == 218932406 || h == 1765077 { return false; }
+    // friend goto if inline int long
+    if h == 368953066 || h == 233473551 || h == 13857 || h == 1119601962 || h == 1816431 || h == 244713212 { return false; }
+    // mutable namespace new noexcept not not_eq
+    if h == 1691791053 || h == 714380525 || h == 1901060 || h == 741440596 || h == 1902367 || h == 1055833859 { return false; }
+    // nullptr operator or or_eq private protected
+    if h == 244884891 || h == 1857790359 || h == 14655 || h == 735162539 || h == 1377502375 || h == 2118526118 { return false; }
+    // public register reinterpret_cast requires restrict return
+    if h == 484675713 || h == 1824818456 || h == 30074373 || h == 289175033 || h == 2011804878 || h == 2105317205 { return false; }
+    // short signed sizeof static static_assert static_cast
+    if h == 1890957595 || h == 1031270224 || h == 1073830816 || h == 2109900651 || h == 2108170658 || h == 477454814 { return false; }
+    // struct switch template this thread_local throw
+    if h == 650943 || h == 863900714 || h == 983440846 || h == 262577170 || h == 1757017090 || h == 38024962 { return false; }
+    // true try typedef typeid typename union
+    if h == 262750338 || h == 2005731 || h == 2115846095 || h == 1393164565 || h == 172861266 || h == 345858971 { return false; }
+    // unsigned using virtual void volatile wchar_t
+    if h == 1977746469 || h == 357099288 || h == 1415592927 || h == 267193464 || h == 917503904 || h == 1910730758 { return false; }
+    // while xor xor_eq main size_t ptrdiff_t
+    if h == 921369865 || h == 2073975 || h == 299177727 || h == 246720401 || h == 1073828734 || h == 428366004 { return false; }
+    // NULL __m128i GYEOL_SYSV GYEOL_DEBUG int8_t uint8_t
+    if h == 176819815 || h == 1683486014 || h == 1887038373 || h == 73622320 || h == 1136743851 || h == 1499906925 { return false; }
+    // INT8_MAX UINT8_MAX int16_t uint16_t INT16_MAX UINT16_MAX
+    if h == 117519953 || h == 643499282 || h == 720629965 || h == 1050352425 || h == 1740314045 || h == 1924129440 { return false; }
+    // int32_t uint32_t INT32_MAX UINT32_MAX int64_t uint64_t
+    if h == 725057503 || h == 1054779963 || h == 411882371 || h == 595697766 || h == 731836098 || h == 1061558558 { return false; }
+    // INT64_MAX UINT64_MAX
+    if h == 775234228 || h == 959049623 { return false; }
+    return true;
+}
+fn scalar_emit(op:i64)->i64 {
+    if !obj_requested() { return emit(op,0); }
+    if op == 1169 { return obj_ascii(12736); } // 31c0
+    if op == 1170 { return obj_ascii(10743); } // 29f7
+    if op == 1171 { return obj_ascii(1000391); } // 0f43c7
+    if op == 1172 { return obj_ascii(35320); } // 89f8
+    if op == 1173 { return obj_ascii(35312); } // 89f0
+    if op == 1174 { return obj_ascii(496); } // 01f0
+    if op == 1175 { return obj_ascii(10736); } // 29f0
+    if op == 1176 { return obj_ascii(1028038); } // 0fafc6
+    if op == 1177 { return obj_ascii(8688); } // 21f0
+    if op == 1178 { return obj_ascii(2544); } // 09f0
+    if op == 1179 { return obj_ascii(12784); } // 31f0
+    return obj_abort();
+}
+fn obj_failure(reason:i64,site:i64,at:i64,actual:i64)->i64 {
+    var x:i64 = put(C_ARG_NUMBER,reason);
+    x = put(C_ERROR_FORM,6);
+    x = put(C_SPAN_START,local_offset(pos(site)));
+    x = put(C_SPAN_END,local_offset(token_end(site)));
+    x = put(C_ERROR_NAME,at);
+    x = put(C_ERROR_WIDTH,emitted_byte(at));
+    x = obj_window(at);
+    x = put(C_ACTUAL_TYPE,actual);
+    return fail_at(324,site);
+}
+fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
+    let code:CodeRange = code_range(id);
+    let base:i64 = signature(id);
+    var why:i64 = 3;
+    var actual:i64 = fact.simd;
+    var limit:i64 = 1;
+    var field:i64 = 75;
+    var at:i64 = code.leaf;
+    if fact.bytes > get(C_CONTRACT_BYTES) {
+        why = 1;
+        field = 69;
+        limit = get(C_CONTRACT_BYTES);
+        actual = fact.bytes;
+        at = code.limit-1;
+    } else {
+        if fact.branches > get(C_LIMIT_BRANCHES) {
+            why = 2;
+            field = 71;
+            limit = get(C_LIMIT_BRANCHES);
+            actual = fact.branches;
+            at = get(obj_meta(id)+OBJ_BR_SITE);
+        }
+    }
+    var t:i64 = contract;
+    while t < get(base) && !word_is(t,field) { t = t+1; }
+    if t == get(base) { t = contract; }
+    let x:i64 = put(C_EXPECTED_TYPE,limit);
+    return obj_failure(why,t,at,actual);
+}
+
+// Decode the completed bytes afresh. The typed stream supplies the intended
+// operand identities, stride boundaries and byte spans. No encoder helper
+// or measured instruction count is accepted as evidence.
+fn buf_modrm(at:i64,op:BufferOp)->i64 {
+    let mr:i64 = emitted_byte(at);
+    if (mr & 7) != 7 || mr >= 128 { return -1; }
+    let reg:i64 = (mr >> 3) & 7;
+    if op.dst == BUF_EAX { if reg != 0 { return -1; } }
+    else { if reg != op.dst { return -1; } }
+    if mr < 64 {
+        if op.imm != 0 { return -1; }
+        return at+1;
+    }
+    if op.imm < 1 || op.imm > 63 || op.imm != emitted_byte(at+1) { return -1; }
+    return at+2;
+}
+fn buf_decode_memory(at:i64,op:BufferOp)->i64 {
+    let a:i64 = emitted_byte(at);
+    let b:i64 = emitted_byte(at+1);
+    let c:i64 = emitted_byte(at+2);
+    var width:i64 = 0;
+    var bytes:i64 = 0;
+    var store:bool = false;
+    if op.dst == BUF_EAX {
+        if a == 15 && b == 182 { width = 1; bytes = 2; }
+        if a == 15 && b == 183 { width = 2; bytes = 2; }
+        if a == 139 { width = 4; bytes = 1; }
+        if a == 136 { width = 1; bytes = 1; store = true; }
+        if a == 102 && b == 137 { width = 2; bytes = 2; store = true; }
+        if a == 137 { width = 4; bytes = 1; store = true; }
+    } else {
+        if b != 15 { return -1; }
+        bytes = 3;
+        if a == 243 && (c == 111 || c == 127) { width = 16; store = c == 127; }
+        if a == 102 && (c == 110 || c == 126) { width = 4; store = c == 126; }
+    }
+    if width == 0 || op.src != width || store != (op.kind == BUF_ST) { return -1; }
+    return buf_modrm(at+bytes,op);
+}
+fn buf_decoded_op(prefix:i64,code:i64,reg:i64)->i64 {
+    if prefix == 242 && code == 112 { return 32; }
+    if prefix == 243 && code == 112 { return 33; }
+    if prefix != 102 { return -1; }
+    if code == 113 {
+        if reg == 2 { return 27; }
+        if reg == 4 { return 28; }
+        if reg == 6 { return 29; }
+        return -1;
+    }
+    if code == 115 {
+        if reg == 2 { return 30; }
+        if reg == 6 { return 31; }
+        return -1;
+    }
+    if code == 111 { return BUF_MOVE; }
+    if code == 239 { return BUF_ZERO; }
+    if code == 117 { return BUF_ONES; }
+    if code == 253 { return 13; }
+    if code == 249 { return 14; }
+    if code == 221 { return 15; }
+    if code == 217 { return 16; }
+    if code == 213 { return 17; }
+    if code == 228 { return 18; }
+    if code == 235 { return 19; }
+    if code == 219 { return 20; }
+    if code == 103 { return 21; }
+    if code == 96 { return 22; }
+    if code == 104 { return 23; }
+    if code == 220 { return 24; }
+    if code == 216 { return 25; }
+    if code == 224 { return 26; }
+    return -1;
+}
+fn buf_decode_math(at:i64,op:BufferOp)->i64 {
+    let b:i64 = emitted_byte(at);
+    if op.dst == BUF_EAX {
+        if (output_at(at+1) & 4294967295) != op.imm { return -1; }
+        if (b == 53 && op.kind == BUF_XOR) || (b == 5 && op.kind == BUF_ADD) ||
+           (b == 37 && op.kind == BUF_AND) || (b == 45 && op.kind == BUF_SUB) ||
+           (b == 13 && op.kind == BUF_OR) { return at+5; }
+        return -1;
+    }
+    let mr:i64 = emitted_byte(at+3);
+    if mr < 192 || emitted_byte(at+1) != 15 { return -1; }
+    let reg:i64 = (mr >> 3) & 7;
+    let rm:i64 = mr & 7;
+    let kind:i64 = buf_decoded_op(b,emitted_byte(at+2),reg);
+    if kind < BUF_MOVE || kind != op.kind { return -1; }
+    if kind >= BUF_SHIFT && kind < BUF_SHUFFLE {
+        if rm != op.dst { return -1; }
+    } else {
+        if reg != op.dst || rm != op.src { return -1; }
+    }
+    if kind < BUF_SHIFT { return at+4; }
+    if emitted_byte(at+4) != op.imm { return -1; }
+    return at+5;
+}
+fn buf_branch(at:i64,cc:i64,dest:i64)->bool {
+    if emitted_byte(at) != 15 || emitted_byte(at+1) != cc { return false; }
+    let delta:i64 = (output_at(at+2) << 32) >> 32;
+    return at+6+delta == dest;
+}
+fn buf_matches(at:i64,a:i64,b:i64,c:i64)->bool {
+    return emitted_byte(at) == a && emitted_byte(at+1) == b && emitted_byte(at+2) == c;
+}
+fn buf_guards(code:CodeRange,success:i64,stride:i64,site:i64)->i64 {
+    let start:i64 = code.leaf;
+    let bad:i64 = success+3;
+    if success < start+40 || success+9 != code.limit { return obj_failure(7,site,start,0); }
+    if !buf_matches(start,72,133,246) { return obj_failure(4,site,start,0); }
+    if !buf_branch(start+3,132,success) { return obj_failure(5,site,start+3,0); }
+    if !buf_matches(start+9,72,133,255) { return obj_failure(4,site,start+9,0); }
+    if !buf_branch(start+12,132,bad) { return obj_failure(5,site,start+12,0); }
+    if !buf_matches(start+18,64,246,198) || emitted_byte(start+21) != stride-1 { return obj_failure(4,site,start+18,0); }
+    if !buf_branch(start+22,133,bad) { return obj_failure(5,site,start+22,0); }
+    if !buf_matches(start+28,72,137,249) { return obj_failure(4,site,start+28,0); }
+    if !buf_matches(start+31,72,1,241) { return obj_failure(4,site,start+31,0); }
+    if !buf_branch(start+34,130,bad) { return obj_failure(5,site,start+34,0); }
+    let ret_site:i64 = get(obj_meta(get(C_ACTIVE_FN))+OBJ_RESULT);
+    if emitted_byte(success) != 49 || emitted_byte(success+1) != 192 { return obj_failure(4,ret_site,success,0); }
+    if emitted_byte(success+2) != 195 { return obj_failure(4,ret_site,success+2,0); }
+    if emitted_byte(bad) != 184 || output_at(bad+1) != 1 { return obj_failure(4,ret_site,bad,0); }
+    if emitted_byte(bad+5) != 195 { return obj_failure(4,ret_site,bad+5,0); }
+    return start+40;
+}
+
+fn buf_control(k:i64,at:i64,op:BufferOp)->i64 {
+    let entry:i64 = buf_record(k);
+    let site:i64 = get(entry+BUF_TOKEN);
+    let other:i64 = buf_record(get(entry+BUF_TARGET));
+    let dest:i64 = get(other+BUF_LIMIT);
+    if get(other+BUF_TARGET) != k || get(other+BUF_IMM) != op.imm { return obj_failure(5,site,at,0); }
+    if op.kind == BUF_LOOP {
+        if get(other+BUF_OPCODE) != BUF_NEXT || dest <= at+10 { return obj_failure(5,site,at,0); }
+        if !buf_matches(at,72,131,254) || emitted_byte(at+3) != op.imm { return obj_failure(4,site,at,0); }
+        if !buf_branch(at+4,130,dest) { return obj_failure(5,site,at+4,0); }
+        return at+10;
+    }
+    if get(other+BUF_OPCODE) != BUF_LOOP || dest >= at { return obj_failure(5,site,at,0); }
+    if !buf_matches(at,72,131,199) || emitted_byte(at+3) != op.imm { return obj_failure(4,site,at,0); }
+    if !buf_matches(at+4,72,131,238) || emitted_byte(at+7) != op.imm { return obj_failure(4,site,at+4,0); }
+    if !buf_matches(at+8,72,131,254) || emitted_byte(at+11) != op.imm { return obj_failure(4,site,at+8,0); }
+    if !buf_branch(at+12,131,dest) { return obj_failure(5,site,at+12,0); }
+    return at+18;
+}
+fn obj_verify_buffer(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let code:CodeRange = code_range(id);
+    let info:FunctionInfo = function_info(id);
+    let success:i64 = get(row+OBJ_BODY);
+    let stride:i64 = get(row+OBJ_STRIDE);
+    var at:i64 = buf_guards(code,success,stride,info.name);
+    if at < 0 { return at; }
+    var count:i64 = 13;
+    var branches:i64 = 4;
+    if get(row+OBJ_JUMPS) == 1 { let b1:i64 = put(row+OBJ_BR_SITE,code.leaf+12); }
+    if get(row+OBJ_JUMPS) == 2 { let b2:i64 = put(row+OBJ_BR_SITE,code.leaf+22); }
+    if get(row+OBJ_JUMPS) == 3 { let b3:i64 = put(row+OBJ_BR_SITE,code.leaf+34); }
+    var simd:i64 = 0;
+    var paths:i64 = 0;
+    var active:i64 = 0;
+    var k:i64 = get(row+OBJ_TRACE_FIRST);
+    while k < get(row+OBJ_TRACE_END) {
+        let entry:i64 = buf_record(k);
+        let site:i64 = get(entry+BUF_TOKEN);
+        let op:BufferOp = buf_get(k);
+        if at != get(entry+BUF_OFFSET) || at >= success { return obj_failure(7,site,at,0); }
+        var end:i64 = -1;
+        if op.kind == BUF_LOOP || op.kind == BUF_NEXT {
+            end = buf_control(k,at,op);
+            if end < 0 { return end; }
+            if branches == get(row+OBJ_JUMPS) { let branch:i64 = put(row+OBJ_BR_SITE,end-6); }
+            branches = branches+1;
+            if op.kind == BUF_LOOP {
+                if active != 0 || op.imm < stride || op.imm % stride != 0 { return obj_failure(5,site,at,0); }
+                active = op.imm;
+                count = count+2;
+                if get(entry+BUF_VECTOR) > 0 { paths = paths+1; }
+                else {
+                    if active >= 16 && get(row+OBJ_SIMD) != 0 {
+                        let want:i64 = put(C_EXPECTED_TYPE,1);
+                        return obj_failure(8,site,at,0);
+                    }
+                }
+            } else {
+                if active != op.imm { return obj_failure(5,site,at,0); }
+                active = 0;
+                count = count+4;
+            }
+        } else {
+            if op.kind == BUF_LD || op.kind == BUF_ST {
+                end = buf_decode_memory(at,op);
+                if end < 0 || op.imm+op.src > active { return obj_failure(6,site,at,0); }
+            } else {
+                end = buf_decode_math(at,op);
+                if end < 0 { return obj_failure(4,site,at,0); }
+            }
+            count = count+1;
+            if op.dst != BUF_EAX { simd = simd+1; }
+        }
+        if end != get(entry+BUF_LIMIT) || end <= at { return obj_failure(7,site,at,0); }
+        at = end;
+        k = k+1;
+    }
+    if at != success || active != 0 || branches != 4+2*get(row+OBJ_GROUPS) { return obj_failure(5,info.name,at,0); }
+    if paths == 0 && get(row+OBJ_SIMD) != 0 {
+        let required:i64 = put(C_EXPECTED_TYPE,1);
+        return obj_failure(8,info.name,code.leaf,0);
+    }
+    let fact:LeafProof = LeafProof(code.limit-code.leaf,count,0,branches,0,0,0,simd);
+    if !meets_limits(current_limits(),fact) { return obj_budget(id,fact,get(signature(id)+15)); }
+    var x:i64 = put(row+OBJ_SIMD_LOOP,paths);
+    x = save_proof(id,fact,get(C_CONTRACT_FLAGS));
+    return 0;
+}
+
+// Capture an instruction window only on the terminal error path. The
+// inactive query output is scratch storage for this one JSON diagnostic.
+fn obj_window(at:i64)->i64 {
+    let code:CodeRange = code_range(get(C_ACTIVE_FN));
+    let a:i64 = emitted_byte(at);
+    let b:i64 = emitted_byte(at+1);
+    var kind:i64 = 0;
+    if a == 195 { kind = 1; }
+    if a == 232 { kind = 2; }
+    if a >= 80 && a <= 87 { kind = 3; }
+    if a == 15 && b == 132 { kind = 4; }
+    if a == 15 && b == 133 { kind = 5; }
+    if a == 15 && b == 130 { kind = 6; }
+    if a == 15 && b == 131 { kind = 7; }
+    if a == 72 && b == 131 && emitted_byte(at+2) == 254 { kind = 8; }
+    if a == 72 && b == 133 { kind = 9; }
+    if a == 243 && b == 15 && (emitted_byte(at+2) == 111 || emitted_byte(at+2) == 127) { kind = 10; }
+    if a == 242 && b == 15 && emitted_byte(at+2) == 112 { kind = 11; }
+    if a == 102 && b == 15 && emitted_byte(at+2) == 113 { kind = 12; }
+    var x:i64 = put(C_QUERY_ITEM_TYPE,kind);
+    var i:i64 = 0;
+    while i < 8 && at+i < code.limit {
+        x = put(C_QUERY_NAME+i,emitted_byte(at+i));
+        i = i+1;
+    }
+    return put(C_QUERY_OFFSET,i);
+}
+fn leaf_reject(id:i64,at:i64,count:i64)->i64 {
+    let info:FunctionInfo = function_info(id);
+    if !obj_requested() { return fail_at(324,info.name); }
+    let code:CodeRange = code_range(id);
+    let mode:i64 = kernel_mode(info.body+1);
+    var site:i64 = info.body+4;
+    if mode == 3 { site = site+at-code.leaf; }
+    if mode == 2 {
+        var i:i64 = 0;
+        while i < count && site < get(C_END_TOKEN) && !word_is(site,40) {
+            site = site+4;
+            if tk(site) == 59 { site = site+1; }
+            i = i+1;
+        }
+    }
+    return obj_failure(4,site,at,0);
 }

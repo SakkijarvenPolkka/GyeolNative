@@ -1,0 +1,222 @@
+// A structured region is [header,exit). It has one forward preheader
+// ending in jmp. Every backward edge targets an enclosing header. Other
+// edges cannot enter a loop body or bypass an intervening exit.
+// With those checks, removing back edges gives the physical block order
+// as a topological order. A header dominates all its own back edges.
+fn gir_regions(fn_id:i64)->i64 {
+    let f:GirFn = gir_function(fn_id);
+    var head:i64 = -1;
+    var b:i64 = f.entry;
+    var x:i64 = 0;
+    var mask:i64 = 0;
+    var depth:i64 = 0;
+    while b < f.limit {
+        while head >= 0 && gir_block(head).exit == b {
+            mask = mask & ~(1 << head);
+            depth = depth-1;
+            head = gir_block(head).parent;
+        }
+        let at:i64 = gir_block_row(b);
+        let end:i64 = get(at+G_BLOCK_EXIT);
+        x = put(at+G_BLOCK_PARENT,head);
+        if end != 0 {
+            if b == f.entry || end >= f.limit || (head >= 0 && end >= gir_block(head).exit) {
+                return fault(346,get(at+G_BLOCK_SITE));
+            }
+            head = b;
+            depth = depth+1;
+            mask = mask | (1 << b);
+        }
+        if depth > get(C_GIR_DEPTH) { x = put(C_GIR_DEPTH,depth); }
+        x = put(at+G_BLOCK_DEPTH,depth);
+        x = put(at+G_BLOCK_LOOPS,mask);
+        x = put(at+G_BLOCK_DOM,0);
+        b = b+1;
+    }
+    return 0;
+}
+
+fn gir_use(id:i64,site:i64,b:i64)->i64 {
+    if id <= 0 || id > get(C_GIR_VALUES) { return 0; }
+    let val:GirValue = gir_value(id);
+    let block:GirBlock = gir_block(b);
+    if val.born >= site || (block.dom & (1 << val.block)) == 0 { return 0; }
+    let at:i64 = gir_value_row(id);
+    var n:i64 = block.depth;
+    if n > 8 { n = 8; }
+    var x:i64 = put(at+G_VALUE_WEIGHT,val.weight+(1 << (n*3)));
+    // A dominating value consumed in a loop stays live through the latch
+    // even if there is no textual use after that loop.
+    var live:i64 = site;
+    var mask:i64 = block.loops & ~gir_block(val.block).loops;
+    var j:i64 = 0;
+    while mask != 0 {
+        if (mask & 1) != 0 {
+            let limit:i64 = gir_block(gir_block(j).exit-1).last;
+            if live < limit { live = limit; }
+        }
+        j = j+1;
+        mask = mask >>> 1;
+    }
+    if live > val.last { x = put(at+G_VALUE_LAST,live); }
+    return val.ty;
+}
+
+fn gir_arguments(edge:i64,dst:i64,site:i64,b:i64)->i64 {
+    let target:GirBlock = gir_block(dst);
+    let args:i64 = gir_edge_row(edge);
+    if get(args+G_EDGE_COUNT) != target.count { return 345; }
+    var i:i64 = 0;
+    while i < target.count {
+        let ty:i64 = gir_use(get(args+G_EDGE_A+i),site,b);
+        if ty == 0 { return 344; }
+        if ty != gir_value(target.params+i).ty { return 345; }
+        i = i+1;
+    }
+    return 0;
+}
+
+fn gir_branch(edge:i64,b:i64,site:i64,conditional:bool)->i64 {
+    let src:GirBlock = gir_block(b);
+    let f:GirFn = gir_function(src.owner);
+    let dst:i64 = gir_edge(edge).target;
+    if dst <= f.entry || dst >= f.limit { return 346; }
+    let next:GirBlock = gir_block(dst);
+    let at:i64 = gir_block_row(dst);
+    let entered:i64 = next.loops & ~src.loops;
+    let left:i64 = src.loops & ~next.loops;
+    if entered != 0 && (entered != (1 << dst) || next.exit == 0) { return 346; }
+    if left != 0 {
+        var head:i64 = src.parent;
+        if src.exit != 0 { head = b; }
+        if head < 0 || left != (1 << head) || gir_block(head).exit != dst { return 346; }
+    }
+    var x:i64 = 0;
+    if dst <= b {
+        if next.exit == 0 || b >= next.exit || (src.dom & (1 << dst)) == 0 { return 346; }
+        x = put(at+G_BLOCK_BACK,next.back | (1 << b));
+    } else {
+        if next.exit != 0 {
+            if conditional || dst != b+1 || next.pred != 0 { return 346; }
+            x = put(at+G_BLOCK_PRE,b);
+        }
+        var dom:i64 = src.dom;
+        if next.pred != 0 { dom = dom & next.dom; }
+        x = put(at+G_BLOCK_DOM,dom);
+        x = put(at+G_BLOCK_PRED,next.pred | (1 << b));
+    }
+    return gir_arguments(edge,dst,site,b);
+}
+fn gir_check_call(i:i64,ty:i64,b:i64)->i64 {
+    let callee:i64 = gir_edge(2*i).target;
+    if callee >= get(C_FUNCTION_COUNT) { return 346; }
+    let target:GirFn = gir_function(callee);
+    if target.ty != ty { return 345; }
+    let at:i64 = gir_function_row(gir_block(b).owner)+G_FUNCTION_CALLS;
+    let marked:i64 = put(at,get(at) | (1 << callee));
+    let counted:i64 = put(C_GIR_CALLS,get(C_GIR_CALLS)+1);
+    return gir_arguments(2*i,target.entry,i,b);
+}
+fn gir_check_insn(i:i64)->i64 {
+    let q:GirNode = gir_node(i);
+    let op:i64 = q.op;
+    let t:i64 = q.ty;
+    let b:i64 = q.block;
+    if op == G_IMM {
+        if t == G_PTR { return 347; }
+        if t == G_U8 && (q.extra < 0 || q.extra > 255) { return 345; }
+        return 0;
+    }
+    if op == G_CALL { return gir_check_call(i,t,b); }
+    if op == G_JMP { return gir_branch(i*2,b,i,false); }
+    let a:i64 = gir_use(q.x,i,b);
+    if a == 0 { return 344; }
+    if op == G_RET {
+        if t != a || t != gir_function(gir_block(b).owner).ty { return 345; }
+        return 0;
+    }
+    if op == G_BR {
+        if t != G_I64 || a != G_I64 { return 345; }
+        let first:i64 = gir_branch(i*2,b,i,true);
+        if first != 0 { return first; }
+        return gir_branch(i*2+1,b,i,true);
+    }
+    var right:i64 = 0;
+    if gir_binary(op) {
+        right = gir_use(q.y,i,b);
+        if right == 0 { return 344; }
+    }
+    if op == G_FREE {
+        if t != G_PTR || a != G_PTR { return 347; }
+        return 0;
+    }
+    if op == G_ALLOC {
+        if t != G_PTR || a != G_I64 { return 347; }
+        return 0;
+    }
+    if op == G_LD || op == G_ST {
+        if a != G_PTR || right != G_I64 || t == G_PTR { return 347; }
+        if op == G_ST {
+            let value:i64 = gir_use(q.extra,i,b);
+            if value == 0 { return 344; }
+            if value != t { return 345; }
+        }
+        return 0;
+    }
+    if a == G_PTR || t == G_PTR || right == G_PTR { return 347; }
+    if a != t || (right != 0 && right != t) { return 345; }
+    if op >= G_EQ && op <= G_GE { return 0; }
+    if op == G_TO_I64 && (a == G_F64 || a == G_U8) { return 0; }
+    if (op == G_BITS || op == G_SQRT) && a == G_F64 { return 0; }
+    if (op >= G_ADD && op <= G_DIV) || op == G_NEG {
+        if a == G_I64 || a == G_F64 { return 0; }
+        return 345;
+    }
+    if a == G_I64 && (op == G_ROL || op == G_ROR || (op >= G_REM && op <= G_SHR) ||
+       op == G_TO_F64 || op == G_TO_U8 || op == G_FROMBITS) { return 0; }
+    return 345;
+}
+
+fn gir_verify()->i64 {
+    var f:i64 = 0;
+    var x:i64 = 0;
+    while f < get(C_FUNCTION_COUNT) {
+        let regions:i64 = gir_regions(f);
+        if regions < 0 { return regions; }
+        let unit:GirFn = gir_function(f);
+        var b:i64 = unit.entry;
+        while b < unit.limit {
+            let block:GirBlock = gir_block(b);
+            if b != unit.entry && block.pred == 0 { return fault(346,block.site); }
+            x = put(gir_block_row(b)+G_BLOCK_DOM,block.dom | (1 << b));
+            var i:i64 = block.first;
+            while i <= block.last {
+                let code:i64 = gir_check_insn(i);
+                if code != 0 { return fault(code,gir_node(i).site); }
+                i = i+1;
+            }
+            b = b+1;
+        }
+        b = unit.entry;
+        while b < unit.limit {
+            let verified:GirBlock = gir_block(b);
+            if verified.exit != 0 && verified.back == 0 { return fault(346,verified.site); }
+            b = b+1;
+        }
+        f = f+1;
+    }
+    // Transitive closure of the bounded call graph. This limits stack
+    // use before any executable is built, including indirect recursion.
+    var k:i64 = 0;
+    while k < get(C_FUNCTION_COUNT) {
+        f = 0;
+        while f < get(C_FUNCTION_COUNT) {
+            let row_id:i64 = gir_function_row(f)+G_FUNCTION_CALLS;
+            if (get(row_id) & (1 << k)) != 0 { x = put(row_id,get(row_id) | gir_function(k).calls); }
+            if (get(row_id) & (1 << f)) != 0 { return fault(348,gir_function(f).site); }
+            f = f+1;
+        }
+        k = k+1;
+    }
+    return 0;
+}

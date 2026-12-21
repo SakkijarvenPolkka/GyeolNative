@@ -20,14 +20,15 @@ def source_files():
     if names!=sorted(set(names)) or len({v.casefold() for v in names})!=len(names):
         raise ValueError('duplicate or unsorted distribution manifest')
     required={'LICENSE','README.md','GPT.md','docs/language.json','docs/spec-lock.json',
-              'platform/targets.gyt','platform/distribution.txt','bootstrap/package.py'}
+              'platform/targets.gyt','platform/distribution.txt','platform/inputs.txt','bootstrap/package.py'}
+    required.update((ROOT/'platform'/'inputs.txt').read_text('ascii').splitlines())
     required.update((ROOT/'platform'/'sources.txt').read_text('ascii').splitlines())
     if not required.issubset(names): raise ValueError('incomplete distribution manifest')
     rows={}
     for name in names:
         if name not in {'.gitignore','.gitattributes','LICENSE','README.md','GPT.md','project.py'}:
-            if not re.fullmatch(r'(?:bench|bootstrap|docs|examples|linux64|platform|src|stdlib|tests|win64)/'
-                                r'[A-Za-z0-9][A-Za-z0-9_-]*\.(?:gy|gyt|py|txt|json|md|ebnf|cpp|S)',name):
+            if not re.fullmatch(r'(?:bench|bootstrap|docs|examples|host|linux64|platform|src|stdlib|tests|win64)/'
+                                r'[A-Za-z0-9][A-Za-z0-9_-]*\.(?:gy|gyt|gya|gir|py|txt|json|md|ebnf|c|cpp|S)',name):
                 raise ValueError('disallowed path '+name)
         path=ROOT/name
         if path.resolve()!=path or not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size>2<<20:
@@ -56,14 +57,13 @@ def encode_zip(name,files):
 def packages(source_only=False):
     sources=source_files()
     version=canonical()['version']
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+',version):
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+(?:-dev)?',version):
         raise ValueError('unexpected version')
     payloads={'src':{}}
     if not source_only:
         products=pair()
         payloads['win64']={'native/build/gyeol.exe':products['gyeol.exe'],
-                           'native/build/gyeol-history.exe':history_image(),
-                           'native/platform/windows-x64.gyl':products['windows-x64.gyl']}
+                           'native/build/gyeol-history.exe':history_image()}
         payloads['linux-x64']={'native/build/gyeol-linux-x64':products['gyeol-linux-x64']}
     for platform,extra in payloads.items():
         label='Gyeol-'+version+'-'+platform

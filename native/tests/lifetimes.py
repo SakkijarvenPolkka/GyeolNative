@@ -88,6 +88,33 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
         ('vec x:R;x+=R("")','x[0].s=r','x[0].s')]:
         program='struct R{s:str}\nfn main(){'+prep+';for i in 0..2{let r=read_line();if i==0{'+store+'}else{write('+read+');write(r)}}}'
         test(program,old,old,held)
+    # Numeric record arrays in an outer scope do not retain a row. The
+    # UTF-8 payload is small, but 5*23+8 bytes per row exhausts a 32 MiB arena.
+    numeric='''struct Stats{turns:i64,bytes:i64}
+fn main(){
+    var st:[Stats;4]=[Stats(0,0);4]
+    var n=0
+    while true {
+        let row=read_line()
+        if byte_len(row)==0 { break }
+        let idx=n%4
+        st[idx].turns+=1
+        st[idx].bytes+=byte_len(row)
+        n+=1
+    }
+    for i in 0..4 {print(st[i].turns);print(st[i].bytes)}
+}'''
+    test(numeric,b'0123456789012345678901\n'*300000,b'75000\n1725000\n'*4,
+         {'textLoops':1,'retainingLoops':0,'ownerLoops':0})
+    # A sibling field can still retain a row when the counter is numeric.
+    saved='''struct Saved{turns:i64,row:str}
+fn main(){
+    var st=[Saved(0,"");4]
+    for i in 0..4 {let r=read_line();st[i].turns+=1;st[i].row=r}
+    for j in 0..4 {write(st[j].row)}
+}'''
+    rows=b'zero\nunit\npair\nlast\n'
+    test(saved,rows,rows,held)
     # The matcher tracks resolved effects, including a user function call.
     test('fn line()->str=read_line();fn main(){var sum=0;for i in 0..400000{let t=line();sum+=byte_len(t)}sum}',
          b'0123456789abcdef\n'*400000,b'6800000\n',{'textLoops':1})
@@ -131,6 +158,55 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
     }'''
     inp=b''.join(('key-%d\n'%i).encode() for i in range(2000))
     test(source,inp*50,b'2000\n50\n50\n',{'textLoops':1,'ownerLoops':0})
+    # The old all-or-nothing policy retained 40,000,000 bytes to keep one
+    # header. Pin actual escaping iterations, including continue and break.
+    header=b'header-'+b'X'*92+b'\n'
+    middle=b'middle-'+b'Y'*92+b'\n'
+    tail=b'ending-'+b'Z'*92+b'\n'
+    stream=header+middle*399998+tail
+    test('''fn main(){
+        var title=""
+        var n=0
+        while true {
+            let r=read_line()
+            if byte_len(r)==0 {break}
+            if n==0 {title=r}
+            n+=1
+        }
+        write(title)
+        n
+    }''',stream,header+b'400000\n',held)
+    test('''fn main(){
+        vec kept:str
+        for i in 0..400000 {
+            let r=read_line()
+            if i==0 {kept+=r;continue}
+            if i==200000 {kept+=r}
+            if i==399999 {kept+=r;break}
+        }
+        write(kept[0]);write(kept[1]);write(kept[2])
+    }''',stream,header+middle+tail,held)
+    test('''fn main(){
+        var first=""
+        for i in 0..400 {
+            for j in 0..1000 {
+                let r=read_line()
+                if i==0 && j==0 {first=r;continue}
+                assert(byte_len(str_slice(r,0,3))==3)
+            }
+        }
+        write(first)
+    }''',stream,header,{'textLoops':0,'retainingLoops':2})
+    test('''fn main(){
+        var first=""
+        for i in 0..400000 {
+            vec scratch
+            let r=read_line()
+            scratch+=i
+            if i==0 {first=r}
+        }
+        write(first)
+    }''',stream,header,{'textLoops':0,'retainingLoops':1,'ownerLoops':1})
     # A loop with escaping text is bounded. Never silently reuse that memory.
     test('fn main(){var x="";for i in 0..400000{x=read_line()}write(x)}',
          b'0123456789abcdef\n'*400000,b'',held,'R014')

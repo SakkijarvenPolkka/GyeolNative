@@ -91,7 +91,7 @@ with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
     # The candidate must reject it before an output file can be created.
     tree=w/'variant'; tree.mkdir()
     units=(root/'platform/sources.txt').read_text('ascii').splitlines()
-    if win: units.append('platform/windows-x64.gyl')
+    units.extend((root/'platform/inputs.txt').read_text('ascii').splitlines())
     for path in units:
         (tree/path).parent.mkdir(exist_ok=True)
         copyfile(root/path,tree/path)

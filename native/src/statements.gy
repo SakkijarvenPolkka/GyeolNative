@@ -401,7 +401,19 @@ fn generate_body(expand: i64) -> i64 {
 
 fn parse_program() -> i64 {
     if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
-    var status: i64 = lex();
+    let format:i64 = gir_format();
+    if obj_requested() {
+        if format != 0 || get(C_UNIT_COUNT) > 1 { return fault(350,0); }
+        var parsed:i64 = origin_tables();
+        if parsed < 0 { return parsed; }
+        parsed = lex();
+        if parsed < 0 { return parsed; }
+        return obj_module();
+    }
+    if format != 0 || get(C_ARTIFACT_MODE) != 0 { return gir_compile(format); }
+    var status:i64 = origin_tables();
+    if status < 0 { return status; }
+    status = lex();
     if status < 0 { return status; }
     status = read_modules();
     if status < 0 { return status; }

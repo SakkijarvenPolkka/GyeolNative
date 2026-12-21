@@ -24,7 +24,7 @@ def invoke(cmd,work,code=0):
 
 def variants(work):
     names=(root/'platform/sources.txt').read_text('ascii').splitlines()
-    if win: names.append('platform/windows-x64.gyl')
+    names.extend((root/'platform/inputs.txt').read_text('ascii').splitlines())
     for name in names:
         out=work/name
         out.parent.mkdir(exist_ok=True)
@@ -82,7 +82,7 @@ def release_executable(path):
 def policies(work, profiles):
     """Rebuild each requested compiler with explicit, verified switches."""
     names=(root/'platform/sources.txt').read_text('ascii').splitlines()
-    if win: names.append('platform/windows-x64.gyl')
+    names.extend((root/'platform/inputs.txt').read_text('ascii').splitlines())
     originals={name:(root/name).read_bytes() for name in names}
     trees={}
     for label,switches in profiles.items():

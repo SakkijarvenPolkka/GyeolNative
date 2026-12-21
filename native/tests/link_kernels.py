@@ -1,0 +1,154 @@
+"""Optional C and C++ consumers. Run from the native source tree.
+
+On Windows pass --zig PATH_TO_PORTABLE_ZIG_EXE. The ELF functions are
+included byte for byte in test-only COFF sections. Both the object bytes
+and the final linked code are checked. Linux links the original .o directly.
+This harness, its compiler and the C runtimes never enter a Gyeol rebuild.
+"""
+import argparse, json, os, platform, re, statistics, struct, subprocess, sys
+from hashlib import sha256
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from exports import validate_elf
+from variants import root, cc, win, invoke
+
+def check(ok,msg):
+    if not ok: raise RuntimeError(msg)
+
+def digest(path): return sha256(path.read_bytes()).hexdigest()
+
+def execute(args,ok=True):
+    p=subprocess.run(args,cwd=out,env=env,stdout=subprocess.PIPE,
+                     stderr=subprocess.PIPE,input=b'',timeout=300)
+    if ok: check(p.returncode==0,(args,p.returncode,p.stderr[-1800:]))
+    return p
+
+def verify_linux(file,records):
+    data=file.read_bytes()
+    h=struct.unpack_from('<16sHHIQQQIHHHHHH',data)
+    check(h[0][:7]==b'\x7fELF\x02\x01\x01' and h[1] in (2,3) and h[2]==62,file)
+    sections=[struct.unpack_from('<IIQQQQIIQQ',data,h[6]+i*64) for i in range(h[12])]
+    def raw(s): return data[s[4]:s[4]+s[5]]
+    symbols={}
+    for s in sections:
+        if s[1]!=2: continue
+        names=raw(sections[s[6]])
+        for key,info,other,idx,addr,size in struct.iter_unpack('<IBBHQQ',raw(s)):
+            if 0<idx<len(sections) and info==18 and size:
+                name=names[key:names.index(b'\0',key)].decode('ascii','replace')
+                dst=sections[idx]
+                if (dst[2]&6)==6 and not (dst[2]&1):
+                    start=addr-dst[3]
+                    symbols[name]=raw(dst)[start:start+size]
+    for f in records:
+        check(symbols.get(f['symbol'])==bytes.fromhex(f['hex']),(file,f['symbol']))
+    return len(records)
+
+def verify_win(file,records,pe):
+    data=file.read_bytes()
+    base=struct.unpack_from('<I',data,60)[0]+4 if pe else 0
+    if pe: check(data[base-4:base]==b'PE\0\0',file)
+    machine,n,_,_,_,opt,_=struct.unpack_from('<HHIIIHH',data,base)
+    check(machine==0x8664,file)
+    text=[]
+    for i in range(n):
+        s=struct.unpack_from('<8sIIIIIIHHI',data,base+20+opt+40*i)
+        if s[-1]&0x20000000 and not (s[-1]&0x80000000):
+            text.append(data[s[4]:s[4]+s[3]])
+    for f in records:
+        check(any(bytes.fromhex(f['hex']) in section for section in text),(file,f['symbol']))
+    return len(records)
+
+def artifact(label,source):
+    p=out/(label+'.gy')
+    p.write_bytes(source.encode('ascii'))
+    for verb,ext in [('object','o'),('header','h'),('proof','json')]:
+        invoke([cc,verb,p,'-o',out/(label+'.'+ext)],out)
+    report=json.loads((out/(label+'.json')).read_bytes())
+    obj=out/(label+'.o')
+    validate_elf(obj.read_bytes(),report)
+    if win:
+        lines=['.text']
+        for f in report['exports']:
+            name=f['symbol']
+            check(re.fullmatch('[a-zA-Z][a-zA-Z0-9_]*',name),name)
+            lines+=['.p2align 4','.globl '+name,name+':',
+                    '.incbin "%s.o",%d,%d'%(label,f['offset'],f['proof']['bytes'])]
+        (out/(label+'.S')).write_bytes(('\n'.join(lines)+'\n').encode('ascii'))
+        execute(cmd+['-target','x86_64-windows-gnu','-c',label+'.S','-o',label+'.obj'])
+        verify_win(out/(label+'.obj'),report['exports'],False)
+    return report['exports']
+
+def consume(name,source,inputs,debug=False):
+    groups=[r for x in inputs for r in records[x]]
+    is_cpp=source.suffix=='.cpp'
+    flags=['-O3','-msse2','-mno-avx','-std='+('c++17' if is_cpp else 'c11'),'-I.']
+    if debug: flags+=['-DGYEOL_DEBUG']
+    result={}
+    for windows in ([True,False] if win else [False]):
+        target='x86_64-windows-gnu' if windows else 'x86_64-linux-musl'
+        suffix='.obj' if windows else '.o'
+        exe=out/(name+('.exe' if windows else '-linux'))
+        unit=name+'-caller'+suffix
+        if zig:
+            compiler=cmd+['-target',target]
+            cpu=['-mcpu=x86_64']
+        else:
+            compiler=['c++' if is_cpp else 'cc']
+            cpu=['-march=x86-64']
+        execute(compiler+flags+cpu+['-c',source,'-o',unit])
+        libs=['-lpsapi'] if windows and name=='rgba' else []
+        execute(compiler+[unit]+[x+suffix for x in inputs]+libs+['-o',exe])
+        if windows: matched=verify_win(exe,groups,True)
+        else: matched=verify_linux(exe,groups)
+        meta=dict(codeMatches=matched,sha256=digest(exe),executed=windows==win)
+        if windows==win:
+            data=json.loads(execute([exe]).stdout)
+            if debug:
+                failed=execute([exe,'out-of-range'],False)
+                check(failed.returncode in (-4,0xc000001d,-1073741795),('unexpected debug status',failed.returncode))
+                data['debugTrap']=True
+            result.update(data)
+        result['windows' if windows else 'linux']=meta
+    return result
+
+if __name__=='__main__':
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--zig',type=Path,required=win)
+    cli.add_argument('--out',type=Path,required=True)
+    opts=cli.parse_args()
+    out=opts.out.resolve()
+    out.mkdir(exist_ok=False,parents=True)
+    zig=opts.zig.resolve() if opts.zig else None
+    env=os.environ.copy()
+    cmd=[zig,'cc'] if zig else ['cc']
+    if zig:
+        for variable,folder in [('ZIG_GLOBAL_CACHE_DIR','global-cache'),('ZIG_LOCAL_CACHE_DIR','local-cache'),
+                                ('TEMP','tmp'),('TMP','tmp')]:
+            local=out.parent/folder
+            local.mkdir(exist_ok=True)
+            env[variable]=str(local)
+    compiler=execute(cmd+['--version']).stdout.decode().splitlines()[0]
+    src=(root/'examples/premul.gy').read_text('ascii')
+    wrong=src.replace('fn premul(','fn premul_bad(').replace('psrlw xmm4, 8','psrlw xmm4, 9')
+    expr=(root/'examples/premul_expr.gy').read_text('ascii')
+    row=(root/'examples/premultiply_rgba8.gy').read_text('ascii')
+    widths=(root/'examples/widths.gy').read_text('ascii')
+    records={'leaf3':artifact('leaf3',src+wrong+expr),'rgba8':artifact('rgba8',row),
+             'widths':artifact('widths',widths)}
+    leaf=consume('leaf',root/'tests/check_leaf.cpp',['leaf3'],True)
+    widths=consume('width',root/'tests/check_width.c',['widths','rgba8'])
+    rgba=consume('rgba',root/'bench/rgba.cpp',['rgba8'])
+    g=rgba['gyeolTicks']; c=rgba['intrinsicTicks']; hz=rgba['frequency']
+    med=statistics.median
+    check(len(g)==len(c)==len(rgba['order'])==32 and sum(rgba['order'])==16,rgba)
+    summary=dict(host=platform.system(),cpu=platform.processor(),isa='x86-64 SSE2',
+        flags='-O3 -msse2 -mno-avx',callerCompiler=compiler,seedSHA256=digest(cc),
+        objects={n:digest(out/(n+'.o')) for n in records},leaf=leaf,widths=widths,rgba=rgba,
+        gyeolMedianMs=1000*med(g)/hz,cppMedianMs=1000*med(c)/hz,medianRatio=med(g)/med(c),
+        pairedRatio=med(x/y for x,y in zip(g,c)),payloadGBperSecond=rgba['frameBytes']*hz/med(g)/1e9)
+    (out/'measurements.json').write_bytes((json.dumps(summary,indent=2)+'\n').encode('ascii'))
+    print(json.dumps(dict(ok=True,leafErrors=leaf['asmErrors'],mutant=leaf['mutantErrors'],
+        expressionErrors=leaf['exprErrors'],widthTests=widths['cWidthCases'],rgbaErrors=rgba['mismatches'],
+        debugTrap=leaf['debugTrap'],native=summary['host'],linuxMatched=rgba['linux']['codeMatches'],
+        linuxRan=rgba['linux']['executed'],ratio=summary['medianRatio'])))

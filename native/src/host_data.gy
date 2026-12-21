@@ -1,0 +1,412 @@
+// Target data describes application runtimes. No compiler instructions or
+// complete compiler image are read here. Delta ranges are relative to the
+// current block and never to the output address space.
+const HD_STR = 1952807028;
+const HD_BYTES = 422944466291;
+const HD_WIDE = 2003395685;
+const HD_HEX = 6841720;
+const HD_VIRTUAL = 33329987552895340;
+const HD_BSS = 6452083;
+const HD_GATE = 1734440037;
+const HD_SHAPE = 495672455269;
+const HD_BLOCK = 422726034283;
+const HD_AT = 24948;
+const HD_FILL = 1718185068;
+const HD_OP = 28528;
+const HD_EXTEND = 111568023285348;
+const HD_ELF = 6646886;
+const HD_DONE = 1685024357;
+const HD_STRIDE = 176;
+const HD_ROWS = 302;
+const HD_EXTRA = 704;
+const HD_VARS = 1120;
+
+fn hs_hex(at:i64,limit:i64)->i64 {
+    let a:i64 = hs_word();
+    let len:i64 = get(H_IN)-a;
+    if a < 0 || len < 2 || (len & 1) != 0 || len/2 > limit { return hs_fail(); }
+    var j:i64 = 0;
+    while j < len {
+        let value:i64 = hs_hex_pair(a+j);
+        if hs_byte(at+j/2,value) < 0 { return hs_fail(); }
+        j = j+2;
+    }
+    return len/2;
+}
+fn hs_literals()->i64 {
+    if hs_imports() < 0 { return hs_fail(); }
+    var k:i64 = hs_key();
+    var ignored:i64 = 0;
+    while k == HD_STR || k == HD_WIDE || k == HD_BYTES || k == HD_HEX {
+        let slot:i64 = hs_symbol();
+        if k != HD_STR { ignored = hs_align(8); }
+        if hs_bind(slot,hs_rdata(get(H_OUT))) < 0 { return hs_fail(); }
+        if k == HD_HEX {
+            let size:i64 = hs_hex(get(H_OUT),64);
+            if size <= 0 || hs_reserve(size) < 0 { return hs_fail(); }
+        } else {
+            if hs_string(k == HD_WIDE) < 0 { return hs_fail(); }
+        }
+        k = hs_key();
+    }
+    while k == HD_VIRTUAL || k == HD_BSS {
+        let slot:i64 = hs_symbol();
+        let value:i64 = hs_natural(134217728);
+        if k == HD_BSS {
+            let n:i64 = get(H_BSS);
+            if n >= 64 || value > 4088 || get(H_KIND) != 1 { return hs_fail(); }
+            ignored = put(HD_VARS+2*n,slot);
+            ignored = put(HD_VARS+2*n+1,value);
+            ignored = put(H_BSS,n+1);
+        } else {
+            if hs_bind(slot,value) < 0 { return hs_fail(); }
+        }
+        k = hs_key();
+    }
+    if k != 435644822137 { return hs_fail(); }
+    ignored = put(H_ENTRY,hs_lookup(hs_symbol()));
+    ignored = put(H_TRAP,hs_lookup(hs_symbol()));
+    var i:i64 = 1;
+    while i <= 25 {
+        if hs_key() != HD_GATE || hs_num() != i { return hs_fail(); }
+        let addr:i64 = hs_lookup(hs_symbol());
+        if addr < 4096 || addr >= get(H_RVA) { return hs_fail(); }
+        ignored = hs_dword(704+4*i,addr);
+        i = i+1;
+        if i == 18 { i = 22; }
+    }
+    if hs_key() != 127961611920755 { return hs_fail(); }
+    i = 0;
+    while i < 7 {
+        ignored = put(H_LEXICON+i,hs_symbol());
+        i = i+1;
+    }
+    if hs_key() != 28550350175695732 { return hs_fail(); }
+    return 0;
+}
+fn hs_table(name:i64)->i64 {
+    let pos:i64 = hs_align(8);
+    if hs_bind(get(name),hs_rdata(pos)) < 0 { return hs_fail(); }
+    return put(name,pos);
+}
+fn hs_words()->i64 {
+    let abi:i64 = hs_table(H_ABI);
+    let length:i64 = get(file_cell(2))-1;
+    if length != 1538 || hs_reserve(length) < 0 { return hs_fail(); }
+    var ignored:i64 = 0;
+    var i:i64 = 0;
+    while i < length {
+        ignored = hs_byte(abi+i,peek(i));
+        i = i+1;
+    }
+    let first:i64 = hs_table(H_LEXICON);
+    if first <= 0 || hs_reserve(144*32) < 0 { return hs_fail(); }
+    i = 0;
+    while i < 144 {
+        let p:i64 = hs_word();
+        let n:i64 = get(H_IN)-p;
+        if p < 0 || n == 0 || n >= 32 { return hs_fail(); }
+        var j:i64 = 0;
+        while j < n {
+            ignored = hs_byte(first+i*32+j,peek(p+j));
+            j = j+1;
+        }
+        i = i+1;
+    }
+    return 0;
+}
+
+fn hs_copy(dst:i64,src:i64,bytes:i64)->i64 {
+    if bytes < 0 || src < get(H_LAYOUT) || src+bytes > dst || dst+bytes > get(H_OUT) { return hs_fail(); }
+    var i:i64 = 0;
+    var ignored:i64 = 0;
+    while i+4 <= bytes {
+        ignored = hs_dword(dst+i,output_at(src+i));
+        i = i+4;
+    }
+    while i < bytes {
+        ignored = hs_byte(dst+i,output_at(src+i) & 255);
+        i = i+1;
+    }
+    return 0;
+}
+fn hs_new_block()->i64 {
+    let id:i64 = hs_num();
+    let bytes:i64 = hs_natural(H_LIMIT);
+    let base:i64 = hs_num();
+    if id != get(H_BLKS)-1 || id < -1 || id >= 298 || bytes < 1 || base < -1 ||
+       (base >= 0 && base >= id) { return hs_fail(); }
+    let p:i64 = hs_reserve(bytes);
+    if p < 0 { return hs_fail(); }
+    if id >= 0 {
+        let header:i64 = get(H_LAYOUT)+id*HD_STRIDE;
+        if output_at(header) != p-get(H_LAYOUT) || output_at(header+8) > bytes { return hs_fail(); }
+    }
+    var ignored:i64 = put(H_HEAD,p);
+    ignored = put(H_LAST,p+bytes);
+    ignored = put(H_BLOCKS+2*(id+1),p);
+    ignored = put(H_BLOCKS+2*(id+1)+1,bytes);
+    ignored = put(H_BLKS,id+2);
+    if base >= 0 {
+        let prev:i64 = H_BLOCKS+2*(base+1);
+        var n:i64 = get(prev+1);
+        if bytes < n { n = bytes; }
+        return hs_copy(p,get(prev),n);
+    }
+    return 0;
+}
+fn hs_patch(k:i64)->i64 {
+    let at:i64 = get(H_HEAD)+hs_natural(H_LIMIT);
+    let room:i64 = get(H_LAST)-at;
+    if room <= 0 || get(H_HEAD) < get(H_LAYOUT) { return hs_fail(); }
+    if k == HD_AT { return hs_hex(at,room); }
+    let bytes:i64 = hs_natural(room);
+    let src:i64 = hs_word();
+    if bytes <= 0 || src < 0 || get(H_IN)-src != 2 { return hs_fail(); }
+    let value:i64 = hs_hex_pair(src);
+    if value < 0 { return hs_fail(); }
+    var i:i64 = 0;
+    let word:i64 = value*16843009;
+    while i+4 <= bytes {
+        let four:i64 = hs_dword(at+i,word);
+        i = i+4;
+    }
+    while i < bytes {
+        let one:i64 = hs_byte(at+i,value);
+        i = i+1;
+    }
+    return 0;
+}
+fn hs_opcode()->i64 {
+    let id:i64 = hs_natural(K_OP_COUNT-1);
+    let at:i64 = get(H_OPS)+32*id;
+    if (output_at(at) & 255) != 0 { return hs_fail(); }
+    let n:i64 = hs_hex(at+1,31);
+    if n <= 0 || hs_byte(at,n) < 0 { return hs_fail(); }
+    return put(H_OP_COUNT,get(H_OP_COUNT)+1);
+}
+
+fn hs_extra(k:i64)->i64 {
+    let id:i64 = hs_num();
+    let size:i64 = hs_natural(131072);
+    if size < 1024 { return hs_fail(); }
+    if k == HD_EXTEND {
+        if id != 298+2*get(H_EXT) || id > 300 || get(H_ELF_COUNT) != 0 { return hs_fail(); }
+        let off:i64 = get(H_LAYOUT)+id*HD_STRIDE;
+        var v:i64 = get(H_OUT)-get(H_LAYOUT);
+        var j:i64 = 0;
+        while j < 44 {
+            if j != 0 { v = hs_natural(134217728); }
+            let a:i64 = hs_dword(off+4*j,v);
+            let b:i64 = hs_dword(off+HD_STRIDE+4*j,v);
+            j = j+1;
+        }
+        let extended:i64 = put(H_EXT,get(H_EXT)+1);
+    } else {
+        if get(H_EXT) != 2 || id != get(H_ELF_COUNT) || id > 2 { return hs_fail(); }
+        if (id == 0 && size != 39360) || (id > 0 && size != 57344) { return hs_fail(); }
+        if hs_table(H_ELF_0+id) < 0 { return hs_fail(); }
+        let count:i64 = put(H_ELF_COUNT,id+1);
+    }
+    let begin:i64 = put(H_HEAD,hs_reserve(size));
+    return put(H_LAST,begin+size);
+}
+fn hs_targets()->i64 {
+    if hs_words() < 0 || hs_key() != 126892144473398 { return hs_fail(); }
+    let expected:i64 = hs_word();
+    if expected < 0 || get(H_IN)-expected != 64 { return hs_fail(); }
+    if hs_table(H_OPS) < 0 || hs_reserve(K_OP_COUNT*32) < 0 { return hs_fail(); }
+    let table:i64 = hs_table(H_LAYOUT);
+    if table <= 0 || hs_reserve(HD_ROWS*HD_STRIDE) < 0 { return hs_fail(); }
+    var i:i64 = 0;
+    while i < 298 {
+        if hs_key() != HD_SHAPE || hs_num() != i { return hs_fail(); }
+        var j:i64 = 0;
+        while j < 44 {
+            var val:i64 = hs_natural(134217728);
+            if j == 0 { val = val+HD_EXTRA; }
+            if j == 1 && val > 4259840 { return hs_fail(); }
+            if j == 41 && ((i < 240 && val != 0) || (i >= 240 && val != 4195328)) { return hs_fail(); }
+            let cell:i64 = hs_dword(table+HD_STRIDE*i+j*4,val);
+            j = j+1;
+        }
+        i = i+1;
+    }
+    var k:i64 = hs_key();
+    while k != HD_DONE {
+        var status:i64 = -1;
+        if k == HD_BLOCK { status = hs_new_block(); }
+        if k == HD_AT || k == HD_FILL { status = hs_patch(k); }
+        if k == HD_OP { status = hs_opcode(); }
+        if k == HD_EXTEND || k == HD_ELF { status = hs_extra(k); }
+        if status < 0 || get(H_BAD) != 0 { return hs_fail(); }
+        k = hs_key();
+    }
+    if get(H_BLKS) != 299 || get(H_OP_COUNT) != 1193 || get(H_EXT) != 2 ||
+       get(H_ELF_COUNT) != 3 || peek(hs_skip()) >= 0 { return hs_fail(); }
+    i = 0;
+    while i < HD_ROWS {
+        let row_id:i64 = table+i*HD_STRIDE;
+        if (output_at(table+output_at(row_id)) & 65535) != 23117 { return hs_fail(); }
+        i = i+1;
+    }
+    return hv_check(expected);
+}
+
+// Verify the SHA-256 declared by the legacy application table. The original
+// directory has 298 rows. Four extension rows are inserted by hs_targets.
+// Work in that original byte order without allocating another image.
+const HV_K = 50608;
+const HV_W = 50672;
+const HV_H = 50736;
+const HV_MASK = 4294967295;
+const HV_BASE_SIZE = 2059704;
+const HV_OP_SIZE = 35904;
+fn hv_init()->i64 {
+    var x:i64 = 0;
+    x = put(HV_K+0,1116352408);
+    x = put(HV_K+1,1899447441);
+    x = put(HV_K+2,3049323471);
+    x = put(HV_K+3,3921009573);
+    x = put(HV_K+4,961987163);
+    x = put(HV_K+5,1508970993);
+    x = put(HV_K+6,2453635748);
+    x = put(HV_K+7,2870763221);
+    x = put(HV_K+8,3624381080);
+    x = put(HV_K+9,310598401);
+    x = put(HV_K+10,607225278);
+    x = put(HV_K+11,1426881987);
+    x = put(HV_K+12,1925078388);
+    x = put(HV_K+13,2162078206);
+    x = put(HV_K+14,2614888103);
+    x = put(HV_K+15,3248222580);
+    x = put(HV_K+16,3835390401);
+    x = put(HV_K+17,4022224774);
+    x = put(HV_K+18,264347078);
+    x = put(HV_K+19,604807628);
+    x = put(HV_K+20,770255983);
+    x = put(HV_K+21,1249150122);
+    x = put(HV_K+22,1555081692);
+    x = put(HV_K+23,1996064986);
+    x = put(HV_K+24,2554220882);
+    x = put(HV_K+25,2821834349);
+    x = put(HV_K+26,2952996808);
+    x = put(HV_K+27,3210313671);
+    x = put(HV_K+28,3336571891);
+    x = put(HV_K+29,3584528711);
+    x = put(HV_K+30,113926993);
+    x = put(HV_K+31,338241895);
+    x = put(HV_K+32,666307205);
+    x = put(HV_K+33,773529912);
+    x = put(HV_K+34,1294757372);
+    x = put(HV_K+35,1396182291);
+    x = put(HV_K+36,1695183700);
+    x = put(HV_K+37,1986661051);
+    x = put(HV_K+38,2177026350);
+    x = put(HV_K+39,2456956037);
+    x = put(HV_K+40,2730485921);
+    x = put(HV_K+41,2820302411);
+    x = put(HV_K+42,3259730800);
+    x = put(HV_K+43,3345764771);
+    x = put(HV_K+44,3516065817);
+    x = put(HV_K+45,3600352804);
+    x = put(HV_K+46,4094571909);
+    x = put(HV_K+47,275423344);
+    x = put(HV_K+48,430227734);
+    x = put(HV_K+49,506948616);
+    x = put(HV_K+50,659060556);
+    x = put(HV_K+51,883997877);
+    x = put(HV_K+52,958139571);
+    x = put(HV_K+53,1322822218);
+    x = put(HV_K+54,1537002063);
+    x = put(HV_K+55,1747873779);
+    x = put(HV_K+56,1955562222);
+    x = put(HV_K+57,2024104815);
+    x = put(HV_K+58,2227730452);
+    x = put(HV_K+59,2361852424);
+    x = put(HV_K+60,2428436474);
+    x = put(HV_K+61,2756734187);
+    x = put(HV_K+62,3204031479);
+    x = put(HV_K+63,3329325298);
+    x = put(HV_H+0,1779033703);
+    x = put(HV_H+1,3144134277);
+    x = put(HV_H+2,1013904242);
+    x = put(HV_H+3,2773480762);
+    x = put(HV_H+4,1359893119);
+    x = put(HV_H+5,2600822924);
+    x = put(HV_H+6,528734635);
+    x = put(HV_H+7,1541459225);
+    return 0;
+}
+fn hv_word(pos:i64,last:i64)->i64 {
+    if pos == HV_BASE_SIZE+HV_OP_SIZE { return 2147483648; }
+    if pos == last-4 { return (HV_BASE_SIZE+HV_OP_SIZE)*8; }
+    if pos > HV_BASE_SIZE+HV_OP_SIZE { return 0; }
+    var word:i64 = 0;
+    if pos < 298*HD_STRIDE {
+        word = output_at(get(H_LAYOUT)+pos);
+        if pos%HD_STRIDE == 0 { word = word-HD_EXTRA; }
+    } else {
+        if pos < HV_BASE_SIZE { word = output_at(get(H_LAYOUT)+HD_EXTRA+pos); }
+        else { word = output_at(get(H_OPS)+pos-HV_BASE_SIZE); }
+    }
+    return ((word & 255) << 24) | ((word & 65280) << 8) | ((word >>> 8) & 65280) | (word >>> 24);
+}
+fn hv_block(first:i64,last:i64)->i64 {
+    var a:i64 = get(HV_H);
+    var b:i64 = get(HV_H+1);
+    var c:i64 = get(HV_H+2);
+    var d:i64 = get(HV_H+3);
+    var e:i64 = get(HV_H+4);
+    var f:i64 = get(HV_H+5);
+    var g:i64 = get(HV_H+6);
+    var h:i64 = get(HV_H+7);
+    var i:i64 = 0;
+    var x:i64 = 0;
+    while i < 64 {
+        var w:i64 = 0;
+        let pos:i64 = HV_W+i;
+        if i < 16 { w = hv_word(first+i*4,last); }
+        else {
+            let u:i64 = get(pos-15);
+            let v:i64 = get(pos-2);
+            let s0:i64 = ((u >>> 7) | (u << 25)) ^ ((u >>> 18) | (u << 14)) ^ (u >>> 3);
+            let s1:i64 = ((v >>> 17) | (v << 15)) ^ ((v >>> 19) | (v << 13)) ^ (v >>> 10);
+            w = (get(pos-16)+s0+get(pos-7)+s1) & HV_MASK;
+        }
+        x = put(pos,w);
+        let big_e:i64 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        let big_a:i64 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        let t1:i64 = h+big_e+((e & f) ^ ((~e) & g))+get(HV_K+i)+w;
+        let t2:i64 = big_a+((a & b) ^ (a & c) ^ (b & c));
+        h = g; g = f; f = e; e = (d+t1) & HV_MASK;
+        d = c; c = b; b = a; a = (t1+t2) & HV_MASK;
+        i = i+1;
+    }
+    x = put(HV_H+0,(get(HV_H+0)+a) & HV_MASK);
+    x = put(HV_H+1,(get(HV_H+1)+b) & HV_MASK);
+    x = put(HV_H+2,(get(HV_H+2)+c) & HV_MASK);
+    x = put(HV_H+3,(get(HV_H+3)+d) & HV_MASK);
+    x = put(HV_H+4,(get(HV_H+4)+e) & HV_MASK);
+    x = put(HV_H+5,(get(HV_H+5)+f) & HV_MASK);
+    x = put(HV_H+6,(get(HV_H+6)+g) & HV_MASK);
+    x = put(HV_H+7,(get(HV_H+7)+h) & HV_MASK);
+    return 0;
+}
+fn hv_check(expected:i64)->i64 {
+    var x:i64 = hv_init();
+    let end:i64 = hs_round(HV_BASE_SIZE+HV_OP_SIZE+9,64);
+    var p:i64 = 0;
+    while p < end {
+        x = hv_block(p,end);
+        p = p+64;
+    }
+    p = 0;
+    while p < 32 {
+        let value:i64 = (get(HV_H+p/4) >>> (24-(p%4)*8)) & 255;
+        if value != hs_hex_pair(expected+p*2) { return hs_fail(); }
+        p = p+1;
+    }
+    return 0;
+}
+

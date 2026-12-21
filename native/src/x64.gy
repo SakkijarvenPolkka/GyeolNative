@@ -1,6 +1,10 @@
 // Private compiler encoder. The emission gate bounds-checks both byte
 // value and remaining function capacity. No user opcode bypasses a verifier.
-fn x64_byte(b:i64)->i64 { return emit(K_APPEND_BYTE, b); }
+fn x64_byte(b:i64)->i64 {
+    if obj_requested() { return obj_b(b); }
+    if get(C_GIR_FORMAT) != 0 { return hs_b(b); }
+    return emit(K_APPEND_BYTE, b);
+}
 
 // REX.W and register ModRM, r/m operand first. A group instruction
 // supplies its three-bit extension in the reg field.
@@ -65,4 +69,159 @@ fn x64_shape(words:i64, header:i64)->i64 {
     if words < 1 || words > 2049 || header < 0 || header >= words { return x64_byte(-1); }
     let loaded:i64 = emit(1,words | (header << 32));
     return x64_mem(137,10,0,32);
+}
+
+// x86-64 System V, RDI holds the next byte, RSI the remaining length.
+// Branch displacements are relative to the end of an instruction.
+fn buf_jcc(cc:i64)->i64 {
+    var x:i64 = obj_b(15);
+    x = obj_b(cc);
+    return obj_word(0);
+}
+fn buf_bind(rel:i64,target:i64)->i64 {
+    if rel < OBJ_TEXT || rel+4 > obj_at() || target < OBJ_TEXT || target > obj_at() { return obj_abort(); }
+    return obj_put(rel,target-rel-4);
+}
+fn buf_sse_code(k:i64)->i64 {
+    if k == 10 { return 111; } // movdqa
+    if k == 11 { return 239; } // pxor
+    if k == 12 { return 117; } // pcmpeqw
+    if k == 13 { return 253; } // paddw
+    if k == 14 { return 249; } // psubw
+    if k == 15 { return 221; } // paddusw
+    if k == 16 { return 217; } // psubusw
+    if k == 17 { return 213; } // pmullw
+    if k == 18 { return 228; } // pmulhuw
+    if k == 19 { return 235; } // por
+    if k == 20 { return 219; } // pand
+    if k == 21 { return 103; } // packuswb
+    if k == 22 { return 96; } // punpcklbw
+    if k == 23 { return 104; } // punpckhbw
+    if k == 24 { return 220; } // paddusb
+    if k == 25 { return 216; } // psubusb
+    if k == 26 { return 224; } // pavgb
+    if k == 27 { return 113; } // psrlw
+    if k == 28 { return 113; } // psraw
+    if k == 29 { return 113; } // psllw
+    if k == 30 { return 115; } // psrlq
+    if k == 31 { return 115; } // psllq
+    if k == 32 { return 112; } // pshuflw
+    if k == 33 { return 112; } // pshufhw
+    return -1;
+}
+fn buf_shift_group(k:i64)->i64 {
+    if k == 27 || k == 30 { return 2; }
+    if k == 28 { return 4; }
+    return 6;
+}
+fn buf_sse(op:BufferOp)->i64 {
+    var prefix:i64 = 102;
+    if op.kind == 32 { prefix = 242; }
+    if op.kind == 33 { prefix = 243; }
+    var x:i64 = obj_b(prefix);
+    x = obj_b(15);
+    x = obj_b(buf_sse_code(op.kind));
+    if op.kind >= BUF_SHIFT && op.kind < BUF_SHUFFLE {
+        x = obj_b(192+8*buf_shift_group(op.kind)+op.dst);
+    } else {
+        x = obj_b(192+8*op.dst+op.src);
+    }
+    if op.kind >= BUF_SHIFT { x = obj_b(op.imm); }
+    return x;
+}
+fn buf_mem_code(op:BufferOp)->i64 {
+    let write:bool = op.kind == BUF_ST;
+    var x:i64 = 0;
+    var modrm:i64 = 7;
+    if op.imm > 0 { modrm = 71; }
+    if op.dst == BUF_EAX {
+        if write {
+            if op.src == 2 { x = obj_b(102); }
+            if op.src == 1 { x = obj_b(136); } else { x = obj_b(137); }
+        } else {
+            if op.src == 4 { x = obj_b(139); }
+            else {
+                x = obj_b(15);
+                x = obj_b(181+op.src);
+            }
+        }
+    } else {
+        modrm = modrm+8*op.dst;
+        if op.src == 16 {
+            x = obj_ascii(62223);
+            if write { x = obj_b(127); } else { x = obj_b(111); }
+        } else {
+            x = obj_ascii(26127);
+            if write { x = obj_b(126); } else { x = obj_b(110); }
+        }
+    }
+    x = obj_b(modrm);
+    if op.imm > 0 { x = obj_b(op.imm); }
+    return x;
+}
+fn buf_arithmetic(op:BufferOp)->i64 {
+    if op.kind >= BUF_MOVE { return buf_sse(op); }
+    if op.kind < BUF_XOR { return buf_mem_code(op); }
+    var x:i64 = 0;
+    if op.kind == BUF_XOR { x = obj_b(53); }
+    if op.kind == BUF_ADD { x = obj_b(5); }
+    if op.kind == BUF_AND { x = obj_b(37); }
+    if op.kind == BUF_SUB { x = obj_b(45); }
+    if op.kind == BUF_OR { x = obj_b(13); }
+    return obj_word(op.imm);
+}
+fn buf_emit_loop(k:i64,op:BufferOp)->i64 {
+    let row:i64 = buf_record(k);
+    var x:i64 = 0;
+    if op.kind == BUF_LOOP {
+        x = obj_ascii(4752382);
+        x = obj_b(op.imm);
+        return buf_jcc(130);
+    }
+    let head:i64 = buf_record(get(row+BUF_TARGET));
+    x = obj_ascii(4752327);
+    x = obj_b(op.imm);
+    x = obj_ascii(4752366);
+    x = obj_b(op.imm);
+    x = obj_ascii(4752382);
+    x = obj_b(op.imm);
+    let back:i64 = buf_jcc(131);
+    x = buf_bind(back,get(head+BUF_LIMIT));
+    return buf_bind(get(head+BUF_LIMIT)-4,obj_at());
+}
+fn buf_encode(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    // test rsi,rsi / jz success. Empty slices need no valid pointer.
+    var x:i64 = obj_ascii(4752886);
+    let empty:i64 = buf_jcc(132);
+    x = put(row+OBJ_BR_SITE,empty-2);
+    x = obj_ascii(4752895);
+    let null_data:i64 = buf_jcc(132);
+    x = obj_ascii(4257478);
+    x = obj_b(get(row+OBJ_STRIDE)-1);
+    let partial:i64 = buf_jcc(133);
+    x = obj_ascii(79757429965297);
+    let wrap:i64 = buf_jcc(130);
+    var k:i64 = get(row+OBJ_TRACE_FIRST);
+    while k < get(row+OBJ_TRACE_END) {
+        let entry:i64 = buf_record(k);
+        let op:BufferOp = buf_get(k);
+        x = put(entry+BUF_OFFSET,obj_at());
+        if op.kind == BUF_LOOP || op.kind == BUF_NEXT { x = buf_emit_loop(k,op); }
+        else { x = buf_arithmetic(op); }
+        if obj_at() < OBJ_TEXT { return fail_at(352,get(entry+BUF_TOKEN)); }
+        x = put(entry+BUF_LIMIT,obj_at());
+        k = k+1;
+    }
+    x = put(row+OBJ_BODY,obj_at());
+    x = buf_bind(empty,obj_at());
+    x = obj_ascii(3260611);
+    x = buf_bind(null_data,obj_at());
+    x = buf_bind(partial,obj_at());
+    x = buf_bind(wrap,obj_at());
+    x = obj_b(184);
+    x = obj_word(1);
+    x = obj_b(195);
+    if obj_at() < OBJ_TEXT { return fail_at(352,get(row+OBJ_RESULT)); }
+    return 0;
 }

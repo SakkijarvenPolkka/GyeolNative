@@ -72,9 +72,16 @@ fn locate(offset: i64, scale: i64) -> i64 {
     return (lo + 1) * scale + offset - base + 1;
 }
 
-fn diagnostic_location(offset: i64) -> i64 { return local_location(offset); }
+fn diagnostic_location(offset: i64) -> i64 {
+    let origin:i64 = origin_report(offset);
+    return local_location(offset);
+}
 
 fn location(offset: i64) -> i64 {
+    if get(C_ORIGIN_COUNT) != 0 {
+        let origin:i64 = mapped_position(offset);
+        if origin != 0 { return origin; }
+    }
     if get(C_PACKED_IMAGE) != 0 { return source_index(offset) * 100000000000000 + diagnostic_location(offset); }
     return locate(offset, 100000);
 }

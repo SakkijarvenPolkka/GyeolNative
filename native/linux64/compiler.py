@@ -14,9 +14,11 @@ from report import report_details,begin_errors,next_error,check_success,inspect_
 from catalog import emit_catalog
 import json
 
-VERSION='0.2.0-preview.16'
-HELP="""Gyeol compiler 0.2.0-preview.16 / Linux x64
+VERSION='0.2.0-preview.17-dev'
+HELP="""Gyeol compiler 0.2.0-preview.17-dev / Linux x64
   gyeol --version
+  gyeol object|header|proof FILE.gy -o NEW  (ELF64 System V AMD64)
+  gyeol ir-pack|ir-dump FILE -o NEW
   gyeol context --budget 2000
   gyeol spec|capabilities|stdlib --json
   gyeol examples --compact
@@ -27,7 +29,7 @@ HELP="""Gyeol compiler 0.2.0-preview.16 / Linux x64
   gyeol build FILE -o NEW [--timed] [--target linux-x64|windows-x64]
   gyeol build-many [--timed] -o NEW FILE ... [--target linux-x64|windows-x64]
   gyeol explain S305
-  gyeol rebuild -o NEW
+  gyeol rebuild -o NEW [--target windows-x64|linux-x64]
 Names are relative to the calling process, the output must be new.
 """
 # Reserved frame offsets at process entry. Keep the first 32 bytes available
@@ -71,14 +73,19 @@ def parse_args(a):
     a.jump('unknown')
     a.mark('not-explain')
     option(a,1,'rebuild','not-rebuild')
-    a.branch(SI,cc.notEqual,4,'usage'); option(a,2,'-o','usage')
-    setq(a,REBUILD,1); setq(a,TARGET,0); setq(a,FIRST,0); setq(a,END,len(UNITS))
+    setq(a,REBUILD,2)
+    a.branch(SI,cc.equal,4,'self-options')
+    a.branch(SI,cc.notEqual,6,'usage'); option(a,4,'--target','usage')
+    option(a,5,'linux-x64','self-win'); a.jump('self-options')
+    a.mark('self-win'); option(a,5,'windows-x64','usage'); setq(a,REBUILD,1)
+    a.mark('self-options'); option(a,2,'-o','usage')
+    setq(a,TARGET,0); setq(a,FIRST,0); setq(a,END,len(REBUILD_UNITS))
     a.load(A,B,24); a.store(SP,DEST,A)
     # Only compiler sources, in the pinned slot order. No argv injection.
     a.ripAddress(B,'sources'); a.store(SP,ARGV,B)
-    for i,name in enumerate(UNITS):
+    for i,name in enumerate(REBUILD_UNITS):
         a.string(A,name); a.store(B,i*8,A)
-    a.imm(SI,len(UNITS)); a.jump('multi')
+    a.imm(SI,len(REBUILD_UNITS)); a.jump('multi')
     a.mark('not-rebuild')
     option(a,1,'check','not-check')
     a.branch(SI,cc.notEqual,5,'normal-check')
@@ -105,6 +112,14 @@ def parse_args(a):
     option(a,-2,'--json','usage'); setq(a,MULTI_ERROR,1); a.subI(SI,2)
     a.mark('check-multiple'); setq(a,FIRST,2); a.store(SP,END,SI); a.jump('multi')
     a.mark('building'); a.branch(SI,cc.below,5,'usage')
+    a.branch(SI,cc.notEqual,5,'ordinary-verb')
+    for verb,mode in [('ir-pack',1),('ir-dump',2),('object',3),('header',4),('proof',5)]:
+        miss=a.unique(); option(a,1,verb,miss); option(a,3,'-o','usage')
+        a.ripAddress(R14,'arena-start'); a.imm(A,mode); a.store(R14,ARENA+MEM.C_ARTIFACT_MODE*8,A)
+        a.ripAddress(C,'payload'); a.ripStore('workspace',C)
+        setq(a,TARGET,0); setq(a,FIRST,2); setq(a,END,3)
+        a.load(A,B,32); a.store(SP,DEST,A); a.jump('prepare'); a.mark(miss)
+    a.mark('ordinary-verb')
     a.branch(SI,cc.below,7,'target-selected')
     option(a,-2,'--target','target-selected')
     option(a,-1,'linux-x64','need-windows'); a.jump('consume-target')
@@ -122,8 +137,11 @@ def parse_args(a):
     a.mark('normal-many'); option(a,2,'-o','usage'); setq(a,FIRST,4); a.load(A,B,24)
     a.mark('many-dest'); a.store(SP,DEST,A); a.store(SP,END,SI)
     a.mark('multi')
-    a.load(A,SP,FIRST); a.sub(SI,A); a.branch(SI,cc.below,1,'usage'); a.branch(SI,cc.above,64,'usage')
-    a.store(SP,NFILES,SI)
+    a.load(A,SP,FIRST); a.sub(SI,A); a.branch(SI,cc.below,1,'usage')
+    a.load(A,SP,REBUILD); a.zero(A,'user-count')
+    a.branch(SI,cc.notEqual,len(REBUILD_UNITS),'usage'); a.jump('save-count')
+    a.mark('user-count'); a.branch(SI,cc.above,64,'usage')
+    a.mark('save-count'); a.store(SP,NFILES,SI)
     a.mark('prepare'); a.ripAddress(R14,'arena-start'); a.lea(R12,R14,INPUT)
     a.load(A,SP,MULTI_ERROR); a.store(R14,ARENA+MEM.C_DIAGNOSTIC_MODE*8,A)
     a.load(A,SP,INSPECT); a.store(R14,ARENA+MEM.C_QUERY_MODE*8,A)
@@ -168,17 +186,26 @@ def read_units(a):
     a.load(A,R14,ARENA+(MEM.A_UNITS+MEM.W_UNITS)*8); a.branch(A,cc.notEqual,len(ABI)+1,'abi-error')
     a.mov(SI,R12); a.ripAddress(DI,'abi-source'); a.imm(C,len(ABI))
     a.emit(0xf3,0xa6); a.jumpIf(cc.notEqual,'abi-error')
+    a.load(A,SP,REBUILD); a.store(R14,ARENA+MEM.C_HOST_KIND*8,A)
+    a.load(A,R14,ARENA+(MEM.A_UNITS+len(UNITS)*MEM.W_UNITS)*8)
+    a.store(R14,ARENA+MEM.C_HOST_SOURCE*8,A)
+    a.imm(A,len(UNITS)); a.store(R14,ARENA+MEM.C_UNIT_COUNT*8,A)
     a.mark('checked-input')
+    a.ripAddress(C,'payload'); a.ripStore('workspace',C)
+    a.load(A,SP,TIMED); a.store(R14,ARENA+MEM.C_GIR_TIMED*8,A)
     a.call('fn:parse_program'); a.branch(A,cc.less,0,'diagnostic')
     a.load(A,R14,48); a.nonzero(A,'io')
     a.load(A,SP,DEST); a.zero(A,'ok')
     a.load(A,SP,REBUILD); a.zero(A,'normal-build')
-    # The assembler and OS services are immutable. Copy only their mapped
-    # prefix, never any previous compiler function or guest entry stub.
     a.ripAddress(C,'payload'); a.ripStore('workspace',C)
-    a.ripAddress(D,'prefix'); a.load32(R8,D,680); a.branch(R8,cc.above,3145728,'link-error')
-    a.ripStore('library-size',R8); a.call('os:memcpy'); a.jump('link')
+    a.ripStore('size',R13); a.jump('link')
     a.mark('normal-build')
+    a.load(A,R14,ARENA+MEM.C_GIR_FORMAT*8); a.nonzero(A,'artifact-ready')
+    a.load(A,R14,ARENA+MEM.C_ARTIFACT_MODE*8); a.zero(A,'ordinary-link')
+    a.mark('artifact-ready')
+    a.load(B,R14,ARENA+MEM.C_ARTIFACT_BYTES*8); a.branch(B,cc.below,4,'io')
+    a.branch(B,cc.above,MAX_IMAGE,'io'); a.ripAddress(R12,'payload'); a.jump('publish')
+    a.mark('ordinary-link')
     a.load(A,SP,TARGET); a.zero(A,'write-pe')
     a.ripAddress(C,'payload'); a.ripStore('workspace',C)
     from extended import select_elf_template
@@ -188,7 +215,9 @@ def read_units(a):
     a.mov(B,A); a.ripAddress(R12,'payload'); a.jump('publish')
     a.mark('write-pe'); a.lea(R12,R14,64); a.load(B,R14,16)
     a.mark('publish')
-    a.imm(DI,-100); a.load(SI,SP,DEST); a.imm(D,0xa00c1); a.imm(R10,0o755); a.syscall(257)
+    a.imm(DI,-100); a.load(SI,SP,DEST); a.imm(D,0xa00c1); a.imm(R10,0o755)
+    a.load(A,R14,ARENA+MEM.C_ARTIFACT_MODE*8); a.zero(A,'file-mode')
+    a.imm(R10,0o644); a.mark('file-mode'); a.syscall(257)
     a.branch(A,cc.less,0,'exists'); a.mov(DI,A); a.mov(R8,A); a.mov(C,R12); a.mov(D,B)
     a.call('write'); a.syscall(3); a.nonzero(A,'io'); a.jump('ok')
 
@@ -226,6 +255,8 @@ def abi(a):
         a.mark('fn:'+name)
         if i==0:
             a.ripStore('input',R12); a.ripStore('size',R13); a.ripStore('ctx',R14)
+            a.load(A,R14,ARENA+MEM.C_HOST_SOURCE*8); a.zero(A,'full-source')
+            a.ripStore('size',A); a.mark('full-source')
         a.jump('guest:'+name)
     for name in HOST.values():
         f=a.begin('gate:'+name,[R12,R13,R14])

@@ -191,3 +191,270 @@ fn ir_plan_loop(begin:i64)->i64 {
     ignored = put(plan+5,calls);
     return put(C_WANT_OPTIMIZE,1);
 }
+
+// Typed buffer stream for independent exports. The ordinary loop optimizer
+// is inactive here. A stream is built once and kept until ELF verification.
+// Each block boundary is an explicit instruction. A stride is always bytes.
+const BUF_LOOP = 1;
+const BUF_NEXT = 2;
+const BUF_LD = 3;
+const BUF_ST = 4;
+const BUF_XOR = 5;
+const BUF_ADD = 6;
+const BUF_AND = 7;
+const BUF_SUB = 8;
+const BUF_OR = 9;
+const BUF_EAX = 8;
+const BUF_MOVE = 10;
+const BUF_ZERO = 11;
+const BUF_ONES = 12;
+const BUF_SHIFT = 27;
+const BUF_SHUFFLE = 32;
+const BUF_END = 34;
+const BUF_OPCODE = 0;
+const BUF_DST = 1;
+const BUF_SRC = 2;
+const BUF_IMM = 3;
+const BUF_TOKEN = 4;
+const BUF_OFFSET = 5;
+const BUF_LIMIT = 6;
+const BUF_TARGET = 7;
+const BUF_VECTOR = 8;
+const BUF_INIT = 30;
+const BUF_LIVE = 31;
+const BUF_LOADED = 32;
+const BUF_CALC = 33;
+const BUF_STORED = 34;
+const BUF_WRITTEN = 35;
+const BUF_IN_LOOP = 36;
+const BUF_DATA_TOKEN = 37;
+
+fn buf_record(index:i64)->i64 {
+    return region_row(Region(A_IR_INSTRUCTIONS,N_IR_INSTRUCTIONS,W_IR_INSTRUCTIONS),index);
+}
+fn buf_get(k:i64)->BufferOp {
+    let b:i64 = buf_record(k);
+    return BufferOp(get(b+BUF_OPCODE),get(b+BUF_DST),get(b+BUF_SRC),get(b+BUF_IMM));
+}
+fn buf_push(op:BufferOp,site:i64)->i64 {
+    let i:i64 = get(C_IR_COUNT);
+    if i >= N_IR_INSTRUCTIONS { return fail_at(405,site); }
+    let b:i64 = buf_record(i);
+    var x:i64 = put(b+BUF_OPCODE,op.kind);
+    x = put(b+BUF_DST,op.dst);
+    x = put(b+BUF_SRC,op.src);
+    x = put(b+BUF_IMM,op.imm);
+    x = put(b+BUF_TOKEN,site);
+    x = put(C_IR_COUNT,i+1);
+    return i;
+}
+fn buf_opcode(site:i64)->i64 {
+    let k:i64 = obj_key(site);
+    if k == 27748 { return BUF_LD; }
+    if k == 29556 { return BUF_ST; }
+    if k == 7892850 { return 5; } // xor
+    if k == 6382692 { return 6; } // add
+    if k == 6385252 { return 7; } // and
+    if k == 7566690 { return 8; } // sub
+    if k == 28530 { return 9; } // or
+    if k == 120325495091553 { return 10; } // movdqa
+    if k == 1886941042 { return 11; } // pxor
+    if k == 31634519079874935 { return 12; } // pcmpeqw
+    if k == 482670306423 { return 13; } // paddw
+    if k == 482973409911 { return 14; } // psubw
+    if k == 31632281201636215 { return 15; } // paddusw
+    if k == 31652145391825783 { return 16; } // psubusw
+    if k == 123615423786103 { return 17; } // pmullw
+    if k == 31645548488979831 { return 18; } // pmulhuw
+    if k == 7368562 { return 19; } // por
+    if k == 1885433444 { return 20; } // pand
+    if k == 8097862918172014434 { return 21; } // packuswb
+    if k == -1 && obj_long_key(site) == 8461824322182079095 { return 22; } // punpcklbw
+    if k == -1 && obj_long_key(site) == 8461824322181816951 { return 23; } // punpckhbw
+    if k == 31632281201636194 { return 24; } // paddusb
+    if k == 31652145391825762 { return 25; } // psubusb
+    if k == 482671486818 { return 26; } // pavgb
+    if k == 482973215863 { return 27; } // psrlw
+    if k == 482973213047 { return 28; } // psraw
+    if k == 482972822647 { return 29; } // psllw
+    if k == 482973215857 { return 30; } // psrlq
+    if k == 482972822641 { return 31; } // psllq
+    if k == 31652089875033207 { return 32; } // pshuflw
+    if k == 31652089875032183 { return 33; } // pshufhw
+    return -1;
+}
+fn obj_long_key(t:i64)->i64 {
+    var p:i64 = pos(t);
+    let end:i64 = token_end(t);
+    if tk(t) != 1 || end-p != 9 || peek(p) != 112 { return -1; }
+    p = p+1;
+    var k:i64 = 0;
+    while p < end { k = k*256+peek(p); p = p+1; }
+    return k;
+}
+fn buf_reg()->i64 {
+    let k:i64 = obj_key(here());
+    if k == 6644088 {
+        let step:i64 = advance();
+        return BUF_EAX;
+    }
+    if k < 2020437296 || k > 2020437303 { return fail_at(356,here()); }
+    let next:i64 = advance();
+    return k-2020437296;
+}
+fn buf_width()->i64 {
+    if obj_take(30008) { return 1; }
+    if obj_take(7680310) { return 2; }
+    if obj_take(7680818) { return 4; }
+    if obj_take(1982935608) { return 16; }
+    return fail_at(354,here());
+}
+fn buf_memory(row:i64,op:i64,site:i64)->i64 {
+    let stride:i64 = get(row+BUF_IN_LOOP);
+    let width:i64 = buf_width();
+    if width < 0 { return width; }
+    if stride == 0 || width > stride { return fail_at(354,site); }
+    var reg:i64 = 0;
+    if op == BUF_LD {
+        reg = buf_reg();
+        if reg < 0 { return reg; }
+        if !take(44) { return missing(); }
+    }
+    if kind() != 1 || !same(here(),get(row+BUF_DATA_TOKEN)) { return fail_at(354,here()); }
+    if !take(1) || !take(44) { return missing(); }
+    let delta:i64 = obj_number(354);
+    if delta < 0 { return delta; }
+    if delta > stride-width { return fail_at(354,site); }
+    if op == BUF_ST {
+        if !take(44) { return missing(); }
+        reg = buf_reg();
+        if reg < 0 { return reg; }
+    }
+    if (width == 16 && reg == BUF_EAX) || (width < 4 && reg != BUF_EAX) { return fail_at(354,site); }
+    let flag:i64 = 1 << reg;
+    let live:i64 = get(row+BUF_LIVE);
+    let written:i64 = get(row+BUF_WRITTEN);
+    var x:i64 = 0;
+    if op == BUF_LD {
+        if written != 0 || (get(row+BUF_INIT) & flag) != 0 { return fail_at(354,site); }
+        x = put(row+BUF_LIVE,live | flag);
+        x = put(row+BUF_LOADED,get(row+BUF_LOADED) | flag);
+        x = put(row+BUF_CALC,get(row+BUF_CALC) & ~flag);
+    } else {
+        if delta != written || (live & flag) == 0 { return fail_at(354,site); }
+        x = put(row+BUF_WRITTEN,written+width);
+        if width != 16 || (get(row+BUF_CALC) & flag) == 0 { x = put(row+BUF_STORED,0); }
+    }
+    return buf_push(BufferOp(op,reg,width,delta),site);
+}
+
+// Every value read in a body must be defined by that iteration or by the
+// immutable initializer. Only a computed, data-dependent 16-byte store
+// qualifies the loop for a required vector path.
+fn buf_math(row:i64,op:i64,site:i64)->i64 {
+    let dst:i64 = buf_reg();
+    if dst < 0 { return dst; }
+    if !take(44) { return missing(); }
+    let flag:i64 = 1 << dst;
+    let live:i64 = get(row+BUF_LIVE);
+    if (get(row+BUF_INIT) & flag) != 0 { return fail_at(356,site); }
+    if op < BUF_MOVE {
+        if dst != BUF_EAX || (live & flag) == 0 { return fail_at(356,site); }
+        let value:i64 = obj_number(356);
+        if value < 0 { return value; }
+        if value > 4294967295 { return fail_at(356,site); }
+        return buf_push(BufferOp(op,dst,dst,value),site);
+    }
+    var src:i64 = dst;
+    var imm:i64 = 0;
+    if op < BUF_SHIFT || op >= BUF_SHUFFLE {
+        src = buf_reg();
+        if src < 0 { return src; }
+        if op >= BUF_SHUFFLE && !take(44) { return missing(); }
+    }
+    if dst == BUF_EAX || src == BUF_EAX { return fail_at(356,site); }
+    if op >= BUF_SHIFT {
+        imm = shift_count();
+        if imm < 0 { return imm; }
+    }
+    let rhs:i64 = 1 << src;
+    var inputs:i64 = rhs;
+    if op != BUF_MOVE && op < BUF_SHUFFLE { inputs = inputs | flag; }
+    if (op == BUF_ZERO || op == BUF_ONES || op == 14 || op == 16 || op == 25) && dst == src {
+        if op != BUF_ZERO && op != BUF_ONES && (live & flag) == 0 { return fail_at(356,site); }
+        inputs = 0;
+    }
+    if (live & inputs) != inputs { return fail_at(356,site); }
+    var loaded:i64 = get(row+BUF_LOADED) & ~flag;
+    var calc:i64 = get(row+BUF_CALC) & ~flag;
+    if (get(row+BUF_LOADED) & inputs) != 0 {
+        loaded = loaded | flag;
+        if op != BUF_MOVE || (get(row+BUF_CALC) & inputs) != 0 { calc = calc | flag; }
+    }
+    var x:i64 = put(row+BUF_LOADED,loaded);
+    x = put(row+BUF_CALC,calc);
+    x = put(row+BUF_LIVE,live | flag);
+    return buf_push(BufferOp(op,dst,src,imm),site);
+}
+fn buf_block(row:i64,stride:i64)->i64 {
+    if !take(123) { return missing(); }
+    var x:i64 = put(row+BUF_IN_LOOP,stride);
+    x = put(row+BUF_LIVE,get(row+BUF_INIT));
+    x = put(row+BUF_LOADED,0);
+    x = put(row+BUF_CALC,0);
+    x = put(row+BUF_WRITTEN,0);
+    x = put(row+BUF_STORED,1);
+    while !take(125) {
+        let site:i64 = here();
+        let op:i64 = buf_opcode(site);
+        if op < 0 || !take(1) { return fail_at(356,site); }
+        var r:i64 = 0;
+        if op == BUF_LD || op == BUF_ST { r = buf_memory(row,op,site); }
+        else { r = buf_math(row,op,site); }
+        if r < 0 { return r; }
+        if !take(59) { return missing(); }
+    }
+    if get(row+BUF_WRITTEN) != stride { return fail_at(354,here()-1); }
+    if stride == 0 { x = put(row+BUF_INIT,get(row+BUF_LIVE)); }
+    return 0;
+}
+fn obj_buffer(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let base:i64 = signature(id);
+    let first:i64 = get(C_IR_COUNT);
+    let site:i64 = here();
+    if !obj_take(6386541) || !obj_take(422944466291) || !take(123) { return fail_at(355,site); }
+    var x:i64 = put(row+OBJ_TRACE_FIRST,first);
+    x = put(row+BUF_DATA_TOKEN,get(base+4));
+    if obj_take(1768843636) {
+        let init:i64 = buf_block(row,0);
+        if init < 0 { return init; }
+    }
+    var last:i64 = 65;
+    var groups:i64 = 0;
+    while obj_take(1819242352) {
+        let token:i64 = here()-1;
+        let stride:i64 = obj_number(355);
+        if stride < 0 { return stride; }
+        if stride < 1 || stride >= last || (stride & (stride-1)) != 0 { return fail_at(355,token); }
+        let head:i64 = buf_push(BufferOp(BUF_LOOP,0,0,stride),token);
+        if head < 0 { return head; }
+        let body:i64 = buf_block(row,stride);
+        if body < 0 { return body; }
+        let next:i64 = buf_push(BufferOp(BUF_NEXT,0,0,stride),here()-1);
+        if next < 0 { return next; }
+        x = put(buf_record(head)+BUF_TARGET,next);
+        x = put(buf_record(next)+BUF_TARGET,head);
+        x = put(buf_record(head)+BUF_VECTOR,get(row+BUF_STORED));
+        last = stride;
+        groups = groups+1;
+    }
+    if groups == 0 || !obj_take(7497076) { return fail_at(355,here()); }
+    x = put(row+OBJ_RESULT,here()-1);
+    if take(59) { x = 0; }
+    if !take(125) { return fail_at(355,here()); }
+    x = put(row+OBJ_TRACE_END,get(C_IR_COUNT));
+    x = put(row+OBJ_STRIDE,last);
+    x = put(row+OBJ_GROUPS,groups);
+    return buf_encode(id);
+}

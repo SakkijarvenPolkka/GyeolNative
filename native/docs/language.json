@@ -1,6 +1,6 @@
 {
   "name": "Gyeol",
-  "version": "0.2.0-preview.16",
+  "version": "0.2.0-preview.17-dev",
   "schema": 1,
   "targets": [
     "windows-x64",
@@ -180,7 +180,9 @@
       "check-many FILE ... [--json --fix-suggestions]",
       "build FILE -o NEW [--timed] [--target OS]",
       "build-many [--timed] -o NEW FILE ... [--target OS]",
-      "rebuild -o NEW",
+      "object|header|proof FILE.gy -o NEW",
+      "ir-pack|ir-dump FILE -o NEW",
+      "rebuild -o NEW [--target OS]",
       "inspect FILE ... [--symbols] [--json]",
       "query FILE ... --function NAME|@ID",
       "extract FILE ... --function NAME|@ID"
@@ -191,7 +193,7 @@
       "test FILE ..."
     ],
     "notes": [
-      "Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Windows needs platform/windows-x64.gyl.",
+      "Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Both hosts assemble their own platform sources.",
       "--timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.",
       "context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.",
       "inspect emits JSON after a successful check. Use the same source order and default host build to interpret machine body and optional leaf ranges in the ordinary output image. reservedWords counts per-frame aggregate storage.",
@@ -254,10 +256,11 @@
     "array_sum([f64;N])->f64"
   ],
   "machine": {
-    "scope": "Leaf only. Excludes conversion, storage, calls from wrappers, implicit RET stack access and the rest of the image.",
+    "freestanding": "object, header and proof use the same strict ELF64 System V AMD64 export path. Every function requires a machine contract. The code range includes guards, loops, tails and RET. Use range0: 0 255 for inclusive register input conditions checked by the generated GYEOL_DEBUG header. In-place byte kernels take (*mut u8,usize)->i32. See docs/kernel-abi.md.",
+    "scope": "Application inspect covers the register leaf only, excluding wrapper costs. Freestanding proof covers the complete exported symbol, including loop guards and both returns. Implicit RET stack access is excluded.",
     "sse2": "1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.",
-    "u32": "Two i64 parameters truncated to EDI, ESI. Return zero-extended EAX. sub_sat(a,b) saturates to zero.",
-    "registers": "Use asm u16x8, asm u32 or machine x86_64. Machine tokens are checked and re-encoded. No arbitrary addresses, system calls, memory operands or branches.",
+    "u32": "Application leaves truncate two i64 parameters. Exports use two explicit u32 inputs. Both take EDI and ESI and return EAX. sub_sat(a,b) saturates to zero.",
+    "registers": "Register leaves use asm u16x8, asm u32 or machine x86_64 without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are checked and re-encoded.",
     "operations": [
       "psubusw",
       "paddusw",
@@ -297,9 +300,9 @@
       "allow_spill",
       "require_simd"
     ],
-    "lowering": "Acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
+    "lowering": "In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
     "immediate": "Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits.",
-    "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction. inspect reports machine.proof for each leaf. checkedFields is a bit mask in constraints order, least significant first."
+    "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first."
   },
   "unsupported": [
     "unrestricted assembly",

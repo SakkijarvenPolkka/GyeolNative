@@ -45,6 +45,10 @@ fn read_contract()->i64 {
     ignored = put(C_ALLOW_SPILL,0);
     if kind() == 125 { return fail_at(323, here()); }
     while !take(125) {
+        if obj_requested() && obj_range_index(here()) >= 0 {
+            let range_status:i64 = obj_input_range();
+            if range_status < 0 { return range_status; }
+        } else {
         let key:i64 = word_range(here(), 68, 75);
         if key < 0 || get(C_CONTRACT_SEEN + key - 68) != 0 { return fail_at(323, here()); }
         ignored = put(C_CONTRACT_SEEN + key - 68, 1);
@@ -72,6 +76,7 @@ fn read_contract()->i64 {
                 }
                 ignored = advance();
             }
+        }
         }
         if take(44) { ignored = 0; }
     }
@@ -174,4 +179,209 @@ fn lower_kernel(id:i64, base:i64, mode:i64)->i64 {
     // Keep leaf code outside wrapper unwind entries and subsequent functions.
     ignored = put(C_NEXT_ENTRY, (end + 31) / 32 * 32);
     return 0;
+}
+
+// An export module is parsed directly from the common UTF-8 tokens. It
+// never creates a main, startup stub, frame, call thunk or runtime image.
+fn obj_key(t:i64)->i64 {
+    if tk(t) != 1 { return -1; }
+    var p:i64 = pos(t);
+    let end:i64 = token_end(t);
+    if end-p > 8 { return -1; }
+    var k:i64 = 0;
+    while p < end {
+        let c:i64 = peek(p);
+        if c > 127 { return -1; }
+        k = k*256+c;
+        p = p+1;
+    }
+    return k;
+}
+fn obj_take(key:i64)->bool {
+    if obj_key(here()) != key { return false; }
+    let x:i64 = advance();
+    return true;
+}
+fn obj_range_index(t:i64)->i64 {
+    let k:i64 = obj_key(t);
+    if k >= 125762789664048 && k <= 125762789664051 { return k-125762789664048; }
+    return -1;
+}
+fn obj_number(code:i64)->i64 {
+    if kind() != 2 { return fail_at(code,here()); }
+    let r:i64 = read_integer(false);
+    if r < 0 { return r; }
+    return get(C_PARSED_INTEGER);
+}
+fn obj_input_range()->i64 {
+    let at:i64 = here();
+    let index:i64 = obj_range_index(at);
+    let row:i64 = obj_meta(get(C_ACTIVE_FN));
+    let mask:i64 = get(row+OBJ_RANGES);
+    if index < 0 || (mask & (1 << index)) != 0 { return fail_at(353,at); }
+    var x:i64 = advance();
+    if !take(58) { return fail_at(353,at); }
+    let lo:i64 = obj_number(353);
+    if lo < 0 { return lo; }
+    let hi:i64 = obj_number(353);
+    if hi < 0 { return hi; }
+    if lo > hi || hi > 4294967295 { return fail_at(353,at); }
+    x = put(row+OBJ_RANGE_LOW+index,lo);
+    x = put(row+OBJ_RANGE_HIGH+index,hi);
+    x = put(row+OBJ_RANGES,mask | (1 << index));
+    return 0;
+}
+fn obj_abi_type()->i64 {
+    if take(42) {
+        if !obj_take(7173492) || !obj_take(30008) { return fail_at(354,here()); }
+        return OBJ_DATA;
+    }
+    if obj_take(504447466085) { return OBJ_LEN; }
+    if obj_take(6894386) { return OBJ_STATUS; }
+    if obj_take(7680818) { return OBJ_REG; }
+    if obj_take(503336826936) { return OBJ_VEC; }
+    if kind() == 91 {
+        let t:i64 = type_name();
+        if t < 0 || t == OBJ_VEC || t == 6 { return t; }
+    }
+    return fail_at(350,here());
+}
+fn obj_signature(id:i64)->i64 {
+    let base:i64 = signature(id);
+    var count:i64 = 0;
+    var x:i64 = put(C_ACTIVE_LOCALS,0);
+    if !take(40) { return missing(); }
+    while true {
+        let arg:i64 = here();
+        if count == 4 || !take(1) || !take(58) { return fail_at(350,arg); }
+        let ty:i64 = obj_abi_type();
+        if ty < 0 { return ty; }
+        let slot:i64 = declare(arg,ty,0);
+        if slot < 0 { return slot; }
+        x = put(formal(base,count),arg);
+        x = put(formal(base,count)+1,ty);
+        count = count+1;
+        if take(41) { return obj_result(id,count); }
+        if !take(44) { return missing(); }
+    }
+    return -1;
+}
+fn obj_result(id:i64,count:i64)->i64 {
+    let base:i64 = signature(id);
+    let row:i64 = obj_meta(id);
+    let at:i64 = here();
+    if !take(256) { return fail_at(350,at); }
+    let ty:i64 = obj_abi_type();
+    if ty < 0 { return ty; }
+    let ranges:i64 = get(row+OBJ_RANGES);
+    if ranges >= (1 << count) { return fail_at(353,get(base)); }
+    if ty == OBJ_STATUS {
+        if count != 2 || get(base+5) != OBJ_DATA || get(base+7) != OBJ_LEN { return fail_at(354,at); }
+        if ranges != 0 { return fail_at(353,get(base)); }
+    } else {
+        if ty != OBJ_VEC && ty != 6 && (ty != OBJ_REG || count != 2) { return fail_at(350,at); }
+        var i:i64 = 0;
+        while i < count {
+            if get(formal(base,i)+1) != ty { return fail_at(350,get(formal(base,i))); }
+            if ty != OBJ_REG && get(row+OBJ_RANGE_HIGH+i) > 65535 { return fail_at(353,get(formal(base,i))); }
+            i = i+1;
+        }
+    }
+    var x:i64 = put(base+1,count);
+    x = put(base+2,ty);
+    x = put(base+3,here());
+    if !take(123) { return missing(); }
+    return 0;
+}
+fn obj_register_body(id:i64)->i64 {
+    let base:i64 = signature(id);
+    let mode:i64 = kernel_mode(here());
+    if mode == 0 { return fail_at(350,here()); }
+    var x:i64 = advance();
+    var lane:i64 = 38;
+    if get(base+2) == OBJ_REG { lane = 76; }
+    if mode == 3 { lane = 39; }
+    if !word_is(here(),lane) { return fail_at(350,here()); }
+    x = advance();
+    if !take(123) { return missing(); }
+    let status:i64 = kernel_body(base,mode);
+    if status < 0 { return status; }
+    if !take(125) { return fail_at(322,here()); }
+    x = obj_b(195);
+    return 0;
+}
+fn obj_function(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let base:i64 = signature(id);
+    var x:i64 = put(C_ACTIVE_FN,id);
+    if !take(64) { return fail_at(350,here()); }
+    let contract:i64 = here();
+    let c:i64 = read_contract();
+    if c < 0 { return c; }
+    if (get(C_CONTRACT_FLAGS) & 3) != 3 { return fail_at(323,contract); }
+    x = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
+    x = put(row+OBJ_JUMPS,get(C_LIMIT_BRANCHES));
+    x = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
+    x = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
+    x = put(base+15,contract);
+    if !take(300) { return fail_at(350,here()); }
+    let name:i64 = here();
+    if !take(1) || !obj_identifier(name) { return fail_at(351,name); }
+    let slot:i64 = name_slot(name,0);
+    if get(slot) != 0 { return fail_at(301,name); }
+    x = put(base,name);
+    x = put(slot,id+1);
+    var status:i64 = obj_signature(id);
+    if status < 0 { return status; }
+    let first:i64 = obj_pad(16,144);
+    x = put(code_entry(id)+2,first);
+    if get(base+2) == OBJ_STATUS { status = obj_buffer(id); }
+    else { status = obj_register_body(id); }
+    if status < 0 { return status; }
+    if !take(125) { return fail_at(350,here()); }
+    if first < OBJ_TEXT || obj_at() <= first || obj_at()-first > 65536 { return fail_at(405,name); }
+    x = put(code_entry(id)+3,obj_at());
+    return 0;
+}
+fn obj_verify(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let code:CodeRange = code_range(id);
+    var x:i64 = put(C_ACTIVE_FN,id);
+    x = put(C_CONTRACT_BYTES,get(row+OBJ_LIMIT));
+    x = put(C_LIMIT_BRANCHES,get(row+OBJ_JUMPS));
+    x = put(C_CONTRACT_SIMD,get(row+OBJ_SIMD));
+    x = put(C_CONTRACT_FLAGS,get(row+OBJ_MASK));
+    // The export profile is stricter than a permissive bound. There are
+    // no stack, heap or external-call operations in either instruction set.
+    x = put(C_LIMIT_STACK,0);
+    x = put(C_ALLOW_HEAP,0);
+    x = put(C_ALLOW_CALLS,0);
+    x = put(C_ALLOW_SPILL,0);
+    if get(signature(id)+2) == OBJ_STATUS { return obj_verify_buffer(id); }
+    return verify_leaf(id,code.leaf,code.limit,get(signature(id)+15));
+}
+fn obj_module()->i64 {
+    var x:i64 = put(C_ARTIFACT_BYTES,0);
+    x = obj_zero(OBJ_TEXT);
+    x = put(C_IR_COUNT,0);
+    var n:i64 = 0;
+    while kind() != 0 {
+        if n >= N_FUNCTIONS { return fail_at(406,here()); }
+        let status:i64 = obj_function(n);
+        if status < 0 { return status; }
+        n = n+1;
+    }
+    if n == 0 { return fail_at(350,here()); }
+    let strings:i64 = obj_at();
+    let symbols:i64 = obj_layout(n);
+    if symbols < 0 || !obj_check_layout(n,strings,symbols) { return fail_at(352,here()); }
+    var id:i64 = 0;
+    while id < n {
+        if !obj_check_symbol(id,symbols+(id+1)*24,strings) { return fail_at(352,get(signature(id))); }
+        let proof:i64 = obj_verify(id);
+        if proof < 0 { return proof; }
+        id = id+1;
+    }
+    if get(C_ARTIFACT_MODE) == 3 { return 0; }
+    return obj_view(n);
 }

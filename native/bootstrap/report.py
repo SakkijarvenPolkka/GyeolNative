@@ -57,12 +57,60 @@ def json_fields(a,linux):
 
 def report_details(a,linux):
     get,string,number,type_name=json_fields(a,linux)
+    unmapped=a.unique()
+    get(A,MEM.C_ORIGIN_FILE); a.zero(A,unmapped)
+    string(',"origin":{"file":'); number(MEM.C_ORIGIN_FILE)
+    string(',"start":'); number(MEM.C_ORIGIN_START)
+    string(',"end":'); number(MEM.C_ORIGIN_END); string('}')
+    a.mark(unmapped)
+    # Terminal object diagnostics use dedicated fields in the shared error record.
+    no_contract=a.unique()
+    get(A,MEM.C_ERROR_FORM); a.branch(A,cc.notEqual,6,no_contract)
+    string(',"span":{"start":'); number(MEM.C_SPAN_START)
+    string(',"end":'); number(MEM.C_SPAN_END); string('},"contractFailure":{"reason":"')
+    reason_done=a.unique()
+    for k,msg in enumerate(('max_bytes','max_branches','require_simd','unexpected_instruction',
+                            'branch_target','memory_operand','unverified_instruction','loop_requires_vector_path'),1):
+        another=a.unique(); get(A,MEM.C_ARG_NUMBER); a.branch(A,cc.notEqual,k,another)
+        string(msg); a.jump(reason_done); a.mark(another)
+    string('unsupported_contract')
+    a.mark(reason_done)
+    string('","objectOffset":'); number(MEM.C_ERROR_NAME)
+    string(',"opcodeByte":'); number(MEM.C_ERROR_WIDTH)
+    string(',"instruction":"')
+    printed=a.unique()
+    for k,op in enumerate(('ret','call rel32','push','je rel32','jne rel32','jb rel32',
+                           'jae rel32','cmp rsi, imm8','test','movdqu','pshuflw','packed shift'),1):
+        skip=a.unique(); get(A,MEM.C_QUERY_ITEM_TYPE); a.branch(A,cc.notEqual,k,skip)
+        string(op); a.jump(printed); a.mark(skip)
+    string('unclassified')
+    a.mark(printed); string('","byteWindow":[')
+    end_window=a.unique()
+    for i in range(8):
+        get(A,MEM.C_QUERY_OFFSET); a.branch(A,cc.belowEqual,i,end_window)
+        if i: string(',')
+        number(MEM.C_QUERY_NAME+i)
+    a.mark(end_window); string(']')
+    measured=a.unique(); close=a.unique()
+    get(A,MEM.C_ARG_NUMBER); a.branch(A,cc.belowEqual,3,measured)
+    a.branch(A,cc.notEqual,8,close); a.mark(measured)
+    string(',"actual":'); number(MEM.C_ACTUAL_TYPE)
+    string(',"limit":'); number(MEM.C_EXPECTED_TYPE)
+    a.mark(close); string('}')
+    a.mark(no_contract)
     done=a.unique(); arity=a.unique(); noarg=a.unique(); after=a.unique()
     names=a.unique(); have_name=a.unique(); no_suggestion=a.unique()
     other=a.unique()
-    get(A,MEM.C_ERROR_FORM); a.branch(A,cc.notEqual,5,other)
+    get(A,MEM.C_ERROR_FORM); a.branch(A,cc.equal,6,done); a.branch(A,cc.notEqual,5,other)
     string(',"span":{"start":'); number(MEM.C_SPAN_START); string(',"end":'); number(MEM.C_SPAN_END); string('}')
     for code,helptext in [
+        (350,'Export only explicitly typed, contracted functions without a runtime.'),
+        (351,'Choose a nonreserved ASCII C identifier.'),
+        (352,'ELF layout, symbol bounds or artifact capacity check failed.'),
+        (353,'Specify an ordered inclusive input range within the argument width.'),
+        (354,'Check the slice type, access width, displacement, read order and full store coverage.'),
+        (355,'Use decreasing power-of-two loop strides followed by ret.'),
+        (356,'Check the opcode and initialize each register before use. Preserve initializer registers.'),
         (109,'Quote exactly one Unicode scalar or one escape in single quotes.'),
         (110,'Use a finite f64 decimal such as 1.0 or 2e-3. Supply digits on both sides of the decimal point.'),
         (341,'Use print(real.text(value)) with import real and stdlib/real.gy, or convert explicitly.'),
@@ -205,6 +253,20 @@ def inspect_symbols(a,linux):
     get,string,number,type_name=json_fields(a,linux)
     ordinary=a.unique()
     get(A,MEM.C_QUERY_MODE); a.zero(A,ordinary)
+    legacy=a.unique()
+    get(A,MEM.C_GIR_FORMAT); a.zero(A,legacy)
+    string('{"ok":true,"ir":{"version":1')
+    for label,cell in (
+            ('functions',MEM.C_FUNCTION_COUNT),('blocks',MEM.C_GIR_BLOCKS),
+            ('operations',MEM.C_GIR_INSNS),('values',MEM.C_GIR_VALUES),
+            ('loopDepth',MEM.C_GIR_DEPTH),('hoisted',MEM.C_GIR_HOISTS),
+            ('spills',MEM.C_GIR_SPILLS),('constants',MEM.C_GIR_FOLDS),
+            ('calls',MEM.C_GIR_CALLS),('reducedDivisions',MEM.C_GIR_DIVIDES)):
+        string(',"'+label+'":'); number(cell)
+    string('}}\n')
+    if linux: a.quit(0)
+    else: a.imm(A,0); a.jump('finish')
+    a.mark(legacy)
     def setcell(which,value):
         a.imm(A,value); a.store(R14,ARENA+8*which,A)
     def inc(which):

@@ -1,4 +1,4 @@
-"""A compiler and .gy files only. No shell, packages, PATH lookup or linker."""
+"""A compiler seed and its textual inputs. No shell, packages, PATH lookup or linker."""
 from pathlib import Path
 from hashlib import sha256
 from tempfile import TemporaryDirectory
@@ -7,7 +7,7 @@ import sys, json
 assert sys.platform=='linux'
 root=Path(__file__).resolve().parents[1]
 build=root/'build'
-units=(root/'platform'/'sources.txt').read_text('ascii').splitlines()
+units=(root/'platform'/'sources.txt').read_text('ascii').splitlines()+(root/'platform/inputs.txt').read_text('ascii').splitlines()
 cc=build/'gyeol-linux-x64'
 total=0
 with TemporaryDirectory(prefix='offline-',dir=build) as tmp:
@@ -26,7 +26,7 @@ with TemporaryDirectory(prefix='offline-',dir=build) as tmp:
         dest=work/name
         dest.parent.mkdir(exist_ok=True)
         dest.write_bytes((root/name).read_bytes())
-    assert all(p.suffix=='.gy' for p in work.rglob('*') if p.is_file())
+    assert all(p.suffix in ('.gy','.gya','.gyt','.txt') for p in work.rglob('*') if p.is_file())
     first=work/'first'
     second=work/'second'
     compile_with(cc,'rebuild','-o',first)

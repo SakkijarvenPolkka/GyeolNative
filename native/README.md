@@ -1,114 +1,128 @@
-# 결 · Gyeol 0.2.0-preview.16
+# Gyeol · Easy Assembly for x86-64
 
-An experimental standalone x86-64 compiler. Its parser, type checker and program code generator
-are in Gyeol (`src/*.gy`). The OS entry points and initial bootstrap use an
-offline assembler written in Python. The generated programs and the two
-compiler binaries do not start Python, Node.js, Git or a VM.
+**0.2.0-preview.17-dev** · [Downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.17-dev) · [한국어 설계 및 검증 기록](docs/preview17.md) · [MIT](LICENSE)
 
-[Preview 16](docs/preview16.md) describes compiler-state checks, ownership,
-temporary storage, record sequences, bit operations, binary64 arithmetic and verified SIMD.
-Try [nearest-point search with SVG output and Hangul text matching](docs/preview16.md#two-small-applications) after the first build.
-[The backend](docs/backend.md) explains the typed loop representation,
-register allocation, inspection counters and matched comparison runs.
-[Verification](docs/verification16.md) gives raw timing data, memory
-samples, compile-time costs and limitations for Windows and Linux.
-See [the measurement protocol](docs/agent-pilot.md) for the costs that
-remain unknown and [decision criteria](docs/decision.md) for the limits
-of this experiment.
+Gyeol emits x86-64 machine code. Its kernel compiler checks the **entire exported function** against an explicit machine contract before writing a file. Its application compiler builds standalone Windows PE32+ and Linux ELF64 programs.
 
-[Preview 15](docs/preview15.md) covers the shorter syntax, structured
-diagnostics, array updates, text indexing, modules and reproducible checks.
-[Editing a checked program](docs/editing.md) explains native symbol queries,
-byte-exact extraction and the optional offline transaction driver.
-[GPT.md](GPT.md) is generated from the canonical [spec](docs/language.json).
+## Run your first program
 
-## Linux x86-64
+Extract a Windows x64 or Linux x64 release archive and open its `native` directory. For a repository checkout or a source archive, [build the seed](#build-from-source) first. The CLI creates new files only. Use fresh output names when repeating commands.
 
-~~~sh
-cd native
-python3 -I -B -S bootstrap/assemble.py linux
-./build/gyeol-linux-x64 rebuild -o build/second
-./build/gyeol-linux-x64 check examples/sum.gy
-./build/gyeol-linux-x64 build examples/sum.gy -o build/sum
-./build/sum 100
-python3 -I -B -S tests/targets.py
-~~~
-
-## Windows x64
+**Windows x64 · PowerShell**
 
 ~~~powershell
-cd native
-python -I -B -S bootstrap/assemble.py all
-python -I -B -S bootstrap/assemble.py linux
-.\build\gyeol.exe check examples\sum.gy
+.\build\gyeol.exe --version
 .\build\gyeol.exe build examples\sum.gy -o build\sum.exe
 .\build\sum.exe 100
-python -I -B -S tests\targets.py
 ~~~
 
-The expected answer is `5050`. Use a new output filename. Append
-`--target linux-x64` or `--target windows-x64` to cross-compile. Linux emits
-static position-independent ELF64 with a non-executable stack. Windows emits
-PE32+. The test suite runs local outputs and compares all 40 image digests,
-including both target formats and timed variants, against a checked-in manifest.
-
-Use Python 3.11+ for the offline bootstrap and test harness. No package install.
-`all` is Windows-specific. It compiles the core twice with successive native
-compilers and checks the outputs byte for byte. Linux uses the same two-pass
-check. Its compiler carries an immutable host prefix and rebuilds the whole
-Gyeol core from source. The Windows host uses a pinned separate platform object. `platform/targets.gyt` contains versioned target templates
-with an integrity check. It is input to the assembler.
-
-The older preview.11 release is preserved at the repository root.
-
-## Offline release builds
-
-In a portable ZIP, start in the included native directory. The compiler is
-ready to run. On Linux, extract with an archive tool that preserves Unix
-executable mode. On Windows, keep platform/windows-x64.gyl alongside the
-sources when using rebuild. The CLI itself is in build.
+**Linux x86-64**
 
 ~~~sh
 ./build/gyeol-linux-x64 --version
-./build/gyeol-linux-x64 context --budget 2000
-./build/gyeol-linux-x64 check examples/compact.gy --json --fix-suggestions
-./build/gyeol-linux-x64 build examples/compact.gy -o build/compact
-./build/compact 100
+./build/gyeol-linux-x64 build examples/sum.gy -o build/sum
+./build/sum 100
 ~~~
 
-The half-open loop sums 0 through 99 and prints 4950. Use
-`.\build\gyeol.exe` and an output path ending in .exe on Windows.
+[sum.gy](examples/sum.gy) prints `5050` for this input. If your archive extractor dropped the Linux executable bit, run `chmod +x build/gyeol-linux-x64` first.
 
-After a native bootstrap on either host, the following commands run
-without downloading packages. Use python on Windows.
+## Export a kernel
+
+[premultiply_rgba8.gy](examples/premultiply_rgba8.gy) processes a caller-owned RGBA8 buffer in place. The first loop handles four pixels per iteration and the second handles the remaining pixels. One call covers the full frame.
+
+~~~c
+int premultiply_rgba8(uint8_t *data, size_t byte_len);
+~~~
+
+Pass the buffer size in **bytes**. It must be divisible by four. A zero-length call succeeds even with a null pointer. For positive lengths the caller must supply a valid, exclusively writable region. The function returns `0` on success and `1` for a rejected length, null address with positive length or address wrap. Read the [memory and ABI rules](docs/kernel-abi.md) before integrating it.
+
+**Windows x64 · PowerShell**
+
+~~~powershell
+.\build\gyeol.exe object examples\premultiply_rgba8.gy -o build\rgba8.o
+.\build\gyeol.exe header examples\premultiply_rgba8.gy -o build\rgba8.h
+.\build\gyeol.exe proof examples\premultiply_rgba8.gy -o build\rgba8.json
+~~~
+
+**Linux x86-64**
+
+~~~sh
+./build/gyeol-linux-x64 object examples/premultiply_rgba8.gy -o build/rgba8.o
+./build/gyeol-linux-x64 header examples/premultiply_rgba8.gy -o build/rgba8.h
+./build/gyeol-linux-x64 proof examples/premultiply_rgba8.gy -o build/rgba8.json
+~~~
+
+Both hosts export a relocatable **ELF64 System V AMD64** object, a C header and a JSON report. Each command verifies the same module. The object needs no Gyeol runtime. The Windows integration test wraps the same function bytes in COFF for testing. The compiler does not export Win64 COFF directly.
+
+### Read the proof
+
+Open `build/rgba8.json` and inspect `exports[0].proof`. The object contains 840 bytes including ELF metadata. The contract applies to the 263 bytes of the function, including guards, loops, tails and returns.
+
+| Contract | Measured from the emitted function |
+| --- | --- |
+| `max_bytes: 320` | 263 bytes, 62 instructions |
+| `max_branches: 8` | 8 branches with 8 verified targets |
+| `max_stack: 0` and `allow_spill: false` | 0 explicit stack bytes, 0 spills |
+| `allow_calls: false` and `allow_heap: false` | 0 calls, 0 allocations |
+| `require_simd: true` | 37 SIMD instructions, 1 vector loop |
+
+A violation or an instruction the verifier cannot establish fails the export. Arithmetic and performance have separate checks. In the [register example](examples/premul.gy), changing one shift from 8 to 9 keeps the same instruction count and size while producing 7,812 wrong results in 65,536 input pairs.
+
+### Call the object from C++
+
+After the Linux export, use a C++17 compiler to build the [optional validation driver](bench/rgba.cpp). It compares the exported function to an independent reference and reports raw timings for a 3840 × 2160 frame.
+
+~~~sh
+c++ -std=c++17 -O3 -march=x86-64 -msse2 -mno-avx -Ibuild bench/rgba.cpp build/rgba8.o -o build/rgba
+./build/rgba
+~~~
+
+See [width examples](examples/widths.gy), [expression form](examples/premul_expr.gy) and [Windows measurements](docs/windows-rgba17.json).
+
+## Rebuild with Gyeol
+
+A trusted seed reads 64 Gyeol sources and 5 text inputs. It assembles the host adapters and links the next compiler without an external language compiler, assembler or linker. The [native rebuild guide](docs/selfhost.md) describes the inputs and reproducibility checks.
+
+~~~powershell
+.\build\gyeol.exe rebuild -o build\next.exe
+.\build\next.exe rebuild -o build\cross-linux --target linux-x64
+~~~
+
+~~~sh
+./build/gyeol-linux-x64 rebuild -o build/next
+./build/next rebuild -o build/cross.exe --target windows-x64
+~~~
+
+## Build from source
+
+From a fresh `native` directory, use Python 3.11+ and its standard library to create the first seed. The offline test and packaging scripts also use Python.
+
+**Windows x64 · PowerShell**
+
+~~~powershell
+python -I -B -S bootstrap/assemble.py all
+~~~
+
+**Linux x86-64**
+
+~~~sh
+python3 -I -B -S bootstrap/assemble.py linux
+~~~
+
+Run the following from the full source tree. On Windows substitute `python` for `python3`.
 
 ~~~sh
 python3 -I -B -S bootstrap/catalog.py --check
+python3 -I -B -S bootstrap/host_sources.py --check
 python3 -I -B -S bootstrap/portable.py
 python3 -I -B -S tests/run.py
 python3 -I -B -S bootstrap/package.py --write
 ~~~
 
-The portable linker compiles platform/sources.txt with the host Gyeol
-compiler, links that same checked core to both platform prefixes and
-requires byte identity with the current host compiler. The release test
-compares repeated packaging runs, extracts fresh source and portable
-trees, rebuilds and exercises the host CLI with an empty PATH. The
-independent Windows and Linux runs must agree on the archive digests.
-Cross-building the first ELF seed on Windows alone cannot establish this.
+The suite lists any skipped historical comparisons. The packaging command writes deterministic archives and per-file checksums under `build/packages`. For the separate C and C++ integration test, use `python3 -I -B -S tests/link_kernels.py --out build/measure` with `cc` and `c++` on Linux. Windows also requires `--zig PATH` pointing to an existing Zig executable.
 
-The test runner reports a count per suite, optional comparisons that
-were skipped, and any failure. Pass --vocab, --previous, --pre-fix,
---review, --stable and --peer to include local reference data. Run tests/run.py
---help for the matching revisions. The runner reports the Windows shell
-checks separately because that suite counts rebuilds and tool absence
-independently.
+## Further reading
 
-The ZIP files under build/packages use the allowlist in
-platform/distribution.txt and contain SHA256SUMS. Source archives have
-no compiler executable. The initial assembler, release scripts, optional
-project driver and test harness still use Python. The native core can
-rebuild itself using the fixed platform components. The platform layer
-does not yet bootstrap fully from Gyeol.
-
-See [Preview 15 measurements](docs/verification.md) and [next work](docs/next.md).
+- [Application language](GPT.md) · [Editing and diagnostics](docs/editing.md) · [Loop backend](docs/backend.md)
+- [Experimental generated IR](docs/target-v1.md) · [Roadmap](docs/next.md)
+- [Preview 16](docs/preview16.md) · [Historical measurements](docs/verification16.md) · [Preview 15](docs/preview15.md)

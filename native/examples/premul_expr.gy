@@ -1,0 +1,21 @@
+@machine_contract {
+    target: x86_64
+    range0: 0 255
+    range1: 0 255
+    range2: 128 128
+    max_bytes: 39
+    max_stack: 0
+    max_branches: 0
+    allow_calls: false
+    allow_spill: false
+    allow_heap: false
+    require_simd: true
+}
+fn premul_expr(rgba:[i64;8], scale:[i64;8], bias:[i64;8])->[i64;8] {
+    kernel u16x8 {
+        return shr_words(add_wrap(
+             add_wrap(mul_lo(rgba,scale),bias),
+             shr_words(add_wrap(mul_lo(rgba,scale),bias),8)
+        ),8);
+    }
+}

@@ -61,8 +61,8 @@ def smoke(work):
     check(host.read_bytes()==(root/'build'/cc).read_bytes())
     check(run(work,host,'--version').decode().strip()==version)
     if win:
-        for name in ('platform/windows-x64.gyl','build/gyeol-history.exe'):
-            check((work/name).read_bytes()==(root/name).read_bytes())
+        check(not (work/'platform/windows-x64.gyl').exists())
+        check((work/'build/gyeol-history.exe').read_bytes()==(root/'build/gyeol-history.exe').read_bytes())
     units=['examples/checkout.gy','examples/prices.gy']
     data=json.loads(run(work,host,'query',*units,'--function','@prices.net'))
     check(data['symbol']['name']=='net' and [r['name'] for r in data['callers']]==['main'])
@@ -91,6 +91,7 @@ with TemporaryDirectory(prefix='zip-roundtrip-',dir=root/'build') as tmp:
         meta=extract(data,name,target)
         if source:
             check(not meta['binaries'] and not (target/'native'/'build').exists())
+            run(target/'native',sys.executable,'-I','-B','-S','bootstrap/host_sources.py','--check')
             run(target/'native',sys.executable,'-I','-B','-S','bootstrap/assemble.py','all' if win else 'linux')
             smoke(target/'native')
         if local: smoke(target/'native')

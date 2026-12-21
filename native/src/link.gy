@@ -1,4 +1,4 @@
-// Platform prefixes carry the host code and fixed ABI entry metadata.
+// A fresh Gyeol-assembled host supplies ABI entry metadata for this link.
 // This linker receives a freshly generated typed compilation unit, never
 // an executable path. All offsets here refer to bounded, disjoint buffers.
 // Native service slots and the compiler entry table are fixed by ABI 13.
@@ -21,6 +21,7 @@ fn link_platform() -> i64 {
     if get(C_USE_TEXT) != 0 || get(C_CHECK_ASSERT) != 0 || get(C_NEEDS_SERVICES) != 0 { return -1; }
     if get(C_IMAGE_LAYOUT) != 1 || get(C_HAS_FRAME_STORAGE) != 1 || get(C_STRUCT_COUNT) == 0 { return -1; }
     if get(C_TEXT_ENTRY) != 0 || get(C_USE_OUTPUT) != 0 || get(C_UNIT_ENTRY) != 0 || get(C_EXTENDED_TEXT) != 1 { return -1; }
+    if hs_image() < 0 { return -1; }
     let host_count: i64 = output_at(672);
     let unwind: i64 = output_at(676);
     let raw: i64 = output_at(680);
@@ -75,8 +76,7 @@ fn link_platform() -> i64 {
     }
     if rel_jump(raw + divide, rva + divide, trap) < 0 { return -1; }
     if rel_jump(raw + stack, rva + stack, trap) < 0 { return -1; }
-    // Linux prefix is already mapped read-only at address zero relative to
-    // the ELF base. Only the fourth segment (the core) varies in length.
+    // The assembled ELF describes five load ranges. Finalize the core size.
     if linux {
         if output_at(64 + 3 * 56 + 8) != raw || output_at(64 + 3 * 56 + 16) != rva { return -1; }
         if write_word(64 + 3 * 56 + 32, length) < 0 { return -1; }

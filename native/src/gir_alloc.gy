@@ -1,0 +1,228 @@
+// Integer constants propagate across the SSA use graph. Floating literals
+// preserve their exact bits. Do not fold a faulting operation or reassociate
+// a pair of floating-point instructions.
+fn gir_set_constant(id:i64,bits:i64)->i64 {
+    let at:i64 = gir_value_row(id);
+    var x:i64 = put(at+G_VALUE_BITS,bits);
+    x = put(at+G_VALUE_FIXED,1);
+    return put(C_GIR_FOLDS,get(C_GIR_FOLDS)+1);
+}
+fn gir_eval(op:i64,a:i64,b:i64)->i64 {
+    if op == G_ADD { return a+b; }
+    if op == G_SUB { return a-b; }
+    if op == G_MUL { return a*b; }
+    if op == G_DIV { return a/b; }
+    if op == G_REM { return a%b; }
+    if op == G_AND { return a & b; }
+    if op == G_OR { return a | b; }
+    if op == G_XOR { return a ^ b; }
+    if op == G_NOT { return ~a; }
+    if op == G_SHL { return a << b; }
+    if op == G_SAR { return a >> b; }
+    if op == G_SHR { return a >>> b; }
+    if op == G_ROL { return (a << b) | (a >>> (-b)); }
+    if op == G_ROR { return (a >>> b) | (a << (-b)); }
+    if op == G_NEG { return -a; }
+    if op == G_TO_U8 { return a & 255; }
+    if op == G_TO_I64 || op == G_BITS || op == G_FROMBITS { return a; }
+    if (op == G_EQ && a == b) || (op == G_NE && a != b) ||
+       (op == G_LT && a < b) || (op == G_LE && a <= b) ||
+       (op == G_GT && a > b) || (op == G_GE && a >= b) { return 1; }
+    return 0;
+}
+fn gir_range_check(q:GirNode)->i64 {
+    let v:GirValue = gir_value(q.x);
+    if q.op == G_ALLOC {
+        if v.fixed != 0 && (v.bits < 0 || v.bits > GX_DATA_MAX) { return fault(347,q.site); }
+        return 0;
+    }
+    let off:GirValue = gir_value(q.y);
+    if off.fixed == 0 { return 0; }
+    var width:i64 = 8;
+    if q.ty == G_U8 { width = 1; }
+    if off.bits < 0 || off.bits > GX_DATA_MAX-width { return fault(347,q.site); }
+    if v.born > 0 {
+        let src:GirNode = gir_node(v.born);
+        if src.op == G_ALLOC && src.dest == q.x {
+            let len:GirValue = gir_value(src.x);
+            if len.fixed != 0 && off.bits > len.bits-width { return fault(347,q.site); }
+        }
+    }
+    return 0;
+}
+fn gir_fold(q:GirNode)->i64 {
+    let op:i64 = q.op;
+    if op == G_ALLOC || op == G_LD || op == G_ST { return gir_range_check(q); }
+    if op == G_CALL || q.dest == 0 { return 0; }
+    if op == G_IMM { return gir_set_constant(q.dest,q.extra); }
+    if op == G_SQRT || op == G_TO_F64 || (q.ty == G_F64 && op != G_BITS) { return 0; }
+    let a:GirValue = gir_value(q.x);
+    if a.fixed == 0 { return 0; }
+    var b:i64 = 0;
+    if q.y != 0 {
+        let operand:GirValue = gir_value(q.y);
+        if operand.fixed == 0 { return 0; }
+        b = operand.bits;
+    }
+    if (op == G_DIV || op == G_REM) && b == 0 { return 0; }
+    return gir_set_constant(q.dest,gir_eval(op,a.bits,b));
+}
+fn gir_invariant(id:i64,dom:i64)->bool {
+    if id == 0 { return true; }
+    let value:GirValue = gir_value(id);
+    return value.fixed != 0 || (dom & (1 << value.block)) != 0;
+}
+fn gir_lift(i:i64,q:GirNode)->i64 {
+    if q.dest == 0 || q.op == G_LD || q.op == G_ALLOC || q.op == G_CALL ||
+       q.op == G_DIV || q.op == G_REM || gir_value(q.dest).fixed != 0 { return 0; }
+    let b:GirBlock = gir_block(q.block);
+    if b.depth == 0 { return 0; }
+    var head:i64 = b.parent;
+    if b.exit != 0 { head = q.block; }
+    let h:GirBlock = gir_block(head);
+    let pre:GirBlock = gir_block(h.pre);
+    if !gir_invariant(q.x,pre.dom) || !gir_invariant(q.y,pre.dom) { return 0; }
+    // Schedule the definition before the preheader's edge assignment.
+    // Extend the live interval so a later iteration cannot clobber it.
+    let v:i64 = gir_value_row(q.dest);
+    var x:i64 = put(gir_node_row(i)+G_NODE_LIFT,head+1);
+    x = put(v+G_VALUE_BORN,pre.last);
+    let latch:i64 = gir_block(h.exit-1).last;
+    if get(v+G_VALUE_LAST) < latch { x = put(v+G_VALUE_LAST,latch); }
+    return put(C_GIR_HOISTS,get(C_GIR_HOISTS)+1);
+}
+
+// Birth-index buckets retain a linear walk even when LICM reorders values.
+// Each span also carries the number of calls already issued at this point.
+const G_BATCH_HEAD = 0;
+const G_BATCH_NEXT = 1;
+const G_BATCH_CALLS = 2;
+fn gir_batch(i:i64)->i64 {
+    return region_row(Region(A_IR_SPANS,N_IR_SPANS,W_IR_SPANS),i);
+}
+fn gir_live(r:i64)->i64 {
+    if r >= 16 { return region_row(Region(A_IR_XMM,N_IR_XMM,W_IR_XMM),r-16); }
+    return region_row(Region(A_IR_GPR,N_IR_GPR,W_IR_GPR),r);
+}
+fn gir_spill(slot:i64)->i64 {
+    return region_row(Region(A_IR_SCHEDULE,120,W_IR_SCHEDULE),slot);
+}
+fn gir_preserved(r:i64)->bool {
+    return r == 3 || r == 5 || r == 6 || r == 7 || r == 12 || r == 13 || r == 14;
+}
+fn gir_assign(id:i64)->i64 {
+    let v:GirValue = gir_value(id);
+    var first:i64 = 3;
+    var limit:i64 = 15;
+    if v.ty == G_F64 {
+        // XMM2..5 are volatile on the shared word ABI. Preserve any value
+        // crossing a call in a real spill slot.
+        if v.last > v.born && get(gir_batch(v.last-1)+G_BATCH_CALLS) > get(gir_batch(v.born)+G_BATCH_CALLS) { return 0; }
+        first = 18;
+        limit = 22;
+    }
+    var candidate:i64 = -1;
+    var light:i64 = v.weight;
+    var last:i64 = v.last;
+    var r:i64 = first;
+    var x:i64 = 0;
+    while r < limit {
+        if r >= 18 || gir_preserved(r) {
+            let other:i64 = get(gir_live(r));
+            if other == 0 || gir_value(other).last < v.born {
+                x = put(gir_live(r),id);
+                return put(gir_value_row(id)+G_VALUE_PLACE,r);
+            }
+            let live:GirValue = gir_value(other);
+            if live.weight < light || (live.weight == light && live.last > last) {
+                candidate = r;
+                light = live.weight;
+                last = live.last;
+            }
+        }
+        r = r+1;
+    }
+    if candidate >= 0 {
+        let evicted:i64 = get(gir_live(candidate));
+        x = put(gir_value_row(evicted)+G_VALUE_PLACE,0);
+        x = put(gir_live(candidate),id);
+        x = put(gir_value_row(id)+G_VALUE_PLACE,candidate);
+    }
+    return 0;
+}
+fn gir_scan(fn_id:i64)->i64 {
+    let fn_info:GirFn = gir_function(fn_id);
+    let first:i64 = gir_block(fn_info.entry).first-1;
+    let last:i64 = gir_block(fn_info.limit-1).last;
+    var calls:i64 = 0;
+    var i:i64 = first;
+    var x:i64 = 0;
+    while i <= last {
+        if i > first {
+            let op:i64 = gir_node(i).op;
+            if op == G_CALL || op == G_ALLOC || op == G_FREE { calls = calls+1; }
+        }
+        x = put(gir_batch(i)+G_BATCH_CALLS,calls);
+        x = put(gir_batch(i)+G_BATCH_HEAD,0);
+        i = i+1;
+    }
+    i = fn_info.stop;
+    while i > fn_info.start {
+        i = i-1;
+        let value:GirValue = gir_value(i);
+        if value.fixed == 0 {
+            let head:i64 = gir_batch(value.born)+G_BATCH_HEAD;
+            x = put(gir_batch(i)+G_BATCH_NEXT,get(head));
+            x = put(head,i);
+        }
+    }
+    i = 0;
+    while i < 22 {
+        x = put(gir_live(i),0);
+        i = i+1;
+    }
+    var pass:i64 = 0;
+    var high:i64 = 0;
+    while pass < 2 {
+        i = first;
+        while i <= last {
+            var id:i64 = get(gir_batch(i)+G_BATCH_HEAD);
+            while id != 0 {
+                if pass == 0 { x = gir_assign(id); }
+                else {
+                    let v:GirValue = gir_value(id);
+                    if v.place == 0 {
+                        var slot:i64 = 0;
+                        while slot < high && get(gir_spill(slot)) >= v.born { slot = slot+1; }
+                        if slot >= 120 { return fault(348,fn_info.site); }
+                        if slot == high { high = high+1; }
+                        x = put(gir_spill(slot),v.last);
+                        x = put(gir_value_row(id)+G_VALUE_PLACE,-64-slot*8);
+                        x = put(C_GIR_SPILLS,get(C_GIR_SPILLS)+1);
+                    }
+                }
+                id = get(gir_batch(id)+G_BATCH_NEXT);
+            }
+            i = i+1;
+        }
+        pass = pass+1;
+    }
+    return put(gir_function_row(fn_id)+G_FUNCTION_SPILLS,high);
+}
+fn gir_allocate()->i64 {
+    var i:i64 = 1;
+    while i <= get(C_GIR_INSNS) {
+        let q:GirNode = gir_node(i);
+        let status:i64 = gir_fold(q);
+        if status < 0 { return status; }
+        let lifted:i64 = gir_lift(i,q);
+        i = i+1;
+    }
+    i = 0;
+    while i < get(C_FUNCTION_COUNT) {
+        let checked:i64 = gir_scan(i);
+        if checked < 0 { return checked; }
+        i = i+1;
+    }
+    return 0;
+}

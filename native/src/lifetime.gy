@@ -5,6 +5,9 @@
 // Store each loop's proof on its opening brace, unused by calls and strings.
 const REGION_TEXT = 1;
 const REGION_OWNERS = 2;
+// Keep a whole iteration if an executed store can publish one of its values.
+// Other iterations can reclaim their temporary text at the original boundary.
+const REGION_GUARDED = 4;
 
 struct LoopFacts { active:i64, created:i64, kept:i64, site:i64, frame:i64, release:i64 }
 fn life_base(depth:i64)->i64 {
@@ -49,7 +52,19 @@ fn life_effect(created:i64, slot:i64, kept:i64)->i64 {
     while depth > 0 {
         let at:i64 = life_base(depth);
         if created != 0 { ignored = put(at+1,get(at+1) | created); }
-        if slot >= 0 && slot < get(at) { ignored = put(at+2,get(at+2) | kept); }
+        if slot >= 0 && slot < get(at) {
+            ignored = put(at+2,get(at+2) | kept);
+            if (kept & REGION_TEXT) != 0 && (get(at+5) & REGION_GUARDED) != 0 {
+                // This runs on the store path before evaluating the RHS.
+                // All crossed loops are pinned, including an outer header.
+                // Store -1 in a private cursor. A valid mark is nonnegative.
+                ignored = emit(1075,get(at+4));
+                ignored = x64_byte(73);
+                ignored = x64_byte(199);
+                ignored = x64_byte(3);
+                ignored = x64_le(-1,4);
+            }
+        }
         depth = depth - 1;
     }
     return 0;
@@ -87,13 +102,13 @@ fn life_enter(depth:i64, site:i64)->i64 {
     // One private word per live cursor. R11 receives the current activation
     // base plus the checked, compile-time word displacement.
     var more:i64 = 0;
-    if mask == 3 { more = 1; }
+    if (mask & REGION_OWNERS) != 0 && (mask & (REGION_TEXT | REGION_GUARDED)) != 0 { more = 1; }
     let frame:i64 = reserve_array(more,site);
     if frame < 0 { return frame; }
     ignored = put(at+4,frame);
     ignored = put(at+5,mask);
     ignored = emit(1075,frame);
-    if (mask & REGION_TEXT) != 0 {
+    if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 {
         ignored = x64_mem(139,10,15,K_TEXT_CURSOR_OFFSET);
         ignored = x64_mem(137,10,11,0);
     }
@@ -114,20 +129,30 @@ fn life_leave(depth:i64)->i64 {
     var ignored:i64 = emit(1075,facts.frame);
     if (mask & REGION_OWNERS) != 0 {
         var offset:i64 = 0;
-        if mask == 3 { offset = 8; }
+        if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 { offset = 8; }
         ignored = x64_mem(139,10,11,offset);
         ignored = x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
     }
-    if (mask & REGION_TEXT) != 0 {
+    if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 {
         ignored = x64_mem(139,1,11,0);
+        var skip:i64 = 0;
+        if (mask & REGION_GUARDED) != 0 {
+            ignored = x64_rr(133,1,1);
+            ignored = x64_byte(15);
+            ignored = x64_byte(136);
+            ignored = x64_le(0,4);
+            skip = pc();
+        }
         ignored = restore_text(facts.site);
+        if skip != 0 { ignored = fix(skip,pc()); }
     }
     return 0;
 }
 
 fn life_finish(depth:i64, fallthrough:bool)->i64 {
     let facts:LoopFacts = loop_facts(life_base(depth));
-    let allowed:i64 = facts.created & (3 ^ facts.kept);
+    var allowed:i64 = facts.created & (3 ^ facts.kept);
+    if (facts.created & facts.kept & REGION_TEXT) != 0 { allowed = allowed | REGION_GUARDED; }
     let stats:i64 = life_stats(get(C_ACTIVE_FN));
     var ignored:i64 = 0;
     if get(C_REGION_MODE) == 0 {

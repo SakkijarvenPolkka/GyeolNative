@@ -55,15 +55,9 @@ def bootstrap():
     from history_cli import history_image
     import os
     lib=platform()
-    path=ROOT/'platform'/'windows-x64.gyl'
-    if not path.exists():
-        with path.open('xb') as f: f.write(lib)
-    if path.read_bytes()!=lib:
-        raise ValueError('Use a clean build tree for a changed platform object')
-    print(path.name,len(lib),sha256(lib).hexdigest())
     save('gyeol-history.exe',history_image())
     system=os.environ['SystemRoot']
-    env={'SystemRoot':system,'windir':system,'PATH':str(Path(system)/'System32')}
+    env={'SystemRoot':system,'windir':system,'PATH':''}
     with TemporaryDirectory(prefix='seed-',dir=ROOT/'build') as folder:
         base=Path(folder)
         stage=base/'first.exe'

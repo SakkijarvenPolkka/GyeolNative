@@ -1,0 +1,191 @@
+// Stack and unwind rules are derived from the same frame declaration.
+// A frame row holds (start, end, count, size, prolog, saved[8], unwind).
+fn hs_frame_row(i:i64)->i64 {
+    return region_row(Region(H_UNWIND,256,16),i);
+}
+fn hs_push(reg:i64, pop:bool)->i64 {
+    if reg >= 8 { let prefix:i64 = hs_b(65); }
+    if pop { return hs_b(88+(reg & 7)); }
+    return hs_b(80+(reg & 7));
+}
+fn hs_frame()->i64 {
+    let id:i64 = get(H_FRAMES);
+    if id >= 255 || get(H_OPEN) != 0 { return hs_fail(); }
+    let row_id:i64 = hs_frame_row(id);
+    let name:i64 = hs_symbol();
+    let slots:i64 = hs_natural(492);
+    let n:i64 = hs_natural(8);
+    if hs_bind(name,hs_addr()) < 0 { return hs_fail(); }
+    var ignored:i64 = put(row_id,hs_addr());
+    ignored = put(row_id+2,n);
+    var used:i64 = 0;
+    var i:i64 = 0;
+    while i < n {
+        let r:i64 = hs_reg();
+        if r != 3 && r != 5 && r != 6 && r != 7 && r < 12 { return hs_fail(); }
+        if ((used >> r) & 1) != 0 { return hs_fail(); }
+        used = used | (1 << r);
+        ignored = put(row_id+5+i,r);
+        ignored = hs_push(r,false);
+        i = i+1;
+    }
+    var size:i64 = 32+slots*8;
+    if (size+n*8)%16 != 8 { size = size+8; }
+    if size > 3968 { return hs_fail(); }
+    ignored = hs_alu(5,4,size);
+    ignored = put(row_id+3,size);
+    ignored = put(row_id+4,hs_addr()-get(row_id));
+    return put(H_OPEN,1);
+}
+fn hs_close(returns:i64)->i64 {
+    if get(H_OPEN) != 1 { return hs_fail(); }
+    let id:i64 = get(H_FRAMES);
+    let slot:i64 = hs_frame_row(id);
+    var ignored:i64 = 0;
+    if returns == 1 {
+        if get(slot+3) != 0 { ignored = hs_alu(0,4,get(slot+3)); }
+        var n:i64 = get(slot+2);
+        while n > 0 {
+            n = n-1;
+            ignored = hs_push(get(slot+5+n),true);
+        }
+        ignored = hs_b(195);
+    } else { ignored = hs_b(204); }
+    ignored = put(slot+1,hs_addr());
+    ignored = put(H_OPEN,0);
+    return put(H_FRAMES,id+1);
+}
+
+fn hs_unwind_item(row_id:i64)->i64 {
+    let size:i64 = get(row_id+3);
+    let prolog:i64 = get(row_id+4);
+    var count:i64 = get(row_id+2)+1;
+    var bytes:i64 = 4;
+    if !hs_small(size) { bytes = 7; }
+    if size > 128 { count = count+1; }
+    if size == 0 { bytes = 0; count = count-1; }
+    var ignored:i64 = hs_align(4);
+    ignored = put(row_id+13,hs_rdata(get(H_OUT)));
+    ignored = hs_i(1 | (prolog << 8) | (count << 16));
+    if size > 0 { ignored = hs_b(prolog); }
+    if size > 0 && size <= 128 {
+        ignored = hs_b(((size/8-1) << 4) | 2);
+    }
+    if size > 128 {
+        ignored = hs_b(1);
+        ignored = hs_b((size/8) & 255);
+        ignored = hs_b(size >> 11);
+    }
+    var pc_offset:i64 = prolog-bytes;
+    var i:i64 = get(row_id+2);
+    while i > 0 {
+        i = i-1;
+        let reg:i64 = get(row_id+5+i);
+        ignored = hs_b(pc_offset);
+        ignored = hs_b(reg << 4);
+        pc_offset = pc_offset-1-(reg >> 3);
+    }
+    if pc_offset != 0 { return hs_fail(); }
+    return hs_align(4);
+}
+
+fn hs_unwind()->i64 {
+    var id:i64 = 0;
+    while id < get(H_FRAMES) {
+        if hs_unwind_item(hs_frame_row(id)) < 0 { return hs_fail(); }
+        id = id+1;
+    }
+    // The shared Gyeol word ABI pushes seven nonvolatile registers, then
+    // reserves 1056 bytes. The following register moves do not affect unwind.
+    let slot:i64 = hs_frame_row(id);
+    var ignored:i64 = put(slot+2,7);
+    ignored = put(slot+3,1056);
+    ignored = put(slot+4,17);
+    ignored = put(slot+5,3);
+    ignored = put(slot+6,6);
+    ignored = put(slot+7,7);
+    ignored = put(slot+8,12);
+    ignored = put(slot+9,13);
+    ignored = put(slot+10,14);
+    ignored = put(slot+11,5);
+    if hs_unwind_item(slot) < 0 { return hs_fail(); }
+    return put(H_UW,get(slot+13));
+}
+
+// Literal lines use backslash and two hexadecimal digits for one byte.
+// Only ASCII is widened. A narrow literal can carry arbitrary UTF-8 data.
+fn hs_hex_pair(p:i64)->i64 {
+    let hi:i64 = hex_digit(peek(p));
+    let lo:i64 = hex_digit(peek(p+1));
+    if hi < 0 || lo < 0 { return hs_fail(); }
+    return hi*16+lo;
+}
+fn hs_string(wide:bool)->i64 {
+    var p:i64 = hs_word();
+    let end:i64 = get(H_IN);
+    if p < 0 { return hs_fail(); }
+    var ignored:i64 = 0;
+    while p < end {
+        var c:i64 = peek(p);
+        p = p+1;
+        if c == 92 {
+            if p+2 > end { return hs_fail(); }
+            c = hs_hex_pair(p);
+            p = p+2;
+        }
+        if wide && c > 127 { return hs_fail(); }
+        ignored = hs_b(c);
+        if wide { ignored = hs_b(0); }
+    }
+    return 0;
+}
+fn hs_imports()->i64 {
+    if hs_key() != 29675202228155507 { return hs_fail(); }
+    let libraries:i64 = hs_natural(8);
+    let total:i64 = hs_natural(256);
+    if get(H_KIND) == 2 {
+        if libraries != 0 || total != 0 { return hs_fail(); }
+        return 0;
+    }
+    if libraries == 0 || total == 0 { return hs_fail(); }
+    var ignored:i64 = hs_i(1073745920);
+    ignored = hs_i(1);
+    let table:i64 = hs_reserve((libraries+1)*20);
+    ignored = hs_align(8);
+    let names:i64 = hs_reserve(8*(total+libraries));
+    let iat:i64 = hs_reserve(8*(total+libraries));
+    ignored = hs_dword(272,hs_rdata(table));
+    ignored = hs_dword(276,(libraries+1)*20);
+    ignored = hs_dword(360,hs_rdata(iat));
+    ignored = hs_dword(364,(total+libraries)*8);
+    var i:i64 = 0;
+    var slot:i64 = 0;
+    while i < libraries {
+        if hs_key() != 6581356 { return hs_fail(); }
+        let desc:i64 = table+20*i;
+        ignored = hs_dword(desc,hs_rdata(names+slot*8));
+        ignored = hs_dword(desc+12,hs_rdata(get(H_OUT)));
+        ignored = hs_dword(desc+16,hs_rdata(iat+slot*8));
+        ignored = hs_string(false);
+        ignored = hs_b(0);
+        let count:i64 = hs_natural(total);
+        if count == 0 || slot+count > total+i { return hs_fail(); }
+        var j:i64 = 0;
+        while j < count {
+            if hs_key() != 6385769 { return hs_fail(); }
+            ignored = hs_align(2);
+            let hint:i64 = hs_rdata(hs_reserve(2));
+            ignored = hs_string(false);
+            ignored = hs_b(0);
+            ignored = hs_dword(names+slot*8,hint);
+            ignored = hs_dword(iat+slot*8,hint);
+            ignored = hs_bind(hs_symbol(),hs_rdata(iat+slot*8));
+            slot = slot+1;
+            j = j+1;
+        }
+        slot = slot+1;
+        i = i+1;
+    }
+    if slot != total+libraries { return hs_fail(); }
+    return 0;
+}

@@ -11,6 +11,21 @@ DIAGNOSTICS={
     "S107": "Unknown escape. Supported escapes are backslash, double quote, n, r, t and 0.",
     "S108": "Raw control character in a string. Use an escape where available.",
     "S110": "Use a finite f64 decimal with a fraction or exponent and at least one digit on either side of a decimal point.",
+    "S350": "Freestanding exports require @machine_contract and named kernels with explicit ABI types. No main, imports, calls or runtime services.",
+    "S351": "Use a portable, nonreserved C identifier for the exact exported symbol.",
+    "S352": "Invalid ELF layout, symbol range or output capacity. No artifact was published.",
+    "S353": "Use one inclusive rangeN: LOW HIGH per existing register argument within its unsigned lane width.",
+    "S354": "Invalid slice access. Check byte width, displacement, load order, initialization and exact store coverage.",
+    "S355": "A bytes kernel needs decreasing power-of-two loops through its final element width and a final ret.",
+    "S356": "Unsupported bytes instruction or register. Only documented operations with defined operands can be certified.",
+    "S342": "Invalid UTF-8 source map. Check version, ordered byte intervals, original file ID and bounds.",
+    "S343": "Malformed GIR1 record, operand, type tag or binary length.",
+    "S344": "Invalid SSA definition or use. IDs must be dense and all definitions must dominate their uses.",
+    "S345": "GIR1 operand, result, block argument or call type mismatch.",
+    "S346": "Invalid control flow. Check terminators, loop regions, target blocks and reachability.",
+    "S347": "Invalid region allocation, memory operation or pointer conversion.",
+    "S348": "Function graph, register spill frame or target capacity exceeds the GIR1 contract.",
+    "S349": "Unsupported operation on this IR input or mixed language units.",
     "S341": "Import real, supply stdlib/real.gy and print real.text(value) for decimal f64 output.",
     "S109": "Use exactly one Unicode scalar or one escape between single quotes.",
     "S338": "A leading minus after the final binding is ambiguous. End the binding with a semicolon, or move subtraction to the preceding line.",
@@ -95,7 +110,7 @@ DIAGNOSTICS={
     "R017": "Invalid Unicode scalar. Use 0 through 1114111 excluding surrogate values 55296 through 57343.",
     "S507": "Invalid compiler sources or platform ABI. Check platform/abi.gy and the compiler source list.",
     "S509": "No function matches this selector. Use an exact @id, an unqualified entry-namespace name or module.name.",
-    "S508": "Cannot link this Windows platform library. Check platform/windows-x64.gyl and its version."
+    "S508": "Cannot assemble or link the compiler. Check the target sources, host symbols and ABI."
 }
 def explain(a):
     for code,message in DIAGNOSTICS.items():
