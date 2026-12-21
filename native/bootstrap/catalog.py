@@ -33,6 +33,7 @@ def docs(root=ROOT):
     lines+=['','## Limits','','~~~json',json.dumps(s['limits'],indent=2),'~~~','',
             '## Grammar','','~~~ebnf',*s['grammar'],'~~~','',
             'Precedence from lowest to highest, `'+'`, `'.join(s['precedenceLowToHigh'])+'`.',
+            '','## Export grammar','','~~~ebnf',*s['exportGrammar'],'~~~',
             '','## Intrinsics','','~~~text',*s['intrinsics'],'~~~','',
             '## Source libraries for build-many','']
     for key,functions in lib.items():
@@ -46,14 +47,14 @@ def docs(root=ROOT):
     # A reviewed generation locks the actual API sources, not just two copies
     # of the same document. It is intentionally independent of wall-clock time.
     locked=['docs/language.json','platform/words.txt','platform/sources.txt',
-            'bootstrap/arena.py','bootstrap/catalog.py','bootstrap/seed.py','bootstrap/platform13.py','bootstrap/portable.py','linux64/elf.py','bootstrap/report.py','win64/diagnostics.py',
+            'bootstrap/arena.py','bootstrap/x64.py','bootstrap/catalog.py','bootstrap/seed.py','bootstrap/platform13.py','bootstrap/portable.py','linux64/elf.py','bootstrap/report.py','win64/diagnostics.py',
             'win64/cli.py','win64/target.py','win64/runtime.py','linux64/compiler.py','bootstrap/extended.py','bootstrap/localio.py','bootstrap/builder.py','bootstrap/collection.py','linux64/text.py']
     locked+=['platform/inputs.txt']+(root/'platform/inputs.txt').read_text('ascii').splitlines()
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
     locked+=[p.relative_to(root).as_posix() for p in (root/'driver').glob('*.py')]
     digest={p:sha256((root/p).read_bytes()).hexdigest() for p in sorted(locked)}
-    return {'GPT.md':'\n'.join(lines),'docs/grammar.ebnf':'\n'.join(s['grammar'])+'\n',
+    return {'GPT.md':'\n'.join(lines),'docs/grammar.ebnf':'\n'.join(s['grammar']+s['exportGrammar'])+'\n',
             'docs/spec-lock.json':json.dumps(digest,indent=2)+'\n'}
 
 def validate(root=ROOT,write=False):

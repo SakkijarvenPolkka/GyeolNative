@@ -70,9 +70,11 @@ def report_details(a,linux):
     string(',"end":'); number(MEM.C_SPAN_END); string('},"contractFailure":{"reason":"')
     reason_done=a.unique()
     for k,msg in enumerate(('max_bytes','max_branches','require_simd','unexpected_instruction',
-                            'branch_target','memory_operand','unverified_instruction','loop_requires_vector_path'),1):
-        another=a.unique(); get(A,MEM.C_ARG_NUMBER); a.branch(A,cc.notEqual,k,another)
-        string(msg); a.jump(reason_done); a.mark(another)
+                            'branch_target','memory_operand','unverified_instruction','loop_requires_vector_path',
+                            'spec_path','spec_dependency','spec_mismatch','spec_budget','spec_domain'),1):
+        with a.label_group('spec-reason-'+str(k) if k>=9 else None):
+            another=a.unique(); get(A,MEM.C_ARG_NUMBER); a.branch(A,cc.notEqual,k,another)
+            string(msg); a.jump(reason_done); a.mark(another)
     string('unsupported_contract')
     a.mark(reason_done)
     string('","objectOffset":'); number(MEM.C_ERROR_NAME)
@@ -80,9 +82,10 @@ def report_details(a,linux):
     string(',"instruction":"')
     printed=a.unique()
     for k,op in enumerate(('ret','call rel32','push','je rel32','jne rel32','jb rel32',
-                           'jae rel32','cmp rsi, imm8','test','movdqu','pshuflw','packed shift'),1):
-        skip=a.unique(); get(A,MEM.C_QUERY_ITEM_TYPE); a.branch(A,cc.notEqual,k,skip)
-        string(op); a.jump(printed); a.mark(skip)
+                           'jae rel32','cmp rsi, imm8','test','movdqu','pshuflw','packed shift','movd'),1):
+        with a.label_group('spec-op-'+str(k) if k>=13 else None):
+            skip=a.unique(); get(A,MEM.C_QUERY_ITEM_TYPE); a.branch(A,cc.notEqual,k,skip)
+            string(op); a.jump(printed); a.mark(skip)
     string('unclassified')
     a.mark(printed); string('","byteWindow":[')
     end_window=a.unique()
@@ -96,7 +99,31 @@ def report_details(a,linux):
     a.branch(A,cc.notEqual,8,close); a.mark(measured)
     string(',"actual":'); number(MEM.C_ACTUAL_TYPE)
     string(',"limit":'); number(MEM.C_EXPECTED_TYPE)
-    a.mark(close); string('}')
+    a.mark(close)
+    # Separate an unsupported proof from a concrete output counterexample.
+    with a.label_group('spec-detail'):
+        for reason,fields in [
+            (10,[('pathBytes',MEM.C_SPEC_WIDTH),('outputByte',MEM.C_SPEC_INDEX),
+                 ('inputMask',MEM.C_ACTUAL_TYPE),('allowedMask',MEM.C_EXPECTED_TYPE)]),
+            (11,[('pathBytes',MEM.C_SPEC_WIDTH),('outputByte',MEM.C_SPEC_INDEX),
+                 ('c',MEM.C_SPEC_COLOR),('a',MEM.C_SPEC_ALPHA),
+                 ('actual',MEM.C_ACTUAL_TYPE),('expected',MEM.C_EXPECTED_TYPE)]),
+            (12,[('actual',MEM.C_ACTUAL_TYPE),('limit',MEM.C_EXPECTED_TYPE)]),
+            (13,[('c',MEM.C_SPEC_COLOR),('a',MEM.C_SPEC_ALPHA)])]:
+            skip=a.unique()
+            get(A,MEM.C_ARG_NUMBER); a.branch(A,cc.notEqual,reason,skip)
+            for key,cell in fields:
+                if key=='a': continue
+                if key=='c':
+                    rgba=a.unique(); shown=a.unique()
+                    get(A,MEM.C_SPEC_ELEMENT); a.branch(A,cc.notEqual,2,rgba)
+                    string(',"sample":'); number(MEM.C_SPEC_COLOR); a.jump(shown)
+                    a.mark(rgba); string(',"c":'); number(MEM.C_SPEC_COLOR)
+                    string(',"a":'); number(MEM.C_SPEC_ALPHA); a.mark(shown)
+                else:
+                    string(',"'+key+'":'); number(cell)
+            a.mark(skip)
+    string('}')
     a.mark(no_contract)
     done=a.unique(); arity=a.unique(); noarg=a.unique(); after=a.unique()
     names=a.unique(); have_name=a.unique(); no_suggestion=a.unique()
@@ -111,6 +138,9 @@ def report_details(a,linux):
         (354,'Check the slice type, access width, displacement, read order and full store coverage.'),
         (355,'Use decreasing power-of-two loop strides followed by ret.'),
         (356,'Check the opcode and initialize each register before use. Preserve initializer registers.'),
+        (357,'Use @spec { layout: rgba8 rgb: c alpha: a } or @spec { layout: pcm16 sample: s } with a matching slice.'),
+        (358,'Use widen(slice) and pack_sat for u8x4 or load(slice) and signed words for i16.'),
+        (359,'Reduce the kernel to 128 names and 512 unique expression nodes.'),
         (109,'Quote exactly one Unicode scalar or one escape in single quotes.'),
         (110,'Use a finite f64 decimal such as 1.0 or 2e-3. Supply digits on both sides of the decimal point.'),
         (341,'Use print(real.text(value)) with import real and stdlib/real.gy, or convert explicitly.'),
@@ -121,8 +151,9 @@ def report_details(a,linux):
         (338,'End the binding with a semicolon before a negative result, or place subtraction on the preceding line.'),
         (340,'Use direct self calls as entire returns and include a base case, or remove @tailrec.'),
         (339,'Replace let mut with var. A let binding is immutable.')]:
-        nxt=a.unique(); get(A,MEM.C_QUERY_HINT); a.branch(A,cc.notEqual,code,nxt)
-        string(',"hint":"'+helptext+'"'); a.jump(done); a.mark(nxt)
+        with a.label_group('kernel-hint-'+str(code) if code in (357,358,359) else None):
+            nxt=a.unique(); get(A,MEM.C_QUERY_HINT); a.branch(A,cc.notEqual,code,nxt)
+            string(',"hint":"'+helptext+'"'); a.jump(done); a.mark(nxt)
     a.jump(done); a.mark(other)
     get(A,MEM.C_ERROR_FORM); a.branch(A,cc.notEqual,4,have_name)
     string(',"span":{"start":'); number(MEM.C_SPAN_START); string(',"end":'); number(MEM.C_SPAN_END); string('}')

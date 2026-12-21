@@ -1,8 +1,8 @@
-// One in-place RGBA8 slice. Preserve alpha and round RGB to nearest.
-// For t = c*a+128, the high half of t*257 gives (c*a+127)/255.
+// Logical lanes are four independent bytes. Compute in words, then pack.
+@spec { layout: rgba8 rgb: div(add(mul(c,a),127),255) alpha: a }
 @machine_contract {
     target: x86_64
-    max_bytes: 320
+    max_bytes: 263
     max_stack: 0
     max_branches: 8
     allow_calls: false
@@ -11,50 +11,11 @@
     require_simd: true
 }
 fn premultiply_rgba8(data:*mut u8, byte_len:usize)->i32 {
-    asm bytes {
-        init {
-            pxor xmm5, xmm5;
-            pcmpeqw xmm4, xmm4;
-            psrlw xmm4, 15;
-            movdqa xmm6, xmm4;
-            psllw xmm6, 8;
-            por xmm6, xmm4;
-            psllw xmm4, 7;
-            pcmpeqw xmm3, xmm3;
-            psllq xmm3, 48;
-            psrlw xmm3, 8;
-        }
-        loop 16 {
-            ld v128 xmm0, data, 0;
-            movdqa xmm1, xmm0;
-            punpcklbw xmm0, xmm5;
-            punpckhbw xmm1, xmm5;
-            pshuflw xmm2, xmm0, 255;
-            pshufhw xmm2, xmm2, 255;
-            pshuflw xmm7, xmm1, 255;
-            pshufhw xmm7, xmm7, 255;
-            por xmm2, xmm3;
-            por xmm7, xmm3;
-            pmullw xmm0, xmm2;
-            pmullw xmm1, xmm7;
-            paddw xmm0, xmm4;
-            paddw xmm1, xmm4;
-            pmulhuw xmm0, xmm6;
-            pmulhuw xmm1, xmm6;
-            packuswb xmm0, xmm1;
-            st v128 data, 0, xmm0;
-        }
-        loop 4 {
-            ld u32 xmm0, data, 0;
-            punpcklbw xmm0, xmm5;
-            pshuflw xmm2, xmm0, 255;
-            por xmm2, xmm3;
-            pmullw xmm0, xmm2;
-            paddw xmm0, xmm4;
-            pmulhuw xmm0, xmm6;
-            packuswb xmm0, xmm0;
-            st u32 data, 0, xmm0;
-        }
-        ret;
+    kernel u8x4 {
+        let p:u16x4 = widen(data);
+        let a:u16x4 = shuffle(p,3,3,3,3);
+        let scale:u16x4 = or_bits(a,lane(3,255));
+        let product:u16x4 = mul_lo(p,scale);
+        return pack_sat(mul_hi(add_wrap(product,splat(128)),splat(257)));
     }
 }

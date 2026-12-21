@@ -14,8 +14,8 @@ from report import report_details,begin_errors,next_error,check_success,inspect_
 from catalog import emit_catalog
 import json
 
-VERSION='0.2.0-preview.17-dev'
-HELP="""Gyeol compiler 0.2.0-preview.17-dev / Linux x64
+VERSION='0.2.0-preview.18-dev'
+HELP="""Gyeol compiler 0.2.0-preview.18-dev / Linux x64
   gyeol --version
   gyeol object|header|proof FILE.gy -o NEW  (ELF64 System V AMD64)
   gyeol ir-pack|ir-dump FILE -o NEW
@@ -67,9 +67,10 @@ def parse_args(a):
     for code,message in DIAGNOSTICS.items():
         if code=='R009': message='Invalid UTF-8 command-line argument or insufficient input storage.'
         if code=='S503': message='Cannot create the output. Use an unused native path in a writable directory.'
-        nxt=a.unique(); option(a,2,code,nxt)
-        a.message(json.dumps(dict(ok=True,code=code,message=message),separators=(',',':'))+'\n')
-        a.quit(0); a.mark(nxt)
+        with a.label_group('explain-'+code if code in ('S357','S358','S359') else None):
+            nxt=a.unique(); option(a,2,code,nxt)
+            a.message(json.dumps(dict(ok=True,code=code,message=message),separators=(',',':'))+'\n')
+            a.quit(0); a.mark(nxt)
     a.jump('unknown')
     a.mark('not-explain')
     option(a,1,'rebuild','not-rebuild')

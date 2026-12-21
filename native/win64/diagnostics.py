@@ -18,6 +18,9 @@ DIAGNOSTICS={
     "S354": "Invalid slice access. Check byte width, displacement, load order, initialization and exact store coverage.",
     "S355": "A bytes kernel needs decreasing power-of-two loops through its final element width and a final ret.",
     "S356": "Unsupported bytes instruction or register. Only documented operations with defined operands can be certified.",
+    "S357": "Invalid @spec. Use rgba8 with rgb(c,a) and alpha(a) formulas or pcm16 with a signed sample formula over s.",
+    "S358": "Invalid kernel map. Use u8x4 with widen and pack_sat or i16 with load and signed words. Return an input-dependent expression.",
+    "S359": "Kernel expression storage exhausted. Use at most 128 names including vector arguments and 512 distinct expression nodes per function.",
     "S342": "Invalid UTF-8 source map. Check version, ordered byte intervals, original file ID and bounds.",
     "S343": "Malformed GIR1 record, operand, type tag or binary length.",
     "S344": "Invalid SSA definition or use. IDs must be dense and all definitions must dominate their uses.",
@@ -114,10 +117,11 @@ DIAGNOSTICS={
 }
 def explain(a):
     for code,message in DIAGNOSTICS.items():
-        next_code=a.unique()
-        a.load(C,B,16); a.ripAddress(D,a.wide(code)); a.imported('_wcsicmp')
-        a.nonzero(A,next_code)
-        text=json.dumps(dict(ok=True,code=code,message=message),separators=(',',':'))
-        a.ripAddress(C,a.literal(text.replace('%','%%')+'\n')); a.imported('printf')
-        a.imm(A,0); a.jump('finish')
+        with a.label_group('explain-'+code if code in ('S357','S358','S359') else None):
+            next_code=a.unique()
+            a.load(C,B,16); a.ripAddress(D,a.wide(code)); a.imported('_wcsicmp')
+            a.nonzero(A,next_code)
+            text=json.dumps(dict(ok=True,code=code,message=message),separators=(',',':'))
+            a.ripAddress(C,a.literal(text.replace('%','%%')+'\n')); a.imported('printf')
+            a.imm(A,0); a.jump('finish')
         a.mark(next_code)

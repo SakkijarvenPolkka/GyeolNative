@@ -1,0 +1,272 @@
+// Expressions are pure. A value has one definition, one type in its
+// kernel, and any number of uses. Children precede parents. Neither
+// @spec nor any symbol name participates in instruction selection.
+//
+// This graph has its own bounded workspace. An ordinary application can
+// inline a leaf while the caller's loop IR and bindings are still live.
+const KG_ARG = 1;
+const KG_INPUT_VALUE = 2;
+const KG_CLEAR = 3;
+const KG_SET = 4;
+const KG_SHUFFLE = 5;
+const KG_OP = 0;
+const KG_LEFT = 1;
+const KG_RIGHT = 2;
+const KG_IMM = 3;
+const KG_SITE = 4;
+const KG_UNIFORM = 5;
+const KG_EDGES = 6;
+const KG_LEFTOVER = 7;
+const KG_REG = 8;
+const KG_PIN = 9;
+const KG_SEEN = 10;
+const KG_NEXT = 11;
+
+// State is per kernel, including during inline expansion.
+const KG_COUNT = 0;
+const KG_NAMES = 1;
+const KG_ROW = 2;
+const KG_BASE = 3;
+const KG_BUSY = 4;
+const KG_FIXED = 5;
+const KG_RETURN = 6;
+const KG_WIDTH = 7;
+const KG_INPUT = 8;
+const KG_FIRST = 9;
+
+fn kg_state()->i64 {
+    return region_row(Region(A_KERNEL_STATE,N_KERNEL_STATE,W_KERNEL_STATE),0);
+}
+fn kg_node(i:i64)->i64 {
+    return region_row(Region(A_KERNEL_GRAPH,N_KERNEL_GRAPH,W_KERNEL_GRAPH),i);
+}
+fn kg_name(i:i64)->i64 {
+    return region_row(Region(A_KERNEL_NAMES,N_KERNEL_NAMES,W_KERNEL_NAMES),i);
+}
+fn kg_find(t:i64)->i64 {
+    var i:i64 = get(kg_state()+KG_NAMES);
+    while i > 0 {
+        i = i-1;
+        let b:i64 = kg_name(i);
+        if same(t,get(b)) { return get(b+1); }
+    }
+    return 0;
+}
+fn kg_bind(t:i64,value:i64)->i64 {
+    let s:i64 = kg_state();
+    let count:i64 = get(s+KG_NAMES);
+    if count >= N_KERNEL_NAMES { return fail_at(359,t); }
+    if kg_find(t) != 0 { return fail_at(302,t); }
+    if get(s+KG_ROW) != 0 {
+        let base:i64 = get(s+KG_BASE);
+        if same(t,get(base+4)) || same(t,get(base+6)) { return fail_at(302,t); }
+    }
+    let p:i64 = kg_name(count);
+    var x:i64 = put(p,t);
+    x = put(p+1,value);
+    return put(s+KG_NAMES,count+1);
+}
+fn kg_commutes(op:i64)->bool {
+    return op == BUF_PXOR || op == BUF_PCMPEQW || op == BUF_PADDW || op == BUF_PADDUSW ||
+           op == BUF_PMULLW || op == BUF_PMULHUW || op == BUF_POR || op == BUF_PAND || op == BUF_PADDSW || op == BUF_PMULHW;
+}
+fn kg_uniform(v:i64)->bool {
+    return v == 0 || get(v+KG_UNIFORM) != 0;
+}
+struct KernelExpr { op:i64, left:i64, right:i64, imm:i64 }
+fn kg_intern(expr:KernelExpr,site:i64)->i64 {
+    let op:i64 = expr.op;
+    let a:i64 = expr.left;
+    let b:i64 = expr.right;
+    let imm:i64 = expr.imm;
+    if a < 0 { return a; }
+    if b < 0 { return b; }
+    let s:i64 = kg_state();
+    let n:i64 = get(s+KG_COUNT);
+    var i:i64 = 0;
+    while i < n {
+        let old:i64 = kg_node(i);
+        if get(old+KG_OP) == op && get(old+KG_IMM) == imm {
+            let l:i64 = get(old+KG_LEFT);
+            let r:i64 = get(old+KG_RIGHT);
+            if l == a && r == b { return old; }
+            if l == b && r == a && kg_commutes(op) { return old; }
+        }
+        i = i+1;
+    }
+    if n >= N_KERNEL_GRAPH { return fail_at(359,site); }
+    let p:i64 = kg_node(n);
+    var x:i64 = put(p+KG_OP,op);
+    x = put(p+KG_LEFT,a);
+    x = put(p+KG_RIGHT,b);
+    x = put(p+KG_IMM,imm);
+    x = put(p+KG_SITE,site);
+    x = put(p+KG_UNIFORM,0);
+    if op != KG_ARG && op != KG_INPUT_VALUE && kg_uniform(a) && kg_uniform(b) {
+        x = put(p+KG_UNIFORM,1);
+    }
+    x = put(p+KG_EDGES,0);
+    x = put(p+KG_SEEN,0);
+    x = put(p+KG_REG,-1);
+    x = put(p+KG_PIN,0);
+    x = put(s+KG_COUNT,n+1);
+    return p;
+}
+fn kg_begin(base:i64,row:i64)->i64 {
+    let s:i64 = kg_state();
+    var x:i64 = put(s+KG_COUNT,0);
+    x = put(s+KG_NAMES,0);
+    x = put(s+KG_BUSY,0);
+    x = put(s+KG_FIXED,0);
+    x = put(s+KG_ROW,row);
+    x = put(s+KG_BASE,base);
+    x = put(s+KG_WIDTH,0);
+    x = put(s+KG_INPUT,0);
+    if row != 0 { return 0; }
+    var i:i64 = 0;
+    while i < get(base+1) {
+        let token:i64 = get(formal(base,i));
+        let v:i64 = kg_intern(KernelExpr(KG_ARG,0,0,i),token);
+        if v < 0 { return v; }
+        x = kg_bind(token,v);
+        if x < 0 { return x; }
+        i = i+1;
+    }
+    return 0;
+}
+
+// Keep the common vector operators in the same numbering as BufferOp.
+// The register-only ABI supports a subset of the slice operations.
+fn kg_opcode(t:i64)->i64 {
+    let word:i64 = word_range(t,57,65);
+    if word == 57 { return BUF_PSUBUSW; } // sub_sat
+    if word == 58 { return BUF_PADDUSW; } // add_sat
+    if word == 59 { return BUF_PSUBW; } // sub_wrap
+    if word == 60 { return BUF_PADDW; } // add_wrap
+    if word == 61 { return BUF_PMULLW; } // mul_lo
+    if word == 62 { return BUF_PAND; } // and_bits
+    if word == 63 { return BUF_POR; } // or_bits
+    if word == 64 { return BUF_PXOR; } // xor_bits
+    if word == 65 { return BUF_PCMPEQW; } // eq_words
+    let shift:i64 = word_range(t,K_WORD_SHIFT_EXPR,K_WORD_SHIFT_EXPR+2);
+    if shift >= 0 { return BUF_PSRLW+shift-K_WORD_SHIFT_EXPR; }
+    return -1;
+}
+fn kg_expr(depth:i64)->i64 {
+    let t:i64 = here();
+    if depth > 32 { return fail_at(325,t); }
+    if !take(1) { return fail_at(204,t); }
+    if !take(40) {
+        let value:i64 = kg_find(t);
+        if value == 0 { return fail_at(303,t); }
+        return value;
+    }
+    var op:i64 = kg_opcode(t);
+    let row:i64 = get(kg_state()+KG_ROW);
+    if row != 0 {
+        let key:i64 = obj_key(t);
+        if key == KM_SPLAT { return km_input(t,key); }
+        if get(row+OBJ_ELEMENT) == 2 {
+            if key == KM_LOAD { return km_input(t,key); }
+            if op == BUF_PADDUSW { op = BUF_PADDSW; }
+            if op == BUF_PSUBUSW { op = BUF_PSUBSW; }
+            if key == KM_MUL_HI { op = BUF_PMULHW; }
+        } else {
+            if key == KM_WIDEN || key == KM_LANE { return km_input(t,key); }
+            if key == KM_SHUFFLE { op = KG_SHUFFLE; }
+            if key == KM_MUL_HI { op = BUF_PMULHUW; }
+        }
+    }
+    if op < 0 { return fail_at(306,t); }
+    let a:i64 = kg_expr(depth+1);
+    if a < 0 { return a; }
+    if !take(44) { return missing(); }
+    if op == KG_SHUFFLE { return km_shuffle(t,a); }
+    var b:i64 = 0;
+    var imm:i64 = 0;
+    if op >= BUF_PSRLW {
+        imm = shift_count();
+        if imm < 0 { return imm; }
+    } else {
+        b = kg_expr(depth+1);
+        if b < 0 { return b; }
+    }
+    if !take(41) { return missing(); }
+    return kg_intern(KernelExpr(op,a,b,imm),t);
+}
+fn kg_parse(base:i64,row:i64)->i64 {
+    var x:i64 = kg_begin(base,row);
+    let bytes:bool = row != 0 && get(row+OBJ_ELEMENT) == 4;
+    if x < 0 { return x; }
+    while take(301) {
+        let name:i64 = here();
+        if !take(1) { return fail_at(204,name); }
+        if take(58) {
+            if row == 0 {
+                if !word_is(here(),38) { return fail_at(320,here()); }
+            } else {
+                let spelling:i64 = obj_key(here());
+                if (bytes && spelling != KM_U16X4) || (!bytes && spelling != KM_I16) { return fail_at(358,here()); }
+            }
+            x = advance();
+        }
+        if !take(61) { return missing(); }
+        let value:i64 = kg_expr(0);
+        if value < 0 { return value; }
+        if !take(59) { return missing(); }
+        x = kg_bind(name,value);
+        if x < 0 { return x; }
+    }
+    x = put(kg_state()+KG_RETURN,here());
+    if !take(306) { return missing(); }
+    if bytes && (!obj_take(KM_PACK_SAT) || !take(40)) { return fail_at(358,here()); }
+    let result:i64 = kg_expr(0);
+    if result < 0 { return result; }
+    if bytes && !take(41) { return missing(); }
+    if !take(59) { return missing(); }
+    return result;
+}
+
+// Count edges only from reachable definitions. Repeated operands of a
+// single instruction count twice. A loop-invariant child used by a loop
+// is pinned through the whole function, including every tail iteration.
+fn kg_edge(p:i64,pin:bool)->i64 {
+    if p == 0 { return 0; }
+    if pin && kg_uniform(p) {
+        let keep:i64 = put(p+KG_PIN,1);
+    }
+    return put(p+KG_EDGES,get(p+KG_EDGES)+1);
+}
+// Postorder of the live root, independent of definition order and dead
+// constants. Nodes are interned only after their children, so a node on
+// the active path cannot be visited again. KG_NEXT holds a parent while
+// descending and a schedule link once the node is complete.
+fn kg_mark(root:i64)->i64 {
+    var x:i64 = kg_edge(root,true);
+    x = put(root+KG_NEXT,0);
+    var p:i64 = root;
+    var tail:i64 = 0;
+    while p != 0 {
+        let phase:i64 = get(p+KG_SEEN);
+        if phase < 2 {
+            x = put(p+KG_SEEN,phase+1);
+            var child:i64 = get(p+KG_LEFT);
+            if phase != 0 { child = get(p+KG_RIGHT); }
+            if child != 0 {
+                x = kg_edge(child,!kg_uniform(p));
+                if get(child+KG_SEEN) == 0 {
+                    x = put(child+KG_NEXT,p);
+                    p = child;
+                }
+            }
+        } else {
+            let parent:i64 = get(p+KG_NEXT);
+            x = put(p+KG_NEXT,0);
+            if tail == 0 { x = put(kg_state()+KG_FIRST,p); }
+            else { x = put(tail+KG_NEXT,p); }
+            tail = p;
+            p = parent;
+        }
+    }
+    return 0;
+}

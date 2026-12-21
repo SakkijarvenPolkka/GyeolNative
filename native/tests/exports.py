@@ -12,7 +12,7 @@ def check(ok,why):
     if not ok: raise AssertionError(why)
     count+=1
 
-def validate_elf(data,report):
+def validate_elf(data,report,verified=frozenset(),*,pcm=frozenset()):
     """Parse ELF independently and bind reports by symbol, offset and length."""
     h=struct.unpack_from('<16sHHIQQQIHHHHHH',data)
     check(h[:6]==(b'\x7fELF\x02\x01\x01'+bytes(9),1,62,1,0,0),h)
@@ -42,7 +42,20 @@ def validate_elf(data,report):
         check(data[prev:start]==b'\x90'*(start-prev) and data[start:start+size].hex()==f['hex'],f)
         p=f['proof']
         check(size==p['bytes'] and p['scope']=='function' and not any(p[k] for k in ('stackBytes','calls','spills','heapAllocations')),p)
-        check((f['arithmetic'],f['performance'])==('unverified','unmeasured'),f)
+        check(f['performance']=='unmeasured',f)
+        if f['symbol'] in pcm:
+            spec=f['spec']
+            check(f['arithmetic']=='exhaustive' and spec['layout']=='pcm16',f)
+            check(spec['paths']==[16,2] and spec['domainBits']==16 and spec['casesPerPath']==65536,spec)
+            check(spec['independentSamples'] is True and spec['evidence']=='decoded-sse2',spec)
+        elif f['symbol'] in verified:
+            spec=f['spec']
+            check(f['arithmetic']=='exhaustive' and spec['layout']=='rgba8',f)
+            check(spec['paths']==[16,4] and spec['domainBits']==16 and spec['casesPerPath']==65536,spec)
+            check(spec['independentPixels'] is True and spec['independentChannels'] is True,spec)
+            check(spec['evidence']=='decoded-sse2',spec)
+        else:
+            check(f['arithmetic']=='unverified' and 'spec' not in f,f)
         prev=start+size
     check(prev==sh[1][4]+sh[1][5],prev)
 
@@ -64,13 +77,13 @@ if __name__=='__main__':
   with TemporaryDirectory(dir=root/'build',prefix='exports-') as folder:
     work=Path(folder)
     leaf=(root/'examples/premul.gy').read_text('ascii')
-    row=(root/'examples/premultiply_rgba8.gy').read_text('ascii')
+    row=(root/'examples/premultiply_rgba8_asm.gy').read_text('ascii')
     mutant=leaf.replace('fn premul(','fn altered(').replace('psrlw xmm4, 8','psrlw xmm4, 9')
     scalar='@machine_contract {target:x86_64 max_bytes:8 range0: 0 1024}\nfn a(x:u32,y:u32)->u32 {kernel u32 {return sub_sat(x,y);}}\n'
     combined=leaf+mutant+row+scalar
     report=json.loads(artifact(combined,'proof'))
     obj=artifact(combined)
-    validate_elf(obj,report)
+    validate_elf(obj,report,{"premultiply_rgba8"})
     check(obj==artifact(combined),'deterministic ELF')
     hdr=artifact(combined,'header').decode()
     check('int GYEOL_SYSV premultiply_rgba8(uint8_t *data, size_t byte_len);' in hdr,hdr)
@@ -128,14 +141,15 @@ if __name__=='__main__':
         validate_elf(artifact(s),r)
     expr=(root/'examples/premul_expr.gy').read_text('ascii')
     expression=json.loads(artifact(expr,'proof'))['exports'][0]
-    check((expression['proof']['bytes'],expression['proof']['instructions'])==(39,10),expression)
-    artifact(expr.replace('max_bytes: 39','max_bytes: 27'),err='S324')
+    check((expression['proof']['bytes'],expression['proof']['instructions'])==(27,7),expression)
+    artifact(expr.replace('max_bytes: 27','max_bytes: 26'),err='S324')
     check(artifact(leaf.replace('[i64;8]','u16x8'))==artifact(leaf),'native ABI lane alias')
     # Shape changes and register choices must go through the general encoder.
     for name,op in {'movdqa':111,'pxor':239,'pcmpeqw':117,'paddw':253,'psubw':249,
                     'paddusw':221,'psubusw':217,'pmullw':213,'pmulhuw':228,'por':235,
                     'pand':219,'packuswb':103,'punpcklbw':96,'punpckhbw':104,
-                    'paddusb':220,'psubusb':216,'pavgb':224}.items():
+                    'paddusb':220,'psubusb':216,'pavgb':224,
+                    'paddsw':237,'psubsw':233,'pmulhw':229}.items():
         body='loop 32 {ld v128 xmm7,p,0; ld v128 xmm6,p,16; %s xmm7,xmm6; st v128 p,0,xmm7; st v128 p,16,xmm6;}'%name
         code=bytes.fromhex(json.loads(artifact(kernel(body),'proof'))['exports'][0]['hex'])
         check(bytes([102,15,op,254]) in code,(name,code))
@@ -146,6 +160,31 @@ if __name__=='__main__':
         s=kernel('loop 16 {ld v128 xmm7,p,0; %s %s,255; st v128 p,0,xmm7;}'%(op,args),True)
         r=json.loads(artifact(s,'proof'))['exports'][0]
         check(enc+'ff' in r['hex'] and r['proof']['vectorLoops']==1,r)
+    # Loading a single dword, a copy or a syntactic no-op is insufficient.
+    for op in ('psrlw xmm0,0','psllq xmm0,0','pshufhw xmm0,xmm0,228',
+               'por xmm0,xmm0','pand xmm0,xmm0','pavgb xmm0,xmm0','movdqa xmm0,xmm0'):
+        body='loop 16 { ld v128 xmm0,p,0; '+op+'; st v128 p,0,xmm0; }'
+        err=artifact(kernel(body,True),err='S324')
+        check(err['contractFailure']['reason']=='loop_requires_vector_path',err)
+        f=json.loads(artifact(kernel(body),'proof'))['exports'][0]
+        check(f['proof']['vectorLoops']==0,f)
+    body='loop 16 { ld u32 xmm0,p,0; paddw xmm0,xmm0; st v128 p,0,xmm0; }'
+    check(artifact(kernel(body,True),err='S324')['contractFailure']['reason']=='loop_requires_vector_path',body)
+    # Exercise all seven permitted strides at once, including disp8.
+    loops=[]
+    for width in (64,32,16,8,4,2,1):
+        unit=min(16,width) if width!=8 else 4
+        name={16:'v128',4:'u32',2:'u16',1:'u8'}[unit]
+        regs=['xmm'+str(i) if unit>=4 else 'eax' for i in range(width//unit)]
+        loads=''.join(f'ld {name} {r},p,{i*unit};' for i,r in enumerate(regs))
+        stores=''.join(f'st {name} p,{i*unit},{r};' for i,r in enumerate(regs))
+        loops.append(f'loop {width} {{ {loads} {stores} }}')
+    all_strides=kernel(' '.join(loops),False,1024).replace('max_branches:8','max_branches:18')
+    p=json.loads(artifact(all_strides,'proof'))['exports'][0]['proof']
+    check([x['stride'] for x in p['loopBodies']]==[64,32,16,8,4,2,1],p)
+    check([x['instructions'] for x in p['loopBodies']]==[8,4,2,4,2,2,2],p)
+    check(p['instructions']==13+6*7+sum(x['instructions'] for x in p['loopBodies']),p)
+    check(p['bytes']==49+28*7+sum(x['bytes'] for x in p['loopBodies']),p)
     # A partial vector store cannot mask a missing second computation.
     partial=kernel('loop 32 {ld v128 xmm0,p,0;ld v128 xmm1,p,16;psrlw xmm0,2;st v128 p,0,xmm0;st v128 p,16,xmm1;}',True)
     check(artifact(partial,err='S324')['contractFailure']['reason']=='loop_requires_vector_path','partial vector')
@@ -192,9 +231,29 @@ if __name__=='__main__':
     body+='    if budget == 414 { x = obj_put(16,4063234); }\n'
     body+='    if budget == 415 { x = obj_put(symbols+48,1); }\n'
     file.write_bytes(buf.replace(tag,body).encode('ascii'))
+    # Hide the whole translation trace, summary and liveness while the
+    # structural decoder runs. It must recover the facts on its own.
+    contracts=tree/'src/contracts.gy'
+    marker='    let status:i64 = bd_walk(id);'
+    text=contracts.read_text('ascii')
+    check(text.count(marker)==1,marker)
+    isolated='''    let probe:i64 = obj_meta(id);
+    let saved:i64 = get(probe+OBJ_TRACE_END);
+    var ignored:i64 = put(probe+OBJ_TRACE_END,0);
+    ignored = put(probe+OBJ_BODY,0);
+    ignored = put(probe+OBJ_STRIDE,0);
+    ignored = put(probe+OBJ_GROUPS,0);
+    ignored = put(probe+BUF_INIT,255);
+    ignored = put(probe+BUF_LIVE,255);
+    ignored = put(probe+BUF_CALC,255);
+    let status:i64 = bd_walk(id);
+    ignored = put(probe+OBJ_TRACE_END,saved);'''
+    contracts.write_bytes(text.replace(marker,isolated).encode('ascii'))
     variant=tree/('damaged'+suffix)
     invoke([cc,'rebuild','-o',variant],tree)
     check(artifact(row,compiler=variant)==artifact(row),'variant control')
+    check(artifact(row,'proof',compiler=variant)==artifact(row,'proof'),'byte-only report')
+    check(artifact(all_strides,'proof',compiler=variant)==artifact(all_strides,'proof'),'all stride summaries')
     for i,(_,_,instruction,reason) in enumerate(changes):
         s=row.replace('max_bytes: 320','max_bytes: %d'%(400+i))
         for verb in ('object','header','proof'):

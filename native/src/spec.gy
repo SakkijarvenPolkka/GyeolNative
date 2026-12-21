@@ -1,0 +1,214 @@
+// Strict arithmetic specifications for in-place slices. The source
+// expression is independent of the instructions used to implement it.
+// A function's export metadata owns two bounded postfix programs. The last
+// table used by the slice parser is BUF_DATA_TOKEN (37). No new host ABI.
+const SP_TOKEN = 38;
+const SP_PRIMARY_START = 39;
+const SP_PRIMARY_END = 40;
+const SP_ALPHA_START = 41;
+const SP_ALPHA_END = 42;
+const SP_PRIMARY_COUNT = 43;
+const SP_ALPHA_COUNT = 44;
+const SP_CHECKED = 45;
+const SP_ELEMENT = 46;
+const SP_RGBA = 4;
+const SP_PCM = 2;
+const SP_PRIMARY = 48;
+const SP_ALPHA = 80;
+const SP_TERMS = 32;
+// Twenty 16-bit dependency masks, four per cell in export cells 112..116.
+const SP_MASKS = 112;
+const SP_COLOR = -1;
+const SP_OPACITY = -2;
+const SP_SAMPLE = -3;
+const SP_ADD = 64;
+const SP_SUB = 65;
+const SP_MUL = 66;
+const SP_DIV = 67;
+const SP_MIN = 68;
+const SP_MAX = 69;
+
+// Recognize the complete @spec annotation only in the export lexer.
+fn sp_prefix(p:i64)->bool {
+    return peek(p+1) == 115 && peek(p+2) == 112 && peek(p+3) == 101 &&
+           peek(p+4) == 99 && !word_byte(peek(p+5));
+}
+fn sp_operator(t:i64)->i64 {
+    let k:i64 = obj_key(t);
+    if k == 6382692 { return SP_ADD; } // add
+    if k == 7566690 { return SP_SUB; } // sub
+    if k == 7173484 { return SP_MUL; } // mul
+    if k == 6580598 { return SP_DIV; } // div
+    if k == 7170414 { return SP_MIN; } // min
+    if k == 7168376 { return SP_MAX; } // max
+    return 0;
+}
+fn sp_expr(base:i64,n:i64,depth:i64,color:bool)->i64 {
+    let t:i64 = here();
+    if depth > 12 || n >= SP_TERMS { return fail_at(357,t); }
+    var value:i64 = 0;
+    var count:i64 = n;
+    if kind() == 2 {
+        value = obj_number(357);
+        if value < 0 { return value; }
+        if value > 65535 { return fail_at(357,t); }
+    } else {
+        let pcm:bool = get(obj_meta(get(C_ACTIVE_FN))+SP_ELEMENT) == SP_PCM;
+        if (pcm && obj_take(115)) || (!pcm && obj_take(97)) {
+            value = SP_OPACITY;
+            if pcm { value = SP_SAMPLE; }
+        } else {
+            if !pcm && color && obj_take(99) { value = SP_COLOR; } // c
+            else {
+                let op:i64 = sp_operator(t);
+                if op == 0 || !take(1) || !take(40) { return fail_at(357,t); }
+                count = sp_expr(base,count,depth+1,color);
+                if count < 0 { return count; }
+                if !take(44) { return fail_at(357,here()); }
+                count = sp_expr(base,count,depth+1,color);
+                if count < 0 { return count; }
+                if !take(41) || count >= SP_TERMS { return fail_at(357,t); }
+                value = -op;
+            }
+        }
+    }
+    let x:i64 = put(base+count,value);
+    return count+1;
+}
+fn sp_clause(row:i64)->i64 {
+    if get(row+SP_TOKEN) != 0 { return fail_at(357,here()); }
+    if !take(64) { return fail_at(357,here()); }
+    var x:i64 = put(row+SP_TOKEN,here());
+    if !obj_take(1936745827) || !take(123) { return fail_at(357,here()); }
+    if !obj_take(119165904975220) || !take(58) { return fail_at(357,here()); }
+    if obj_take(482704437558) { // pcm16 sample: EXPR
+        x = put(row+SP_ELEMENT,SP_PCM);
+        if !obj_take(126862285106277) || !take(58) { return fail_at(357,here()); }
+    } else {
+        x = put(row+SP_ELEMENT,SP_RGBA);
+        if !obj_take(491360772408) || !obj_take(7497570) || !take(58) { return fail_at(357,here()); }
+    }
+    x = put(row+SP_PRIMARY_START,here());
+    let primary:i64 = sp_expr(row+SP_PRIMARY,0,0,true);
+    if primary < 0 { return primary; }
+    x = put(row+SP_PRIMARY_COUNT,primary);
+    x = put(row+SP_PRIMARY_END,here());
+    if get(row+SP_ELEMENT) == SP_PCM {
+        if !take(125) { return fail_at(357,here()); }
+        return 0;
+    }
+    if !obj_take(418431133793) || !take(58) { return fail_at(357,here()); }
+    x = put(row+SP_ALPHA_START,here());
+    let alpha:i64 = sp_expr(row+SP_ALPHA,0,0,false);
+    if alpha < 0 { return alpha; }
+    x = put(row+SP_ALPHA_COUNT,alpha);
+    x = put(row+SP_ALPHA_END,here());
+    if !take(125) { return fail_at(357,here()); }
+    return 0;
+}
+
+// Only the diagnostic mapping uses the encoder's trace, after a failure.
+// A mismatch identifies the observed store. It does not guess the cause.
+const SP_PATH = 9;
+const SP_DEPENDENCY = 10;
+const SP_MISMATCH = 11;
+const SP_BUDGET = 12;
+const SP_DOMAIN = 13;
+fn bd_reject(reason:i64,at:i64)->i64 {
+    var expected:i64 = 0;
+    if reason == 8 { expected = 1; }
+    return sp_reject(reason,at,0,expected);
+}
+fn sp_reject(reason:i64,at:i64,actual:i64,expected:i64)->i64 {
+    let row:i64 = obj_meta(get(C_ACTIVE_FN));
+    let info:FunctionInfo = function_info(get(C_ACTIVE_FN));
+    var site:i64 = info.name;
+    if get(row+SP_TOKEN) != 0 { site = get(row+SP_TOKEN); }
+    var k:i64 = get(row+OBJ_TRACE_FIRST);
+    while k >= 0 && k < get(row+OBJ_TRACE_END) && k < get(C_IR_COUNT) {
+        let op:i64 = buf_record(k);
+        if get(op+BUF_OFFSET) <= at && at < get(op+BUF_LIMIT) { site = get(op+BUF_TOKEN); }
+        k = k+1;
+    }
+    let x:i64 = put(C_EXPECTED_TYPE,expected);
+    return obj_failure(reason,site,at,actual);
+}
+
+// The grammar admits only ASCII names, digits, parentheses and commas.
+// Emit the exact token spelling without whitespace or comments.
+fn sp_formula(first:i64,limit:i64)->i64 {
+    var i:i64 = first;
+    var x:i64 = 0;
+    while i < limit {
+        var p:i64 = pos(i);
+        while p < token_end(i) {
+            let c:i64 = peek(p);
+            if c < 32 || c > 126 || c == 34 || c == 92 { return obj_abort(); }
+            x = obj_b(c);
+            p = p+1;
+        }
+        i = i+1;
+    }
+    return x;
+}
+fn sp_masks(row:i64,start:i64,width:i64)->i64 {
+    var i:i64 = start;
+    var x:i64 = 0;
+    while i < start+width {
+        if i > start { x = obj_b(44); }
+        let masks:i64 = get(row+SP_MASKS+i/4);
+        x = obj_num((masks >>> ((i & 3)*16)) & 65535);
+        i = i+1;
+    }
+    return x;
+}
+fn sp_report(row:i64)->i64 {
+    if get(row+SP_CHECKED) != 65536 { return obj_abort(); }
+    let pcm:bool = get(row+SP_ELEMENT) == SP_PCM;
+    var x:i64 = 0;
+    // ],"arithmetic":"exhaustive","spec":{"layout":"
+    x = obj_ascii(6713778946429252712); x = obj_ascii(7882834718765496866); x = obj_ascii(7311708762827617385);
+    x = obj_ascii(8531262642075168869); x = obj_ascii(7143336259495944569); x = obj_ascii(122550250256930);
+    if pcm {
+        // pcm16","sample":"
+        x = obj_ascii(8098436613071318050); x = obj_ascii(8314046716724978234); x = obj_ascii(34);
+    } else {
+        // rgba8","rgb":"
+        x = obj_ascii(8243665812618095650); x = obj_ascii(125788353608226);
+    }
+    x = sp_formula(get(row+SP_PRIMARY_START),get(row+SP_PRIMARY_END));
+    if !pcm {
+        // ","alpha":"
+        x = obj_ascii(2462380898091296865); x = obj_ascii(2243106);
+        x = sp_formula(get(row+SP_ALPHA_START),get(row+SP_ALPHA_END));
+    }
+    // ","domainBits":16,"casesPerPath":
+    x = obj_ascii(2462380911026332009); x = obj_ascii(7945028641503722033); x = obj_ascii(3903532787255436659);
+    x = obj_ascii(5793162185239980066); x = obj_ascii(58);
+    x = obj_num(get(row+SP_CHECKED));
+    if pcm {
+        // ,"independentSamples":true,"paths":[16,2],"inputMasks":{"16":[
+        x = obj_ascii(3180220209728680037); x = obj_ascii(7954594366915567981); x = obj_ascii(8100961374902580338);
+        x = obj_ascii(8459216001511289960); x = obj_ascii(8296257626911943730); x = obj_ascii(6713778980722341236);
+        x = obj_ascii(5575864718991702651); x = obj_ascii(37594756954715);
+        x = sp_masks(row,0,8);
+        // ],"2":[
+        x = obj_ascii(26225698215705179);
+        x = sp_masks(row,8,1);
+    } else {
+        // ,"independentPixels":true,"independentChannels":true,"paths":[16,4],"inputMasks":{"16":[
+        x = obj_ascii(3180220209728680037); x = obj_ascii(7954594366915373432); x = obj_ascii(7308342886162264693);
+        x = obj_ascii(7290239733024974192); x = obj_ascii(7308889632076481384); x = obj_ascii(7020670251007418938);
+        x = obj_ascii(8390898133137256545); x = obj_ascii(8388080896822686006); x = obj_ascii(3185273280595062384);
+        x = obj_ascii(8463474680679592738); x = obj_ascii(4213999471092185691);
+        x = sp_masks(row,0,16);
+        // ],"4":[
+        x = obj_ascii(26225698249259611);
+        x = sp_masks(row,16,4);
+    }
+    // ]},"evidence":"decoded-sse2"},"performance":"unmeasured"}
+    x = obj_ascii(6736589143858899300); x = obj_ascii(7308888531285975652); x = obj_ascii(7305805497513553267);
+    x = obj_ascii(8315107410719810160); x = obj_ascii(7310017774022910318); x = obj_ascii(7162168415484210797);
+    x = obj_ascii(7305247018839270434); x = obj_ascii(125);
+    return x;
+}

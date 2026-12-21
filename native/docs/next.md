@@ -1,35 +1,37 @@
 # Easy Assembly roadmap
 
-Preview 17 brings the freestanding object, in-place memory profile and
-strict whole-function checks into one development milestone. Read the
-[decision and evidence](preview17.md) and [memory contract](kernel-abi.md).
-Keep ordinary application behavior and deterministic builds covered.
+Preview 18 targets expression-based in-place kernels for x86-64 SSE2.
+The [current experiments](preview18.md) cover RGBA8 and signed PCM16.
+See the [interface](kernel-abi.md) and [raw Windows results](windows-kernels18.json).
+The [Preview 17 record](preview17.md) describes the preceding object format
+and hand-authored baseline.
 
-## Gates
+## Gates for the current profile
 
-1. Compare every tested output against an independent reference. A mismatch,
-   out-of-range access or undetected machine contract violation blocks release.
-2. Require final-byte checks for calls, stack use, vector path loss and
-   invalid control flow. A rejected artifact must leave no new output.
-3. Compare with an inline C++ intrinsic implementation for the same ISA and
-   record raw timings. A median time ratio of 1.15 is provisional. Neither
-   winning the benchmark nor AVX2 is required to ship the first kernel.
-4. Review progress at proposed 32,768-token intervals within each phase when
-   measured usage is available. No expenditure or authoring advantage follows
-   from that planning threshold.
-5. Validate transfer on a second independent kernel before generalizing.
-   If both workloads need special-case matching, pause feature work and
-   revisit the optimizer.
+1. Emit the same code with and without a passing arithmetic annotation.
+   Unknown operations, inputs outside the proof profile and missed
+   contracts must stop the export before a file is written.
+2. Confirm all channel and sample positions, guard pages and invalid
+   lengths with separate native consumers. Keep the 589 original edits
+   and 396 additional mutations. Every numerical counterexample must
+   reproduce on the actual exported code.
+3. Check the final instruction stream, including loop bodies, with the
+   lowering trace hidden. Separately confirm the bytes still represent
+   the intended instruction sequence. Reject surprises in either pass.
+4. Keep a manual comparison and a second workload. Reject a proposed
+   optimization if it needs function-name or workload-specific matching.
+5. Measure the same ISA against a C++ reference. The proposed median time
+   ratio of 1.15 is a review threshold for the measured workload.
+   Report timing and arithmetic separately. Claims about AI authoring
+   efficiency still need independent experiments.
 
-## Deferred decisions
+## Remaining work
 
-Preview 18 should test a second workload such as 16-bit PCM, common
-subexpression elimination and lifetime-aware register assignment.
-Preview 19 may revisit multiple buffers, more general loop contracts
-and AVX2. Preview 20 is on hold. Preserve the earlier application and
-GIR paths without expanding general syntax. Keep repairing existing
-defects. A seed-free bootstrap and further architectures have lower
-priority. AI authoring benefits remain untested.
-
-[Preview 16 decision](decision.md) records the earlier token-efficiency
-experiment. It is not the acceptance test for the new profile.
+Run the Linux x86-64 executable and the link harness on a native Linux host.
+The current Windows record covers cross-linking only for that target.
+Before adding a runtime gain or more buffers, define parameter ranges,
+aliasing rules and a sound plan for larger input domains. A 16-bit sample
+and an unrestricted 16-bit gain already have 2^32 combinations.
+Decide separately on Win64 COFF, AVX2 and additional targets.
+Keep the ordinary application and GIR paths stable. The [earlier token
+experiment](decision.md) remains historical.

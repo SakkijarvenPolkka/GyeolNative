@@ -40,7 +40,7 @@ def main():
         subprocess.run([ROOT/'build/gyeol.exe','rebuild','-o',ROOT/'build/gyeol-linux-x64','--target','linux-x64'],
                        cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
     tests=['targets','isolated' if WIN else 'isolated_linux','spec','diagnostics','assist','review',
-           'kernels','contracts','exports','services','reproduction','builders','textindex','residency','scale','pages',
+           'kernels','kernel_expr','pcm','contracts','exports','arithmetic','spec_mutations','services','reproduction','builders','textindex','residency','scale','pages',
            'records','record_values','language16','scalar_arrays','floats','practical','ir','loops','state_layout','gir','origins','selfhost','bits','owners','lifetimes','usage','modules','compact','query','transactions','packages','evidence','evidence16']
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')

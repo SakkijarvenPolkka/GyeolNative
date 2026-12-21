@@ -1,12 +1,12 @@
-# Easy Assembly | Preview 17 freestanding x86-64 contract
+# Easy Assembly | Preview 18 freestanding x86-64 contract
 
 This profile compiles a complete, explicitly contracted kernel into an
 ELF64 relocatable object for System V AMD64. The Gyeol seed emits the
 object, declaration and report itself. C and C++ are optional consumers.
 
-## Memory decision before implementation
+## Memory contract
 
-The first public entry point is `int premultiply_rgba8(uint8_t *data,
+The image entry point is `int premultiply_rgba8(uint8_t *data,
 size_t byte_len)`. Gyeol spells this `(data:*mut u8,byte_len:usize)->i32`.
 The address and its byte count form one borrowed mutable slice. On this
 ABI the arguments arrive in RDI and RSI, the status leaves in EAX.
@@ -17,7 +17,8 @@ must supply that many live, readable and writable bytes, with exclusive
 access. Byte alignment suffices. A zero count succeeds even with a null
 pointer. A nonempty null range, unsigned address wrap, or a length not
 divisible by the last loop stride returns 1 before the first data access.
-Success returns 0. The final stride for RGBA8 is four bytes. No allocation,
+Success returns 0. The last stride is four bytes for RGBA8 and two for PCM16.
+No allocation,
 copy, retained pointer, second buffer or runtime service is involved.
 Validity of the actual allocation remains a caller obligation.
 
@@ -41,14 +42,15 @@ enter this profile.
   instruction or a branch outside the prescribed boundaries fail the
   build. Static counts include each encoded instruction once. RET has
   no explicit frame cost and is counted separately from conditional jumps.
-* Independent scalar comparisons establish results for the cases run.
-  A structurally legal shift can still produce the wrong pixels.
+* For annotated slices, the arithmetic pass checks physical input
+  dependencies and compares every input in the declared domain.
+  The optional C harness independently tests the linked function.
 * Timings are observations about a particular machine and workload.
   They cannot follow from the static proof.
 
-The first release pairs one in-place image kernel with strict whole
-function checks. A second use case, general expression optimization,
-multiple buffers and AVX2 each require a separate decision.
+Static resource checks are mandatory for exports. Arithmetic annotations
+are optional. The profile supports a single buffer and the SSE2 subset
+specified below.
 
 ## Accepted source
 
@@ -72,7 +74,82 @@ input. Each bound has two integer literals. The header provides validation
 functions and a GYEOL_DEBUG wrapper. Calling the exported symbol from
 another binding bypasses those header checks.
 
-For in-place functions use a body with this grammar. Capital letters in
+## Expression maps
+
+A slice accepts a typed expression body or the assembly form below.
+Both use the same public signature, loop generator and machine contract.
+See the [image example](../examples/premultiply_rgba8.gy) and
+[audio example](../examples/pcm_double.gy).
+
+| Body | Input | Intermediate values | Result | Iteration widths in bytes |
+|---|---|---|---|---|
+| `kernel u8x4` | `widen(data)` | `u16x4` | `pack_sat(value)` | 16, 4 |
+| `kernel i16` | `load(data)` | `i16` | a word expression | 16, 2 |
+
+`data` means the first formal parameter. An immutable `let` binds a value.
+Its explicit type, when present, must match the kernel. A name cannot be
+rebound or shadow a parameter. The return value must reference the input.
+The compiler shares equivalent pure expressions, ignores unused definitions
+during lowering, hoists invariant calculations and reuses registers after
+their last use. Both maps use XMM0 through XMM5. Failing a register budget
+rejects the function. A register-only `kernel u16x8` also supports `let`.
+
+Use `add_wrap`, `sub_wrap`, `mul_lo`, `and_bits`, `or_bits`, `xor_bits`,
+`eq_words`, `shr_words`, `sar_words` and `shl_words` on word expressions.
+`splat(n)` takes a raw 16-bit pattern. `add_sat`, `sub_sat` and `mul_hi`
+interpret words as unsigned in an image map and signed in an audio map.
+Image maps also support `lane(i,n)` and `shuffle(value,i,j,k,l)`.
+Indices are 0 through 3 and refer to one pixel. The final `pack_sat`
+interprets each word as signed and clamps it to 0 through 255. The PCM
+tail loads exactly two bytes through EAX and moves them to an XMM register.
+The store moves the low word back through EAX and writes AX only.
+
+## Optional arithmetic contract
+
+A single `@spec` can precede or follow `@machine_contract` on a slice.
+The implementation and reference are separate. Removing the annotation
+leaves the code and header of a successful export unchanged.
+
+~~~text
+@spec { layout: rgba8 rgb: div(add(mul(c,a),127),255) alpha: a }
+@spec { layout: pcm16 sample: min(32767,max(sub(0,32768),mul(s,2))) }
+~~~
+
+Use exactly one layout per function. For RGBA8 the RGB formula can use
+the current component `c` and the same pixel's alpha `a`. The alpha formula
+can use only `a`. For PCM16 the signed sample `s` is little-endian.
+Formulas support integer literals from 0 through 65535 and binary
+`add`, `sub`, `mul`, `div`, `min` and `max`. Division truncates toward zero.
+Intermediates fit signed 32 bits and must also be nonnegative for RGBA8.
+Division by zero and an out-of-range intermediate or result fail the check.
+
+The decoder requires a 16-byte body followed by one 4-byte or 2-byte
+tail loop. Each path reads and writes its full stride once at offset zero.
+Input bytes carry a physical dependency mask through the decoded SSE2
+operations. Each output must be independent of other samples, pixels and
+unrelated color components. This conservative analysis can reject a
+mathematically equivalent program with cross-component cancellation.
+The compiler then compares distinct output and reference expression pairs
+over every value of the two input bytes. Equal expressions can share
+one sweep after the physical masks of **all** positions have passed.
+No native code is executed during the check.
+
+A reference has at most 32 nodes and depth 12, starting at zero.
+The proof supports 128 vector computations and 256 scalar nodes per
+function. Across a module, at most 256 units of work are accepted.
+A function uses one unit plus the number of live computed nodes and
+distinct expression pairs. Exceeding a bound rejects the export.
+
+The result `arithmetic: "exhaustive"` covers the declared formula over
+this domain. An unannotated function reports `unverified`. A failed
+comparison returns `S324` with the observing source span and the concrete
+input, expected value and result. Dependency errors include the actual
+and allowed physical masks. Unsupported paths, excessive work and invalid
+formulas do not silently switch to sampling.
+
+## Assembly body
+
+For a manual assembly body use this grammar. Capital letters in
 this listing denote operands. Follow each instruction with a semicolon.
 
 ```text
@@ -94,18 +171,20 @@ can use eax or a zero-extended XMM register. v128 loads and stores use
 unaligned XMM accesses. An integer store writes the low bytes of its
 register. For strict SIMD, at least one loop must process 16 or more bytes.
 Each store in each such loop must store a full vector with a computed
-input dependency. This checks structural data flow. A dead or identity
-arithmetic formula can still compute the wrong answer.
+input dependency. The final-byte decoder recomputes this from
+full vector loads, operations and stores. A simple copy, zero-bit shift
+or identity shuffle cannot establish computation on its own. The check
+does not decide arbitrary algebraic identities.
 
 | Form | Available instructions |
 |---|---|
 | eax, unsigned imm32 | add sub and or xor |
-| xmmD, xmmS | movdqa pxor pcmpeqw paddw psubw paddusw psubusw pmullw pmulhuw por pand packuswb punpcklbw punpckhbw paddusb psubusb pavgb |
+| xmmD, xmmS | movdqa pxor pcmpeqw paddw psubw paddusw psubusw pmullw pmulhuw por pand packuswb punpcklbw punpckhbw paddusb psubusb pavgb paddsw psubsw pmulhw |
 | xmmD, imm8 | psrlw psraw psllw psrlq psllq |
 | xmmD, xmmS, imm8 | pshuflw pshufhw |
 
 The slice form uses xmm0 through xmm7. Self-xor and self-compare can
-initialize a register. The first release allows 1,024 exports per module,
+initialize a register. This profile allows 1,024 exports per module,
 4,096 buffer stream entries per module including loop delimiters and
 65,536 bytes per function, subject to the artifact workspace limit.
 
@@ -123,6 +202,11 @@ position in the ELF file. The report excludes inter-function padding.
 S324 denotes a machine failure, including an insufficient budget. The
 diagnostic contains the source span, reason, object offset and a short
 window of bytes when available. S350 to S356 cover profile, name, ELF,
-range, memory, loop and instruction errors. A proof is a report from the
-compiler's own restricted decoder. It is not a formal verification of
-the compiler, arbitrary native code, numerical output or worst-case time.
+range, memory, loop and instruction errors. S357 to S359 cover invalid
+arithmetic formulas, invalid maps and exhaustion of expression storage.
+The decoder counts loop body bytes and instructions in proof.loopBodies.
+This includes memory access and the two instructions of each PCM tail
+transfer. The whole-function totals also include loop control.
+The report establishes properties of a restricted instruction set.
+It leaves compiler correctness, the choice of mathematical reference and
+worst-case timing outside the claim.

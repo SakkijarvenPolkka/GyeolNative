@@ -206,11 +206,33 @@ const BUF_SUB = 8;
 const BUF_OR = 9;
 const BUF_EAX = 8;
 const BUF_MOVE = 10;
-const BUF_ZERO = 11;
-const BUF_ONES = 12;
-const BUF_SHIFT = 27;
-const BUF_SHUFFLE = 32;
-const BUF_END = 34;
+const BUF_PXOR = 11;
+const BUF_PCMPEQW = 12;
+const BUF_PADDW = 13;
+const BUF_PSUBW = 14;
+const BUF_PADDUSW = 15;
+const BUF_PSUBUSW = 16;
+const BUF_PMULLW = 17;
+const BUF_PMULHUW = 18;
+const BUF_POR = 19;
+const BUF_PAND = 20;
+const BUF_PACKUSWB = 21;
+const BUF_PUNPCKLBW = 22;
+const BUF_PUNPCKHBW = 23;
+const BUF_PADDUSB = 24;
+const BUF_PSUBUSB = 25;
+const BUF_PAVGB = 26;
+const BUF_PADDSW = 27;
+const BUF_PSUBSW = 28;
+const BUF_PMULHW = 29;
+const BUF_PSRLW = 30;
+const BUF_PSRAW = 31;
+const BUF_PSLLW = 32;
+const BUF_PSRLQ = 33;
+const BUF_PSLLQ = 34;
+const BUF_PSHUFLW = 35;
+const BUF_PSHUFHW = 36;
+const BUF_END = 37;
 const BUF_OPCODE = 0;
 const BUF_DST = 1;
 const BUF_SRC = 2;
@@ -219,7 +241,6 @@ const BUF_TOKEN = 4;
 const BUF_OFFSET = 5;
 const BUF_LIMIT = 6;
 const BUF_TARGET = 7;
-const BUF_VECTOR = 8;
 const BUF_INIT = 30;
 const BUF_LIVE = 31;
 const BUF_LOADED = 32;
@@ -257,30 +278,33 @@ fn buf_opcode(site:i64)->i64 {
     if k == 6385252 { return 7; } // and
     if k == 7566690 { return 8; } // sub
     if k == 28530 { return 9; } // or
-    if k == 120325495091553 { return 10; } // movdqa
-    if k == 1886941042 { return 11; } // pxor
-    if k == 31634519079874935 { return 12; } // pcmpeqw
-    if k == 482670306423 { return 13; } // paddw
-    if k == 482973409911 { return 14; } // psubw
-    if k == 31632281201636215 { return 15; } // paddusw
-    if k == 31652145391825783 { return 16; } // psubusw
-    if k == 123615423786103 { return 17; } // pmullw
-    if k == 31645548488979831 { return 18; } // pmulhuw
-    if k == 7368562 { return 19; } // por
-    if k == 1885433444 { return 20; } // pand
-    if k == 8097862918172014434 { return 21; } // packuswb
-    if k == -1 && obj_long_key(site) == 8461824322182079095 { return 22; } // punpcklbw
-    if k == -1 && obj_long_key(site) == 8461824322181816951 { return 23; } // punpckhbw
-    if k == 31632281201636194 { return 24; } // paddusb
-    if k == 31652145391825762 { return 25; } // psubusb
-    if k == 482671486818 { return 26; } // pavgb
-    if k == 482973215863 { return 27; } // psrlw
-    if k == 482973213047 { return 28; } // psraw
-    if k == 482972822647 { return 29; } // psllw
-    if k == 482973215857 { return 30; } // psrlq
-    if k == 482972822641 { return 31; } // psllq
-    if k == 31652089875033207 { return 32; } // pshuflw
-    if k == 31652089875032183 { return 33; } // pshufhw
+    if k == 120325495091553 { return BUF_MOVE; } // movdqa
+    if k == 1886941042 { return BUF_PXOR; } // pxor
+    if k == 31634519079874935 { return BUF_PCMPEQW; } // pcmpeqw
+    if k == 482670306423 { return BUF_PADDW; } // paddw
+    if k == 482973409911 { return BUF_PSUBW; } // psubw
+    if k == 31632281201636215 { return BUF_PADDUSW; } // paddusw
+    if k == 31652145391825783 { return BUF_PSUBUSW; } // psubusw
+    if k == 123615423786103 { return BUF_PMULLW; } // pmullw
+    if k == 31645548488979831 { return BUF_PMULHUW; } // pmulhuw
+    if k == 7368562 { return BUF_POR; } // por
+    if k == 1885433444 { return BUF_PAND; } // pand
+    if k == 8097862918172014434 { return BUF_PACKUSWB; } // packuswb
+    if k == -1 && obj_long_key(site) == 8461824322182079095 { return BUF_PUNPCKLBW; } // punpcklbw
+    if k == -1 && obj_long_key(site) == 8461824322181816951 { return BUF_PUNPCKHBW; } // punpckhbw
+    if k == 31632281201636194 { return BUF_PADDUSB; } // paddusb
+    if k == 31652145391825762 { return BUF_PSUBUSB; } // psubusb
+    if k == 482671486818 { return BUF_PAVGB; } // pavgb
+    if k == 123563598443383 { return BUF_PADDSW; } // paddsw
+    if k == 123641192936311 { return BUF_PSUBSW; } // psubsw
+    if k == 123615423785079 { return BUF_PMULHW; } // pmulhw
+    if k == 482973215863 { return BUF_PSRLW; } // psrlw
+    if k == 482973213047 { return BUF_PSRAW; } // psraw
+    if k == 482972822647 { return BUF_PSLLW; } // psllw
+    if k == 482973215857 { return BUF_PSRLQ; } // psrlq
+    if k == 482972822641 { return BUF_PSLLQ; } // psllq
+    if k == 31652089875033207 { return BUF_PSHUFLW; } // pshuflw
+    if k == 31652089875032183 { return BUF_PSHUFHW; } // pshufhw
     return -1;
 }
 fn obj_long_key(t:i64)->i64 {
@@ -330,7 +354,22 @@ fn buf_memory(row:i64,op:i64,site:i64)->i64 {
         reg = buf_reg();
         if reg < 0 { return reg; }
     }
-    if (width == 16 && reg == BUF_EAX) || (width < 4 && reg != BUF_EAX) { return fail_at(354,site); }
+    return buf_access(row,BufferOp(op,reg,width,delta),site);
+}
+fn buf_access(row:i64,insn:BufferOp,site:i64)->i64 {
+    let op:i64 = insn.kind;
+    let reg:i64 = insn.dst;
+    let width:i64 = insn.src;
+    let delta:i64 = insn.imm;
+    let stride:i64 = get(row+BUF_IN_LOOP);
+    if reg < 0 || reg > BUF_EAX || stride <= 0 || delta < 0 || delta > stride-width { return fail_at(354,site); }
+    if width != 1 && width != 2 && width != 4 && width != 16 { return fail_at(354,site); }
+    if width == 16 && reg == BUF_EAX { return fail_at(354,site); }
+    if width < 4 && reg != BUF_EAX {
+        // Only the generated word tail owns EAX as a scratch. Source
+        // asm bytes may have a live EAX, so a hidden clobber is forbidden.
+        if width != 2 || delta != 0 || stride != 2 || get(row+OBJ_ELEMENT) != 2 { return fail_at(354,site); }
+    }
     let flag:i64 = 1 << reg;
     let live:i64 = get(row+BUF_LIVE);
     let written:i64 = get(row+BUF_WRITTEN);
@@ -338,19 +377,15 @@ fn buf_memory(row:i64,op:i64,site:i64)->i64 {
     if op == BUF_LD {
         if written != 0 || (get(row+BUF_INIT) & flag) != 0 { return fail_at(354,site); }
         x = put(row+BUF_LIVE,live | flag);
-        x = put(row+BUF_LOADED,get(row+BUF_LOADED) | flag);
-        x = put(row+BUF_CALC,get(row+BUF_CALC) & ~flag);
     } else {
         if delta != written || (live & flag) == 0 { return fail_at(354,site); }
         x = put(row+BUF_WRITTEN,written+width);
-        if width != 16 || (get(row+BUF_CALC) & flag) == 0 { x = put(row+BUF_STORED,0); }
     }
     return buf_push(BufferOp(op,reg,width,delta),site);
 }
 
 // Every value read in a body must be defined by that iteration or by the
-// immutable initializer. Only a computed, data-dependent 16-byte store
-// qualifies the loop for a required vector path.
+// immutable initializer. The byte decoder decides vector-path eligibility.
 fn buf_math(row:i64,op:i64,site:i64)->i64 {
     let dst:i64 = buf_reg();
     if dst < 0 { return dst; }
@@ -367,43 +402,48 @@ fn buf_math(row:i64,op:i64,site:i64)->i64 {
     }
     var src:i64 = dst;
     var imm:i64 = 0;
-    if op < BUF_SHIFT || op >= BUF_SHUFFLE {
+    if op < BUF_PSRLW || op >= BUF_PSHUFLW {
         src = buf_reg();
         if src < 0 { return src; }
-        if op >= BUF_SHUFFLE && !take(44) { return missing(); }
+        if op >= BUF_PSHUFLW && !take(44) { return missing(); }
     }
     if dst == BUF_EAX || src == BUF_EAX { return fail_at(356,site); }
-    if op >= BUF_SHIFT {
+    if op >= BUF_PSRLW {
         imm = shift_count();
         if imm < 0 { return imm; }
     }
+    return buf_simd(row,BufferOp(op,dst,src,imm),site);
+}
+fn buf_simd(row:i64,v:BufferOp,site:i64)->i64 {
+    let dst:i64 = v.dst;
+    let src:i64 = v.src;
+    let op:i64 = v.kind;
+    let imm:i64 = v.imm;
+    if dst < 0 || dst >= BUF_EAX || src < 0 || src >= BUF_EAX || op < BUF_MOVE || op >= BUF_END {
+        return fail_at(356,site);
+    }
+    let flag:i64 = 1 << dst;
+    let live:i64 = get(row+BUF_LIVE);
+    if (get(row+BUF_INIT) & flag) != 0 { return fail_at(356,site); }
     let rhs:i64 = 1 << src;
     var inputs:i64 = rhs;
-    if op != BUF_MOVE && op < BUF_SHUFFLE { inputs = inputs | flag; }
-    if (op == BUF_ZERO || op == BUF_ONES || op == 14 || op == 16 || op == 25) && dst == src {
-        if op != BUF_ZERO && op != BUF_ONES && (live & flag) == 0 { return fail_at(356,site); }
+    if op != BUF_MOVE && op < BUF_PSHUFLW { inputs = inputs | flag; }
+    if (op == BUF_PXOR || op == BUF_PCMPEQW || op == BUF_PSUBW || op == BUF_PSUBSW || op == BUF_PSUBUSW || op == BUF_PSUBUSB) && dst == src {
+        if op != BUF_PXOR && op != BUF_PCMPEQW && (live & flag) == 0 { return fail_at(356,site); }
         inputs = 0;
     }
     if (live & inputs) != inputs { return fail_at(356,site); }
-    var loaded:i64 = get(row+BUF_LOADED) & ~flag;
-    var calc:i64 = get(row+BUF_CALC) & ~flag;
-    if (get(row+BUF_LOADED) & inputs) != 0 {
-        loaded = loaded | flag;
-        if op != BUF_MOVE || (get(row+BUF_CALC) & inputs) != 0 { calc = calc | flag; }
-    }
-    var x:i64 = put(row+BUF_LOADED,loaded);
-    x = put(row+BUF_CALC,calc);
-    x = put(row+BUF_LIVE,live | flag);
+    let x:i64 = put(row+BUF_LIVE,live | flag);
     return buf_push(BufferOp(op,dst,src,imm),site);
+}
+fn buf_start(row:i64,stride:i64)->i64 {
+    var x:i64 = put(row+BUF_IN_LOOP,stride);
+    x = put(row+BUF_LIVE,get(row+BUF_INIT));
+    return put(row+BUF_WRITTEN,0);
 }
 fn buf_block(row:i64,stride:i64)->i64 {
     if !take(123) { return missing(); }
-    var x:i64 = put(row+BUF_IN_LOOP,stride);
-    x = put(row+BUF_LIVE,get(row+BUF_INIT));
-    x = put(row+BUF_LOADED,0);
-    x = put(row+BUF_CALC,0);
-    x = put(row+BUF_WRITTEN,0);
-    x = put(row+BUF_STORED,1);
+    var x:i64 = buf_start(row,stride);
     while !take(125) {
         let site:i64 = here();
         let op:i64 = buf_opcode(site);
@@ -418,14 +458,24 @@ fn buf_block(row:i64,stride:i64)->i64 {
     if stride == 0 { x = put(row+BUF_INIT,get(row+BUF_LIVE)); }
     return 0;
 }
+fn buf_close(row:i64,head:i64,stride:i64,site:i64)->i64 {
+    if get(row+BUF_WRITTEN) != stride { return fail_at(354,site); }
+    let next:i64 = buf_push(BufferOp(BUF_NEXT,0,0,stride),site);
+    if next < 0 { return next; }
+    var x:i64 = put(buf_record(head)+BUF_TARGET,next);
+    return put(buf_record(next)+BUF_TARGET,head);
+}
 fn obj_buffer(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     let base:i64 = signature(id);
     let first:i64 = get(C_IR_COUNT);
     let site:i64 = here();
-    if !obj_take(6386541) || !obj_take(422944466291) || !take(123) { return fail_at(355,site); }
     var x:i64 = put(row+OBJ_TRACE_FIRST,first);
     x = put(row+BUF_DATA_TOKEN,get(base+4));
+    x = put(row+OBJ_ELEMENT,0);
+    x = put(row+BUF_INIT,0);
+    if word_is(site,88) { return km_buffer(id,site); }
+    if !obj_take(6386541) || !obj_take(422944466291) || !take(123) { return fail_at(355,site); }
     if obj_take(1768843636) {
         let init:i64 = buf_block(row,0);
         if init < 0 { return init; }
@@ -441,11 +491,8 @@ fn obj_buffer(id:i64)->i64 {
         if head < 0 { return head; }
         let body:i64 = buf_block(row,stride);
         if body < 0 { return body; }
-        let next:i64 = buf_push(BufferOp(BUF_NEXT,0,0,stride),here()-1);
-        if next < 0 { return next; }
-        x = put(buf_record(head)+BUF_TARGET,next);
-        x = put(buf_record(next)+BUF_TARGET,head);
-        x = put(buf_record(head)+BUF_VECTOR,get(row+BUF_STORED));
+        x = buf_close(row,head,stride,here()-1);
+        if x < 0 { return x; }
         last = stride;
         groups = groups+1;
     }
@@ -453,7 +500,11 @@ fn obj_buffer(id:i64)->i64 {
     x = put(row+OBJ_RESULT,here()-1);
     if take(59) { x = 0; }
     if !take(125) { return fail_at(355,here()); }
-    x = put(row+OBJ_TRACE_END,get(C_IR_COUNT));
+    return buf_finish(id,last,groups);
+}
+fn buf_finish(id:i64,last:i64,groups:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    var x:i64 = put(row+OBJ_TRACE_END,get(C_IR_COUNT));
     x = put(row+OBJ_STRIDE,last);
     x = put(row+OBJ_GROUPS,groups);
     return buf_encode(id);

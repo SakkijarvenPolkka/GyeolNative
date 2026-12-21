@@ -125,7 +125,7 @@ fn kernel_body(base:i64, mode:i64)->i64 {
     }
     var result:i64 = 0;
     if mode == 1 {
-        result = value_kernel(ty);
+        result = value_kernel(base,ty);
     } else {
         result = register_kernel(mode, ty);
     }
@@ -314,6 +314,12 @@ fn obj_function(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     let base:i64 = signature(id);
     var x:i64 = put(C_ACTIVE_FN,id);
+    x = put(row+SP_TOKEN,0);
+    x = put(row+SP_CHECKED,0);
+    if kind() == 64 && obj_key(here()+1) == 1936745827 {
+        let before:i64 = sp_clause(row);
+        if before < 0 { return before; }
+    }
     if !take(64) { return fail_at(350,here()); }
     let contract:i64 = here();
     let c:i64 = read_contract();
@@ -324,6 +330,10 @@ fn obj_function(id:i64)->i64 {
     x = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
     x = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
     x = put(base+15,contract);
+    if kind() == 64 {
+        let after:i64 = sp_clause(row);
+        if after < 0 { return after; }
+    }
     if !take(300) { return fail_at(350,here()); }
     let name:i64 = here();
     if !take(1) || !obj_identifier(name) { return fail_at(351,name); }
@@ -333,6 +343,7 @@ fn obj_function(id:i64)->i64 {
     x = put(slot,id+1);
     var status:i64 = obj_signature(id);
     if status < 0 { return status; }
+    if get(row+SP_TOKEN) != 0 && get(base+2) != OBJ_STATUS { return fail_at(357,get(row+SP_TOKEN)); }
     let first:i64 = obj_pad(16,144);
     x = put(code_entry(id)+2,first);
     if get(base+2) == OBJ_STATUS { status = obj_buffer(id); }
@@ -357,13 +368,18 @@ fn obj_verify(id:i64)->i64 {
     x = put(C_ALLOW_HEAP,0);
     x = put(C_ALLOW_CALLS,0);
     x = put(C_ALLOW_SPILL,0);
-    if get(signature(id)+2) == OBJ_STATUS { return obj_verify_buffer(id); }
+    if get(signature(id)+2) == OBJ_STATUS {
+        let structural:i64 = obj_verify_buffer(id);
+        if structural < 0 || get(row+SP_TOKEN) == 0 { return structural; }
+        return sp_verify(id);
+    }
     return verify_leaf(id,code.leaf,code.limit,get(signature(id)+15));
 }
 fn obj_module()->i64 {
     var x:i64 = put(C_ARTIFACT_BYTES,0);
     x = obj_zero(OBJ_TEXT);
     x = put(C_IR_COUNT,0);
+    x = put(C_SPEC_WORK,0);
     var n:i64 = 0;
     while kind() != 0 {
         if n >= N_FUNCTIONS { return fail_at(406,here()); }

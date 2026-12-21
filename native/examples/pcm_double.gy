@@ -1,0 +1,18 @@
+// Double a signed PCM16 sample, saturating both ends of the range.
+@spec { layout: pcm16 sample: min(32767,max(sub(0,32768),mul(s,2))) }
+@machine_contract {
+    target: x86_64
+    max_bytes: 160
+    max_stack: 0
+    max_branches: 8
+    allow_calls: false
+    allow_spill: false
+    allow_heap: false
+    require_simd: true
+}
+fn pcm_double(data:*mut u8, byte_len:usize)->i32 {
+    kernel i16 {
+        let sample:i16 = load(data);
+        return add_sat(sample,sample);
+    }
+}

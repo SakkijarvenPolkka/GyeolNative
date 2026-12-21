@@ -18,7 +18,8 @@ def invoke(cmd,work,code=0):
     env={'PATH':''}
     if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
     p=run(cmd,cwd=work,input=b'',capture_output=True,timeout=45,env=env)
-    assert p.returncode==code,(cmd,code,p.returncode,p.stdout[:300],p.stderr[:300])
+    allowed=(0,1) if code is None else (code,)
+    assert p.returncode in allowed,(cmd,code,p.returncode,p.stdout[:300],p.stderr[:300])
     if code!=2: assert not p.stderr,(cmd,p.stderr[:300])
     return p
 

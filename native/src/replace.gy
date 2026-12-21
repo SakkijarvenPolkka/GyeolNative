@@ -148,3 +148,17 @@ fn store_element(name:i64, slot:i64)->i64 {
     ignored = emit(1083, 0);
     return 0;
 }
+
+// Only "varLocal = array_replace(varLocal, index, value);" qualifies.
+// The caller records this token, and replacement_call checks the callee,
+// exact closing delimiter and absence of a postfix before the last store.
+// The same record budget is charged on every profile, including this one.
+fn record_destination(name: i64, slot: i64, first: i64) -> i64 {
+    let reset: i64 = put(C_STORED_DIRECT, 0);
+    if array_kind(get(binding(slot) + 1)) && builtin_call(first, 17) {
+        if tk(first + 2) == 1 && tk(first + 3) == 44 && same(first + 2, name) {
+            return put(C_REPLACE_SITE, first);
+        }
+    }
+    return put(C_REPLACE_SITE, 0);
+}

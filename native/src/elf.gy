@@ -65,6 +65,12 @@ const OBJ_F_COUNT = 23;
 const OBJ_BYTE_SITE = 24;
 const OBJ_BR_SITE = 25;
 const OBJ_SIMD_SITE = 26;
+// Logical element size for generated slice kernels only. The proof
+// decodes its stride again from the final function.
+const OBJ_ELEMENT = 27;
+// At most seven decreasing strides, 64 through 1. Each row stores
+// stride (8 bits), decoded instruction count (16 bits) and body bytes.
+const OBJ_LOOP_BODY = 117;
 const OBJ_REG = 1;
 const OBJ_VEC = 12;
 const OBJ_DATA = 100;
@@ -241,6 +247,28 @@ fn obj_hex_digit(v:i64)->i64 {
     if v < 10 { return obj_b(v+48); }
     return obj_b(v+87);
 }
+fn bd_report(row:i64)->i64 {
+    var x:i64 = 0;
+    // ,"loopBodies":[
+    x = obj_ascii(3180223512743789167); x = obj_ascii(28263382115301979);
+    var i:i64 = 0;
+    while i < get(row+OBJ_GROUPS) {
+        if i != 0 { x = obj_b(44); }
+        let item:i64 = get(row+OBJ_LOOP_BODY+i);
+        // {"stride":
+        x = obj_ascii(8872781159846208613); x = obj_ascii(8762);
+        x = obj_num(item & 255);
+        // ,"instructions":
+        x = obj_ascii(3180220209981321845); x = obj_ascii(7166468834368627258);
+        x = obj_num((item >>> 8) & 65535);
+        // ,"bytes":
+        x = obj_ascii(3180212560660362018); x = obj_ascii(58);
+        x = obj_num(item >>> 24);
+        x = obj_b(125);
+        i = i+1;
+    }
+    return obj_b(93);
+}
 fn obj_proof(id:i64)->i64 {
     let m:i64 = kernel_metrics(id);
     let row:i64 = obj_meta(id);
@@ -311,6 +339,7 @@ fn obj_proof(id:i64)->i64 {
         // ",\"vectorLoops\":"
         x = obj_ascii(3180234464709341042); x = obj_ascii(21514622648656442);
         x = obj_num(get(row+OBJ_SIMD_LOOP));
+        x = bd_report(row);
         // "},\"memory\":{\"slice\":\"inplace\",\"lengthMultiple\":"
         x = obj_ascii(9019622006964711282); x = obj_ascii(8728603328330820713); x = obj_ascii(7162168415483424368); x = obj_ascii(7809632514853315180); x = obj_ascii(7308892994932667756); x = obj_ascii(32767028874256954);
         x = obj_num(get(row+OBJ_STRIDE));
@@ -339,6 +368,7 @@ fn obj_proof(id:i64)->i64 {
         }
         i = i+1;
     }
+    if get(row+SP_TOKEN) != 0 { return sp_report(row); }
     // "],\"arithmetic\":\"unverified\",\"performance\":\"unmeasured\"}"
     x = obj_ascii(6713778946429252712); x = obj_ascii(7882834718765496866); x = obj_ascii(8461830927959025257); x = obj_ascii(7306002068453483890); x = obj_ascii(7381244128395158373); x = obj_ascii(2466321633697949025); x = obj_ascii(32498756509508221);
     return x;

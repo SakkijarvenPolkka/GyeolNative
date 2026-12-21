@@ -141,20 +141,30 @@ static int guarded() {
     return trials;
 }
 static void all_colors() {
-    const size_t n=4*65536;
-    uint8_t *p=(uint8_t*)malloc(n+12),*ref=(uint8_t*)malloc(n+12);
-    verify(p && ref,"pair buffers");
-    // Rotate each (c,a) through all four pixel slots of the vector.
-    for(size_t r=0;r<4;++r) {
-        for(unsigned k=0;k<65536;++k) {
-            unsigned i=4*((k+r)&65535);
-            p[i]=(uint8_t)k; p[i+1]=(uint8_t)(255-k);
-            p[i+2]=(uint8_t)(73*k+13); p[i+3]=(uint8_t)(k>>8);
+    // Isolate one channel at a time. Every (c,a) pair occurs at every
+    // SIMD position. The surrounding colors and alphas vary separately.
+    // The same targeted pixels also run through the four-byte path.
+    uint8_t actual[28], expected[28];
+    for(unsigned lane=0;lane<4;++lane) {
+        for(unsigned channel=0;channel<3;++channel) {
+            for(unsigned pair=0;pair<65536;++pair) {
+                random_fill(actual,sizeof(actual));
+                uint8_t* pixel=actual+4*lane;
+                pixel[channel]=(uint8_t)pair;
+                pixel[3]=(uint8_t)(pair>>8);
+                // Each of the three one-pixel tail iterations sees the
+                // whole pair domain, with independent surrounding bytes.
+                for(unsigned t=16;t<28;t+=4) {
+                    actual[t+channel]=pixel[channel];
+                    actual[t+3]=pixel[3];
+                }
+                memcpy(expected,actual,sizeof(actual));
+                reference(expected,sizeof(expected));
+                verify(!premultiply_rgba8(actual,sizeof(actual))
+                    && !memcmp(expected,actual,sizeof(actual)),"color, alpha, neighbor or tail");
+            }
         }
-        memcpy(ref,p,n); reference(ref,n);
-        verify(!premultiply_rgba8(p,n) && !memcmp(p,ref,n),"all colors and alpha");
     }
-    free(ref); free(p);
 }
 
 int main() {
@@ -194,7 +204,7 @@ int main() {
         verify(status==0 && !memcmp(expected,scratch,n),"full frame comparison");
         if(i>=0) elapsed[mode][i]=b-a;
     }
-    printf("{\"pairs\":65536,\"rotations\":4,\"canaries\":%d,\"protectedPages\":%d,"
+    printf("{\"pairs\":65536,\"rotations\":4,\"channels\":3,\"tailSlots\":3,\"pairCalls\":786432,\"canaries\":%d,\"protectedPages\":%d,"
            "\"invalidPointers\":2,\"frameBytes\":%zu,\"callsPerFrame\":1,"
            "\"frequency\":%llu,\"warmups\":4,\"order\":[",canaries,boundaries,n,
            (unsigned long long)hz);

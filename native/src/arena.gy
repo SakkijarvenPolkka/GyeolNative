@@ -146,6 +146,17 @@ const W_IR_BLOCKS = 8;
 const A_IR_VALUES = 8550912;
 const N_IR_VALUES = 4096;
 const W_IR_VALUES = 8;
+// Dedicated kernel expression scratch. Ordinary IR can remain live while
+// an inline SIMD leaf is reparsed. These regions fill an existing gap.
+const A_KERNEL_GRAPH = 8583680;
+const N_KERNEL_GRAPH = 512;
+const W_KERNEL_GRAPH = 12;
+const A_KERNEL_NAMES = 8589824;
+const N_KERNEL_NAMES = 128;
+const W_KERNEL_NAMES = 2;
+const A_KERNEL_STATE = 8590080;
+const N_KERNEL_STATE = 1;
+const W_KERNEL_STATE = 10;
 const A_IR_INLINE = 8600064;
 const N_IR_INLINE = 1024;
 const W_IR_INLINE = 128;
@@ -362,11 +373,21 @@ const C_TAIL_ENABLED = 469;
 const C_QUERY_TAIL = 470;
 const C_IR_SCHEDULE_TOP = 471;
 const C_IR_TRUNCATED = 472;
+// Disjoint from the application optimizer. Only live for object exports.
+const C_SPEC_TOP = 473;
+const C_SPEC_OUTPUTS = 474;
+const C_SPEC_FULL = 475;
+const C_SPEC_WORK = 476;
+const C_SPEC_WIDTH = 477;
+const C_SPEC_INDEX = 478;
+const C_SPEC_COLOR = 479;
+const C_SPEC_ALPHA = 480;
 const C_IR_ACC_SITE = 481;
 const C_IR_BUILDER_NEED = 482;
 const C_IR_XMM_ACTIVE = 483;
 const C_IR_XMM_TOTAL = 484;
 const C_IR_LIFTED = 485;
+const C_SPEC_ELEMENT = 486;
 const C_IR_MAX_SPILL = 489;
 // Set only by the native rebuild driver. Zero in ordinary application builds.
 const C_HOST_KIND = 490;
@@ -400,4 +421,44 @@ struct Region { base:i64, rows:i64, width:i64 }
 fn region_row(area:Region, index:i64)->i64 {
     if index < 0 || index >= area.rows { return -K_INVALID_ROW; }
     return area.base + area.width * index;
+}
+
+// Fixed-size compiler tables. Keep physical layout at this boundary.
+// Structured reads preserve the meaning of each column in the compiler.
+struct BufferOp { kind:i64, dst:i64, src:i64, imm:i64 }
+struct BufferStep { kind:i64, dst:i64, src:i64, imm:i64, next:i64 }
+struct CodeRange { first:i64, last:i64, leaf:i64, limit:i64, words:i64 }
+struct FunctionInfo { name:i64, arity:i64, result:i64, body:i64, finish:i64 }
+struct FunctionMeta { first:i64, identity:i64, intent:i64, equation:i64 }
+
+fn code_entry(id:i64)->i64 { return region_row(Region(A_MACHINE_RANGES,N_MACHINE_RANGES,W_MACHINE_RANGES),id); }
+fn code_range(id:i64)->CodeRange {
+    let base:i64 = code_entry(id);
+    return CodeRange(get(base),get(base + 1),get(base + 2),get(base + 3),get(base + 4));
+}
+fn function_info(id:i64)->FunctionInfo {
+    let base:i64 = signature(id);
+    return FunctionInfo(get(base),get(base + 1),get(base + 2),get(base + 3),get(base + 31));
+}
+fn metadata(id:i64)->i64 { return region_row(Region(A_METADATA,N_METADATA,W_METADATA),id); }
+fn function_meta(id:i64)->FunctionMeta {
+    let base:i64 = metadata(id);
+    return FunctionMeta(get(base),get(base + 1),get(base + 2),get(base + 3));
+}
+fn xmm_live(reg:i64)->i64 { return C_XMM_STATE + reg; }
+
+fn inference_entry(index:i64)->i64 {
+    return region_row(Region(A_INFERENCE,N_INFERENCE,W_INFERENCE),index);
+}
+fn reverse_entry(index:i64)->i64 {
+    return region_row(Region(A_REVERSE_EDGES,N_REVERSE_EDGES,W_REVERSE_EDGES),index);
+}
+fn suggestion_entry(index:i64)->i64 {
+    return region_row(Region(A_SUGGESTIONS,N_SUGGESTIONS,W_SUGGESTIONS),index);
+}
+fn module_entry(index:i64)->i64 {
+    return region_row(Region(A_MODULES,N_MODULES,W_MODULES),index);
+}
+fn local_array_entry(index:i64)->i64 {
+    return region_row(Region(A_LOCAL_ARRAYS,N_LOCAL_ARRAYS,W_LOCAL_ARRAYS),index);
 }

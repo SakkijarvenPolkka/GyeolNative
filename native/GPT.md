@@ -1,4 +1,4 @@
-# 결 / Gyeol 0.2.0-preview.17-dev · GPT
+# 결 / Gyeol 0.2.0-preview.18-dev · GPT
 
 Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -158,7 +158,7 @@ array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
 contract = "@machine_contract","{",field,{ [","],field },[","],"}" ;
 field = name,":",(uint | name | "true" | "false") ;
-kernel = ("kernel" | "simd"),lane,"{","return",expr,";","}" | "asm",lane,"{",{instruction},"ret",[";"],"}" | "machine","x86_64","{",{hexbyte},"C3","}" ;
+kernel = ("kernel" | "simd"), ("u16x8","{",{"let",name,[":","u16x8"],"=",expr,";"},"return",expr,";","}" | "u32","{","return",expr,";","}") | "asm",lane,"{",{instruction},"ret",[";"],"}" | "machine","x86_64","{",{hexbyte},"C3","}" ;
 lane = "u16x8" | "u32" ;
 instruction = name,name,",",(name | uint),(";" | newline) ;
 name = asciiLetterOrUnderscore, {asciiLetterOrUnderscore | digit} ;
@@ -187,6 +187,16 @@ exponent = ("e" | "E"), ["+" | "-"], uint ;
 ~~~
 
 Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >> >>>`, `+ -`, `* / %`, `unary ! - ~`, `index`.
+
+## Export grammar
+
+~~~ebnf
+mapExport = ([spec],contract | contract,spec),"fn",name,"(",name,":","*","mut","u8",",",name,":","usize",")","->","i32","{",(mapKernel | wordKernel),"}" ;
+mapKernel = "kernel","u8x4","{",{"let",name,[":","u16x4"],"=",expr,";"},"return","pack_sat","(",expr,")",";","}" ;
+wordKernel = "kernel","i16","{",{"let",name,[":","i16"],"=",expr,";"},"return",expr,";","}" ;
+spec = "@spec","{","layout",":",("rgba8","rgb",":",formula,"alpha",":",formula | "pcm16","sample",":",formula),"}" ;
+formula = "c" | "a" | "s" | uint | ("add" | "sub" | "mul" | "div" | "min" | "max"),"(",formula,",",formula,")" ;
+~~~
 
 ## Intrinsics
 
@@ -334,6 +344,9 @@ text_count(s: str, part: str) -> i64
 
 ~~~json
 {
+  "expressionKernels": "A u16x8 leaf can bind immutable let expressions. A kernel u8x4 export transforms groups of four bytes. Widen the named pointer with widen(data), compute in u16x4 and return pack_sat(value). pack_sat interprets signed 16-bit lanes and clamps to 0..255. This map uses XMM0..5 and generates both 16-byte and 4-byte loops. Registers and code limits are strict.",
+  "mapOperations": "The u8x4 map supports u16x8 operations plus mul_hi(x,y) for the upper half of an unsigned product, splat(n), lane(i,n) for one nonzero lane, and shuffle(x,i,j,k,l) with selectors 0..3. Bind up to 128 names and 512 distinct nodes. Values are scoped to the kernel. Annotation c denotes a color channel and a denotes its own alpha. Only a may appear in the alpha formula.",
+  "arithmeticSpec": "Optional @spec { layout: rgba8 rgb: div(add(mul(c,a),127),255) alpha: a } or @spec { layout: pcm16 sample: s } on strict in-place exports. Check final SSE2 dependencies and all 65536 color/alpha pairs or signed samples in both paths. Unknown proofs fail. See docs/preview18.md.",
   "freestanding": "object, header and proof use the same strict ELF64 System V AMD64 export path. Every function requires a machine contract. The code range includes guards, loops, tails and RET. Use range0: 0 255 for inclusive register input conditions checked by the generated GYEOL_DEBUG header. In-place byte kernels take (*mut u8,usize)->i32. See docs/kernel-abi.md.",
   "scope": "Application inspect covers the register leaf only, excluding wrapper costs. Freestanding proof covers the complete exported symbol, including loop guards and both returns. Implicit RET stack access is excluded.",
   "sse2": "1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.",
@@ -380,7 +393,8 @@ text_count(s: str, part: str) -> i64
   ],
   "lowering": "In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
   "immediate": "Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits.",
-  "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first."
+  "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first.",
+  "wordMap": "kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero."
 }
 ~~~
 

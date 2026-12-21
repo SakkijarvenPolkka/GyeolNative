@@ -195,3 +195,52 @@ fn compound(slot: i64, name: i64) -> i64 {
     ignored = emit(64 + slot, 0);
     return 0;
 }
+
+// Explicit, checked direct tail transfers. Ordinary recursion retains
+// its exact R004 behavior. All self calls in a marked function must
+// be complete returns and no parameter can alias a frame allocation.
+fn tail_info(id:i64)->i64 {
+    return region_row(Region(A_TAIL_FUNCTIONS,N_TAIL_FUNCTIONS,W_TAIL_FUNCTIONS),id);
+}
+fn tail_signature(id:i64, marker:i64, contract:i64)->i64 {
+    let base:i64 = signature(id);
+    let ty:i64 = get(base+2);
+    if id == 0 || contract != 0 || (ty != 1 && ty != 2) { return fail_at(340,marker-1); }
+    var i:i64 = 0;
+    while i < get(base+1) {
+        let arg:i64 = get(formal(base,i)+1);
+        if arg != 1 && arg != 2 { return fail_at(340,marker-1); }
+        i = i+1;
+    }
+    let change:i64 = put(tail_info(id),marker);
+    return 0;
+}
+
+fn tail_begin(id:i64)->i64 {
+    var ignored:i64 = put(C_TAIL_ENABLED,get(tail_info(id)));
+    ignored = put(C_TAIL_SITES,0);
+    ignored = put(C_TAIL_BASES,0);
+    ignored = put(C_TAIL_CALL,0);
+    ignored = put(C_TAIL_PENDING,0);
+    return put(C_TAIL_BEGIN,pc());
+}
+
+fn tail_transfer()->i64 {
+    // Evaluation of all arguments is complete. Their values are in
+    // ordinary expression scratch words. Exit actions use different words.
+    // Rebind simultaneously and restart after all ABI argument setup.
+    let base:i64 = signature(get(C_ACTIVE_FN));
+    let level:i64 = get(C_TAIL_LEVEL);
+    var ignored:i64 = function_text_end();
+    ignored = owner_checkpoint(false);
+    var i:i64 = 0;
+    while i < get(base+1) {
+        ignored = emit(224+level+i,0);
+        ignored = emit(64+i,0);
+        i = i+1;
+    }
+    ignored = fix(emit(13,0),get(C_TAIL_BEGIN));
+    ignored = put(C_TAIL_SITES,get(C_TAIL_SITES)+1);
+    ignored = put(C_TAIL_CALL,0);
+    return 1;
+}

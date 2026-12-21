@@ -17,12 +17,16 @@ fn sse_code(op:i64)->i64 {
 
 fn vector_emit(op:i64, dst:i64, src:i64)->i64 {
     if op < 0 || op >= 10 || dst < 0 || dst >= 6 || src < 0 || src >= 6 { return -1; }
+    return vector_byte(sse_code(op),dst,src);
+}
+fn vector_byte(code:i64,dst:i64,src:i64)->i64 {
+    if code < 0 || dst < 0 || dst >= 6 || src < 0 || src >= 6 { return -1; }
     if dst != 0 {
         let changed:i64 = put(C_OTHER_XMM_WRITES, 1);
     }
     var ignored:i64 = x64_byte(102);
     ignored = x64_byte(15);
-    ignored = x64_byte(sse_code(op));
+    ignored = x64_byte(code);
     return x64_byte(192 | (physical_xmm(dst) << 3) | physical_xmm(src));
 }
 
@@ -48,80 +52,18 @@ fn shift_count()->i64 {
     return get(C_PARSED_INTEGER);
 }
 
-fn vector_expr(depth:i64)->i64 {
-    let name:i64 = here();
-    if depth > 32 { return fail_at(325, name); }
-    if !take(1) { return fail_at(204, name); }
-    if !take(40) {
-        let reg:i64 = value_slot(name);
-        if reg < 0 { return fail_at(303, name); }
-        return reg;
-    }
-    let op:i64 = word_range(name, 57, 65);
-    let shift:i64 = word_range(name,K_WORD_SHIFT_EXPR,K_WORD_SHIFT_EXPR+2);
-    if op < 0 && shift < 0 { return fail_at(306, name); }
-    let left:i64 = vector_expr(depth + 1);
-    if left < 0 { return left; }
-    if !take(44) { return missing(); }
-    if shift >= 0 {
-        let imm:i64 = shift_count();
-        if imm < 0 { return imm; }
-        if !take(41) { return missing(); }
-        var result:i64 = left;
-        var changes:i64 = put(xmm_live(left),get(xmm_live(left))-1);
-        if get(xmm_live(left)) != 0 {
-            result = 0;
-            while result < 6 && get(xmm_live(result)) != 0 { result = result+1; }
-            if result >= 6 { return fail_at(325,name); }
-            changes = vector_emit(9,result,left);
-        }
-        if shift_word(2*(shift-K_WORD_SHIFT_EXPR+1),result,imm) < 0 { return fail_at(405,name); }
-        changes = put(xmm_live(result),1);
-        return result;
-    }
-    let right:i64 = vector_expr(depth + 1);
-    if right < 0 { return right; }
-    if !take(41) { return missing(); }
-    var ignored:i64 = put(xmm_live(left), get(xmm_live(left)) - 1);
-    ignored = put(xmm_live(right), get(xmm_live(right)) - 1);
-    var dst:i64 = left;
-    if get(xmm_live(left)) != 0 {
-        dst = 0;
-        while dst < 6 && (dst == right || get(xmm_live(dst)) != 0) { dst = dst + 1; }
-        if dst >= 6 { return fail_at(325, name); }
-        ignored = vector_emit(9, dst, left);
-    }
-    ignored = vector_emit(op - 57, dst, right);
-    ignored = put(xmm_live(dst), 1);
-    return dst;
-}
-
-fn value_kernel(ty:i64)->i64 {
+fn value_kernel(base:i64,ty:i64)->i64 {
+    if ty != 1 { return ka_leaf(base); }
     if !take(306) { return missing(); }
     var ignored:i64 = 0;
-    if ty == 1 {
-        // Unsigned 32-bit saturating subtraction. Preserve the SUB carry.
-        if !word_is(here(), 57) { return fail_at(306, here()); }
-        ignored = advance();
-        if !take(40) || find_local(here()) != 0 || !take(1) { return fail_at(320, here()); }
-        if !take(44) || find_local(here()) != 1 || !take(1) || !take(41) { return fail_at(320, here()); }
-        ignored = scalar_emit(1169);
-        ignored = scalar_emit(1170);
-        ignored = scalar_emit(1171);
-    } else {
-        var k:i64 = here();
-        while tk(k) != 0 && tk(k) != 59 && tk(k) != 125 {
-            if tk(k) == 1 && tk(k + 1) != 40 {
-                let reg:i64 = value_slot(k);
-                if reg < 0 { return fail_at(303, k); }
-                ignored = put(xmm_live(reg), get(xmm_live(reg)) + 1);
-            }
-            k = k + 1;
-        }
-        let out:i64 = vector_expr(0);
-        if out < 0 { return out; }
-        if out != 0 { ignored = vector_emit(9, 0, out); }
-    }
+    // Unsigned 32-bit saturating subtraction. Preserve the SUB carry.
+    if !word_is(here(), 57) { return fail_at(306, here()); }
+    ignored = advance();
+    if !take(40) || find_local(here()) != 0 || !take(1) { return fail_at(320, here()); }
+    if !take(44) || find_local(here()) != 1 || !take(1) || !take(41) { return fail_at(320, here()); }
+    ignored = scalar_emit(1169);
+    ignored = scalar_emit(1170);
+    ignored = scalar_emit(1171);
     if !take(59) { return missing(); }
     return 0;
 }

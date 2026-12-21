@@ -1,0 +1,147 @@
+// Allocate the live subgraph in dependency order. A two-address SSE2
+// operation can reuse its left operand at the last use. Reversing a
+// commutative operator may instead retire its right operand. All other
+// live values are protected, including any unprocessed half of a slice.
+fn ka_hold(r:i64)->i64 {
+    let slot:i64 = kg_state()+KG_BUSY;
+    return put(slot,get(slot) | (1 << r));
+}
+fn ka_free(r:i64)->i64 {
+    let slot:i64 = kg_state()+KG_BUSY;
+    return put(slot,get(slot) & ~(1 << r));
+}
+fn ka_take(site:i64)->i64 {
+    let used:i64 = get(kg_state()+KG_BUSY);
+    var r:i64 = 0;
+    while r < N_IR_XMM {
+        if (used & (1 << r)) == 0 {
+            let x:i64 = ka_hold(r);
+            return r;
+        }
+        r = r+1;
+    }
+    return fail_at(325,site);
+}
+fn ka_ends(v:i64)->bool {
+    return get(v+KG_LEFTOVER) == 0 && get(v+KG_PIN) == 0;
+}
+fn ka_drop(v:i64)->i64 {
+    if v == 0 { return 0; }
+    if get(v+KG_PIN) != 0 { return 0; }
+    if get(v+KG_LEFTOVER) < 1 || get(v+KG_REG) < 0 { return fault(501,0); }
+    return put(v+KG_LEFTOVER,get(v+KG_LEFTOVER)-1);
+}
+fn ka_emit(insn:BufferOp,t:i64)->i64 {
+    let op:i64 = insn.kind;
+    let dst:i64 = insn.dst;
+    let src:i64 = insn.src;
+    let imm:i64 = insn.imm;
+    if dst < 0 || dst >= N_IR_XMM || src < 0 || src >= N_IR_XMM { return fault(501,0); }
+    let row:i64 = get(kg_state()+KG_ROW);
+    if row != 0 {
+        var r:i64 = src;
+        if op >= BUF_PSRLW && op < BUF_PSHUFLW { r = dst; }
+        return buf_simd(row,BufferOp(op,dst,r,imm),t);
+    }
+    var status:i64 = 0;
+    if op >= BUF_PSRLW { status = shift_word(buf_shift_group(op),dst,imm); }
+    else { status = vector_byte(buf_sse_code(op),dst,src); }
+    if status < 0 { return fail_at(405,t); }
+    return 0;
+}
+fn ka_operation(p:i64)->i64 {
+    let op:i64 = get(p+KG_OP);
+    let t:i64 = get(p+KG_SITE);
+    let a:i64 = get(p+KG_LEFT);
+    let b:i64 = get(p+KG_RIGHT);
+    if op == KG_CLEAR || op == KG_SET {
+        let reg:i64 = ka_take(t);
+        if reg < 0 { return reg; }
+        var setup:i64 = BUF_PXOR;
+        if op == KG_SET { setup = BUF_PCMPEQW; }
+        let made:i64 = ka_emit(BufferOp(setup,reg,reg,0),t);
+        if made < 0 { return made; }
+        return put(p+KG_REG,reg);
+    }
+    if a == 0 { return fault(501,0); }
+    var x:i64 = ka_drop(a);
+    if x < 0 { return x; }
+    x = ka_drop(b);
+    if x < 0 { return x; }
+    let left:i64 = get(a+KG_REG);
+    var right:i64 = left;
+    if b != 0 { right = get(b+KG_REG); }
+    var dst:i64 = left;
+    if op == KG_SHUFFLE {
+        if !ka_ends(a) {
+            dst = ka_take(t);
+            if dst < 0 { return dst; }
+        }
+        x = ka_emit(BufferOp(BUF_PSHUFLW,dst,left,get(p+KG_IMM)),t);
+        if x < 0 { return x; }
+        if get(kg_state()+KG_WIDTH) != 4 {
+            x = ka_emit(BufferOp(BUF_PSHUFHW,dst,dst,get(p+KG_IMM)),t);
+            if x < 0 { return x; }
+        }
+        return put(p+KG_REG,dst);
+    }
+    // Prefer the ABI return register on ties. Swapping two last-use
+    // inputs is legal only for a commutative operation.
+    let prefer_return:bool = get(kg_state()+KG_ROW) == 0 && right == 0;
+    if b != 0 && kg_commutes(op) && ka_ends(b) && (!ka_ends(a) || prefer_return) {
+        dst = right;
+        right = left;
+    } else {
+        if !ka_ends(a) {
+            dst = ka_take(t);
+            if dst < 0 { return dst; }
+            x = ka_emit(BufferOp(BUF_MOVE,dst,left,0),t);
+            if x < 0 { return x; }
+        }
+    }
+    x = ka_emit(BufferOp(op,dst,right,get(p+KG_IMM)),t);
+    if x < 0 { return x; }
+    if left != dst && ka_ends(a) { x = ka_free(left); }
+    if b != 0 && get(b+KG_REG) != dst && ka_ends(b) { x = ka_free(get(b+KG_REG)); }
+    return put(p+KG_REG,dst);
+}
+fn ka_run(uniform:bool,input:i64)->i64 {
+    var p:i64 = get(kg_state()+KG_FIRST);
+    while p != 0 {
+        let edges:i64 = get(p+KG_EDGES);
+        if edges != 0 && kg_uniform(p) == uniform {
+            var x:i64 = put(p+KG_LEFTOVER,edges);
+            let op:i64 = get(p+KG_OP);
+            if op == KG_ARG {
+                let reg:i64 = get(p+KG_IMM);
+                x = put(p+KG_REG,reg);
+                x = ka_hold(reg);
+            } else {
+                if op == KG_INPUT_VALUE { x = put(p+KG_REG,input); }
+                else {
+                    x = ka_operation(p);
+                    if x < 0 { return x; }
+                }
+            }
+        }
+        p = get(p+KG_NEXT);
+    }
+    return 0;
+}
+fn ka_leaf(base:i64)->i64 {
+    let result:i64 = kg_parse(base,0);
+    if result < 0 { return result; }
+    var x:i64 = kg_mark(result);
+    // Every used input arrives live at function entry, including one
+    // whose first use appears late in the schedule.
+    var arg:i64 = 0;
+    while arg < get(base+1) {
+        if get(kg_node(arg)+KG_EDGES) > 0 { x = ka_hold(arg); }
+        arg = arg+1;
+    }
+    x = ka_run(false,0);
+    if x < 0 { return x; }
+    let out:i64 = get(result+KG_REG);
+    if out != 0 { return ka_emit(BufferOp(BUF_MOVE,0,out,0),get(kg_state()+KG_RETURN)); }
+    return 0;
+}

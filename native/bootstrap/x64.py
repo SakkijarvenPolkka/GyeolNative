@@ -2,6 +2,7 @@
 This module runs while preparing the initial seed. It is absent from installed commands.
 Each instruction below is encoded here; calls and references use signed RIP displacements.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 from struct import pack, pack_into
 
@@ -38,13 +39,26 @@ class Assembler:
         self.blobs={}
         self.system={}
         self.next=0
+        self.prefix="@"
     @property
     def pos(self): return len(self.bytes)
     def emit(self,*octets): self.bytes.extend(octets)
     def int32(self,n): self.bytes.extend(u32(n))
     def unique(self):
         self.next+=1
-        return '@'+str(self.next)
+        return self.prefix+str(self.next)
+    @contextmanager
+    def label_group(self,key):
+        """Keep new diagnostic branches from renumbering unrelated host code."""
+        if not key:
+            yield
+            return
+        prior=self.prefix,self.next
+        self.prefix,self.next='@'+key+'-',0
+        try:
+            yield
+        finally:
+            self.prefix,self.next=prior
     def mark(self,label):
         if label in self.symbols: raise ValueError('Duplicate symbol '+label)
         self.symbols[label]=self.pos
@@ -52,13 +66,18 @@ class Assembler:
         self.fixups.append((self.pos,label))
         self.int32(0)
     def literal(self,text):
+        # Group-local strings must not capture the number of a later literal.
+        if self.prefix != '@' and text not in self.data:
+            return self.blob(self.unique(),text.encode()+b'\0')
         if text not in self.data: self.data[text]=self.unique()
         return self.data[text]
     def blob(self,key,data):
         if key in self.blobs and self.blobs[key]!=data: raise ValueError(key)
         self.blobs[key]=data
         return key
-    def wide(self,text): return self.blob('wide:'+text,(text+'\0').encode('utf-16le'))
+    def wide(self,text):
+        label='wide:'+text if self.prefix=='@' else self.unique()
+        return self.blob(label,(text+'\0').encode('utf-16le'))
     def resolve(self,base,externals):
         code=self.bytes.copy()
         for i,label in self.fixups:

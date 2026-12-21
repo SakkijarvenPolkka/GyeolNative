@@ -1,0 +1,178 @@
+// Maps operate on a four-byte group or a signed little-endian word.
+// The first form widens to four lanes. The second uses one lane directly.
+// The scalar formula, any @spec, and the export name are unrelated to
+// instruction selection. Constants and data use the same expression DAG.
+//
+// Exact big-endian ASCII spellings used by obj_key, not hashes.
+const KM_I16 = 6893878; // i16
+const KM_LOAD = 1819238756; // load
+const KM_U8X4 = 1966635060; // u8x4
+const KM_U16X4 = 503336826932; // u16x4
+const KM_WIDEN = 512869295470; // widen
+const KM_SHUFFLE = 32484475760176229; // shuffle
+const KM_SPLAT = 495807390068; // splat
+const KM_LANE = 1818324581; // lane
+const KM_MUL_HI = 120351096793193; // mul_hi
+const KM_PACK_SAT = 8097862917802910068; // pack_sat
+
+// Build a repeated 16-bit value from its maximal runs of set bits.
+// A selected lane starts with the high word of each quadword and shifts
+// down. Each operation participates in normal value numbering. For a
+// repeated byte, packing the same unsigned byte-valued words is cheaper.
+fn km_constant(n:i64,lane:i64,t:i64)->i64 {
+    if n == 0 { return kg_intern(KernelExpr(KG_CLEAR,0,0,0),t); }
+    if n == 65535 && lane < 0 { return kg_intern(KernelExpr(KG_SET,0,0,0),t); }
+    if lane < 0 && (n & 255) == (n >>> 8) {
+        let byte:i64 = km_constant(n & 255,-1,t);
+        if byte < 0 { return byte; }
+        return kg_intern(KernelExpr(BUF_PACKUSWB,byte,byte,0),t);
+    }
+    var one:i64 = kg_intern(KernelExpr(KG_SET,0,0,0),t);
+    if lane >= 0 { one = kg_intern(KernelExpr(BUF_PSLLQ,one,0,48),t); }
+    if one < 0 { return one; }
+    var acc:i64 = 0;
+    var i:i64 = 0;
+    while i < 16 {
+        if ((n >>> i) & 1) == 0 { i = i+1; }
+        else {
+            let start:i64 = i;
+            while ((n >>> i) & 1) != 0 { i = i+1; }
+            var run:i64 = one;
+            if i-start < 16 { run = kg_intern(KernelExpr(BUF_PSRLW,run,0,16-i+start),t); }
+            if start > 0 { run = kg_intern(KernelExpr(BUF_PSLLW,run,0,start),t); }
+            if run < 0 { return run; }
+            if acc == 0 { acc = run; }
+            else { acc = kg_intern(KernelExpr(BUF_POR,acc,run,0),t); }
+            if acc < 0 { return acc; }
+        }
+    }
+    if lane >= 0 && lane < 3 { acc = kg_intern(KernelExpr(BUF_PSRLQ,acc,0,(3-lane)*16),t); }
+    return acc;
+}
+fn km_index()->i64 {
+    let at:i64 = here();
+    let v:i64 = obj_number(358);
+    if v > 3 { return fail_at(358,at); }
+    return v;
+}
+fn km_input(t:i64,key:i64)->i64 {
+    if key == KM_WIDEN || key == KM_LOAD {
+        let s:i64 = kg_state();
+        let arg:i64 = here();
+        if !take(1) || !same(arg,get(get(s+KG_BASE)+4)) { return fail_at(354,arg); }
+        if !take(41) { return missing(); }
+        let v:i64 = kg_intern(KernelExpr(KG_INPUT_VALUE,0,0,0),t);
+        if v < 0 { return v; }
+        let x:i64 = put(s+KG_INPUT,t);
+        return v;
+    }
+    var lane:i64 = -1;
+    if key == KM_LANE {
+        lane = km_index();
+        if lane < 0 { return lane; }
+        if !take(44) { return missing(); }
+    }
+    let at:i64 = here();
+    let n:i64 = obj_number(358);
+    if n < 0 { return n; }
+    if n > 65535 { return fail_at(358,at); }
+    if !take(41) { return missing(); }
+    return km_constant(n,lane,t);
+}
+fn km_shuffle(t:i64,a:i64)->i64 {
+    var i:i64 = 0;
+    var mask:i64 = 0;
+    while i < 4 {
+        let index:i64 = km_index();
+        if index < 0 { return index; }
+        mask = mask | (index << (2*i));
+        i = i+1;
+        if i < 4 && !take(44) { return missing(); }
+    }
+    if !take(41) { return missing(); }
+    return kg_intern(KernelExpr(KG_SHUFFLE,a,0,mask),t);
+}
+
+// Emit explicit loads, widening, computations and packing. Values live
+// across evaluation of the other half stay allocated. A tail only reads
+// four bytes, then stores the low four bytes of the packed result.
+fn km_loop(row:i64,result:i64,width:i64)->i64 {
+    let s:i64 = kg_state();
+    let site:i64 = get(s+KG_INPUT);
+    let last:i64 = get(s+KG_RETURN);
+    var x:i64 = put(s+KG_WIDTH,width);
+    x = put(s+KG_BUSY,get(s+KG_FIXED));
+    let head:i64 = buf_push(BufferOp(BUF_LOOP,0,0,width),site);
+    if head < 0 { return head; }
+    x = buf_start(row,width);
+    let data:i64 = ka_take(site);
+    if data < 0 { return data; }
+    x = buf_access(row,BufferOp(BUF_LD,data,width,0),site);
+    if x < 0 { return x; }
+    if get(row+OBJ_ELEMENT) == 2 {
+        x = ka_run(false,data);
+        if x < 0 { return x; }
+        x = buf_access(row,BufferOp(BUF_ST,get(result+KG_REG),width,0),last);
+        if x < 0 { return x; }
+        return buf_close(row,head,width,last);
+    }
+    let zero:i64 = ka_take(site);
+    if zero < 0 { return zero; }
+    x = ka_emit(BufferOp(BUF_PXOR,zero,zero,0),site);
+    if x < 0 { return x; }
+    var low:i64 = data;
+    if width == 16 {
+        low = ka_take(site);
+        if low < 0 { return low; }
+        x = ka_emit(BufferOp(BUF_MOVE,low,data,0),site);
+        if x < 0 { return x; }
+        x = ka_emit(BufferOp(BUF_PUNPCKHBW,data,zero,0),site);
+        if x < 0 { return x; }
+    }
+    x = ka_emit(BufferOp(BUF_PUNPCKLBW,low,zero,0),site);
+    if x < 0 { return x; }
+    x = ka_free(zero);
+    x = ka_run(false,low);
+    if x < 0 { return x; }
+    let lo:i64 = get(result+KG_REG);
+    var hi:i64 = lo;
+    if width == 16 {
+        x = ka_run(false,data);
+        if x < 0 { return x; }
+        hi = get(result+KG_REG);
+    }
+    x = ka_emit(BufferOp(BUF_PACKUSWB,lo,hi,0),last);
+    if x < 0 { return x; }
+    x = buf_access(row,BufferOp(BUF_ST,lo,width,0),last);
+    if x < 0 { return x; }
+    return buf_close(row,head,width,last);
+}
+fn km_buffer(id:i64,site:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let base:i64 = signature(id);
+    var x:i64 = advance();
+    var unit_bytes:i64 = 4;
+    if obj_take(KM_I16) { unit_bytes = 2; }
+    else { if !obj_take(KM_U8X4) { return fail_at(358,site); } }
+    if !take(123) { return fail_at(358,site); }
+    x = put(row+OBJ_ELEMENT,unit_bytes);
+    let result:i64 = kg_parse(base,row);
+    if result < 0 { return result; }
+    if !take(125) { return fail_at(358,here()); }
+    // The map profile transforms input. A constant output has no vector
+    // data path, even when dead definitions mention the input.
+    if kg_uniform(result) { return fail_at(358,get(result+KG_SITE)); }
+    x = kg_mark(result);
+    x = buf_start(row,0);
+    x = ka_run(true,0);
+    if x < 0 { return x; }
+    let fixed:i64 = get(row+BUF_LIVE);
+    x = put(row+BUF_INIT,fixed);
+    x = put(kg_state()+KG_FIXED,fixed);
+    x = km_loop(row,result,16);
+    if x < 0 { return x; }
+    x = km_loop(row,result,unit_bytes);
+    if x < 0 { return x; }
+    x = put(row+OBJ_RESULT,get(kg_state()+KG_RETURN));
+    return buf_finish(id,unit_bytes,2);
+}
