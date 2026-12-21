@@ -309,40 +309,40 @@ fn buf_push(op:BufferOp,site:i64)->i64 {
 }
 fn buf_opcode(site:i64)->i64 {
     let k:i64 = obj_key(site);
-    if k == 27748 { return BUF_LD; }
-    if k == 29556 { return BUF_ST; }
-    if k == 7892850 { return 5; } // xor
-    if k == 6382692 { return 6; } // add
-    if k == 6385252 { return 7; } // and
-    if k == 7566690 { return 8; } // sub
-    if k == 28530 { return 9; } // or
-    if k == 120325495091553 { return BUF_MOVE; } // movdqa
-    if k == 1886941042 { return BUF_PXOR; } // pxor
-    if k == 31634519079874935 { return BUF_PCMPEQW; } // pcmpeqw
-    if k == 482670306423 { return BUF_PADDW; } // paddw
-    if k == 482973409911 { return BUF_PSUBW; } // psubw
-    if k == 31632281201636215 { return BUF_PADDUSW; } // paddusw
-    if k == 31652145391825783 { return BUF_PSUBUSW; } // psubusw
-    if k == 123615423786103 { return BUF_PMULLW; } // pmullw
-    if k == 31645548488979831 { return BUF_PMULHUW; } // pmulhuw
-    if k == 7368562 { return BUF_POR; } // por
-    if k == 1885433444 { return BUF_PAND; } // pand
-    if k == 8097862918172014434 { return BUF_PACKUSWB; } // packuswb
-    if k == -1 && obj_long_key(site) == 8461824322182079095 { return BUF_PUNPCKLBW; } // punpcklbw
-    if k == -1 && obj_long_key(site) == 8461824322181816951 { return BUF_PUNPCKHBW; } // punpckhbw
-    if k == 31632281201636194 { return BUF_PADDUSB; } // paddusb
-    if k == 31652145391825762 { return BUF_PSUBUSB; } // psubusb
-    if k == 482671486818 { return BUF_PAVGB; } // pavgb
-    if k == 123563598443383 { return BUF_PADDSW; } // paddsw
-    if k == 123641192936311 { return BUF_PSUBSW; } // psubsw
-    if k == 123615423785079 { return BUF_PMULHW; } // pmulhw
-    if k == 482973215863 { return BUF_PSRLW; } // psrlw
-    if k == 482973213047 { return BUF_PSRAW; } // psraw
-    if k == 482972822647 { return BUF_PSLLW; } // psllw
-    if k == 482973215857 { return BUF_PSRLQ; } // psrlq
-    if k == 482972822641 { return BUF_PSLLQ; } // psllq
-    if k == 31652089875033207 { return BUF_PSHUFLW; } // pshuflw
-    if k == 31652089875032183 { return BUF_PSHUFHW; } // pshufhw
+    if k == KEY_ld { return BUF_LD; }
+    if k == KEY_st { return BUF_ST; }
+    if k == KEY_xor { return BUF_XOR; }
+    if k == KEY_add { return BUF_ADD; }
+    if k == KEY_and { return BUF_AND; }
+    if k == KEY_sub { return BUF_SUB; }
+    if k == KEY_or { return BUF_OR; }
+    if k == KEY_movdqa { return BUF_MOVE; }
+    if k == KEY_pxor { return BUF_PXOR; }
+    if k == KEY_pcmpeqw { return BUF_PCMPEQW; }
+    if k == KEY_paddw { return BUF_PADDW; }
+    if k == KEY_psubw { return BUF_PSUBW; }
+    if k == KEY_paddusw { return BUF_PADDUSW; }
+    if k == KEY_psubusw { return BUF_PSUBUSW; }
+    if k == KEY_pmullw { return BUF_PMULLW; }
+    if k == KEY_pmulhuw { return BUF_PMULHUW; }
+    if k == KEY_por { return BUF_POR; }
+    if k == KEY_pand { return BUF_PAND; }
+    if k == KEY_packuswb { return BUF_PACKUSWB; }
+    if k == -1 && obj_long_key(site) == KEY_unpcklbw { return BUF_PUNPCKLBW; } // punpcklbw
+    if k == -1 && obj_long_key(site) == KEY_unpckhbw { return BUF_PUNPCKHBW; } // punpckhbw
+    if k == KEY_paddusb { return BUF_PADDUSB; }
+    if k == KEY_psubusb { return BUF_PSUBUSB; }
+    if k == KEY_pavgb { return BUF_PAVGB; }
+    if k == KEY_paddsw { return BUF_PADDSW; }
+    if k == KEY_psubsw { return BUF_PSUBSW; }
+    if k == KEY_pmulhw { return BUF_PMULHW; }
+    if k == KEY_psrlw { return BUF_PSRLW; }
+    if k == KEY_psraw { return BUF_PSRAW; }
+    if k == KEY_psllw { return BUF_PSLLW; }
+    if k == KEY_psrlq { return BUF_PSRLQ; }
+    if k == KEY_psllq { return BUF_PSLLQ; }
+    if k == KEY_pshuflw { return BUF_PSHUFLW; }
+    if k == KEY_pshufhw { return BUF_PSHUFHW; }
     return -1;
 }
 fn obj_long_key(t:i64)->i64 {
@@ -353,20 +353,20 @@ fn obj_long_key(t:i64)->i64 {
 }
 fn buf_reg(leaf:bool)->i64 {
     let k:i64 = obj_key(here());
-    if leaf && (k < 2020437296 || k >= 2020437296+K_LEAF_XMM) { return fail_at(321,here()); }
-    if k == 6644088 {
+    if leaf && (k < KEY_xmm0 || k >= KEY_xmm0+K_LEAF_XMM) { return fail_at(321,here()); }
+    if k == KEY_eax {
         _ = advance();
         return BUF_EAX;
     }
-    if k < 2020437296 || k > 2020437303 { return fail_at(356,here()); }
+    if k < KEY_xmm0 || k > KEY_xmm7 { return fail_at(356,here()); }
     _ = advance();
-    return k-2020437296;
+    return k-KEY_xmm0;
 }
 fn buf_width()->i64 {
-    if obj_take(KM_U8) { return 1; }
-    if obj_take(KM_U16) { return 2; }
+    if obj_take(KEY_u8) { return 1; }
+    if obj_take(KEY_u16) { return 2; }
     if take_word(76) { return 4; } // u32
-    if obj_take(1982935608) { return 16; } // v128
+    if obj_take(KEY_v128) { return 16; }
     return fail_at(354,here());
 }
 fn buf_memory(data:i64,stride:i64,op:i64,site:i64)->i64 {
@@ -448,13 +448,13 @@ fn obj_buffer(id:i64)->i64 {
     x = put(row+OBJ_ELEMENT,0);
     x = put(row+OBJ_MAP,0);
     if word_is(site,88) { return km_buffer(id,site); }
-    if !take_word(36) || !obj_take(K_BYTES_NAME) || !take(123) { return fail_at(355,site); }
-    if obj_take(1768843636) { // init
+    if !take_word(36) || !obj_take(KEY_bytes) || !take(123) { return fail_at(355,site); }
+    if obj_take(KEY_init) {
         let init:i64 = buf_block(data,0);
         if init < 0 { return init; }
     }
     var last:i64 = 65;
-    while obj_take(1819242352) { // loop
+    while obj_take(KEY_loop) {
         let token:i64 = here()-1;
         let stride:i64 = obj_number(355);
         if stride < 0 { return stride; }

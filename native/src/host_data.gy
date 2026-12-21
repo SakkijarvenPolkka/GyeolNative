@@ -1,24 +1,17 @@
 // Linker inputs are the compiler sources, lexical words and named assembly.
 // Both the compiler and the programs it emits use the same assembler.
-const HD_STR = 1952807028;
-const K_BYTES_NAME = 422944466291;
-const HD_WIDE = 2003395685;
-const HD_ABI = 33618059329626729;
-const HD_VIRTUAL = 33329987552895340;
-const HD_BSS = 6452083;
-const HD_GATE = 1734440037;
 const HD_STRIDE = 176;
 const HD_VARS = 1120;
 
 fn hs_strings()->i64 {
     var k:i64 = hs_op();
-    while k == HD_STR || k == HD_WIDE || k == K_BYTES_NAME || k == HD_ABI {
-        if k == HD_ABI {
+    while k == KEY_text || k == KEY_wide || k == KEY_bytes || k == KEY_wordabi {
+        if k == KEY_wordabi {
             if get(C_H_ORIGIN) != 0 || hs_word_abi() < 0 { return hs_fail(); }
         } else {
             let slot:i64 = hs_symbol();
-            if k != HD_STR { _ = hs_align(8); }
-            if hs_bind(slot,hs_rdata(get(C_H_OUT))) < 0 || hs_string(k == HD_WIDE) < 0 { return hs_fail(); }
+            if k != KEY_text { _ = hs_align(8); }
+            if hs_bind(slot,hs_rdata(get(C_H_OUT))) < 0 || hs_string(k == KEY_wide) < 0 { return hs_fail(); }
         }
         k = hs_op();
     }
@@ -29,10 +22,10 @@ fn hs_literals()->i64 {
     var k:i64 = hs_strings();
     var bound:i64 = 4088;
     if get(C_H_TOOL) != 0 { bound = H_TOOL_BSS-8; }
-    while k == HD_VIRTUAL || k == HD_BSS {
+    while k == KEY_virtual || k == KEY_bss {
         let slot:i64 = hs_symbol();
         let value:i64 = hs_natural(134217728);
-        if k == HD_BSS {
+        if k == KEY_bss {
             let n:i64 = get(C_H_BSS);
             if n >= 64 || value > bound || get(C_H_KIND) != 1 { return hs_fail(); }
             _ = put(HD_VARS+2*n,slot);
@@ -43,30 +36,30 @@ fn hs_literals()->i64 {
         }
         k = hs_key();
     }
-    if k != 435644822137 { return hs_fail(); }
+    if k != KEY_entry { return hs_fail(); }
     _ = put(C_H_ENTRY,hs_lookup(hs_symbol()));
     if get(C_H_TOOL) != 0 {
         if get(C_H_ENTRY) < 4096 || get(C_H_ENTRY) >= get(C_H_RVA) ||
-           hs_key() != 28550350175695732 || peek(hs_skip()) >= 0 { return hs_fail(); }
+           hs_key() != KEY_endhost || peek(hs_skip()) >= 0 { return hs_fail(); }
         return 0;
     }
     _ = put(C_H_TRAP,hs_lookup(hs_symbol()));
     var i:i64 = 1;
     while i <= 25 {
-        if hs_key() != HD_GATE || hs_num() != i { return hs_fail(); }
+        if hs_key() != KEY_gate || hs_num() != i { return hs_fail(); }
         let addr:i64 = hs_lookup(hs_symbol());
         if addr < 4096 || addr >= get(C_H_RVA) { return hs_fail(); }
         _ = hs_dword(704+4*i,addr);
         i = i+1;
         if i == 18 { i = 22; }
     }
-    if hs_key() != 127961611920755 { return hs_fail(); }
+    if hs_key() != KEY_tables { return hs_fail(); }
     i = 0;
     while i < 5 {
         _ = put(C_H_LEXICON+i,hs_symbol());
         i = i+1;
     }
-    if hs_key() != 28550350175695732 { return hs_fail(); }
+    if hs_key() != KEY_endhost { return hs_fail(); }
     return 0;
 }
 fn hs_table(name:i64)->i64 {
@@ -78,7 +71,7 @@ fn hs_table(name:i64)->i64 {
 // while '|' appends a line feed. The end symbol excludes the final NUL.
 fn hs_messages()->i64 {
     var tag:i64 = hs_key();
-    while tag == 30792318992869221 || tag == 1818848869 {
+    while tag == KEY_message || tag == KEY_line {
         let name:i64 = hs_symbol();
         let stop:i64 = hs_symbol();
         if hs_bind(name,hs_rdata(get(C_H_OUT))) < 0 { return hs_fail(); }
@@ -96,12 +89,12 @@ fn hs_messages()->i64 {
             p = hs_skip();
         }
         // The Windows line writer supplies the trailing newline.
-        if tag == 1818848869 && get(C_H_KIND) == 2 { _ = hs_b(10); }
+        if tag == KEY_line && get(C_H_KIND) == 2 { _ = hs_b(10); }
         if hs_bind(stop,hs_rdata(get(C_H_OUT))) < 0 { return hs_fail(); }
         _ = hs_b(0);
         tag = hs_key();
     }
-    if tag != 111524805702503 { return hs_fail(); }
+    if tag != KEY_endmsg { return hs_fail(); }
     return 0;
 }
 
@@ -164,13 +157,13 @@ fn app_gate(i:i64)->i64 {
 fn app_symbols()->i64 {
     if hs_imports() < 0 { return hs_fail(); }
     var k:i64 = hs_strings();
-    while k == 2003792491 {
+    while k == KEY_work {
         let symbol:i64 = hs_symbol();
         let offset:i64 = hs_natural(app_storage()-1);
         if hs_bind(symbol,get(C_H_WORK)+offset) < 0 { return hs_fail(); }
         k = hs_op();
     }
-    if k != 31651020194079085 || hs_lookup(hs_symbol()) != 4096 { return hs_fail(); }
+    if k != KEY_program || hs_lookup(hs_symbol()) != 4096 { return hs_fail(); }
     let win:bool = get(C_H_KIND) == 1;
     var options:i64 = 516;
     var main_rva:i64 = APP_ELF_TEXT+APP_FIRST;
@@ -180,7 +173,7 @@ fn app_symbols()->i64 {
     var i:i64 = 0;
     while i < 11 {
         let field:i64 = app_gate(i);
-        if hs_key() != HD_GATE || hs_num() != field { return hs_fail(); }
+        if hs_key() != KEY_gate || hs_num() != field { return hs_fail(); }
         let dest:i64 = hs_lookup(hs_symbol());
         if dest < 4096 || dest >= 4096+get(C_H_CODE)-get(C_H_TEXT) { return hs_fail(); }
         if win {
@@ -193,7 +186,7 @@ fn app_symbols()->i64 {
         }
         i = i+1;
     }
-    if hs_key() != 28550350310109031 || peek(hs_skip()) >= 0 { return hs_fail(); }
+    if hs_key() != KEY_endprog || peek(hs_skip()) >= 0 { return hs_fail(); }
     return hs_resolve();
 }
 
@@ -265,7 +258,7 @@ fn app_assemble(source:i64,os:i64,owners:i64,shape:i64,origin:i64)->i64 {
         x = put(C_H_CAPACITY,APP_ELF_CAP);
         x = put(C_H_WORK,APP_WORK_RVA-4096+APP_ELF_TEXT);
     }
-    if origin <= 0 || origin+hs_limit() > H_LIMIT || hs_key() != 31651020194079085 ||
+    if origin <= 0 || origin+hs_limit() > H_LIMIT || hs_key() != KEY_program ||
        hs_code() < 0 || app_symbols() < 0 || get(C_H_BAD) != 0 { return hs_fail(); }
     if os == 1 { x = app_pe(); } else { x = app_elf(); }
     if x < 0 || get(C_H_BAD) != 0 { return hs_fail(); }

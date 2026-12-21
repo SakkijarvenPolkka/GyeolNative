@@ -195,12 +195,12 @@ fn hs_source()->i64 { return get(C_HOST_SOURCE); }
 fn hs_target()->i64 { return get(C_HOST_KIND); }
 
 fn hs_select(kind:i64)->i64 {
-    if hs_key() != 1752134516 || hs_num() != kind { return hs_fail(); }
+    if hs_key() != KEY_host || hs_num() != kind { return hs_fail(); }
     if kind == get(C_H_KIND) {
         if hs_code() < 0 || hs_literals() < 0 { return hs_fail(); }
     } else {
         // An unselected target cannot supply symbols or code.
-        while hs_key() != 28550350175695732 {
+        while hs_key() != KEY_endhost {
             if get(C_H_BAD) != 0 { return hs_fail(); }
         }
     }
@@ -223,7 +223,7 @@ fn hs_reset(start:i64,target:i64)->i64 {
 fn hs_tool()->i64 {
     _ = hs_reset(0,1);
     _ = put(C_H_TOOL,1);
-    if hs_key() != 1953460076 || hs_num() != 1 || hs_code() < 0 || hs_literals() < 0 { return fault(508,0); }
+    if hs_key() != KEY_tool || hs_num() != 1 || hs_code() < 0 || hs_literals() < 0 { return fault(508,0); }
     let raw:i64 = image_pe(true);
     if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(C_H_BAD) != 0 { return fault(508,0); }
     _ = put(C_ARTIFACT_BYTES,raw);

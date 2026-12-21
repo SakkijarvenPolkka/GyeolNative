@@ -63,7 +63,7 @@ fn member(ty:i64)->i64 {
     let at:i64 = resolve_member(ty);
     if at < 0 { return at; }
     let field:FieldInfo = field_info(at);
-    _ = x64_address(HX_LD,0,0,8+8*field.word,true);
+    _ = x64_address(KEY_ld,0,0,8+8*field.word,true);
     return field.kind_id;
 }
 
@@ -76,7 +76,7 @@ fn edit_field(ty:i64, level:i64, vector_site:i64)->i64 {
     let op:i64 = member_update(field.kind_id);
     if op < 0 { return op; }
     _ = save_temp(level);
-    if op != 0 { _ = x64_address(HX_LD,0,0,8+8*field.word,true); }
+    if op != 0 { _ = x64_address(KEY_ld,0,0,8+8*field.word,true); }
     let value:i64 = store_operand(op,field.kind_id,level+2);
     if value < 0 { return value; }
     let delta:i64 = (field.word+1)*8;
@@ -115,7 +115,7 @@ fn construct(name:i64, level:i64, ty:i64)->i64 {
         let item:i64 = checked_operand(get(field + 1),level + 1,(name << 32)+ i + 1);
         if item < 0 { return item; }
         _ = x64_frame(out + 1 + get(field + 2));
-        _ = x64_address(HX_ST,0,11,0,true);
+        _ = x64_address(KEY_st,0,11,0,true);
         i = i + 1;
     }
     if kind() == 44 { return arity_error(name, count); }
@@ -145,16 +145,16 @@ fn result_call(name:i64, level:i64, op:i64)->i64 {
         if kind() == 44 { return arity_error(name, arity); }
         if !take(41) { return missing(); }
         if op == 107 {
-            _ = x64_address(HX_LD,0,0,8,true);
+            _ = x64_address(KEY_ld,0,0,8,true);
             return 2;
         }
         let out:i64 = reserve_array(2, name);
         if out < 0 { return out; }
         _ = x64_frame(out + 2);
-        _ = x64_address(HX_ST,0,11,0,true);
+        _ = x64_address(KEY_st,0,11,0,true);
         _ = x64_movabs(0,106 - op);
         _ = x64_frame(out + 1);
-        _ = x64_address(HX_ST,0,11,0,true);
+        _ = x64_address(KEY_st,0,11,0,true);
         _ = x64_movabs(0,2);
         _ = x64_frame(out);
         _ = seal_value();

@@ -7,7 +7,7 @@ fn array_type() -> i64 {
     if take(93) {
         var view:i64 = K_READ_BYTES;
         if take_word(K_WORD_MUT) { view = K_MUT_BYTES; }
-        if !obj_take(KM_U8) { return fail_at(202,at); }
+        if !obj_take(KEY_u8) { return fail_at(202,at); }
         return view;
     }
     if kind() == 91 { return fail_at(202,at); }
@@ -86,34 +86,34 @@ fn array_length(name: i64, level: i64) -> i64 {
         _ = put(C_FRESH_VIEW,0);
     }
     // Always evaluate the argument once, even if its type reveals N.
-    _ = x64_address(HX_LD,0,0,0,true);
+    _ = x64_address(KEY_ld,0,0,0,true);
     return 1;
 }
 
 // Brackets bind tighter than unary operators. The first operand survives
 // nested calls in the index expression, with RAX restored just before CMP.
 fn index_guard(text:bool)->i64 {
-    if text { _ = x64_address(HX_LD32,11,0,4,true); }
-    else { _ = x64_address(HX_LD,11,0,0,true); }
+    if text { _ = x64_address(KEY_ld32,11,0,4,true); }
+    else { _ = x64_address(KEY_ld,11,0,0,true); }
     _ = x64_rr(57,10,11);
     return x64_branch(2);
 }
 
 fn index_read(text:bool)->i64 {
     if text {
-        _ = x64_address(HX_LD32,11,0,0,true);
+        _ = x64_address(KEY_ld32,11,0,0,true);
         _ = x64_rr(1,0,11);
         _ = x64_alu(-1,10,4);
         _ = x64_rr(1,0,10);
-        return x64_address(HX_LD32,0,0,8,true);
+        return x64_address(KEY_ld32,0,0,8,true);
     }
-    return x64_indexed(HX_LD,0,0,10,8);
+    return x64_indexed(KEY_ld,0,0,10,8);
 }
 
 // A descriptor starts with an immutable byte length or a current vector
 // length. Read it only after evaluating every operand of the operation.
 fn checked_index(base:i64,index:i64,site:i64)->i64 {
-    _ = x64_address(HX_CMP,index,base,0,true);
+    _ = x64_address(KEY_cmp,index,base,0,true);
     let ok:i64 = x64_branch(2);
     _ = replacement_error(site);
     return fix(ok,pc());
@@ -147,7 +147,7 @@ fn postfix(level: i64) -> i64 {
         if get(C_IMAGE_LAYOUT) != 2 { return -591; }
         _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket);
         _ = checked_index(0,10,bracket);
-        _ = x64_indexed(HX_LD8,0,0,10,8);
+        _ = x64_indexed(KEY_ld8,0,0,10,8);
         return 1;
     }
     if record_array(ty) {

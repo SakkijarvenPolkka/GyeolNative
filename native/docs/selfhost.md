@@ -82,19 +82,43 @@ Use a native first seed to build the other target's self-compiled seed.
 ## Release transition policy
 
 Each release must build from the previous released compiler and converge
-with the self-compiled Gyeol seed. A change in the host input format needs
+with the self-compiled Gyeol seed. A change in accepted source or host input syntax can require
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
-For Preview 22 the Linux workflow checks the SHA-256 of the released
-Preview 21 archive. It runs that compiler on this source tree, with no
-source edits. Rebuild once with the result to apply the new optimizer.
-A third generation must match the second byte for byte. Independently
-run the prior small seed's `rebuild-seed`, repeat the new small seed,
-then rebuild the optimizing compiler twice and compare it with the
-second generation. This works without an intermediate release.
-The [older transition](https://github.com/SakkijarvenPolkka/GyeolNative/blob/cde9e720c6e29e0e327a840db531d10f0887be00/native/docs/selfhost.md#release-transition-policy)
-documents the one-time migration from Preview 20.
+Preview 23 uses explicit discards and hexadecimal integers in the
+compiler itself. Preview 22 needs the [transition sources](https://github.com/SakkijarvenPolkka/GyeolNative/tree/a512e37689f504041def4b9878274da3939a1936/native)
+to read them. The [bridge ZIP](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-bridge.zip)
+contains the small intermediate seed for each host and the texts to
+recreate it. Skip this step if you already have a Preview 23 executable.
+
+To reproduce the Linux transition, set `old`, `bridge` and `current` to
+the absolute paths of the respective `native` directories. Run in a
+new output directory.
+
+~~~sh
+out=$PWD
+cd "$bridge"
+env -i "$old/build/gyeol-linux-x64" rebuild-seed -o "$out/step"
+env -i "$out/step" rebuild-seed -o "$out/bridge"
+env -i "$old/build/gyeol-seed-linux-x64" rebuild-seed -o "$out/other"
+cmp "$out/bridge" "$out/other"
+cmp "$out/bridge" build/gyeol-seed-linux-x64
+cd "$current"
+env -i "$out/bridge" rebuild-seed -o "$out/seed"
+env -i "$out/seed" rebuild-seed -o "$out/repeat"
+cmp "$out/seed" "$out/repeat"
+env -i "$out/seed" rebuild -o "$out/stack"
+env -i "$out/stack" rebuild -o "$out/full"
+env -i "$out/full" rebuild -o "$out/next"
+cmp "$out/full" "$out/next"
+~~~
+
+On Windows use `gyeol.exe` and `gyeol-seed.exe`, give each output a
+`.exe` suffix, and compare with `Get-FileHash`. The intermediate seed
+retains the Preview 22 host text. Its identity is recorded by digest.
+The [previous release](https://github.com/SakkijarvenPolkka/GyeolNative/blob/5996309d92735c4208d71fda03edc61a6dc48b80/native/docs/selfhost.md#release-transition-policy)
+describes the earlier transition.
 
 [The transition job](https://github.com/SakkijarvenPolkka/GyeolNative/blob/native-next/.github/workflows/native-linux.yml)
 runs the native chain before any optional Python checks. [The source

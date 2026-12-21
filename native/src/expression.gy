@@ -25,9 +25,9 @@ fn local_read(destination: i64) -> i64 {
         let row_index:i64 = lookup_constant(here());
         if row_index < 0 { return fail_at(303, here()); }
         _ = advance();
-        if !ir_capture() { _ = x64_movabs(10*destination,get(row_index+1)); }
-        _ = ir_constant(here()-1,get(row_index+1),get(row_index+2));
-        return get(row_index+2);
+        if !ir_capture() { _ = x64_movabs(10*destination,constant_value(row_index)); }
+        _ = ir_constant(here()-1,constant_value(row_index),constant_type(row_index));
+        return constant_type(row_index);
     }
     if get(binding(slot) + 1) == 4096 { return fail_at(327, here()); }
     if collection_owner(get(binding(slot) + 1)) { return fail_at(334, here()); }
@@ -92,7 +92,7 @@ fn string_call(name: i64, level: i64) -> i64 {
         _ = fix(in_range, pc());
         _ = index_read(true);
     } else {
-        _ = x64_address(HX_LD32,0,0,(id-13)*4,true);
+        _ = x64_address(KEY_ld32,0,0,(id-13)*4,true);
     }
     if kind() == 44 { return arity_error(name, arity); }
     if !take(41) { return missing(); }
@@ -159,11 +159,11 @@ fn pass_arguments(count:i64,level:i64,top:i64)->i64 {
             _ = move_word(word_arg(i),src,false);
         } else if top == 0 {
             _ = restore_temp(level+i);
-            _ = x64_address(HX_ST,0,4,(i-4)*8,true);
+            _ = x64_address(KEY_st,0,4,(i-4)*8,true);
         } else {
             _ = x64_mem(139,11,4,K_RECORD_AREA);
-            _ = x64_address(HX_LEA,11,11,8*(K_FRAME_WORDS-1-top+K_HOME_WORDS),true);
-            return x64_address(HX_ST,11,4,0,true);
+            _ = x64_address(KEY_lea,11,11,8*(K_FRAME_WORDS-1-top+K_HOME_WORDS),true);
+            return x64_address(KEY_st,11,4,0,true);
         }
         i = i+1;
     }
@@ -176,7 +176,7 @@ fn call_expression(level: i64) -> i64 {
     let target: i64 = find_function(name);
     if target < 0 {
         if name >= 2 && tk(name - 1) == 46 { return fail_at(306, name); }
-        if obj_key(name) == K_BYTES_NAME { return byte_allocation(name,level); }
+        if obj_key(name) == KEY_bytes { return byte_allocation(name,level); }
         let nominal_type:i64 = nominal(name);
         if nominal_type != 0 { return construct(name, level, nominal_type); }
         let float_op:i64 = word_range(name,K_WORD_TO_F64,K_WORD_SQRT);

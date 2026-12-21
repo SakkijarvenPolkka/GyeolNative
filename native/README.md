@@ -1,18 +1,24 @@
 # Gyeol · Easy Assembly for x86-64
 
-**0.2.0-preview.22-dev** · [Changes](docs/changes.md) · [Preview 22 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.22-dev) · [MIT](LICENSE)
+**0.2.0-preview.23-dev** · [Changes](docs/changes.md) · [Preview 23 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.23-dev) · [MIT](LICENSE)
 
 Gyeol compiles x86-64 programs for Linux and Windows. A function can specify both its result over a finite input domain and limits on its machine code. The compiler checks the completed bytes. A failed check explains the violation before an output file is created. A program can call the function directly or export it as a System V AMD64 ELF object for an external caller.
 
-Preview 22 emits ordinary byte access inline and schedules straight-line byte loops. It reports both the frame space required during validation and the final reservation. Use `check-many A.gy B.gy --json` to check a module. Add `--fix-suggestions` for bounded diagnostic recovery.
+Preview 23 accepts signed hexadecimal integer literals and explicit discards.
+Write `_ = call(x);` to run a value-returning call once without storing
+its result. An existing binding named `_` keeps its usual behavior.
+Constants share the module name index with functions and the common token
+budget. Ordinary byte loops retain checked inline access. Use
+`check-many A.gy B.gy --json` to check a module. Add `--fix-suggestions`
+for bounded diagnostic recovery.
 
-The distribution includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. Use an existing Gyeol executable to start from the source-only archive.
+The distribution includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. Use a matching Gyeol executable or the [transition seed](docs/selfhost.md#release-transition-policy) to start from the source-only archive.
 
 Ordinary functions can pass more than eight arguments and keep more than 32 locals alive. Arrays, extra bindings and wide calls share a checked 4,480-word extension per activation. Entry points and kernel ABIs retain their existing signatures.
 
 ## Run your first program
 
-Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/Gyeol-0.2.0-preview.22-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted seed](docs/selfhost.md) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted seed](docs/selfhost.md) first. The CLI creates new files only. Use fresh output names when repeating commands.
 
 **Windows x64 · PowerShell**
 

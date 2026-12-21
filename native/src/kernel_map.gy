@@ -6,29 +6,18 @@ const KM_WORD = 2;
 const KM_SIGNED = 3;
 const KM_FIELDS = 4;
 const OBJ_MAP = 124; // export metadata after the seven loop metrics
-const KM_U8 = 30008; // u8
-const KM_U16 = 7680310; // u16
-const KM_I16 = 6893878; // i16
-const KM_LOAD = 1819238756; // load
-const KM_U8X4 = 1966635060; // u8x4
-const KM_WIDEN = 512869295470; // widen
-const KM_SHUFFLE = 32484475760176229; // shuffle
-const KM_SPLAT = 495807390068; // splat
-const KM_LANE = 1818324581; // lane
-const KM_MUL_HI = 120351096793193; // mul_hi
-const KM_PACK_SAT = 8097862917802910068; // pack_sat
 
 fn km_shape(key:i64)->i64 {
     var count:i64 = 1;
     var scalar:i64 = key;
     // The optional x2 / x4 suffix is part of the type, not a workload.
-    if (key & 65535) == 30770 || (key & 65535) == 30772 {
+    if (key & 65535) == KEY_x2 || (key & 65535) == KEY_x4 {
         count = (key & 255)-48;
         scalar = key >>> 16;
     }
-    if scalar == KM_U8 { return count*KM_FIELDS+KM_BYTE; }
-    if scalar == KM_U16 { return count*KM_FIELDS+KM_WORD; }
-    if scalar == KM_I16 { return count*KM_FIELDS+KM_SIGNED; }
+    if scalar == KEY_u8 { return count*KM_FIELDS+KM_BYTE; }
+    if scalar == KEY_u16 { return count*KM_FIELDS+KM_WORD; }
+    if scalar == KEY_i16 { return count*KM_FIELDS+KM_SIGNED; }
     return 0;
 }
 fn km_lanes(shape:i64)->i64 { return shape/KM_FIELDS; }
@@ -98,7 +87,7 @@ fn km_index()->i64 {
     return v;
 }
 fn km_input(t:i64,key:i64)->i64 {
-    if key == KM_WIDEN || key == KM_LOAD {
+    if key == KEY_widen || key == KEY_load {
         let s:i64 = kg_state();
         let arg:i64 = here();
         if !take(1) || !same(arg,get(get(s+KG_BASE)+4)) { return fail_at(354,arg); }
@@ -109,7 +98,7 @@ fn km_input(t:i64,key:i64)->i64 {
         return v;
     }
     var lane:i64 = -1;
-    if key == KM_LANE {
+    if key == KEY_lane {
         lane = km_index();
         if lane < 0 { return lane; }
         if !take(44) { return missing(); }

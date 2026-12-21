@@ -55,21 +55,20 @@ const SP_XOR = 73;
 // side of the machine contract. The token spelling is checked once.
 fn spec_name(t:i64)->bool { return tk(t) == 1 && sp_prefix(pos(t)-1); }
 fn sp_prefix(p:i64)->bool {
-    return peek(p+1) == 115 && peek(p+2) == 112 && peek(p+3) == 101 &&
-           peek(p+4) == 99 && !word_byte(peek(p+5));
+    return ascii_key(p+1,p+5) == KEY_spec && !word_byte(peek(p+5));
 }
 fn sp_operator(t:i64)->i64 {
     let k:i64 = obj_key(t);
-    if k == 6382692 { return SP_ADD; } // add
-    if k == 7566690 { return SP_SUB; } // sub
-    if k == 7173484 { return SP_MUL; } // mul
-    if k == 6580598 { return SP_DIV; } // div
-    if k == 7170414 { return SP_MIN; } // min
-    if k == 7168376 { return SP_MAX; } // max
-    if k == 7171940 { return SP_MOD; } // mod
-    if k == 1650552420 { return SP_AND; } // band
-    if k == 6451058 { return SP_OR; } // bor
-    if k == 1652060018 { return SP_XOR; } // bxor
+    if k == KEY_add { return SP_ADD; }
+    if k == KEY_sub { return SP_SUB; }
+    if k == KEY_mul { return SP_MUL; }
+    if k == KEY_div { return SP_DIV; }
+    if k == KEY_min { return SP_MIN; }
+    if k == KEY_max { return SP_MAX; }
+    if k == KEY_mod { return SP_MOD; }
+    if k == KEY_band { return SP_AND; }
+    if k == KEY_bor { return SP_OR; }
+    if k == KEY_bxor { return SP_XOR; }
     return 0;
 }
 fn sp_program(row:i64,field:i64)->i64 {
@@ -99,11 +98,11 @@ fn sp_variable(row:i64,field:i64,key:i64)->i64 {
         return 0;
     }
     if style == SP_RESULT {
-        if key >= 30768 && key <= 30770 { return 30767-key; }
+        if key >= KEY_x0 && key <= KEY_x2 { return KEY_x0-1-key; }
         return 0;
     }
     if key == 120 { return SP_SELF; } // x
-    let index:i64 = key-30768;
+    let index:i64 = key-KEY_x0;
     if index >= 0 && index < km_lanes(get(row+SP_SHAPE)) { return -1-index; }
     return 0;
 }
@@ -201,7 +200,7 @@ fn sp_clause(row:i64)->i64 {
     if get(row+SP_TOKEN) != 0 || !take(64) { return fail_at(357,here()); }
     var x:i64 = put(row+SP_TOKEN,here());
     if !spec_name(here()) || !take(1) || !take(123) { return fail_at(357,here()); }
-    if obj_take(125780054338676) { // result
+    if obj_take(KEY_result) {
         // A scalar result shares the reference expression parser.
         x = put(row+SP_STYLE,SP_RESULT);
         if !take(58) { return fail_at(357,here()); }
@@ -211,25 +210,25 @@ fn sp_clause(row:i64)->i64 {
         return 0;
     }
     // layout
-    if !obj_take(119165904975220) || !take(58) { return fail_at(357,here()); }
+    if !obj_take(KEY_layout) || !take(58) { return fail_at(357,here()); }
     let token:i64 = here();
     let key:i64 = obj_key(token);
     var shape:i64 = km_shape(key);
     var style:i64 = SP_EACH;
-    if key == 491360772408 { style = SP_RGBA; shape = km_shape(KM_U8X4); }
-    if key == 482704437558 { style = SP_PCM; shape = km_shape(KM_I16); }
+    if key == KEY_rgba8 { style = SP_RGBA; shape = km_shape(KEY_u8x4); }
+    if key == KEY_pcm16 { style = SP_PCM; shape = km_shape(KEY_i16); }
     if shape == 0 || !take(1) { return fail_at(357,token); }
     // An extra byte raises exhaustive work by up to 256 times. A caller
     // must opt in and the verifier still applies a module-wide bound.
     var budget:i64 = 16;
-    if style == SP_EACH && obj_take(108256335193460) { // budget
+    if style == SP_EACH && obj_take(KEY_budget) {
         if !take(58) { return fail_at(357,here()); }
         budget = obj_number(357);
         if budget < 0 { return budget; }
         if budget != 8 && budget != 16 && budget != 24 { return fail_at(357,here()-1); }
     }
     x = put(row+SP_MAX_BITS,budget);
-    if style == SP_EACH && obj_key(here()) == 465491092851 { style = SP_LANES; } // lanes
+    if style == SP_EACH && obj_key(here()) == KEY_lanes { style = SP_LANES; }
     x = put(row+SP_LAYOUT,token);
     x = put(row+SP_STYLE,style);
     x = put(row+SP_SHAPE,shape);
@@ -245,15 +244,15 @@ fn sp_clause(row:i64)->i64 {
         }
         if !take(93) { return fail_at(357,here()); }
     } else {
-        var label:i64 = 1700881256; // each
-        if style == SP_RGBA { label = 7497570; }
-        if style == SP_PCM { label = 126862285106277; }
+        var label:i64 = KEY_each;
+        if style == SP_RGBA { label = KEY_rgb; }
+        if style == SP_PCM { label = KEY_sample; }
         if !obj_take(label) || !take(58) { return fail_at(357,here()); }
         x = sp_parse_field(row,0);
         if x < 0 { return x; }
         if style == SP_RGBA {
             // alpha
-            if !obj_take(418431133793) || !take(58) { return fail_at(357,here()); }
+            if !obj_take(KEY_alpha) || !take(58) { return fail_at(357,here()); }
             x = sp_parse_field(row,3);
             if x < 0 { return x; }
         }

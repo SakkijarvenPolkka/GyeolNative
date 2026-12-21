@@ -42,11 +42,11 @@ fn gx_trap_unless(cond:i64,service:i64,site:i64)->i64 {
 // Reusing an address or a descriptor cannot revive a released handle.
 fn gx_request(site:i64)->i64 {
     if gx_linux() {
-        _ = x64_address(HX_ST,7,4,32,true); _ = x64_address(HX_ST,6,4,40,true);
+        _ = x64_address(KEY_st,7,4,32,true); _ = x64_address(KEY_st,6,4,40,true);
         _ = move_word(6,0,true); _ = x64_lit(7,0); _ = x64_lit(2,3);
         _ = x64_lit(10,34); _ = x64_lit(8,-1); _ = x64_lit(9,0);
         _ = gx_sys(9);
-        _ = x64_address(HX_LD,7,4,32,true); _ = x64_address(HX_LD,6,4,40,true);
+        _ = x64_address(KEY_ld,7,4,32,true); _ = x64_address(KEY_ld,6,4,40,true);
         _ = x64_rr(133,0,0); _ = gx_trap_unless(15,14,site);
     } else {
         _ = move_word(2,0,true); _ = x64_lit(1,0); _ = x64_lit(8,12288); _ = x64_lit(9,4);
@@ -58,37 +58,37 @@ fn gx_request(site:i64)->i64 {
 fn gx_allocate(site:i64)->i64 {
     _ = x64_alu(7,0,GX_DATA_MAX);
     _ = gx_trap_unless(6,11,site);
-    _ = x64_address(HX_ST,0,4,48,true);
+    _ = x64_address(KEY_st,0,4,48,true);
     // A logical empty allocation still has its own token. No byte is readable.
     _ = x64_rr(133,0,0);
     let nonempty:i64 = x64_branch(5);
     _ = x64_lit(0,1);
     _ = x64_patch(nonempty,x64_pc());
     _ = gx_request(site);
-    _ = x64_address(HX_LD,10,15,8,true);
+    _ = x64_address(KEY_ld,10,15,8,true);
     _ = x64_rr(133,10,10);
     let recycle:i64 = x64_branch(5);
-    _ = x64_address(HX_LD,10,15,0,true);
+    _ = x64_address(KEY_ld,10,15,0,true);
     _ = x64_alu(0,10,GX_CELL);
     _ = x64_alu(7,10,GX_HANDLES*GX_CELL);
     _ = gx_trap_unless(6,14,site);
-    _ = x64_address(HX_ST,10,15,0,true);
+    _ = x64_address(KEY_st,10,15,0,true);
     let ready:i64 = x64_branch(-1);
     _ = x64_patch(recycle,x64_pc());
     _ = move_word(11,15,true); _ = x64_rr(1,11,10);
-    _ = x64_address(HX_LD,11,11,24,true);
-    _ = x64_address(HX_ST,11,15,8,true);
+    _ = x64_address(KEY_ld,11,11,24,true);
+    _ = x64_address(KEY_st,11,15,8,true);
     _ = x64_patch(ready,x64_pc());
     _ = move_word(11,15,true); _ = x64_rr(1,11,10);
-    _ = x64_address(HX_ST,0,11,0,true);
-    _ = x64_address(HX_LD,0,4,48,true);
-    _ = x64_address(HX_ST,0,11,8,true);
-    _ = x64_address(HX_LD,0,15,16,true);
+    _ = x64_address(KEY_st,0,11,0,true);
+    _ = x64_address(KEY_ld,0,4,48,true);
+    _ = x64_address(KEY_st,0,11,8,true);
+    _ = x64_address(KEY_ld,0,15,16,true);
     _ = x64_alu(0,0,GX_GENERATION);
     _ = gx_trap_unless(3,14,site);
-    _ = x64_address(HX_ST,0,15,16,true);
+    _ = x64_address(KEY_st,0,15,16,true);
     _ = x64_rr(9,0,10);
-    return x64_address(HX_ST,0,11,16,true);
+    return x64_address(KEY_st,0,11,16,true);
 }
 fn gx_region(site:i64)->i64 {
     // Only alloc creates a handle. A load, store or release checks its
@@ -96,40 +96,40 @@ fn gx_region(site:i64)->i64 {
     _ = move_word(11,0,true);
     _ = x64_alu(4,11,GX_GENERATION-1);
     _ = x64_rr(1,11,15);
-    _ = x64_address(HX_LD,1,11,16,true);
+    _ = x64_address(KEY_ld,1,11,16,true);
     _ = x64_rr(57,0,1);
     return gx_trap_unless(4,11,site);
 }
 fn gx_release(site:i64)->i64 {
     _ = gx_region(site);
-    _ = x64_address(HX_ST,11,4,48,true);
+    _ = x64_address(KEY_st,11,4,48,true);
     if gx_linux() {
-        _ = x64_address(HX_ST,7,4,32,true); _ = x64_address(HX_ST,6,4,40,true);
-        _ = x64_address(HX_LD,7,11,0,true);
-        _ = x64_address(HX_LD,6,11,8,true);
+        _ = x64_address(KEY_st,7,4,32,true); _ = x64_address(KEY_st,6,4,40,true);
+        _ = x64_address(KEY_ld,7,11,0,true);
+        _ = x64_address(KEY_ld,6,11,8,true);
         _ = x64_rr(133,6,6);
         let full:i64 = x64_branch(5);
         _ = x64_lit(6,1);
         _ = x64_patch(full,x64_pc());
         _ = gx_sys(11);
-        _ = x64_address(HX_LD,7,4,32,true); _ = x64_address(HX_LD,6,4,40,true);
+        _ = x64_address(KEY_ld,7,4,32,true); _ = x64_address(KEY_ld,6,4,40,true);
         _ = x64_rr(133,0,0); _ = gx_trap_unless(4,11,site);
     } else {
-        _ = x64_address(HX_LD,1,11,0,true); _ = x64_lit(2,0); _ = x64_lit(8,32768);
+        _ = x64_address(KEY_ld,1,11,0,true); _ = x64_lit(2,0); _ = x64_lit(8,32768);
         _ = gx_api(GX_RELEASE);
         _ = x64_rr(133,0,0); _ = gx_trap_unless(5,11,site);
     }
-    _ = x64_address(HX_LD,11,4,48,true);
+    _ = x64_address(KEY_ld,11,4,48,true);
     _ = x64_lit(0,0);
-    _ = x64_address(HX_ST,0,11,16,true); _ = x64_address(HX_ST,0,11,0,true);
-    _ = x64_address(HX_LD,10,15,8,true); _ = x64_address(HX_ST,10,11,24,true);
+    _ = x64_address(KEY_st,0,11,16,true); _ = x64_address(KEY_st,0,11,0,true);
+    _ = x64_address(KEY_ld,10,15,8,true); _ = x64_address(KEY_st,10,11,24,true);
     _ = x64_rr(41,11,15);
-    return x64_address(HX_ST,11,15,8,true);
+    return x64_address(KEY_st,11,15,8,true);
 }
 fn gx_memory(q:IRInst,site:i64)->i64 {
     _ = gx_region(site);
-    _ = x64_address(HX_LD,0,11,0,true);
-    _ = x64_address(HX_LD,11,11,8,true);
+    _ = x64_address(KEY_ld,0,11,0,true);
+    _ = x64_address(KEY_ld,11,11,8,true);
     // Unsigned offset rejects negative indices. Width is checked using
     // remaining space so offset+width cannot overflow into a valid range.
     _ = x64_rr(57,10,11);
@@ -141,12 +141,12 @@ fn gx_memory(q:IRInst,site:i64)->i64 {
     }
     _ = x64_rr(1,0,10);
     if q.op == IR_LD {
-        if q.ty != IR_U8 { return x64_address(HX_LD,0,0,0,true); }
-        return x64_address(HX_LD8,0,0,0,true);
+        if q.ty != IR_U8 { return x64_address(KEY_ld,0,0,0,true); }
+        return x64_address(KEY_ld8,0,0,0,true);
     }
     _ = gx_load(q.data,10);
-    if q.ty != IR_U8 { return x64_address(HX_ST,10,0,0,true); }
-    return x64_address(HX_ST8,10,0,0,true);
+    if q.ty != IR_U8 { return x64_address(KEY_st,10,0,0,true); }
+    return x64_address(KEY_st8,10,0,0,true);
 }
 fn gx_parameters(block:i64)->i64 {
     let b:IRBlock = ir_block_info(block);
@@ -186,23 +186,23 @@ fn gx_kernel(index:i64,site:i64,callee:i64)->i64 {
         _ = gx_load(get(args),0);
         _ = gx_load(get(args+1),10);
         _ = gx_region(site);
-        _ = x64_address(HX_LD,1,11,8,true);
+        _ = x64_address(KEY_ld,1,11,8,true);
         _ = x64_rr(57,10,1);
         rejected = x64_branch(7);
     }
-    _ = x64_address(HX_ST,7,4,32,true);
-    _ = x64_address(HX_ST,6,4,40,true);
+    _ = x64_address(KEY_st,7,4,32,true);
+    _ = x64_address(KEY_st,6,4,40,true);
     if scalar {
         _ = move_word(sc_register(0),word_arg(0),true);
         if count >= 2 { _ = move_word(sc_register(1),word_arg(1),true); }
         if count >= 3 { _ = move_word(sc_register(2),word_arg(2),true); }
     } else {
-        _ = x64_address(HX_LD,7,11,0,true);
+        _ = x64_address(KEY_ld,7,11,0,true);
         _ = move_word(6,10,true);
     }
     _ = gx_go(-2,get(code_entry(-callee)+GX_SECTION_ENTRY));
-    _ = x64_address(HX_LD,7,4,32,true);
-    _ = x64_address(HX_LD,6,4,40,true);
+    _ = x64_address(KEY_ld,7,4,32,true);
+    _ = x64_address(KEY_ld,6,4,40,true);
     if scalar { return x64_pc(); }
     let success:i64 = x64_branch(-1);
     _ = x64_patch(rejected,x64_pc());

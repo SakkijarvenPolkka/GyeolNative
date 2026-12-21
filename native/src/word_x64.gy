@@ -250,26 +250,26 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     if r < 0 || r > 15 || b < 0 || b > 15 || !x64_wide(d) || mode < 0 || mode > 2 { return x64_byte(-1); }
     if mode == 0 && (d != 0 || (b & 7) == 5) { return x64_byte(-1); }
     if mode == 1 && !x64_small(d) { return x64_byte(-1); }
-    if k == HX_ST16 { _ = x64_byte(102); }
+    if k == KEY_st16 { _ = x64_byte(102); }
     var rex:i64 = 64 | ((r >> 3) << 2) | (b >> 3);
     if index >= 8 { rex = rex | 2; }
-    if k == HX_LD || k == HX_ST || k == HX_LEA || k == HX_CMP { rex = rex | 8; }
-    if rex != 64 || (k == HX_ST8 && r >= 4) { _ = x64_byte(rex); }
+    if k == KEY_ld || k == KEY_st || k == KEY_lea || k == KEY_cmp { rex = rex | 8; }
+    if rex != 64 || (k == KEY_st8 && r >= 4) { _ = x64_byte(rex); }
     var op:i64 = 139;
-    if k == HX_ST || k == HX_ST32 || k == HX_ST16 { op = 137; }
-    if k == HX_ST8 { op = 136; }
-    if k == HX_LEA { op = 141; }
-    if k == HX_CMP { op = 59; }
-    if k == HX_LD8 || k == HX_LD16 {
+    if k == KEY_st || k == KEY_st32 || k == KEY_st16 { op = 137; }
+    if k == KEY_st8 { op = 136; }
+    if k == KEY_lea { op = 141; }
+    if k == KEY_cmp { op = 59; }
+    if k == KEY_ld8 || k == KEY_ld16 {
         _ = x64_byte(15);
         op = 182;
-        if k == HX_LD16 { op = 183; }
+        if k == KEY_ld16 { op = 183; }
     }
     _ = x64_byte(op);
     var status:i64 = 0;
     if index >= 0 {
         var scale:i64 = 192;
-        if k == HX_LD8 || k == HX_ST8 { scale = 0; }
+        if k == KEY_ld8 || k == KEY_st8 { scale = 0; }
         status = x64_mod(mode,r,4);
         status = x64_byte(scale | ((index & 7) << 3) | (b & 7));
     } else {
@@ -281,18 +281,18 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     return x64_le(d,4);
 }
 fn x64_mem(op:i64,reg:i64,base:i64,d:i64)->i64 {
-    if op == 139 { return x64_address(HX_LD,reg,base,d,false); }
-    if op == 137 { return x64_address(HX_ST,reg,base,d,false); }
+    if op == 139 { return x64_address(KEY_ld,reg,base,d,false); }
+    if op == 137 { return x64_address(KEY_st,reg,base,d,false); }
     return x64_byte(-1);
 }
 fn x64_indexed(k:i64,reg:i64,base:i64,index:i64,disp:i64)->i64 {
-    if index < 0 || (k != HX_LD && k != HX_ST && k != HX_LD8 && k != HX_ST8) { return x64_byte(-1); }
+    if index < 0 || (k != KEY_ld && k != KEY_st && k != KEY_ld8 && k != KEY_st8) { return x64_byte(-1); }
     var mode:i64 = 1;
     if disp == 0 && (base & 7) != 5 { mode = 0; }
     return x64_memory(k,reg,base,index,disp,mode);
 }
 fn x64_stack_test()->i64 {
-    _ = x64_address(HX_LEA,11,4,-K_CALLER_HOME,false);
+    _ = x64_address(KEY_lea,11,4,-K_CALLER_HOME,false);
     return x64_rr(57,11,15);
 }
 fn x64_test_branch(cond:i64)->i64 {

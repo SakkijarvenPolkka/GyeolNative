@@ -1,6 +1,6 @@
 {
   "name": "Gyeol",
-  "version": "0.2.0-preview.22-dev",
+  "version": "0.2.0-preview.23-dev",
   "schema": 1,
   "targets": [
     "windows-x64",
@@ -46,7 +46,8 @@
     "lane = \"u16x8\" | \"u32\" ;",
     "instruction = name,name,\",\",(name | uint),(\";\" | newline) ;",
     "name = asciiLetterOrUnderscore, {asciiLetterOrUnderscore | digit} ;",
-    "uint = digit,{digit} ;",
+    "digits = digit,{digit} ;",
+    "uint = digits | (\"0x\" | \"0X\"),hexDigit,{hexDigit} ;",
     "hexbyte = hexDigit,hexDigit ;",
     "string = doubleQuote,{utf8ScalarOrEscape},doubleQuote ;",
     "scalar = \"i64\" | \"f64\" | \"bool\" | \"str\" ;",
@@ -66,8 +67,8 @@
     "constant = \"const\",name,\"=\",([\"-\"],(uint | decimal) | character),\";\" ;",
     "conditional = \"if\",expr,block,[\"else\",(block | conditional)] ;",
     "character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;",
-    "decimal = uint, (\".\",uint,[exponent] | exponent) ;",
-    "exponent = (\"e\" | \"E\"), [\"+\" | \"-\"], uint ;",
+    "decimal = digits, (\".\",digits,[exponent] | exponent) ;",
+    "exponent = (\"e\" | \"E\"), [\"+\" | \"-\"], digits ;",
     "byteView = \"[\",\"]\",[\"mut\"],\"u8\" ;",
     "bound = [\"-\"],uint ;"
   ],
@@ -102,7 +103,7 @@
     "Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned, indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.",
     "The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Inputs and outputs retain the 32 MiB text arena and 1 MiB per result limits.",
     "Ordinary parameters and locals share the frame and code budgets. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.",
-    "Source and token budgets cover all files and functions together. Null sourceFiles and functions mean no separate count quota. Each joined file adds one separator. OS argument length, available memory, final code and unwind size still apply.",
+    "Source and token budgets cover files, functions and constants together. Null counts mean no separate count quota. Each joined file adds one separator. OS argument length, available memory, final code and unwind size still apply.",
     "Source indexing grows on demand above 262144 tokens or 1048576 newlines. Fixed arrays up to 2048 elements use checked frame storage for large literals. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. Constant pool and emitted code limits still apply.",
     "Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Use var for direct field writes. Parameters and let stay immutable. A checked collection element or a mutable fixed array element supports field writes. Nominal types never convert implicitly.",
     "Each struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. A group shares its type and occupies successive words from its first offset. Default offset is declaration index times eight. Padding is zeroed.",
@@ -117,6 +118,8 @@
     "Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, f64, bool, str, fixed array, struct or Result. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied, passed to user functions or returned. Retrieved values are independent snapshots.",
     "v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates accept i64 or f64 elements. Remainder requires i64. They read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fallback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.",
     "A separate 32 MiB collection arena grows buffers geometrically from 8. Clear keeps capacity. Old buffers and aggregate copies are reclaimed by function return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022. Arena exhaustion traps R023. A timed second call starts with a fresh arena.",
+    "An unbound _ on the left of _ = expr evaluates the value once and discards it. All effects and traps remain. A declared _ still names its binding.",
+    "Use 0x or 0X for hexadecimal integers. The same signed i64 limits apply as for decimal integers. Exponents, floating literals and command line arguments stay decimal.",
     "const N = 42; defines a signed i64, f64 or character literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A function cannot use the same name.",
     "Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target. When an RHS pops the vector it checks again before storing.",
     "The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.",
@@ -171,7 +174,7 @@
     "vectorElements": 1048576,
     "mapEntries": 196608,
     "collectionArenaBytes": 33554432,
-    "constants": 1024,
+    "constants": null,
     "recordArrayPayloadWords": 2048
   },
   "cli": {

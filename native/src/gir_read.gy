@@ -15,59 +15,60 @@ const G_CAP_VALUE = 4095;
 
 fn gir_spelling(tag:i64,num:i64)->i64 {
     if tag == G_TYPE {
-        if num == 1 { return 6895156; }
-        if num == 2 { return 6698548; }
-        if num == 3 { return 30008; }
-        if num == 4 { return 7369842; }
+        if num == 1 { return KEY_i64; }
+        if num == 2 { return KEY_f64; }
+        if num == 3 { return KEY_u8; }
+        if num == 4 { return KEY_ptr; }
         return 0;
     }
-    if num == IR_CONST { return 6909293; }
-    if num == IR_ROL { return 7499628; }
-    if num == IR_ROR { return 7499634; }
-    if num == IR_ADD { return 6382692; }
-    if num == IR_SUB { return 7566690; }
-    if num == IR_MUL { return 7173484; }
-    if num == IR_DIV { return 6580598; }
-    if num == IR_REM { return 7497069; }
-    if num == IR_AND { return 6385252; }
-    if num == IR_OR { return 28530; }
-    if num == IR_XOR { return 7892850; }
-    if num == IR_INVERT { return 7237492; }
-    if num == IR_SHL { return 7563372; }
-    if num == IR_SAR { return 7561586; }
-    if num == IR_SHR { return 7563378; }
-    if num == IR_EQ { return 25969; }
-    if num == IR_NE { return 28261; }
-    if num == IR_LT { return 27764; }
-    if num == IR_LE { return 27749; }
-    if num == IR_GT { return 26484; }
-    if num == IR_GE { return 26469; }
-    if num == IR_TO_F64 { return 128021690725940; }
-    if num == IR_TO_I64 { return 128021690922548; }
-    if num == IR_TO_U8 { return 500084733240; }
-    if num == IR_BITS { return 1651078259; }
-    if num == IR_FROMBITS { return 7382085254806860915; }
-    if num == IR_ALLOC { return 418430873443; }
-    if num == IR_LD { return 27748; }
-    if num == IR_ST { return 29556; }
-    if num == IR_CALL { return 1667329132; }
-    if num == IR_JMP { return 6974832; }
-    if num == IR_BR { return 25202; }
-    if num == IR_RETURN { return 7497076; }
-    if num == IR_NEG { return 7234919; }
-    if num == IR_SQRT { return 1936814708; }
-    if num == G_FN { return 26222; }
-    if num == G_BB { return 25186; }
-    if num == G_END { return 6647396; }
-    if num == G_AT { return 24948; }
-    if num == G_LOOP { return 1819242352; }
-    if num == IR_FREE { return 1718773093; }
+    if num == IR_CONST { return KEY_imm; }
+    if num == IR_ROL { return KEY_rol; }
+    if num == IR_ROR { return KEY_ror; }
+    if num == IR_ADD { return KEY_add; }
+    if num == IR_SUB { return KEY_sub; }
+    if num == IR_MUL { return KEY_mul; }
+    if num == IR_DIV { return KEY_div; }
+    if num == IR_REM { return KEY_rem; }
+    if num == IR_AND { return KEY_and; }
+    if num == IR_OR { return KEY_or; }
+    if num == IR_XOR { return KEY_xor; }
+    if num == IR_INVERT { return KEY_not; }
+    if num == IR_SHL { return KEY_shl; }
+    if num == IR_SAR { return KEY_sar; }
+    if num == IR_SHR { return KEY_shr; }
+    if num == IR_EQ { return KEY_eq; }
+    if num == IR_NE { return KEY_ne; }
+    if num == IR_LT { return KEY_lt; }
+    if num == IR_LE { return KEY_le; }
+    if num == IR_GT { return KEY_gt; }
+    if num == IR_GE { return KEY_ge; }
+    if num == IR_TO_F64 { return KEY_to_f64; }
+    if num == IR_TO_I64 { return KEY_to_i64; }
+    if num == IR_TO_U8 { return KEY_to_u8; }
+    if num == IR_BITS { return KEY_bits; }
+    if num == IR_FROMBITS { return KEY_frombits; }
+    if num == IR_ALLOC { return KEY_alloc; }
+    if num == IR_LD { return KEY_ld; }
+    if num == IR_ST { return KEY_st; }
+    if num == IR_CALL { return KEY_call; }
+    if num == IR_JMP { return KEY_jmp; }
+    if num == IR_BR { return KEY_br; }
+    if num == IR_RETURN { return KEY_ret; }
+    if num == IR_NEG { return KEY_neg; }
+    if num == IR_SQRT { return KEY_sqrt; }
+    if num == G_FN { return KEY_fn; }
+    if num == G_BB { return KEY_bb; }
+    if num == G_END { return KEY_end; }
+    if num == G_AT { return KEY_at; }
+    if num == G_LOOP { return KEY_loop; }
+    if num == IR_FREE { return KEY_free; }
     return 0;
 }
 
 fn gir_format()->i64 {
-    if peek(0) == 71 && peek(1) == 73 && peek(2) == 66 && peek(3) == 49 { return 2; }
-    if peek(0) == 103 && peek(1) == 105 && peek(2) == 114 && peek(3) == 49 &&
+    let key:i64 = ascii_key(0,4);
+    if key == KEY_GIB1 { return 2; }
+    if key == KEY_gir1 &&
        (peek(4) == 10 || peek(4) == 13 || peek(4) == 32 || peek(4) == 9) { return 1; }
     return 0;
 }
@@ -84,17 +85,10 @@ fn gir_text_int()->i64 {
     let negative:bool = peek(p) == 45;
     if negative { p = p+1; }
     if p >= end || end-p > 19 { return gir_reject(343); }
-    // Accumulate in the negative half so INT64_MIN is representable.
-    var value:i64 = 0;
-    while p < end {
-        let c:i64 = peek(p)-48;
-        if c < 0 || c > 9 || value < -922337203685477580 ||
-           (value == -922337203685477580 && (c > 8 || (c == 8 && !negative))) { return gir_reject(343); }
-        value = value*10-c;
-        p = p+1;
-    }
-    if negative { return value; }
-    return -value;
+    let n:i64 = negative_digits(p,end,10,negative);
+    if n > 0 { return gir_reject(343); }
+    if negative { return n; }
+    return -n;
 }
 fn gir_digits(n:i64)->i64 {
     if n <= -10 { _ = gir_digits(n/10); }

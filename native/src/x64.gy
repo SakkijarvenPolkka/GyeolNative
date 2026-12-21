@@ -42,7 +42,7 @@ fn x64_literal(reg:i64,value:i64)->i64 {
 fn x64_frame(slot:i64)->i64 {
     if slot < 0 || slot >= get(C_FRAME_WORDS_USED) || frame_used() > K_FRAME_WORDS { return x64_byte(-1); }
     _ = x64_mem(139,11,4,K_RECORD_AREA);
-    return x64_address(HX_LEA,11,11,slot*8,false);
+    return x64_address(KEY_lea,11,11,slot*8,false);
 }
 fn x64_fallback(test:i64)->i64 {
     if test < 0 || test > 1 { return x64_byte(-1); }
@@ -50,7 +50,7 @@ fn x64_fallback(test:i64)->i64 {
     _ = x64_byte(131);
     _ = x64_mod(1,7,0);
     _ = x64_le(8,2);
-    _ = x64_address(HX_LD,0,0,16,true);
+    _ = x64_address(KEY_ld,0,0,16,true);
     return x64_ext(0,73,68+test,194);
 }
 // Compiler-controlled fields in an owner descriptor. The checked
@@ -172,12 +172,12 @@ fn buf_mem_code(op:BufferOp)->i64 {
     var x:i64 = 0;
     if op.dst == BUF_EAX || op.src <= 2 {
         let narrow:bool = op.dst != BUF_EAX;
-        var kind:i64 = HX_LD32;
-        if write { kind = HX_ST32; }
+        var kind:i64 = KEY_ld32;
+        if write { kind = KEY_st32; }
         if op.src == 1 {
-            if write { kind = HX_ST8; } else { kind = HX_LD8; }
+            if write { kind = KEY_st8; } else { kind = KEY_ld8; }
         } else if op.src == 2 {
-            if write { kind = HX_ST16; } else { kind = HX_LD16; }
+            if write { kind = KEY_st16; } else { kind = KEY_ld16; }
         }
         if narrow && write { x = x64_ext(102,0,126,192+8*op.dst); }
         x = x64_displaced(kind,0,7,op.imm,mode);

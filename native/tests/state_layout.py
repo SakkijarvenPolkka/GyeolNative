@@ -11,6 +11,12 @@ def check(ok,report=''):
     global count
     assert ok,report
     count+=1
+# Validate spelling-to-key values without invoking any compiler parser.
+vocabulary=(root/'src/spelling.gy').read_text('ascii')
+keys=re.findall(r'^const KEY_(\w+) = 0x([0-9a-f]+);$',vocabulary,re.M)
+check(len(keys)==vocabulary.count('const ') and len(keys)>0)
+for word,bits in keys:
+    check(1<=len(word)<=8 and word.encode('ascii')==bytes.fromhex(bits),word)
 # The assembler concatenates messages in source order. Validate the names
 # alongside their Gyeol constants so insertion cannot silently shift an ID.
 program=(root/'host/program.gya').read_text('ascii')
@@ -47,13 +53,13 @@ src=(root/'src/arena.gy').read_text('ascii')
 check(all(x[1]<=y[0] for x,y in zip(ranges,ranges[1:])))
 check(state.A_INFERENCE>=state.A_REVERSE_EDGES+state.W_REVERSE_EDGES*state.N_REVERSE_EDGES)
 check(state.A_LIFETIMES+state.W_LIFETIMES*state.N_LIFETIMES<=state.A_TOKENS)
-check(state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW<=state.A_CONSTANTS)
+check(state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW<=state.A_IR_SPILLS)
 check(state.N_SOURCE_LINES+state.N_LINE_OVERFLOW==4*1024*1024+1)
 check(state.N_LIFETIMES>48)
 check(state.N_FUNCTIONS==1+(state.N_TOKENS+state.N_TOKEN_OVERFLOW)//6)
 check(state.N_UNITS==state.N_SOURCE_LINES+state.N_LINE_OVERFLOW)
 check(state.A_UNITS>=EXTRA_FIRST and state.A_FUNCTIONS>=EXTRA_FIRST)
-for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_CONSTANTS',state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW-1),
+for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_IR_SPILLS',state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW-1),('N_GLOBAL_NAMES',205000),
             ('A_FUNCTIONS',state.A_LOCAL_BINDINGS),('A_SELECTOR',state.A_QUERY_OUTPUT),
             ('A_INFERENCE',state.A_REVERSE_EDGES),('C_TOKEN_CURSOR',state.C_ACTIVE_FN),
             ('C_CONTRACT_SEEN',state.C_LIMIT_STACK-7),('C_SELECTOR_BYTES',state.C_IMAGE_LAYOUT-1),
@@ -83,7 +89,7 @@ for source in ('return get(42);','return put (\n ( 42 ),1);','v = get(-1);',
     else: raise AssertionError(('accepted unnamed or unbounded addressing',source))
 named_access('// put(42,0)\nreturn get(C_ACTIVE_FN);','src/new.gy')
 limits=json.loads((root/'docs/language.json').read_text('utf8'))['limits']
-for limit in ('functions','sourceFiles','arguments','activeSlots','computedArrayWordsPerFrame','constantArrayPoolBytes','tokensIncludingEOF','sourceBytes'):
+for limit in ('functions','sourceFiles','arguments','activeSlots','constants','computedArrayWordsPerFrame','constantArrayPoolBytes','tokensIncludingEOF','sourceBytes'):
     try: language_limits(state,{**limits,limit:(limits[limit] or 0)+1})
     except ValueError: check(True)
     else: raise AssertionError(('unchecked published limit',limit))
@@ -122,7 +128,21 @@ with TemporaryDirectory(dir=root/'build') as d:
     run('const LOW=-9223372036854775808; fn main()=LOW',-2**63)
     constants=''.join(f'const K{i}={i};\n' for i in range(1024))
     run(constants+'fn main()=K1023+K0',1023)
-    reject(constants+'const KX=7; fn main()=K1','S335')
+    run(constants+'const KX=0x2a; fn main()=K1+KX',43)
+    # Insert minus signs to put the name or '=' across a token page.
+    many=''.join(f'const k{i}={i};\n' for i in range(52428))
+    for pad in (0,2,3):
+        mixed=many.replace('=','=-',pad)
+        run(mixed+'const z=42;fn main(){k52427+z}',52469)
+    reject(many+'const k52427=8;fn main()=1','S335')
+    # These spellings hash to the same slot in the current index. Exercise
+    # both orders, lookup across entry kinds and a collision with a duplicate.
+    run('const sym1620=40; fn sym4006()=2\nfn main()=sym4006()+sym1620',42)
+    run('fn sym4006()=2\nconst sym1620=40; fn main()=sym1620+sym4006()',42)
+    run('const sym4006=0x2; const sym1620=0x28;fn main()=sym1620+sym4006',42)
+    reject('const sym1620=4;const sym4006=2;const sym4006=6;fn main()=0','S335')
+    run('const U=0x2a;fn r(x:i64)=x+U\nfn main()=r(0)',42)
+    reject('const V=42;fn main()=V()','S306')
     reject('const X=7; const X=8; fn main()=X','S335')
     reject('const X=7; fn X()=7; fn main()=X','S335')
     reject('const X=7; fn main(){X=8;X}','S304')

@@ -195,24 +195,32 @@ fn integer_end(start:i64)->i64 {
     } else { while digit(peek(p)) { p = p+1; } }
     return p;
 }
+// Each reader supplies its own sign, base and lexical length rules.
+// Nonpositive values include INT64_MIN. A positive result signals an error.
+fn negative_digits(start:i64,end:i64,base:i64,allow_min:bool)->i64 {
+    if start >= end { return 1; }
+    var p:i64 = start;
+    var floor:i64 = -9223372036854775807;
+    if allow_min { floor = floor-1; }
+    let limit:i64 = floor/base;
+    let last:i64 = limit*base-floor;
+    var n:i64 = 0;
+    while p < end {
+        let d:i64 = hex_digit(peek(p));
+        if d < 0 || d >= base || n < limit || (n == limit && d > last) { return 1; }
+        n = n*base-d;
+        p = p+1;
+    }
+    return n;
+}
 fn read_integer(negative: bool) -> i64 {
     let token:i64 = here();
     var p:i64 = pos(token);
     let end:i64 = token_end(token);
     var base:i64 = 10;
     if is_hex_start(p) { base = 16; p = p+2; }
-    // Accumulate negatively so the minimum i64 needs no wider temporary.
-    var floor:i64 = -9223372036854775807;
-    if negative { floor = floor-1; }
-    let limit:i64 = floor/base;
-    let last:i64 = limit*base-floor;
-    var n:i64 = 0;
-    while p < end {
-        let d:i64 = hex_digit(peek(p));
-        if n < limit || (n == limit && d > last) { return fail_at(104,token); }
-        n = n*base-d;
-        p = p+1;
-    }
+    var n:i64 = negative_digits(p,end,base,negative);
+    if n > 0 { return fail_at(104,token); }
     if !negative { n = -n; }
     _ = advance();
     _ = put(C_PARSED_INTEGER,n);
@@ -259,16 +267,72 @@ fn hash_identifier(name:i64,seed:i64,size:i64)->i64 {
     }
     return index;
 }
-fn name_slot(name:i64, space:i64) -> i64 {
-    var index:i64 = hash_identifier(name,0,N_FUNCTION_NAMES);
-    if space != 0 { index = hash_identifier(space,index,N_FUNCTION_NAMES); }
-    while get(A_FUNCTION_NAMES + index) != 0 {
-        let id: i64 = get(A_FUNCTION_NAMES + index) - 1;
-        if is_namespace(space, get(signature(id) + 22)) && same(name, get(signature(id))) { return A_FUNCTION_NAMES + index; }
-        index = (index + 1) % N_FUNCTION_NAMES;
+// A declaration occupies at least five tokens, so the shared name index
+// always has a free slot. Positive entries hold a function ID plus one.
+// Negative entries point to the name token of a global constant.
+fn name_slot(name:i64,space:i64)->i64 {
+    var index:i64 = hash_identifier(name,0,N_GLOBAL_NAMES);
+    if space != 0 { index = hash_identifier(space,index,N_GLOBAL_NAMES); }
+    while true {
+        let slot:i64 = A_GLOBAL_NAMES+index;
+        let entry:i64 = get(slot);
+        if entry == 0 { return slot; }
+        if entry < 0 {
+            if space == 0 && same(name,-entry) { return slot; }
+        } else {
+            let row:i64 = signature(entry-1);
+            if is_namespace(space,get(row+22)) && same(name,get(row)) { return slot; }
+        }
+        index = (index+1) % N_GLOBAL_NAMES;
     }
-    return A_FUNCTION_NAMES + index;
+    return -1;
 }
+fn function_id(name:i64,space:i64)->i64 {
+    let entry:i64 = get(name_slot(name,space));
+    if entry <= 0 { return -1; }
+    return entry-1;
+}
+fn lookup_constant(token:i64)->i64 {
+    if get(C_CONSTANT_COUNT) == 0 { return -1; }
+    let entry:i64 = get(name_slot(token,0));
+    if entry >= 0 { return -1; }
+    return -entry;
+}
+
+// The declaration owns its token metadata for the whole compilation.
+// Keep the value on the name and the type on '='. These can straddle
+// token pages. The 'const' token keeps the position of the next item.
+fn constant_value(name:i64)->i64 { return get(auxiliary(name)); }
+fn constant_type(name:i64)->i64 { return get(auxiliary(name+1)); }
+fn read_constant()->i64 {
+    let keyword:i64 = here();
+    _ = advance();
+    let name:i64 = here();
+    if !take(1) || !take(61) { return missing(); }
+    let negative:bool = take(45);
+    var ty:i64 = 1;
+    if kind() == 5 || (kind() == 4 && !negative) {
+        if kind() == 5 { ty = K_F64; }
+        _ = put(C_PARSED_INTEGER,get(auxiliary(here())));
+        if negative { _ = put(C_PARSED_INTEGER,get(C_PARSED_INTEGER) ^ (1 << 63)); }
+        _ = advance();
+    } else {
+        if kind() != 2 { return fail_at(335, here()); }
+        let status:i64 = read_integer(negative);
+        if status < 0 { return status; }
+    }
+    if source_index(pos(keyword)) != source_index(pos(here())) { return fail_at(316, name); }
+    if !take(59) { return missing(); }
+    let slot:i64 = name_slot(name,0);
+    if get(slot) != 0 { return fail_at(335, name); }
+    _ = put(slot,-name);
+    _ = put(auxiliary(name),get(C_PARSED_INTEGER));
+    _ = put(auxiliary(name+1),ty);
+    _ = put(C_CONSTANT_COUNT, get(C_CONSTANT_COUNT) + 1);
+    _ = put(auxiliary(keyword),here());
+    return 0;
+}
+
 // Each row records the function epoch, last possible use and the physical
 // home. Retired homes reuse that field for a negative type and link the
 // fourth field to earlier retired names visible for spelling diagnostics.

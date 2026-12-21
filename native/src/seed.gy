@@ -83,7 +83,7 @@ fn seed_decl(id:i64)->i64 {
     let name:i64 = here();
     if !take(1) || !take(40) { return missing(); }
     let key:i64 = name_slot(name,0);
-    if get(key) != 0 || nominal(name) != 0 || lookup_constant(name) >= 0 { return fail_at(301,name); }
+    if get(key) != 0 || nominal(name) != 0 { return fail_at(301,name); }
     let base:i64 = signature(id);
     _ = put(key,id+1);
     _ = put(base,name);
@@ -197,7 +197,7 @@ fn seed_statement(depth:i64)->i64 {
         if !take(59) { return missing(); }
         let slot:i64 = seed_bind(name,ty,mutable);
         if slot < 0 { return slot; }
-        _ = seed_stack(HX_ST,0,slot);
+        _ = seed_stack(KEY_st,0,slot);
         return 0;
     }
     if take(305) {
@@ -245,7 +245,7 @@ fn seed_statement(depth:i64)->i64 {
     if value < 0 { return value; }
     if value != get(binding(slot)+1) { return fail_at(305,name); }
     if !take(59) { return missing(); }
-    _ = seed_stack(HX_ST,0,slot);
+    _ = seed_stack(KEY_st,0,slot);
     return 0;
 }
 
@@ -264,10 +264,10 @@ fn seed_function(id:i64)->i64 {
         let pair:i64 = formal(base,i);
         let slot:i64 = seed_bind(get(pair),get(pair+1),false);
         if slot != i { return fail_at(403,get(pair)); }
-        if i < 4 { _ = seed_stack(HX_ST,word_arg(i),i); }
+        if i < 4 { _ = seed_stack(KEY_st,word_arg(i),i); }
         else {
             _ = x64_mem(139,0,4,K_CALLER_HOME+8*(i-4));
-            _ = seed_stack(HX_ST,0,i);
+            _ = seed_stack(KEY_st,0,i);
         }
         i = i+1;
     }

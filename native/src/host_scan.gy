@@ -3,6 +3,10 @@ const H_LIMIT = 3145728;
 const H_CORE_RVA = 8388608;
 const H_WORK = 13406208;
 
+fn hs_suffix(at:i64)->bool {
+    return peek(at) == 46 && ascii_key(at+1,at+3) == KEY_gy;
+}
+
 // The previous generation reads the new generation's source list. Validate
 // it before opening any named unit. The host checks platform/abi.gy again
 // byte for byte. The ordinary file reader replaces each temporary offset
@@ -14,29 +18,16 @@ fn hs_sources()->i64 {
         let start:i64 = at;
         if count == 0 {
             // The first source is fixed by the platform ABI.
-            if peek(at+0) != 112 ||
-               peek(at+1) != 108 ||
-               peek(at+2) != 97 ||
-               peek(at+3) != 116 ||
-               peek(at+4) != 102 ||
-               peek(at+5) != 111 ||
-               peek(at+6) != 114 ||
-               peek(at+7) != 109 ||
-               peek(at+8) != 47 ||
-               peek(at+9) != 97 ||
-               peek(at+10) != 98 ||
-               peek(at+11) != 105 ||
-               peek(at+12) != 46 ||
-               peek(at+13) != 103 ||
-               peek(at+14) != 121 { return -1; }
+            if ascii_key(at,at+8) != KEY_platform || peek(at+8) != 47 ||
+               ascii_key(at+9,at+12) != KEY_abi || !hs_suffix(at+12) { return -1; }
             at = at+15;
         } else {
             // src/ followed by one ASCII stem and the .gy suffix.
-            if peek(at) != 115 || peek(at+1) != 114 || peek(at+2) != 99 || peek(at+3) != 47 { return -1; }
+            if ascii_key(at,at+3) != KEY_src || peek(at+3) != 47 { return -1; }
             at = at+4;
             while word_byte(peek(at)) || peek(at) == 45 { at = at+1; }
             if at == start+4 || at-start > 4092 { return -1; }
-            if peek(at) != 46 || peek(at+1) != 103 || peek(at+2) != 121 { return -1; }
+            if !hs_suffix(at) { return -1; }
             at = at+3;
         }
         if peek(at) == 13 {
@@ -91,18 +82,6 @@ fn hs_key()->i64 {
     let p:i64 = hs_word();
     return ascii_key(p,get(C_H_IN));
 }
-fn ascii_key(first:i64,end:i64)->i64 {
-    var p:i64 = first;
-    if p < 0 || end-p > 8 { return -1; }
-    var k:i64 = 0;
-    while p < end {
-        let c:i64 = peek(p);
-        if c > 127 { return -1; }
-        k = (k << 8) | c;
-        p = p+1;
-    }
-    return k;
-}
 fn hs_num()->i64 {
     var p:i64 = hs_word();
     let end:i64 = get(C_H_IN);
@@ -110,16 +89,10 @@ fn hs_num()->i64 {
     let minus:bool = peek(p) == 45;
     if minus { p = p+1; }
     if p >= end || end-p > 19 { return hs_fail(); }
-    var n:i64 = 0;
-    while p < end {
-        let c:i64 = peek(p);
-        if !digit(c) || n > 922337203685477580 ||
-           (n == 922337203685477580 && c > 55) { return hs_fail(); }
-        n = n*10+c-48;
-        p = p+1;
-    }
-    if minus { return -n; }
-    return n;
+    let n:i64 = negative_digits(p,end,10,false);
+    if n > 0 { return hs_fail(); }
+    if minus { return n; }
+    return -n;
 }
 fn hs_natural(limit:i64)->i64 {
     let n:i64 = hs_num();

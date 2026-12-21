@@ -52,6 +52,28 @@ fn main()->i64 {
         e=invoke([prog],work,2)
         check(e.stderr.startswith(b'R008 '),(e.stderr,args))
 
+def hexadecimal():
+    src="""@spec { result: add(add(x0,x1),0x2a) }
+@machine_contract { target:x86_64 max_bytes:0x20 range0:0 0xff range1:0 0Xff }
+fn plus(x,y:i64)->i64 { return x+y+0X2A; }
+fn main()->i64 { return plus(0xa,0xB); }"""
+    decimal=src.replace('0x2a','42').replace('0X2A','42').replace('0x20','32')
+    decimal=decimal.replace('0xff','255').replace('0Xff','255').replace('0xa','10').replace('0xB','11')
+    for verb in ('check','proof','object','header','build'):
+        output=compile_one(src,verb)
+        if verb=='build':
+            check(invoke([output],work).stdout.strip()==b'63',output)
+        elif verb=='proof':
+            record,=output['exports']
+            check(record['hex']==compile_one(decimal,verb)['exports'][0]['hex'],record)
+        elif verb in ('object','header'):
+            check(output==compile_one(decimal,verb),verb)
+        wrong=compile_one(src.replace('0X2A','0X2B'),verb,'S324')['contractFailure']
+        check((wrong['reason'],wrong['inputs'],wrong['expected'],wrong['actual'])==
+              ('spec_mismatch',[0,0],42,43),wrong)
+        high=compile_one(src.replace('0Xff','0x100'),verb,'S324')['contractFailure']
+        check((high['reason'],high['actual'],high['limit'])==('spec_budget',65792,65536),high)
+
 def signed():
     src=(root/'examples/signed_offset.gy').read_text('ascii')
     proof=compile_one(src,'proof')
@@ -303,6 +325,7 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     src=(root/'examples/affine.gy').read_text('ascii')
     affine(src)
     reject(src)
+    hexadecimal()
     signed()
     simple()
     comparisons=differential()

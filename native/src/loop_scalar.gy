@@ -39,11 +39,11 @@ fn move_word(dst:i64,src:i64,compact:bool)->i64 {
     if dst > 15 || src > 15 { return x64_byte(-1); }
     if dst == src { return x64_pc(); }
     if src < 0 {
-        if dst >= 0 { return frame_op(HX_LD,dst,src,compact); }
-        _ = frame_op(HX_LD,0,src,compact);
-        return frame_op(HX_ST,0,dst,compact);
+        if dst >= 0 { return frame_op(KEY_ld,dst,src,compact); }
+        _ = frame_op(KEY_ld,0,src,compact);
+        return frame_op(KEY_st,0,dst,compact);
     }
-    if dst < 0 { return frame_op(HX_ST,src,dst,compact); }
+    if dst < 0 { return frame_op(KEY_st,src,dst,compact); }
     return x64_rr(137,dst,src);
 }
 fn temp_place(level:i64)->i64 {
@@ -162,7 +162,7 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
     let out:i64 = ir_place(id);
     var dst:i64 = out;
     if dst < 0 { dst = 0; }
-    if q.op == IR_LENGTH { _ = x64_address(HX_LD,dst,base,0,true); }
+    if q.op == IR_LENGTH { _ = x64_address(KEY_ld,dst,base,0,true); }
     else {
         let index:i64 = loop_operand(q.right,2);
         let sub:IRInst = ir_node(q.right);
@@ -173,9 +173,9 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
         if q.op == IR_ST {
             let value:i64 = loop_operand(q.data,10);
             if !fits_byte(q.data) { _ = checked_byte(value,site); }
-            return x64_indexed(HX_ST8,value,base,index,8);
+            return x64_indexed(KEY_st8,value,base,index,8);
         }
-        _ = x64_indexed(HX_LD8,dst,base,index,8);
+        _ = x64_indexed(KEY_ld8,dst,base,index,8);
     }
     return loop_move(out,dst,0);
 }

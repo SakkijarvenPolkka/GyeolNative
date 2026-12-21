@@ -30,7 +30,7 @@ fn seed_record(ty:i64,depth:i64)->i64 {
     if !take(41) { return missing(); }
     _ = x64_lit(0,get(shape+2));
     _ = x64_mem(137,0,11,start);
-    _ = x64_address(HX_LEA,0,11,start,true);
+    _ = x64_address(KEY_lea,0,11,start,true);
     return ty;
 }
 
@@ -45,13 +45,13 @@ fn seed_snapshot(ty:i64)->i64 {
         _ = x64_mem(137,10,11,start+i*8);
         i = i+1;
     }
-    _ = x64_address(HX_LEA,0,11,start,true);
+    _ = x64_address(KEY_lea,0,11,start,true);
     return ty;
 }
 fn seed_call(name:i64,depth:i64)->i64 {
     let ty:i64 = nominal(name);
     if ty != 0 { return seed_record(ty,depth); }
-    let id:i64 = get(name_slot(name,0))-1;
+    let id:i64 = function_id(name,0);
     if id < 0 { return fail_at(303,name); }
     let base:i64 = signature(id);
     let count:i64 = get(base+1);
@@ -63,15 +63,15 @@ fn seed_call(name:i64,depth:i64)->i64 {
         let value:i64 = seed_expr(1,depth+i+1);
         if value < 0 { return value; }
         if value != get(formal(base,i)+1) { return fail_at(305,name); }
-        _ = seed_stack(HX_ST,0,top+i);
+        _ = seed_stack(KEY_st,0,top+i);
         i = i+1;
     }
     if !take(41) { return missing(); }
     i = 0;
     while i < count {
-        if i < 4 { _ = seed_stack(HX_LD,word_arg(i),top+i); }
+        if i < 4 { _ = seed_stack(KEY_ld,word_arg(i),top+i); }
         else {
-            _ = seed_stack(HX_LD,10,top+i);
+            _ = seed_stack(KEY_ld,10,top+i);
             _ = x64_mem(137,10,4,(i-4)*8);
         }
         i = i+1;
@@ -116,12 +116,12 @@ fn seed_atom(depth:i64)->i64 {
     if take(40) { return seed_call(token,depth); }
     let local:i64 = find_local(token);
     if local >= 0 {
-        _ = seed_stack(HX_LD,0,local);
+        _ = seed_stack(KEY_ld,0,local);
         return get(binding(local)+1);
     }
     let key:i64 = lookup_constant(token);
     if key < 0 { return fail_at(303,token); }
-    _ = x64_lit(0,get(key+1));
+    _ = x64_lit(0,constant_value(key));
     return 1;
 }
 fn seed_term(depth:i64)->i64 {
@@ -177,12 +177,12 @@ fn seed_expr(minimum:i64,depth:i64)->i64 {
             if top >= SEED_LIMIT { return fail_at(403,site); }
             let op:i64 = ir_operator(token);
             if left != 1 && (left != 2 || (op != IR_EQ && op != IR_NE)) { return fail_at(305,site); }
-            _ = seed_stack(HX_ST,0,top);
+            _ = seed_stack(KEY_st,0,top);
             let rhs:i64 = seed_expr(next,depth+1);
             if rhs < 0 { return rhs; }
             if left != rhs { return fail_at(305,site); }
             _ = x64_rr(137,10,0);
-            _ = seed_stack(HX_LD,0,top);
+            _ = seed_stack(KEY_ld,0,top);
             _ = seed_binary(op);
             if ir_compare(op) { left = 2; }
         }

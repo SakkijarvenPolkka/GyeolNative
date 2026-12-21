@@ -249,12 +249,12 @@ if __name__=='__main__':
        (len(code)-1,144,'unclassified','unexpected_instruction')]
     body=tag+'\n    let budget:i64 = get(obj_meta(export_id(0))+OBJ_LIMIT);\n'
     for i,(off,byte,_,_) in enumerate(changes):
-        body+='    if budget == %d { x = obj_put(%d,(section_word(%d) & 4294967040) | %d); }\n'%(400+i,64+off,64+off,byte)
-    body+='    if budget == 411 { x = obj_put(symbols+40,1); }\n'
-    body+='    if budget == 412 { x = obj_put(section_word(40)+72,7); }\n'
-    body+='    if budget == 413 { x = obj_put(section_word(40)+96,1); }\n'
-    body+='    if budget == 414 { x = obj_put(16,4063234); }\n'
-    body+='    if budget == 415 { x = obj_put(symbols+48,1); }\n'
+        body+='    if budget == %d { _ = obj_put(%d,(section_word(%d) & 0xffffff00) | %d); }\n'%(400+i,64+off,64+off,byte)
+    body+='    if budget == 411 { _ = obj_put(symbols+40,1); }\n'
+    body+='    if budget == 412 { _ = obj_put(section_word(40)+72,7); }\n'
+    body+='    if budget == 413 { _ = obj_put(section_word(40)+96,1); }\n'
+    body+='    if budget == 414 { _ = obj_put(16,4063234); }\n'
+    body+='    if budget == 415 { _ = obj_put(symbols+48,1); }\n'
     file.write_bytes(buf.replace(tag,body).encode('ascii'))
     # Hide the whole translation trace, summary and liveness while the
     # structural decoder runs. It must recover the facts on its own.
@@ -264,15 +264,15 @@ if __name__=='__main__':
     check(text.count(marker)==1,marker)
     isolated='''    let probe:i64 = obj_meta(id);
     let saved:i64 = get(probe+OBJ_TRACE_END);
-    var ignored:i64 = put(probe+OBJ_TRACE_END,0);
-    ignored = put(probe+OBJ_BODY,0);
-    ignored = put(probe+OBJ_STRIDE,0);
-    ignored = put(probe+OBJ_GROUPS,0);
-    ignored = put(probe+BUF_INIT,255);
-    ignored = put(probe+BUF_LIVE,255);
-    ignored = put(probe+BUF_CALC,255);
+    _ = put(probe+OBJ_TRACE_END,0);
+    _ = put(probe+OBJ_BODY,0);
+    _ = put(probe+OBJ_STRIDE,0);
+    _ = put(probe+OBJ_GROUPS,0);
+    _ = put(probe+BUF_INIT,255);
+    _ = put(probe+BUF_LIVE,255);
+    _ = put(probe+BUF_CALC,255);
     let status:i64 = bd_walk(id);
-    ignored = put(probe+OBJ_TRACE_END,saved);'''
+    _ = put(probe+OBJ_TRACE_END,saved);'''
     contracts.write_bytes(text.replace(marker,isolated).encode('ascii'))
     variant=tree/('damaged'+suffix)
     invoke([cc,'rebuild','-o',variant],tree)

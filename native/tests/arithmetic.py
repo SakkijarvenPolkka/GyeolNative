@@ -172,16 +172,16 @@ def damage(code):
     body='let selector:i64 = get(row+OBJ_LIMIT);\n'
     for j,(offset,b,_) in enumerate(changes):
         at=64+offset
-        body+='        if selector == %d { x = obj_put(%d,(section_word(%d) & 4294967040) | %d); }\n'%(600+j,at,at,b)
+        body+='        if selector == %d { _ = obj_put(%d,(section_word(%d) & 0xffffff00) | %d); }\n'%(600+j,at,at,b)
     body+='        '+marker
     machine.write_bytes(text.replace(marker,body).encode('ascii'))
     # Clear the lowering trace while the semantic checker runs.
     verifier=tree/'src/contracts.gy'
     before='let exact:i64 = sp_verify(id);'
     replacement='''let saved:i64 = get(row+OBJ_TRACE_END);
-        var ignored:i64 = put(row+OBJ_TRACE_END,0);
+        _ = put(row+OBJ_TRACE_END,0);
         let exact:i64 = sp_verify(id);
-        ignored = put(row+OBJ_TRACE_END,saved);'''
+        _ = put(row+OBJ_TRACE_END,saved);'''
     code_text=verifier.read_text('ascii')
     check(code_text.count(before)==1,before)
     verifier.write_bytes(code_text.replace(before,replacement).encode('ascii'))

@@ -41,8 +41,8 @@ def consumers(f):
         raise ValueError('short formal table or frame home overlap')
     if any(f['N_'+k]<f['N_LOCAL_BINDINGS'] for k in ('LOCAL_ARRAYS','LOCAL_CONSTANTS','IR_BINDINGS','OWNER_TYPES')):
         raise ValueError('short local table')
-    if (min(f['N_FUNCTION_NAMES'],f['N_STABLE_IDS'])<=f['N_FUNCTIONS'] or
-        f['N_CONSTANTS']<=1024 or f['N_MODULES']<=f['N_UNITS']):
+    if (min(f['N_GLOBAL_NAMES'],f['N_STABLE_IDS'])<=f['N_FUNCTIONS'] or
+        5*f['N_GLOBAL_NAMES']<f['N_TOKENS']+f['N_TOKEN_OVERFLOW'] or f['N_MODULES']<=f['N_UNITS']):
         raise ValueError('missing hash sentinel or module zero')
     if (f['N_IR_BLOCKS']<512 or f['N_IR_LOOPS']<f['N_IR_BLOCKS'] or
         f['N_IR_INSTRUCTIONS']<4096 or f['N_IR_SPANS']<f['N_IR_INSTRUCTIONS'] or
@@ -54,7 +54,7 @@ def consumers(f):
     if (f['W_TOKENS']!=3 or f['W_TOKEN_OVERFLOW']!=3 or
         f['N_TOKENS']!=f['N_TOKEN_META'] or f['N_TOKEN_OVERFLOW']!=f['N_AUX_OVERFLOW'] or
         any(f['W_'+k]!=1 for k in ('TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW',
-            'LOCAL_ARRAYS','ARRAY_WORDS','FUNCTION_NAMES','STABLE_IDS'))):
+            'LOCAL_ARRAYS','ARRAY_WORDS','GLOBAL_NAMES','STABLE_IDS'))):
         raise ValueError('token, line or single-word table mismatch')
     for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192,H_UNWIND=256,FLOW_FUNCTIONS=32).items():
         if f['N_'+name]!=rows: raise ValueError('image workspace '+name)
@@ -79,9 +79,8 @@ def language_limits(state,limits):
         ('tokensIncludingEOF',state.N_TOKENS+state.N_TOKEN_OVERFLOW),
         ('sourceBytes',state.N_SOURCE_LINES+state.N_LINE_OVERFLOW-1)):
         if limits[key]!=actual: raise ValueError('language limit disagrees with table '+key)
-    if any(limits[k] is not None for k in ('functions','sourceFiles','activeSlots','arguments')):
+    if any(limits[k] is not None for k in ('functions','sourceFiles','activeSlots','arguments','constants')):
         raise ValueError('counts use the input and activation budgets')
-    if state.N_CONSTANTS<=limits['constants']: raise ValueError('no empty constant slot')
 
 def named_access(text,path):
     # Seed source has line comments, quoted user programs are not seed input.
@@ -99,8 +98,8 @@ def named_access(text,path):
 DIRECT={
     'src/host_scan.gy':{'H_SYMBOLS','H_FIXUPS'},
     'src/host_image.gy':{'H_UNWIND'},
-    'src/source.gy':{'TOKENS','TOKEN_OVERFLOW','TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW','FUNCTIONS','LOCAL_BINDINGS','FUNCTION_NAMES'},
-    'src/arrays.gy':{'ARRAY_WORDS'},'src/constants.gy':{'CONSTANTS'},
+    'src/source.gy':{'TOKENS','TOKEN_OVERFLOW','TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW','FUNCTIONS','LOCAL_BINDINGS','GLOBAL_NAMES'},
+    'src/arrays.gy':{'ARRAY_WORDS'},
 
     'src/namespaces.gy':{'STABLE_IDS'},'src/inline.gy':{'IR_INLINE'},
     'src/decimal.gy':{'DECIMAL_WORK'}
@@ -126,9 +125,9 @@ def layout(text):
         raise ValueError('overlapping scalar or record array tags')
     if fields['K_EXTRA_WORDS']!=EXTRA_WORDS or fields['N_SUGGESTIONS']<fields['N_FUNCTIONS']+fields['N_STRUCTS']:
         raise ValueError('invalid paged storage or diagnostic capacity')
-    if (fields['K_F64']!=4095 or fields['W_CONSTANTS']!=3 or fields['N_DECIMAL_WORK']!=2 or
+    if (fields['K_F64']!=4095 or fields['N_DECIMAL_WORK']!=2 or
         fields['W_DECIMAL_WORK']<125):
-        raise ValueError('invalid decimal scratch or constant row')
+        raise ValueError('invalid decimal scratch')
     if fields['K_TEXT_CURSOR_OFFSET']!=524288+152 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232 or fields['K_BYTE_END_OFFSET']!=524288+248:
         raise ValueError('invalid cursor ABI')
     scratch=[fields[k] for k in ('K_SAVED_RESULT','K_CALL_TEXT_MARK','K_TEST_TEXT_MARK',
