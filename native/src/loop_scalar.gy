@@ -131,6 +131,14 @@ fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
         _ = loop_move(1,src,0);
         return x64_rr(211,dst,group);
     }
+    if ir_extreme(op) {
+        var rhs:i64 = src;
+        if src == IR_IMMEDIATE || src < 0 { _ = loop_move(10,src,imm); rhs = 10; }
+        _ = x64_rr(57,dst,rhs);
+        var test:i64 = IR_GT;
+        if op == IR_MAX { test = IR_LT; }
+        return x64_ext(0,72 | ((dst >> 3) << 2) | (rhs >> 3),64+x64_condition(test),192 | ((dst & 7) << 3) | (rhs & 7));
+    }
     if src == IR_IMMEDIATE { return integer_imm(op,dst,imm); }
     if src < 0 {
         _ = loop_move(10,src,0);
@@ -177,9 +185,11 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
         if q.op == IR_ST {
             let value:i64 = loop_operand(q.data,10);
             if !fits_byte(q.data) { _ = checked_byte(value,site); }
-            return x64_indexed(KEY_st8,value,base,index,8);
+            _ = x64_address(KEY_ld,11,base,K_VIEW_DATA,true);
+            return x64_indexed(KEY_st8,value,11,index,0);
         }
-        _ = x64_indexed(KEY_ld8,dst,base,index,8);
+        _ = x64_address(KEY_ld,11,base,K_VIEW_DATA,true);
+        _ = x64_indexed(KEY_ld8,dst,11,index,0);
     }
     return loop_move(out,dst,0);
 }

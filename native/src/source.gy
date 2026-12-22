@@ -299,19 +299,73 @@ fn lookup_constant(token:i64)->i64 {
     return -entry;
 }
 
+// File-scope tables and literal integer lists share a single read-only
+// pool. The declaration prefix survives inference, validation and replay.
+fn constant_tokens(first: i64) -> bool {
+    var p: i64 = first + 1;
+    if tk(p) == 93 { return true; }
+    while p < get(C_END_TOKEN) {
+        if tk(p) == 45 { p = p + 1; }
+        if tk(p) != 2 { return false; }
+        p = p + 1;
+        if tk(p) == 93 { return true; }
+        if tk(p) != 44 { return false; }
+        p = p + 1;
+    }
+    return false;
+}
+
+fn constant_words()->i64 {
+    let first:i64 = here();
+    _ = advance();
+    let start:i64 = get(C_ARRAY_POOL_TOP);
+    let pool:Region = Region(A_ARRAY_WORDS,N_ARRAY_WORDS,W_ARRAY_WORDS);
+    if start >= N_ARRAY_WORDS { return fail_at(408,first); }
+    var n:i64 = 0;
+    if kind() != 93 {
+        var more:bool = true;
+        while more {
+            let element:i64 = here();
+            let negative:bool = take(45);
+            if kind() == 4 && !negative {
+                _ = put(C_PARSED_INTEGER,get(auxiliary(here())));
+                _ = advance();
+            } else {
+                if kind() != 2 { return fail_at(335,here()); }
+                let status:i64 = read_integer(negative);
+                if status < 0 { return status; }
+            }
+            if start+n+1 >= N_ARRAY_WORDS { return fail_at(408,element); }
+            n = n+1;
+            _ = put(region_row(pool,start+n),get(C_PARSED_INTEGER));
+            more = take(44);
+        }
+    }
+    if !take(93) { return missing(); }
+    _ = put(region_row(pool,start),n);
+    _ = put(C_ARRAY_POOL_TOP,start+n+1);
+    return 4+n;
+}
+
 // The declaration owns its token metadata for the whole compilation.
 // Keep the value on the name and the type on '='. These can straddle
 // token pages. The 'const' token keeps the position of the next item.
 fn constant_value(name:i64)->i64 { return get(auxiliary(name)); }
 fn constant_type(name:i64)->i64 { return get(auxiliary(name+1)); }
-fn read_constant()->i64 {
+fn read_constant(tables:bool)->i64 {
     let keyword:i64 = here();
     _ = advance();
     let name:i64 = here();
     if !take(1) || !take(61) { return missing(); }
     let negative:bool = take(45);
     var ty:i64 = 1;
-    if kind() == 5 || (kind() == 4 && !negative) {
+    if tables && kind() == 91 && !negative {
+        let start:i64 = get(C_ARRAY_POOL_TOP);
+        ty = constant_words();
+        if ty < 0 { return ty; }
+        _ = put(C_PARSED_INTEGER,start);
+        _ = put(C_TABLE_WORDS,get(C_ARRAY_POOL_TOP));
+    } else if kind() == 5 || (kind() == 4 && !negative) {
         if kind() == 5 { ty = K_F64; }
         _ = put(C_PARSED_INTEGER,get(auxiliary(here())));
         if negative { _ = put(C_PARSED_INTEGER,get(C_PARSED_INTEGER) ^ (1 << 63)); }

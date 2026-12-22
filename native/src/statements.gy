@@ -107,9 +107,12 @@ fn assignment() -> i64 {
         if tk(name+1) == 61 && discard_name(name) {
             _ = put(C_TOKEN_CURSOR,name+2);
             _ = ir_effect(name);
+            _ = put(C_FRESH_VIEW,0);
             let value:i64 = expression(1,0);
             if value < 0 { return value; }
             if value == 0 { return fail_at(317,name+2); }
+            if byte_slice(value) && get(C_FRESH_VIEW) != 0 { _ = view_rewind(0); }
+            _ = put(C_FRESH_VIEW,0);
             if !terminator() { return missing(); }
             return 0;
         }
@@ -327,7 +330,7 @@ fn generate_body(expand: i64) -> i64 {
         _ = put(C_ALLOCATES_TEXT,0);
         _ = put(C_HAS_UTF8_CACHE,0);
     }
-    _ = put(C_ARRAY_POOL_TOP, 0);
+    _ = put(C_ARRAY_POOL_TOP,get(C_TABLE_WORDS));
     // One word ABI for every program. Only owner storage is optional.
     if open_image(148+get(C_IMAGE_LAYOUT)) != 0 { return fault(501, 0); }
     let first: i64 = packed_first();

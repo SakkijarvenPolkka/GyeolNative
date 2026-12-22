@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.25-dev · GPT
+# 결 / Gyeol 0.2.0-preview.26-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -42,8 +42,8 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Arrays hold N values of one scalar or nominal struct type and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
 - A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.
 - check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f(). Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.
-- read_file and write_file_new accept one local basename, no separators, no leading dot, 1..240 UTF-8 bytes. Text reads are checked, existing output files are never overwritten. Creation returns false on collision. Other failures stop with R018 or R019. This restriction is not an OS sandbox.
-- read_line reads a redirected UTF-8 stream and includes the LF when present. Empty str indicates EOF. Do not combine with stdin_text. A timed build rejects read_line and write_file_new because warmup would consume input or repeat side effects.
+- read_file and read_bytes open one ordinary local file. Use a basename of 1..240 UTF-8 bytes without separators or a leading dot. read_file checks UTF-8. read_bytes returns mutable raw bytes, including NUL. write_file_new and write_bytes_new create exclusively and return false if the destination exists. Invalid names and I/O errors stop with R018 or R019. This restriction is not an OS sandbox.
+- read_line reads a redirected UTF-8 stream and includes the LF when present. Empty str indicates EOF. Do not combine with stdin_text. A timed build rejects read_line, write_file_new and write_bytes_new because warmup would consume input or repeat side effects.
 - has_sse2, has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.
 - Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned, indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.
 - The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Inputs and outputs retain the 32 MiB text arena and 1 MiB per result limits.
@@ -65,7 +65,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - A separate 32 MiB collection arena grows buffers geometrically from 8. Clear keeps capacity. Old buffers and aggregate copies are reclaimed by function return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022. Arena exhaustion traps R023. A timed second call starts with a fresh arena.
 - An unbound _ on the left of _ = expr evaluates the value once and discards it. All effects and traps remain. A declared _ still names its binding.
 - Use 0x or 0X for hexadecimal integers. The same signed i64 limits apply as for decimal integers. Exponents, floating literals and command line arguments stay decimal.
-- const N = 42; defines a signed i64, f64 or character literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A function cannot use the same name.
+- File-scope const accepts a signed i64, f64, character or fixed i64 table of integer and character literals. The 8192-byte pool charges one length word and one word per element, shared with literal arrays. Example: const LUT = [0, 0xff, -1]; Forward references and local shadowing are allowed. A function cannot use the same name.
 - Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target. When an RHS pops the vector it checks again before storing.
 - The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.
 - Single quotes denote one Unicode scalar as i64. Character escapes include \', \", \\, \n, \r, \t and \0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.
@@ -74,7 +74,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.
 - For fixed arrays, T is one scalar or nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.
 - Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable requirement rejects every artifact. Execution time is measured separately.
-- Use bytes(n) for zero-filled byte storage, array_len(view) for its size and view[i] for checked byte access. Pass []mut u8 or []u8 to synchronous functions. Views cannot escape the owner. R007 reports an invalid index or a write outside 0..255. General views may alias. Byte storage shares the collection arena. When all aliases have expired a suffix of byte allocations can be reused.
+- bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in the shared collection arena. Allocation failure stops with R023.
 - No independent source file or function quota applies. The null entries in limits leave source, token, name, code, host argument size and storage budgets in force. A source boundary occupies one byte.
 - Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header.
 
@@ -214,7 +214,9 @@ intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;
 functionBody = ("{", ( {stmt}, [expr] | kernel ), "}") | ("=",expr,equationEnd) ;
 terminator = ";" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;
 equationEnd = ";" | endOfFile | newlineBeforeNextDeclaration ;
-constant = "const",name,"=",(["-"],(uint | decimal) | character),";" ;
+constant = "const",name,"=",(["-"],(uint | decimal) | character | integerTable),";" ;
+integerTable = "[",[integerEntry,{",",integerEntry}],"]" ;
+integerEntry = ["-"],uint | character ;
 conditional = "if",expr,block,["else",(block | conditional)] ;
 character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;
 decimal = digits, (".",digits,[exponent] | exponent) ;
@@ -302,6 +304,10 @@ array_sum([f64;N])->f64
 bytes(i64)->[]mut u8
 array_len([]u8)->i64
 array_len([]mut u8)->i64
+read_bytes(str)->[]mut u8
+write_bytes_new(str,[]u8)->bool
+byte_slice([]u8,i64,i64)->[]u8
+byte_slice([]mut u8,i64,i64)->[]mut u8
 ~~~
 
 ## Source libraries for build-many

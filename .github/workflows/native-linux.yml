@@ -1,7 +1,7 @@
 name: Gyeol native Linux x64
 on:
   push:
-    branches: [native-next, preview25-flow]
+    branches: [native-next, preview26-foundation]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -48,21 +48,21 @@ jobs:
           ref: f420e85eed9223ae01ab482e6c97eb7309af7aec
           path: stable
           persist-credentials: false
-      - name: Bootstrap Preview 25 from both released Preview 24 binaries
+      - name: Bootstrap Preview 26 from both released Preview 25 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.24-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.25-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/$rel.zip" -o "$t/prev.zip"
-          echo '40d4db2aa5451081dc66ba54dee58ec1c127cf0b7c14dd835a52e75a2bb1337f  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/$rel.zip" -o "$t/prev.zip"
+          echo 'ebafadef2b374061dd8034e282db021e3480d24076142a7b47e33a4097f25140  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '87c01fa5f96a1bca6d6fe478137bdff60e92b54ab2d698fc4e252d9a419e62df  build/prev' | sha256sum --check
-          echo '8df9ff9a5cd5c813cf846fce9114ca3cf433d0dab631698720c691ec6044c14a  build/prev-seed' | sha256sum --check
+          echo 'c8af9c34003650c6c895cb46719b42228c41dd0f9834ae5152089451ac538561  build/prev' | sha256sum --check
+          echo 'be80fa9beaa8004e061e28895cead5f719dc6df06ad17831a59841b7d66b0090  build/prev-seed' | sha256sum --check
           env -i build/prev rebuild -o "$t/from-full"
           env -i "$t/from-full" rebuild -o build/gyeol-linux-x64
           env -i build/prev-seed rebuild-seed -o build/first

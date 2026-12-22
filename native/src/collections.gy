@@ -163,20 +163,67 @@ fn argument_fits(want:i64,actual:i64)->bool {
     if want == K_READ_BYTES { return byte_slice(actual); }
     return want == actual;
 }
-fn byte_allocation(name:i64,level:i64)->i64 {
+// Match every component, including the separators. Short keys are the
+// same byte-exact ASCII names used by the machine and GIR readers.
+fn byte_builtin(name:i64)->i64 {
+    if obj_key(name) == KEY_bytes { return K_BYTES_NEW; }
+    let start:i64 = pos(name);
+    let end:i64 = token_end(name);
+    if end-start <= 8 { return 0; }
+    let head:i64 = ascii_key(start,start+4);
+    let tail:i64 = ascii_key(start+4,end);
+    if head == KEY_read && tail == KEY__bytes { return K_FILE_BYTES; }
+    if head == KEY_byte && tail == KEY__slice { return K_BYTES_SLICE; }
+    if end-start == 15 && ascii_key(start,start+5) == KEY_write &&
+       ascii_key(start+5,end-4) == KEY__bytes && ascii_key(end-4,end) == KEY__new {
+        return K_FILE_BYTES_NEW;
+    }
+    return 0;
+}
+
+// A subview borrows exactly the capability of its source. Preserve the
+// earliest checkpoint when a temporary owner feeds another temporary.
+fn byte_call(name:i64,level:i64,id:i64)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    if !service_allowed(id) { return fail_at(326,name); }
     _ = put(C_TOKEN_CURSOR,name+2);
-    if kind() == 41 { return arity_error(name,1); }
-    let ty:i64 = checked_operand(1,level+1,(name << 32)+1);
-    if ty < 0 { return ty; }
-    if kind() == 44 { return arity_error(name,1); }
+    var result:i64 = K_MUT_BYTES;
+    var owned:bool = false;
+    var count:i64 = 1;
+    var first:i64 = 3;
+    var second:i64 = 1;
+    if id == K_BYTES_NEW { first = 1; }
+    if id == K_FILE_BYTES_NEW { count = 2; second = K_READ_BYTES; }
+    if id == K_BYTES_SLICE {
+        count = 3;
+        if kind() == 41 { return arity_error(name,count); }
+        result = checked_operand(K_READ_BYTES,level+1,(name << 32)+1);
+        if result < 0 { return result; }
+        owned = get(C_FRESH_VIEW) != 0;
+        _ = save_temp(level);
+        first = 0;
+    }
+    let args:i64 = builtin_operands(name,level,count,first,second,1);
+    if args < 0 { return args; }
+    if id == K_FILE_BYTES_NEW { owned = get(C_FRESH_VIEW) != 0; }
+    if kind() == 44 { return arity_error(name,count); }
     if !take(41) { return missing(); }
+    _ = put(C_FRESH_VIEW,0);
     _ = ir_effect(name);
+    _ = pass_arguments(count,level,0);
+    _ = service_invoke(id,name);
+    if id == K_FILE_BYTES_NEW {
+        if owned { _ = view_rewind(temp_place(level+1)); }
+        return 2;
+    }
+    if owned {
+        _ = move_word(1,temp_place(level),false);
+        _ = x64_address(KEY_ld,10,1,K_VIEW_MARK,true);
+        _ = x64_address(KEY_st,10,0,K_VIEW_MARK,true);
+    }
     _ = life_effect(REGION_BYTES,-1,0);
-    _ = move_word(1,0,false);
-    _ = service_invoke(K_BYTES_NEW,name);
     _ = put(C_FRESH_VIEW,name+1);
-    return K_MUT_BYTES;
+    return result;
 }
 fn byte_store(slot:i64,name:i64)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return -591; }
@@ -195,6 +242,7 @@ fn byte_store(slot:i64,name:i64)->i64 {
     _ = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),K_MUT_BYTES),name,bracket);
     _ = checked_index(1,2,bracket);
     _ = checked_byte(8,bracket);
-    _ = x64_indexed(KEY_st8,8,1,2,8);
+    _ = x64_address(KEY_ld,1,1,K_VIEW_DATA,true);
+    _ = x64_indexed(KEY_st8,8,1,2,0);
     return 0;
 }

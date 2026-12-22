@@ -1,6 +1,6 @@
 # Shared CLI text. > joins literal lines. | emits a newline.
 line spec-json spec-json-end
->{"name":"Gyeol","version":"0.2.0-preview.25-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N
+>{"name":"Gyeol","version":"0.2.0-preview.26-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N
 >]",
 >"[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
 >"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)"],"grammar":["program = sourceUnit, {sourceUnit} ;","function = [identity], [intent],
@@ -27,7 +27,9 @@ line spec-json spec-json-end
 > {idCharacter} ;","idCharacter = asciiLetterOrUnderscore | digit | \"-\" | \".\" ;","intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;",
 >"functionBody = (\"{\", ( {stmt}, [expr] | kernel ), \"}\") | (\"=\",expr,equationEnd) ;",
 >"terminator = \";\" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;","equationEnd = \";\" | endOfFile | newlineBeforeNextDeclaration ;",
->"constant = \"const\",name,\"=\",([\"-\"],(uint | decimal) | character),\";\" ;","conditional = \"if\",expr,block,[\"else\",(block | conditional)] ;",
+>"constant = \"const\",name,\"=\",([\"-\"],(uint | decimal) | character | integerTable),\";\" ;","integerTable = \"[\",[integerEntry,{\",\",intege
+>rEntry}],\"]\" ;","integerEntry = [\"-\"],uint | character ;"
+>,"conditional = \"if\",expr,block,[\"else\",(block | conditional)] ;",
 >"character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;","decimal = digits, (\".\",digits,[exponent] | exponent) ;","exponent = (\"e\" |
 > \"E\"), [\"+\" | \"-\"], digits ;","byteView = \"[\",\"]\",[\"mut\"],\"u8\" ;","bound = [\"-\"],uint ;"],"precedenceLowToHigh":["||","&&","== !=","<
 > <= > >=","|","^",
@@ -45,10 +47,13 @@ line spec-json spec-json-end
 >"A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.",
 >"check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f().
 > Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.",
->"read_file and write_file_new accept one local basename, no separators, no leading dot, 1..240 UTF-8 bytes. Text reads are checked,
-> existing output files are never overwritten. Creation returns false on collision. Other failures stop with R018 or R019. This restriction is not an OS san
->dbox.","read_line reads a redirected UTF-8 stream and includes the LF when present. Empty str indicates EOF. Do not combine with stdin_text. A timed build
-> rejects read_line and write_file_new because warmup would consume input or repeat side effects.","has_sse2,
+>"read_file and read_bytes open one ordinary local file. Use a basename of 1..240 UTF-8 bytes without separators or a leading dot. read_file check
+>s UTF-8. read_bytes returns mutable raw bytes, including NUL. write_file_new and write_bytes_new create exclusively and return false if the desti
+>nation exists. Invalid names and I/O errors stop with R018 or R019. This restriction is not an OS sandbox."
+>,
+>"read_line reads a redirected UTF-8 stream and includes the LF when present. Empty str indicates EOF. Do not combine with stdin_text. A timed bui
+>ld rejects read_line, write_file_new and write_bytes_new because warmup would consume input or repeat side effects."
+>,"has_sse2,
 > has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.",
 >"Declare builder b; inside a function. append(b,text) and append_join(b,separator,
 >text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned,
@@ -94,9 +99,11 @@ line spec-json spec-json-end
 >ction return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022.
 > Arena exhaustion traps R023. A timed second call starts with a fresh arena.","An unbound _ on the left of _ = expr evaluates the value once and disc
 >ards it. All effects and traps remain. A declared _ still names its binding.","Use 0x or 0X for hexadecimal integers. The same signed i64 limits appl
->y as for decimal integers. Exponents, floating literals and command line arguments stay decimal.","const N = 42; defines a signed i64,
-> f64 or character literal shared by the explicit source set. Constants may be forward-referenced and shadowed by locals. A semicolon is mandatory. A functi
->on cannot use the same name.","Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n]
+>y as for decimal integers. Exponents, floating literals and command line arguments stay decimal.",
+>"File-scope const accepts a signed i64, f64, character or fixed i64 table of integer and character literals. The 8192-byte pool charges one lengt
+>h word and one word per element, shared with literal arrays. Example: const LUT = [0, 0xff, -1]; Forward references and local shadowing are allow
+>ed. A function cannot use the same name."
+>,"Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n]
 > needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first ch
 >ecks its target. When an RHS pops the vector it checks again before storing.","The compiler tracks escapes at loop boundaries,
 > while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit,
@@ -113,10 +120,11 @@ line spec-json spec-json-end
 > T is one scalar or nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equalit
 >y. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.",
 >"Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable re
->quirement rejects every artifact. Execution time is measured separately.","Use bytes(n) for zero-filled byte storage,
-> array_len(view) for its size and view[i] for checked byte access. Pass []mut u8 or []u8 to synchronous functions. Views cannot escape the owner. R007 repo
->rts an invalid index or a write outside 0..255. General views may alias. Byte storage shares the collection arena. When all aliases have expired a suffix
-> of byte allocations can be reused.","No independent source file or function quota applies. The null entries in limits
+>quirement rejects every artifact. Execution time is measured separately.",
+>"bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutab
+>ility. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape
+> their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in the shared collection arena. Allocation failure stops with R023."
+>,"No independent source file or function quota applies. The null entries in limits
 > leave source, token, name, code, host argument size and storage budgets in force. A source boundary occupies one byte.",
 >"Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R
 >008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header."],
@@ -162,7 +170,10 @@ line spec-json spec-json-end
 >"Ok(i64)->Result","Err(str)->Result","is_ok(Result)->bool","value_or(Result,i64)->i64","error_or(Result,str)->str","vec_len(vec)->i64","vec_get(vec,i64)->T",
 >"vec_pop(vec)->T","vec_push(vec,T)->unit","vec_set(vec,i64,T)->unit","vec_clear(vec)->unit","map_len(map)->i64","map_get(map,K)->T","map_get_or(map,K,T)->T",
 >"map_has(map,K)->bool","map_put(map,K,T)->unit","map_clear(map)->unit","to_f64(i64)->f64","trunc_i64(f64)->i64","f64_bits(f64)->i64",
->"f64_from_bits(i64)->f64","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64","array_len([]mut u8)->i64"],
+>"f64_from_bits(i64)->f64","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64",
+>"array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_bytes_new(str,[]u8)->bool","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i6
+>4,i64)->[]mut u8"
+>],
 >"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let,
 > then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and exte
 >rnal entry points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),
@@ -229,7 +240,7 @@ line spec-json spec-json-end
 >\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | uint | (\"ad
 >d\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"]}
 line caps-json caps-json-end
->{"version":"0.2.0-preview.25-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
+>{"version":"0.2.0-preview.26-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
 >"[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
 >"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)"],"cli":{"both":["--version","--help","spec --json","capabilities --json","context --budget N",
 >"stdlib --json","examples --compact","explain array","explain S305","check FILE [--json [--fix-suggestions]]","check --export FILE [--json]",
@@ -298,7 +309,10 @@ line stdlib-json stdlib-json-end
 >"Ok(i64)->Result","Err(str)->Result","is_ok(Result)->bool","value_or(Result,i64)->i64","error_or(Result,str)->str","vec_len(vec)->i64","vec_get(vec,i64)->T",
 >"vec_pop(vec)->T","vec_push(vec,T)->unit","vec_set(vec,i64,T)->unit","vec_clear(vec)->unit","map_len(map)->i64","map_get(map,K)->T","map_get_or(map,K,T)->T",
 >"map_has(map,K)->bool","map_put(map,K,T)->unit","map_clear(map)->unit","to_f64(i64)->f64","trunc_i64(f64)->i64","f64_bits(f64)->i64",
->"f64_from_bits(i64)->f64","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64","array_len([]mut u8)->i64"],
+>"f64_from_bits(i64)->f64","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64",
+>"array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_bytes_new(str,[]u8)->bool","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i6
+>4,i64)->[]mut u8"
+>],
 >"files":{"decimal":["decimal_digit(c: i64) -> bool ","decimal_parse(s: str) -> [i64; 2] "],"expression":["calc_number(s: str, start: i64,
 > neg: bool) -> [i64; 3] ","calc_atom(s: str, start: i64, depth: i64) -> [i64; 3] ","calc_product(s: str, start: i64, depth: i64) -> [i64; 3] ",
 >"calc_sum(s: str, start: i64, depth: i64) -> [i64; 3] ","calculate(s: str) -> [i64; 3] ","calc_reason(code: i64) -> str "],
@@ -332,7 +346,7 @@ line examples-json examples-json-end
 >ge1: 0 31 range2: 0 63\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()
 >->i64 {\n    return affine(12, 3, 5);\n}","output":"41"}]
 message guide guide-end
-|Gyeol 0.2.0-preview.25-dev
+|Gyeol 0.2.0-preview.26-dev
 >Program: check FILE --json. Export: check --export FILE --json (no output file); proof FILE -o NEW.json. Keep @spec (arithmetic) and @machine_contract (mac
 |hine limits).
 |@spec { result: add(mul(x0, x1), x2) }
@@ -351,6 +365,8 @@ message guide guide-end
 >Keep the contract when fixing the body. Read contractFailure inputs, expected, actual,
 | instruction and origin. S324 also covers a proof budget. S325 reports register pressure.
 |fn main()->i64{return 42;}
+|Use read_bytes(name), byte_slice(view,start,end) and write_bytes_new(name,view) for raw files. Use local basenames. The end is exclusive.
+|const LUT = [0, 127, 255];
 >UTF8 .gy | i64, f64, bool, str, [i64;N], [f64;N], [bool;N], [str;N], [Record;N], nominal struct, Result (i64 or str error), unit (result only),
 | vec (local owner of T), map (local owner of K to T), []u8 (read-only byte view), []mut u8 (mutable byte view)
 |fn main(n:i64){var total=0
@@ -381,6 +397,8 @@ message guide guide-end
 >T)->unit vec_clear(vec)->unit map_len(map)->i64 map_get(map,K)->T map_get_or(map,K,T)->T map_has(map,K)->bool map_put(map,K,
 >T)->unit map_clear(map)->unit to_f64(i64)->f64 trunc_i64(f64)->i64 f64_bits(f64)->i64 f64_from_bits(i64)->f64 sqrt_f64(f64)->f64 array_sum([f64;N])->f64 by
 |tes(i64)->[]mut u8 array_len([]u8)->i64 array_len([]mut u8)->i64
+|read_bytes(str)->[]mut u8 write_bytes_new(str,[]u8)->bool
+|byte_slice([]u8,i64,i64)->[]u8 byte_slice([]mut u8,i64,i64)->[]mut u8
 |i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.
 >UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a comple
 |te redirected stream.
@@ -480,7 +498,9 @@ message guide guide-end
 |functionBody = ("{", ( {stmt}, [expr] | kernel ), "}") | ("=",expr,equationEnd) ;
 |terminator = ";" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;
 |equationEnd = ";" | endOfFile | newlineBeforeNextDeclaration ;
-|constant = "const",name,"=",(["-"],(uint | decimal) | character),";" ;
+|constant = "const",name,"=",(["-"],(uint | decimal) | character | integerTable),";" ;
+|integerTable = "[",[integerEntry,{",",integerEntry}],"]" ;
+|integerEntry = ["-"],uint | character ;
 |conditional = "if",expr,block,["else",(block | conditional)] ;
 |character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;
 |decimal = digits, (".",digits,[exponent] | exponent) ;
@@ -2614,6 +2634,20 @@ label host:26
   call bytes-new
   jmp host-end
 label host:27
+  cmpi r10 27
+  jne host:28
+  call bytes-slice
+  jmp host-end
+label host:28
+  cmpi r10 28
+  jne host:29
+  call file-read
+  jmp host-end
+label host:29
+  cmpi r10 29
+  jne bad-argv
+  call file-new
+  jmp host-end
 on all
 label bad-argv
   ld rcx r15 524456
@@ -2771,7 +2805,7 @@ on all
 end 1
 
 frame file-read 28 5 rbx rsi rdi r12 r13
-  mov rbx rdx
+  mov r13 r10
   call file-name
 on windows
   mov rcx rax
@@ -2825,9 +2859,29 @@ on linux
   cmpi rax 32768
 on all
   jne bad-io
+on owners
+# The size comes from the open handle, never a second path lookup.
+  cmpi r13 28
+  jne file-text
+on winowner
+  ld32 rcx rsp 96
+  test rcx
+  jne collection-storage
+  ld32 rcx rsp 100
+on linowner
+  ld rcx rsp 112
+on owners
+  mov rdx r12
+  call file-bytes
+  jmp file-close
+label file-text
+on all
   mov rcx r12
   addr rdx file-store
   call read-all
+on owners
+label file-close
+on all
   mov rbx rax
 on windows
   mov rcx r12
@@ -2842,13 +2896,59 @@ on windows
   je bad-io
 on linux
   jne bad-io
+on owners
+  mov rax rbx
+  cmpi r13 28
+  je file-done
 on all
   mov rcx rbx
   call copy-record
+on owners
+label file-done
+on all
 end 1
 
+# Read exactly the measured bytes. A premature EOF or growth makes the
+# snapshot invalid. The final probe is outside the returned allocation.
+on owners
+frame file-bytes 0 5 rbx rsi rdi r12 r13
+  mov r12 rdx
+  mov r13 rcx
+  call bytes-reserve
+  mov rbx rax
+  ld rsi rbx 8
+label binary-input
+  test r13
+  je binary-probe
+  mov rcx r12
+  mov rdx rsi
+  mov r8 r13
+  call read-some
+  cmpi rax 0
+  jle bad-io
+  add rsi rax
+  sub r13 rax
+  jmp binary-input
+label binary-probe
+  mov rcx r12
+  addr rdx file-store
+  imm r8 1
+  call read-some
+  test rax
+  jne bad-io
+  mov rax rbx
+end 1
+
+on all
 frame file-new 28 5 rbx rsi rdi r12 r13
-  mov rbx rdx
+  ld32 r13 rdx 0
+  lea rbx rdx 8
+on owners
+  cmpi r10 29
+  jne file-payload
+  ld rbx rdx 8
+label file-payload
+on all
   call file-name
 on windows
   mov rcx rax
@@ -2913,8 +3013,7 @@ on linux
   cmpi rax 32768
 on all
   jne bad-io
-  lea rsi rbx 8
-  ld32 r13 rbx 0
+  mov rsi rbx
 label body-write
   test r13
   je written
@@ -3106,27 +3205,57 @@ on owners
 # The low and high halves of the saved owner cursor count live bytes
 # from opposite ends of the same arena. A growing map never pins a
 # completed byte view. The combined charge cannot exceed 32 MiB.
-frame bytes-new 0 2 rsi rdi
-  cmpi rcx 33554424
+# All views use [length, data address, prior high cursor]. A subview
+# consumes a descriptor only and keeps the same backing allocation.
+frame bytes-reserve 0 0
+  cmpi rcx 33554408
   ja collection-storage
-  mov rsi rcx
-  addi rcx 15
-  andi rcx -8
-  ld32 rdx r15 524524
-  add rcx rdx
+  ld32 r8 r15 524524
+  lea r9 rcx 31
+  andi r9 -8
+  add r9 r8
   ld32 rdx r15 524520
-  add rdx rcx
+  add rdx r9
   cmpi rdx 33554432
   ja collection-storage
-  st32 rcx r15 524524
-  ld rdx r15 524536
-  sub rdx rcx
-  st rsi rdx 0
-  lea rdi rdx 8
-  mov rcx rsi
+  st32 r9 r15 524524
+  ld rax r15 524536
+  sub rax r9
+  st rcx rax 0
+  lea rdx rax 24
+  st rdx rax 8
+  st r8 rax 16
+end 1
+
+frame bytes-new 0 2 rbx rdi
+  call bytes-reserve
+  mov rbx rax
+  ld rdi rbx 8
+  ld rcx rbx 0
   imm rax 0
   stosb
-  mov rax rdx
+  mov rax rbx
+end 1
+
+frame bytes-slice 0 2 rbx rsi
+  cmp rdx r8
+  ja slice-range
+  ld rax rcx 0
+  cmp r8 rax
+  ja slice-range
+  ld rsi rcx 8
+  add rsi rdx
+  mov rbx r8
+  sub rbx rdx
+  imm rcx 0
+  call bytes-reserve
+  st rbx rax 0
+  st rsi rax 8
+  jmp slice-ready
+label slice-range
+  ld rcx r15 524456
+  call fault-R007
+label slice-ready
 end 1
 
 frame owner-allocate 0 0

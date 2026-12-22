@@ -1,162 +1,122 @@
-# Preview 25 · Branches and early exits
+# Preview 26 · Process a binary file in Gyeol
 
-## What slowed down a search
+The [BMP filter](../examples/bmp.gy) reads a file, validates the layout,
+changes each pixel to grayscale and saves a new file. It uses only public
+Gyeol operations. The compiled program needs no other compiler, image
+library, Python interpreter or host-side conversion.
 
-A condition in a loop used to exclude the entire body from scheduling.
-In [the Preview 24 search](https://github.com/SakkijarvenPolkka/GyeolNative/blob/ba8749183b590dd1c148d86a290bb6e3c26c7a65/native/bench/memory.gy),
-`inspect` reported zero scheduled loops. On every miss the generated
-code saved and reloaded the view through the stack, checked the index,
-converted a comparison into 0 or 1, tested it and took a forward jump
-around the return block. The loop then took its backedge.
+## Run the example
 
-The [same scheduler](../src/loop_ir.gy) now retains forward edges
-across inlining. A sole adjacent branch can consume flags directly.
-An exit block can follow the latch. A miss now falls through to the
-increment. In the scalar search the loop body on Windows is
+From the `native` directory, put a supported `input.bmp` in the current
+directory. Choose a new output name for every invocation.
 
-~~~asm
-movzx ebp, byte ptr [rbx+rdi+8]
-cmp   rbp, rsi
-je    found
-add   rdi, 1
-cmp   rdi, r12
-jl    loop
+~~~powershell
+.\build\gyeol.exe build examples\bmp.gy -o build\bmp.exe
+.\build\bmp.exe input.bmp gray.bmp
 ~~~
-
-The [SSE2 pass](../src/loop_bytes.gy) can additionally compare groups
-of bytes, combine compatible predicates and skip groups with no exit.
-The first group containing an exit runs again from its first element
-in the same scalar body. A store or reduction before an exit prevents
-that optimization. Conditional writes preserve inactive bytes. If a
-guard cannot establish safe loads, control returns to the checked
-scalar path before the first group. The [backend guide](backend.md)
-describes exact ranges, alias limits, offset handling and register use.
-
-This release changes no syntax, ABI, instruction set requirement or
-public proof scope. Use `inspect FILE --symbols` to see `scheduledLoops`
-and bit 4 of `machine.ir.flags` for resident vector values or a packed
-prefix. These are static facts about generated code. They do not tell
-whether a particular input took that path. The ordinary scheduler has
-no general `@spec` proof.
-
-## Windows measurements
-
-One Windows 11 x64 machine with a Ryzen 7 7735HS ran both release
-compilers and the C programs built with Zig 0.14.1's Clang 19.1.7.
-Each measurement includes initialization of one million bytes and ten
-traversals, after a separate warmup. C allocates storage before the timer.
-The native C build may use the host ISA. Gyeol uses SSE2. All outputs
-were checked against the [independent calculation](../bench/memory.py).
-
-### Isolating the cost
-
-All five builds used the original Preview 24 source for their language.
-The only match was at the final byte. Two temporary compilers isolated
-the scalar schedule and the placement of terminal blocks. The current
-compiler and both controls emitted identical `fill` and `main` bodies.
-The table gives median milliseconds and the middle half of 30 runs
-per build. Order rotated within each group of five and reversed after
-each group.
-
-| Build | Search body, bytes | Median ms | Q1–Q3 ms |
-|---|---:|---:|---:|
-| Preview 24 | 225 | 12.430 | 12.269–12.880 |
-| Scalar, original order | 166 | 12.383 | 12.213–12.569 |
-| Scalar, exits after latch | 171 | 4.253 | 4.175–4.469 |
-| Preview 25, packed and scalar | 279 | 0.658 | 0.646–0.699 |
-| Clang -O2 | — | 4.495 | 4.377–4.767 |
-
-To reproduce the controls, copy the compiler sources to private build
-directories. In `lane_width`, reject `IR_TEST` and `IR_BR` before calling
-`lane_instruction`. This leaves the scalar schedule and straight-line
-SIMD setup intact. To also disable exit placement, bypass the
-`exit_arm` choice in `loop_body_code` so every instruction goes through
-`loop_step`. Rebuild each compiler and run the [unchanged driver](https://github.com/SakkijarvenPolkka/GyeolNative/tree/ba8749183b590dd1c148d86a290bb6e3c26c7a65/native/bench)
-with arguments `1000000 10 3`. The expected result is 9,999,990.
-
-### Varied workloads
-
-The [Gyeol](../bench/memory.gy) and [C](../bench/memory.c) drivers
-exercise eleven workloads. Each of six builds ran 24 times in rotating
-and reversed order. Values are median milliseconds. The raw report also
-includes C with optimizations disabled and two scalar controls.
-
-| Workload | Preview 24 | Preview 25 | C -O2 |
-|---|---:|---:|---:|
-| Sum | 0.501 | 0.486 | 0.963 |
-| Sum, while | 0.537 | 0.505 | 1.134 |
-| Transform and sum | 2.529 | 2.834 | 2.365 |
-| Sequential checksum | 20.790 | 20.624 | 16.374 |
-| Return at final byte | 16.796 | 1.222 | 4.846 |
-| Count below a threshold | 16.133 | 1.111 | 1.477 |
-| While, no match | 20.706 | 0.723 | 4.402 |
-| Return a sum halfway through | 8.236 | 0.485 | 4.404 |
-| Signed residual magnitudes | 21.860 | 1.415 | 2.723 |
-| Skip selected bytes | 18.423 | 0.667 | 2.105 |
-| Adjacent threshold crossings | 35.377 | 0.938 | 6.594 |
-
-The expanded driver changes layout and setup. The middle half of the
-Preview 25 search timings here was 0.689–1.373 ms. The original driver
-measured 0.646–0.699 ms. In that controlled comparison scheduling and removing
-temporary memory traffic while retaining the exit layout did little. Moving the exit off the miss
-path made the largest scalar difference. Packing then reduced the
-number of comparisons and branches per byte.
-
-A hit near the start can leave no complete group to skip. Short
-inputs can pay the setup cost without saving any iterations. The sequential checksum still
-depends on the previous iteration and ran slower than Clang. Transform
-and sum also had a higher median than Preview 24 on this run. Its
-middle half was 2.415–3.265 ms, overlapping Preview 24's 2.437–3.001 ms.
-Timings are specific to the workload, build, layout and host. No timing threshold controls code selection.
-
-## External workload
-
-The [upstream stb PNG writer](https://github.com/nothings/stb/blob/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image_write.h#L1335-L1355)
-selects a row filter by summing magnitudes of signed residual bytes.
-The [test](../tests/stb_png.py) uses a pinned copy of the writer. It
-compares the untouched encoder with two builds using the same
-[Gyeol source](../tests/stb_score.gy).
-
-* In the linked build, a checked kernel converts signed residuals to
-  unsigned magnitudes in the available output row. C sums them. Linux
-  links the original ELF object. The Windows test puts exactly the same
-  function bytes in a test-only COFF section. Both check the linked bytes.
-* In the standalone build, the encoder exchanges rows and scores over
-  text pipes. The ordinary read-only conditional loop supplies the score.
-  The test cross-checks it against the kernel followed by a separate byte
-  sum and requires vector code in both ordinary loops.
-
-The test compares 1,080 scores per build and the complete streams for
-24 images. An intentionally wrong score must fail. The temporary
-substitutions test correctness in a real caller. The encoder has no
-upstream changes and this test makes no throughput claim.
-
-## Reproduction
-
-From the full source tree with a [built compiler](selfhost.md) in
-`native/build`, run the following in `native`. On Linux omit `--zig`
-to use the system C compiler.
 
 ~~~sh
-python3 -I -B -S tests/loops.py
-python3 -I -B -S bench/memory.py --zig /path/to/zig --previous /path/to/preview24 --cycles 4 --out build/memory.json
+./build/gyeol-linux-x64 build examples/bmp.gy -o build/bmp
+./build/bmp input.bmp gray.bmp
 ~~~
 
-To repeat the optional integration, download the pinned upstream header
-linked above as `build/stb_image_write.h`. The test checks its SHA-256
-before compiling. On Windows add `--zig /path/to/zig.exe`.
+The supported subset is uncompressed Windows BMP with a 40, 52, 56,
+108 or 124-byte DIB header, one plane and 24 or 32 bits per pixel. The
+file size field must match the file. Both row orders work. Before
+multiplying the dimensions, the program checks that the available space
+can hold every padded row. It also checks the header extent, pixel
+offset, declared color table and optional image size.
 
-~~~sh
-python3 -I -B -S tests/stb_png.py build/stb_image_write.h
-~~~
+Each pixel becomes `(29*blue + 150*green + 77*red + 128) >> 8` in all
+three color channels. The fourth byte, row padding, headers, gaps and
+trailing bytes are preserved. The filter ignores color management
+metadata. It does not decode compressed or indexed images. A rejected
+format creates no output. A destination collision leaves the old file
+intact. The program prints the byte count on success.
 
-[The loop tests](../tests/loops.py) compare the executable with an
-independent calculation and an unscheduled compiler. They check signed
-seeds, unaligned starts, view aliases, tails, the 16-bit index wrap,
-first hits in each lane, competing exits, short-circuit traps, conditional
-stores, unsupported dependences and the presence of packed instructions.
-The [release evidence](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/verification.json)
-records raw ticks, flags, rebuild hashes, platform checks and omissions.
+## Public operations
 
-See the [previous release](https://github.com/SakkijarvenPolkka/GyeolNative/blob/ba8749183b590dd1c148d86a290bb6e3c26c7a65/native/docs/changes.md)
-for the original straight-line byte optimizer and the lifetime change.
+* `read_bytes(name)` returns initialized mutable bytes. The text and binary
+  paths share filename checks, regular-file checks and handle lifetime.
+  Binary reads skip UTF-8 decoding and verify the measured length.
+* `byte_slice(view, start, end)` borrows a checked half-open range, including
+  an empty range. The result keeps the source's permissions. Nested and
+  overlapping views see writes to the original storage.
+* `write_bytes_new(name, view)` writes just that interval to a new local
+  file. It returns false on collision. Timed builds reject file writes.
+* `const WEIGHTS = [29,150,77];` defines a read-only i64 table. File-scope
+  tables and literal arrays share the existing 8 KiB pool. A table costs
+  one length word plus its elements. The small bootstrap subset still
+  uses scalar declarations.
+
+The collection arena remains 32 MiB. Each root and each slice now uses a
+24-byte descriptor. Roots also pay for the payload rounded up to eight
+bytes. Compared with Preview 25, the maximum single allocation in an empty
+arena decreases by 16 bytes to 33,554,408 bytes. Allow extra space for
+slices or concurrent allocations. See [ownership and errors](memory.md).
+A loop writing through multiple bindings falls back to scalar order when
+one binding is a subview. This covers overlapping windows without
+assuming that different names imply different storage.
+
+## Integer min and max
+
+Both operations now enter the typed IR. Arguments evaluate exactly once
+from left to right. Constant propagation, ordinary code and scheduled
+loops use the same signed i64 semantics. Exact bytes and bounded signed
+differences can use SSE2. A full-width operand, unsupported dependency
+or unavailable register keeps the scalar path. The
+[backend notes](backend.md#processing-iterations-in-groups) describe the
+bounds that permit a narrower selection.
+
+The following measurements compare the released Preview 25 compiler
+with Preview 26 on one Windows x64 laptop. Each row gives the median
+elapsed time in milliseconds for the entire batch over 12 samples of
+each version and form. Columns refer to the same three functions in one
+timed executable per compiler.
+
+| Bytes | Repetitions | 25 max | 25 if | 25 direct | 26 max | 26 if | 26 direct |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 100,000 | 2.744 | 3.351 | 4.449 | 1.441 | 3.376 | 1.330 |
+| 16 | 100,000 | 4.690 | 0.920 | 7.383 | 1.046 | 1.172 | 1.427 |
+| 31 | 80,000 | 6.932 | 3.514 | 11.682 | 2.955 | 3.188 | 2.533 |
+| 64 | 50,000 | 9.024 | 1.219 | 15.225 | 1.275 | 0.900 | 1.954 |
+| 257 | 25,000 | 27.190 | 0.742 | 45.114 | 2.302 | 1.325 | 3.018 |
+| 1,000,000 | 10 | 38.711 | 2.288 | 50.132 | 2.776 | 1.439 | 3.708 |
+
+The first form binds `x=a[i]` and `y=b[i]` and adds `max(x-y,y-x)`.
+The second adds the positive difference using an `if/else`. The third
+uses `max(a[i]-b[i], b[i]-a[i])` directly. Each timed call initializes
+the two arrays with `(31*i+13)&255` and `(113*i+29)&255`, then repeats
+the reduction. The driver rotates the six invocations and reverses
+their order in the second half. Every result is checked against a
+separate integer sum.
+
+At one million bytes the middle half of the measurements for the first
+form was 31.520–50.856 ms in Preview 25 and 2.534–3.345 ms in Preview 26.
+The Preview 26 branch form still took only 1.417–1.815 ms over its
+middle half. These times include setup, depend on code layout and
+workload, and do not predict performance relative to C. Both forms of
+`max` now show one scheduled loop and flag 4 in `inspect --symbols`.
+That flag records the presence of a packed path. A short input can
+still run entirely in the scalar tail.
+
+## Verification boundary
+
+[Binary tests](../tests/binary.py) compare every byte of valid outputs,
+exercise malformed BMPs and check collisions, empty ranges, exhausted
+storage and overlapping copies. [Loop tests](../tests/loops.py) compare
+signed extrema with an independent oracle and an unscheduled compiler,
+including all 65,536 ordered pairs of byte inputs and full-width seeds.
+
+[Mixed-module checks](../tests/unified.py) invoke the same contracted
+kernel on unaligned subviews, preserve adjacent bytes and reject invalid
+lengths before any store. The symbol extracted from the program must
+match the verified object. `@spec` and `@machine_contract` still apply
+to supported function bodies. The ordinary optimizer, descriptor adapter
+and BMP parser are outside that proof boundary.
+
+The [bootstrap policy](selfhost.md#release-transition-policy) compares
+the previous compiler and the small seed. The
+[Preview 25 report](https://github.com/SakkijarvenPolkka/GyeolNative/blob/76dd5c3102bab9d0b5752cbf0667183da73b60d3/native/docs/changes.md)
+retains the earlier measurements. The [next experiment](next.md) uses
+a small language to test the compiler interface.

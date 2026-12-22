@@ -183,10 +183,11 @@ fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
         return put(lane_aux(i)+LANE_WORK,x64_branch(5));
     }
     if loop_access(q.op) {
-        let base:i64 = ir_place(q.left);
+        let base:i64 = 11;
+        _ = x64_address(KEY_ld,base,ir_place(q.left),K_VIEW_DATA,true);
         let index:i64 = slot_place(h.counter);
         if q.op == IR_LD {
-            let disp:i64 = 8+get(lane_aux(i)+LANE_WORK);
+            let disp:i64 = get(lane_aux(i)+LANE_WORK);
             var mode:i64 = 2;
             if x64_small(disp) { mode = 1; }
             _ = x64_vector_memory(false,m.width,dst,base,index,disp,mode);
@@ -198,7 +199,7 @@ fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
         if m.width == 8 || mask != 0 {
             let work:i64 = get(lane_aux(i)+LANE_WORK);
             if mask != 0 {
-                _ = x64_vector_memory(false,m.width,dst,base,index,8,1);
+                _ = x64_vector_memory(false,m.width,dst,base,index,0,0);
                 if m.width == 8 { _ = lane_simd(BUF_PUNPCKLBW,dst,0,0); }
                 _ = lane_select(dst,dst,-mask);
             }
@@ -207,7 +208,7 @@ fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
             if m.width == 8 { _ = lane_simd(BUF_PACKUSWB,work,work,0); }
             r = work;
         }
-        return x64_vector_memory(true,m.width,r,base,index,8,1);
+        return x64_vector_memory(true,m.width,r,base,index,0,0);
     }
     if def == 0 { return 0; }
     if q.op == IR_CONST || q.op == IR_READ {
@@ -222,7 +223,22 @@ fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
         // lanes the high bytes are proven zero. No narrow partial sum.
         let work:i64 = get(lane_aux(i)+LANE_WORK);
         _ = lane_select(work,src,lane_mask(i));
+        let signed:i64 = lane_index(term);
+        if !lane_exact(signed) {
+            // Signed min/max result x is in [-255,255]. PACKUSWB puts
+            // max(x,0) and max(-x,0) in separate halves, without clipping
+            // either magnitude. Reuse the normal PSADBW fold.
+            _ = lane_simd(BUF_PSUBW,0,work,0);
+            _ = lane_simd(BUF_PACKUSWB,work,0,0);
+            _ = lane_simd(BUF_PXOR,0,0,0);
+        }
         _ = x64_ext(0x66,0,0xf6,0xc0+8*work);
+        if !lane_exact(signed) {
+            _ = x64_ext(0x66,0,0x70,0xc0+work); // pshufd: duplicate negative half
+            _ = x64_byte(0xee);
+            _ = x64_ext(0x66,0,0xfb,0xc0+8*work); // psubq: [positive-negative,0]
+            _ = lane_simd(BUF_PXOR,0,0,0);
+        }
         if term < 0 {
             return x64_ext(0x66,0,0xfb,0xc0+8*dst+work); // psubq
         }
@@ -251,6 +267,14 @@ fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
             b = 0;
         }
         return x64_ext(0x66,0,eq,0xc0+8*dst+b);
+    }
+    if ir_extreme(q.op) {
+        var opcode:i64 = 0xda; // pminub
+        if m.width == 8 { opcode = 0xea; } // pminsw
+        if q.op == IR_MAX { opcode = opcode+4; } // pmaxub or pmaxsw
+        if dst == right { return x64_ext(0x66,0,opcode,0xc0+8*dst+left); }
+        _ = lane_move(dst,left);
+        return x64_ext(0x66,0,opcode,0xc0+8*dst+right);
     }
     if m.width == 16 && lane_add(q.op) {
         var op:i64 = 0xfc; // paddb

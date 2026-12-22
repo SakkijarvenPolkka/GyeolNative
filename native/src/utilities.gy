@@ -46,6 +46,7 @@ fn utility_call(name: i64, level: i64, id: i64) -> i64 {
     if kind() == 41 { return arity_error(name, arity); }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, arity); }
+    let lhs:i64 = get(C_IR_LAST);
     _ = save_temp(level);
     let right: i64 = checked_operand(element,level + 1,(name << 32)+2);
     if right < 0 { return right; }
@@ -53,12 +54,11 @@ fn utility_call(name: i64, level: i64, id: i64) -> i64 {
     if !take(41) { return missing(); }
     _ = restore_temp(level);
     if id < 25 {
-        _ = x64_rr(57,0,10);
-        var cond:i64 = 14;
-        if id == 24 { cond = 13; }
-        let keep:i64 = x64_branch(cond);
-        _ = move_word(0,10,false);
-        _ = x64_patch(keep,x64_pc());
+        // Both arguments have been evaluated exactly once, left to right.
+        var op:i64 = IR_MIN;
+        if id == 24 { op = IR_MAX; }
+        _ = ir_binary(IRInst(op,lhs,get(C_IR_LAST),0,IR_I64),name,0,10,0);
+        _ = ir_parent(name);
         return 1;
     }
     _ = find_scalar(left,level);

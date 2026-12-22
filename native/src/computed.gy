@@ -2,20 +2,6 @@
 // Cell 18 tracks statically assigned qwords in one activation. The frame
 // map is disjoint across calls; the same sites are reusable inside loops.
 // Every array-valued binding gets an independent snapshot at 640 + slot.
-fn constant_tokens(first: i64) -> bool {
-    var p: i64 = first + 1;
-    if tk(p) == 93 { return true; }
-    while p < get(C_END_TOKEN) {
-        if tk(p) == 45 { p = p + 1; }
-        if tk(p) != 2 { return false; }
-        p = p + 1;
-        if tk(p) == 93 { return true; }
-        if tk(p) != 44 { return false; }
-        p = p + 1;
-    }
-    return false;
-}
-
 fn reserve_array(n: i64, site: i64) -> i64 {
     if n < 0 || n > 2048 { return fail_at(409, site); }
     let start: i64 = get(C_FRAME_WORDS_USED);
@@ -142,7 +128,13 @@ fn array_literal(level:i64)->i64 {
     let first:i64 = here();
     var n:i64 = initializer_shape(first);
     // Only the signed integer pool has the static 1,024-word layout.
-    if n <= 1023 && constant_tokens(first) { return constant_array(); }
+    if n < N_ARRAY_WORDS && constant_tokens(first) {
+        let start:i64 = get(C_ARRAY_POOL_TOP);
+        let ty:i64 = constant_words();
+        if ty < 0 { return ty; }
+        _ = emit(K_ARRAY_REF,start);
+        return ty;
+    }
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
     if n < 0 { return n; }
     let repeat:bool = n == 0;

@@ -28,9 +28,15 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
     assert lib['intrinsics']==spec['intrinsics']
     assert set(lib['files'])=={p.stem for p in (root/'stdlib').glob('*.gy')}
     assert b'array_replace' in invoke(cc,'explain','array')
-    for budget in [32,64,192,512,1000,2000,1000000]:
+    guide=invoke(cc,'context','--budget','1000000')
+    assert all(word in guide for word in (b'read_bytes',b'write_bytes_new',b'byte_slice',b'integerTable'))
+    assert json.loads(invoke(cc,'explain','S335'))['code']=='S335'
+    for budget in [32,64,192,512,1000,2000,4000,8192,16000,1000000]:
         msg=invoke(cc,'context','--budget',str(budget))
         assert len(msg)<=budget and b'Gyeol' in msg and msg.decode('utf8').strip()
+        assert guide.startswith(msg) and msg.endswith(b'\n'),(budget,msg[-64:])
+        tail=guide[len(msg):].splitlines(keepends=True)
+        assert not tail or len(msg)+len(tail[0])>budget,budget
         if budget==2000: used=len(msg)
     for bad in ['','0','31','-1','1e6','1000001','+40','2.5']:
         assert json.loads(invoke(cc,'context','--budget',bad,code=1))['code']=='S500'

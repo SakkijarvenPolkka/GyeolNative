@@ -59,6 +59,16 @@ fn lane_term(i:i64,carry:i64,value:i64,subtract:bool)->i64 {
     _ = put(lane_aux(i)+LANE_INPUT,term);
     return 16;
 }
+// A signed min/max may select a negative difference. Only values proven
+// in [-255,255] may reach the signed-word comparison and split below.
+// No assumption about operand order, equality or shared loads is needed.
+fn lane_bounded(id:i64)->bool {
+    if id <= 0 { return false; }
+    let q:IRInst = ir_node(id);
+    if lane_exact(id) || ir_extreme(q.op) { return true; }
+    if q.op == IR_CONST { return q.data >= -255 && q.data <= 255; }
+    return q.op == IR_SUB && lane_exact(lane_def(q.left)) && lane_exact(lane_def(q.right));
+}
 fn lane_fold(i:i64,op:i64,a:i64,b:i64)->i64 {
     if !lane_logic(op) && !lane_add(op) { return 0; }
     var carry:i64 = a;
@@ -71,6 +81,7 @@ fn lane_fold(i:i64,op:i64,a:i64,b:i64)->i64 {
     // Distribute the sign over a private sum or difference. Both source
     // bytes must be exact. Their sum need not fit in a byte.
     let inner:IRInst = ir_node(value);
+    if lane_add(op) && ir_extreme(inner.op) { return lane_term(i,carry,value,op == IR_SUB); }
     let use:IRInfo = ir_info(value);
     if !lane_add(op) || !lane_add(inner.op) || use.uses != 1 || use.last != i ||
        lane_mask(i) != lane_mask(value) { return 0; }
@@ -295,6 +306,11 @@ fn lane_instruction(i:i64,q:IRInst,h:LoopHeader,committed:bool)->i64 {
     }
     if a < 0 || b < 0 { return lane_fold(i,q.op,a,b); }
     if a == 0 { return 0; }
+    if ir_extreme(q.op) {
+        if lane_comparable(a,h) && lane_comparable(b,h) { return lane_value(i,16,true); }
+        if lane_bounded(a) && lane_bounded(b) { return lane_value(i,8,false); }
+        return 0;
+    }
     if lane_shift(q.op) {
         let count:IRInst = ir_node(q.right);
         if count.op != IR_CONST { return 0; }
@@ -325,7 +341,7 @@ fn lane_offset(id:i64,h:LoopHeader)->i64 {
        ir_info(index).uses != 1 || ir_info(delta).uses != 1 { return K_INVALID_ROW; }
     var d:i64 = c.data;
     if q.op == IR_SUB { d = -d; }
-    if d < -2147483647 || !x64_wide(d+8) || !x64_wide(d) { return K_INVALID_ROW; }
+    if d < -2147483647 || !x64_wide(d) { return K_INVALID_ROW; }
     _ = put(lane_aux(index)+LANE_MASK,N_IR_INSTRUCTIONS);
     _ = put(lane_aux(delta)+LANE_MASK,N_IR_INSTRUCTIONS);
     _ = put(lane_aux(id)+LANE_MASK,N_IR_INSTRUCTIONS);
@@ -524,6 +540,36 @@ fn lane_guard(i:i64,h:LoopHeader)->bool {
     if h.sized && slot == h.limit { return false; }
     return slot != h.extent && get(alloc_slot(slot)+LOOP_VECTOR) == i;
 }
+// Shifted views can make a write visible to a later iteration. If a
+// loop uses more than one binding and writes, require root layouts.
+// Roots are either identical or disjoint. A single binding is safe at
+// any offset because lane_window has excluded displaced writes.
+fn lane_alias_guard(h:LoopHeader)->i64 {
+    var views:i64 = 0;
+    var writes:bool = false;
+    var i:i64 = 1;
+    while i <= h.count {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_ST { writes = true; }
+        if loop_access(q.op) && get(alloc_slot(ir_node(q.left).data)+LOOP_VECTOR) == i { views = views+1; }
+        i = i+1;
+    }
+    if !writes || views < 2 { return 0; }
+    _ = x64_lit(0,0);
+    i = 1;
+    while i <= h.count {
+        let q:IRInst = ir_node(i);
+        if loop_access(q.op) && get(alloc_slot(ir_node(q.left).data)+LOOP_VECTOR) == i {
+            let base:i64 = ir_place(q.left);
+            _ = x64_address(KEY_lea,11,base,K_VIEW_SIZE,true);
+            _ = x64_address(KEY_ld,10,base,K_VIEW_DATA,true);
+            _ = integer_rr(IR_XOR,11,10);
+            _ = integer_rr(IR_OR,0,11);
+        }
+        i = i+1;
+    }
+    return x64_branch(5);
+}
 fn packed_prefix(h:LoopHeader)->i64 {
     let window:LaneRange = lane_window(h);
     if window.low > window.high { return 0; }
@@ -531,6 +577,7 @@ fn packed_prefix(h:LoopHeader)->i64 {
     if n == 0 { return 0; }
     let m:LaneMap = lane_plan(h,n);
     if m.width == 0 { return 0; }
+    let alias:i64 = lane_alias_guard(h);
     let counter:i64 = slot_place(h.counter);
     var limit:i64 = slot_place(h.limit);
     // RDX is outside the scalar pool. The packed body uses RAX/R10/R11
@@ -609,6 +656,7 @@ fn packed_prefix(h:LoopHeader)->i64 {
     _ = x64_rr(57,counter,limit);
     let done:i64 = x64_branch(4);
     _ = fix(short,pc());
+    if alias != 0 { _ = fix(alias,pc()); }
     if empty != 0 { _ = fix(empty,pc()); }
     if clipped != 0 { _ = fix(clipped,pc()); }
     if negative != 0 { _ = fix(negative,pc()); }

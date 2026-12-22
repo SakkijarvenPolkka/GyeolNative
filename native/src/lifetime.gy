@@ -61,8 +61,8 @@ fn view_bind(slot:i64,name:i64)->i64 {
     return 0;
 }
 
-// Roll back the entire dead suffix in one operation. The header contains
-// the original byte length. The owner checkpoint preserves both cursors.
+// Roll back the entire dead suffix in one operation. A slice can have
+// any length, so the descriptor records the original arena checkpoint.
 // Only the high half changes here, even if an outer collection grew.
 fn view_release(leaving:bool)->i64 {
     if leaving && get(C_BLOCK_DEPTH) == 1 { return 0; }
@@ -81,12 +81,7 @@ fn view_release(leaving:bool)->i64 {
 // Save the return value in place in RAX while recovering that cursor.
 fn view_rewind(place:i64)->i64 {
     _ = move_word(1,place,true);
-    _ = x64_mem(139,10,15,K_BYTE_END_OFFSET);
-    _ = x64_rr(41,10,1);
-    _ = x64_address(KEY_ld,1,1,0,true);
-    _ = x64_alu(0,1,15);
-    _ = x64_alu(4,1,-8);
-    _ = x64_rr(41,10,1);
+    _ = x64_address(KEY_ld,10,1,K_VIEW_MARK,true);
     return x64_address(KEY_st32,10,15,K_OWNER_CURSOR_OFFSET+4,false);
 }
 

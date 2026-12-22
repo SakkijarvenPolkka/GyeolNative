@@ -99,8 +99,6 @@ DIRECT={
     'src/host_scan.gy':{'H_SYMBOLS','H_FIXUPS'},
     'src/host_image.gy':{'H_UNWIND'},
     'src/source.gy':{'TOKENS','TOKEN_OVERFLOW','TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW','FUNCTIONS','LOCAL_BINDINGS','GLOBAL_NAMES'},
-    'src/arrays.gy':{'ARRAY_WORDS'},
-
     'src/namespaces.gy':{'STABLE_IDS'},'src/inline.gy':{'IR_INLINE'},
     'src/decimal.gy':{'DECIMAL_WORK'}
 }
@@ -130,6 +128,8 @@ def layout(text):
         raise ValueError('invalid decimal scratch')
     if fields['K_TEXT_CURSOR_OFFSET']!=524288+152 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232 or fields['K_BYTE_END_OFFSET']!=524288+248:
         raise ValueError('invalid cursor ABI')
+    if [fields[k] for k in ('K_VIEW_DATA','K_VIEW_MARK','K_VIEW_SIZE')]!=[8,16,24]:
+        raise ValueError('invalid byte descriptor ABI')
     scratch=[fields[k] for k in ('K_SAVED_RESULT','K_CALL_TEXT_MARK','K_TEST_TEXT_MARK',
                                    'K_CALL_OWNER_MARK','K_RECORD_AREA')]
     if fields['K_FRAME_TEMP_BASE']!=288 or scratch!=list(range(1016,1056,8)):

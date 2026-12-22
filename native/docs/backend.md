@@ -87,8 +87,9 @@ skip it. Bounds failures keep the original source location.
   retains its value on a zero trip and its final value on exit.
 * The [scalar loop](../src/loop_scalar.gy) keeps byte loads and stores
   in program order. The base is a checked view binding. The index is an
-  integer and the payload starts after the private length word. The IR
-  records the stored value as a third operand, including its last use.
+  integer. Both scalar and packed access use the data pointer in the
+  [view descriptor](memory.md#byte-views). The IR records the stored
+  value as a third operand, including its last use.
   With a nonnegative start and an exclusive limit of `array_len(view)`,
   the original counter needs no per-iteration check for that view.
   Other scalar accesses retain their unsigned comparison. Unknown store
@@ -115,10 +116,21 @@ short-circuit edges can share a mask only when all extra reads are guarded.
   for the scalar tail. A bound check used as a condition may disappear only
   when the prefix implies it. An unproved view length or a scalar comparison
   parameter outside 0..255 transfers control to the original checked loop.
-* Stores require every access at the original index. Current views are
-  identical or disjoint. Shifted reads combined with stores stay scalar
-  because a previous iteration might have changed their input. Partial
-  views would require overlap analysis before using the same rule.
+* Stores require every access at the original index. A loop that writes
+  through one of several bindings can use the packed path only if each
+  descriptor points at its own inline storage. Such roots are identical
+  or disjoint. A slice on this path selects scalar execution even if
+  the actual ranges happen to be disjoint. This preserves the effect of
+  an earlier write on a later read through an overlapping view.
+* `min` and `max` evaluate their operands once in source order. The IR
+  records a signed i64 selection. A scalar compare and conditional move
+  handle the full domain. Exact bytes use unsigned byte extrema, or
+  signed words in an already widened group. A difference of two bytes
+  lies in [-255,255]. Signed word min/max preserves this bound through
+  nested selections. For an additive fold, packing the positive and
+  negative magnitudes separately lets PSADBW sum both halves exactly.
+  Subtraction restores the signed sum before combining it with the i64
+  accumulator. Unproven operands stay on the checked scalar path.
 * The [SSE2 emitter](../src/loop_vector.gy) works on 16 byte lanes or
   eight widened lanes. Unsigned saturating subtraction followed by a
   zero test implements an ordered comparison. Intermediate low bits are

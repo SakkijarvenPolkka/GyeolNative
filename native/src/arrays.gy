@@ -33,43 +33,6 @@ fn repeat_count()->i64 {
     return n;
 }
 
-// A record holds an unsigned length followed by exactly N signed i64s.
-// Fast path for the original signed-decimal lists and []. The caller
-// has checked their exact token shape. No runtime storage is consumed.
-fn constant_array() -> i64 {
-    let first: i64 = here();
-    _ = advance();
-    let start: i64 = get(C_ARRAY_POOL_TOP);
-    if start >= N_ARRAY_WORDS { return fail_at(408, first); }
-    var n: i64 = 0;
-    if kind() != 93 {
-        var more: bool = true;
-        while more {
-            let element: i64 = here();
-            let negative: bool = take(45);
-            if kind() == 3 || kind() == 307 || kind() == 308 || kind() == 91 {
-                if kind() == 3 { return mismatch(here(), 1, 3, 0); }
-                if kind() == 91 { return mismatch(here(), 1, -1, 0); }
-                return mismatch(here(), 1, 2, 0);
-            }
-            if kind() == 93 || kind() == 44 || kind() == 0 { return fail_at(204, here()); }
-            if kind() != 2 { return fail_at(201, element); }
-            let status: i64 = read_integer(negative);
-            if status < 0 { return status; }
-            if priority(kind()) > 0 || kind() == 91 { return fail_at(201, here()); }
-            if start + n + 1 >= N_ARRAY_WORDS { return fail_at(408, element); }
-            _ = put(A_ARRAY_WORDS + start + 1 + n, get(C_PARSED_INTEGER));
-            n = n + 1;
-            more = take(44);
-        }
-    }
-    if !take(93) { return missing(); }
-    _ = put(A_ARRAY_WORDS + start, n);
-    _ = put(C_ARRAY_POOL_TOP, start + 1 + n);
-    _ = emit(K_ARRAY_REF,start);
-    return 4 + n;
-}
-
 fn array_length(name: i64, level: i64) -> i64 {
     _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 1); }
@@ -136,6 +99,8 @@ fn postfix(level: i64) -> i64 {
     if kind() == 91 && !byte_slice(ty) && !array_kind(ty) && !record_array(ty) && newline_before(here()) { return ty; }
     if !take(91) { return ty; }
     if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
+    let temporary:bool = byte_slice(ty) && get(C_FRESH_VIEW) != 0;
+    _ = put(C_FRESH_VIEW,0);
     let base:i64 = get(C_IR_LAST);
     _ = save_temp(level);
     let result: i64 = checked_operand(1,level + 1,0);
@@ -147,7 +112,9 @@ fn postfix(level: i64) -> i64 {
         if get(C_IMAGE_LAYOUT) != 2 { return -591; }
         _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket);
         _ = checked_index(0,10,bracket);
-        _ = x64_indexed(KEY_ld8,0,0,10,8);
+        _ = x64_address(KEY_ld,0,0,K_VIEW_DATA,true);
+        _ = x64_indexed(KEY_ld8,0,0,10,0);
+        if temporary { _ = view_rewind(temp_place(level)); }
         return 1;
     }
     if record_array(ty) {

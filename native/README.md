@@ -1,15 +1,14 @@
 # Gyeol · An independent low-level language for x86-64
 
-**0.2.0-preview.25-dev** · [Changes](docs/changes.md) · [Preview 25 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.25-dev) · [MIT](LICENSE)
+**0.2.0-preview.26-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language for x86-64. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
 
-Preview 25 keeps comparisons, short-circuit conditions and early exits
-inside the ordinary loop schedule. A checked scalar loop handles arbitrary
-tail lengths and resolves the first exit in a group of matching bytes.
-Use `inspect FILE --symbols` to see which functions use the scheduler
-and which also have vector code. [Measurements and limits](docs/changes.md)
-cover both paths. Syntax, ABI and verification domains are unchanged.
+Preview 26 adds raw file I/O, borrowed byte ranges and fixed constant
+tables. The [BMP filter](examples/bmp.gy) uses all three to process a
+file one row at a time in the input buffer. Integer `min` and `max`
+now share the ordinary expression and loop scheduler. See the
+[measurements and limits](docs/changes.md).
 
 The distribution includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. The [previous release](docs/selfhost.md#release-transition-policy) can bootstrap this source tree.
 
@@ -17,7 +16,7 @@ Ordinary functions can pass more than eight arguments and keep more than 32 loca
 
 ## Run your first program
 
-Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/Gyeol-0.2.0-preview.25-dev-win64.zip) or [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/Gyeol-0.2.0-preview.25-dev-linux-x64.zip) archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted seed](docs/selfhost.md) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the Windows x64 or Linux x64 archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted seed](docs/selfhost.md) first. The CLI creates new files only. Use fresh output names when repeating commands.
 
 **Windows x64 · PowerShell**
 
@@ -36,6 +35,27 @@ Extract the [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/relea
 ~~~
 
 [affine.gy](examples/affine.gy) prints `41` for this input. If your archive extractor dropped the Linux executable bit, run `chmod +x build/gyeol-linux-x64` first.
+
+## Process a binary file
+
+Place an uncompressed 24-bit or 32-bit Windows BMP in the current directory.
+Use local basenames for the input and the fresh output file.
+
+~~~powershell
+.\build\gyeol.exe build examples\bmp.gy -o build\bmp.exe
+.\build\bmp.exe input.bmp gray.bmp
+~~~
+
+~~~sh
+./build/gyeol-linux-x64 build examples/bmp.gy -o build/bmp
+./build/bmp input.bmp gray.bmp
+~~~
+
+The program prints the number of bytes written on success. It prints
+`invalid or unsupported BMP` on a format error or `destination exists`
+on a collision. Both cases leave the source and destination untouched.
+The [format checks](tests/binary.py) compare every output byte, including
+row padding, a fourth channel, optional metadata and trailing bytes.
 
 ## Try two independent failures
 
@@ -101,7 +121,7 @@ An exhaustive result concerns the stated formula and input domain. The machine l
 
 ## Compare complete memory loops
 
-The source distribution includes [ordinary Gyeol loops](bench/memory.gy) and [C controls](bench/memory.c) for summation with `for` and `while`, transformation, checksum, search, conditional accumulation, early exits, row scoring and adjacent-byte comparisons. From the source tree with a compiler in `build/`, use `python3 -I -B -S bench/memory.py --out build/memory.json`. Include `--previous PATH` for a previous executable. Timed work includes initialization on both sides. C allocates its buffers before the timer. The report records raw ticks, invocation order and the static scheduling decisions. See [the workload and limits](docs/changes.md).
+The source distribution includes [ordinary Gyeol loops](bench/memory.gy) and [C controls](bench/memory.c) for summation with `for` and `while`, transformation, checksum, search, conditional accumulation, early exits, row scoring and adjacent-byte comparisons. From the source tree with a compiler in `build/`, use `python3 -I -B -S bench/memory.py --out build/memory.json`. Include `--previous PATH` for a previous executable. Timed work includes initialization on both sides. C allocates its buffers before the timer. The report records raw ticks, invocation order and the static scheduling decisions. See [the benchmark method](docs/backend.md).
 
 ## Optional C++ comparison on Linux
 

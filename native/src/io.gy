@@ -69,12 +69,17 @@ fn separator(offset: i64) -> bool {
     return f > 1 && get(file_cell(f)) == offset + 1;
 }
 
+fn service_allowed(id:i64)->bool {
+    if id != 3 && id != 4 && id != K_FILE_BYTES_NEW { return true; }
+    return get(C_ELF_MODE) != 2 && get(C_HOST_TIMER) == 0;
+}
+
 // Extended services are statically selected. Cell 70 chooses the extended
 // image, 71 permits main() to read argv, 73 reflects the Windows timer flag.
 fn service_call(name:i64, level:i64, id:i64)->i64 {
     _ = put(C_NEEDS_SERVICES, 1);
     if get(C_IMAGE_LAYOUT) == 0 { return -594; }
-    if (id == 3 || id == 4) && (get(C_ELF_MODE) == 2 || get(C_HOST_TIMER) != 0) {
+    if !service_allowed(id) {
         return fail_at(326, name);
     }
     _ = put(C_TOKEN_CURSOR, name + 2);

@@ -1,26 +1,29 @@
-# Work after Preview 25
+# Work after Preview 26
 
-Gyeol is an independent low-level language for x86-64. Its seed and
-compiler are written in Gyeol and Gyeol assembly. The goal is to build
-a high-level language from the ground up on this foundation. Keep the
-[seed boundary](selfhost.md) explicit and the [current checks](changes.md)
-reproducible. Use the public language to find what the next compiler needs.
+The [BMP program](../examples/bmp.gy) exercises the public byte API and
+constant tables. Its [test suite](../tests/binary.py) checks the stored
+file independently. Keep this example small enough to audit.
 
-1. Check the remaining differences between [scalar and packed loops](backend.md).
-   A loop that writes before a possible exit needs a way to preserve that
-   prefix exactly. Keep testing first hits, very short inputs, skipped
-   traps and overlapping reads. Before applying the byte-view analysis
-   to other containers, describe their width, origin and invalidation
-   rules in the same IR.
-2. For multiple kernel views, first specify ownership, length, partial
-   overlap, empty views, signed arithmetic and errors before the first
-   store. Require an independent check at each exit. Give every runtime
-   parameter an explicit proof domain and a cost for that domain.
-3. Test a small parser, emitter and binary consumer using the public
-   language. Keep original UTF-8 spans across translation. A public
-   compiler example must work without private host services.
+## Preview 27 experiment
 
-Keep the [release policy](selfhost.md#release-transition-policy).
-Place old measurements and release notes with their tagged sources.
-Retain fixtures still consumed by tests. Remove any superseded
-implementation in the change that replaces it.
+Build a small compiler in public Gyeol. Its input needs variables, function
+calls and `if`. Lower it to GIR, compile the result and run it. Preserve
+the original UTF-8 byte ranges so a failed translation points back to the
+source program. Compare results and diagnostics with a reference evaluator.
+Include a failing program and check that it creates no executable.
+
+Use the implementation to identify the first real limits. Record maximum
+live bytes and call depth, then exercise GIR with more than 32 functions
+and recursion. Replace a bound only when the example can explain the
+needed resource and the failure mode. Keep malformed inputs bounded.
+Return to scalar widths and a C ABI once the consumer needs them.
+
+For equivalent tasks, compare direct Gyeol and the new frontend with the
+same model, prompts, acceptance tests and retry limits. Record successes,
+failures, corrections and measured input, output and reasoning tokens
+separately. Leave unavailable usage fields unknown. Source token counts
+alone cannot establish a reduction in reasoning effort.
+
+Keep the [bootstrap checks](selfhost.md#release-transition-policy) and
+[proof boundary](memory.md). Extend a contract only when a real program
+requires it and a separate verifier can check the resulting bytes.

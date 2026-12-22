@@ -86,10 +86,10 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
-Preview 25 accepts the released Preview 24 compiler and small seed
+Preview 26 accepts the released Preview 25 compiler and small seed
 directly. The two paths converge without an intermediate release.
-Set `old` to the absolute path of the extracted Preview 24 `native`
-directory. Run from the Preview 25 `native` directory with a fresh
+Set `old` to the absolute path of the extracted Preview 25 `native`
+directory. Run from the Preview 26 `native` directory with a fresh
 output directory.
 
 ~~~sh

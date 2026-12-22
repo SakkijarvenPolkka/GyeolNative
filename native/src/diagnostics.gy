@@ -265,7 +265,7 @@ fn callable_builtin(id:i64)->bool {
 
 fn callable_name(token:i64)->bool {
     if find_function(token) >= 0 || nominal(token) != 0 { return true; }
-    return callable_builtin(word_range(token,13,K_WORD_SQRT));
+    return byte_builtin(token) != 0 || callable_builtin(word_range(token,13,K_WORD_SQRT));
 }
 fn builtin_result(id:i64)->i64 {
     if id == K_WORD_TRUNC || id == K_WORD_BITS { return 1; }
@@ -376,7 +376,7 @@ fn reset_scratch()->i64 {
     _ = put(C_ARG_WORDS,0);
     _ = put(C_FRAME_HIGH,0);
     _ = put(C_IR_MODE,0);
-    _ = put(C_ARRAY_POOL_TOP, 0);
+    _ = put(C_ARRAY_POOL_TOP,get(C_TABLE_WORDS));
     _ = put(C_LOOP_DEPTH, 0);
     _ = put(C_BREAK_HEAD, 0);
     _ = put(C_CONTINUE_HEAD, 0);
@@ -413,7 +413,7 @@ fn recover_body()->i64 {
     _ = put(C_IMAGE_LAYOUT, 2);
     if open_image(150) != 0 { return fault(501, 0); }
     if restart > 0 {
-        _ = put(C_ARRAY_POOL_TOP,0);
+        _ = put(C_ARRAY_POOL_TOP,get(C_TABLE_WORDS));
         _ = put(C_FRAME_WORDS_USED,get(C_SAVED_WORDS));
         _ = put(C_ACTIVE_LOCALS,get(C_SAVED_LOCALS));
         _ = put(C_FRAME_HIGH,extra_locals());
@@ -435,7 +435,7 @@ fn recover_body()->i64 {
     }
     while id < get(C_FUNCTION_COUNT) {
         if id + 1 != get(C_RECOVERY_SKIP) {
-            _ = put(C_ARRAY_POOL_TOP, 0);
+            _ = put(C_ARRAY_POOL_TOP,get(C_TABLE_WORDS));
             _ = put(C_NEXT_ENTRY, packed_first());
             _ = put(C_RECOVER_FN, id + 1);
             let status:i64 = lower(id);

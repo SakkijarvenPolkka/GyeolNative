@@ -25,9 +25,16 @@ fn local_read(destination: i64) -> i64 {
         let row_index:i64 = lookup_constant(here());
         if row_index < 0 { return fail_at(303, here()); }
         _ = advance();
+        let ty:i64 = constant_type(row_index);
+        if array_kind(ty) {
+            if ir_capture() { return fail_at(350,here()-1); }
+            _ = emit(K_ARRAY_REF,constant_value(row_index));
+            _ = ir_opaque(here()-1,ty);
+            return ty;
+        }
         if !ir_capture() { _ = x64_movabs(10*destination,constant_value(row_index)); }
-        _ = ir_constant(here()-1,constant_value(row_index),constant_type(row_index));
-        return constant_type(row_index);
+        _ = ir_constant(here()-1,constant_value(row_index),ty);
+        return ty;
     }
     if get(binding(slot) + 1) == 4096 { return fail_at(327, here()); }
     if collection_owner(get(binding(slot) + 1)) { return fail_at(334, here()); }
@@ -104,9 +111,10 @@ fn string_call(name: i64, level: i64) -> i64 {
 fn checked_operand(expected:i64,level:i64,arg:i64)->i64 {
     let first:i64 = here();
     _ = expect_at(first,expected);
+    if byte_slice(expected) { _ = put(C_FRESH_VIEW,0); }
     let actual:i64 = expression(1,level);
     if actual < 0 { return actual; }
-    if actual != expected { return mismatch(first,expected,actual,arg); }
+    if !argument_fits(expected,actual) { return mismatch(first,expected,actual,arg); }
     return actual;
 }
 
@@ -176,9 +184,10 @@ fn call_expression(level: i64) -> i64 {
     let target: i64 = find_function(name);
     if target < 0 {
         if name >= 2 && tk(name - 1) == 46 { return fail_at(306, name); }
-        if obj_key(name) == KEY_bytes { return byte_allocation(name,level); }
         let nominal_type:i64 = nominal(name);
         if nominal_type != 0 { return construct(name, level, nominal_type); }
+        let view:i64 = byte_builtin(name);
+        if view != 0 { return byte_call(name,level,view); }
         let float_op:i64 = word_range(name,K_WORD_TO_F64,K_WORD_SQRT);
         if float_op >= 0 { return f64_call(name,level,float_op); }
         let result_op:i64 = word_range(name, 105, 109);

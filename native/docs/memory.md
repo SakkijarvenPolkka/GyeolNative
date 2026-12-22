@@ -25,10 +25,20 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   and write elements, and can pass the view to another synchronous callee.
   Returning a view, storing one in aggregates, and converting a number into
   an address are outside this safe profile.
-* Each allocation belongs to the activation that made it. Initialization
-  clears every byte. Views and collections share 32 MiB. Byte allocations
-  grow down and vector/map allocations grow up. They cannot overlap.
-  Views stay live through synchronous callees and their aliases.
+* `bytes(n)` clears every byte. `read_bytes(name)` initializes a mutable
+  view with the complete file. Both allocate in the current activation.
+  Byte storage grows down in the same 32 MiB arena where vectors and maps
+  grow up. Exceeding the shared budget stops execution with R023.
+* `byte_slice(v, start, end)` requires `0 <= start <= end <= array_len(v)`.
+  It borrows the half-open interval [start,end) without copying. Empty
+  ranges include [length,length). A read-only input produces a read-only
+  view. Writes through a mutable slice are visible to every alias. A
+  nested slice uses its parent’s length and origin for both checks.
+* A private descriptor holds the length, data pointer and previous arena
+  cursor in three 8-byte words. Only roots pay for a payload, rounded up
+  to eight bytes. A single root in an empty arena can hold 33,554,408 bytes.
+  Each live slice needs another 24 bytes. A root and its borrowed slices
+  remain live until the final use that can observe them.
 * On a straight path, a block can recover a suffix of expired byte
   allocations. The validation pass records the last resolved use on each
   view declaration, including call arguments and indexed stores. A borrow
@@ -57,6 +67,28 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   header is private. Stable foreign record layouts require explicit offsets,
   size, alignment, endian order and padding. An unchecked foreign pointer
   requires a separate unsafe boundary. These are future ABI decisions.
+
+## Binary files and constant tables
+
+`read_bytes(name)` preserves all byte values, including NUL and invalid
+UTF-8. It uses the size of the opened regular file and checks for premature
+EOF or extra data. A concurrent update of the same length can go undetected.
+`write_bytes_new(name, view)` writes exactly the selected range and returns
+`false` if the name already exists. An I/O error after creation can leave
+a partial new file. Use a fresh destination for each run.
+
+Text and byte I/O share the local basename checks. Use 1–240 UTF-8 bytes
+without directory separators, a leading dot or a reserved device name.
+R018 identifies a rejected name and R019 an I/O error. These checks do
+not isolate a program from the filesystem. Timed builds reject writes
+with S326 because the timer runs a warm-up call.
+
+A declaration such as `const WEIGHTS = [29,150,77];` defines an immutable
+fixed array of i64 values. Entries may be signed integer or character
+literals. The shared 8 KiB constant array pool charges one word for the
+length and one per entry. A lookup uses the ordinary array bounds check.
+A mutable local initialized from a table has its own value. See
+[the BMP filter](../examples/bmp.gy) and [boundary tests](../tests/binary.py).
 
 ## Gates
 

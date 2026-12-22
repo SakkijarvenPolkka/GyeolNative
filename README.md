@@ -1,30 +1,30 @@
 # 결 · Gyeol
 
-**0.2.0-preview.25-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.25-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/Gyeol-0.2.0-preview.25-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/Gyeol-0.2.0-preview.25-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/Gyeol-0.2.0-preview.25-dev-src.zip) · [MIT](LICENSE)
+**0.2.0-preview.26-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 결은 독립적인 x86-64 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
-## Preview 25에서 바뀐 점
+## Preview 26에서 BMP 파일 처리하기
 
-일반 `for`와 `while`에서 조건에 따라 값을 더하거나, 중간에 멈추거나, 함수를 바로 끝내는 코드를 최적화합니다. 다음 함수는 처음 큰 값이 나타나기 전까지만 합산합니다.
+[결로 작성한 BMP 필터](native/examples/bmp.gy)는 압축하지 않은 24비트와 32비트 Windows BMP를 읽고 회색조로 저장합니다. 헤더와 행 끝 패딩, 32비트 픽셀의 네 번째 바이트는 그대로 둡니다. 원본은 보존하고 대상 파일이 이미 있으면 쓰지 않습니다.
 
-~~~gy
-fn prefix(data:[]u8, limit:i64)->i64 {
-    var total = 0;
-    for i in 0..array_len(data) {
-        let x = data[i];
-        if x > limit { return total; }
-        total += x;
-    }
-    return total;
-}
+`native` 디렉터리에 `input.bmp`를 두고 실행하세요. 입력과 출력에는 현재 디렉터리의 파일 이름만 씁니다.
+
+~~~powershell
+.\build\gyeol.exe build examples\bmp.gy -o build\bmp.exe
+.\build\bmp.exe input.bmp gray.bmp
 ~~~
 
-이전 버전은 본문에 분기가 있으면 반복문 전체를 레지스터에 배치하는 최적화를 포기했습니다. 이제는 일반 분기에도 같은 배치를 사용합니다. 여러 바이트를 한꺼번에 검사해도 안전한 경우에는 SSE2로 처리합니다. 멈춰야 할 원소가 보이면 그 묶음의 첫 원소부터 순서대로 실행합니다. 그래서 첫 원소가 조건을 만족하면 누적값을 바꾸지 않고 반환합니다.
+~~~sh
+./build/gyeol-linux-x64 build examples/bmp.gy -o build/bmp
+./build/bmp input.bmp gray.bmp
+~~~
 
-[stb PNG 인코더 비교](native/tests/stb_png.py)에서도 [조건문을 쓴 결 함수](native/tests/stb_score.gy)가 행마다 필터 선택에 쓸 점수를 계산합니다. 직접 연결한 커널과 독립 실행 프로그램은 각각 원본 C 코드와 대조합니다. 일반 반복문은 실행 결과와 오류 위치로 검증하며 `@spec` 적용 범위는 그대로입니다.
+`read_bytes`는 파일을 UTF-8로 해석하지 않고 읽습니다. `byte_slice(file, start, end)`는 끝 위치를 제외한 구간을 빌려 원본의 해당 부분을 직접 바꿀 수 있습니다. `write_bytes_new`는 지정한 구간만 새 파일에 씁니다. 필터가 사용하는 가중치와 지원하는 헤더 크기는 `const` 정수 배열로 선언합니다.
 
-[최적화 조건과 재현 방법](native/docs/changes.md) · [일반 코드와 C 비교](native/bench/memory.py) · [반복문 회귀 검사](native/tests/loops.py)
+`min`과 `max`도 일반 정수 연산과 같은 경로에서 처리합니다. 예를 들어 `total += max(x-y, y-x)`에서 두 입력이 바이트라는 사실을 확인하면 음수 차이를 보존하면서 여러 값을 함께 계산할 수 있습니다. 일반 루프의 검증 범위와 커널의 기계어 계약은 구분합니다.
+
+[입출력·슬라이스·상수 표 검사](native/tests/binary.py) · [메모리와 한도](native/docs/memory.md) · [반복문 검사](native/tests/loops.py)
 
 ## 결로 다시 빌드하기
 
@@ -44,7 +44,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 24에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 25에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 
@@ -119,7 +119,5 @@ cc=./build/gyeol-linux-x64
 소스 전용 묶음에서 시작할 때는 신뢰할 수 있는 결 실행 파일 하나가 필요합니다. 선택적인 대조 컴파일과 테스트, 배포 파일 포장에는 Python을 씁니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64를 지원합니다.
 
 [개발 안내](native/README.md) · [AI용 언어 가이드](native/GPT.md) · [메모리와 모듈](native/docs/memory.md) · [기계어 계약과 ABI](native/docs/kernel-abi.md) · [코드 생성과 검증](native/docs/backend.md) · [재빌드](native/docs/selfhost.md) · [다음 작업](native/docs/next.md)
-
-[커널 예제 묶음](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/Gyeol-0.2.0-preview.25-dev-kernels.zip) · [Preview 24 기준 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/Gyeol-0.2.0-preview.25-dev-from-ba87491.patch) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/SHA256SUMS)
 
 현재 구현과 사용 예제는 [native/](native)에서 찾을 수 있습니다. [Preview 11 소스와 사용법](https://github.com/SakkijarvenPolkka/GyeolNative/blob/224e9d46a66a2ca4c6ead5128ea1999d407cc89c/README-preview11.md), [초기 실험 및 원시 측정 자료](https://github.com/SakkijarvenPolkka/GyeolNative/tree/224e9d46a66a2ca4c6ead5128ea1999d407cc89c/native/docs)는 변경 전 커밋에 보관했습니다.

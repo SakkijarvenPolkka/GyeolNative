@@ -62,6 +62,61 @@ def generate(rng,name,size):
     else: loop='for i in 0..n{'+body+'it+=1;}'
     return 'fn '+name+'(n:i64){'+init+'var it=0;'+loop+show+'}',reference
 
+def extrema(plain):
+    # Independent arguments include repeated and unrelated differences,
+    # negative results, nested selects, aliasing locals and full i64 seeds.
+    cases=[
+        ('dist','max(x-y,y-x)',lambda x,y:abs(x-y)),
+        ('loss','min(y-x,x-y)',lambda x,y:-abs(x-y)),
+        ('clipped','max(min(x-y,73),-27)',lambda x,y:max(min(x-y,73),-27)),
+        ('mix','min(51-y,x-113)',lambda x,y:min(51-y,x-113)),
+        ('bright','max(x,y)',max), ('dark','min(y,x)',min)]
+    src=''.join('fn '+name+'(a,b:[]u8,n,s:i64)->i64{var t=s;for i in 0..n{let x=a[i];let y=b[i];t+='+expr+';}return t;}\n'
+                for name,expr,_ in cases)
+    src+="""
+    fn direct(a,b:[]u8,n:i64)->i64{
+        var t=0;
+        for i in 0..n{t-=max(a[i]-b[i],b[i]-a[i]);}
+        return t;
+    }
+    fn highest(a:[]u8,n,s:i64)->i64{
+        var t=s;for i in 0..n{t=max(a[i],t);}return t;
+    }
+    fn low(a:[]u8,n,s:i64)->i64{
+        var t=s;for i in 0..n{t=min(t,a[i]);}return t;
+    }
+    fn bound(a:[]u8,n,s:i64)->i64{
+        var t=0;for i in 0..n{t+=min(a[i],s);}return t;
+    }
+    fn main(n,s:i64){
+        let a=bytes(n);let b=bytes(n);
+        for i in 0..n{a[i]=i&255;b[i]=(i>>8)&255;}
+        print(highest(a,n,s));print(low(a,n,s));print(bound(a,n,s));print(direct(a,b,n));
+    """+''.join(f'print({name}(a,b,n,s));' for name,_,_ in cases)+'}'
+    out,index=build(cc,src)
+    ref,_=build(plain,src)
+    for name in ['direct','bound']+[name for name,_,_ in cases]:
+        check(index[name]['flags']&4,(name,index[name]))
+    for name in ('highest','low'):
+        check(index[name]['scheduledLoops']==1,(name,index[name]))
+    for i,n in enumerate([*range(34),63,257,65536,65543]):
+        s=[-2**63,2**63-1,-1,0,3,255,256][i%7]
+        pairs=[(k&255,(k>>8)&255) for k in range(n)]
+        xs=[s]+[x for x,y in pairs]
+        expected=[max(xs),min(xs),wrap(sum(min(x,s) for x,y in pairs)),-sum(abs(x-y) for x,y in pairs)]
+        expected+=[wrap(s+sum(fn(x,y) for x,y in pairs)) for _,_,fn in cases]
+        check(run(out,n,s)==run(ref,n,s)==(dump(expected),b''),(n,s,expected,run(out,n,s)))
+    src="""fn touch(b:[]mut u8,x:i64)->i64{b[0]=b[0]*10+x;return x;}
+    fn main(){let b=bytes(1);print(min(touch(b,1),touch(b,2)));print(b[0]);
+    print(max(-9223372036854775808,9223372036854775807));}"""
+    out,_=build(cc,src)
+    check(run(out)==(dump([1,12,2**63-1]),b''))
+    src='fn main(n:i64){let b=bytes(n);print(min(b[n],b[-1]));}'
+    out,_=build(cc,src)
+    ref,_=build(plain,src)
+    trap=run(out,5,code=2)[1]
+    check(trap.startswith(b'R007 ') and trap==run(ref,5,code=2)[1],trap)
+
 def packed_loops(plain):
     # Each function has one loop. A packed prefix must be present in the
     # actual function, and the residual scalar body must keep every tail.
@@ -619,6 +674,7 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     work=Path(name)
     prof=policies(work,dict(plain=['loop'],noHoist=['hoist'],noPromote=['promote'],immutable=['builder'],calls=['inline']))
     byte_loops(prof['plain'])
+    extrema(prof['plain'])
     packed_loops(prof['plain'])
     conditional_loops(prof['plain'])
     control_edges(prof['plain'])

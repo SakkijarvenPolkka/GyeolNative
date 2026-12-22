@@ -1,0 +1,67 @@
+// Convert uncompressed Windows BGR24 or BGRX32 to grayscale in place.
+// The input file stays untouched. Only the three color bytes change.
+const DIB_SIZES = [40,52,56,108,124];
+const BGR_WEIGHTS = [29,150,77];
+
+fn le16(data:[]u8, p:i64)->i64 {
+    return data[p] | (data[p+1] << 8);
+}
+
+fn le32(data:[]u8, p:i64)->i64 {
+    return le16(data,p) | (le16(data,p+2) << 16);
+}
+
+fn grayscale(row:[]mut u8, channels:i64) {
+    var p = 0;
+    while p < array_len(row) {
+        var sum = 128;
+        for c in 0..array_len(BGR_WEIGHTS) {
+            sum += row[p+c] * BGR_WEIGHTS[c];
+        }
+        let gray = sum >> 8;
+        row[p] = gray;
+        row[p+1] = gray;
+        row[p+2] = gray;
+        p += channels;
+    }
+}
+
+fn filter(file:[]mut u8)->bool {
+    let size = array_len(file);
+    if size < 54 || file[0] != 'B' || file[1] != 'M' { return false; }
+    if le32(file,2) != size || le32(file,6) != 0 { return false; }
+    let offset = le32(file,10);
+    let dib = le32(file,14);
+    if !array_contains(DIB_SIZES,dib) || offset < 14+dib || offset > size { return false; }
+    let header = byte_slice(file,14,14+dib);
+    let width = (le32(header,4) << 32) >> 32;
+    let height = (le32(header,8) << 32) >> 32;
+    let bits = le16(header,14);
+    if width <= 0 || height == 0 || le16(header,12) != 1 { return false; }
+    if (bits != 24 && bits != 32) || le32(header,16) != 0 { return false; }
+    // A declared color table must fit before the pixel array.
+    if le32(header,32) > (offset-14-dib)/4 { return false; }
+    let channels = bits/8;
+    let rowBytes = width*channels;
+    let stride = (rowBytes+3) & ~3;
+    let rows = max(height,-height);
+    // Divide before multiplying. Even hostile signed dimensions cannot
+    // overflow the size check. Both row orders use the same filter.
+    if rows > (size-offset)/stride { return false; }
+    let length = rows*stride;
+    let declared = le32(header,20);
+    if declared != 0 && declared != length { return false; }
+    let pixels = byte_slice(file,offset,offset+length);
+    for y in 0..rows {
+        let start = y*stride;
+        grayscale(byte_slice(pixels,start,start+rowBytes),channels);
+    }
+    return true;
+}
+
+fn main(source:str,destination:str) {
+    let file = read_bytes(source);
+    if !filter(file) { print("invalid or unsupported BMP"); return; }
+    if !write_bytes_new(destination,file) { print("destination exists"); return; }
+    print(array_len(file));
+}

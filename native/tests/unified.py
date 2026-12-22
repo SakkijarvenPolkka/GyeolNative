@@ -96,6 +96,24 @@ def pipeline():
     check(invoke([program],work).stdout.strip()==b'181','pipeline')
     check(rows[0]['spec']['inputLaneMasks']==[4,2,1,8],rows)
     base=example.split('fn main')[0]
+    # The checked export receives the selected data pointer and length,
+    # including an unaligned interior window. Reject a count that fits
+    # the owner but exceeds this slice before modifying any byte.
+    window=base+"""fn main(n:i64){
+        let a=bytes(n+8);
+        for i in 0..array_len(a){a[i]=i&255;}
+        let v=byte_slice(a,3,3+n);
+        assert(swap_components(v,n+4)==1);
+        for j in 0..array_len(a){assert(a[j]==(j&255));}
+        assert(swap_components(v,n)==0);
+        for k in 0..array_len(a){print(a[k]);}
+    }"""
+    sliced,checked=mixed(window,{'swap_components':('u8x4',8)})
+    check(checked[0]['hex']==rows[0]['hex'],'unchanged verified kernel')
+    for n in [0,4,12,16,20,32,68,260]:
+        want=[x&255 for x in range(n+8)]
+        for i in range(3,3+n,4): want[i],want[i+2]=want[i+2],want[i]
+        check(list(map(int,invoke([sliced,str(n)],work).stdout.split()))==want,n)
     src=base+"""fn main(n:i64)->i64 {
         let src=bytes(n);
         let dst=bytes(n);
