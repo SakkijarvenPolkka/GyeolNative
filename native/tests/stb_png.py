@@ -111,7 +111,8 @@ def main():
             combined.update(other)
         info = json.loads(run([compiler, 'inspect', score, '--symbols'], check=True, capture_output=True).stdout)
         loops = {f['name']:f['machine']['ir'] for f in info['functions'] if f['name'].startswith('score')}
-        assert loops['score_owned']['flags'] & 4
+        for name in ('score', 'score_owned'):
+            assert loops[name]['flags'] & 4 and loops[name]['scheduledLoops'] == 1, loops[name]
         print(json.dumps({'stbPng':dict(matched=len(files), scores=calls, scoreIR=loops, header=digest,
                                         wrongScoreRejected=True, pngSHA256=combined.hexdigest(),
                                         linkedScores=calls, linkedKernel=exports[0]['symbol'],

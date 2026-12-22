@@ -28,6 +28,21 @@ def expected(n, mode):
         return h
     if mode == 3:
         return n-1
+    cutoff = 64+(n&127)
+    if mode == 5:
+        vals = [x < cutoff for x in vals]
+    if mode == 6:
+        return n
+    if mode == 7:
+        vals = [x & 127 for x in vals]
+        n //= 2
+    if mode == 8:
+        vals = [abs((x+128)%256-128) for x in vals]
+    if mode == 9:
+        vals = [x if x%8 else 0 for x in vals]
+    if mode == 10:
+        vals = [x < cutoff <= y for x,y in zip(vals, vals[1:]+vals[:1])]
+        n -= 1
     return sum(vals)*(n//2048) + sum(vals[:n%2048])
 
 def measure(programs, mode, n, rounds, cycles):
@@ -48,7 +63,10 @@ def measure(programs, mode, n, rounds, cycles):
             raw[name].append([ticks, freq])
     medians = {k:statistics.median(t/f*1000 for t,f in values) for k,values in raw.items()}
     ratios = {k:medians['current']/t for k,t in medians.items() if k!='current'}
-    return dict(expected=target, medianMs=medians, currentOver=ratios, order=order, ticks=raw)
+    quartiles = {k:statistics.quantiles([t/f*1000 for t,f in values], method='inclusive')
+                 for k,values in raw.items()}
+    return dict(expected=target, medianMs=medians, currentOver=ratios, quartilesMs=quartiles,
+                order=order, ticks=raw)
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -89,7 +107,9 @@ def main():
         for name,opts in flags.items():
             command([*cc, '-std=c11','-Wall','-Wextra','-Werror',*opts,
                      root/'bench/memory.c','-o',binary(name)])
-        for mode,key in enumerate(('sum','transform','checksum','find','sumWhile')):
+        cases=('sum','transform','checksum','find','sumWhile','below','whileMiss',
+               'prefixHalf','residual','continue','crossings')
+        for mode,key in enumerate(cases):
             info['results'][key] = measure(programs,mode,args.size,args.rounds,args.cycles)
             print(key, json.dumps(info['results'][key]['medianMs'],sort_keys=True))
         if args.out:

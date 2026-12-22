@@ -22,7 +22,7 @@ def replay(compiler,cases,ranks,work,current):
         assert p.returncode in (0,1) and not p.stderr,(p.returncode,p.stderr[:128])
         return p.returncode,p.stdout.decode('utf8').replace('\r\n','\n'),duration
     status,version,_=run([compiler,'--version'])
-    assert status==0 and version.strip()==('0.2.0-preview.24-dev' if current else '0.2.0-preview.15')
+    assert status==0 and version.strip()==('0.2.0-preview.25-dev' if current else '0.2.0-preview.15')
     def count(text): return len(encode(text,ranks)) if ranks else None
     started=perf_counter_ns()
     rows=[]

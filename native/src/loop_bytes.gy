@@ -12,6 +12,12 @@ const LANE_REG = 2;
 const LANE_BYTE = 0;
 const LANE_INPUT = 1;
 const LANE_WORK = 2;
+const LANE_MASK = 3;
+fn lane_mask(i:i64)->i64 { return get(lane_aux(i)+LANE_MASK); }
+fn lane_index(mask:i64)->i64 {
+    if mask < 0 { return -mask; }
+    return mask;
+}
 fn lane_aux(id:i64)->i64 { return ir_batch(K_REGION_VALUES+id); }
 fn lane_def(id:i64)->i64 {
     if id == 0 { return 0; }
@@ -25,33 +31,66 @@ fn lane_value(i:i64,width:i64,exact:bool)->i64 {
     if exact { _ = put(lane_aux(i)+LANE_BYTE,1); }
     return width;
 }
+fn lane_use(id:i64,at:i64)->i64 {
+    let end:i64 = ir_batch(lane_index(id))+LANE_END;
+    if get(end) < at { return put(end,at); }
+    return 0;
+}
 fn lane_shift(op:i64)->bool { return op == IR_SHL || op == IR_SAR || op == IR_SHR; }
 fn lane_logic(op:i64)->bool { return op == IR_AND || op == IR_OR || op == IR_XOR; }
 
-// A negative definition denotes one carried scalar. It may occur exactly
-// once as an operand of its own final update, with no other observer.
+// All additive updates to a binding share one full-width accumulator.
+// A signed input records whether its byte sum is added or subtracted.
+fn lane_root(def:i64)->i64 { return get(alloc_slot(-def-1)+LOOP_VECTOR); }
+fn lane_term(i:i64,carry:i64,value:i64,subtract:bool)->i64 {
+    let op:i64 = ir_node(i).op;
+    let root:i64 = lane_root(carry);
+    if root == 0 { _ = put(alloc_slot(-carry-1)+LOOP_VECTOR,i); }
+    else if !lane_add(op) || !lane_add(ir_node(root).op) { return 0; }
+    let mask:i64 = lane_mask(i);
+    if mask != 0 {
+        if !lane_add(op) { return 0; }
+        _ = lane_use(mask,i);
+    }
+    _ = lane_use(value,i);
+    _ = put(ir_batch(i)+LANE_DEF,carry);
+    var term:i64 = value;
+    if subtract { term = -value; }
+    _ = put(lane_aux(i)+LANE_INPUT,term);
+    return 16;
+}
 fn lane_fold(i:i64,op:i64,a:i64,b:i64)->i64 {
-    if !lane_logic(op) && op != IR_ADD && op != IR_SUB { return 0; }
+    if !lane_logic(op) && !lane_add(op) { return 0; }
     var carry:i64 = a;
     var value:i64 = b;
     if b < 0 && op != IR_SUB { carry = b; value = a; }
-    if carry >= 0 || !lane_exact(value) || ir_info(i).uses != 1 { return 0; }
+    if carry >= 0 || value <= 0 || ir_info(i).uses != 1 { return 0; }
     let sink:IRInst = ir_node(ir_info(i).last);
     if sink.op != IR_STORE || sink.left != i || sink.data != -carry-1 { return 0; }
-    _ = put(ir_batch(i)+LANE_DEF,carry);
-    _ = put(lane_aux(i)+LANE_INPUT,value);
-    return 16;
+    if lane_exact(value) { return lane_term(i,carry,value,op == IR_SUB); }
+    // Distribute the sign over a private sum or difference. Both source
+    // bytes must be exact. Their sum need not fit in a byte.
+    let inner:IRInst = ir_node(value);
+    let use:IRInfo = ir_info(value);
+    if !lane_add(op) || !lane_add(inner.op) || use.uses != 1 || use.last != i ||
+       lane_mask(i) != lane_mask(value) { return 0; }
+    let x:i64 = lane_def(inner.left);
+    let y:i64 = lane_def(inner.right);
+    if !lane_exact(x) || !lane_exact(y) { return 0; }
+    if lane_term(value,carry,x,op == IR_SUB) == 0 { return 0; }
+    return lane_term(i,carry,y,op != inner.op);
 }
 fn lane_read(i:i64,slot:i64,h:LoopHeader)->i64 {
     let binding:i64 = alloc_slot(slot);
     let prior:i64 = get(binding+LOOP_VECTOR);
     let use:IRInfo = ir_info(i);
     if use.uses == 0 { return 16; }
-    if slot >= h.active {
+    // Locals refer to their defining value. Repeated immutable reads
+    // share a broadcast and keep it alive through the last consumer.
+    if slot >= h.active || (prior > 0 && get(binding+LOOP_WRITTEN) == 0) {
         if prior <= 0 { return 0; }
         _ = put(ir_batch(i)+LANE_DEF,prior);
-        let end:i64 = ir_batch(prior)+LANE_END;
-        if get(end) < use.last { _ = put(end,use.last); }
+        _ = lane_use(prior,use.last);
         return 16;
     }
     if slot == h.counter {
@@ -60,26 +99,178 @@ fn lane_read(i:i64,slot:i64,h:LoopHeader)->i64 {
         _ = put(binding+LOOP_VECTOR,i);
         return lane_value(i,8,false);
     }
-    if get(binding+LOOP_WRITTEN) == 0 { return lane_value(i,16,false); }
-    if prior != 0 || use.uses != 1 || slot_place(slot) < 0 { return 0; }
-    _ = put(binding+LOOP_VECTOR,i);
+    if get(binding+LOOP_WRITTEN) == 0 {
+        _ = put(binding+LOOP_VECTOR,i);
+        return lane_value(i,16,false);
+    }
+    if use.uses != 1 { return 0; }
     _ = put(ir_batch(i)+LANE_DEF,-slot-1);
     return 16;
+}
+
+// A packed comparison must see both original operands. Invariant scalar
+// parameters are checked once before truncation. Saturating unsigned
+// subtraction is zero exactly when its first operand is at most its second.
+fn lane_comparable(id:i64,h:LoopHeader)->bool {
+    if id <= 0 { return false; }
+    if lane_exact(id) { return true; }
+    let q:IRInst = ir_node(id);
+    if q.op != IR_READ || q.data == h.counter || q.data >= h.active ||
+       get(alloc_slot(q.data)+LOOP_WRITTEN) != 0 { return false; }
+    _ = put(lane_aux(id)+LANE_INPUT,1);
+    _ = put(lane_aux(id)+LANE_BYTE,1);
+    return true;
+}
+fn lane_swap(op:i64)->bool { return op == IR_LT || op == IR_GE; }
+
+// A signed mask names the comparison or its complement. Zero is
+// unconditional. An unreachable ID marks code left to scalar replay.
+fn lane_mark(start:i64,end:i64,mask:i64)->i64 {
+    var i:i64 = start;
+    while i < end {
+        if lane_mask(i) != N_IR_INSTRUCTIONS { _ = put(lane_aux(i)+LANE_MASK,mask); }
+        i = i+1;
+    }
+    return 16;
+}
+// Conditions with a common destination form a mask for the next test.
+// Only pure, guarded reads can be speculated across the skipped edge.
+// A different destination or an intervening effect ends the chain.
+fn lane_chain(i:i64,q:IRInst,mask:i64)->bool {
+    var next:i64 = i+1;
+    while next < q.data {
+        let t:IRInst = ir_node(next);
+        if t.op == IR_ST || t.op == IR_STORE || t.op == IR_BIND { return false; }
+        if loop_control(t.op) {
+            if q.op == IR_TEST {
+                if t.op != IR_TEST || t.data != q.data { return false; }
+            } else if !((t.op == IR_BR && q.data == t.data) ||
+                        (t.op == IR_TEST && q.data == next+1)) { return false; }
+            if lane_mask(next) != 0 { return false; }
+            var active:i64 = mask;
+            if q.op == IR_BR { active = -active; }
+            _ = put(lane_aux(next)+LANE_MASK,active);
+            _ = put(lane_aux(next)+LANE_WORK,q.op);
+            _ = lane_use(active,next);
+            return true;
+        }
+        next = next+1;
+    }
+    return false;
+}
+fn lane_split(i:i64,q:IRInst,h:LoopHeader,committed:bool)->i64 {
+    let cond:i64 = lane_def(q.left);
+    if cond <= 0 { return 0; }
+    let op:i64 = ir_node(cond).op;
+    if !ir_compare(op) { return 0; }
+    var mask:i64 = cond;
+    if op == IR_NE || op == IR_LT || op == IR_GT { mask = -mask; }
+    let link:i64 = get(lane_aux(i)+LANE_WORK);
+    if lane_mask(i) != 0 {
+        if link == 0 { return 0; }
+        // OR is the complement of the AND of the complemented operands.
+        if link == IR_BR { mask = -mask; }
+        _ = put(lane_aux(i)+LANE_INPUT,mask);
+        _ = put(lane_aux(i)+LANE_WORK,0);
+        _ = lane_value(i,16,false);
+        if lane_mask(i) < 0 && mask < 0 { mask = -i; } else { mask = i; }
+        if link == IR_BR { mask = -mask; }
+    }
+    if lane_chain(i,q,mask) { return 16; }
+    if q.op == IR_BR { return 0; }
+    let stop:i64 = q.data;
+    let last:IRInst = ir_node(stop-1);
+    if exit_arm(i,stop) {
+        _ = lane_mark(i+1,stop,N_IR_INSTRUCTIONS);
+        if last.op == IR_JMP && last.data == LOOP_CONTINUE {
+            if stop != i+2 { return 0; }
+            return lane_mark(stop,h.count+1,-mask);
+        }
+        // Bail out before committing any part of a matching group. An
+        // earlier store or recurrence cannot be undone by scalar replay.
+        if committed { return 0; }
+        _ = put(lane_aux(i)+LANE_WORK,mask);
+        return 16;
+    }
+    if last.op == IR_JMP && last.data > 0 {
+        _ = lane_mark(i+1,stop-1,mask);
+        _ = lane_mark(stop-1,stop,N_IR_INSTRUCTIONS);
+        return lane_mark(stop,last.data,-mask);
+    }
+    if ir_node(stop).op != IR_JOIN { return 0; }
+    return lane_mark(i+1,stop,mask);
+}
+
+// On a selected arm the comparison may narrow a byte definition. Facts
+// refer to the same value ID, never to another load at a similar address.
+// Only a masked fold can consume this fact outside the defining arm.
+struct LaneRange { low:i64, high:i64 }
+fn lane_range(id:i64,mask:i64)->LaneRange {
+    let q:IRInst = ir_node(id);
+    if q.op == IR_CONST && q.data >= 0 && q.data <= 65535 { return LaneRange(q.data,q.data); }
+    if !lane_exact(id) { return LaneRange(1,0); }
+    let byte:LaneRange = LaneRange(0,255);
+    if mask == 0 { return byte; }
+    let test:IRInst = ir_node(lane_index(mask));
+    if !ir_compare(test.op) { return byte; }
+    var a:i64 = lane_def(test.left);
+    var b:i64 = lane_def(test.right);
+    if lane_swap(test.op) { a = lane_def(test.right); b = lane_def(test.left); }
+    if id != a && id != b { return byte; }
+    var other:i64 = a;
+    if id == a { other = b; }
+    if !byte_literal(other) { return byte; }
+    let bound:i64 = ir_node(other).data;
+    if test.op == IR_EQ || test.op == IR_NE {
+        if mask > 0 { return LaneRange(bound,bound); }
+        return byte;
+    }
+    // The raw ordered mask is a <= b, the complement is a > b.
+    if mask < 0 {
+        if id == a { return LaneRange(bound+1,255); }
+        return LaneRange(0,bound-1);
+    }
+    if id == a { return LaneRange(0,bound); }
+    return LaneRange(bound,255);
+}
+fn lane_fits(op:i64,a:i64,b:i64,mask:i64)->bool {
+    let x:LaneRange = lane_range(a,mask);
+    let y:LaneRange = lane_range(b,mask);
+    if x.high < x.low || y.high < y.low { return false; }
+    if op == IR_SUB {
+        if x.low >= y.high && x.high-y.low <= 255 { return true; }
+        if mask == 0 || !lane_exact(a) || !lane_exact(b) { return false; }
+        let q:IRInst = ir_node(lane_index(mask));
+        if q.op < IR_LT || q.op > IR_GE { return false; }
+        // The predicate compares the same byte definitions. On the
+        // selected edge the minuend is at least the subtrahend.
+        if (mask < 0) != lane_swap(q.op) { return lane_def(q.left) == a && lane_def(q.right) == b; }
+        return lane_def(q.left) == b && lane_def(q.right) == a;
+    }
+    if op == IR_ADD { return x.high+y.high <= 255; }
+    return x.high*y.high <= 255;
 }
 
 // Lower integer arithmetic modulo the lane width only when all observable
 // results fit in a byte. Right shifts can expose discarded bits, so their
 // inputs must be exact or have all sixteen original low bits available.
-fn lane_instruction(i:i64,q:IRInst,h:LoopHeader)->i64 {
+fn lane_instruction(i:i64,q:IRInst,h:LoopHeader,committed:bool)->i64 {
     let p:i64 = ir_batch(i);
     _ = put(p+LANE_DEF,0);
     _ = put(lane_aux(i)+LANE_BYTE,0);
+    _ = put(lane_aux(i)+LANE_INPUT,0);
+    let guard:i64 = lane_mask(i);
+    if guard == N_IR_INSTRUCTIONS || q.op == IR_JOIN { return 16; }
+    if q.op == IR_TEST || q.op == IR_BR { return lane_split(i,q,h,committed); }
+    if loop_control(q.op) { return 0; }
+    if guard != 0 && q.op == IR_STORE && q.data >= h.active { return 0; }
     if byte_slice(q.ty) {
         if q.op == IR_READ { return 16; }
-        if !loop_access(q.op) || !loop_index(q.right,h) || ir_place(q.left) < 0 { return 0; }
+        if !loop_access(q.op) || ir_place(q.left) < 0 { return 0; }
         _ = put(alloc_slot(ir_node(q.left).data)+LOOP_VECTOR,i);
         if q.op == IR_LD { return lane_value(i,16,true); }
         if !lane_exact(lane_def(q.data)) { return 0; }
+        if guard != 0 { _ = lane_use(guard,i); }
         return 16;
     }
     if q.op == IR_READ { return lane_read(i,q.data,h); }
@@ -98,6 +289,10 @@ fn lane_instruction(i:i64,q:IRInst,h:LoopHeader)->i64 {
         } else if q.op != IR_STORE || a != -q.data-1 || ir_node(q.left).op == IR_READ { return 0; }
         return 16;
     }
+    if ir_compare(q.op) && q.ty == IR_I64 {
+        if !lane_comparable(a,h) || !lane_comparable(b,h) { return 0; }
+        return lane_value(i,16,false);
+    }
     if a < 0 || b < 0 { return lane_fold(i,q.op,a,b); }
     if a == 0 { return 0; }
     if lane_shift(q.op) {
@@ -111,16 +306,90 @@ fn lane_instruction(i:i64,q:IRInst,h:LoopHeader)->i64 {
     if b == 0 { return 0; }
     if q.op == IR_AND { return lane_value(i,16,lane_exact(a) || lane_exact(b)); }
     if q.op == IR_XOR || q.op == IR_OR { return lane_value(i,16,lane_exact(a) && lane_exact(b)); }
-    if q.op == IR_ADD || q.op == IR_SUB || q.op == IR_MUL { return lane_value(i,8,false); }
+    if lane_add(q.op) { return lane_value(i,16,lane_fits(q.op,a,b,guard)); }
+    if q.op == IR_MUL { return lane_value(i,8,lane_fits(q.op,a,b,guard)); }
     return 0;
+}
+// A single-use counter +/- literal becomes an x86 displacement. Mark
+// only its private definitions as having no work in the packed body.
+// Scalar replay still evaluates the original full-width expression.
+fn lane_offset(id:i64,h:LoopHeader)->i64 {
+    if loop_index(id,h) { return 0; }
+    let q:IRInst = ir_node(id);
+    if !lane_add(q.op) || ir_info(id).uses != 1 { return K_INVALID_ROW; }
+    var index:i64 = q.left;
+    var delta:i64 = q.right;
+    if q.op == IR_ADD && loop_index(delta,h) { index = q.right; delta = q.left; }
+    let c:IRInst = ir_node(delta);
+    if !loop_index(index,h) || c.op != IR_CONST ||
+       ir_info(index).uses != 1 || ir_info(delta).uses != 1 { return K_INVALID_ROW; }
+    var d:i64 = c.data;
+    if q.op == IR_SUB { d = -d; }
+    if d < -2147483647 || !x64_wide(d+8) || !x64_wide(d) { return K_INVALID_ROW; }
+    _ = put(lane_aux(index)+LANE_MASK,N_IR_INSTRUCTIONS);
+    _ = put(lane_aux(delta)+LANE_MASK,N_IR_INSTRUCTIONS);
+    _ = put(lane_aux(id)+LANE_MASK,N_IR_INSTRUCTIONS);
+    return d;
+}
+
+// An upper-bound test i+d < bound is true throughout a prefix ending
+// at most at limit-d when bound >= limit. Prove the latter at entry.
+// A skipped short-circuit term still runs exactly as written in the tail.
+fn lane_bound(i:i64,q:IRInst,h:LoopHeader)->i64 {
+    if ir_node(q.data).op != IR_JOIN || ir_node(q.data-1).op == IR_JMP { return 0; }
+    let cmp:IRInst = ir_node(q.left);
+    if cmp.op < IR_LT || cmp.op > IR_GE || ir_info(q.left).uses != 1 { return 0; }
+    var index:i64 = cmp.left;
+    var bound:i64 = cmp.right;
+    if cmp.op == IR_GT || cmp.op == IR_GE { index = cmp.right; bound = cmp.left; }
+    let b:IRInst = ir_node(bound);
+    if b.op == IR_READ {
+        if b.data >= h.active || get(alloc_slot(b.data)+LOOP_WRITTEN) != 0 { return 0; }
+    } else if b.op != IR_LENGTH || ir_place(b.left) < 0 { return 0; }
+    if ir_info(bound).uses != 1 || ir_info(index).uses != 1 { return 0; }
+    let d:i64 = lane_offset(index,h);
+    if d == K_INVALID_ROW { return 0; }
+    _ = put(lane_aux(index)+LANE_MASK,N_IR_INSTRUCTIONS);
+    _ = put(lane_aux(bound)+LANE_MASK,N_IR_INSTRUCTIONS);
+    _ = put(lane_aux(q.left)+LANE_MASK,N_IR_INSTRUCTIONS);
+    _ = put(lane_aux(q.left)+LANE_WORK,bound);
+    _ = put(lane_aux(i)+LANE_MASK,N_IR_INSTRUCTIONS);
+    return d;
+}
+fn lane_window(h:LoopHeader)->LaneRange {
+    var low:i64 = 0;
+    var high:i64 = 0;
+    var writes:bool = false;
+    var i:i64 = 1;
+    while i <= h.count {
+        _ = put(lane_aux(i)+LANE_WORK,0);
+        _ = put(lane_aux(i)+LANE_MASK,0);
+        let q:IRInst = ir_node(i);
+        var d:i64 = 0;
+        if loop_access(q.op) {
+            d = lane_offset(q.right,h);
+            if d == K_INVALID_ROW { return LaneRange(1,0); }
+            if q.op == IR_ST { writes = true; }
+            _ = put(lane_aux(i)+LANE_WORK,d);
+        } else if q.op == IR_TEST { d = lane_bound(i,q,h); }
+        if d < low { low = d; }
+        if d > high { high = d; }
+        i = i+1;
+    }
+    // A write may alias the next iteration's read. Keep the scalar
+    // schedule unless every access uses the unshifted counter.
+    if writes && (low != 0 || high != 0) { return LaneRange(1,0); }
+    return LaneRange(low,high);
 }
 fn lane_width(h:LoopHeader)->i64 {
     if slot_place(h.counter) < 0 || slot_place(h.limit) < 0 { return 0; }
+    var committed:bool = false;
     var width:i64 = 16;
     var i:i64 = 1;
     while i <= h.count {
         let q:IRInst = ir_node(i);
-        let n:i64 = lane_instruction(i,q,h);
+        let n:i64 = lane_instruction(i,q,h,committed);
+        if q.op == IR_ST || (q.op == IR_STORE && q.data < h.active) { committed = true; }
         if n == 0 { return 0; }
         if n < width { width = n; }
         i = i+1;
@@ -131,23 +400,26 @@ fn lane_width(h:LoopHeader)->i64 {
 // Use the same interval allocator as the scalar schedule. Constants can
 // be rematerialized if holding all of them across the backedge costs too
 // much. A failed placement leaves the scalar loop untouched.
-struct LaneMap { width:i64, index:i64, stride:i64, hoist:bool, mask:i64 }
+struct LaneMap { width:i64, index:i64, stride:i64, pinned:i64, mask:i64 }
 fn lane_pick(mask:i64,start:i64,end:i64)->i64 {
     return alloc_pick(xmm_file(),mask,LiveSpan(start,end,0,0));
 }
-fn lane_fixed(q:IRInst,hoist:bool)->bool {
-    return hoist && (q.op == IR_CONST || q.op == IR_READ);
+fn lane_fixed(q:IRInst)->bool {
+    return q.op == IR_CONST || q.op == IR_READ;
 }
 fn lane_add(op:i64)->bool { return op == IR_ADD || op == IR_SUB; }
-fn lane_place(h:LoopHeader,n:i64,hoist:bool)->LaneMap {
-    let failed:LaneMap = LaneMap(0,0,0,false,0);
+fn lane_place(h:LoopHeader,n:i64,budget:i64)->LaneMap {
+    let failed:LaneMap = LaneMap(0,0,0,0,0);
+    var available:i64 = budget;
+    var pinned:i64 = 0;
     _ = alloc_clear(xmm_file());
     var mask:i64 = (1 << K_LEAF_XMM)-1;
     var i:i64 = 1;
     while i <= h.count {
         let op:i64 = ir_node(i).op;
-        // Unsigned widening and PSADBW share one zero vector.
-        if (op == IR_LD && n == 8) || (lane_def(i) < 0 && op != IR_READ) { mask = mask & ~1; }
+        // Widening, ordered comparison and PSADBW share one zero vector.
+        if (op == IR_LD && n == 8) || (lane_def(i) < 0 && op != IR_READ) ||
+           (op >= IR_LT && op <= IR_GE) { mask = mask & ~1; }
         i = i+1;
     }
     let end:i64 = h.count+1;
@@ -164,7 +436,9 @@ fn lane_place(h:LoopHeader,n:i64,hoist:bool)->LaneMap {
         let def:i64 = lane_def(i);
         var r:i64 = -1;
         if def == i && q.op == IR_READ && q.data == h.counter { r = index; }
-        else if (def < 0 && q.op != IR_READ) || (def == i && lane_fixed(q,hoist)) {
+        else if def < 0 && q.op != IR_READ && lane_root(def) != i { r = lane_reg(lane_root(def)); }
+        else if (def < 0 && q.op != IR_READ) || (def == i && available > 0 && lane_fixed(q)) {
+            if def == i { available = available-1; pinned = i; }
             r = lane_pick(mask,0,end);
             if r < 0 { return failed; }
         }
@@ -177,173 +451,63 @@ fn lane_place(h:LoopHeader,n:i64,hoist:bool)->LaneMap {
         let def:i64 = lane_def(i);
         if def == i && lane_reg(i) < 0 {
             var allow:i64 = mask;
-            if q.op == IR_SUB && lane_def(q.left) != lane_def(q.right) {
-                allow = allow & ~(1 << lane_reg(lane_def(q.right)));
+            if (q.op == IR_SUB || q.op >= IR_LT && q.op <= IR_GE) && lane_def(q.left) != lane_def(q.right) {
+                var rhs:i64 = q.right;
+                if lane_swap(q.op) { rhs = q.left; }
+                allow = allow & ~(1 << lane_reg(lane_def(rhs)));
+            }
+            if q.op == IR_TEST || q.op == IR_BR {
+                let a:i64 = lane_mask(i);
+                let b:i64 = get(lane_aux(i)+LANE_INPUT);
+                if a < 0 && b > 0 { allow = allow & ~(1 << lane_reg(b)); }
+                if b < 0 && a > 0 { allow = allow & ~(1 << lane_reg(a)); }
             }
             let r:i64 = lane_pick(allow,i,get(ir_batch(i)+LANE_END));
             if r < 0 { return failed; }
             _ = put(ir_batch(i)+LANE_REG,r);
         }
-        if (q.op == IR_ST && n == 8) || (def < 0 && lane_add(q.op)) {
+        let gate:i64 = lane_mask(i);
+        if (q.op == IR_ST && (n == 8 || gate != 0) && gate != N_IR_INSTRUCTIONS) || (def < 0 && lane_add(q.op)) {
             // PACKUSWB and PSADBW destroy their operand. Reuse a dying
             // value, or require a scratch if it must survive the fold.
-            var value:i64 = get(lane_aux(i)+LANE_INPUT);
+            var value:i64 = lane_index(get(lane_aux(i)+LANE_INPUT));
             if q.op == IR_ST { value = lane_def(q.data); }
             var work:i64 = lane_reg(value);
+            if q.op == IR_ST && gate != 0 {
+                // The destination bytes remain live through the select.
+                let free:i64 = mask & ~(1 << work) & ~(1 << lane_reg(lane_index(gate)));
+                let old:i64 = lane_pick(free,i,i+1);
+                if old < 0 { return failed; }
+                _ = put(ir_batch(i)+LANE_REG,old);
+            }
+            if gate != 0 && get(xmm_binding(work)) > i { work = lane_reg(lane_index(gate)); }
             if get(xmm_binding(work)) > i { work = lane_pick(mask,i,i+1); }
             if work < 0 { return failed; }
             _ = put(lane_aux(i)+LANE_WORK,work);
         }
         i = i+1;
     }
-    return LaneMap(n,index,stride,hoist,mask);
-}
-
-fn lane_move(dst:i64,src:i64)->i64 {
-    if dst == src { return 0; }
-    return vector_emit(BUF_MOVE,dst,src,0);
-}
-fn lane_splat(dst:i64,q:IRInst,n:i64)->i64 {
-    if q.op == IR_CONST {
-        var bits:i64 = q.data & 65535;
-        if n == 16 { bits = (bits & 255)*257; }
-        return x64_simd(BufferOp(BUF_BROADCAST,dst,0,bits));
-    }
-    _ = move_word(0,slot_place(q.data),true);
-    if n == 16 {
-        _ = integer_imm(IR_AND,0,255);
-        _ = integer_imm(IR_MUL,0,257);
-    }
-    _ = x64_ext(0x66,0,0x6e,0xc0+8*dst); // movd
-    _ = x64_simd(BufferOp(BUF_PSHUFLW,dst,dst,0));
-    _ = x64_ext(0x66,0,0x70,0xc0+9*dst); // pshufd
-    return x64_byte(0);
-}
-fn lane_offsets(dst:i64,start:i64)->i64 {
-    var bits:i64 = 0;
-    var i:i64 = 0;
-    while i < 4 {
-        bits = bits | ((start+i) << (16*i));
-        i = i+1;
-    }
-    _ = x64_movabs(0,bits);
-    return x64_ext(0x66,0x48,0x6e,0xc0+8*dst);
-}
-fn lane_begin(h:LoopHeader,m:LaneMap)->i64 {
-    if (m.mask & 1) == 0 { _ = vector_emit(BUF_PXOR,0,0,0); }
-    if m.index >= 0 {
-        _ = lane_offsets(m.index,0);
-        _ = lane_offsets(m.stride,4);
-        _ = x64_ext(0x66,0,0x6c,0xc0+8*m.index+m.stride); // punpcklqdq
-        _ = lane_splat(m.stride,IRInst(IR_READ,0,0,h.counter,IR_I64),m.width);
-        _ = vector_emit(BUF_PADDW,m.index,m.stride,0);
-        _ = x64_simd(BufferOp(BUF_BROADCAST,m.stride,0,m.width));
-    }
-    var i:i64 = 1;
-    while i <= h.count {
-        let q:IRInst = ir_node(i);
-        let r:i64 = lane_reg(i);
-        if lane_def(i) < 0 && q.op != IR_READ {
-            var clear:i64 = BUF_PXOR;
-            if q.op == IR_AND { clear = BUF_PCMPEQW; }
-            _ = vector_emit(clear,r,r,0);
-        } else if lane_def(i) == i && r != m.index && lane_fixed(q,m.hoist) {
-            _ = lane_splat(r,q,m.width);
-        }
-        i = i+1;
-    }
-    return 0;
-}
-
-fn lane_op(op:i64)->i64 {
-    if op == IR_AND { return BUF_PAND; }
-    if op == IR_OR { return BUF_POR; }
-    if op == IR_XOR { return BUF_PXOR; }
-    if op == IR_MUL { return BUF_PMULLW; }
-    if op == IR_SUB { return BUF_PSUBW; }
-    if op == IR_ADD { return BUF_PADDW; }
-    return -1;
-}
-fn lane_sum(dst:i64,src:i64)->i64 {
-    return x64_ext(0x66,0,0xd4,0xc0+8*dst+src); // paddq
-}
-fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
-    let def:i64 = lane_def(i);
-    let dst:i64 = lane_reg(i);
-    if loop_access(q.op) {
-        let base:i64 = ir_place(q.left);
-        let index:i64 = slot_place(h.counter);
-        if q.op == IR_LD {
-            _ = x64_vector_memory(false,m.width,dst,base,index,8,1);
-            if m.width == 8 { return x64_simd(BufferOp(BUF_PUNPCKLBW,dst,0,0)); }
-            return 0;
-        }
-        var r:i64 = lane_reg(lane_def(q.data));
-        if m.width == 8 {
-            let scratch:i64 = get(lane_aux(i)+LANE_WORK);
-            _ = lane_move(scratch,r);
-            _ = x64_simd(BufferOp(BUF_PACKUSWB,scratch,scratch,0));
-            r = scratch;
-        }
-        return x64_vector_memory(true,m.width,r,base,index,8,1);
-    }
-    if def == 0 { return 0; }
-    if q.op == IR_CONST || q.op == IR_READ {
-        if def == i && !m.hoist && dst != m.index { return lane_splat(dst,q,m.width); }
-        return 0;
-    }
-    if def < 0 {
-        let src:i64 = lane_reg(get(lane_aux(i)+LANE_INPUT));
-        if lane_logic(q.op) { return vector_emit(lane_op(q.op),dst,src,0); }
-        // PSADBW against zero sums each half independently. For word
-        // lanes the high bytes are proven zero. No narrow partial sum.
-        let work:i64 = get(lane_aux(i)+LANE_WORK);
-        _ = lane_move(work,src);
-        _ = x64_ext(0x66,0,0xf6,0xc0+8*work);
-        return lane_sum(dst,work);
-    }
-    let left:i64 = lane_reg(lane_def(q.left));
-    if lane_shift(q.op) {
-        _ = lane_move(dst,left);
-        var shift:i64 = BUF_PSRLW;
-        if q.op == IR_SHL { shift = BUF_PSLLW; }
-        return vector_emit(shift,dst,0,ir_node(q.right).data & 63);
-    }
-    let right:i64 = lane_reg(lane_def(q.right));
-    if dst == right { return vector_emit(lane_op(q.op),dst,left,0); }
-    _ = lane_move(dst,left);
-    return vector_emit(lane_op(q.op),dst,right,0);
-}
-
-// The original accumulator is combined exactly once, before the scalar
-// tail. XOR, OR and AND must preserve the full i64 seed semantics too.
-fn lane_finish(h:LoopHeader,n:i64)->i64 {
-    var i:i64 = 1;
-    while i <= h.count {
-        let op:i64 = ir_node(i).op;
-        if lane_def(i) < 0 && op != IR_READ {
-            let r:i64 = lane_reg(i);
-            var bytes:i64 = 8;
-            while bytes >= 16/n {
-                _ = lane_move(0,r);
-                _ = x64_ext(0x66,0,0x73,0xd8); // psrldq xmm0,imm
-                _ = x64_byte(bytes);
-                if lane_add(op) { _ = lane_sum(r,0); bytes = 0; }
-                else { _ = vector_emit(lane_op(op),r,0,0); bytes = bytes >> 1; }
-            }
-            _ = x64_ext(0x66,0x48,0x7e,0xc0+8*r); // movq rax,xmm
-            if lane_logic(op) { _ = integer_imm(IR_AND,0,255); }
-            _ = integer_rr(op,slot_place(-lane_def(i)-1),0);
-        }
-        i = i+1;
-    }
-    return 0;
+    return LaneMap(n,index,stride,pinned,mask);
 }
 
 fn lane_plan(h:LoopHeader,n:i64)->LaneMap {
-    let first:LaneMap = lane_place(h,n,true);
-    if first.width != 0 { return first; }
-    return lane_place(h,n,false);
+    // Reduce the number of resident broadcasts one at a time before
+    // giving up. No retry changes the scalar placement or the ABI.
+    var budget:i64 = 0;
+    var i:i64 = 1;
+    while i <= h.count && budget < K_LEAF_XMM {
+        let q:IRInst = ir_node(i);
+        if lane_def(i) == i && lane_fixed(q) && (q.op != IR_READ || q.data != h.counter) {
+            budget = budget+1;
+        }
+        i = i+1;
+    }
+    while budget > 0 {
+        let plan:LaneMap = lane_place(h,n,budget);
+        if plan.width != 0 { return plan; }
+        budget = budget-1;
+    }
+    return lane_place(h,n,0);
 }
 
 // The signed loop entry test ran before this prefix. Require the complete
@@ -353,12 +517,16 @@ fn lane_plan(h:LoopHeader,n:i64)->LaneMap {
 // bounds branch until the scalar entry address is known.
 fn lane_guard(i:i64,h:LoopHeader)->bool {
     let q:IRInst = ir_node(i);
+    if q.op == IR_READ { return get(lane_aux(i)+LANE_INPUT) != 0; }
+    if ir_compare(q.op) { return get(lane_aux(i)+LANE_WORK) != 0; }
     if !loop_access(q.op) { return false; }
     let slot:i64 = ir_node(q.left).data;
     if h.sized && slot == h.limit { return false; }
     return slot != h.extent && get(alloc_slot(slot)+LOOP_VECTOR) == i;
 }
 fn packed_prefix(h:LoopHeader)->i64 {
+    let window:LaneRange = lane_window(h);
+    if window.low > window.high { return 0; }
     let n:i64 = lane_width(h);
     if n == 0 { return 0; }
     let m:LaneMap = lane_plan(h,n);
@@ -369,23 +537,48 @@ fn packed_prefix(h:LoopHeader)->i64 {
     // as scratch, so it can keep this immutable length through the tail test.
     if h.sized { _ = x64_address(KEY_ld,2,limit,0,true); limit = 2; }
     var negative:i64 = 0;
-    if h.extent < 0 {
+    if window.low < 0 {
+        _ = x64_alu(7,counter,-window.low);
+        negative = x64_branch(12);
+    } else if h.extent < 0 {
         _ = x64_rr(133,counter,counter);
         negative = x64_branch(8);
     }
+    var exits:bool = false;
+    var folds:bool = false;
     var i:i64 = 1;
     while i <= h.count {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_TEST && get(lane_aux(i)+LANE_WORK) != 0 { exits = true; }
+        if lane_def(i) < 0 && q.op != IR_READ { folds = true; }
         if lane_guard(i,h) {
-            _ = x64_address(KEY_cmp,limit,ir_place(ir_node(i).left),0,true);
-            _ = put(lane_aux(i)+LANE_INPUT,x64_branch(7));
+            var cc:i64 = 7;
+            if q.op == IR_READ { _ = x64_alu(7,loop_operand(i,0),255); }
+            else if ir_compare(q.op) {
+                let bound:i64 = get(lane_aux(i)+LANE_WORK);
+                let b:IRInst = ir_node(bound);
+                if b.op == IR_LENGTH { _ = x64_address(KEY_cmp,limit,ir_place(b.left),0,true); }
+                else { _ = x64_rr(57,limit,loop_operand(bound,0)); }
+                cc = 15;
+            } else { _ = x64_address(KEY_cmp,limit,ir_place(q.left),0,true); }
+            _ = put(lane_aux(i)+LANE_INPUT,x64_branch(cc));
         }
         i = i+1;
     }
     _ = move_word(10,limit,true);
     _ = integer_rr(IR_SUB,10,counter);
+    var clipped:i64 = 0;
+    if window.high > 0 {
+        _ = integer_imm(IR_SUB,10,window.high);
+        clipped = x64_branch(14);
+    }
     _ = integer_imm(IR_AND,10,-n);
     let short:i64 = x64_branch(4);
     _ = integer_rr(IR_ADD,10,counter);
+    // RCX is outside the scalar pool and unused in a packed group.
+    // A first-group exit must preserve the full-width seed. In
+    // particular, 255 is an AND identity for bytes but not for i64.
+    if exits && folds { _ = move_word(1,counter,true); }
     _ = lane_begin(h,m);
     let entry:i64 = pc();
     i = 1;
@@ -393,14 +586,31 @@ fn packed_prefix(h:LoopHeader)->i64 {
         _ = lane_emit(i,ir_node(i),h,m);
         i = i+1;
     }
-    if m.index >= 0 { _ = vector_emit(BUF_PADDW,m.index,m.stride,0); }
+    if m.index >= 0 { _ = lane_simd(BUF_PADDW,m.index,m.stride,0); }
     _ = integer_imm(IR_ADD,counter,n);
     _ = x64_rr(57,counter,10);
     _ = fix(x64_branch(12),entry);
+    // The induction register still points at the first uncommitted
+    // element. Combine completed groups once, then use the ordinary
+    // scheduled body to resolve the first exit and its original payload.
+    i = 1;
+    while i <= h.count {
+        if ir_node(i).op == IR_TEST && get(lane_aux(i)+LANE_WORK) != 0 {
+            _ = fix(get(lane_aux(i)+LANE_WORK),pc());
+        }
+        i = i+1;
+    }
+    var empty:i64 = 0;
+    if exits && folds {
+        _ = x64_rr(57,counter,1);
+        empty = x64_branch(4);
+    }
     _ = lane_finish(h,n);
     _ = x64_rr(57,counter,limit);
     let done:i64 = x64_branch(4);
     _ = fix(short,pc());
+    if empty != 0 { _ = fix(empty,pc()); }
+    if clipped != 0 { _ = fix(clipped,pc()); }
     if negative != 0 { _ = fix(negative,pc()); }
     i = 1;
     while i <= h.count {

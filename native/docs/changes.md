@@ -1,66 +1,113 @@
-# Preview 24 · Ordinary byte loops
+# Preview 25 · Branches and early exits
 
-## What made summation slow
+## What slowed down a search
 
-Preview 23 already kept the byte sum in registers. For a normal
-`for i in 0..array_len(data)` it removed the per-byte bounds test.
-The generated loop loaded one byte, added it to one running total,
-incremented the index, compared and branched. There was no runtime call.
-Clang 19.1.7 at `-O2` on the Windows test machine used four vector
-accumulators to process sixteen bytes per trip. Disabling vectorization
-alone still left an unrolled C loop. Disabling both optimizations
-reproduced the single-byte loop cost.
+A condition in a loop used to exclude the entire body from scheduling.
+In [the Preview 24 search](https://github.com/SakkijarvenPolkka/GyeolNative/blob/ba8749183b590dd1c148d86a290bb6e3c26c7a65/native/bench/memory.gy),
+`inspect` reported zero scheduled loops. On every miss the generated
+code saved and reloaded the view through the stack, checked the index,
+converted a comparison into 0 or 1, tested it and took a forward jump
+around the return block. The loop then took its backedge.
 
-The source language, calling conventions and proof domains are unchanged.
-For this ordinary function the new compiler uses an unaligned load,
-PSADBW with a zero vector and PADDQ on two independent sums. It combines
-the halves and the caller's original value once, then processes at most
-fifteen remaining bytes with the original scalar code.
+The [same scheduler](../src/loop_ir.gy) now retains forward edges
+across inlining. A sole adjacent branch can consume flags directly.
+An exit block can follow the latch. A miss now falls through to the
+increment. In the scalar search the loop body on Windows is
 
-~~~gy
-fn accumulate(data:[]u8, start:i64)->i64 {
-    var total = start;
-    for i in 0..array_len(data) { total += data[i]; }
-    return total;
-}
+~~~asm
+movzx ebp, byte ptr [rbx+rdi+8]
+cmp   rbp, rsi
+je    found
+add   rdi, 1
+cmp   rdi, r12
+jl    loop
 ~~~
 
-## Applicability
+The [SSE2 pass](../src/loop_bytes.gy) can additionally compare groups
+of bytes, combine compatible predicates and skip groups with no exit.
+The first group containing an exit runs again from its first element
+in the same scalar body. A store or reduction before an exit prevents
+that optimization. Conditional writes preserve inactive bytes. If a
+guard cannot establish safe loads, control returns to the checked
+scalar path before the first group. The [backend guide](backend.md)
+describes exact ranges, alias limits, offset handling and register use.
 
-[The existing scheduler](../src/loop_vector.gy) passes the checked
-loop to [lane selection](../src/loop_bytes.gy). The compiler considers
-integer operations, uses, live ranges and view identities after function
-inlining. It does not depend on a specific source file or formula.
+This release changes no syntax, ABI, instruction set requirement or
+public proof scope. Use `inspect FILE --symbols` to see `scheduledLoops`
+and bit 4 of `machine.ir.flags` for resident vector values or a packed
+prefix. These are static facts about generated code. They do not tell
+whether a particular input took that path. The ordinary scheduler has
+no general `@spec` proof.
 
-* The compiler checks the step and the bound after inlining. A `while`
-  loop with a final unit increment, a strict signed upper bound and no
-  other writes to either bound can use the same code as a `for` loop.
-  The scalar path handles other increments and changes to the limit.
-* Unit-step loops can copy, transform and combine bytes. Independent
-  updates can add, subtract, AND, OR or XOR. The original i64 value can
-  be negative or near a wrap boundary. Intermediate lane operations
-  preserve the bits needed at each observable use. The compiler must
-  establish a byte range before a narrow store or reduction.
-* A view index must be the current counter. Whole views can be identical
-  or disjoint. Memory operations retain source order within a group.
-  An uncertain interval gets a runtime check before the first grouped
-  access. A failed check starts the scalar path at the original index
-  and retains the first failing source position.
-* Offset indexing, an update observed inside the loop, uncertain byte
-  values and excess register pressure can all leave the loop scalar.
-  The checksum and early-exit search in [the comparison](../bench/memory.gy)
-  stay scalar. Their setup can still improve. The [backend guide](backend.md)
-  describes the limits and inspection flags. These ordinary loops do not
-  receive an arithmetic proof from `@spec`.
+## Windows measurements
 
-## View lifetime
+One Windows 11 x64 machine with a Ryzen 7 7735HS ran both release
+compilers and the C programs built with Zig 0.14.1's Clang 19.1.7.
+Each measurement includes initialization of one million bytes and ten
+traversals, after a separate warmup. C allocates storage before the timer.
+The native C build may use the host ISA. Gyeol uses SSE2. All outputs
+were checked against the [independent calculation](../bench/memory.py).
 
-The compiler records actual view uses against the declaration during
-validation. Reusing a name for an unrelated field or in a later scope
-previously kept a dead allocation live and could cause R023. The
-[regression tests](../tests/unified.py) also check that real aliases,
-call arguments and indexed stores still retain their storage. Two live
-views still share the 32 MiB collection budget.
+### Isolating the cost
+
+All five builds used the original Preview 24 source for their language.
+The only match was at the final byte. Two temporary compilers isolated
+the scalar schedule and the placement of terminal blocks. The current
+compiler and both controls emitted identical `fill` and `main` bodies.
+The table gives median milliseconds and the middle half of 30 runs
+per build. Order rotated within each group of five and reversed after
+each group.
+
+| Build | Search body, bytes | Median ms | Q1–Q3 ms |
+|---|---:|---:|---:|
+| Preview 24 | 225 | 12.430 | 12.269–12.880 |
+| Scalar, original order | 166 | 12.383 | 12.213–12.569 |
+| Scalar, exits after latch | 171 | 4.253 | 4.175–4.469 |
+| Preview 25, packed and scalar | 279 | 0.658 | 0.646–0.699 |
+| Clang -O2 | — | 4.495 | 4.377–4.767 |
+
+To reproduce the controls, copy the compiler sources to private build
+directories. In `lane_width`, reject `IR_TEST` and `IR_BR` before calling
+`lane_instruction`. This leaves the scalar schedule and straight-line
+SIMD setup intact. To also disable exit placement, bypass the
+`exit_arm` choice in `loop_body_code` so every instruction goes through
+`loop_step`. Rebuild each compiler and run the [unchanged driver](https://github.com/SakkijarvenPolkka/GyeolNative/tree/ba8749183b590dd1c148d86a290bb6e3c26c7a65/native/bench)
+with arguments `1000000 10 3`. The expected result is 9,999,990.
+
+### Varied workloads
+
+The [Gyeol](../bench/memory.gy) and [C](../bench/memory.c) drivers
+exercise eleven workloads. Each of six builds ran 24 times in rotating
+and reversed order. Values are median milliseconds. The raw report also
+includes C with optimizations disabled and two scalar controls.
+
+| Workload | Preview 24 | Preview 25 | C -O2 |
+|---|---:|---:|---:|
+| Sum | 0.501 | 0.486 | 0.963 |
+| Sum, while | 0.537 | 0.505 | 1.134 |
+| Transform and sum | 2.529 | 2.834 | 2.365 |
+| Sequential checksum | 20.790 | 20.624 | 16.374 |
+| Return at final byte | 16.796 | 1.222 | 4.846 |
+| Count below a threshold | 16.133 | 1.111 | 1.477 |
+| While, no match | 20.706 | 0.723 | 4.402 |
+| Return a sum halfway through | 8.236 | 0.485 | 4.404 |
+| Signed residual magnitudes | 21.860 | 1.415 | 2.723 |
+| Skip selected bytes | 18.423 | 0.667 | 2.105 |
+| Adjacent threshold crossings | 35.377 | 0.938 | 6.594 |
+
+The expanded driver changes layout and setup. The middle half of the
+Preview 25 search timings here was 0.689–1.373 ms. The original driver
+measured 0.646–0.699 ms. In that controlled comparison scheduling and removing
+temporary memory traffic while retaining the exit layout did little. Moving the exit off the miss
+path made the largest scalar difference. Packing then reduced the
+number of comparisons and branches per byte.
+
+A hit near the start can leave no complete group to skip. Short
+inputs can pay the setup cost without saving any iterations. The sequential checksum still
+depends on the previous iteration and ran slower than Clang. Transform
+and sum also had a higher median than Preview 24 on this run. Its
+middle half was 2.415–3.265 ms, overlapping Preview 24's 2.437–3.001 ms.
+Timings are specific to the workload, build, layout and host. No timing threshold controls code selection.
 
 ## External workload
 
@@ -75,43 +122,14 @@ compares the untouched encoder with two builds using the same
   links the original ELF object. The Windows test puts exactly the same
   function bytes in a test-only COFF section. Both check the linked bytes.
 * In the standalone build, the encoder exchanges rows and scores over
-  text pipes. Gyeol checks an ordinary branch-based implementation against
-  the kernel followed by an ordinary byte sum. The former stays scalar.
-  The latter sum runs in groups. The writer uses that result.
+  text pipes. The ordinary read-only conditional loop supplies the score.
+  The test cross-checks it against the kernel followed by a separate byte
+  sum and requires vector code in both ordinary loops.
 
 The test compares 1,080 scores per build and the complete streams for
 24 images. An intentionally wrong score must fail. The temporary
 substitutions test correctness in a real caller. The encoder has no
 upstream changes and this test makes no throughput claim.
-
-## Windows measurement
-
-The test used Windows 11 x64, a Ryzen 7 7735HS and Zig 0.14.1's Clang
-19.1.7. Each program initialized one million bytes and made ten passes.
-Each invocation warmed up once before measuring. The table gives the
-median elapsed milliseconds across 24 measurements per executable with
-rotating and reversed order. All outputs matched the independent
-calculation. The native C build could use AVX2. Gyeol required only SSE2.
-
-| Workload | Preview 23 | Preview 24 | C -O2 |
-| --- | ---: | ---: | ---: |
-| Sum, original Preview 23 driver | 5.152 | 0.492 | 0.969 |
-| Sum, current driver | 9.250 | 0.821 | 0.977 |
-| Sum with while | 17.152 | 0.700 | 0.942 |
-| Transform and sum | 17.070 | 2.546 | 2.378 |
-| Checksum | 20.831 | 20.163 | 16.355 |
-| Search | 13.915 | 12.475 | 4.573 |
-
-The first row uses the two unchanged [Preview 23 benchmark sources](https://github.com/SakkijarvenPolkka/GyeolNative/tree/1b73f447f4d29d5f5871a40c43310dfcf8f78ce2/native/bench)
-with the same timing harness. C took 2.588 ms without vectorization
-and 5.108 ms with unrolling also disabled. The middle half of the
-Preview 24 timings was 0.471–0.517 ms. Adding the while workload changed
-the driver and code placement. The machine instructions in the hot
-summation loops were unchanged. The current driver had a wider middle
-half of 0.649–1.310 ms. A separate run of that driver measured 1.080 ms
-against 0.961 ms for C. These whole-program timings include initialization.
-The gain over Preview 23 held across the runs. The order relative to C
-varied.
 
 ## Reproduction
 
@@ -121,7 +139,7 @@ to use the system C compiler.
 
 ~~~sh
 python3 -I -B -S tests/loops.py
-python3 -I -B -S bench/memory.py --zig /path/to/zig --previous /path/to/preview23 --cycles 4 --out build/memory.json
+python3 -I -B -S bench/memory.py --zig /path/to/zig --previous /path/to/preview24 --cycles 4 --out build/memory.json
 ~~~
 
 To repeat the optional integration, download the pinned upstream header
@@ -135,9 +153,10 @@ python3 -I -B -S tests/stb_png.py build/stb_image_write.h
 [The loop tests](../tests/loops.py) compare the executable with an
 independent calculation and an unscheduled compiler. They check signed
 seeds, unaligned starts, view aliases, tails, the 16-bit index wrap,
-traps, excluded dependences and the presence of packed instructions.
-The [release evidence](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/verification.json)
+first hits in each lane, competing exits, short-circuit traps, conditional
+stores, unsupported dependences and the presence of packed instructions.
+The [release evidence](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.25-dev/verification.json)
 records raw ticks, flags, rebuild hashes, platform checks and omissions.
 
-See the [previous release](https://github.com/SakkijarvenPolkka/GyeolNative/blob/1b73f447f4d29d5f5871a40c43310dfcf8f78ce2/native/docs/changes.md)
-for compiler source changes and the PNG integration procedure.
+See the [previous release](https://github.com/SakkijarvenPolkka/GyeolNative/blob/ba8749183b590dd1c148d86a290bb6e3c26c7a65/native/docs/changes.md)
+for the original straight-line byte optimizer and the lifetime change.

@@ -1,4 +1,4 @@
-# 결 / Gyeol 0.2.0-preview.24-dev · GPT
+# 결 / Gyeol 0.2.0-preview.25-dev · GPT
 
 Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 

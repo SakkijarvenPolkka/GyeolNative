@@ -23,15 +23,23 @@ are independent of optimized IR. See [the scope of each check](kernel-abi.md).
 
 [Control flow](../src/ir_flow.gy) records structured branches and
 natural loops. Each block has an instruction interval, two successors,
-enclosing loop and depth. A loop that is scheduled must have a checked
-header, a straight-line body, a latch with a backedge to that header,
-and an exit. Byte-view operations can participate in such a schedule.
-Unknown effects, unsupported calls and early exits prevent whole-body
-scheduling. A scheduled bounds check keeps the original trap site.
-An unsupported expression can still have safe optimizations in its
-subexpressions. The remaining control flow uses the same selector as instructions arrive.
-This is a bounded regional representation. It makes no whole-program
-SSA, alias analysis or optimal register allocation claim.
+enclosing loop and depth. Each scheduled loop has a checked header
+and one backedge. The body may contain forward branches, short-circuit
+conditions, joins and exits. An inner loop can have its own schedule.
+Nesting, unknown effects and unsupported calls keep the containing
+region on ordinary checked lowering. Independent expressions there can
+still benefit from the shared selector.
+
+[Replay](../src/loop_ir.gy) resolves control targets separately from
+value IDs. An inline expansion may contribute several instructions or
+simply return one of its operands. A condition consumed by the next
+branch can use the comparison flags directly. A boolean observed as a
+value is materialized. When the true arm terminates, the normal scalar
+path falls through. Terminal code can follow the latch. A `break`
+reaches the loop's writeback, a `continue` reaches the latch and a
+`return` uses the function's normal cleanup and epilogue. An explicit
+`while` update cannot become an implicit increment if a continue can
+skip it. Bounds failures keep the original source location.
 
 ## Data flow and safety
 
@@ -87,38 +95,64 @@ SSA, alias analysis or optimal register allocation claim.
   values still require the 0..255 check. A subsequent load can reuse an
   already checked store to the same view and index bindings. Replay
   forgets the saved definition on any intervening store through another
-  view or a new scalar binding or assignment. This rule applies before
-  the scalar and packed code paths diverge.
-* [Parallel iterations](../src/loop_bytes.gy) use that same schedule,
-  after pure call expansion and scalar placement. A candidate must use
-  the unit-step counter as every byte index, and each observable store
-  or reduction input must fit in one unsigned byte. The compiler follows
-  local definitions and their last uses. Intermediate lane arithmetic
-  preserves low bits. A right shift can expose discarded bits, so its
-  source must retain the needed bits and its effective count is at most
-  eight. A carried scalar has exactly one read and one update with no
-  other observer. Lanes execute the memory operations in source order.
-  Whole views in the current ABI are identical or disjoint. A partial
-  view would require a new overlap proof before this rule could apply.
-* The guarded prefix compares a dynamic start with zero and each unproved
-  bound with its view length. Failure enters the scalar loop at the
-  original index. The prefix consumes complete 16-byte or 8-word groups
-  using unaligned accesses of 16 or 8 bytes. For addition and subtraction
-  PSADBW against zero produces two partial sums. PADDQ combines them
-  without a narrow accumulator. Bitwise folds use AND, OR or XOR. Each
-  fold merges with its original i64 seed once. The same scalar loop
-  finishes any remainder. Register pressure can move constant broadcasts
-  into the body or leave the whole loop scalar. No temporary stack area
-  or ISA extension above SSE2 is required for the prefix.
-* [Allocation](../src/allocator.gy) ranks loop-carried locals by use and
-  preserves suitable existing homes. Cold homes yield to late hot locals.
-  Intermediate values use a linear scan with a bounded spill area.
-  [Scalar emission](../src/loop_scalar.gy) encodes selected register pairs
-  and immediate widths directly. [Vector lowering](../src/loop_vector.gy)
-  gives distinct live-through bindings distinct volatile XMM registers
-  in first-use order. Overlapping vector intervals beyond six registers
-  keep the ordinary path. SIMD wrappers and argument conversion still
-  cost time when a call cannot stay inside a scheduled loop.
+  view, a scalar binding or assignment, or a control edge. This rule
+  applies before scalar and packed code diverge.
+
+## Processing iterations in groups
+
+The [byte planner](../src/loop_bytes.gy) consumes the scalar schedule
+after call expansion. It tracks each definition, last use, exact byte
+range and active lanes. A signed mask ID stands for a predicate or its
+complement. A comparison can narrow a value on the selected arm only.
+For example, `256 - x` fits in a byte when `x` is a byte and the same
+definition is at least 128. A new load through a similar address cannot
+inherit that fact. Conditional writes preserve the other bytes. Compatible
+short-circuit edges can share a mask only when all extra reads are guarded.
+
+* A packed group requires unit stride. Loads can use a fixed displacement
+  from the induction variable. The start must cover the most negative
+  displacement, and the upper end leaves the largest positive displacement
+  for the scalar tail. A bound check used as a condition may disappear only
+  when the prefix implies it. An unproved view length or a scalar comparison
+  parameter outside 0..255 transfers control to the original checked loop.
+* Stores require every access at the original index. Current views are
+  identical or disjoint. Shifted reads combined with stores stay scalar
+  because a previous iteration might have changed their input. Partial
+  views would require overlap analysis before using the same rule.
+* The [SSE2 emitter](../src/loop_vector.gy) works on 16 byte lanes or
+  eight widened lanes. Unsigned saturating subtraction followed by a
+  zero test implements an ordered comparison. Intermediate low bits are
+  sufficient only if the operations that observe them are safe. Shifts
+  that could expose a discarded bit prevent packing.
+* A store or recurrence cannot be rolled back. If one precedes a potential
+  early exit, keep the scalar schedule. Otherwise PMOVMSKB can detect a
+  group containing an exit before committing the group. The induction
+  register still points at its first element. Merge only complete groups
+  and re-enter the scheduled scalar body there. This preserves the first
+  matching branch and any return expression, write or trap it performs.
+  No completed group means the entire original i64 accumulator survives,
+  even for AND with its narrower packed identity.
+* Additive folds share one accumulator per binding. PSADBW forms two sums
+  of unsigned bytes. PADDQ and PSUBQ combine signed contributions without
+  narrowing the seed. A private sum or difference of exact byte inputs
+  can contribute two terms even if the intermediate exceeds 255. Bitwise
+  folds require a single update and no other observer.
+* Placement tries fewer resident broadcasts when the six volatile XMM
+  registers are full. If no legal placement fits, the checked scalar
+  schedule still runs. Ordinary scheduling and packing do not extend
+  [contract verification](kernel-abi.md) to general loops.
+
+## Register allocation
+
+[Allocation](../src/allocator.gy) ranks loop-carried locals by use and
+preserves suitable existing homes. Cold homes yield to late hot locals.
+Intermediate values use a linear scan with a bounded spill area.
+[Scalar emission](../src/loop_scalar.gy) encodes selected register pairs
+and immediate widths directly. [Vector lowering](../src/loop_vector.gy)
+gives distinct live-through bindings distinct volatile XMM registers
+in first-use order. Overlapping vector intervals beyond six registers
+keep the ordinary path. SIMD wrappers and argument conversion still
+cost time when a call cannot stay inside a scheduled loop.
 
 [Strict scalar placement](../src/kernel_alloc.gy) compares legal schedules
 with two tie orders. An inexpensive lower bound can skip an alternative

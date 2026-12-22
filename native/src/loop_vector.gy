@@ -66,55 +66,231 @@ fn write_vectors(header:LoopHeader)->i64 {
     return 0;
 }
 
-// The preheader is guarded. Zero-trip loops must preserve all 64 bits of
-// an original lane. No checked instruction may observe a truncated value
-// unless the corresponding kernel really executed in the source.
-fn emit_schedule(site:i64)->i64 {
-    if get(C_IR_MODE) != 2 { return 0; }
-    let plan:i64 = ir_lookup(site,PLAN_LOOP,false);
-    if plan == 0 || get(plan+4) <= 0 { return 0; }
-    let calls:i64 = get(plan+5);
-    if !replay_loop(get(plan+4)) { return 0; }
-    let header:LoopHeader = loop_header(plan);
-    if get(C_ACTIVE_LOCALS) != header.active || header.resume <= site { return fault(501,0); }
-    if !allocate_loop(header) { return 0; }
-    let skip:i64 = loop_branch(header,0);
-    let preload:i64 = pin_vectors(header);
-    if preload < 0 { return preload; }
-    _ = loop_homes(header,true);
-    var memory:bool = false;
-    var i:i64 = 1;
-    while i <= header.count {
-        if loop_access(ir_node(i).op) { memory = true; }
-        if (loop_flags(i) & LOOP_PREHEADER) != 0 { _ = scalar_inst(i); }
+// Ordinary schedules use the common encoder. The public register-leaf
+// allowlist is a separate policy and excludes some internal operations.
+fn lane_simd(kind:i64,dst:i64,src:i64,imm:i64)->i64 {
+    if x64_simd(BufferOp(kind,dst,src,imm)) < 0 { return x64_byte(-1); }
+    return 0;
+}
+fn lane_move(dst:i64,src:i64)->i64 {
+    if dst == src { return 0; }
+    return lane_simd(BUF_MOVE,dst,src,0);
+}
+fn lane_splat(dst:i64,q:IRInst,n:i64)->i64 {
+    if q.op == IR_CONST {
+        var bits:i64 = q.data & 65535;
+        if n == 16 { bits = (bits & 255)*257; }
+        return lane_simd(BUF_BROADCAST,dst,0,bits);
+    }
+    _ = move_word(0,slot_place(q.data),true);
+    if n == 16 {
+        _ = integer_imm(IR_AND,0,255);
+        _ = integer_imm(IR_MUL,0,257);
+    }
+    _ = x64_ext(0x66,0,0x6e,0xc0+8*dst); // movd
+    _ = lane_simd(BUF_PSHUFLW,dst,dst,0);
+    _ = x64_ext(0x66,0,0x70,0xc0+9*dst); // pshufd
+    return x64_byte(0);
+}
+fn lane_offsets(dst:i64,start:i64)->i64 {
+    var bits:i64 = 0;
+    var i:i64 = 0;
+    while i < 4 {
+        bits = bits | ((start+i) << (16*i));
         i = i+1;
     }
-    var complete:i64 = 0;
-    if memory && header.vectors == 0 && header.advance { complete = packed_prefix(header); }
-    let entry:i64 = pc();
-    i = 1;
-    while i <= header.count {
-        let ins:IRInst = ir_node(i);
-        if ins.op == IR_CALL {
-            let status:i64 = loop_kernel(ins,ir_info(i).site);
-            if status < 0 { return status; }
-        } else {
-            if byte_slice(ins.ty) { _ = view_inst(i,ins,header); }
-            else if ins.ty == 1 && (loop_flags(i) & LOOP_PREHEADER) == 0 { _ = scalar_inst(i); }
+    _ = x64_movabs(0,bits);
+    return x64_ext(0x66,0x48,0x6e,0xc0+8*dst);
+}
+fn lane_begin(h:LoopHeader,m:LaneMap)->i64 {
+    if (m.mask & 1) == 0 { _ = lane_simd(BUF_PXOR,0,0,0); }
+    if m.index >= 0 {
+        _ = lane_offsets(m.index,0);
+        _ = lane_offsets(m.stride,4);
+        _ = x64_ext(0x66,0,0x6c,0xc0+8*m.index+m.stride); // punpcklqdq
+        _ = lane_splat(m.stride,IRInst(IR_READ,0,0,h.counter,IR_I64),m.width);
+        _ = lane_simd(BUF_PADDW,m.index,m.stride,0);
+        _ = lane_simd(BUF_BROADCAST,m.stride,0,m.width);
+    }
+    var i:i64 = 1;
+    while i <= h.count {
+        let q:IRInst = ir_node(i);
+        let r:i64 = lane_reg(i);
+        if lane_def(i) < 0 && lane_root(lane_def(i)) == i {
+            var clear:i64 = BUF_PXOR;
+            if q.op == IR_AND { clear = BUF_PCMPEQW; }
+            _ = lane_simd(clear,r,r,0);
+        } else if lane_def(i) == i && r != m.index && i <= m.pinned && lane_fixed(q) {
+            _ = lane_splat(r,q,m.width);
         }
         i = i+1;
     }
-    _ = loop_branch(header,entry);
-    if complete > 0 { _ = fix(complete,pc()); }
-    _ = loop_homes(header,false);
-    _ = write_vectors(header);
-    _ = fix(skip,pc());
-    _ = put(C_TOKEN_CURSOR,header.resume);
-    _ = ir_note(2,1);
-    _ = ir_note(5,calls);
-    _ = ir_note(4,get(C_IR_MAX_SPILL));
-    let flags:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
-    if header.vectors != 0 || complete > 0 { _ = put(flags,get(flags) | 4); }
-    if get(C_IR_LIFTED) != 0 { _ = put(flags,get(flags) | 8); }
-    return 1;
+    return 0;
+}
+
+fn lane_op(op:i64)->i64 {
+    if op == IR_AND { return BUF_PAND; }
+    if op == IR_OR { return BUF_POR; }
+    if op == IR_XOR { return BUF_PXOR; }
+    if op == IR_MUL { return BUF_PMULLW; }
+    if op == IR_SUB { return BUF_PSUBW; }
+    if op == IR_ADD { return BUF_PADDW; }
+    return -1;
+}
+fn lane_sum(dst:i64,src:i64)->i64 {
+    return x64_ext(0x66,0,0xd4,0xc0+8*dst+src); // paddq
+}
+fn lane_intersect(dst:i64,a:i64,b:i64)->i64 {
+    let x:i64 = lane_reg(lane_index(a));
+    let y:i64 = lane_reg(lane_index(b));
+    // Two complements are kept inverted. With one complement PANDN
+    // destroys the negated operand, so it must precede the positive one.
+    if (a < 0) != (b < 0) {
+        var left:i64 = x;
+        var right:i64 = y;
+        if b < 0 { left = y; right = x; }
+        _ = lane_move(dst,left);
+        return x64_ext(0x66,0,0xdf,0xc0+8*dst+right);
+    }
+    var op:i64 = BUF_PAND;
+    if a < 0 { op = BUF_POR; }
+    if dst == y { return lane_simd(op,dst,x,0); }
+    _ = lane_move(dst,x);
+    return lane_simd(op,dst,y,0);
+}
+// If both inputs are still live, keep the mask and operate on a copy
+// of the value. Saturation against a true byte (255) clears that byte.
+fn lane_select(work:i64,src:i64,mask:i64)->i64 {
+    if mask != 0 && work == lane_reg(lane_index(mask)) {
+        if mask > 0 { return lane_simd(BUF_PAND,work,src,0); }
+        return x64_ext(0x66,0,0xdf,0xc0+8*work+src); // pandn
+    }
+    _ = lane_move(work,src);
+    if mask < 0 { return lane_simd(BUF_PSUBUSB,work,lane_reg(-mask),0); }
+    if mask > 0 { return lane_simd(BUF_PAND,work,lane_reg(mask),0); }
+    return 0;
+}
+fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
+    let def:i64 = lane_def(i);
+    let dst:i64 = lane_reg(i);
+    if lane_mask(i) == N_IR_INSTRUCTIONS { return 0; }
+    if q.op == IR_TEST || q.op == IR_BR {
+        if def == i { _ = lane_intersect(dst,lane_mask(i),get(lane_aux(i)+LANE_INPUT)); }
+        let mask:i64 = get(lane_aux(i)+LANE_WORK);
+        if mask == 0 { return 0; }
+        _ = x64_ext(0x66,0,0xd7,0xc0+lane_reg(lane_index(mask))); // pmovmskb eax,xmm
+        if mask < 0 { _ = x64_alu(7,0,65535); } else { _ = x64_rr(133,0,0); }
+        return put(lane_aux(i)+LANE_WORK,x64_branch(5));
+    }
+    if loop_access(q.op) {
+        let base:i64 = ir_place(q.left);
+        let index:i64 = slot_place(h.counter);
+        if q.op == IR_LD {
+            let disp:i64 = 8+get(lane_aux(i)+LANE_WORK);
+            var mode:i64 = 2;
+            if x64_small(disp) { mode = 1; }
+            _ = x64_vector_memory(false,m.width,dst,base,index,disp,mode);
+            if m.width == 8 { return lane_simd(BUF_PUNPCKLBW,dst,0,0); }
+            return 0;
+        }
+        var r:i64 = lane_reg(lane_def(q.data));
+        let mask:i64 = lane_mask(i);
+        if m.width == 8 || mask != 0 {
+            let work:i64 = get(lane_aux(i)+LANE_WORK);
+            if mask != 0 {
+                _ = x64_vector_memory(false,m.width,dst,base,index,8,1);
+                if m.width == 8 { _ = lane_simd(BUF_PUNPCKLBW,dst,0,0); }
+                _ = lane_select(dst,dst,-mask);
+            }
+            _ = lane_select(work,r,mask);
+            if mask != 0 { _ = lane_simd(BUF_POR,work,dst,0); }
+            if m.width == 8 { _ = lane_simd(BUF_PACKUSWB,work,work,0); }
+            r = work;
+        }
+        return x64_vector_memory(true,m.width,r,base,index,8,1);
+    }
+    if def == 0 { return 0; }
+    if q.op == IR_CONST || q.op == IR_READ {
+        if def == i && i > m.pinned && dst != m.index { return lane_splat(dst,q,m.width); }
+        return 0;
+    }
+    if def < 0 {
+        let term:i64 = get(lane_aux(i)+LANE_INPUT);
+        let src:i64 = lane_reg(lane_index(term));
+        if lane_logic(q.op) { return lane_simd(lane_op(q.op),dst,src,0); }
+        // PSADBW against zero sums each half independently. For word
+        // lanes the high bytes are proven zero. No narrow partial sum.
+        let work:i64 = get(lane_aux(i)+LANE_WORK);
+        _ = lane_select(work,src,lane_mask(i));
+        _ = x64_ext(0x66,0,0xf6,0xc0+8*work);
+        if term < 0 {
+            return x64_ext(0x66,0,0xfb,0xc0+8*dst+work); // psubq
+        }
+        return lane_sum(dst,work);
+    }
+    let left:i64 = lane_reg(lane_def(q.left));
+    if lane_shift(q.op) {
+        _ = lane_move(dst,left);
+        var shift:i64 = BUF_PSRLW;
+        if q.op == IR_SHL { shift = BUF_PSLLW; }
+        return lane_simd(shift,dst,0,ir_node(q.right).data & 63);
+    }
+    let right:i64 = lane_reg(lane_def(q.right));
+    if ir_compare(q.op) {
+        var eq:i64 = 0x74; // pcmpeqb
+        if m.width == 8 { eq = 0x75; }
+        var a:i64 = left;
+        var b:i64 = right;
+        let ordered:bool = q.op >= IR_LT;
+        if lane_swap(q.op) || (!ordered && dst == right) { a = right; b = left; }
+        _ = lane_move(dst,a);
+        if ordered {
+            var sub:i64 = BUF_PSUBUSB;
+            if m.width == 8 { sub = BUF_PSUBUSW; }
+            _ = lane_simd(sub,dst,b,0);
+            b = 0;
+        }
+        return x64_ext(0x66,0,eq,0xc0+8*dst+b);
+    }
+    if m.width == 16 && lane_add(q.op) {
+        var op:i64 = 0xfc; // paddb
+        if q.op == IR_SUB { op = 0xf8; }
+        if dst == right { return x64_ext(0x66,0,op,0xc0+8*dst+left); }
+        _ = lane_move(dst,left);
+        return x64_ext(0x66,0,op,0xc0+8*dst+right);
+    }
+    if dst == right { return lane_simd(lane_op(q.op),dst,left,0); }
+    _ = lane_move(dst,left);
+    return lane_simd(lane_op(q.op),dst,right,0);
+}
+
+// The original accumulator is combined exactly once, before the scalar
+// tail. XOR, OR and AND must preserve the full i64 seed semantics too.
+fn lane_finish(h:LoopHeader,n:i64)->i64 {
+    var i:i64 = 1;
+    while i <= h.count {
+        var op:i64 = ir_node(i).op;
+        if lane_def(i) < 0 && lane_root(lane_def(i)) == i {
+            if op == IR_SUB { op = IR_ADD; }
+            let r:i64 = lane_reg(i);
+            var bytes:i64 = 8;
+            while bytes >= 16/n {
+                _ = lane_move(0,r);
+                _ = x64_ext(0x66,0,0x73,0xd8); // psrldq xmm0,imm
+                _ = x64_byte(bytes);
+                if lane_add(op) { _ = lane_sum(r,0); bytes = 0; }
+                else { _ = lane_simd(lane_op(op),r,0,0); bytes = bytes >> 1; }
+            }
+            _ = x64_ext(0x66,0x48,0x7e,0xc0+8*r); // movq rax,xmm
+            if lane_logic(op) { _ = integer_imm(IR_AND,0,255); }
+            let home:i64 = slot_place(-lane_def(i)-1);
+            if home < 0 {
+                _ = move_word(10,home,true);
+                _ = integer_rr(op,10,0);
+                _ = move_word(home,10,true);
+            } else { _ = integer_rr(op,home,0); }
+        }
+        i = i+1;
+    }
+    return 0;
 }

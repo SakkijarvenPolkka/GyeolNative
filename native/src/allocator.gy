@@ -109,7 +109,7 @@ fn weight_bindings(header:LoopHeader)->i64 {
     while i <= header.count {
         let ins:IRInst = ir_node(i);
         if ins.op == IR_BIND || ins.op == IR_STORE { _ = put(alloc_slot(ins.data)+LOOP_WRITTEN,1); }
-        if ins.ty == 1 || byte_slice(ins.ty) {
+        if loop_word(ins.ty) || byte_slice(ins.ty) {
             if ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE {
                 _ = weight_use(ins.data,scale,i);
             }
@@ -240,7 +240,7 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
     while i > start {
         i = i-1;
         let v:IRValue = ir_value_info(i);
-        if v.fixed == 0 && v.place == 0 && (!loop || (v.ty == IR_I64 && scheduled_result(ir_node(i).op))) {
+        if v.fixed == 0 && v.place == 0 && (!loop || (loop_word(v.ty) && scheduled_result(ir_node(i).op))) {
             if v.born < first || v.born > last || v.last < v.born { return -1; }
             let head:i64 = ir_batch(v.born)+IR_BATCH_HEAD;
             _ = put(ir_batch(i)+IR_BATCH_NEXT,get(head));
@@ -290,7 +290,7 @@ fn scan_values(first:i64,last:i64,policy:RegisterPolicy)->i64 {
 }
 
 fn scheduled_result(op:i64)->bool {
-    return ir_arithmetic(op) || op == IR_LD || op == IR_LENGTH;
+    return ir_arithmetic(op) || ir_compare(op) || op == IR_NOT || op == IR_LD || op == IR_LENGTH;
 }
 
 fn allocate_loop(header:LoopHeader)->bool {
@@ -304,7 +304,7 @@ fn allocate_loop(header:LoopHeader)->bool {
         let q:IRInst = ir_node(i);
         let flags:i64 = ir_batch(i)+IR_BATCH_LIFT;
         _ = put(flags,0);
-        if q.ty == IR_I64 || byte_slice(q.ty) {
+        if loop_word(q.ty) || byte_slice(q.ty) {
             if q.op == IR_CONST { _ = ir_assign(i,IR_IMMEDIATE); }
             if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { _ = ir_assign(i,slot_place(q.data)); }
             if hoist_policy() && loop_invariant(i) {
@@ -322,7 +322,7 @@ fn allocate_loop(header:LoopHeader)->bool {
     i = 1;
     while i <= end {
         let q:IRInst = ir_node(i);
-        if scheduled_result(q.op) && (q.ty == IR_I64 || byte_slice(q.ty)) {
+        if scheduled_result(q.op) && (loop_word(q.ty) || byte_slice(q.ty)) {
             let use:IRInfo = ir_info(i);
             var birth:i64 = i+end;
             var death:i64 = use.last+end;
@@ -332,6 +332,10 @@ fn allocate_loop(header:LoopHeader)->bool {
                 if use.uses == 1 && use.last > i && (loop_flags(use.last) & LOOP_PREHEADER) != 0 { death = use.last; }
             } else if use.uses == 1 && use.last == i+1 && i < end {
                 let consumer:IRInst = ir_node(i+1);
+                // A sole, adjacent branch can consume the flags directly.
+                if (consumer.op == IR_TEST || consumer.op == IR_BR) && (ir_compare(q.op) || q.op == IR_NOT) {
+                    _ = ir_assign(i,LOOP_FLAGS);
+                }
                 if (consumer.op == IR_BIND || consumer.op == IR_STORE) && consumer.left == i {
                     _ = ir_assign(i,slot_place(consumer.data));
                 }

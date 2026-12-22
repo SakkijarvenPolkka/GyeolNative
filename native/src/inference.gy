@@ -220,8 +220,14 @@ fn return_value(tail:bool)->i64 {
     if get(C_TAIL_ENABLED) != 0 {
         _ = put(C_TAIL_PENDING,0);
         if get(C_TAIL_CALL) != 0 { return tail_transfer(); }
-        _ = put(C_TAIL_BASES,get(C_TAIL_BASES)+1);
     }
+    return finish_return();
+}
+
+// All direct returns, including scheduled side exits, restore the same
+// function checkpoints and jump to the same ABI epilogue with RAX live.
+fn finish_return()->i64 {
+    if get(C_TAIL_ENABLED) != 0 { _ = put(C_TAIL_BASES,get(C_TAIL_BASES)+1); }
     _ = function_text_end();
     _ = owner_checkpoint(false);
     _ = fix(x64_branch(-1), get(C_RETURN_TARGET));

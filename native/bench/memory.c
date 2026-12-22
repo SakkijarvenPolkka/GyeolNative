@@ -63,6 +63,53 @@ static int64_t find(const uint8_t *src, size_t n, uint8_t value) {
     return -1;
 }
 
+static int64_t below(const uint8_t *src, size_t n, int64_t limit) {
+    int64_t count = 0;
+    for (size_t i = 0; i < n; ++i) if (src[i] < limit) ++count;
+    return count;
+}
+static int64_t scan(const uint8_t *src, size_t n, int64_t limit) {
+    size_t i = 0;
+    while (i < n) {
+        if (src[i] >= limit) break;
+        ++i;
+    }
+    return (int64_t)i;
+}
+static int64_t prefix(const uint8_t *src, size_t n, int64_t limit) {
+    int64_t z = 0;
+    for (size_t i = 0; i < n; ++i) {
+        int v = src[i];
+        if (v > limit) return z;
+        z += v;
+    }
+    return -1;
+}
+static int64_t residual(const uint8_t *src, size_t n) {
+    int64_t score = 0;
+    for (size_t i = 0; i < n; ++i) {
+        int v = src[i];
+        score += v < 128 ? v : 256-v;
+    }
+    return score;
+}
+static int64_t selected(const uint8_t *src, size_t n) {
+    int64_t z = 0;
+    for (size_t i = 0; i < n; ++i) {
+        int v = src[i];
+        if ((v & 7) == 0) continue;
+        z += v;
+    }
+    return z;
+}
+static int64_t crossings(const uint8_t *src, size_t n, int64_t limit) {
+    int64_t z = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (i+1 < n && src[i] < limit && src[i+1] >= limit) ++z;
+    }
+    return z;
+}
+
 static int64_t run(uint8_t *src, uint8_t *dst, size_t n, int rounds, int mode) {
     memset(src, 0, n);
     for (size_t i = 0; i < n; ++i) src[i] = (uint8_t)((37*i + (i >> 3)) & 255);
@@ -82,10 +129,25 @@ static int64_t run(uint8_t *src, uint8_t *dst, size_t n, int rounds, int mode) {
         for (int r = 0; r < rounds; ++r) total += checksum(src, length);
     } else if (mode == 4) {
         for (int r = 0; r < rounds; ++r) total += sum_while(src, length);
+    } else if (mode == 5) {
+        for (int r = 0; r < rounds; ++r) total += below(src, length, 64+(n&127));
+    } else if (mode == 8) {
+        for (int r = 0; r < rounds; ++r) total += residual(src, length);
+    } else if (mode == 9) {
+        for (int r = 0; r < rounds; ++r) total += selected(src, length);
+    } else if (mode == 10) {
+        for (int r = 0; r < rounds; ++r) total += crossings(src, length, 64+(n&127));
     } else {
         for (size_t i = 0; i < n; ++i) src[i] &= 127;
-        src[n-1] = 255;
-        for (int r = 0; r < rounds; ++r) total += find(src, length, 255);
+        if (mode == 6) {
+            for (int r = 0; r < rounds; ++r) total += scan(src, length, 128);
+        } else if (mode == 7) {
+            src[n/2] = 255;
+            for (int r = 0; r < rounds; ++r) total += prefix(src, length, 127);
+        } else {
+            src[n-1] = 255;
+            for (int r = 0; r < rounds; ++r) total += find(src, length, 255);
+        }
     }
     return total;
 }
@@ -94,7 +156,7 @@ int main(int argc, char **argv) {
     if (argc != 4) return 2;
     size_t n = (size_t)strtoul(argv[1], NULL, 10);
     int rounds = atoi(argv[2]), mode = atoi(argv[3]);
-    if (!n || n > 16000000 || rounds < 1 || rounds > 1000 || mode < 0 || mode > 4) return 2;
+    if (!n || n > 16000000 || rounds < 1 || rounds > 1000 || mode < 0 || mode > 10) return 2;
     uint8_t *src = malloc(n), *dst = mode == 1 ? malloc(n) : NULL;
     if (!src || (mode == 1 && !dst)) return 3;
     volatile int64_t warm = run(src, dst, n, rounds, mode);

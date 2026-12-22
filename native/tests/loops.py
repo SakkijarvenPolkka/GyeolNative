@@ -67,6 +67,11 @@ def packed_loops(plain):
     # actual function, and the residual scalar body must keep every tail.
     reducers=[
         ('plus','z+=b[i];',lambda z,x:z+x),
+        ('repeat','z+=b[i];z+=b[i];',lambda z,x:z+x+x),
+        ('twice','z+=b[i]+b[i];',lambda z,x:z+x+x),
+        ('negative','z+=-b[i];',lambda z,x:z-x),
+        ('diff','z-=b[i]-(b[i]^19);',lambda z,x:z-x+(x^19)),
+        ('mixed','z-=b[i];z+=b[i]^19;',lambda z,x:z-x+(x^19)),
         ('minus','let v=b[i];z=z-v;',lambda z,x:z-x),
         ('swap','z=flip(b[i])+z;',lambda z,x:z+(x^83)),
         ('either','z=b[i]|z;',lambda z,x:z|x),
@@ -146,16 +151,327 @@ def packed_loops(plain):
     # Unsupported dependences or information loss must not set the vector
     # flag. Exercise real values beyond the first 16-bit induction wrap.
     for body in ('z=z*3+b[i];','z=b[i]-z;','z+=b[i];b[i]=z&255;',
-                 'z+=b[i];z+=b[i];','z+=b[i-1];','z+=b[i]+256;',
+                 'z+=b[i];z=z^b[i];','z+=b[i/2];','z+=b[i]+256;',
                  'z+=b[i]^((i>>9)&255);','z+=((b[i]+i)>>4)&255;',
                  'z+=b[i]^(i&255);b[i]=b[i-1];',
-                 'if b[i]==7{return z;}z+=b[i];'):
+                 'z+=b[i];if b[i]==7{return z;}', 'b[i]=0;if b[i]==7{return z;}z+=b[i];'):
         source='fn hold(b:[]mut u8)->i64{var z=7;for i in 1..array_len(b){'+body+'}return z;}'\
                'fn main(n:i64)->i64{let a=bytes(n);for i in 0..n{a[i]=i&255;}return hold(a);}'
         out,index=build(cc,source)
         ref,_=build(plain,source)
         check(not index['hold']['flags']&4,(body,index))
         check(run(out,65703)==run(ref,65703),body)
+
+def conditional_loops(plain):
+    # Check every comparison in both operand orders. A single program
+    # exposes the first hit, a completed prefix, both arms of a reduction
+    # and the live counter after a while break. No timing assertions.
+    from operator import eq,ne,lt,le,gt,ge
+    ops=[('==',eq),('!=',ne),('<',lt),('<=',le),('>',gt),('>=',ge)]
+    src="""fn match(x,y:i64)=x==y
+    fn hold(b:[]mut u8)->i64{var z=7;for i in 1..array_len(b){if b[i]==7{return z;}z+=b[i];}return z;}
+    fn first(a:[]u8,t:i64)->i64{
+        for k in 0..array_len(a){if match(a[k],t){return k;}}return -1;
+    }
+    fn score(a:[]u8,s:i64)->i64{
+        var z=s;
+        for k in 0..array_len(a){let x=a[k];if x<112{z+=x+71;}else{z+=300-x;}}return z;
+    }
+    fn skip(a:[]u8,t,s:i64)->i64{
+        var z=s;for k in 0..array_len(a){if a[k]<=t{continue;}z+=a[k];}return z;
+    }
+    fn competing(a:[]u8,t:i64)->i64{
+        for k in 0..array_len(a){
+            if a[k]==t{return k*2;}if a[k]>217{return k*2+1;}
+        }return -1;
+    }
+    """
+    calls=['hold(a)','first(a,t)','score(a,s)','skip(a,t,s)','competing(a,t)']
+    # The byte identity of AND must never mask a full-width i64 seed
+    # when the very first lane returns. Include a nonzero initial index.
+    for j,op in enumerate('&|^'):
+        src+=f"""
+        fn fold{j}(a:[]u8,t,s:i64)->i64{{
+            var z=s;
+            for k in 2..array_len(a){{if a[k]==t{{break;}}z=z{op}a[k];}}
+            return z;
+        }}
+        """
+        calls.append(f'fold{j}(a,t,s)')
+    for j,(op,_) in enumerate(ops):
+        src+=f"""
+        fn prefix{j}(a:[]u8,t,s:i64)->i64{{
+            var z=s;
+            for k in 0..array_len(a){{let x=a[k]^91;if x{op}t{{return z+k;}}z+=x;}}
+            return z;
+        }}
+        fn update{j}(a:[]u8,t,s:i64)->i64{{
+            var z=s;
+            for k in 0..array_len(a){{let x=a[k];if t{op}x{{z+=x;}}else{{z-=3;}}}}
+            return z;
+        }}
+        fn stop{j}(a:[]u8,t,s:i64)->i64{{
+            var k=0;var z=s;
+            while k<array_len(a){{if a[k]{op}t{{z=k*17;break;}}k+=1;}}
+            return z+k;
+        }}
+        """
+        calls.extend(f'{mode}{j}(a,t,s)' for mode in ('prefix','update','stop'))
+    src+='fn main(n,t,s:i64){let a=bytes(n);for i in 0..n{a[i]=(i*41+(i>>2))&255;}'
+    src+=''.join('print('+c+');' for c in calls)+'}'
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    for call in calls:
+        ir=info[call.split('(')[0]]
+        check(ir['scheduledLoops']==1 and ir['flags']&4,(call,ir))
+    check(info['first']['inlinedCalls']==1,info['first'])
+    report=json.loads(invoke([cc,'inspect',work/'case.gy','--symbols'],work).stdout)
+    raw=out.read_bytes()
+    bounds={f['name']:f['machine']['body'] for f in report['functions']}
+    code=raw[bounds['first']['start']:bounds['first']['end']]
+    check(bytes.fromhex('660f74') in code and bytes.fromhex('660fd7') in code,code.hex())
+    check(bytes.fromhex('0f94c00fb6c04885c0') not in code,code.hex())
+
+    # Force each possible stopping lane, tails, misses, multiple matches,
+    # full-width parameters and overflow of the original seed.
+    inputs=[(49,(i*41+i//4)%256) for i in range(49)]
+    inputs+=[(n,t) for n in (0,1,7,8,9,15,16,17,31,32,33,63,257)
+             for t in (-1,0,103,255,256)]
+    inputs+=[(99,-2**63),(113,2**63-1),(65553,247),(65703,7)]
+    for j,(n,t) in enumerate(inputs):
+        s=[-2**63,2**63-1,7,-1234][j%4]
+        data=[(i*41+i//4)%256 for i in range(n)]
+        pos=next((i for i,x in enumerate(data) if x==t),-1)
+        cut=next((i for i,x in enumerate(data) if i>=1 and x==7),n)
+        dual=next((i*2+int(x!=t) for i,x in enumerate(data) if x==t or x>217),-1)
+        wanted=[7+sum(data[1:cut]),pos,wrap(s+sum(x+71 if x<112 else 300-x for x in data)),
+                wrap(s+sum(x for x in data if x>t)),dual]
+        for op in '&|^':
+            z=s
+            for x in data[2:]:
+                if x==t: break
+                z=calc(z,op,x)
+            wanted.append(z)
+        for _,compare in ops:
+            z=s
+            for k,x in enumerate(data):
+                if compare(x^91,t):
+                    z+=k
+                    break
+                z+=x^91
+            k=next((i for i,x in enumerate(data) if compare(x,t)),n)
+            wanted.extend((wrap(z),wrap(s+sum(x if compare(t,x) else -3 for x in data)),
+                           wrap(s+n) if k==n else k*18))
+        check(run(out,n,t,s)==run(ref,n,t,s)==(dump(wanted),b''),(n,t,s,wanted))
+
+def control_edges(plain):
+    # A branch can skip an invalid read, enter the other arm after a
+    # pure call expanded or take a continue before the written increment.
+    src="""fn match(x,t:i64)=x==t
+    fn windows(a:[]u8,t:i64)->i64{
+        var z=3;let n=array_len(a);
+        for i in 0..n{
+            if i==0 || (i+1<n && match(a[i+1],t)) {continue;}
+            if !(a[i-1]>t || i<3) && a[i]!=t {z+=a[i];}
+            else if a[i]==t {if z>10{return z-i;}else{z+=2;}}
+            else {z-=3;}
+        }return z;
+    }
+    fn advance(a:[]u8,t:i64)->i64{
+        var i=0;var z=0;
+        while i<array_len(a){
+            let v=a[i];if v==t {i+=2;continue;}
+            if i>57 {break;}z+=v;i+=1;
+        }return z+17*i;
+    }
+    fn stores(a:[]mut u8,t:i64){
+        for i in 0..array_len(a){
+            if a[i]>t {a[i]=t;}else if a[i]==t{break;}
+            if a[i]<t {a[i]=a[i]+1;}
+        }
+    }
+    fn main(n,t:i64){
+        let a=bytes(n);for i in 0..n{a[i]=(3*i+1)&15;}
+        print(windows(a,t));print(advance(a,t));
+        stores(a,t);for k in 0..array_len(a){print(a[k]);}
+    }"""
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    for f in ('windows','advance','stores'):
+        check(info[f]['scheduledLoops']==1 and not info[f]['flags']&4,(f,info[f]))
+    for n in (0,1,2,7,16,31,67):
+        for t in (0,1,4,9,15,22):
+            a=[(3*i+1)%16 for i in range(n)]
+            z=3
+            for i,v in enumerate(a):
+                if i==0 or (i+1<n and a[i+1]==t): continue
+                if a[i-1]<=t and i>=3 and v!=t: z+=v
+                elif v==t:
+                    if z>10:
+                        z-=i
+                        break
+                    z+=2
+                else: z-=3
+            i=s=0
+            while i<n:
+                if a[i]==t: i+=2; continue
+                if i>57: break
+                s+=a[i]
+                i+=1
+            for j,x in enumerate(a):
+                if x>t: a[j]=t
+                elif x==t: break
+                if a[j]<t: a[j]+=1
+            check(run(out,n,t)==run(ref,n,t)==(dump([z,s+17*i]+a),b''),(n,t))
+
+    # No work from the matching group may leak into a side exit. Guard
+    # failures must run the original scalar checks at the same source site.
+    src="""fn visit(a:[]u8,b:[]mut u8,lo,t:i64)->i64{
+        var z=13;var i=lo;
+        while i<array_len(a){
+            if a[i]==t {return z+i;}
+            b[i]=a[i];z+=b[i];i+=1;
+        }return z;
+    }
+    fn main(n,m,lo,t:i64)->i64{
+        let a=bytes(n);let b=bytes(m);for j in 0..n{a[j]=j&255;}
+        let v=visit(a,b,lo,t);var z=0;
+        for k in 0..m{z+=b[k];}return v+z*97;
+    }"""
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    check(info['visit']['flags']&4,info)
+    for lo in (0,2):
+        for stop in (2,7,15,16,17,31,32,33,64,65):
+            n=65
+            for m in (stop,n):
+                want=13+98*sum(range(lo,stop))+(stop if stop<n else 0)
+                check(run(out,n,m,lo,stop)==run(ref,n,m,lo,stop)==(dump([want]),b''),(m,lo,stop))
+    for args in ((40,0,0,1),(40,16,0,17),(67,65,-1,0),(67,65,0,66)):
+        err=run(out,*args,code=2)[1]
+        check(err.startswith(b'R007 ') and err==run(ref,*args,code=2)[1],(args,err))
+
+    # The right operand must trap only when it is actually reached.
+    src="""fn main(n,t:i64)->i64{
+        let a=bytes(n);for j in 0..array_len(a){
+            if j==t || a[j+1]!=0 {return j;}
+        }return -1;
+    }"""
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    check(info['main']['scheduledLoops']==1,info)
+    for n in (1,15,16,32):
+        check(run(out,n,n-1)==run(ref,n,n-1)==(dump([n-1]),b''),n)
+        err=run(out,n,n,code=2)[1]
+        check(err.startswith(b'R007 ') and err==run(ref,n,n,code=2)[1],(n,err))
+
+def window_loops(plain):
+    # Compare coalesced true and false edges, offset loads on both sides
+    # and a dynamic bound smaller than the view. The last scalar iteration
+    # distinguishes a skipped read from a real bounds failure.
+    src="""fn back(a:[]u8)->i64{
+        var z=0;for k in 1..array_len(a){z+=a[k-1];}return z;
+    }
+    fn band(a:[]u8,t:i64)->i64{
+        var z=0;for k in 0..array_len(a){
+            let v=a[k];if v>t && v<=241 {z+=v;}else{z-=5;}
+        }return z;
+    }
+    fn sides(a:[]u8,t:i64)->i64{
+        var z=0;var k=3;while k<array_len(a){
+            if a[k-3]==t || a[k]<t{z+=1;}k=k+1;
+        }return z;
+    }
+    fn seek(a:[]u8,t:i64)->i64{
+        for k in 0..array_len(a){if a[k]==t || a[k]>240{return k;}}return -1;
+    }
+    fn ahead(a:[]u8,t,limit:i64)->i64{
+        var z=0;for k in 0..array_len(a){
+            if 5+k<limit && a[k]<t && a[k+5]>=t{z+=1;}
+        }return z;
+    }
+    fn far(a:[]u8,t:i64)->i64{
+        var z=0;for k in 0..array_len(a){
+            if array_len(a)>k+131 && a[131+k]!=t {z+=a[k];}
+        }return z;
+    }
+    fn main(n,t,cap:i64){
+        let a=bytes(n);for i in 0..n{a[i]=(i*53+(i>>3))&255;}
+        print(back(a));print(band(a,t));print(sides(a,t));print(seek(a,t));
+        print(ahead(a,t,cap));print(far(a,t));
+    }"""
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    for f in ('back','band','sides','seek','ahead','far'):
+        check(info[f]['scheduledLoops']==1 and info[f]['flags']&4,(f,info[f]))
+    for n in (0,1,4,7,16,19,20,21,22,31,32,33,65,130,146,147,255,65737):
+        a=[(i*53+i//8)%256 for i in range(n)]
+        for j,t in enumerate((-3,0,53,134,255,2**63-1)):
+            cap=n if j%2 else n-7
+            expected=[sum(a[:-1]),sum(x if t<x<=241 else -5 for x in a),
+                      sum(p==t or x<t for p,x in zip(a,a[3:])),
+                      next((k for k,x in enumerate(a) if x==t or x>240),-1),
+                      sum(a[k]<t<=a[k+5] for k in range(cap-5)),
+                      sum(x for x,y in zip(a,a[131:]) if y!=t)]
+            check(run(out,n,t,cap)==run(ref,n,t,cap)==(dump(expected),b''),(n,t,cap))
+    src="""fn look(a:[]u8,t:i64)->i64{
+        for k in 0..array_len(a){if a[k]==t || a[k+1]==t{return k;}}return -1;
+    }
+    fn main(n,t:i64)=look(bytes(n),t)"""
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    check(info['look']['flags']&4,info)
+    for n in (1,16,17,31,32,33,98):
+        check(run(out,n,0)==run(ref,n,0)==(dump([0]),b''),n)
+        err=run(out,n,1,code=2)[1]
+        check(err.startswith(b'R007 ') and err==run(ref,n,1,code=2)[1],(n,err))
+
+def masked_writes(plain):
+    # Each arm reads the original value. Observe untouched bytes and both
+    # views after a one-sided update, then after a two-sided word update.
+    src="""fn limit(a:[]u8,b:[]mut u8,t:i64){
+        for j in 0..array_len(a){if a[j]<t{b[j]=t;}}
+    }
+    fn split(a:[]u8,b:[]mut u8,t:i64){
+        for j in 0..array_len(a){
+            let v=a[j];if v>=t{b[j]=v>>1;}else{b[j]=v^17;}
+        }
+    }
+    fn distance(a:[]u8,b:[]u8)->i64{
+        var z=5;for j in 0..array_len(a){
+            let x=a[j];let y=b[j];if x>y{z+=x-y;}else{z+=y-x;}
+        }return z;
+    }
+    fn show(a:[]u8,b:[]u8){
+        print(distance(a,b));for j in 0..array_len(a){print(a[j]);print(b[j]);}
+    }
+    fn main(n,t,same:i64){
+        let a=bytes(n);let b=bytes(n);
+        for j in 0..n{a[j]=(j*87+3)&255;b[j]=(13-j)&255;}
+        if same==0{limit(a,b,t);}else{limit(a,a,t);}show(a,b);
+        if same==0{split(a,b,t);}else{split(a,a,t);}show(a,b);
+    }"""
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    for f in ('limit','split','distance'):
+        check(info[f]['flags']&4,(f,info[f]))
+    for n in (0,1,7,8,15,16,17,31,32,33,137):
+        for t in (-1,0,27,133,255):
+            for same in (0,1):
+                a=[(j*87+3)%256 for j in range(n)]
+                b=[(13-j)%256 for j in range(n)]
+                def values():
+                    return [5+sum(abs(x-y) for x,y in zip(a,b))]+[v for p in zip(a,b) for v in p]
+                dst=a if same else b
+                for j,x in enumerate(a):
+                    if x<t: dst[j]=t
+                want=values()
+                for j,x in enumerate(a): dst[j]=x//2 if x>=t else x^17
+                want+=values()
+                check(run(out,n,t,same)==run(ref,n,t,same)==(dump(want),b''),(n,t,same))
+    for t in (256,2**63-1):
+        err=run(out,65,t,0,code=2)[1]
+        check(err.startswith(b'R007 ') and err==run(ref,65,t,0,code=2)[1],(t,err))
 
 def counted_loops(plain):
     # Vary the spelling independently of data flow. Every form updates the
@@ -304,6 +620,10 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     prof=policies(work,dict(plain=['loop'],noHoist=['hoist'],noPromote=['promote'],immutable=['builder'],calls=['inline']))
     byte_loops(prof['plain'])
     packed_loops(prof['plain'])
+    conditional_loops(prof['plain'])
+    control_edges(prof['plain'])
+    window_loops(prof['plain'])
+    masked_writes(prof['plain'])
     counted_loops(prof['plain'])
     rng=Random(711001)
     records=0

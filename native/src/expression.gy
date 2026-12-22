@@ -448,12 +448,17 @@ fn expression(minimum: i64, level: i64) -> i64 {
         let second: i64 = here();
         _ = expect_at(second, ty);
         if prio <= 2 {
+            var edge:i64 = 0;
+            if get(C_IR_MODE) == 1 && get(C_IR_LOOP) != 0 {
+                edge = ir_emit(IRInst(IR_BR,left_ir,0,prio,2),start,op_site);
+            }
             let skip_other:i64 = x64_test_branch(6-prio);
             let next:i64 = expression(prio+1,level+1);
             if next < 0 { return next; }
             if next != 2 { return mismatch(second,2,next,0); }
             _ = fix(skip_other,pc());
-            _ = ir_opaque(start,2);
+            if edge != 0 { _ = ir_emit(IRInst(IR_JOIN,edge,get(C_IR_LAST),0,2),start,op_site); }
+            else { _ = ir_opaque(start,2); }
         } else if ty != IR_I64 || !replay_binary(op_site,-1,op) {
             var rhs:i64 = 0;
             if ir_capture() {

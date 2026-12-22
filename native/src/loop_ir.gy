@@ -1,9 +1,13 @@
-// A schedule is a typed snapshot of one straight-line natural loop.
+// A schedule keeps the checked forward edges of a natural loop. Only
+// its latch goes back to the header. Slot homes survive every join.
 // Recognition only consumes resolved operand IDs, types, def-use edges and
 // block adjacency. Delimiters, spellings and statement count are irrelevant.
 // The general checked path remains available for unsupported effects.
 const IR_IMMEDIATE = 16;
 const LOOP_UNKNOWN = 17;
+const LOOP_FLAGS = 18;
+const LOOP_BREAK = -1;
+const LOOP_CONTINUE = -2;
 const LOOP_INVARIANT = 1;
 const LOOP_PREHEADER = 2;
 struct LoopHeader {
@@ -39,6 +43,8 @@ fn unit_latch(n:i64,counter:i64,limit:i64)->i64 {
     var i:i64 = 1;
     while i < n {
         let q:IRInst = ir_node(i);
+        // A while continue retests the header without running the suffix.
+        if q.op == IR_JMP && q.data == LOOP_CONTINUE { return 0; }
         if q.op == IR_STORE && (q.data == counter || q.data == limit) { return 0; }
         if i >= first && i != store.left && q.op != IR_CONST && q.op != IR_READ { return 0; }
         i = i+1;
@@ -88,7 +94,25 @@ fn ir_vector_proof(index:i64, active:i64)->bool {
     }
     return args == 0;
 }
+fn loop_word(ty:i64)->bool { return ty == IR_I64 || ty == 2; }
+fn loop_edge(op:i64)->bool { return op == IR_TEST || op == IR_BR || op == IR_JMP; }
+fn loop_control(op:i64)->bool { return loop_edge(op) || op == IR_JOIN || op == IR_RETURN; }
+// Only the true edge enters this arm. A terminating arm does not fall
+// through to the next iteration. Keep it off the hot path and branch
+// directly to it, without materializing the condition as an integer.
+fn exit_arm(i:i64,stop:i64)->bool {
+    if stop <= i+1 { return false; }
+    let end:IRInst = ir_node(stop-1);
+    if end.op != IR_RETURN && !(end.op == IR_JMP && end.data < 0) { return false; }
+    var j:i64 = i+1;
+    while j < stop-1 {
+        if loop_control(ir_node(j).op) { return false; }
+        j = j+1;
+    }
+    return true;
+}
 fn ir_scalar_proof(ins:IRInst)->bool {
+    if ir_compare(ins.op) || ins.op == IR_NOT { return true; }
     if ins.op == IR_CONST || ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE { return true; }
     if ins.op == IR_DIV || ins.op == IR_REM {
         let fact:IRConst = ir_known(ins.right);
@@ -125,6 +149,36 @@ fn loop_view(q:IRInst,use:IRInfo,begin:i64,active:i64)->bool {
     return q.op == IR_ST && q.ty == K_MUT_BYTES && q.data > begin && ir_value_info(q.data).ty == IR_I64;
 }
 
+fn arm_start(i:i64,dir:i64)->i64 {
+    let dest:i64 = ir_successor(ir_info(i).block,dir);
+    if dest == 0 { return 0; }
+    return ir_block_info(dest).first;
+}
+
+// A short-circuit edge has a known truth value. Follow the unique uses
+// of its merge to the next required operand or the selected arm. A bool
+// escaping the condition needs a real merge and stays on checked lowering.
+fn short_target(i:i64,yes:bool)->i64 {
+    var truth:bool = yes;
+    var id:i64 = ir_info(i).last;
+    while id > i {
+        let use:IRInfo = ir_info(id);
+        if use.uses != 1 || use.last <= id { return 0; }
+        let q:IRInst = ir_node(use.last);
+        id = use.last;
+        if q.op == IR_TEST {
+            if truth { return id+1; }
+            return arm_start(id,1);
+        }
+        if q.op == IR_NOT { truth = !truth; }
+        else if q.op == IR_BR {
+            if truth != (q.data == 1) { return id+1; }
+            id = ir_info(id).last;
+        } else if q.op != IR_JOIN || q.ty != 2 { return 0; }
+    }
+    return 0;
+}
+
 fn ir_freeze(index:i64,begin:i64,key:i64)->i64 {
     let at:i64 = frozen(key+index-begin);
     let q:IRInst = ir_node(index);
@@ -133,9 +187,36 @@ fn ir_freeze(index:i64,begin:i64,key:i64)->i64 {
     if fact.known != 0 && q.ty == IR_I64 && q.op != IR_STORE && q.op != IR_BIND {
         return ir_write(at,IRInst(IR_CONST,0,0,fact.value,IR_I64));
     }
+    // Absorb a private unary into its sole adjacent consumer before
+    // rebuilding uses. Keep a zero-width row for any incoming edge.
+    if index > begin+1 && ir_info(index-1).uses == 1 {
+        let prev:i64 = frozen(key+index-begin-1);
+        let input:IRInst = ir_at(prev);
+        if q.op == IR_NOT && q.left == index-1 && ir_compare(input.op) {
+            var inv:i64 = IR_LT+IR_GE-input.op;
+            if input.op <= IR_NE { inv = input.op ^ 1; }
+            _ = put(prev,0);
+            return ir_write(at,IRInst(inv,input.left,input.right,0,input.ty));
+        }
+        if (q.op == IR_ADD || q.op == IR_SUB) && q.right == index-1 && input.op == IR_NEG {
+            _ = put(prev,0);
+            return ir_write(at,IRInst(IR_ADD+IR_SUB-q.op,ir_relative(q.left,begin),input.left,0,IR_I64));
+        }
+    }
     var data:i64 = q.data;
     if q.op == IR_ST { data = ir_relative(data,begin); }
-    return ir_write(at,IRInst(q.op,ir_relative(q.left,begin),ir_relative(q.right,begin),data,q.ty));
+    var op:i64 = q.op;
+    if loop_edge(op) && data >= 0 {
+        var target:i64 = 0;
+        if op == IR_BR {
+            target = short_target(index,data == 1);
+            if data != 1 { op = IR_TEST; }
+        } else if op == IR_TEST { target = arm_start(index,1); }
+        else { target = arm_start(index,0); }
+        if target <= index || target >= get(ir_loop_info(begin)+4) { return -1; }
+        data = target-begin;
+    }
+    return ir_write(at,IRInst(op,ir_relative(q.left,begin),ir_relative(q.right,begin),data,q.ty));
 }
 
 fn ir_plan_loop(begin:i64)->i64 {
@@ -150,9 +231,9 @@ fn ir_plan_loop(begin:i64)->i64 {
     let header:IRBlock = ir_block_info(info.block);
     if header.yes == 0 || header.no == 0 { return 0; }
     let body:IRBlock = ir_block_info(header.yes);
-    if body.first != begin+1 || body.end != end || body.yes == 0 || body.no != 0 { return 0; }
-    let latch:IRBlock = ir_block_info(body.yes);
-    if latch.yes != info.block || latch.first != end { return 0; }
+    let latch:IRBlock = ir_block_info(ir_info(end).block);
+    if body.first != begin+1 || latch.yes != info.block || latch.first != end { return 0; }
+    var branches:bool = false;
     let active:i64 = get(aux+3);
     let form:i64 = get(aux+2);
     var slots:i64 = active;
@@ -163,11 +244,15 @@ fn ir_plan_loop(begin:i64)->i64 {
     while i < end {
         let ins:IRInst = ir_node(i);
         let use:IRInfo = ir_info(i);
-        if use.block != header.yes || use.last >= end { return 0; }
+        if use.last >= end || ir_block_info(use.block).parent != info.block { return 0; }
         if (ins.left > 0 && ins.left <= begin) || (ins.right > 0 && ins.right <= begin) { return 0; }
-        if byte_slice(ins.ty) {
+        if loop_control(ins.op) {
+            branches = true;
+            if ins.op == IR_RETURN && ins.ty != 0 && !loop_word(ins.ty) { return 0; }
+            if (ins.op == IR_TEST || ins.op == IR_BR) && (ins.left == 0 || ir_value_info(ins.left).ty != 2) { return 0; }
+        } else if byte_slice(ins.ty) {
             if !loop_view(ins,use,begin,active) { return 0; }
-        } else if ins.ty == 1 {
+        } else if loop_word(ins.ty) {
             if ins.op == IR_CALL {
                 if !inline_policy() || get(C_STACK_GUARD) != 0 { return 0; }
                 calls = calls+1;
@@ -175,7 +260,7 @@ fn ir_plan_loop(begin:i64)->i64 {
                 if ins.op == IR_ARG {
                     if use.uses != 1 || use.last <= i { return 0; }
                     let next:IRInst = ir_node(use.last);
-                    if next.ty != 1 || (next.op != IR_ARG && next.op != IR_CALL) { return 0; }
+                    if !loop_word(next.ty) || (next.op != IR_ARG && next.op != IR_CALL) { return 0; }
                 } else {
                     if !ir_scalar_proof(ins) { return 0; }
                 }
@@ -209,7 +294,7 @@ fn ir_plan_loop(begin:i64)->i64 {
     }
     if vectors == 0 && !loop_policy() { return 0; }
     // The ABI-only and inline-only profiles are real independent controls.
-    if vectors != 0 && (kernel_policy() < 2 || outputs == 0) { return 0; }
+    if vectors != 0 && (branches || kernel_policy() < 2 || outputs == 0) { return 0; }
     let plan:i64 = ir_lookup(info.site,PLAN_LOOP,true);
     if plan == 0 { return 0; }
     let at:i64 = frozen(key);
@@ -225,7 +310,7 @@ fn ir_plan_loop(begin:i64)->i64 {
     _ = put(plan+7,body.depth);
     i = begin+1;
     while i < end {
-        _ = ir_freeze(i,begin,key);
+        if ir_freeze(i,begin,key) < 0 { return 0; }
         i = i+1;
     }
     _ = put(C_IR_SCHEDULE_TOP,key+length);
@@ -260,11 +345,14 @@ fn replay_loop(key:i64)->bool {
         let q:IRInst = ir_at(slot);
         let site:i64 = get(slot+5);
         var id:i64 = 0;
-        if q.ty == IR_I64 && q.op == IR_CALL {
+        // A callee can add several definitions or return an existing one.
+        // Keep block entries separate from the IDs of their result values.
+        _ = put(slot+7,get(C_IR_COUNT)+1);
+        if loop_word(q.ty) && q.op == IR_CALL {
             let base:i64 = get(signature(q.data)+12);
-            if base != ir_inline_row(q.data) || get(base+2) != IR_I64 { return false; }
+            if base != ir_inline_row(q.data) || get(base+2) != q.ty { return false; }
             id = inline_tree(InlineSite(base,key,q.left,site),get(base));
-        } else if q.ty != IR_I64 || q.op != IR_ARG {
+        } else if q.op != 0 && (!loop_word(q.ty) || q.op != IR_ARG) {
             var a:i64 = 0;
             var b:i64 = 0;
             if q.left != 0 { a = get(frozen(key+q.left)+6); }
@@ -272,15 +360,67 @@ fn replay_loop(key:i64)->bool {
             var data:i64 = q.data;
             if q.op == IR_ST { data = get(frozen(key+data)+6); }
             if q.op == IR_LD { id = stored_byte(store,a,b); }
+            if q.op == IR_JOIN && q.ty == 2 { id = b; }
             if id == 0 { id = replay_value(IRInst(q.op,a,b,data,q.ty),site); }
             if q.op == IR_ST { store = id; }
-            if q.op == IR_BIND || q.op == IR_STORE { store = 0; }
+            if q.op == IR_BIND || q.op == IR_STORE || loop_control(q.op) { store = 0; }
         }
         if id < 0 { return false; }
         _ = put(slot+6,id);
         i = i+1;
     }
+    i = 1;
+    while i <= get(C_IR_COUNT) {
+        let q:IRInst = ir_node(i);
+        if loop_edge(q.op) && q.data > 0 {
+            let dest:i64 = get(frozen(key+q.data)+7);
+            if dest <= i || dest > get(C_IR_COUNT) { return false; }
+            _ = put(ir_addr(i)+3,dest);
+        }
+        i = i+1;
+    }
     return true;
+}
+
+// The preheader is guarded. Zero-trip loops must preserve all 64 bits of
+// an original lane. No checked instruction may observe a truncated value
+// unless the corresponding kernel really executed in the source.
+fn emit_schedule(site:i64)->i64 {
+    if get(C_IR_MODE) != 2 { return 0; }
+    let plan:i64 = ir_lookup(site,PLAN_LOOP,false);
+    if plan == 0 || get(plan+4) <= 0 { return 0; }
+    let calls:i64 = get(plan+5);
+    if !replay_loop(get(plan+4)) { return 0; }
+    let header:LoopHeader = loop_header(plan);
+    if get(C_ACTIVE_LOCALS) != header.active || header.resume <= site { return fault(501,0); }
+    if !allocate_loop(header) { return 0; }
+    let skip:i64 = loop_branch(header,0);
+    let preload:i64 = pin_vectors(header);
+    if preload < 0 { return preload; }
+    _ = loop_homes(header,true);
+    var memory:bool = false;
+    var i:i64 = 1;
+    while i <= header.count {
+        if loop_access(ir_node(i).op) { memory = true; }
+        if (loop_flags(i) & LOOP_PREHEADER) != 0 { _ = scalar_inst(i); }
+        i = i+1;
+    }
+    var complete:i64 = 0;
+    if memory && header.vectors == 0 && header.advance { complete = packed_prefix(header); }
+    let status:i64 = loop_body_code(header);
+    if status < 0 { return status; }
+    if complete > 0 { _ = fix(complete,pc()); }
+    _ = loop_homes(header,false);
+    _ = write_vectors(header);
+    _ = fix(skip,pc());
+    _ = put(C_TOKEN_CURSOR,header.resume);
+    _ = ir_note(2,1);
+    _ = ir_note(5,calls);
+    _ = ir_note(4,get(C_IR_MAX_SPILL));
+    let flags:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
+    if header.vectors != 0 || complete > 0 { _ = put(flags,get(flags) | 4); }
+    if get(C_IR_LIFTED) != 0 { _ = put(flags,get(flags) | 8); }
+    return 1;
 }
 
 // Typed buffer stream shared by applications and object files. Keep the

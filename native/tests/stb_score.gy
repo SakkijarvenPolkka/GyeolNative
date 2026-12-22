@@ -25,8 +25,8 @@ fn score(row:[]u8)->i64 {
     return total;
 }
 
-// Keep the straightforward branch as a check on both stages. This
-// version owns the row and may use it for the unsigned magnitudes.
+// Cross-check the read-only loop with a verified in-place kernel and
+// an independent sum. This second path owns and may overwrite the row.
 fn score_owned(row:[]mut u8)->i64 {
     assert(residual_magnitudes(row,array_len(row)) == 0);
     var total = 0;
@@ -47,8 +47,8 @@ fn main()->unit {
             let lo = codepoint_at(line,2*i+1)-65;
             row[i] = 16*hi+lo;
         }
-        let expected = score(row);
-        let actual = score_owned(row);
+        let actual = score(row);
+        let expected = score_owned(row);
         assert(actual == expected);
         print(actual);
     }

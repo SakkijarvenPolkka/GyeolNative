@@ -42,6 +42,57 @@ fn find(src:[]u8, value:i64)->i64 {
     }
     return -1;
 }
+fn below(src:[]u8,limit:i64)->i64 {
+    var count=0;
+    for i in 0..array_len(src) {
+        if src[i]<limit { count+=1; }
+    }
+    return count;
+}
+fn scan(src:[]u8,limit:i64)->i64 {
+    var i=0;
+    while i<array_len(src) {
+        if src[i]>=limit { break; }
+        i+=1;
+    }
+    return i;
+}
+fn prefix(src:[]u8,limit:i64)->i64 {
+    var z=0;
+    for i in 0..array_len(src) {
+        let v=src[i];
+        if v>limit { return z; }
+        z+=v;
+    }
+    return -1;
+}
+// Signed byte residual score used by the external PNG comparison.
+fn residual(src:[]u8)->i64 {
+    var score=0;
+    for i in 0..array_len(src) {
+        let v=src[i];
+        if v<128 { score+=v; } else { score+=256-v; }
+    }
+    return score;
+}
+fn selected(src:[]u8)->i64 {
+    var z=0;
+    for i in 0..array_len(src) {
+        let v=src[i];
+        if (v&7)==0 { continue; }
+        z+=v;
+    }
+    return z;
+}
+// Overlapping reads require both a bounded prefix and short-circuit tails.
+fn crossings(src:[]u8,limit:i64)->i64 {
+    var z=0;
+    let n=array_len(src);
+    for i in 0..n {
+        if i+1<n && src[i]<limit && src[i+1]>=limit { z+=1; }
+    }
+    return z;
+}
 fn main(n, rounds, mode:i64)->i64 {
     let src = bytes(n);
     fill(src);
@@ -55,10 +106,25 @@ fn main(n, rounds, mode:i64)->i64 {
         for r in 0..rounds { total += checksum(src); }
     } else if mode == 4 {
         for r in 0..rounds { total += sum_while(src); }
+    } else if mode == 5 {
+        for r in 0..rounds { total += below(src,64+(n&127)); }
+    } else if mode == 8 {
+        for r in 0..rounds { total += residual(src); }
+    } else if mode == 9 {
+        for r in 0..rounds { total += selected(src); }
+    } else if mode == 10 {
+        for r in 0..rounds { total += crossings(src,64+(n&127)); }
     } else {
         for i in 0..array_len(src) { src[i] = src[i] & 127; }
-        src[n-1] = 255;
-        for r in 0..rounds { total += find(src,255); }
+        if mode == 6 {
+            for r in 0..rounds { total += scan(src,128); }
+        } else if mode == 7 {
+            src[n/2] = 255;
+            for r in 0..rounds { total += prefix(src,127); }
+        } else {
+            src[n-1] = 255;
+            for r in 0..rounds { total += find(src,255); }
+        }
     }
     return total;
 }
