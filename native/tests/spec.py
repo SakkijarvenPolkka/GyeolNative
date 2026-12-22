@@ -30,7 +30,26 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
     assert b'array_replace' in invoke(cc,'explain','array')
     guide=invoke(cc,'context','--budget','1000000')
     assert all(word in guide for word in (b'read_bytes',b'write_bytes_new',b'byte_slice',b'integerTable'))
-    assert json.loads(invoke(cc,'explain','S335'))['code']=='S335'
+    # Every topic must yield exactly one complete object and no trailing
+    # padding, including message lengths that land on an alignment boundary.
+    messages=(root/'host/program.gya').read_text('utf8')
+    catalog=messages.split('message explain-table past-explain-table\n',1)[1]
+    seen=set()
+    for line in catalog.splitlines():
+        if not line.startswith('|'): break
+        key,value=line[1:].split(' ',1)
+        assert key not in seen
+        expected=dict(ok=True,code=key,message=json.loads(value))
+        response=invoke(cc,'explain',key)
+        assert json.loads(response)==expected and response.endswith(b'\n'),(key,response)
+        seen.add(key)
+    assert {'S101','S312','S335','S359','S508','R009'}<=seen
+    for key in ('','S','S33','S3350','S335 ','R000','X335'):
+        assert json.loads(invoke(cc,'explain',key,code=1))['code']=='S504'
+    if sys.platform=='win32':
+        assert json.loads(invoke(cc,'explain','s335'))['code']=='S335'
+    else:
+        assert json.loads(invoke(cc,'explain','s335',code=1))['code']=='S504'
     for budget in [32,64,192,512,1000,2000,4000,8192,16000,1000000]:
         msg=invoke(cc,'context','--budget',str(budget))
         assert len(msg)<=budget and b'Gyeol' in msg and msg.decode('utf8').strip()
