@@ -120,6 +120,10 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror -Ibuild/linked-linux tests/check_png.c \
             build/linked-linux/rgba8.o $(pkg-config --cflags --libs cairo libpng) -o build/png_check
           build/png_check build/alpha.png
+      - name: Run the upstream stb PNG writer with a Gyeol filter scorer
+        run: |
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/nothings/stb/21866938dc8288aec83f31bb02e655a0d3847cd7/stb_image_write.h" -o build/stb_image_write.h
+          python3 -I -B -S tests/stb_png.py build/stb_image_write.h
       - name: Compare ordinary byte loops with the previous release and C
         run: |
           python3 -I -B -S bench/memory.py --previous build/prev --out build/memory.json

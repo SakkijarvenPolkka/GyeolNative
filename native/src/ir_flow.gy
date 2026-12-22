@@ -95,21 +95,30 @@ fn ir_join(test:i64, then_end:i64, returns:i64)->i64 {
     return ir_emit(IRInst(IR_JOIN,0,0,0,0),here(),here());
 }
 
-// Counter and limit identify already-resolved bindings. -1 marks a
-// condition with effects or a predicate not proved by the scheduler.
-struct LoopBounds { left:i64, right:i64 }
+// Keep the resolved bound, including an immutable view length. Only a
+// complete, effect-free signed comparison can replace a while predicate.
+const LOOP_SLOT_LIMIT = 1;
+const LOOP_VIEW_LENGTH = 2;
+struct LoopBounds { left:i64, right:i64, form:i64 }
 fn ir_bounds(start:i64)->LoopBounds {
+    let none:LoopBounds = LoopBounds(-1,-1,0);
     let id:i64 = get(C_IR_LAST);
-    if id == 0 { return LoopBounds(-1,-1); }
+    if id == 0 { return none; }
     let test:IRInst = ir_node(id);
     let span:IRInfo = ir_info(id);
-    if span.first != start || span.end != here() || !ir_compare(test.op) { return LoopBounds(-1,-1); }
-    let left:IRInst = ir_node(test.left);
-    let right:IRInst = ir_node(test.right);
-    if left.op != IR_READ || right.op != IR_READ || left.ty != 1 || right.ty != 1 { return LoopBounds(-1,-1); }
-    if test.op == IR_LT { return LoopBounds(left.data,right.data); }
-    if test.op == IR_GT { return LoopBounds(right.data,left.data); }
-    return LoopBounds(-1,-1);
+    if span.first != start || span.end != here() || (test.op != IR_LT && test.op != IR_GT) { return none; }
+    var index:i64 = test.left;
+    var bound:i64 = test.right;
+    if test.op == IR_GT { index = test.right; bound = test.left; }
+    let left:IRInst = ir_node(index);
+    let right:IRInst = ir_node(bound);
+    if left.op != IR_READ || left.ty != IR_I64 { return none; }
+    if right.op == IR_READ && right.ty == IR_I64 { return LoopBounds(left.data,right.data,LOOP_SLOT_LIMIT); }
+    if right.op == IR_LENGTH && right.left > 0 {
+        let view:IRInst = ir_node(right.left);
+        if view.op == IR_READ && byte_slice(view.ty) { return LoopBounds(left.data,view.data,LOOP_VIEW_LENGTH); }
+    }
+    return none;
 }
 // Structured loop descriptors belong to headers, never to value slots.
 // Fields are enclosing loop, limit, step, active locals, latch and resume.
@@ -120,10 +129,12 @@ fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64, lower:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
     var lhs:i64 = counter;
     var rhs:i64 = limit;
+    var form:i64 = step;
     if step == 1 {
         let bounds:LoopBounds = ir_bounds(key);
         lhs = bounds.left;
         rhs = bounds.right;
+        form = bounds.form;
     }
     let pre:i64 = get(C_IR_BLOCK);
     let head:i64 = ir_open_block();
@@ -136,7 +147,7 @@ fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64, lower:i64)->i64 {
     let aux:i64 = ir_loop_info(loop_id);
     _ = put(aux,get(C_IR_LOOP));
     _ = put(aux+1,rhs);
-    _ = put(aux+2,step);
+    _ = put(aux+2,form);
     _ = put(aux+3,get(C_ACTIVE_LOCALS));
     _ = put(C_IR_LOOP,loop_id);
     _ = ir_edge(head,0,ir_open_block());

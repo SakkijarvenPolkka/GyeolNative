@@ -1,11 +1,11 @@
-# Gyeol · Easy Assembly for x86-64
+# Gyeol · An independent low-level language for x86-64
 
 **0.2.0-preview.24-dev** · [Changes](docs/changes.md) · [Preview 24 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.24-dev) · [MIT](LICENSE)
 
-Gyeol compiles x86-64 programs for Linux and Windows. A function can specify both its result over a finite input domain and limits on its machine code. The compiler checks the completed bytes. A failed check explains the violation before an output file is created. A program can call the function directly or export it as a System V AMD64 ELF object for an external caller.
+Gyeol is an independent low-level language for x86-64. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
 
-Preview 24 speeds up ordinary byte loops on x86-64. Write a normal
-`for` over a byte view. For independent iterations the compiler can
+Preview 24 speeds up ordinary byte loops on x86-64. Write a `for` or
+an ascending `while` over a byte view. For independent iterations the compiler can
 process a group at once with SSE2, then run the scalar remainder.
 [Read the conditions](docs/changes.md) and use
 `inspect FILE --symbols` to review per-function scheduling counts and vector flags.
@@ -101,7 +101,7 @@ An exhaustive result concerns the stated formula and input domain. The machine l
 
 ## Compare complete memory loops
 
-The source distribution includes [ordinary Gyeol loops](bench/memory.gy) and [C controls](bench/memory.c) for summation, transformation, checksum and search. From the source tree with a compiler in `build/`, use `python3 -I -B -S bench/memory.py --out build/memory.json`. Include `--previous PATH` for a previous executable. Each measurement includes allocation and initialization. The report records raw ticks, invocation order and the static scheduling decisions. See [the workload and limits](docs/changes.md).
+The source distribution includes [ordinary Gyeol loops](bench/memory.gy) and [C controls](bench/memory.c) for summation with `for` and `while`, transformation, checksum and search. From the source tree with a compiler in `build/`, use `python3 -I -B -S bench/memory.py --out build/memory.json`. Include `--previous PATH` for a previous executable. Each measurement includes allocation and initialization. The report records raw ticks, invocation order and the static scheduling decisions. See [the workload and limits](docs/changes.md).
 
 ## Optional C++ comparison on Linux
 

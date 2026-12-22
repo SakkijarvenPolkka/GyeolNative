@@ -231,16 +231,24 @@ fn loop_homes(header:LoopHeader, preload:bool)->i64 {
     }
     return 0;
 }
-fn loop_backedge(header:LoopHeader, entry:i64)->i64 {
-    let counter:i64 = slot_place(header.counter);
-    var left:i64 = counter;
+// Compare the original homes before promotion, then the assigned ones
+// at the latch. A byte view stores its immutable length in the header.
+fn loop_branch(header:LoopHeader,entry:i64)->i64 {
+    var counter:i64 = slot_place(header.counter);
     var right:i64 = slot_place(header.limit);
+    if entry == 0 {
+        counter = local_place(header.counter);
+        right = local_place(header.limit);
+    }
+    var left:i64 = counter;
     if left < 0 { _ = loop_move(0,left,0); left = 0; }
-    if header.step == 0 {
+    if entry != 0 && header.advance {
         _ = integer_imm(IR_ADD,left,1);
         _ = loop_move(counter,left,0);
     }
     if right < 0 { _ = loop_move(10,right,0); right = 10; }
-    _ = x64_rr(57,left,right);
+    if header.sized { _ = x64_address(KEY_cmp,left,right,0,true); }
+    else { _ = x64_rr(57,left,right); }
+    if entry == 0 { return x64_branch(13); }
     return fix(x64_branch(12),entry);
 }

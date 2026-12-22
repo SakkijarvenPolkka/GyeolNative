@@ -157,6 +157,68 @@ def packed_loops(plain):
         check(not index['hold']['flags']&4,(body,index))
         check(run(out,65703)==run(ref,65703),body)
 
+def counted_loops(plain):
+    # Vary the spelling independently of data flow. Every form updates the
+    # same value and exposes the final counter, including on a zero trip.
+    src='fn mix(x,k:i64)=(x^k)&255\n'
+    forms=[
+        'for j in lo..hi{@}i=max(lo,hi);',
+        'while i<hi{@i+=1;}',
+        'while hi>i{@i=1+i;}',
+        'while i<array_len(a){@i=i+1;}',
+        'while array_len(b)>i{@i+=1+0;}']
+    main='fn main(n,lo,s:i64){let a=bytes(n);let b=bytes(n);for k in 0..n{a[k]=(k*37+11)&255;}'
+    for j,loop in enumerate(forms):
+        index='i' if j else 'j'
+        step=f'b[{index}]=mix(a[{index}],s);z+=b[{index}];'
+        src+=f'fn f{j}(a:[]u8,b:[]mut u8,lo,hi,s:i64){{var i=lo;var z=s;'
+        src+=loop.replace('@',step)+'print(i);print(z);}\n'
+        main+=f'f{j}(a,b,lo,n,s);'
+    src+=main+'}'
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    for j in range(len(forms)):
+        ir=info[f'f{j}']
+        check(ir['scheduledLoops']==1 and ir['flags']&4 and ir['inlinedCalls']==1,ir)
+    for n in (0,1,7,8,9,15,16,17,31,32,33,67,257,65553):
+        for lo in (0,3,n+2):
+            s=(-2**63,-77,2**63-1)[lo%3]
+            score=sum(((k*37+11)^s)&255 for k in range(lo,n))
+            wanted=dump([max(lo,n),wrap(s+score)]*len(forms))
+            check(run(out,n,lo,s)==run(ref,n,lo,s)==(wanted,b''),(n,lo,s))
+
+    # A counter or bound changed in the body is not an induction proof.
+    for body in ('z+=a[i];i+=2;', 'i+=1;z+=a[i-1];',
+                 'z+=a[i];i+=1;i+=1;', 'z+=a[i];stop-=1;i+=1;'):
+        src='fn count(a:[]u8)->i64{var stop=array_len(a);var i=0;var z=0;while i<stop{'+body+'}return z+i;}'
+        src+='fn main(n:i64)->i64{let a=bytes(n);for j in 0..n{a[j]=j&255;}return count(a);}'
+        out,info=build(cc,src)
+        ref,_=build(plain,src)
+        check(not info['count']['flags']&4,body)
+        check(run(out,263)==run(ref,263),body)
+
+    # Traps must still point to the failing access, including when the
+    # unproven view is short or the original index is negative.
+    src="""fn visit(a:[]u8,b:[]mut u8,lo:i64)->i64{
+        var i=lo;while i<array_len(a){b[i]=a[i];i+=1;}return i;
+    }
+    fn main(n,m,k:i64)=visit(bytes(n),bytes(m),k)"""
+    out,info=build(cc,src)
+    ref,_=build(plain,src)
+    check(info['visit']['flags']&4,info)
+    for args in [(100,100,-1),(100,90,0),(100,0,12)]:
+        trap=run(out,*args,code=2)[1]
+        check(trap.startswith(b'R007 ') and trap==run(ref,*args,code=2)[1],(args,trap))
+    # Intervening stores can alias the last store's payload, and scalar
+    # writes can invalidate a saved index or value.
+    for body in ('a[i]=75;b[i]=31;z+=a[i];','a[i]=v;v+=1;z+=a[i];',
+                 'a[k]=43;k=i;z+=a[k];', 'a[i]=i&255;z+=a[0];'):
+        src='fn adjust(a:[]mut u8,b:[]mut u8)->i64{var z=0;var k=0;var v=1;for i in 0..array_len(a){'+body+'}return z;}'
+        src+='fn main(n:i64){let a=bytes(n);let b=bytes(n);print(adjust(a,a));print(adjust(a,b));}'
+        out,_=build(cc,src)
+        ref,_=build(plain,src)
+        check(run(out,115)==run(ref,115),body)
+
 def byte_loops(plain):
     # All loads, stores and traps are observable. The inputs can alias at
     # run time. The direct path provides an independent control for the IR.
@@ -242,6 +304,7 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     prof=policies(work,dict(plain=['loop'],noHoist=['hoist'],noPromote=['promote'],immutable=['builder'],calls=['inline']))
     byte_loops(prof['plain'])
     packed_loops(prof['plain'])
+    counted_loops(prof['plain'])
     rng=Random(711001)
     records=0
     for batch in range(4):

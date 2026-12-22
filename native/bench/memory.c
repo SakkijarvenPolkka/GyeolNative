@@ -33,6 +33,15 @@ static int64_t sum(const uint8_t *src, size_t n) {
     for (size_t i = 0; i < n; ++i) total += src[i];
     return total;
 }
+static int64_t sum_while(const uint8_t *src, size_t n) {
+    int64_t total = 0;
+    size_t i = 0;
+    while (i < n) {
+        total += src[i];
+        ++i;
+    }
+    return total;
+}
 static int64_t transform(uint8_t *dst, size_t n, const uint8_t *src, size_t len) {
     int64_t total = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -71,6 +80,8 @@ static int64_t run(uint8_t *src, uint8_t *dst, size_t n, int rounds, int mode) {
         for (int r = 0; r < rounds; ++r) total += pass(dst, length, src, n);
     } else if (mode == 2) {
         for (int r = 0; r < rounds; ++r) total += checksum(src, length);
+    } else if (mode == 4) {
+        for (int r = 0; r < rounds; ++r) total += sum_while(src, length);
     } else {
         for (size_t i = 0; i < n; ++i) src[i] &= 127;
         src[n-1] = 255;
@@ -83,7 +94,7 @@ int main(int argc, char **argv) {
     if (argc != 4) return 2;
     size_t n = (size_t)strtoul(argv[1], NULL, 10);
     int rounds = atoi(argv[2]), mode = atoi(argv[3]);
-    if (!n || n > 16000000 || rounds < 1 || rounds > 1000 || mode < 0 || mode > 3) return 2;
+    if (!n || n > 16000000 || rounds < 1 || rounds > 1000 || mode < 0 || mode > 4) return 2;
     uint8_t *src = malloc(n), *dst = mode == 1 ? malloc(n) : NULL;
     if (!src || (mode == 1 && !dst)) return 3;
     volatile int64_t warm = run(src, dst, n, rounds, mode);

@@ -1,0 +1,55 @@
+// Absolute value of a signed byte. The result at 0x80 is 128.
+@spec { layout:u8 each:min(x,sub(256,x)) }
+@machine_contract {
+    target:x86_64 max_bytes:256 max_stack:0 max_branches:8
+    allow_calls:false allow_spill:false require_simd:true
+}
+fn residual_magnitudes(data:*mut u8, size:usize)->i32 {
+    kernel u8 {
+        let x = widen(data);
+        let sign = sar_words(shl_words(x,8),15);
+        let magnitude = sub_wrap(xor_bits(x,sign),sign);
+        return pack_sat(and_bits(magnitude,splat(255)));
+    }
+}
+
+// The PNG encoder ranks candidate rows by the sum of the absolute
+// signed residuals. Interpret 0x80 as -128, whose magnitude is 128.
+fn score(row:[]u8)->i64 {
+    var total = 0;
+    for i in 0..array_len(row) {
+        let x = row[i];
+        if x < 128 { total += x; }
+        else { total += 256 - x; }
+    }
+    return total;
+}
+
+// Keep the straightforward branch as a check on both stages. This
+// version owns the row and may use it for the unsigned magnitudes.
+fn score_owned(row:[]mut u8)->i64 {
+    assert(residual_magnitudes(row,array_len(row)) == 0);
+    var total = 0;
+    for i in 0..array_len(row) { total += row[i]; }
+    return total;
+}
+
+// Public text streams carry each byte as two letters A through P.
+// A score goes back before the encoder chooses the next filter.
+fn main()->unit {
+    while true {
+        let line = read_line();
+        if byte_len(line) == 0 { break; }
+        let n = (byte_len(line)-1)/2;
+        let row = bytes(n);
+        for i in 0..n {
+            let hi = codepoint_at(line,2*i)-65;
+            let lo = codepoint_at(line,2*i+1)-65;
+            row[i] = 16*hi+lo;
+        }
+        let expected = score(row);
+        let actual = score_owned(row);
+        assert(actual == expected);
+        print(actual);
+    }
+}

@@ -1,8 +1,10 @@
 # Work after Preview 24
 
-Gyeol aims to be an independent, predictable x86-64 target for compilers
-and runtimes. Reproduce the [current checks](changes.md) before broadening
-the checked subset.
+Gyeol is an independent low-level language for x86-64. Its seed and
+compiler are written in Gyeol and Gyeol assembly. The goal is to build
+a high-level language from the ground up on this foundation. Keep the
+[seed boundary](selfhost.md) explicit and the [current checks](changes.md)
+reproducible. Use the public language to find what the next compiler needs.
 
 1. Measure branches and early exits in ordinary loops. Use the same input,
    result, bounds behavior and caller cost for Gyeol and C. Report the

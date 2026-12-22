@@ -30,11 +30,13 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   grow down and vector/map allocations grow up. They cannot overlap.
   Views stay live through synchronous callees and their aliases.
 * On a straight path, a block can recover a suffix of expired byte
-  allocations. The last mention of a borrowed name keeps every possible
-  earlier owner alive. A parent block retains its live views throughout
+  allocations. The validation pass records the last resolved use on each
+  view declaration, including call arguments and indexed stores. A borrow
+  keeps all possible earlier owners alive. A parent retains live views throughout
   a child. Anonymous argument storage can be reclaimed on return.
   Loop exits preserve any collection that can outlive the iteration.
-  Spelling collisions and control flow can delay reclamation. Two
+  A member name or an unrelated declaration in another scope cannot extend
+  a view's lifetime. Control flow can still delay reclamation. Two
   simultaneously live 3840 × 2160 × 4 views still exhaust space with
   R023. [The tests](../tests/unified.py) cover both reuse and retention.
 * Check an index as an unsigned offset before forming the address. Reject

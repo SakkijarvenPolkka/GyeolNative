@@ -2,7 +2,7 @@
 
 **0.2.0-preview.24-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.24-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/Gyeol-0.2.0-preview.24-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/Gyeol-0.2.0-preview.24-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/Gyeol-0.2.0-preview.24-dev-src.zip) · [MIT](LICENSE)
 
-결은 x86-64 실행 파일과 기계어 계약을 검사할 수 있는 네이티브 함수를 만드는 언어입니다. 작성자는 함수가 무엇을 계산할지, 생성된 코드에 어떤 제약을 둘지 따로 적습니다. 결은 두 조건을 각각 검사하고 위반한 소스 위치와 이유를 돌려줍니다. AI가 작성한 코드를 검토할 때도 같은 정보를 쓸 수 있습니다.
+결은 독립적인 x86-64 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 ## Preview 24에서 바뀐 점
 
@@ -16,13 +16,15 @@ fn sum(data:[]u8)->i64 {
 }
 ~~~
 
-컴파일러가 서로 다른 반복을 함께 계산해도 안전한지 검사합니다. 위 코드는 SSE2로 16바이트씩 합산하고, 남은 바이트는 하나씩 더합니다. 같은 분석을 뺄셈과 비트 연산, 바이트 복사와 변환에도 적용합니다. 범위가 맞지 않으면 기존 코드가 처음부터 실행돼 원래 오류 위치를 유지합니다.
+컴파일러가 서로 다른 반복을 함께 계산해도 안전한지 검사합니다. 위 코드는 SSE2로 16바이트씩 합산하고, 남은 바이트는 하나씩 더합니다. 카운터가 한 번에 1씩 증가하고 상한이 일정한 `while`도 같은 분석을 거칩니다. 뺄셈과 비트 연산, 바이트 복사와 변환도 적용 대상입니다. 범위가 맞지 않으면 기존 코드가 처음부터 실행돼 원래 오류 위치를 유지합니다.
+
+실제 사용 예로 [stb의 PNG 인코더](native/tests/stb_png.py)가 행마다 필터를 선택할 때 쓰는 점수를 결로 계산했습니다. 직접 연결한 버전은 결 커널이 잔차의 절댓값을 계산하고 C가 합산합니다. 별도 결 프로그램으로 합산까지 처리한 버전도 원본과 비교했습니다. 이 검사는 입력과 결과가 일치하는지 확인합니다.
 
 [최적화 조건과 재현 방법](native/docs/changes.md) · [일반 코드와 C 비교](native/bench/memory.py) · [반복문 회귀 검사](native/tests/loops.py)
 
 ## 결로 다시 빌드하기
 
-결로 작성한 [시드 컴파일러](native/src/seed.gy)가 자신과 본 컴파일러를 빌드합니다. Windows와 Linux 실행용 묶음에는 결 소스, 결 어셈블리와 실행 파일이 들어 있습니다. Python, 외부 어셈블러, 링커가 설치돼 있지 않아도 됩니다.
+결로 작성한 [시드 컴파일러](native/src/seed.gy)가 자신과 본 컴파일러를 빌드합니다. Windows와 Linux 실행용 묶음에는 결 소스, 결 어셈블리와 실행 파일이 들어 있습니다. 소스만 받은 경우 처음 실행할 신뢰된 결 시드 또는 이전 버전의 컴파일러가 필요합니다. 재빌드에는 Python, 외부 어셈블러, 링커가 필요하지 않습니다.
 
 배포본을 풀고 `native`에서 실행하세요. 첫 단계는 시드의 단순한 코드 생성기를 사용합니다. 두 번째 단계는 결의 최적화기를 사용합니다.
 

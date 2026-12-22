@@ -38,8 +38,16 @@ fn life_function(id:i64)->i64 {
 // A child cannot rebind a parent view, store a view in a value, or return
 // it. The parent's stack stays pinned until the entire child has finished.
 fn view_bind(slot:i64,name:i64)->i64 {
+    // Collect actual uses by declaration during validation. Consume the
+    // completed interval only in the matching lifetime layout and emission
+    // passes. This also covers straight-line functions with no loop marks.
+    if get(C_REGION_MODE) == 0 {
+        _ = put(auxiliary(name),name);
+        if get(C_FRESH_VIEW) != 0 { _ = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | REGION_BYTES); }
+        return 0;
+    }
     let head:i64 = get(C_VIEW_HEAD);
-    let last:i64 = last_mention(name);
+    let last:i64 = get(auxiliary(name));
     if get(C_FRESH_VIEW) != 0 {
         let base:i64 = binding(slot);
         _ = put(base+3,head);

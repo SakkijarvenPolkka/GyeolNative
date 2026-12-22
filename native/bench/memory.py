@@ -89,7 +89,7 @@ def main():
         for name,opts in flags.items():
             command([*cc, '-std=c11','-Wall','-Wextra','-Werror',*opts,
                      root/'bench/memory.c','-o',binary(name)])
-        for mode,key in enumerate(('sum','transform','checksum','find')):
+        for mode,key in enumerate(('sum','transform','checksum','find','sumWhile')):
             info['results'][key] = measure(programs,mode,args.size,args.rounds,args.cycles)
             print(key, json.dumps(info['results'][key]['medianMs'],sort_keys=True))
         if args.out:

@@ -368,18 +368,15 @@ fn local_names(base:i64)->i64 {
     var i:i64 = get(base+3);
     let end:i64 = get(base+23);
     while i <= end {
-        if tk(i) == 1 {
+        // A member selector cannot resolve to a local. The range token
+        // '..' is distinct, so its right endpoint still counts as a use.
+        if tk(i) == 1 && (i == 0 || tk(i-1) != 46) {
             let cell:i64 = local_name(i);
             if cell != 0 { _ = put(cell+1,i); }
         }
         i = i+1;
     }
     return 0;
-}
-fn last_mention(name:i64)->i64 {
-    let cell:i64 = local_name(name);
-    if cell == 0 { return get(C_END_TOKEN); }
-    return get(cell+1);
 }
 fn find_local(name:i64)->i64 {
     let cell:i64 = local_name(name);

@@ -59,6 +59,25 @@ def verify_win(file,records,pe):
         check(any(bytes.fromhex(f['hex']) in section for section in text),(file,f['symbol']))
     return len(records)
 
+def linker_input(obj, report):
+    if not win:
+        return obj
+    # The assembly must change when its input changes. Some assemblers
+    # cache an unchanged .incbin directive across different object files.
+    data=obj.read_bytes()
+    lines=['.text']
+    for f in report['exports']:
+        name=f['symbol']
+        check(re.fullmatch('[a-zA-Z][a-zA-Z0-9_]*',name),name)
+        lines+=['.p2align 4','.globl '+name,name+':']
+        start=f['offset']
+        body=data[start:start+f['proof']['bytes']]
+        for pos in range(0,len(body),16):
+            lines.append('.byte '+','.join(map(str,body[pos:pos+16])))
+    asm = obj.with_suffix('.S')
+    asm.write_bytes(('\n'.join(lines)+'\n').encode('ascii'))
+    return asm
+
 def artifact(label,source,*,verified=(),signed=(),lanes=None,results=None):
     p=out/(label+'.gy')
     p.write_bytes(source.encode('ascii'))
@@ -68,20 +87,8 @@ def artifact(label,source,*,verified=(),signed=(),lanes=None,results=None):
     obj=out/(label+'.o')
     validate_elf(obj.read_bytes(),report,verified,pcm=signed,lanes=lanes,results=results)
     if win:
-        # The assembly must change when its input changes. Some assemblers
-        # cache an unchanged .incbin directive across different object files.
-        data=obj.read_bytes()
-        lines=['.text']
-        for f in report['exports']:
-            name=f['symbol']
-            check(re.fullmatch('[a-zA-Z][a-zA-Z0-9_]*',name),name)
-            lines+=['.p2align 4','.globl '+name,name+':']
-            start=f['offset']
-            body=data[start:start+f['proof']['bytes']]
-            for pos in range(0,len(body),16):
-                lines.append('.byte '+','.join(map(str,body[pos:pos+16])))
-        (out/(label+'.S')).write_bytes(('\n'.join(lines)+'\n').encode('ascii'))
-        execute(cmd+['-target','x86_64-windows-gnu','-c',label+'.S','-o',label+'.obj'])
+        asm = linker_input(obj,report)
+        execute(cmd+['-target','x86_64-windows-gnu','-c',asm.name,'-o',label+'.obj'])
         verify_win(out/(label+'.obj'),report['exports'],False)
     return report['exports']
 

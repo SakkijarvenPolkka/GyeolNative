@@ -7,8 +7,8 @@ const LOOP_UNKNOWN = 17;
 const LOOP_INVARIANT = 1;
 const LOOP_PREHEADER = 2;
 struct LoopHeader {
-    counter:i64, limit:i64, step:i64, active:i64, count:i64,
-    resume:i64, slots:i64, vectors:i64, depth:i64, extent:i64
+    counter:i64, limit:i64, advance:bool, active:i64, count:i64,
+    resume:i64, slots:i64, vectors:i64, depth:i64, extent:i64, sized:bool
 }
 fn loop_policy()->bool { return true; }
 fn promote_policy()->bool { return true; }
@@ -19,10 +19,43 @@ fn hoist_policy()->bool { return true; }
 fn frozen(id:i64)->i64 {
     return region_row(Region(A_IR_SCHEDULE,N_IR_SCHEDULE,W_IR_SCHEDULE),id);
 }
+// A while loop can share the range latch when the final assignment
+// advances its counter by one and neither end changes earlier. Follow
+// operand IDs so inlining, folded constants and operand order are immaterial.
+// The detached suffix must consist solely of the update and pure leaves.
+fn unit_latch(n:i64,counter:i64,limit:i64)->i64 {
+    if n == 0 || counter == limit { return 0; }
+    let store:IRInst = ir_node(n);
+    if store.op != IR_STORE || store.data != counter || store.left == 0 { return 0; }
+    let plus:IRInst = ir_node(store.left);
+    if plus.op != IR_ADD || plus.ty != IR_I64 { return 0; }
+    let a:IRInst = ir_node(plus.left);
+    let b:IRInst = ir_node(plus.right);
+    if !((a.op == IR_READ && a.data == counter && b.op == IR_CONST && b.data == 1) ||
+         (b.op == IR_READ && b.data == counter && a.op == IR_CONST && a.data == 1)) { return 0; }
+    var first:i64 = plus.left;
+    if plus.right < first { first = plus.right; }
+    if first <= 1 { return 0; }
+    var i:i64 = 1;
+    while i < n {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_STORE && (q.data == counter || q.data == limit) { return 0; }
+        if i >= first && i != store.left && q.op != IR_CONST && q.op != IR_READ { return 0; }
+        i = i+1;
+    }
+    return first-1;
+}
 fn loop_header(plan:i64)->LoopHeader {
     let at:i64 = frozen(get(plan+4));
-    return LoopHeader(get(at),get(at+1),get(at+2),get(at+3),get(C_IR_COUNT),
-                      get(at+5),get(at+6),get(plan+6),get(plan+7),get(at+7));
+    let form:i64 = get(at+2);
+    var n:i64 = get(C_IR_COUNT);
+    var advance:bool = form == 0;
+    if !advance {
+        let body:i64 = unit_latch(n,get(at),get(at+1));
+        if body != 0 { n = body; advance = true; }
+    }
+    return LoopHeader(get(at),get(at+1),advance,get(at+3),n,
+                      get(at+5),get(at+6),get(plan+6),get(plan+7),get(at+7),form == LOOP_VIEW_LENGTH);
 }
 fn ir_relative(edge:i64,first:i64)->i64 {
     if edge == 0 { return 0; }
@@ -64,8 +97,8 @@ fn ir_scalar_proof(ins:IRInst)->bool {
     return ir_arithmetic(ins.op);
 }
 
-// Only the signed ascending range has an immutable unit-step induction
-// variable. A view cannot be rebound, resized, or returned by a call.
+// Only a range records its initial value here. A while loop may enter
+// at a negative index, even when it compares against this exact view.
 // The bound must refer to that exact binding, never just a matching type.
 fn loop_extent(head:IRInst)->i64 {
     if head.left == 0 || head.right == 0 { return -1; }
@@ -121,7 +154,7 @@ fn ir_plan_loop(begin:i64)->i64 {
     let latch:IRBlock = ir_block_info(body.yes);
     if latch.yes != info.block || latch.first != end { return 0; }
     let active:i64 = get(aux+3);
-    let step:i64 = get(aux+2);
+    let form:i64 = get(aux+2);
     var slots:i64 = active;
     var vectors:i64 = 0;
     var outputs:i64 = 0;
@@ -182,7 +215,7 @@ fn ir_plan_loop(begin:i64)->i64 {
     let at:i64 = frozen(key);
     _ = put(at,head.data);
     _ = put(at+1,get(aux+1));
-    _ = put(at+2,step);
+    _ = put(at+2,form);
     _ = put(at+3,active);
     _ = put(at+4,length);
     _ = put(at+5,get(aux+5));
@@ -201,10 +234,25 @@ fn ir_plan_loop(begin:i64)->i64 {
     return put(C_WANT_OPTIMIZE,1);
 }
 
+// An evaluated store has already checked the index and the byte. Reuse
+// its definition only for the same base and index bindings. Any store,
+// even through another view, supersedes it because arguments can alias.
+// A scalar write can also change the index or the saved value's home.
+fn stored_byte(store:i64,base:i64,index:i64)->i64 {
+    if store == 0 { return 0; }
+    let prior:IRInst = ir_node(store);
+    let a:IRInst = ir_node(prior.right);
+    let b:IRInst = ir_node(index);
+    if a.op != IR_READ || b.op != IR_READ || a.data != b.data { return 0; }
+    if ir_node(prior.left).data != ir_node(base).data { return 0; }
+    return prior.data;
+}
+
 // Rehydrate checked definitions only after all functions have summaries.
 // A failed expansion discards this block before any byte is emitted.
 fn replay_loop(key:i64)->bool {
     let count:i64 = get(frozen(key)+4);
+    var store:i64 = 0;
     _ = put(C_IR_COUNT,0);
     var i:i64 = 1;
     while i <= count {
@@ -223,7 +271,10 @@ fn replay_loop(key:i64)->bool {
             if q.right != 0 { b = get(frozen(key+q.right)+6); }
             var data:i64 = q.data;
             if q.op == IR_ST { data = get(frozen(key+data)+6); }
-            id = replay_value(IRInst(q.op,a,b,data,q.ty),site);
+            if q.op == IR_LD { id = stored_byte(store,a,b); }
+            if id == 0 { id = replay_value(IRInst(q.op,a,b,data,q.ty),site); }
+            if q.op == IR_ST { store = id; }
+            if q.op == IR_BIND || q.op == IR_STORE { store = 0; }
         }
         if id < 0 { return false; }
         _ = put(slot+6,id);

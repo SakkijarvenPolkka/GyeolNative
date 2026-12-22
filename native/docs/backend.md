@@ -71,6 +71,12 @@ SSA, alias analysis or optimal register allocation claim.
   original i64 untouched, including the high bits of unpacked vector lanes.
   A selected kernel must preserve non-accumulator inputs. No arbitrary
   assembly, unverified register, memory operand or call enters a leaf.
+* [Loop analysis](../src/loop_ir.gy) treats a signed `while` comparison
+  against a local or immutable view length as an ordered pair of bounds.
+  The terminal counter update can share the `for` latch only if its
+  operands prove a unit increment and no earlier write changes either
+  bound. The entry and backedge use the same comparison. The counter
+  retains its value on a zero trip and its final value on exit.
 * The [scalar loop](../src/loop_scalar.gy) keeps byte loads and stores
   in program order. The base is a checked view binding. The index is an
   integer and the payload starts after the private length word. The IR
@@ -78,7 +84,11 @@ SSA, alias analysis or optimal register allocation claim.
   With a nonnegative start and an exclusive limit of `array_len(view)`,
   the original counter needs no per-iteration check for that view.
   Other scalar accesses retain their unsigned comparison. Unknown store
-  values still require the 0..255 check.
+  values still require the 0..255 check. A subsequent load can reuse an
+  already checked store to the same view and index bindings. Replay
+  forgets the saved definition on any intervening store through another
+  view or a new scalar binding or assignment. This rule applies before
+  the scalar and packed code paths diverge.
 * [Parallel iterations](../src/loop_bytes.gy) use that same schedule,
   after pure call expansion and scalar placement. A candidate must use
   the unit-step counter as every byte index, and each observable store

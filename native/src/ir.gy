@@ -261,9 +261,16 @@ fn ir_constant(site:i64, value:i64, ty:i64)->i64 {
 }
 
 fn ir_read(site:i64, slot:i64)->i64 {
+    let name:i64 = binding(slot);
+    // The validation walk resolves reads, call arguments and store bases
+    // even when the scheduling table is full. A declaration's token is
+    // stable across layout passes and cannot coincide with a field name.
+    if get(C_REGION_MODE) == 0 && byte_slice(get(name+1)) && slot >= get(signature(get(C_ACTIVE_FN))+1) {
+        let last:i64 = auxiliary(get(name));
+        if get(last) < site { _ = put(last,site); }
+    }
     if get(C_IR_MODE) != 1 { return 0; }
     if ir_capture() { return put(C_IR_LAST,get(ir_local(slot))); }
-    let name:i64 = binding(slot);
     let id:i64 = ir_emit(IRInst(IR_READ,0,0,slot,get(name+1)),site,site);
     let info:i64 = ir_local(slot);
     if get(info) == get(name)+1 { _ = ir_fact(id,get(info+1)); }

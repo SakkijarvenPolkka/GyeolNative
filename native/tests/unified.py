@@ -274,6 +274,22 @@ def byte_lifetimes():
         exe=compile_one(head+first+alias+second+'return b[0]+'+read+';}')
         check(int(invoke([exe,'9'],work).stdout)==12,alias)
         check(invoke([exe,'33177600'],work,2).stderr.startswith(b'R023 '),alias)
+    # Lifetime uses resolve to one declaration, even in nested scopes,
+    # after an unrelated member access or a later declaration of its name.
+    for field in ('buf','other'):
+        src=f'struct Box{{{field}:i64}}\nfn main(n:i64)->i64{{let buf=bytes(n);buf[0]=1;'
+        src+=f'let x=buf[0];let next=bytes(n);let s=Box(41);return x+next[0]+s.{field};}}'
+        exe=compile_one(src)
+        check(int(invoke([exe,'20000000'],work).stdout)==42,field)
+    src=head+'if true{'+first+'total=a[0];'+second+'total+=b[0];}let a=bytes(1);return total+a[0];}'
+    check(int(invoke([compile_one(src),'20000000'],work).stdout)==12,src)
+    # A call or indexed write is a use, even at the end of a long body
+    # whose IR is truncated. The first allocation must remain live.
+    for use in ('total=read(a);','a[0]=2;','for i in 0..a[0]{total+=1;}'):
+        src='fn read(a:[]u8)->i64{return a[0];}'+head+first+'total+=1;'*1100+second+use+'return b[0];}'
+        exe=compile_one(src)
+        check(invoke([exe,'20000000'],work,2).stderr.startswith(b'R023 '),use)
+        check(int(invoke([exe,'9'],work).stdout)==5,use)
     # A younger allocation may expire earlier. The older borrowed bytes
     # still belong to the outer activation and retain their contents.
     src='fn use(p:[]u8,n:i64)->i64{let x=bytes(n);x[0]=2;return p[0]+x[0];}'+head+first
