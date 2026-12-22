@@ -1,124 +1,93 @@
-# Preview 23 · Compiler source and seed migration
+# Preview 24 · Ordinary byte loops
 
-## Read the code
+## What made summation slow
 
-The [short spellings](../src/spelling.gy) used by Gyeol, the host assembler
-and GIR have exact ASCII keys. For example, the spec reader compares
-`KEY_spec` with four source bytes. [Layout tests](../tests/state_layout.py)
-encode every name independently and compare it with the declared bytes.
-Longer identifiers retain their source spans. The [shared reader](../src/source.gy)
-also accumulates digits with overflow checks. Each input format defines
-its own sign, base and length rules.
+Preview 23 already kept the byte sum in registers. For a normal
+`for i in 0..array_len(data)` it removed the per-byte bounds test.
+The generated loop loaded one byte, added it to one running total,
+incremented the index, compared and branched. There was no runtime call.
+Clang 19.1.7 at `-O2` on the Windows test machine used four vector
+accumulators to process sixteen bytes per trip. Disabling vectorization
+alone still left an unrolled C loop. Disabling both optimizations
+reproduced the single-byte loop cost.
 
-The compiler uses `_ = expr` where a temporary only carried a discarded
-result. With no local or constant named `_`, the compiler evaluates the
-expression once and keeps every effect and trap. An explicit declaration
-of `_` still has ordinary binding semantics. [Execution tests](../tests/compact.py)
-cover printing, writes, division by zero, invalid indexes and shadowing.
+The source language, calling conventions and proof domains are unchanged.
+For this ordinary function the new compiler uses an unaligned load,
+PSADBW with a zero vector and PADDQ on two independent sums. It combines
+the halves and the caller's original value once, then processes at most
+fifteen remaining bytes with the original scalar code.
 
 ~~~gy
-fn mark(data:[]mut u8)->i64 {
-    data[0] = 0x2a;
-    return 1;
-}
-
-fn main()->i64 {
-    let b = bytes(1);
-    _ = mark(b);
-    return b[0];
+fn accumulate(data:[]u8, start:i64)->i64 {
+    var total = start;
+    for i in 0..array_len(data) { total += data[i]; }
+    return total;
 }
 ~~~
 
-This program prints `42`. For integers the `0x` and `0X` forms have the
-same signed 64-bit limits as decimal. A negative literal may include
-the full magnitude of the minimum signed value. [Scalar tests](../tests/scalar_contract.py)
-also check hexadecimal constants in `@spec`, bounds and machine limits.
-The existing limits on individual fields and verification work still apply.
+## Applicability
 
-## C export names
+[The existing scheduler](../src/loop_vector.gy) passes the checked
+loop to [lane selection](../src/loop_bytes.gy). The compiler considers
+integer operations, uses, live ranges and view identities after function
+inlining. It does not depend on a specific source file or formula.
 
-The [identifier check](../src/contracts.gy) compares complete spellings
-with the C and C++ names in [the shared text](../host/program.gya).
-The old numeric filter rejected `pixel_uaiiwv` because it had the same
-lookup value as `auto`. [Export tests](../tests/exports.py) exercise
-both cases and check the accepted names in the ELF, header and proof.
-The generated `gyeol_` prefix, leading underscores and double underscores
-remain reserved.
+* Unit-step loops can copy, transform and combine bytes. Independent
+  updates can add, subtract, AND, OR or XOR. The original i64 value can
+  be negative or near a wrap boundary. Intermediate lane operations
+  preserve the bits needed at each observable use. The compiler must
+  establish a byte range before a narrow store or reduction.
+* A view index must be the current counter. Whole views can be identical
+  or disjoint. Memory operations retain source order within a group.
+  An uncertain interval gets a runtime check before the first grouped
+  access. A failed check starts the scalar path at the original index
+  and retains the first failing source position.
+* Offset indexing, an update observed inside the loop, uncertain byte
+  values and excess register pressure can all leave the loop scalar.
+  The checksum and early-exit search in [the comparison](../bench/memory.gy)
+  stay scalar. Their setup can still improve. The [backend guide](backend.md)
+  describes the limits and inspection flags. These ordinary loops do not
+  receive an arithmetic proof from `@spec`.
 
-## Name lookup and capacity
+## Windows measurement
 
-Functions and constants use one index with exact spelling checks.
-A function entry names a signature. A constant entry names the token
-that carries its value. The following token holds its type. This
-removes the 1,024-constant table and its linear lookup. The token limit
-bounds the index because each definition consumes at least five tokens.
-The tests cross the 262,144-token boundary with 52,429 constants and
-check duplicate names, conflicting definitions and a late reference.
-The compiler still reserves a fixed virtual workspace. A declaration
-count alone cannot predict memory use.
+The test used Windows 11 x64, a Ryzen 7 7735HS and Zig 0.14.1's Clang
+19.1.7. Each program initialized one million bytes and made ten passes.
+Each invocation warmed up once before measuring. The table gives the
+median elapsed milliseconds across 24 measurements per executable with
+rotating and reversed order. All outputs matched the independent
+calculation. The native C build could use AVX2. Gyeol required only SSE2.
 
-## Reproduce
+| Workload | Preview 23 | Preview 24 | C -O2 |
+| --- | ---: | ---: | ---: |
+| Sum | 5.119 | 0.498 | 0.985 |
+| Transform and sum | 13.131 | 2.816 | 2.441 |
+| Checksum | 21.987 | 20.157 | 16.367 |
+| Search | 17.551 | 12.485 | 4.644 |
 
-Read the [seed transition](selfhost.md#release-transition-policy) when
-starting from Preview 22. Run these optional checks from `native` after
-building a compiler. The [full suite](../tests/run.py) includes them.
+For summation the C median was 2.505 ms without vectorization and
+5.127 ms with unrolling also disabled. The middle half of the timings
+for Preview 24 was 0.478–0.716 ms. These are whole-program timings on
+one machine. They include initialization and do not predict other
+algorithms, memory sizes or compilers.
 
-~~~sh
-python3 -I -B -S tests/state_layout.py
-python3 -I -B -S tests/compact.py
-python3 -I -B -S tests/scalar_contract.py
-python3 -I -B -S tests/selfhost.py
-~~~
+## Reproduction
 
-## Measure the ordinary path
-
-Use the source distribution, a native compiler in `build/` and a C
-compiler. On Windows pass `--zig PATH` for the optional C controls.
-
-~~~sh
-python3 -I -B -S bench/memory.py --previous /path/to/previous --out build/memory.json
-python3 -I -B -S bench/placement.py --baseline /path/to/p19 --previous /path/to/p20 --out build/placement.json
-~~~
-
-The [memory comparison](../bench/memory.py) warms each program, times a
-second invocation, rotates execution order and checks every result against
-a separate calculation. It includes zeroing, input preparation and ten
-traversals of one million bytes by default. C uses three builds, including
-a scalar control with automatic vectorization disabled. The compiler can
-still optimize C initialization. Times are host-specific. The placement
-comparison generates fresh expressions from a recorded seed. It cannot
-reconstruct the original reviewer's unpublished sample.
-
-## Load an external PNG
-
-The optional [C client](../tests/check_png.c) takes an RGBA8 PNG. It runs
-the exported function on rows read by libpng and compares every pixel with
-Cairo's own PNG loader. The test requires partial alpha and pixels changed
-by multiplication. It records the time for one batch of rows, excluding
-both decoders. The fixed [PNG Suite input](https://github.com/golang/go/blob/go1.23.0/src/image/png/testdata/pngsuite/basn6a08.png)
-is downloaded only by [Linux CI](https://github.com/SakkijarvenPolkka/GyeolNative/blob/native-next/.github/workflows/native-linux.yml)
-and checked against its SHA-256. The packages contain no external image.
+From the full source tree with a [built compiler](selfhost.md) in
+`native/build`, run the following in `native`. On Linux omit `--zig`
+to use the system C compiler.
 
 ~~~sh
-cc=./build/gyeol-linux-x64
-"$cc" object examples/premultiply_rgba8.gy -o build/rgba8.o
-"$cc" header examples/premultiply_rgba8.gy -o build/rgba8.h
-gcc -O2 -Ibuild tests/check_png.c build/rgba8.o $(pkg-config --cflags --libs cairo libpng) -o build/png_check
-./build/png_check /path/to/basn6a08.png
+python3 -I -B -S tests/loops.py
+python3 -I -B -S bench/memory.py --zig /path/to/zig --previous /path/to/preview23 --cycles 4 --out build/memory.json
 ~~~
 
-## Scope and history
+[The loop tests](../tests/loops.py) compare the executable with an
+independent calculation and an unscheduled compiler. They check signed
+seeds, unaligned starts, view aliases, tails, the 16-bit index wrap,
+traps, excluded dependences and the presence of packed instructions.
+The [release evidence](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/verification.json)
+records raw ticks, flags, rebuild hashes, platform checks and omissions.
 
-The [native rebuild](selfhost.md) starts with a trusted previous Gyeol
-executable. The [verification report](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/verification.json)
-has build hashes, compiler checks, measurements, controls and omissions.
-A byte kernel still has one in-place view. Calls, arbitrary loops and
-memory effects remain outside scalar arithmetic proofs. Windows uses a
-test adapter to execute the System V symbols. Native COFF export is open.
-
-[Preview 22](https://github.com/SakkijarvenPolkka/GyeolNative/blob/5996309d92735c4208d71fda03edc61a6dc48b80/native/docs/changes.md)
-covers byte indexing, storage reuse and register placement. The older
-[module](https://github.com/SakkijarvenPolkka/GyeolNative/blob/cde9e720c6e29e0e327a840db531d10f0887be00/native/docs/preview19.md),
-[backend](https://github.com/SakkijarvenPolkka/GyeolNative/blob/cde9e720c6e29e0e327a840db531d10f0887be00/native/docs/preview20.md) and [seed](https://github.com/SakkijarvenPolkka/GyeolNative/blob/cde9e720c6e29e0e327a840db531d10f0887be00/native/docs/preview21.md)
-notes live with their historical versions. Target hashes used by regression
-tests live in the test directory and stay outside the runtime packages.
+See the [previous release](https://github.com/SakkijarvenPolkka/GyeolNative/blob/1b73f447f4d29d5f5871a40c43310dfcf8f78ce2/native/docs/changes.md)
+for compiler source changes and the PNG integration procedure.

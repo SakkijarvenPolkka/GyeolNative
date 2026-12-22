@@ -2,7 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from random import Random
-import json,sys
+import json,re,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import root,cc,host,suffix,invoke,policies,inspect_loop
 
@@ -61,6 +61,101 @@ def generate(rng,name,size):
     if rng.randrange(2): loop='while (it<n){'+body+'it+=1;}'
     else: loop='for i in 0..n{'+body+'it+=1;}'
     return 'fn '+name+'(n:i64){'+init+'var it=0;'+loop+show+'}',reference
+
+def packed_loops(plain):
+    # Each function has one loop. A packed prefix must be present in the
+    # actual function, and the residual scalar body must keep every tail.
+    reducers=[
+        ('plus','z+=b[i];',lambda z,x:z+x),
+        ('minus','let v=b[i];z=z-v;',lambda z,x:z-x),
+        ('swap','z=flip(b[i])+z;',lambda z,x:z+(x^83)),
+        ('either','z=b[i]|z;',lambda z,x:z|x),
+        ('parity','z=z^(b[i]&s);',lambda z,x:z^(x&s)),
+        ('both','z=z&b[i];',lambda z,x:z&x)]
+    src='fn flip(x:i64)=(x^83)\n'
+    for name,body,_ in reducers:
+        src+='fn '+name+'(b:[]u8,lo,hi,s:i64)->i64{var z=s;for i in lo..hi{'+body+'}return z;}\n'
+    src+="""
+    fn paint(b:[]mut u8){
+        for i in 0..array_len(b){ b[i]=(13*i+(i>>>7)+19)&255; }
+    }
+    fn pair(b:[]u8,lo,hi,s:i64){
+        var x=s;var y=0;
+        for j in lo..hi{let a=b[j];x=x+a;y=y^a;}
+        print(x);print(y);
+    }
+    fn main(n,lo,hi,s:i64){
+        let b=bytes(n);paint(b);
+        pair(b,lo,hi,s);
+    """+''.join(f'print({name}(b,lo,hi,s));' for name,_,_ in reducers)+'}'
+    out,index=build(cc,src)
+    ref,_=build(plain,src)
+    for name in ['paint','pair']+[name for name,_,_ in reducers]:
+        check(index[name]['flags']&4 and index[name]['scheduledLoops']==1,(name,index[name]))
+    report=json.loads(invoke([cc,'inspect',work/'case.gy','--symbols'],work).stdout)
+    bounds=next(f for f in report['functions'] if f['name']=='plus')['machine']['body']
+    code=out.read_bytes()[bounds['start']:bounds['end']]
+    # A high base or index register adds a REX prefix after F3.
+    for pattern in (rb'\xf3[\x40-\x4f]?\x0f\x6f',rb'\x66\x0f\xf6',
+                    rb'\x66\x0f\xd4',rb'\x0f\xb6'):
+        check(re.search(pattern,code),(pattern,code.hex()))
+    for size in [*range(34),47,48,49,63,129,255,65534,65535,65536,65553,262149]:
+        lo=size%11
+        hi=size+lo
+        n=hi+(size%3)
+        s=[2**63-1,-2**63,0x7934,0,-1][size%5]
+        data=[(13*i+(i>>7)+19)&255 for i in range(lo,hi)]
+        parity=0
+        for v in data: parity^=v
+        expected=[wrap(s+sum(data)),parity]
+        for _,_,fold in reducers:
+            z=s
+            for v in data: z=wrap(fold(z,v))
+            expected.append(z)
+        check(run(out,n,lo,hi,s)==run(ref,n,lo,hi,s)==(dump(expected),b''),(n,lo,hi,s))
+    for args in [(128,73,42,87),(20,-1,-2,32),(0,5,5,1)]:
+        check(run(out,*args)==run(ref,*args),args)
+    for args in [(77,0,78,1),(130,-1,99,0),(70,2,2**63-1,5)]:
+        trap=run(out,*args,code=2)[1]
+        check(trap.startswith(b'R007 ') and trap==run(ref,*args,code=2)[1],(args,trap))
+
+    # A store followed by a load through another binding must observe it
+    # if the views are identical. Check every outside byte too.
+    source="""fn apply(dst:[]mut u8,src:[]u8,n:i64)->i64{
+        var result=53;
+        for j in 3..n{dst[j]=src[j]^61;result+=src[j];}
+        return result;
+    }
+    fn main(n,alias:i64){
+        let a=bytes(n+5);let b=bytes(n+5);
+        for j in 0..array_len(a){a[j]=(j*13+9)&255;b[j]=99;}
+        if alias==1{print(apply(a,a,n));}else{print(apply(b,a,n));}
+        for j in 0..array_len(a){print(a[j]);print(b[j]);}
+    }"""
+    out,index=build(cc,source)
+    ref,_=build(plain,source)
+    check(index['apply']['flags']&4,index)
+    for n in (0,2,3,18,19,20,34,35,36,128):
+        for alias in (0,1):
+            a=[(j*13+9)&255 for j in range(n+5)];b=[99]*len(a)
+            dst=a if alias else b
+            for j in range(3,n): dst[j]=a[j]^61
+            expected=[53+sum(a[3:n])]+[x for row in zip(a,b) for x in row]
+            check(run(out,n,alias)==run(ref,n,alias)==(dump(expected),b''),(n,alias))
+
+    # Unsupported dependences or information loss must not set the vector
+    # flag. Exercise real values beyond the first 16-bit induction wrap.
+    for body in ('z=z*3+b[i];','z=b[i]-z;','z+=b[i];b[i]=z&255;',
+                 'z+=b[i];z+=b[i];','z+=b[i-1];','z+=b[i]+256;',
+                 'z+=b[i]^((i>>9)&255);','z+=((b[i]+i)>>4)&255;',
+                 'z+=b[i]^(i&255);b[i]=b[i-1];',
+                 'if b[i]==7{return z;}z+=b[i];'):
+        source='fn hold(b:[]mut u8)->i64{var z=7;for i in 1..array_len(b){'+body+'}return z;}'\
+               'fn main(n:i64)->i64{let a=bytes(n);for i in 0..n{a[i]=i&255;}return hold(a);}'
+        out,index=build(cc,source)
+        ref,_=build(plain,source)
+        check(not index['hold']['flags']&4,(body,index))
+        check(run(out,65703)==run(ref,65703),body)
 
 def byte_loops(plain):
     # All loads, stores and traps are observable. The inputs can alias at
@@ -122,8 +217,9 @@ def byte_loops(plain):
         out,index=build(cc,src)
         check(index['main']['scheduledLoops']==1,(src,index))
         ref,_=build(plain,src)
-        trap=run(out,5,code=2)[1]
-        check(trap.startswith(b'R007 ') and trap==run(ref,5,code=2)[1],(src,trap))
+        for size in (5,41):
+            trap=run(out,size,code=2)[1]
+            check(trap.startswith(b'R007 ') and trap==run(ref,size,code=2)[1],(src,size,trap))
 
     # A zero-trip loop must not trap on the value or the index.
     body='fn main(n:i64)->i64{let a=bytes(n);for i in 2..array_len(a){a[i]=256;}return n;}'
@@ -145,6 +241,7 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     work=Path(name)
     prof=policies(work,dict(plain=['loop'],noHoist=['hoist'],noPromote=['promote'],immutable=['builder'],calls=['inline']))
     byte_loops(prof['plain'])
+    packed_loops(prof['plain'])
     rng=Random(711001)
     records=0
     for batch in range(4):
@@ -191,6 +288,16 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     app,index=build(cc,other)
     check(index['main']['flags']&4,index)
     for n in (0,1,3,100): check(run(app,n)==run(original,(n+1)//2))
+    # Byte views coexist with explicitly allocated register leaves but
+    # must never be pinned or unpacked as arrays of SIMD lanes.
+    mixed=fb.replace(needle,'''let buf=bytes(n);var sum=0;
+        for i in 0..n {buf[i]=i&255;}
+        for i in 0..n {x=step(x,delta,shield);sum+=buf[i];}
+        print(sum);''')
+    app,index=build(cc,mixed)
+    check(index['main']['inlinedCalls']==1,index)
+    for n in [0,1,17,5003]:
+        check(run(app,n)[0]==dump([sum(i&255 for i in range(n)),int(run(original,n)[0])]),n)
     # Two independent verified register leaves, four immutable operands and
     # two accumulators. Different physical XMM assignments, all outputs live.
     source=fb[:fb.index('fn main')]+'''

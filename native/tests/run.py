@@ -36,9 +36,13 @@ def main():
         except (ValueError,OSError,subprocess.SubprocessError,IndexError) as e:
             failed.append(name)
             print(json.dumps(dict(suite=name,ok=False,error=str(e))),flush=True)
-    if WIN and not (ROOT/'build'/'gyeol-linux-x64').exists():
-        subprocess.run([ROOT/'build/gyeol.exe','rebuild','-o',ROOT/'build/gyeol-linux-x64','--target','linux-x64'],
-                       cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
+    if WIN:
+        for name,command in [('gyeol-linux-x64',['rebuild','--target','linux-x64']),
+                             ('gyeol-history.exe',['rebuild-history'])]:
+            target=ROOT/'build'/name
+            if not target.exists():
+                subprocess.run([ROOT/'build/gyeol.exe',command[0],'-o',target,*command[1:]],
+                               cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
     tests=['targets','isolated' if WIN else 'isolated_linux','spec','diagnostics','assist','review',
            'kernels','kernel_expr','pcm','contracts','exports','unified','contract_flow','scalar_contract','arithmetic','spec_mutations','services','reproduction','builders','textindex','residency','scale','pages',
            'records','record_values','language16','scalar_arrays','floats','practical','ir','loops','state_layout','gir','origins','selfhost','bits','owners','lifetimes','modules','compact','query','transactions','packages']

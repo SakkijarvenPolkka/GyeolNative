@@ -71,16 +71,35 @@ SSA, alias analysis or optimal register allocation claim.
   original i64 untouched, including the high bits of unpacked vector lanes.
   A selected kernel must preserve non-accumulator inputs. No arbitrary
   assembly, unverified register, memory operand or call enters a leaf.
-* [Memory operations](../src/loop_scalar.gy) keep byte loads and stores
+* The [scalar loop](../src/loop_scalar.gy) keeps byte loads and stores
   in program order. The base is a checked view binding. The index is an
   integer and the payload starts after the private length word. The IR
   records the stored value as a third operand, including its last use.
-  For a nonnegative start and an exclusive limit of `array_len(view)`,
-  only the unchanged counter indexing that same view can omit its bounds
-  check. Other buffers and offset indices retain an unsigned comparison.
-  Bounds on the value written can follow from a byte load, a byte literal
-  or a mask. Unknown values still require the 0..255 check. No load moves
-  across a store and no aliasing promise follows from different names.
+  With a nonnegative start and an exclusive limit of `array_len(view)`,
+  the original counter needs no per-iteration check for that view.
+  Other scalar accesses retain their unsigned comparison. Unknown store
+  values still require the 0..255 check.
+* [Parallel iterations](../src/loop_bytes.gy) use that same schedule,
+  after pure call expansion and scalar placement. A candidate must use
+  the unit-step counter as every byte index, and each observable store
+  or reduction input must fit in one unsigned byte. The compiler follows
+  local definitions and their last uses. Intermediate lane arithmetic
+  preserves low bits. A right shift can expose discarded bits, so its
+  source must retain the needed bits and its effective count is at most
+  eight. A carried scalar has exactly one read and one update with no
+  other observer. Lanes execute the memory operations in source order.
+  Whole views in the current ABI are identical or disjoint. A partial
+  view would require a new overlap proof before this rule could apply.
+* The guarded prefix compares a dynamic start with zero and each unproved
+  bound with its view length. Failure enters the scalar loop at the
+  original index. The prefix consumes complete 16-byte or 8-word groups
+  using unaligned accesses of 16 or 8 bytes. For addition and subtraction
+  PSADBW against zero produces two partial sums. PADDQ combines them
+  without a narrow accumulator. Bitwise folds use AND, OR or XOR. Each
+  fold merges with its original i64 seed once. The same scalar loop
+  finishes any remainder. Register pressure can move constant broadcasts
+  into the body or leave the whole loop scalar. No temporary stack area
+  or ISA extension above SSE2 is required for the prefix.
 * [Allocation](../src/allocator.gy) ranks loop-carried locals by use and
   preserves suitable existing homes. Cold homes yield to late hot locals.
   Intermediate values use a linear scan with a bounded spill area.
@@ -125,7 +144,7 @@ Flags are a bit mask.
 |---|---|
 | 1 | A per-function IR limit stopped analysis |
 | 2 | A loop uses the proved text builder |
-| 4 | A loop has resident vector values |
+| 4 | A loop has resident vector values or a packed byte prefix |
 | 8 | Invariant arithmetic was hoisted |
 
 The ordinary function workspace has 4,095 usable instruction IDs and 511 block

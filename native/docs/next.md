@@ -1,4 +1,4 @@
-# Work after Preview 23
+# Work after Preview 24
 
 Gyeol aims to be an independent, predictable x86-64 target for compilers
 and runtimes. Reproduce the [current checks](changes.md) before broadening

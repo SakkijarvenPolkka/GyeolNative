@@ -51,7 +51,7 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     cc.write_bytes(seed.read_bytes())
     if not win: cc.chmod(0o755)
     version=run(cc,'--version')
-    check(version==b'0.2.0-preview.23-dev',version)
+    check(version==b'0.2.0-preview.24-dev',version)
     expected=digest(cc)
     for gen in (1,2,3):
         out=w/('native-'+str(gen)+suffix)

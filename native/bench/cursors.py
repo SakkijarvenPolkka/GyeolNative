@@ -85,7 +85,7 @@ with TemporaryDirectory(prefix='cursors-',dir=root/'build') as folder:
         paths[kind].write_bytes(source(kind).encode())
     for version,tool in tools.items():
         ver=invoke([tool,'--version'])[0]
-        assert ver==[b'0.2.0-preview.15' if version=='old' else b'0.2.0-preview.23-dev'],ver
+        assert ver==[b'0.2.0-preview.15' if version=='old' else b'0.2.0-preview.24-dev'],ver
         digests[version]=sha256(tool.read_bytes()).hexdigest()
         for kind,path in paths.items():
             name=version+'-'+kind

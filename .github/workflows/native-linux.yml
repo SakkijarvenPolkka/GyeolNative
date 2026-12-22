@@ -1,7 +1,7 @@
 name: Gyeol native Linux x64
 on:
   push:
-    branches: [native-next, preview23-readable]
+    branches: [native-next, preview24-loops]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -48,44 +48,33 @@ jobs:
           ref: f420e85eed9223ae01ab482e6c97eb7309af7aec
           path: stable
           persist-credentials: false
-      - name: Check out the Gyeol seed transition sources
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: a512e37689f504041def4b9878274da3939a1936
-          path: transition23
-          persist-credentials: false
-      - name: Bootstrap Preview 23 from the released Preview 22 binaries
+      - name: Bootstrap Preview 24 from both released Preview 23 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.22-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.23-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.22-dev/$rel.zip" -o "$t/prev.zip"
-          echo 'b8e9bd499e17d1a0d42e26d90f082ce0579222ac77fc654ecfb680e47f0b0305  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/$rel.zip" -o "$t/prev.zip"
+          echo '7028ef0c344550c9607bc3deab36a0d34c8d444858b920479784e6e0615d35aa  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '37f126b5dd6a6e5a5752ee2897ea91dcbe226e6110d8b272e2a94d283ba72324  build/prev' | sha256sum --check
-          echo '7df9fdb59f0a7ac69bc74a12e33c10a1548f5a026215291a8c495b709fd7a98f  build/prev-seed' | sha256sum --check
-          products=$PWD/build
-          (
-            cd ../transition23/native
-            env -i "$products/prev" rebuild-seed -o "$t/step"
-            env -i "$t/step" rebuild-seed -o "$products/bridge"
-            env -i "$products/prev-seed" rebuild-seed -o "$t/independent"
-            cmp "$t/independent" "$products/bridge"
-            env -i "$products/bridge" rebuild-seed -o "$products/bridge-win" --target windows-x64
-          )
-          echo '08fa817d236967ff254d1fa5d0e71c7be1e88769e44a1e02b1f75855a331e404  build/bridge' | sha256sum --check
-          echo '7fd4ffe42198726dbd76db32e46b02a38ec3d8438f558542eabf8b314cde8fdb  build/bridge-win' | sha256sum --check
-          env -i build/bridge rebuild-seed -o build/first
+          echo '2e0aa48604adefe4d1e9437ee9c159961fa5d985458b905d2e66635643f0d356  build/prev' | sha256sum --check
+          echo 'c4ae0b73cdb6344d627a0b77d4fa19dc0f045bd4dd7a33ca226e72acd7c65b6a  build/prev-seed' | sha256sum --check
+          env -i build/prev rebuild -o "$t/from-full"
+          env -i "$t/from-full" rebuild -o build/gyeol-linux-x64
+          env -i build/prev-seed rebuild-seed -o build/first
+          env -i build/prev rebuild-seed -o "$t/seed"
+          env -i "$t/seed" rebuild-seed -o "$t/repeat"
+          cmp "$t/repeat" build/first
           env -i build/first rebuild -o "$t/stage1"
-          env -i "$t/stage1" rebuild -o build/gyeol-linux-x64
+          env -i "$t/stage1" rebuild -o "$t/from-seed"
+          cmp "$t/from-seed" build/gyeol-linux-x64
           env -i build/gyeol-linux-x64 rebuild -o "$t/stage3"
           cmp "$t/stage3" build/gyeol-linux-x64
-          sha256sum build/prev build/prev-seed build/bridge build/bridge-win "$t/stage1" "$t/stage3"
+          sha256sum build/prev build/prev-seed build/first "$t/from-full" "$t/stage1" "$t/from-seed" "$t/stage3"
       - name: Rebuild from the Gyeol seed using only text inputs and an empty environment
         shell: bash
         run: |

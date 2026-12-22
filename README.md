@@ -1,20 +1,24 @@
 # 결 · Gyeol
 
-**0.2.0-preview.23-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.23-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-src.zip) · [MIT](LICENSE)
+**0.2.0-preview.24-dev** · [릴리즈 노트](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.24-dev) · [Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/Gyeol-0.2.0-preview.24-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/Gyeol-0.2.0-preview.24-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/Gyeol-0.2.0-preview.24-dev-src.zip) · [MIT](LICENSE)
 
 결은 x86-64 실행 파일과 기계어 계약을 검사할 수 있는 네이티브 함수를 만드는 언어입니다. 작성자는 함수가 무엇을 계산할지, 생성된 코드에 어떤 제약을 둘지 따로 적습니다. 결은 두 조건을 각각 검사하고 위반한 소스 위치와 이유를 돌려줍니다. AI가 작성한 코드를 검토할 때도 같은 정보를 쓸 수 있습니다.
 
-## Preview 23에서 바뀐 점
+## Preview 24에서 바뀐 점
 
-컴파일러와 시드에서 따로 쓰던 상수 표를 없애고 함수와 상수를 같은 이름 표에서 찾습니다. 기존 상수 1,024개 제한이 사라졌습니다. 소스 크기와 토큰 수, 생성된 코드의 한도는 그대로 적용됩니다.
+일반 바이트 반복문의 코드 생성을 개선했습니다. 다음 함수는 기존 문법 그대로 작성합니다.
 
-* `0x2A`와 `42`를 같은 정수로 읽습니다. 계약과 기준식에서도 같은 범위와 계산 규칙을 적용합니다.
-* `_`가 선언되지 않은 곳에서 `_ = expr`은 식을 한 번 실행하고 결과를 버립니다. 호출과 범위 검사, 실행 중 오류는 유지됩니다.
-* 컴파일러가 쓰는 [짧은 단어와 명령어](native/src/spelling.gy)를 한 곳에 모아 이름과 실제 바이트를 대조합니다.
+~~~gy
+fn sum(data:[]u8)->i64 {
+    var total = 0;
+    for i in 0..array_len(data) { total += data[i]; }
+    return total;
+}
+~~~
 
-[Preview 22의 일반 루프·메모리·계약 변경](https://github.com/SakkijarvenPolkka/GyeolNative/blob/5996309d92735c4208d71fda03edc61a6dc48b80/native/docs/changes.md)도 포함합니다. 일반 바이트 루프는 [한 파일 안에서](native/examples/byte_pipeline.gy) 채우기, 복사, 검색, 합계를 수행하고 같은 파일의 커널을 호출할 수 있습니다.
+컴파일러가 서로 다른 반복을 함께 계산해도 안전한지 검사합니다. 위 코드는 SSE2로 16바이트씩 합산하고, 남은 바이트는 하나씩 더합니다. 같은 분석을 뺄셈과 비트 연산, 바이트 복사와 변환에도 적용합니다. 범위가 맞지 않으면 기존 코드가 처음부터 실행돼 원래 오류 위치를 유지합니다.
 
-[변경 내용과 재현 방법](native/docs/changes.md) · [일반 코드와 C 비교](native/bench/memory.py) · [PNG 연동 검사](native/tests/check_png.c)
+[최적화 조건과 재현 방법](native/docs/changes.md) · [일반 코드와 C 비교](native/bench/memory.py) · [반복문 회귀 검사](native/tests/loops.py)
 
 ## 결로 다시 빌드하기
 
@@ -34,7 +38,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 22에서 출발하는 전환 시드](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-bridge.zip) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 23에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 
@@ -110,6 +114,6 @@ cc=./build/gyeol-linux-x64
 
 [개발 안내](native/README.md) · [AI용 언어 가이드](native/GPT.md) · [메모리와 모듈](native/docs/memory.md) · [기계어 계약과 ABI](native/docs/kernel-abi.md) · [코드 생성과 검증](native/docs/backend.md) · [재빌드](native/docs/selfhost.md) · [다음 작업](native/docs/next.md)
 
-[커널 예제 묶음](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-kernels.zip) · [Preview 22 기준 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/Gyeol-0.2.0-preview.23-dev-from-5996309.patch) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.23-dev/SHA256SUMS)
+[커널 예제 묶음](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/Gyeol-0.2.0-preview.24-dev-kernels.zip) · [Preview 23 기준 패치](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/Gyeol-0.2.0-preview.24-dev-from-1b73f44.patch) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.24-dev/SHA256SUMS)
 
 현재 구현과 사용 예제는 [native/](native)에서 찾을 수 있습니다. [Preview 11 소스와 사용법](https://github.com/SakkijarvenPolkka/GyeolNative/blob/224e9d46a66a2ca4c6ead5128ea1999d407cc89c/README-preview11.md), [초기 실험 및 원시 측정 자료](https://github.com/SakkijarvenPolkka/GyeolNative/tree/224e9d46a66a2ca4c6ead5128ea1999d407cc89c/native/docs)는 변경 전 커밋에 보관했습니다.

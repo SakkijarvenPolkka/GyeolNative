@@ -248,6 +248,12 @@ fn x64_address(k:i64,r:i64,b:i64,d:i64,compact:bool)->i64 {
 fn x64_displaced(k:i64,r:i64,b:i64,d:i64,mode:i64)->i64 {
     return x64_memory(k,r,b,-1,d,mode);
 }
+// Internal memory forms for unaligned SSE2 loads and stores. Both the
+// application vectorizer and the checked buffer encoder use byte offsets.
+const X64_LD_128 = -1;
+const X64_ST_128 = -2;
+const X64_LD_Q = -3;
+const X64_ST_Q = -4;
 // Indexing has the same displacement and REX rules as a plain operand.
 // Bytes use scale 1. Descriptor payloads containing machine words use 8.
 fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
@@ -255,7 +261,9 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     if r < 0 || r > 15 || b < 0 || b > 15 || !x64_wide(d) || mode < 0 || mode > 2 { return x64_byte(-1); }
     if mode == 0 && (d != 0 || (b & 7) == 5) { return x64_byte(-1); }
     if mode == 1 && !x64_small(d) { return x64_byte(-1); }
-    if k == KEY_st16 { _ = x64_byte(102); }
+    let packed:bool = k >= X64_ST_Q && k <= X64_LD_128;
+    if k == KEY_st16 || k == X64_ST_Q { _ = x64_byte(102); }
+    else if packed { _ = x64_byte(243); }
     var rex:i64 = 64 | ((r >> 3) << 2) | (b >> 3);
     if index >= 8 { rex = rex | 2; }
     if k == KEY_ld || k == KEY_st || k == KEY_lea || k == KEY_cmp { rex = rex | 8; }
@@ -265,6 +273,13 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     if k == KEY_st8 { op = 136; }
     if k == KEY_lea { op = 141; }
     if k == KEY_cmp { op = 59; }
+    if packed {
+        _ = x64_byte(15);
+        if k == X64_LD_128 { op = 0x6f; }
+        if k == X64_ST_128 { op = 0x7f; }
+        if k == X64_LD_Q { op = 0x7e; }
+        if k == X64_ST_Q { op = 0xd6; }
+    }
     if k == KEY_ld8 || k == KEY_ld16 {
         _ = x64_byte(15);
         op = 182;
@@ -274,7 +289,7 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     var status:i64 = 0;
     if index >= 0 {
         var scale:i64 = 192;
-        if k == KEY_ld8 || k == KEY_st8 { scale = 0; }
+        if k == KEY_ld8 || k == KEY_st8 || packed { scale = 0; }
         status = x64_mod(mode,r,4);
         status = x64_byte(scale | ((index & 7) << 3) | (b & 7));
     } else {

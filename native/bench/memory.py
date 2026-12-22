@@ -66,7 +66,10 @@ def main():
     version = command([*cc,'--version']).splitlines()[0]
     scalar = (['-fno-vectorize','-fno-slp-vectorize'] if 'clang' in version.lower() or args.zig
               else ['-fno-tree-vectorize'])
-    flags = {'C-O0':['-O0'],'C-O2':['-O2'],'C-scalar':['-O2',*scalar]}
+    # Disabling vectorization alone can leave several independent scalar
+    # accumulators. Keep both controls and record the actual compiler flags.
+    flags = {'C-O0':['-O0'],'C-O2':['-O2'],'C-scalar':['-O2',*scalar],
+             'C-no-unroll':['-O2',*scalar,'-fno-unroll-loops']}
     info = dict(host=platform.platform(), cCompiler=version, cFlags=flags,
                 bytes=args.size, traversals=args.rounds, build={}, results={})
     with tempfile.TemporaryDirectory(dir=root/'build') as directory:

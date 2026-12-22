@@ -156,6 +156,11 @@ fn fits_byte(id:i64)->bool {
     if q.op == IR_AND { return byte_literal(q.left) || byte_literal(q.right); }
     return byte_literal(id);
 }
+fn loop_access(op:i64)->bool { return op == IR_LD || op == IR_ST; }
+fn loop_index(id:i64,h:LoopHeader)->bool {
+    let sub:IRInst = ir_node(id);
+    return sub.op == IR_READ && sub.data == h.counter;
+}
 fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
     if q.op == IR_READ { return 0; }
     let base:i64 = loop_operand(q.left,1);
@@ -165,9 +170,8 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
     if q.op == IR_LENGTH { _ = x64_address(KEY_ld,dst,base,0,true); }
     else {
         let index:i64 = loop_operand(q.right,2);
-        let sub:IRInst = ir_node(q.right);
         let site:i64 = ir_info(id).site;
-        if ir_node(q.left).data != h.extent || sub.op != IR_READ || sub.data != h.counter {
+        if ir_node(q.left).data != h.extent || !loop_index(q.right,h) {
             _ = checked_index(base,index,site);
         }
         if q.op == IR_ST {
@@ -217,7 +221,7 @@ fn loop_homes(header:LoopHeader, preload:bool)->i64 {
                 if i < header.active { _ = loop_move(frame_home(i),reg,0); }
                 if late < header.active { _ = loop_move(reg,frame_home(late),0); }
             } else {
-                if late < header.active && get(alloc_slot(late)+6) != 0 {
+                if late < header.active && get(alloc_slot(late)+LOOP_WRITTEN) != 0 {
                     _ = loop_move(frame_home(late),reg,0);
                 }
                 if i < header.active { _ = loop_move(reg,frame_home(i),0); }

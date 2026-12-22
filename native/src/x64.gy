@@ -163,6 +163,14 @@ fn x64_simd(op:BufferOp)->i64 {
     if op.kind >= BUF_PSRLW { x = x64_byte(op.imm); }
     return x;
 }
+fn x64_vector_memory(write:bool,bytes:i64,r:i64,base:i64,index:i64,disp:i64,mode:i64)->i64 {
+    var kind:i64 = X64_LD_128;
+    if write { kind = X64_ST_128; }
+    if bytes == 8 {
+        if write { kind = X64_ST_Q; } else { kind = X64_LD_Q; }
+    } else if bytes != 16 { return x64_byte(-1); }
+    return x64_memory(kind,r,base,index,disp,mode);
+}
 // The byte-view ABI keeps the base in RDI. Narrow vector tails use
 // MOVZX and MOVD through EAX, with exactly one memory operation.
 fn buf_mem_code(op:BufferOp)->i64 {
@@ -184,14 +192,12 @@ fn buf_mem_code(op:BufferOp)->i64 {
         if narrow && !write { return x64_ext(102,0,110,192+8*op.dst); }
         return x;
     }
-    var prefix:i64 = 102;
-    var code:i64 = 110;
-    if op.src == 16 { prefix = 243; code = 111; }
-    if write { code = code+16; }
-    if op.src == 8 {
-        if write { code = 214; } else { prefix = 243; code = 126; }
+    if op.src == 16 || op.src == 8 {
+        return x64_vector_memory(write,op.src,op.dst,7,-1,op.imm,mode);
     }
-    x = x64_ext(prefix,0,code,mode*64+8*op.dst+7);
+    var code:i64 = 110;
+    if write { code = 126; }
+    x = x64_ext(102,0,code,mode*64+8*op.dst+7);
     if mode == 1 { return x64_byte(op.imm); }
     return x;
 }

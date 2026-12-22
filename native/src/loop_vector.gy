@@ -12,13 +12,13 @@ fn pin_vectors(header:LoopHeader)->i64 {
     var n:i64 = 0;
     while i <= header.count {
         let ins:IRInst = ir_node(i);
-        if ins.op == IR_READ && ins.ty != 1 && get(alloc_slot(ins.data)+5) == 0 {
+        if ins.op == IR_READ && (ins.ty == 6 || ins.ty == 12) && get(alloc_slot(ins.data)+LOOP_VECTOR) == 0 {
             let reg:i64 = alloc_pick(xmm_file(),(1 << K_LEAF_XMM)-1,LiveSpan(0,1,0,0));
             if reg < 0 || reg != n { return fault(501,0); }
             let at:i64 = xmm_binding(n);
             _ = put(at+2,ins.data);
             _ = put(at+1,ins.ty);
-            _ = put(alloc_slot(ins.data)+5,n+1);
+            _ = put(alloc_slot(ins.data)+LOOP_VECTOR,n+1);
             _ = move_word(0,local_place(ins.data),true);
             _ = load_vector(n,0,ins.ty);
             n = n+1;
@@ -39,7 +39,7 @@ fn loop_kernel(ins:IRInst,site:i64)->i64 {
     while arg > 0 {
         let pair:IRInst = ir_node(arg);
         let actual:IRInst = ir_node(pair.right);
-        let physical:i64 = get(alloc_slot(actual.data)+5)-1;
+        let physical:i64 = get(alloc_slot(actual.data)+LOOP_VECTOR)-1;
         if physical < 0 || physical >= get(C_IR_XMM_TOTAL) { return fault(501,0); }
         _ = put(xmm_binding(pair.data)+3,physical);
         arg = pair.left;
@@ -57,7 +57,7 @@ fn write_vectors(header:LoopHeader)->i64 {
     while i < get(C_IR_XMM_TOTAL) {
         let at:i64 = xmm_binding(i);
         let slot:i64 = get(at+2);
-        if get(alloc_slot(slot)+6) != 0 {
+        if get(alloc_slot(slot)+LOOP_WRITTEN) != 0 {
             if i != 0 { _ = vector_emit(BUF_MOVE,0,i,0); }
             _ = store_vector(get(at+1),get(local_array_entry(slot)));
         }
@@ -82,11 +82,15 @@ fn emit_schedule(site:i64)->i64 {
     let preload:i64 = pin_vectors(header);
     if preload < 0 { return preload; }
     _ = loop_homes(header,true);
+    var memory:bool = false;
     var i:i64 = 1;
     while i <= header.count {
+        if loop_access(ir_node(i).op) { memory = true; }
         if (loop_flags(i) & LOOP_PREHEADER) != 0 { _ = scalar_inst(i); }
         i = i+1;
     }
+    var complete:i64 = 0;
+    if memory && header.vectors == 0 && header.step == 0 { complete = packed_prefix(header); }
     let entry:i64 = pc();
     i = 1;
     while i <= header.count {
@@ -101,6 +105,7 @@ fn emit_schedule(site:i64)->i64 {
         i = i+1;
     }
     _ = loop_backedge(header,entry);
+    if complete > 0 { _ = fix(complete,pc()); }
     _ = loop_homes(header,false);
     _ = write_vectors(header);
     _ = fix(skip,pc());
@@ -109,7 +114,7 @@ fn emit_schedule(site:i64)->i64 {
     _ = ir_note(5,calls);
     _ = ir_note(4,get(C_IR_MAX_SPILL));
     let flags:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
-    if header.vectors != 0 { _ = put(flags,get(flags) | 4); }
+    if header.vectors != 0 || complete > 0 { _ = put(flags,get(flags) | 4); }
     if get(C_IR_LIFTED) != 0 { _ = put(flags,get(flags) | 8); }
     return 1;
 }
