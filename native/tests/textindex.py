@@ -166,7 +166,7 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
     total=sum(len(t[:k].encode()) for t in records for k in (23,17))
     want='\n'.join([t[5:12] for t in records]+[str(total)])+'\n'
     test(make(body,True),sample,want=want.encode(),timed=True)
-    # Full 1 MiB, maximally sparse non-ASCII, high and low checkpoints.
+    # Sparse non-ASCII beyond the old per-slot index, high and low checkpoints.
     exe=make('''fn main()->unit{
         let s=stdin_text();let n=codepoint_count(s);
         print(byte_len(str_slice(s,n-2,n)));
@@ -174,7 +174,7 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
         print(codepoint_count(str_slice(s,1,n-1)));
         print(str_slice(s,n-1,n));print(str_slice(s,1,2));
     }''')
-    for s in ['a'*(1048576-2)+'ß','결'*349525+'a','🌱'*262144,'ß'*524288,'a\0b결a']:
+    for s in ['a'*((2<<20)+3)+'🌱','a'*(1048576-2)+'ß','결'*349525+'a','🌱'*262144,'ß'*524288,'a\0b결a']:
         want='%d\n%d\n%d\n%s\n%s\n'%(len(s[-2:].encode()),len(s[1:-1].encode()),len(s)-2,s[-1],s[1])
         test(exe,want=want.encode(),raw=s.encode())
     for wrapper in ['byte_len({})','codepoint_count({})','byte_len(({}))']:
@@ -194,4 +194,4 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
     # Repeatedly measuring a proper substring would otherwise exhaust 32 MiB.
     exe=make('fn main(s:str)->i64{var v=0;for i in 0..10000 {v+=byte_len(str_slice(s,1,4001));}return v;}')
     test(exe,'결'*4002,want=b'120000000\n')
-    print(json.dumps(dict(host=host,passed=n,maxInputBytes=1048576,slotsExercised=len(args))))
+    print(json.dumps(dict(host=host,passed=n,maxInputBytes=(2<<20)+7,slotsExercised=len(args))))

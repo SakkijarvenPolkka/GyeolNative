@@ -66,6 +66,7 @@ const TXT_TRAP = 84;
 const TXT_FORWARD = 85;
 const TXT_MACRO = 86;
 const TXT_ENDIF = 87;
+const TXT_MAX_INSTRUCTIONS = 103;
 
 // Freestanding ELF64 ET_REL writer. It writes a fresh object without a program
 // runtime. All writes target an empty, bounded workspace. Negative length
@@ -84,6 +85,7 @@ const OBJ_TRACE_FIRST = 14;
 const OBJ_TRACE_END = 15;
 const OBJ_STRIDE = 16;
 const OBJ_GROUPS = 17;
+const OBJ_OP_LIMIT = 18;
 const OBJ_RESULT = 19;
 const OBJ_BODY = 20;
 const OBJ_SIMD_LOOP = 21;
@@ -172,10 +174,18 @@ fn obj_num(v:i64)->i64 {
     }
     return x;
 }
+// The unsigned width of a signed interval, and the magnitude of
+// INT64_MIN, may exceed INT64_MAX. Divide by ten as (v >>> 1) / 5.
+fn obj_unsigned(v:i64)->i64 {
+    if v >= 0 { return obj_num(v); }
+    let half:i64 = v >>> 1;
+    _ = obj_num(half/5);
+    return obj_b(48+(half%5)*2+(v & 1));
+}
 fn obj_bound(v:i64)->i64 {
     if v < 0 {
         _ = obj_b(45);
-        return obj_num(-v);
+        return obj_unsigned(-v);
     }
     return obj_num(v);
 }
@@ -344,6 +354,10 @@ fn obj_proof(id:i64)->i64 {
     x = obj_num(get(row+OBJ_LIMIT));
     x = image_text(TXT_MAX_BRANCHES);
     x = obj_num(get(row+OBJ_JUMPS));
+    if (get(row+OBJ_MASK) & (1 << CONTRACT_INSTRUCTIONS)) != 0 {
+        x = image_text(TXT_MAX_INSTRUCTIONS);
+        x = obj_num(get(row+OBJ_OP_LIMIT));
+    }
     x = image_text(TXT_REQUIRE_SIMD);
     if get(row+OBJ_SIMD) != 0 {
         x = image_text(TXT_TRUE);
@@ -491,13 +505,13 @@ fn obj_declaration(id:i64)->i64 {
             // including the negative half of a signed domain.
             if lo < 0 {
                 x = obj_b(43);
-                x = obj_num(-lo);
+                x = obj_unsigned(-lo);
             } else {
                 x = obj_b(45);
                 x = obj_num(lo);
             }
             x = image_text(TXT_ABOVE);
-            x = obj_num(hi-lo);
+            x = obj_unsigned(hi-lo);
             x = image_text(TXT_VALID_END);
             if info.result != OBJ_REG {
                 x = image_text(TXT_BRACE);

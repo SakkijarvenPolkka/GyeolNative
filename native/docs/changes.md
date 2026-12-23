@@ -1,113 +1,110 @@
-# Preview 27 · A compiler written in public Gyeol
+# Preview 28 · A compiler that calls checked code
 
-[frontend.gy](../examples/frontend.gy) translates a small expression language
-to GIR1. Both the translator and the generated executable run directly on
-the target OS. The translator uses only public Gyeol features. It reads
-`src/app.lang` as bytes and creates `build/app.gir` once.
+The [translator](../examples/frontend.gy) reads a small integer language
+and emits GIR1. [The sample program](../examples/brightness.txt) builds a
+byte ramp, adjusts its brightness and sums the result. The operation
+`adjust` lives in [brightness.gy](../examples/brightness.gy). The caller
+names the function and the Gyeol compiler verifies its contract before
+linking it into the executable.
 
 ## Try the complete path
 
-Use the following source in `src/app.lang`. Create `src` and `build` first.
-Choose new output names if you have already run the example.
-
-~~~text
-fn main(x) {
-    let y = twice(x + 1);
-    if y < 0 { return 0 - y; }
-    return y;
-}
-fn twice(x) { return x * 2; }
-~~~
+Run from `native/` with a matching build. Use fresh output names.
+The last command prints `32640` for zero adjustment. With an adjustment
+of `1` the sum is `32895`. The last byte saturates at 255.
 
 ~~~sh
 ./build/gyeol-linux-x64 build examples/frontend.gy -o build/translate
-./build/translate src/app.lang build/app.gir
-./build/gyeol-linux-x64 build build/app.gir -o build/app
-./build/app -22
+./build/translate examples/brightness.txt build/ramp.gir
+./build/gyeol-linux-x64 build-many -o build/ramp build/ramp.gir examples/brightness.gy
+./build/ramp 0
 ~~~
 
 ~~~powershell
 .\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
-.\build\translate.exe src/app.lang build/app.gir
-.\build\gyeol.exe build build\app.gir -o build\app.exe
-.\build\app.exe -22
+.\build\translate.exe examples/brightness.txt build/ramp.gir
+.\build\gyeol.exe build-many -o build\ramp.exe build\ramp.gir examples\brightness.gy
+.\build\ramp.exe 0
 ~~~
 
-The last line prints `42`. Change `twice(x + 1)` to `twice(unknown)`.
-The translator reports the offending byte interval before it creates a
-file. For an execution error try `return 100 / x;` and pass zero. The
-`R001` location refers to the slash in the input. File ID 1 appears
-as 1001 in the runtime location convention.
+For a counterexample, work on a copy of `brightness.gy`. Replace
+`value+delta` with `value-delta` while keeping the contract intact.
+The build fails with S324. To test a resource failure, restore the sum
+and change `max_instructions` from 10 to 8. The current body needs nine
+instructions. To see an input error, run the original program with
+`128`. R008 refers to the `adjust` call in the original input.
 
-Each function takes one i64 argument. Use immutable `let` bindings,
-returning guards of the form `if expression { return expression; }`
-and a final return. Expressions support variables, decimal integers
-from 0 to 9223372036854775807, calls, parentheses, `+`, `-`, `*`, `/`,
-`<` and `>`. Comparisons produce zero or one. Identifiers are ASCII.
-Line comments may contain UTF-8. A missing operand, unknown name or
-duplicate binding stops translation. Function order is free. Recursive
-and mutually recursive calls are legal. The separate GIR verifier still
-checks the resulting program against its own resource and type rules.
+## What is checked
 
-[Consumer tests](../tests/frontend.py) compare expression results with
-an independent evaluator, compile both GIR and GIB, check original byte
-ranges, exercise chains of 82 and 512 functions and reject malformed inputs.
-The longer chain follows 40 MiB of comment data. The test checks the
-generated program and the byte offset of a division trap near the end.
-[Source locations](selfhost.md#source-locations) preserve independent
-64-bit endpoints in Gyeol source maps, GIR and GIB.
-These tests measure correctness. No model reasoning token savings have
-been measured.
+* The reference covers all 256 possible bytes and all signed adjustments
+  from −128 through 127. The independent decoder checks the emitted
+  symbol, including the signed comparisons and conditional moves for
+  `min` and `max`. Each instruction counts toward the budget. Range
+  endpoints and scalar formula literals now accept signed i64 values.
+  [Clamp offset](../examples/clamp_offset.gy) crosses 2³².
+* The arithmetic domain of a scalar contract still has at most 65,536
+  tuples. Excess work, unknown instructions and invalid reference
+  arithmetic fail closed. A symbol proof excludes the caller, translator,
+  compiler and runtime. [Contract details](kernel-abi.md) explain the
+  evidence and the obligations of an external caller.
+* [The BMP filter](../examples/bmp.gy) sends 32-bit BGRX data through
+  a checked `u8x4` kernel after validating the image. Its lane formulas
+  cover all 24 color bits and preserve the fourth byte. The 24-bit
+  path processes each unpadded row separately. [Image tests](../tests/binary.py)
+  compare the complete file, including metadata, padding and trailing data.
 
-## Native execution and independent tooling
+## Language and tool behavior
 
-The Windows seed, compiler and history tool now implement their host
-services in Gyeol assembly. The compiler uses Windows APIs for argument
-decoding, file handles and child processes. Formatting, copying and
-comparison run in the executable. The seed and compiler import only
-KERNEL32 and SHELL32. History also uses bcrypt. Ordinary programs use
-ntdll to open file components relative to directory handles. Linux
-programs make system calls directly.
+Helpers can borrow `vec[T]`, `map[K,T]` and `builder` parameters.
+A `mut` parameter needs exclusive access during the call. The
+[borrowing rules](memory.md#borrowing-collections-and-builders) prevent
+a callee from returning or storing an owner. The translator splits scanning,
+declaration collection, block layout, expression parsing and emission
+across functions. `bytes_text(view)` validates and snapshots a token
+without rebuilding it one scalar at a time.
 
-[Import checks](../tests/runtime_deps.py) read the PE import directories
-and ELF program headers of the compiler, seed, history tool and generated
-programs. They also reject deliberately altered copies in memory. The
-checks cover direct executable dependencies. OS internals remain outside
-their scope.
+`eprint(value)` writes one line to standard error. `exit(status)`
+terminates with a code from 0 through 255. Other codes raise R026.
+The translator and BMP filter use status 2 for invalid usage, malformed
+input and destination collisions. Expected errors no longer add assertion
+diagnostics. A rejected binary stream leaves stdout empty.
 
-The source archive and both platform archives contain only native sources,
-data and documentation, plus the appropriate executables on each platform.
-The separate tools archive holds the optional Python test and release
-scripts, comparison implementations and external link checks. Copy its
-`native/` contents into the matching source or platform tree to run them.
-The overlay requires no file replacements. See [self-hosting](selfhost.md)
-for the two bootstrap paths from Preview 26.
+## The example language
 
-## Storage and control flow
+Write `fn main(...)` and optional helper functions in any order. All
+arguments and results are signed words. Recursion and mutual recursion
+are supported. `let` declares a binding and `var` permits later assignment.
+Use nested `while` loops, returning guards of the form
+`if condition { return value; }` and a final return. Comparisons yield
+zero or one. Expressions support calls, parentheses, signed decimal
+integers, unary minus, `+`, `-`, `*`, `/`, `%`, `<` and `>`.
+Use ASCII identifiers. Line comments start with `//`.
 
-* [Byte I/O](memory.md#binary-files-and-constant-tables) accepts nested
-  relative paths and raw stdin and stdout. The [BMP filter](../examples/bmp.gy)
-  works on files or a binary pipe.
-* Stable mappings replace the 32 MiB shared allocation budget. Byte roots
-  can remain live while vectors and maps grow. The text arena has a
-  separate 32 MiB budget and each string is limited to 1 MiB.
-* `const LUT: []u8 = [0,127,255];` packs one byte per entry. Integer
-  tables and local literals share the source and token budget. Only used
-  table pages are included in the file. The old 8 KiB pool is gone.
-* Ordinary deep calls check an OS-derived stack floor. Their extension
-  storage grows by call depth and is reused by siblings. Stack exhaustion
-  reports `R004`. Use `@tailrec` for constant-space tail calls.
-* [GIR1](target-v1.md) uses the shared 512-block workspace. Immediate
-  dominators and enclosing loop headers replace single-word masks.
-  The verifier checks dominance and cross-function use without relying
-  on a bit position for each ID. Internal calls check the stack before
-  entering the callee. The former 32-function quota and cycle rejection
-  are gone. The current 4,095-operation and 4,095-value budgets remain.
+Declare a zero-initialized buffer with `let a=bytes(n);`. Read or write
+`a[i]`. Stores keep the low eight bits, following the explicit GIR1
+conversion. Direct Gyeol byte-view stores instead check 0 through 255.
+The translator releases buffers at scope exit and before returning.
+`use adjust(value,delta);` declares an imported word operation. The
+link step resolves it against a contracted Gyeol definition. A malformed
+translation can fail in the frontend or in the independent GIR verifier.
 
-The public language still uses fixed-size by-value arrays, a bounded
-compiler input and checked frame storage. The independent machine decoder
-continues to verify only the contracted byte ranges described in the
-[memory model](memory.md). Ordinary applications, the translator and the
-runtime are covered by tests and separate implementation checks.
+## Scale and remaining limits
 
-[Preview 26 changes and measurements](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.26-dev/native/docs/changes.md)
+* [The execution tests](../tests/frontend.py) translate 30,000 chained
+  bindings and 640 guards in 30,643 lines without comment padding. The
+  4,342,304-byte input produces 5,139,596 bytes of GIR. Another input
+  has 40 MiB of leading comment data and 1,026 functions. It tests large
+  offsets. Text and packed GIR must produce identical executables.
+* [GIR1](target-v1.md) grows block, instruction, argument and value tables
+  from the input. Internal calls and block transfers can carry more than
+  four values. The [GIR tests](../tests/gir.py) exercise 1,025 arguments,
+  large frames and stale allocation handles.
+* Dynamic text storage uses OS mappings. A string has 32-bit byte and
+  scalar lengths. Read-only literals and tables share paged image storage.
+  Source files, line positions, executable offsets, ordinary Gyeol frame
+  storage and the OS still have [specific limits](selfhost.md#source-and-image-storage).
+
+These checks measure correctness and scale. Model reasoning tokens and
+success rates on matched tasks remain unmeasured.
+
+[Preview 27 notes](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.27-dev/native/docs/changes.md)

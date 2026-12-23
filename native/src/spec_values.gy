@@ -209,7 +209,10 @@ fn sv_formula(row:i64,lane:i64,mask:i64)->i64 {
     var top:i64 = 0;
     while i < count {
         var v:i64 = sp_term(first,i);
-        if v <= -SP_ADD {
+        if v == SP_WIDE_LITERAL {
+            if get(row+SP_STYLE) != SP_RESULT { return -1; }
+            v = sc_literal(get(sp_literal_cell(row,i)));
+        } else if v <= -SP_ADD {
             if top < 2 { return -1; }
             top = top-2;
             v = sv_make(-v,get(sv_temp(top)),get(sv_temp(top+1)));
@@ -504,6 +507,13 @@ fn sv_check(row:i64)->i64 {
                 else if op == MD_WIDE+MD_AND { value = a & b; }
                 else if op == MD_WIDE+MD_OR { value = a | b; }
                 else if op == MD_WIDE+MD_XOR { value = a ^ b; }
+                else if op == MD_WIDE+MD_CMOVL {
+                    value = a;
+                    if a < b { value = b; }
+                } else if op == MD_WIDE+MD_CMOVG {
+                    value = a;
+                    if a > b { value = b; }
+                }
                 else { return sp_reject(SP_PATH,get(row+OBJ_BODY),0,0); }
             } else {
                 var valid:bool = true;

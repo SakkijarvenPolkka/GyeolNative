@@ -5,13 +5,16 @@
 const K_RECORD_ARRAY_TAG = 16384;
 const K_RECORD_ARRAY_MASK = 2047;
 const K_RECORD_ARRAY_SHIFT = 11;
-const K_TEXT_CURSOR_OFFSET = 524440;
+const K_TEXT_CURSOR_OFFSET = 524432;
 // The GIR caller checks its real stack address before a local call.
 // Leave room for the callee, guard page and terminal diagnostic.
 const K_GIR_STACK_RESERVE = 1048576;
 const K_STACK_HEADROOM = 65536;
 const K_STACK_FLOOR_OFFSET = 524592;
 const K_ACTIVATION = 32;
+const K_STDERR = 33;
+const K_EXIT = 34;
+const K_BYTES_TEXT = 35;
 const K_OWNER_CURSOR_OFFSET = 524520;
 const K_BYTE_CURSOR_OFFSET = 524536;
 const K_REWIND_SERVICE = 25;
@@ -24,6 +27,9 @@ const K_WRITE_BYTES = 31;
 const K_VIEW_DATA = 8;
 const K_VIEW_MARK = 16;
 const K_VIEW_SIZE = 24;
+const K_BUILDER = 4096;
+const K_VEC = 4098;
+const K_MAP = 4099;
 const K_MUT_BYTES = 4100;
 const K_BYTE_COUNT = 4101;
 const K_BYTE_STATUS = 4102;
@@ -33,8 +39,7 @@ const K_APPEND_BYTE = 1600;
 const K_FETCH_BYTE = 1601;
 const K_CALLER_HOME = 1120;
 // Bounded image-relative references retain their host service numbers.
-const K_TEXT_REF = 1064;
-const K_ARRAY_REF = 1069;
+const K_LITERAL_REF = 1069;
 const K_WORK_REF = 1073;
 const K_WORD_SHIFT_EXPR = 133;
 const K_HOME_WORDS = 32;
@@ -83,7 +88,7 @@ const A_LOCAL_BINDINGS = 9343808;
 const N_LOCAL_BINDINGS = 4512;
 const W_LOCAL_BINDINGS = 5;
 const A_IMAGE_TEXT = 9366368;
-const N_IMAGE_TEXT = 112;
+const N_IMAGE_TEXT = 113;
 const W_IMAGE_TEXT = 1;
 const A_LOCAL_ARRAYS = 9177824;
 const N_LOCAL_ARRAYS = 4512;
@@ -135,7 +140,7 @@ const N_MACHINE_RANGES = 174763;
 const W_MACHINE_RANGES = 6;
 // A list consumes two tokens per value (separator and value), plus
 // brackets and its enclosing syntax. One length word per list fits too.
-// The last sparse pages therefore cover every table expressible in input.
+// Larger inputs extend this first bank through K_PAGE_TABLES.
 const A_ARRAY_WORDS = 88375296;
 const N_ARRAY_WORDS = 524288;
 const W_ARRAY_WORDS = 1;
@@ -240,7 +245,7 @@ const C_FUNCTION_COUNT = 4;
 const C_END_TOKEN = 5;
 const C_OPTIMIZE_PASS = 6;
 const C_STACK_GUARD = 7;
-const C_TEXT_POOL_TOP = 9;
+const C_LITERAL_BUCKETS = 9;
 const C_USE_TEXT = 10;
 const C_ARRAY_POOL_TOP = 16;
 const C_PARSED_INTEGER = 17;
@@ -269,7 +274,16 @@ const C_ELF_MODE = 39;
 const C_CONTRACT_BYTES = 41;
 const C_CONTRACT_SIMD = 42;
 const C_CONTRACT_FLAGS = 43;
-const C_CONTRACT_SEEN = 44;
+const C_LIMIT_INSTRUCTIONS = 44;
+const C_EXCESS_INSTRUCTION = 45;
+// Owned by the two host adapters. The batch runner also owns the list
+// of mappings to discard between isolated inputs.
+const C_PAGE_ROOT = 46;
+const C_PAGE_LIST = 47;
+const C_GIR_BOUND = 48;
+const C_SOURCE_BASE = 49;
+const C_SOURCE_CAPACITY = 50;
+const C_TABLE_FILE_SIZE = 51;
 const C_ERROR_WIDTH = 52;
 const C_ERROR_NAME = 53;
 const C_EXPECTED_TYPE = 54;
@@ -278,6 +292,8 @@ const C_ARG_NUMBER = 56;
 const C_SPAN_START = 57;
 const C_SPAN_END = 58;
 const C_ERROR_FORM = 59;
+const C_ARTIFACT_BASE = 60;
+const C_ARTIFACT_CAPACITY = 61;
 const C_LIMIT_STACK = 62;
 const C_LIMIT_BRANCHES = 63;
 const C_IMAGE_LAYOUT = 70;
@@ -477,6 +493,33 @@ fn region_row(area:Region, index:i64)->i64 {
     return area.base + area.width * index;
 }
 
+// Large inputs extend only the tables they use. A logical row keeps
+// its original width. A disjoint 37-bit word interval per table sits
+// above the direct workspace. The host maps pages on first write.
+const K_PAGE_INSTRUCTIONS = 1;
+const K_PAGE_VALUES = 2;
+const K_PAGE_BLOCKS = 3;
+const K_PAGE_SPANS = 4;
+const K_PAGE_EDGES = 5;
+const K_PAGE_FUNCTIONS = 6;
+const K_PAGE_UNWIND = 7;
+const K_PAGE_ORIGINS = 8;
+const K_PAGE_TOKENS = 9;
+const K_PAGE_AUX = 10;
+const K_PAGE_LINES = 11;
+const K_PAGE_FORMALS = 12;
+const K_PAGE_NAMES = 13;
+const K_PAGE_TABLES = 14;
+const K_PAGE_SPILLS = 15;
+const K_PAGE_OPERANDS = 16;
+const K_PAGE_LITERALS = 17;
+fn paged_row(area:Region,index:i64,bank:i64)->i64 {
+    if index < area.rows { return region_row(area,index); }
+    if bank < 1 || bank >= 256 || area.width < 1 ||
+       index-area.rows >= (1 << 37)/area.width { return -K_INVALID_ROW; }
+    return (bank << 37) + (index-area.rows)*area.width;
+}
+
 // Fixed-size compiler tables. Keep physical layout at this boundary.
 // Structured reads preserve the meaning of each column in the compiler.
 struct BufferOp { kind:i64, dst:i64, src:i64, imm:i64 }
@@ -583,6 +626,8 @@ const C_GX_HEAP = 10682400;
 const C_GX_ERROR = 10682401;
 const C_GX_USAGE = 10682402;
 const C_GX_CODE_END = 10682403;
+const C_GIR_OPERANDS = 10682404;
+const C_GX_ARG_BASE = 10682405;
 const C_GX_IAT = 10682410;
 const A_H_SYMBOLS = 10682432;
 const N_H_SYMBOLS = 8192;
@@ -597,4 +642,4 @@ const W_H_UNWIND = 16;
 // bounds the number of functions, even for one-instruction leaves.
 const A_FLOW_FUNCTIONS = 10739776;
 const N_FLOW_FUNCTIONS = 512;
-const W_FLOW_FUNCTIONS = 9;
+const W_FLOW_FUNCTIONS = 10;

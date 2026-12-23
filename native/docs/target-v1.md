@@ -40,7 +40,8 @@ end
 * Function IDs and block IDs start at zero in separate module-wide sequences.
   Value IDs start at one and advance with each block parameter or instruction
   result. Uses stay in the same function and must be dominated by the
-  corresponding definition. A block has at most four typed parameters.
+  corresponding definition. Every incoming edge must match the
+  number, order and types of the destination parameters.
 * `loop B EXIT N D T ...` declares a loop header. Its members occupy the
   half-open block interval [B, EXIT). Enter through the header from the
   immediately preceding block using an unconditional jump. Leave through
@@ -53,11 +54,22 @@ end
 * Prefix one instruction with `at FILE START END` to preserve a half-open
   original UTF-8 byte interval. START and END can use the nonnegative
   i64 range independently. See [source locations](selfhost.md#source-locations).
-* A module has room for 512 blocks, 4,095 values and 4,095 operations.
-  Each function needs an entry block. There is no additional function
-  quota. The verifier intersects predecessor paths in the dominator
+* The compiler allocates pages for functions, blocks, instructions,
+  operands, locations and values as it reads them. Each ID and count
+  must be plausible for the encoded input length. An invalid count
+  cannot request a table of that size up front. Each function needs
+  an entry block. The verifier intersects predecessor paths in the dominator
   tree and follows enclosing loop headers. It rejects unknown types,
   cross-function uses, unreachable blocks and unstructured back edges.
+
+GIR1 has no separate four-argument, 512-block or 4,095-operation quota.
+Resource checks still apply. The combined input is limited to 2,147,483,646
+bytes. Relative machine offsets and stack displacements must fit signed
+32 bits. The OS limits argument lists and memory. The
+[execution suite](../tests/gir.py) covers wide block transfers, 1,025
+arguments, stale handles and a function with 65,600 live values. The
+[frontend suite](../tests/frontend.py) builds both encodings and compares
+their executable bytes.
 
 ## Encoding
 
@@ -105,8 +117,10 @@ comparisons. `bits` and `frombits` preserve binary64 representations.
 to zero. `to_u8` keeps the low byte.
 
 `alloc ptr` obtains zero-filled private storage from the OS. Handles carry
-a generation and can be passed as arguments. There are 4,096 live slots
-and a request limit of 2,147,483,647 bytes, subject to OS availability.
+a generation and can be passed as arguments. A nonzero 27-bit slot
+identifies an entry in on-demand pages of 2,048 descriptors. The upper
+37 bits identify the generation. A slot retires before generation wrap.
+Byte counts use nonnegative i64 values and remain subject to OS limits.
 Use `free ptr` to release a region and invalidate its aliases. A stale
 handle, a double free, a bad offset or invalid dynamic size can trap
 R007. Exhaustion can trap R014. Statically invalid operations may be
@@ -114,13 +128,18 @@ rejected earlier with S347. Unaligned byte offsets are permitted. Widths
 are one byte for u8 and eight bytes for i64 or f64. Raw pointers and
 storing handles in memory are excluded. See [ir-regions.gir](../examples/ir-regions.gir).
 
-Internal calls pass up to four words in RCX, RDX, R8, R9 and return one
-word in RAX. Floating values cross this private boundary as bits.
-Recursive and mutually recursive calls use the same stack check. A local
-call tests the current stack pointer against a floor derived from the
-1 MiB image stack budget, reduced on Linux when half the inherited stack
-limit is smaller. The guard leaves 64 KiB for the next frame and error
-reporting. Exhaustion reports R004 at the call site. GIR1
+Internal calls place the first four words in RCX, RDX, R8 and R9.
+R10 points to any additional words in the caller's outgoing area. RAX
+holds the result. Floating values cross this private boundary as bits.
+The entry adapter accepts the declared number of integer arguments
+subject to the OS command line and available stack.
+
+Before entry and each local call the runtime accounts for spills and
+outgoing argument storage. The stack floor leaves 64 KiB of headroom.
+Windows uses the 1 MiB image reserve. Linux uses half the inherited
+stack limit, with an 8 MiB fallback for an unlimited setting. Large
+Windows frames probe each page and carry unwind records with the full
+allocation size. Exhaustion reports R004 at the call site. GIR1
 emits whole-program PE or ELF executables and has no public C ABI.
 
 ## Calling a Gyeol buffer function

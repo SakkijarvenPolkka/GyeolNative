@@ -91,6 +91,9 @@ def gir_calls():
     check(invoke([path,'18'],work,2).stderr.startswith(b'R007 1007:44:52 '),'stale handle')
 
 def pipeline():
+    bmp=(root/'examples/bmp.gy').read_text('ascii')
+    _,proof=mixed(bmp,{'bgrx_gray':('u8x4',24)})
+    check(proof[0]['spec']['inputLaneMasks']==[7,7,7,8],proof)
     example=(root/'examples/byte_pipeline.gy').read_text('ascii')
     program,rows=mixed(example,{'swap_components':('u8x4',8)})
     check(invoke([program],work).stdout.strip()==b'181','pipeline')

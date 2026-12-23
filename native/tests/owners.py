@@ -27,6 +27,96 @@ with TemporaryDirectory(dir=root/'build') as folder:
         p=invoke([exe,*map(str,args)],work,2 if err else 0)
         check(p.stdout.decode().splitlines()==[str(v) for v in out],(src,p.stdout[:240],p.stderr))
         if err: check(p.stderr.startswith(err.encode()+b' '),(src,err,p.stderr))
+    # The descriptor belongs to the caller. Reads can alias. A reborrow
+    # has the same type and cannot add write permission or escape.
+    run("""fn sum(a,b:vec[i64])=a[0]+b[0];
+    fn put(v:mut vec[i64],x:i64){v+=x;}
+    fn main(){vec v;put(v,21);sum(v,v)}""",[42])
+    run("""fn put(a:i64,b:bool,c:str,d:i64,e:mut vec[str],f:mut map[str,i64],
+                           g:mut builder,h:vec[str],i:i64,j:bool){
+        assert(b && j);e+=c;f[h[0]]=a+d+i;append(g,h[0]);
+    }
+    fn main(){vec v:str;vec h:str;h+="k";map m:str;builder b;
+        put(10,true,"k",12,v,m,b,h,20,true);assert(finish(b)==v[0]);m[v[0]]}""",[42])
+    run("""struct Row { id:i64, text:str }
+    fn write(rows:mut vec[Row],byName:mut map[str,Row],out:mut builder,i:i64){
+        let key=int_text(i);let row=Row(i,str_concat("r",key));
+        rows+=row;byName[key]=row;append_join(out,",",key);
+    }
+    fn pass(rows:mut vec[Row],m:mut map[str,Row],out:mut builder,n:i64) {
+        for i in 0..n {write(rows,m,out,i);}
+    }
+    fn read(rows:vec[Row],m:map[str,Row],out:builder,n:i64)->i64{
+        assert(vec_len(rows)==n && map_len(m)==n);
+        for i in 0..n {let expected=str_concat("r",int_text(i));
+            assert(rows[i].text==expected && m[int_text(i)].text==expected);}
+        return byte_len(finish(out));
+    }
+    fn main(){
+        vec v:Row;map m:str,Row;builder b;
+        pass(v,m,b,24000);
+        vec other;builder noise;
+        for i in 0..40000 {other+=i;append(noise,"garbage");}
+        read(v,m,b,24000)
+    }""",[len(','.join(map(str,range(24000))))])
+    run("""fn step(b:mut builder,x:mut vec[str])->bool{
+        let n=vec_len(x);append(b,int_text(n));x+=int_text(n);
+        return n<2000;
+    }
+    fn main(){builder b;vec v:str;while step(b,v) {if vec_len(v)>20 {continue;}}
+        builder temp;for j in 0..1000 {append(temp,"x");}
+        assert(finish(temp)!="");
+        print(v[2000]);byte_len(finish(b))}""",[2000,len(''.join(map(str,range(2001))))])
+    run("""fn recurse(v:mut vec[i64],b:mut builder,n:i64)->i64 {
+        if n==0 {return vec_len(v);}
+        v+=n;append(b,int_text(n));
+        let r=recurse(v,b,n-1);v+=n;return r;
+    }
+    fn main(){vec v;builder b;let n=recurse(v,b,90);assert(vec_len(v)==180);
+        assert(v[0]==90 && v[179]==90);print(finish(b));n}""",[''.join(map(str,range(90,0,-1))),90])
+    # Save descriptor and key once. The RHS can change the address,
+    # replace the record or delete the slot before the final store.
+    for table,owner in [(False,'vec[Row]'),(True,'map[i64,Row]')]:
+        decl='map v:i64,Row;v[0]=Row(40);' if table else 'vec v:Row;v+=Row(40);'
+        grow='v[i]=Row(i);' if table else 'v+=Row(i);'
+        clear='map_clear(v);' if table else 'vec_clear(v);'
+        code="""struct Row{x:i64}
+        fn key()->i64{print(7);return 0;}
+        fn change(v:mut OWNER)->i64{BODY return 2;}
+        fn main(){DECL v[key()].x+=change(v);return v[0].x;}"""
+        code=code.replace('OWNER',owner).replace('DECL',decl)
+        run(code.replace('BODY','for i in 0..2000 {'+grow+'}'),[7,42])
+        run(code.replace('BODY',clear),[7],err='R024' if table else 'R007')
+    run("""fn put(v:mut vec[i64],n:i64)->i64{v+=n;return vec_len(v);}
+    fn main(){vec v;let len=put(v,put(v,42));assert(len==2);return v[0];}""",[42])
+    # A read alone cannot extend the lifetime of unrelated allocations.
+    run("""fn get(v:vec[str])->str {return str_slice(v[0],0,1);}
+    fn main(){vec v:str;v+="🌱!";let a=get(v);vec_clear(v);print(a);}""",['🌱'])
+    for ty,statement in [('builder','append(t,"bad");'),('builder','append_join(t,"","bad");'),
+            ('vec[i64]','t+=42;'),('vec[i64]','t[0]=42;'),('vec[i64]','_=vec_pop(t);'),
+            ('vec[i64]','vec_clear(t);'),('vec[i64]','vec_push(t,0);'),('vec[i64]','vec_set(t,0,0);'),
+            ('map[str,i64]','t["x"]+=1;'),('map[str,i64]','map_put(t,"x",0);'),('map[str,i64]','map_clear(t);')]:
+        build(f'fn bad(t:{ty}){{{statement}}} fn main(){{}}',err='S304')
+    for src,err in [
+        ('fn use(t:mut builder){append(t,"x");}fn bad(t:builder){use(t);}fn main(){}','S304'),
+        ('fn use(t:mut vec[i64]){t+=1;}fn bad(t:vec[i64]){use(t);}fn main(){}','S304'),
+        ('fn f(t:map[str,i64])=t;fn main(){}','S334'),
+        ('fn f(t:builder)=t;fn main(){}','S327'),
+        ('fn f(t:vec[str]){let x=t;}fn main(){}','S334'),
+        ('fn main(x:builder){}','S308'),
+        ('fn f(t:vec[[]u8]){}fn main(){}','S334'),
+        ('fn f(t:map[bool,str]){}fn main(){}','S336'),
+        ('fn f(t:vec[bool]){}fn main(){vec x;f(x);}','S334'),
+        ('fn f(t:vec[i64]){}fn main(){vec x;f((x));}','S334'),
+        ('fn f(t:vec[i64]){}fn main(){map x;f(x);}','S334'),
+        ('fn f(t:map[str,str]){}fn main(){map x:str;f(x);}','S334'),
+        ('fn f(t:map[i64,i64]){}fn main(){map x:str;f(x);}','S334'),
+        ('fn f(t:builder){}fn main(){f("text");}','S334'),
+        ('fn f(t,u:mut builder){}fn main(){builder b;f(b,b);}','S334'),
+        ('fn f(t:mut vec[i64],u:vec[i64]){}fn main(){vec v;f(v,v);}','S334'),
+        ('fn f(t:vec[i64],u:mut vec[i64]){}fn main(){vec v;f(v,v);}','S334'),
+        ('fn f(t:vec[i64],n:i64,u:mut vec[i64]){}fn main(){vec v;f(v,vec_len(v),v);}','S334')]:
+        build(src,err=err)
     demo=(root/'examples/word_count.gy').read_text('utf8')
     run(demo,['결 2','a 1','🌱 2','결 1'],'결','a','결','🌱','결','🌱')
     run(demo,[])

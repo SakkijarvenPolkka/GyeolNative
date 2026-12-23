@@ -12,7 +12,7 @@ LAST=EXTRA_FIRST+EXTRA_WORDS
 # row can be unsafe without moving a single region into another interval.
 # These are the minimum number of words read or written by each consumer.
 MIN_ROW={
-    'ORIGINS':5,'IMAGE_STATE':51,'FLOW_FUNCTIONS':9,
+    'ORIGINS':5,'IMAGE_STATE':51,'FLOW_FUNCTIONS':10,
     'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,
     'IMAGE_TEXT':1,'LOCAL_BINDINGS':5,'LOCAL_NAMES':4,'LIFETIMES':6,'FUNCTIONS':24,'FORMALS':2,'STRUCTS':56,'MODULES':2,
     'METADATA':4,'SUGGESTIONS':4,'REVERSE_EDGES':4,'MACHINE_RANGES':5,'UNITS':2,
@@ -79,10 +79,11 @@ def language_limits(state,limits):
         ('computedArrayWordsPerFrame',state.K_FRAME_WORDS),
         ('structs',state.N_STRUCTS),
         ('blockDepth',state.N_LIFETIMES-1),
-        ('tokensIncludingEOF',state.N_TOKENS+state.N_TOKEN_OVERFLOW),
-        ('sourceBytes',state.N_SOURCE_LINES+state.N_LINE_OVERFLOW-1)):
+        ('functions',state.N_FUNCTIONS),('sourceFiles',state.N_UNITS),
+        ('textBytes',2**32-1),('sourceBytes',2**31-2)):
         if limits[key]!=actual: raise ValueError('language limit disagrees with table '+key)
-    if any(limits[k] is not None for k in ('functions','sourceFiles','activeSlots','arguments','constants',
+    if any(limits[k] is not None for k in ('tokensIncludingEOF','stringLiteralPoolBytes','textArenaBytes',
+                                           'activeSlots','arguments','constants',
                                            'constantArrayPoolBytes','collectionArenaBytes','vectorElements','mapEntries')):
         raise ValueError('counts use the input and activation budgets')
 
@@ -130,7 +131,7 @@ def layout(text):
     if (fields['K_F64']!=4095 or fields['N_DECIMAL_WORK']!=2 or
         fields['W_DECIMAL_WORK']<125):
         raise ValueError('invalid decimal scratch')
-    if (fields['K_TEXT_CURSOR_OFFSET']!=524288+152 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232 or
+    if (fields['K_TEXT_CURSOR_OFFSET']!=524288+144 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232 or
         fields['K_BYTE_CURSOR_OFFSET']!=524288+248 or fields['K_STACK_FLOOR_OFFSET']!=524288+304):
         raise ValueError('invalid cursor ABI')
     if [fields[k] for k in ('K_VIEW_DATA','K_VIEW_MARK','K_VIEW_SIZE')]!=[8,16,24]:
@@ -153,15 +154,45 @@ def layout(text):
     cells={}
     for k,value in fields.items():
         if not k.startswith('C_'): continue
-        length={'C_CONTRACT_SEEN':8,'C_INLINE_ARGUMENTS':4,'C_SELECTOR_BYTES':257,'C_GX_IAT':9}.get(k,1)
+        length={'C_INLINE_ARGUMENTS':4,'C_SELECTOR_BYTES':257,'C_GX_IAT':9}.get(k,1)
         if not any(start<=value and value+length<=end and name in ('CONTROL','QUERY_OUTPUT','SELECTOR','OPT_STATE','IMAGE_STATE')
                    for start,end,name in ranges):
             raise ValueError('invalid state cell '+k)
         for slot in range(value,value+length):
             if slot in cells: raise ValueError('overlap '+cells[slot]+' and '+k)
             cells[slot]=k
+    indexes=[value for key,value in fields.items() if key.startswith('K_PAGE_')]
+    if not indexes or not 0<min(indexes)<=max(indexes)<256 or len(indexes)!=len(set(indexes)):
+        raise ValueError('invalid or duplicate sparse bank')
+    for first,group in ((16,'ARRAY_POOL_TOP'),
+                        (46,'PAGE_ROOT PAGE_LIST GIR_BOUND SOURCE_BASE SOURCE_CAPACITY TABLE_FILE_SIZE'),
+                        (60,'ARTIFACT_BASE ARTIFACT_CAPACITY')):
+        for expected,key in enumerate(group.split(),first):
+            if fields['C_'+key]!=expected: raise ValueError('invalid host state cell '+key)
     consumers(fields)
     return SimpleNamespace(**fields),ranges
+
+def host_buffers(state,text):
+    # Assembly uses byte displacements. Check all shared data paths against
+    # the layout, including the transition between direct and sparse words.
+    def frame(key):
+        start=text.index('frame '+key+' ')
+        return text[start:text.index('\nend 1',start)]
+    frames=[]
+    for name,keys in [('source-space','SOURCE_CAPACITY SOURCE_BASE SOURCE_CAPACITY SOURCE_BASE'),
+                      ('artifact-space','GIR_BOUND ARTIFACT_CAPACITY ARTIFACT_BASE ARTIFACT_CAPACITY ARTIFACT_BASE'),
+                      ('append-tables','TABLE_FILE_SIZE ARRAY_POOL_TOP ARTIFACT_BASE ARTIFACT_CAPACITY ARTIFACT_BASE TABLE_FILE_SIZE')]:
+        body=frame(name)
+        expected=[8519744+8*getattr(state,'C_'+key) for key in keys.split()]
+        if name=='source-space': expected.insert(1,26849088)  # initial input window
+        uses=[int(x) for x in re.findall(r'^  (?:ld|st|lea) \w+ r14 (\d+)$',body,re.M) if int(x)>=8519744]
+        if uses!=expected: raise ValueError('state references in '+name)
+        frames.append(body)
+    bias=(state.K_PAGE_TABLES<<37)-state.N_ARRAY_WORDS
+    for line in ('cmpi r13 '+str(state.N_ARRAY_WORDS),'lea rcx r13 '+str(state.A_ARRAY_WORDS),
+                 'imm rcx '+str(bias)):
+        if '  '+line+'\n' not in frames[-1]: raise ValueError('invalid table displacement')
+    return frames
 
 def validate(root=ROOT):
     state,ranges=layout((root/'src/arena.gy').read_text('ascii'))
@@ -174,6 +205,21 @@ def validate(root=ROOT):
         state.N_HOST_UNITS!=5 or state.W_HOST_UNITS!=2 or
         state.A_UNITS<EXTRA_FIRST):
         raise ValueError('internal source rows must follow user units')
+    # Each bootstrap host must be independently assemblable by its
+    # predecessor. Everything but the OS page service must agree.
+    cores=[]
+    buffers=[]
+    for name in ('linux','windows'):
+        text=(root/'host'/(name+'.gya')).read_text('ascii')
+        fill='os:memset' if name=='linux' else 'win:fill'
+        buffers.append(host_buffers(state,text.replace('  call '+fill+'\n','  call host:fill\n')))
+        core=text[text.index('frame sparse-cell '):text.index('frame fn:get ')]
+        if 'lea rcx r14 '+str(8519744+8*state.C_PAGE_ROOT)+'\n' not in core:
+            raise ValueError('sparse directory ABI '+name)
+        cores.append(core[:core.index('  mov rbx rcx\n  ld rax rbx 0')]+core[core.index('  st rax rbx 0'):])
+    if buffers[0]!=buffers[1]: raise ValueError('shared host buffer code disagrees')
+    if cores[0]!=cores[1]:
+        raise ValueError('sparse host lookup disagrees')
     language_limits(state,json.loads((root/'docs/language.json').read_text('utf8'))['limits'])
     for path in (root/'platform/sources.txt').read_text('ascii').splitlines():
         named_access((root/path).read_text('utf8'),path)

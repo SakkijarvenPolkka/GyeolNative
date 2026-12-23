@@ -8,8 +8,6 @@ const G_LOOP = 40;
 const G_NUMBER = 0;
 const G_KEY = 1;
 const G_TYPE = 2;
-const G_CAP_OP = 4095;
-const G_CAP_VALUE = 4095;
 
 fn gir_spelling(tag:i64,num:i64)->i64 {
     if tag == G_TYPE {
@@ -152,6 +150,9 @@ fn gir_uint(limit:i64)->i64 {
 }
 fn gir_begin(format:i64)->i64 {
     _ = put(C_GIR_FORMAT,format);
+    var limit:i64 = get(C_GIR_INPUT_END);
+    if limit == 0 { limit = source_bytes(); }
+    _ = put(C_GIR_BOUND,limit);
     _ = put(C_H_IN,4);
     _ = put(C_H_BAD,0);
     _ = put(C_H_OUT,0);
@@ -160,6 +161,7 @@ fn gir_begin(format:i64)->i64 {
     _ = put(C_GIR_VALUES,0);
     _ = put(C_GIR_BLOCKS,0);
     _ = put(C_GIR_INSNS,0);
+    _ = put(C_GIR_OPERANDS,0);
     _ = put(C_GIR_FUNCTIONS,0);
     _ = put(C_ORIGIN_COUNT,0);
     if get(C_ARTIFACT_MODE) == 1 { _ = hs_i(826427719); }
@@ -169,7 +171,7 @@ fn gir_begin(format:i64)->i64 {
 
 struct GirFn { entry:i64, limit:i64, ty:i64, start:i64, stop:i64, address:i64, spills:i64, site:i64 }
 fn gir_function_row(id:i64)->i64 {
-    return region_row(Region(A_FLOW_FUNCTIONS,N_FLOW_FUNCTIONS,W_FLOW_FUNCTIONS),id);
+    return paged_row(Region(A_FLOW_FUNCTIONS,N_FLOW_FUNCTIONS,W_FLOW_FUNCTIONS),id,K_PAGE_FUNCTIONS);
 }
 fn gir_function(id:i64)->GirFn {
     let row_id:i64 = gir_function_row(id);
@@ -183,9 +185,15 @@ const G_FUNCTION_STOP = 4;
 const G_FUNCTION_ADDRESS = 5;
 const G_FUNCTION_SPILLS = 6;
 const G_FUNCTION_SITE = 7;
+// Word 8 holds the epilogue address. Word 9 sizes the caller's
+// temporary storage for parallel block and call arguments.
+const G_FUNCTION_EXTRA = 9;
+const G_ARG_REGISTERS = 4;
+fn gir_outgoing(id:i64)->i64 { return get(gir_function_row(id)+G_FUNCTION_EXTRA); }
 
 fn gir_edge_row(id:i64)->i64 {
-    return region_row(Region(A_IR_ANALYSIS,N_IR_ANALYSIS,W_IR_ANALYSIS),id);
+    return paged_row(Region(A_IR_ANALYSIS,N_IR_ANALYSIS,W_IR_ANALYSIS),id,K_PAGE_EDGES);
 }
 const G_EDGE_COUNT = 0;
-const G_EDGE_A = 1;
+const G_EDGE_ARGS = 1;
+fn gir_operands(edge:i64)->i64 { return get(edge+G_EDGE_ARGS); }

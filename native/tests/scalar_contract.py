@@ -90,8 +90,9 @@ def signed():
     narrow=src.replace('-128 127','-17 -12')
     proof=compile_one(narrow,'proof')
     validate_elf(compile_one(narrow,'object'),proof,results={'signed_offset':36})
-    for r in ('-32769 -32768','128 -128'):
-        compile_one(src.replace('-128 127',r),'proof','S353')
+    for r in ('-1 -2','128 -128'):
+        error=compile_one(src.replace('-128 127',r),'proof','S353')
+        check('signed i64' in error['hint'],error)
     compile_one(src.replace('-128 127','-32768 32767'),'proof','S324')
     byte_leaf='@machine_contract {target:x86_64 max_bytes:8 range0:-1 0}\nfn a(x:u32,y:u32)->u32 {kernel u32 {return sub_sat(x,y);}}\n'
     compile_one(byte_leaf,'proof','S353')
@@ -114,7 +115,7 @@ def reject(source):
         info=compile_one(mapped,verb,'S324')
         check(info.get('origin')==dict(file=7,start=11,end=14),info)
     for old,new,code in [
-        ('range0: 0 31','','S353'),('range0: 0 31','range0: 0 65536','S353'),
+        ('range0: 0 31','','S353'),('range0: 0 31','range0: 0 65536','S324'),
         ('x2)','x3)','S357'),(' * factor',' / factor','S350'),
         ('return product','let unused = bias / factor; return product','S350'),
         ('return product','if true { return 2; } return product','S350'),
@@ -292,6 +293,148 @@ def wide_spec():
     small=small.replace('widen(data)','load(data)').replace('pack_sat(mul_lo(p,splat(0)))','mul_lo(p,splat(0))')
     check(compile_one(small,'object','S324')['contractFailure']['reason']=='spec_budget',small)
 
+def selections():
+    source=(root/'examples/clamp_offset.gy').read_text('ascii')
+    proof=compile_one(source,'proof')
+    validate_elf(compile_one(source,'object'),proof,results={'clamp_offset':96})
+    f,=proof['exports']
+    body=bytes.fromhex(f['hex'])
+    p=f['proof']
+    check(p['instructions']==p['maxInstructions']==8 and p['branches']==0,p)
+    check(b'4294967264u' in compile_one(source,'header'),f)
+    for platform in ('linux-x64','windows-x64'):
+        code=compile_one(source,target=platform)
+        check(code.read_bytes().count(body)==1,platform)
+        if platform!=host: continue
+        for x in range(4294967264,4294967360):
+            expected=min(max(x,4294967296),4294967312)
+            check(int(invoke([code,str(x)],work).stdout)==expected,x)
+        for x in (0,-1,4294967263,4294967360,8589934592):
+            check(invoke([code,str(x)],work,2).stderr.startswith(b'R008 '),x)
+    plain=source.replace('max_instructions: 8','')
+    check(compile_one(plain,'object')==compile_one(source,'object'),'budget changed bytes')
+    for field in ['max_instructions: 8 max_instructions: 8','max_instructions: true',
+                  'max_instructions: -1','max_instructions2: 7','max_instxuctions: 7']:
+        compile_one(source.replace('max_instructions: 8',field),'proof','S323')
+    # A shadowing declaration wins over the intrinsic, even when the
+    # intrinsic would otherwise qualify for a contracted body.
+    compile_one('fn min(a,b:i64)->i64 { return a; }\n'+source,'proof','S350')
+    for verb in ('check','build','proof','object','header'):
+        compile_one(source,verb)
+        bad=compile_one(source.replace('return min','return max'),verb,'S324')['contractFailure']
+        check((bad['reason'],bad['inputs'],bad['expected'],bad['actual'],bad['instruction'])==
+              ('spec_mismatch',[4294967264],4294967296,4294967312,'cmovl r64'),bad)
+        for limit,op in [(1,'cmp r64'),(2,'cmovl r64'),(5,'cmovg r64'),(7,'ret')]:
+            info=compile_one(source.replace('instructions: 8',f'instructions: {limit}'),verb,'S324')
+            failure=info['contractFailure']
+            at=source.index('max_instructions')
+            check(info['span']==dict(start=at,end=at+len('max_instructions')),info)
+            check((failure['reason'],failure['actual'],failure['limit'],failure['instruction'])==
+                  ('max_instructions',8,limit,op),failure)
+        huge=source.replace('4294967264 4294967359','-9223372036854775808 9223372036854775807')
+        refuse=compile_one(huge,verb,'S324')['contractFailure']
+        check((refuse['reason'],refuse['limit'],refuse['actual'])==('spec_budget',65536,2**63-1),refuse)
+    pcm=(root/'examples/pcm_double.gy').read_text('ascii')
+    record,=compile_one(pcm,'proof')['exports']
+    raw_count=record['proof']['instructions']
+    for limit in [0,1,raw_count-1,raw_count]:
+        src=pcm.replace('target:',f'max_instructions:{limit} target:')
+        if limit<raw_count:
+            err=compile_one(src,'proof','S324')['contractFailure']
+            check((err['reason'],err['limit'],err['actual'])==('max_instructions',limit,raw_count),err)
+        else:
+            check(compile_one(src,'proof')['exports'][0]['proof']['maxInstructions']==raw_count,src)
+    # Named GIR calls reuse the exact symbol and check the incoming
+    # full-width word. Keep source information for an out-of-range call.
+    gir=work/'caller.gir'
+    gir.write_text('gir1\nfn 0 i64\nbb 0 1 1 i64\nat 23 8 19 call i64 2 clamp_offset 1 1\nret i64 2\nend\n','ascii')
+    module=work/'clamp.gy'
+    module.write_text(source.split('fn main')[0],'ascii')
+    code=work/('caller'+suffix)
+    invoke([cc,'check-many',gir,module],work)
+    invoke([cc,'build-many','-o',code,gir,module],work)
+    check(code.read_bytes().count(body)==1,gir)
+    check(int(invoke([code,'4294967264'],work).stdout)==4294967296,gir)
+    for x in (0,4294967360):
+        problem=invoke([code,str(x)],work,2)
+        check(problem.stderr.startswith(b'R008 1023:8:19'),problem.stderr)
+
+def signed_limits():
+    low,high=-(1<<63),(1<<63)-1
+    def make(lo,hi,ref,body):
+        claim=('@spec {result:'+ref+'}\n') if ref else ''
+        return (claim+f'@machine_contract {{target:x86_64 max_bytes:80 range0:{lo} {hi}}}\n'
+                'fn choose(x:i64)->i64{return '+body+';}\nfn main(y:i64)->i64{return choose(y);}')
+    rng=Random(163)
+    bounds=[low,low+1,-(1<<32),-(1<<31)-8,-32769,65536,1<<31,1<<32,high-8]
+    bounds.extend(rng.randint(low,high-8) for _ in range(13))
+    for lo in bounds:
+        hi=lo+8
+        middle=lo+4
+        ref=f'min(x0,{middle})'
+        src=make(lo,hi,ref,f'min(x,{middle})')
+        f,=compile_one(src,'proof')['exports']
+        check(f['spec']['result']==ref and f['spec']['cases']==9,f)
+        check((f['inputRanges'][0]['min'],f['inputRanges'][0]['max'])==(lo,hi),f)
+        code=compile_one(src)
+        for x in range(lo,hi+1):
+            check(int(invoke([code,str(x)],work).stdout)==min(x,middle),x)
+        for x in [lo-1,hi+1,lo+(1<<32),hi-(1<<32)]:
+            if low<=x<=high:
+                check(invoke([code,str(x)],work,2).stderr.startswith(b'R008 '),x)
+    # The machine guard can represent the entire signed interval. A
+    # structural proof carries no arithmetic claim over that interval.
+    for lo,hi in [(low,high),(low,0),(low,-1),(-1,high),(low,low),(high,high)]:
+        src=make(lo,hi,'','x')
+        proof=compile_one(src,'proof')['exports'][0]
+        check(proof['arithmetic']=='unverified',proof)
+        head=compile_one(src,'header')
+        check(f'{abs(lo)}u >{hi-lo}u'.encode() in head,head)
+        code=compile_one(src)
+        for x in (low,low+1,-1,0,1,high-1,high):
+            if lo<=x<=hi: check(int(invoke([code,str(x)],work).stdout)==x,x)
+            else: check(invoke([code,str(x)],work,2).stderr.startswith(b'R008 '),x)
+    for n in (low,high):
+        src=make(n,n,f'max(x0,{n})',f'max(x,{n})')
+        validate_elf(compile_one(src,'object'),compile_one(src,'proof'),results={'choose':1})
+        check(int(invoke([compile_one(src),str(n)],work).stdout)==n,n)
+    broken=make(low,low,f'max(x0,{high})',f'min(x,{high})')
+    err=compile_one(broken,'proof','S324')['contractFailure']
+    check((err['inputs'],err['actual'],err['expected'])==([low],low,high),err)
+    for s in [f'add({high},1)',f'sub({low},1)',f'div({low},-1)']:
+        err=compile_one(make(0,0,s,'x'),'proof','S324')['contractFailure']
+        check(err['reason']=='spec_domain',err)
+    multiple=('@spec {result:max(x0,x1)}\n'
+              f'@machine_contract {{target:x86_64 max_bytes:48 range0:{low} {high} range1:0 3}}\n'
+              'fn highest(x,y:i64)->i64{return max(x,y);}')
+    compile_one(multiple,'proof','S324')
+
+def corrupt_selections():
+    tree=work/'conditions'
+    copy_compiler(tree)
+    backend=tree/'src/loop_scalar.gy'
+    original=backend.read_bytes()
+    src=(root/'examples/clamp_offset.gy').read_text('ascii')
+    # A reversed comparison is well-formed but computes the wrong result.
+    # Stale flags, exchanged registers and a missing conditional move are
+    # invalid even when the arithmetic clause is omitted.
+    compare=b'_ = x64_rr(57,dst,rhs);'
+    for i,(old,new) in enumerate([
+            (b'if op == IR_MAX { test = IR_LT; }',b'if op == IR_MAX { test = IR_GT; }'),
+            (compare,b'_ = x64_rr(57,rhs,dst);'),
+            (compare,b'_ = x64_rr(1,dst,rhs);'),
+            (compare,compare+b' if op == IR_MAX { return x64_rr(137,dst,rhs); }')]):
+        check(original.count(old)==1,old)
+        backend.write_bytes(original.replace(old,new))
+        variant=tree/('condition'+str(i)+suffix)
+        invoke([cc,'rebuild','-o',variant],tree)
+        info=compile_one(src,'object','S324',compiler=variant)['contractFailure']
+        check(info['reason']==('spec_mismatch' if i==0 else 'unexpected_instruction'),info)
+        if i==0:
+            check((info['inputs'],info['actual'],info['expected'])==
+                  ([4294967264],4294967264,4294967296),info)
+        compile_one(src.split('\n',1)[1],'proof','S324' if i else '',compiler=variant)
+
 def corrupt(source):
     # Change emission only. The legal opcode swap must pass structural
     # verification and fail the reference. A stack write must fail both.
@@ -323,6 +466,9 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     work=Path(d)
     compile_one=ModuleBuilder(work,check)
     src=(root/'examples/affine.gy').read_text('ascii')
+    selections()
+    signed_limits()
+    corrupt_selections()
     affine(src)
     reject(src)
     hexadecimal()
@@ -334,4 +480,4 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     wide_spec()
     register_failure()
     corrupt(src)
-    print(json.dumps(dict(passed=checks,host=host,nativeCases=65536,differential=comparisons,compilerMutants=2)))
+    print(json.dumps(dict(passed=checks,host=host,nativeCases=65536,differential=comparisons,compilerMutants=6)))

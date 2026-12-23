@@ -1,7 +1,7 @@
 name: Gyeol native Linux x64
 on:
   push:
-    branches: [native-next, preview27-native]
+    branches: [native-next, preview28-native]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -48,21 +48,21 @@ jobs:
           ref: f420e85eed9223ae01ab482e6c97eb7309af7aec
           path: stable
           persist-credentials: false
-      - name: Bootstrap Preview 27 from both released Preview 26 binaries
+      - name: Bootstrap Preview 28 from both released Preview 27 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.26-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.27-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.26-dev/$rel.zip" -o "$t/prev.zip"
-          echo '45eec232fdc95d3fe9339c184a0f496f2570ac146c6bdf9f1345a869bf54ad8f  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/$rel.zip" -o "$t/prev.zip"
+          echo '491b88a1b16dc999129138c968ef759afb5d6249e7e5de79848cdec9aece146a  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '289698db2292052f1ac9352c9ca9f6bd32afd6688f8ca10ce7a1a04b64e6bbac  build/prev' | sha256sum --check
-          echo 'e8dc8d3a7bac2f31b701506f38d961d15eb804930f722e7793c579257873d123  build/prev-seed' | sha256sum --check
+          echo '4f49d77a865ce1607109a0564608b7b517d2acc8d0b37e32af9418a8f060e63f  build/prev' | sha256sum --check
+          echo '694ac701c0f98600074d014a1f5ed4f64e3cee9a2c8459a62e95b1a6afadb668  build/prev-seed' | sha256sum --check
           # Preserve the frame displacement of each issuer while the
           # new constant layout propagates through both bootstrap paths.
           env -i build/prev rebuild -o "$t/full1"

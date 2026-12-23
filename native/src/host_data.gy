@@ -131,11 +131,16 @@ const APP_TEXT_SIZE = 4194304;
 const APP_PE_CAP = 65536;
 const APP_ELF_CAP = 57344;
 const APP_ELF_TEXT = 32768;
-const APP_STORAGE = 88080384;
-// Table pages have stable virtual addresses. Only occupied pages and
-// the existing string literals need space in the file.
-const APP_POOL = 16384;
-const APP_WORK_RVA = 9207808;
+const APP_STORAGE = 36716544;
+// The final read-only mapping follows the entire writable range. Neither
+// the code nor its frame references move as the table payload grows.
+const APP_WORK_RVA = 4997120;
+fn table_capacity()->i64 {
+    // Both targets share x64 signed RIP displacements. Account for the
+    // larger text offset and whole pages before accepting a relocation.
+    let base:i64 = APP_WORK_RVA-4096+APP_ELF_TEXT+APP_STORAGE;
+    return ((2147483647-base)/4096)*512;
+}
 
 // Layout rows are linker state. The assembler can only assign a symbol to
 // a documented callable slot. Lengths and section offsets come from the writer.
@@ -197,8 +202,8 @@ fn app_pe()->i64 {
     let count:i64 = get(C_H_FRAMES);
     let capacity:i64 = (count+65536)*12;
     let rv:i64 = hs_round(pv+capacity,4096);
-    let pool:i64 = rv+4096;
-    if init > 4096 || pool+APP_POOL+N_ARRAY_WORDS*8 != APP_WORK_RVA { return hs_fail(); }
+    let pool:i64 = APP_WORK_RVA+APP_STORAGE;
+    if init > 4096 || rv+4096 != APP_WORK_RVA { return hs_fail(); }
     let pdata:i64 = hs_align(512);
     let plen:i64 = 12*(count+1);
     if hs_reserve(plen) < 0 || hs_pdata(pdata) < 0 { return hs_fail(); }
@@ -209,24 +214,22 @@ fn app_pe()->i64 {
     _ = hs_i(40960);
     let skip:i64 = APP_TEXT_SIZE-APP_FIRST;
     let tail:i64 = hs_align(512)+skip;
-    let init_data:i64 = tail+APP_POOL-1024-APP_TEXT_SIZE;
-    if tail+APP_POOL > 4259840 { return hs_fail(); }
-    _ = image_pe_fields(PeFields(7,APP_TEXT_SIZE,init_data,APP_STORAGE,4096,APP_WORK_RVA+APP_STORAGE,2097152,pv,plen,rv));
+    let init_data:i64 = tail-1024-APP_TEXT_SIZE;
+    if tail > 4259840 { return hs_fail(); }
+    _ = image_pe_fields(PeFields(6,APP_TEXT_SIZE,init_data,APP_STORAGE,4096,pool+4096,2097152,pv,plen,rv));
     _ = hs_section(0,HostSection(500236121134,APP_TEXT_SIZE,4096,APP_TEXT_SIZE,1024,1610612768));
     _ = hs_section(1,HostSection(107152478073390,init,get(C_H_RVA),pdata-data,data+skip,1073741888));
     _ = hs_section(2,HostSection(107152478072878,capacity,pv,reloc-pdata,pdata+skip,1073741888));
     _ = hs_section(3,HostSection(109330211107374,12,rv,512,reloc+skip,1107296320));
-    _ = hs_section(4,HostSection(491579991854,16384,pool,16384,tail,1073741888));
-    _ = hs_section(5,HostSection(491545257774,N_ARRAY_WORDS*8,pool+APP_POOL,0,tail+APP_POOL,1073741888));
-    _ = hs_section(6,HostSection(118139240539950,APP_STORAGE,APP_WORK_RVA,0,0,3221225600));
+    _ = hs_section(4,HostSection(118139240539950,APP_STORAGE,APP_WORK_RVA,0,0,3221225600));
+    // .gconst contains UTF-8 records, packed byte tables and word arrays.
+    _ = hs_section(5,HostSection(32778015450818350,4096,pool,0,tail,1073741888));
     _ = app_field(0,HD_STRIDE*2+get(C_H_OWNERS)*APP_PE_CAP);
-    _ = app_field(1,tail+APP_POOL);
+    _ = app_field(1,tail);
     _ = app_field(2,data);
     _ = app_field(33,tail);
-    _ = app_field(34,pool-3072);
-    _ = app_field(36,pool+16384-3072);
-    _ = app_field(37,16384);
-    _ = app_field(38,tail+16384);
+    _ = app_field(36,pool-3072);
+    _ = app_field(38,tail);
     _ = app_field(39,APP_WORK_RVA-3072);
     _ = app_field(41,data+skip);
     _ = app_field(42,count);
@@ -239,8 +242,8 @@ fn app_elf()->i64 {
     _ = image_elf_fields(4096,4);
     _ = hs_segment(0,HostSegment(0,0,4096,4096,4));
     _ = hs_segment(1,HostSegment(4096,4096,0,0,5));
-    _ = hs_segment(2,HostSegment(work-APP_POOL-N_ARRAY_WORDS*8,0,APP_POOL,APP_POOL,4));
-    _ = hs_segment(3,HostSegment(work,0,0,APP_STORAGE,6));
+    _ = hs_segment(2,HostSegment(work,0,0,APP_STORAGE,6));
+    _ = hs_segment(3,HostSegment(work+APP_STORAGE,0,4096,4096,4));
     return hs_dword(512,APP_FIRST);
 }
 fn app_assemble(source:i64,os:i64,owners:i64,shape:i64,origin:i64)->i64 {

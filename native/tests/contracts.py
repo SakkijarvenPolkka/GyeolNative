@@ -65,6 +65,10 @@ with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
                     ('machine x86_64 { C3 }','S324')]:
         build(source(bad),err=err)
     build(source(form,contract.replace('max_bytes:6','max_bytes:5')),err='S324')
+    for form in ('kernel u16x8 { return shr_words(a,1); }','asm u16x8 { psrlw xmm0,1; ret; }',form):
+        limited=contract.replace('max_bytes:6','max_bytes:6 max_instructions:2')
+        build(source(form,limited))
+        build(source(form,limited.replace('max_instructions:2','max_instructions:1')),err='S324')
     out,_=build(source('kernel u16x8 { return add_wrap(shr_words(a,1),a); }',''))
     check(list(map(int,invoke([out],w).stdout.split()))==[(x+x//2)&65535 for x in args],'destructive reuse')
 
@@ -72,15 +76,15 @@ with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
     # unreachable nonzero effect gets an independent rejection case.
     unit=(root/'src/contracts.gy').read_text('utf8').split('fn current_limits')[0]
     entries=[]
-    for field in [0,2,3,4,5,6,7]:
+    for field in range(8):
         facts=[6,2,0,0,0,0,0,1]
         facts[field]=facts[field]+1 if field!=7 else 0
         fact='LeafProof('+','.join(map(str,facts))+')'
         entries.append('assert(!meets_limits(strict,'+fact+'));')
         entries.append('assert(meets_limits(loose,'+fact+'));')
     test=unit+'''fn main(){
-      let strict=LeafLimits(6,0,0,false,false,false,true)
-      let loose=LeafLimits(7,1,1,true,true,true,false)
+      let strict=LeafLimits(6,2,0,0,false,false,false,true)
+      let loose=LeafLimits(7,3,1,1,true,true,true,false)
       '''+'\n'.join(entries)+'42}'
     out,_=build(test)
     check(invoke([out],w).stdout.strip()==b'42','limit predicate')

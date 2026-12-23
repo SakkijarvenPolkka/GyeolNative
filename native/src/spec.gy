@@ -30,6 +30,7 @@ const SP_ELEMENT = 46;
 const SP_SHAPE = 47;
 const SP_PROGRAMS = 48;
 const SP_TERMS = 32;
+const SP_WIDE_LITERAL = 65536;
 const SP_MASKS = 112;
 const SP_BITS = 125;
 const SP_MAX_BITS = 126;
@@ -74,15 +75,18 @@ fn sp_operator(t:i64)->i64 {
 fn sp_program(row:i64,field:i64)->i64 {
     return row+SP_PROGRAMS+field*(SP_TERMS/2);
 }
+// A scalar result has a single formula. Its unused lane storage
+// holds full-width literals, indexed by postfix term position.
+fn sp_literal_cell(row:i64,i:i64)->i64 { return sp_program(row,1)+i; }
 fn sp_term(base:i64,i:i64)->i64 {
     let pair:i64 = get(base+i/2);
     if (i & 1) == 0 { return (pair << 32) >> 32; }
     return pair >> 32;
 }
-// Field metadata packs start and end token indices (24 bits each),
+// Field metadata packs the absolute start (32 bits), local length (16 bits),
 // term count (8 bits) and the declared input lane set (4 bits).
-fn sp_first(info:i64)->i64 { return info & 16777215; }
-fn sp_limit(info:i64)->i64 { return (info >>> 24) & 16777215; }
+fn sp_first(info:i64)->i64 { return info & 4294967295; }
+fn sp_limit(info:i64)->i64 { return sp_first(info) + ((info >>> 32) & 65535); }
 fn sp_count(info:i64)->i64 { return (info >>> 48) & 255; }
 fn sp_allowed(row:i64,lane:i64)->i64 { return get(row+SP_FIELDS+lane) >>> 56; }
 
@@ -111,10 +115,15 @@ fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
     if depth > 12 || n >= SP_TERMS { return fail_at(357,t); }
     var value:i64 = 0;
     var count:i64 = n;
-    if kind() == 2 {
-        value = obj_number(357);
-        if value < 0 { return value; }
-        if value > 65535 { return fail_at(357,t); }
+    if kind() == 2 || (kind() == 45 && get(row+SP_STYLE) == SP_RESULT) {
+        let status:i64 = obj_signed(357);
+        if status < 0 { return status; }
+        value = get(C_PARSED_INTEGER);
+        if value < 0 || value >= SP_WIDE_LITERAL {
+            if get(row+SP_STYLE) != SP_RESULT { return fail_at(357,t); }
+            _ = put(sp_literal_cell(row,count),value);
+            value = SP_WIDE_LITERAL;
+        }
     } else {
         value = sp_variable(row,field,obj_key(t));
         if value != 0 { _ = advance(); }
@@ -140,8 +149,8 @@ fn sp_parse_field(row:i64,field:i64)->i64 {
     let start:i64 = here();
     let count:i64 = sp_expr(row,field,0,0);
     if count < 0 { return count; }
-    if here() > 16777215 { return fail_at(357,start); }
-    _ = put(row+SP_FIELDS+field,start | (here() << 24) | (count << 48));
+    if here()-start > 65535 { return fail_at(357,start); }
+    _ = put(row+SP_FIELDS+field,start | ((here()-start) << 32) | (count << 48));
     return 0;
 }
 fn sp_var_lane(token:i64,lane:i64)->i64 {
@@ -289,7 +298,7 @@ fn sp_reject(reason:i64,at:i64,actual:i64,expected:i64)->i64 {
     return obj_failure(reason,site,at,actual);
 }
 
-// The grammar admits only ASCII names, digits, parentheses and commas.
+// Formulas contain ASCII names, digits, signs, parentheses and commas.
 // Emit the exact token spelling without whitespace or comments.
 fn sp_formula(first:i64,limit:i64)->i64 {
     var i:i64 = first;

@@ -1,19 +1,19 @@
 // The contract covers the leaf bytes, including RET. The normal ABI wrapper
 // and any inlined callers have different machine ranges. Unknown bytes fail.
 // These two value records and the predicate also run in isolation in tests.
-struct LeafLimits { bytes:i64, stack:i64, branches:i64, heap:bool, calls:bool, spills:bool, simd:bool }
+struct LeafLimits { bytes:i64, ops:i64, stack:i64, branches:i64, heap:bool, calls:bool, spills:bool, simd:bool }
 struct LeafProof { bytes:i64, ops:i64, stack:i64, branches:i64, heap:i64, calls:i64, spills:i64, simd:i64 }
 fn meets_limits(rule:LeafLimits, fact:LeafProof)->bool {
     if fact.bytes < 1 || fact.ops < 1 || fact.stack < 0 || fact.branches < 0 { return false; }
     if fact.heap < 0 || fact.calls < 0 || fact.spills < 0 || fact.simd < 0 { return false; }
-    if fact.bytes > rule.bytes || fact.stack > rule.stack || fact.branches > rule.branches { return false; }
+    if fact.bytes > rule.bytes || fact.ops > rule.ops || fact.stack > rule.stack || fact.branches > rule.branches { return false; }
     if (!rule.heap && fact.heap != 0) || (!rule.calls && fact.calls != 0) { return false; }
     if !rule.spills && fact.spills != 0 { return false; }
     return !rule.simd || fact.simd > 0;
 }
 
 fn current_limits()->LeafLimits {
-    return LeafLimits(get(C_CONTRACT_BYTES),get(C_LIMIT_STACK),get(C_LIMIT_BRANCHES),
+    return LeafLimits(get(C_CONTRACT_BYTES),get(C_LIMIT_INSTRUCTIONS),get(C_LIMIT_STACK),get(C_LIMIT_BRANCHES),
         get(C_ALLOW_HEAP) != 0,get(C_ALLOW_CALLS) != 0,get(C_ALLOW_SPILL) != 0,get(C_CONTRACT_SIMD) != 0);
 }
 fn kernel_metrics(id:i64)->i64 {
@@ -64,7 +64,17 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
         let v:Decoded = bd_read(count);
         let op:i64 = v.kind;
         if scalar {
-            if !sc_accept(v,at,arithmetic) { return leaf_reject(id,at,count); }
+            // Consume a signed selection atomically. No path can use
+            // stale flags, different inputs or an unpaired CMOV.
+            let compare:bool = op == MD_WIDE+MD_CMP_RR;
+            if compare {
+                if count+1 >= stop { return leaf_reject(id,at,count); }
+                count = count+1;
+            }
+            let sel:Decoded = bd_read(count);
+            let select:bool = sel.kind == MD_WIDE+MD_CMOVL || sel.kind == MD_WIDE+MD_CMOVG;
+            if compare != select || sel.dst != v.dst || sel.src != v.src ||
+               !sc_accept(sel,bd_at(count),arithmetic) { return leaf_reject(id,bd_at(count),count); }
             eax = get(sc_slot(0)) >= 0;
         } else if info.result == 1 {
             if op == MD_SUB && v.dst == 7 && v.src == 6 { carry = true; }
@@ -153,25 +163,31 @@ fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
     var why:i64 = 3;
     var actual:i64 = fact.simd;
     var limit:i64 = 1;
-    var field:i64 = 75;
+    var field:i64 = 7;
     var at:i64 = code.leaf;
     if fact.bytes > get(C_CONTRACT_BYTES) {
         why = 1;
-        field = 69;
+        field = 1;
         limit = get(C_CONTRACT_BYTES);
         actual = fact.bytes;
         at = code.limit-1;
+    } else if fact.ops > get(C_LIMIT_INSTRUCTIONS) {
+        why = 14;
+        field = CONTRACT_INSTRUCTIONS;
+        limit = get(C_LIMIT_INSTRUCTIONS);
+        actual = fact.ops;
+        at = get(C_EXCESS_INSTRUCTION);
     } else {
         if fact.branches > get(C_LIMIT_BRANCHES) {
             why = 2;
-            field = 71;
+            field = 3;
             limit = get(C_LIMIT_BRANCHES);
             actual = fact.branches;
             at = get(obj_meta(id)+OBJ_BR_SITE);
         }
     }
     var t:i64 = contract;
-    while t < get(base) && !word_is(t,field) { t = t+1; }
+    while t < get(base) && contract_field(t) != field { t = t+1; }
     if t == get(base) { t = contract; }
     _ = put(C_EXPECTED_TYPE,limit);
     return obj_failure(why,t,at,actual);
@@ -300,6 +316,9 @@ const MD_MUL = 55;
 const MD_AND = 56;
 const MD_OR = 57;
 const MD_XOR = 58;
+const MD_CMP_RR = 59;
+const MD_CMOVL = 60;
+const MD_CMOVG = 61;
 const MD_WIDE = 256;
 
 fn md_number(at:i64,n:i64)->i64 {
@@ -350,6 +369,13 @@ fn md_register(at:i64,end:i64)->Decoded {
         if m == 254 { return Decoded(MD_CMP,rm,0,stride,cursor+1); }
         if m == 199 { return Decoded(MD_BUMP,rm,0,stride,cursor+1); }
         if m == 238 { return Decoded(MD_DROP,rm,0,stride,cursor+1); }
+    }
+    // A register CMP writes flags. A conditional move reads them and
+    // retains its old destination if the signed condition is false.
+    if wide != 0 {
+        if op == 57 { return Decoded(wide+MD_CMP_RR,rm,reg,0,cursor); }
+        if op == 332 { return Decoded(wide+MD_CMOVL,reg,rm,0,cursor); }
+        if op == 335 { return Decoded(wide+MD_CMOVG,reg,rm,0,cursor); }
     }
     if op == 431 { return Decoded(wide+MD_MUL,reg,rm,0,cursor); }
     if op == 323 { return Decoded(wide+MD_ABOVE,reg,rm,0,cursor); }
@@ -446,6 +472,10 @@ fn md_decode(id:i64,first:i64,end:i64,buffer:bool)->i64 {
         i = i+1;
     }
     _ = put(C_DECODE_COUNT,i);
+    // The buffer pass can combine several instructions into one
+    // operation. Retain the physical boundary before normalization.
+    let budget:i64 = get(C_LIMIT_INSTRUCTIONS);
+    if budget < i { _ = put(C_EXCESS_INSTRUCTION,bd_at(budget)); }
     var j:i64 = 0;
     var edges:i64 = 0;
     while j < i {
@@ -792,6 +822,9 @@ fn obj_window(at:i64)->i64 {
     if a == 102 && b == 15 && section_byte(at+2) == 126 { kind = 13; }
     if a >= 72 && a <= 77 {
         if b == 1 { kind = 14; }
+        if b == 57 { kind = 21; }
+        if b == 15 && section_byte(at+2) == 76 { kind = 22; }
+        if b == 15 && section_byte(at+2) == 79 { kind = 23; }
         if b == 41 { kind = 15; }
         if b == 15 && section_byte(at+2) == 175 { kind = 16; }
         if b == 33 { kind = 17; }

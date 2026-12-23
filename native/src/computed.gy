@@ -130,14 +130,14 @@ fn repeat_value(out:i64,count:i64,width:i64,record:bool)->i64 {
 // activation. The payload itself stays in the read-only image.
 fn table_ref(start:i64,ty:i64,site:i64)->i64 {
     let end:i64 = get(C_ARRAY_POOL_TOP);
-    if start < 0 || start >= end || end > N_ARRAY_WORDS { return fault(501,0); }
+    if start < 0 || start >= end || end > table_capacity() { return fault(501,0); }
     let packed:bool = ty == K_READ_BYTES;
-    let at:i64 = region_row(Region(A_ARRAY_WORDS,N_ARRAY_WORDS,W_ARRAY_WORDS),start);
+    let at:i64 = table_word(start);
     let n:i64 = get(at);
-    if n < 0 || n > N_TOKENS+N_TOKEN_OVERFLOW || start+1+table_payload(n,packed) > end ||
+    if n < 0 || n > (end-start-1)*8 || start+1+table_payload(n,packed) > end ||
        (!packed && n != array_words(ty)) { return fault(501,0); }
     if packed && get(C_IMAGE_LAYOUT) != 2 { return -591; }
-    _ = emit(K_ARRAY_REF,start);
+    _ = emit(K_LITERAL_REF,start);
     if packed {
         let frame:i64 = reserve_array(K_VIEW_SIZE/8-1,site);
         if frame < 0 { return frame; }

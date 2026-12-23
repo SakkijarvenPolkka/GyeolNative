@@ -1,5 +1,5 @@
-// A builder is a block-local capability. Type 4096 is internal and cannot
-// enter ordinary expressions, arrays, user calls, assignment or return.
+// The builder descriptor belongs to its declaring block. Calls pass
+// a checked reference to the same descriptor, never its current payload.
 fn service_invoke(id:i64, name:i64)->i64 {
     _ = put(C_NEEDS_SERVICES, 1);
     if id == 9 || id == 10 || id == 11 {
@@ -24,41 +24,65 @@ fn start_builder(name:i64)->i64 {
     return 0;
 }
 
-// Builders, vectors and maps have the same empty descriptor. An owner
-// cannot appear as an operand. Shape 150 adds a disjoint collection arena.
-fn owner_binding(ty:i64)->i64 {
-    _ = advance();
-    let name:i64 = here();
-    if !take(1) { return missing(); }
+// Declarations and borrow types share one check for keys and elements.
+// A collection keyword and the following name or opening bracket cannot
+// be literal sites, view declarations or calls. Store the resolved pair
+// on those tokens so parameter groups can share it across layout passes.
+fn owner_shape(ty:i64,site:i64,parameter:bool)->i64 {
+    if ty == K_BUILDER { return 0; }
     var key:i64 = 1;
     var element:i64 = 1;
-    if ty != 4096 && take(58) {
+    if parameter && !take(91) { return missing(); }
+    if parameter || take(58) {
         let start:i64 = here();
         let first:i64 = type_name();
         if first < 0 { return first; }
-        if ty == 4098 {
-            element = first;
-        } else {
-            if first != 1 && first != 3 { return fail_at(336, start); }
+        if ty == K_VEC { element = first; }
+        else {
+            if first != 1 && first != 3 { return fail_at(336,start); }
             key = first;
+            if parameter && kind() != 44 { return missing(); }
             if take(44) {
                 element = type_name();
                 if element < 0 { return element; }
             }
         }
+        if byte_slice(element) { return fail_at(334,site); }
+        if parameter && !take(93) { return missing(); }
     }
-    if byte_slice(element) { return fail_at(334,name); }
+    _ = put(auxiliary(site),key);
+    _ = put(auxiliary(site+1),element);
+    return 0;
+}
+
+fn owner_access(slot:i64,ty:i64,site:i64,write:bool)->i64 {
+    let at:i64 = owner_row(slot);
+    if collection_owner(ty) {
+        _ = put(at,get(auxiliary(site)));
+        _ = put(at+1,get(auxiliary(site+1)));
+    }
+    if write { return put(at+2,1); }
+    return put(at+2,0);
+}
+
+fn owner_binding(ty:i64)->i64 {
+    let site:i64 = here();
+    _ = advance();
+    let name:i64 = here();
+    if !take(1) { return missing(); }
+    let shape:i64 = owner_shape(ty,site,false);
+    if shape < 0 { return shape; }
     if !terminator() { return missing(); }
-    if ty != 4096 && get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    if ty != K_BUILDER && get(C_IMAGE_LAYOUT) != 2 { return -591; }
     let slot:i64 = declare(name, ty, 0);
     if slot < 0 { return slot; }
     let status:i64 = start_builder(name);
     if status < 0 { return status; }
-    if ty != 4096 {
-        let at:i64 = owner_row(slot);
-        _ = put(at,key);
-        _ = put(at + 1,element);
-        if key == 3 { _ = x64_field(24,1); }
+    _ = owner_access(slot,ty,site,true);
+    if ty != K_BUILDER {
+        let types:OwnerTypes = owner_types(slot);
+        let element:i64 = types.element;
+        if types.key == 3 { _ = x64_field(24,1); }
         let words:i64 = aggregate_words(element);
         if words >= 0 {
             var header:i64 = words;
@@ -83,8 +107,11 @@ fn builder_call(name:i64, level:i64, op:i64)->i64 {
         _ = move_word(1,0,false);
     } else {
         let slot:i64 = find_local(here());
-        if slot < 0 || get(binding(slot) + 1) != 4096 { return fail_at(327, here()); }
-        if op == 9 || op == 10 { _ = life_write(slot); }
+        if slot < 0 || get(binding(slot) + 1) != K_BUILDER { return fail_at(327, here()); }
+        if op == 9 || op == 10 {
+            let write:i64 = owner_write(slot,here());
+            if write < 0 { return write; }
+        }
         _ = advance();
         _ = move_word(0,local_place(slot),true);
         _ = save_temp(level);

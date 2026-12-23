@@ -38,7 +38,7 @@ with TemporaryDirectory(dir=root/'build',prefix='origins-') as tmp:
     check(obj['fileIndex']==2 and obj.get('origin',{}).get('file')==12,obj)
     for name,body,needle,focus,raw in [
         ('R007',b'fn main(){var a=[1,2];return a[3];}',b'[3]','자료[잘못된 위치]',b''),
-        ('R014',b'fn main(){var row="";for i in 0..400000 {row=read_line()}write(row)}',b'read_line()', '다음줄', b'0123456789abcdef\n'*400000),
+        ('R013',b'fn main(){let row=read_line();write(row)}',b'read_line()', '다음줄', b'a'*1048567+b'\xf0\x80'),
         ('R001',b'fn main(n:i64)->i64{return 10/n;}',b'/', '저장',b'')]:
         f=focus.encode()
         code,loc=mapped(body,needle,24,src,f)
@@ -84,4 +84,4 @@ with TemporaryDirectory(dir=root/'build',prefix='origins-') as tmp:
         check(error['code']=='S342' and not dest.exists(),error)
     p.write_bytes(b'//%gy1 1\n//% 3 4 3 8 9\n//'+ '결'.encode()+b'\nfn main()=0')
     check(json.loads(run(cc,'check',p,code=1).stdout)['code']=='S342','split character')
-print(json.dumps(dict(passed=passed,run=['S305','R007','R014','R001'],offsets='UTF-8')))
+print(json.dumps(dict(passed=passed,run=['S305','R007','R013','R001'],offsets='UTF-8')))

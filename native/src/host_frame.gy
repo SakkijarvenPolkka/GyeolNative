@@ -2,12 +2,12 @@
 const TXT_KERNEL32 = 99;
 const TXT_SHELL32 = 100;
 const TXT_DLL = 101;
-const TXT_IMPORTS = 103;
+const TXT_IMPORTS = 104;
 
 // Stack and unwind rules are derived from the same frame declaration.
 // A frame row holds (start, end, count, size, prolog, saved[8], unwind).
 fn hs_frame_row(i:i64)->i64 {
-    return region_row(Region(A_H_UNWIND,N_H_UNWIND,W_H_UNWIND),i);
+    return paged_row(Region(A_H_UNWIND,N_H_UNWIND,W_H_UNWIND),i,K_PAGE_UNWIND);
 }
 fn hs_push(reg:i64, pop:bool)->i64 {
     if reg >= 8 { _ = hs_b(65); }
@@ -18,7 +18,10 @@ fn hs_push(reg:i64, pop:bool)->i64 {
 // a mask in register order. Both produce one frame row and one prologue.
 fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
     let id:i64 = get(C_H_FRAMES);
-    if id >= N_H_UNWIND-1 || get(C_H_OPEN) != 0 { return hs_fail(); }
+    if get(C_H_OPEN) != 0 { return hs_fail(); }
+    // Only the compiler and runtime templates live in fixed sections.
+    // A GIR image emits one row per physical frame in its own section.
+    if get(C_GIR_FORMAT) == 0 && id >= N_H_UNWIND-1 { return hs_fail(); }
     if mask == 0 && bytes == 0 { return 0; }
     let slot:i64 = hs_frame_row(id);
     _ = put(slot,hs_addr());
@@ -43,7 +46,22 @@ fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
     var size:i64 = bytes;
     if size > 0 {
         if (size+n*8)%16 != 8 { size = size+8; }
-        if size > 3968 { return hs_fail(); }
+        if size > 3968 && get(C_GIR_FORMAT) == 0 { return hs_fail(); }
+        if size >= 4096 {
+            // A guard page cannot be skipped. Keep RSP and the register
+            // arguments (including the incoming R10 vector) intact until
+            // every intervening page and the final address are accessible.
+            _ = put(slot+14,hs_addr()-get(slot));
+            _ = x64_rr(137,11,4);
+            let probe:i64 = x64_pc();
+            _ = x64_alu(5,11,4096);
+            _ = x64_address(KEY_ld,0,11,0,true);
+            _ = x64_rr(137,0,4);
+            _ = x64_rr(41,0,11);
+            _ = x64_alu(7,0,size-4096);
+            _ = x64_patch(x64_branch(6),probe);
+            _ = x64_address(KEY_ld,0,4,-size,true);
+        }
         _ = x64_alu(5,4,size);
     }
     _ = put(slot+2,n);
@@ -83,6 +101,7 @@ fn hs_unwind_item(row_id:i64)->i64 {
     var bytes:i64 = 4;
     if !x64_small(size) { bytes = 7; }
     if size > 128 { count = count+1; }
+    if size > 524280 { count = count+1; }
     if size == 0 { bytes = 0; count = count-1; }
     _ = hs_align(4);
     _ = put(row_id+13,hs_rdata(get(C_H_OUT)));
@@ -91,12 +110,17 @@ fn hs_unwind_item(row_id:i64)->i64 {
     if size > 0 && size <= 128 {
         _ = hs_b(((size/8-1) << 4) | 2);
     }
-    if size > 128 {
+    if size > 524280 {
+        // UWOP_ALLOC_LARGE with OpInfo 1 stores the unscaled byte count.
+        _ = hs_b(17);
+        _ = hs_i(size);
+    } else if size > 128 {
         _ = hs_b(1);
         _ = hs_b((size/8) & 255);
         _ = hs_b(size >> 11);
     }
     var pc_offset:i64 = prolog-bytes;
+    if size >= 4096 { pc_offset = get(row_id+14); }
     var i:i64 = get(row_id+2);
     while i > 0 {
         i = i-1;

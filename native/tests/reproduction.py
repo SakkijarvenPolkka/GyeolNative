@@ -25,8 +25,7 @@ with TemporaryDirectory(prefix='text-repro-',dir=root/'build') as folder:
     else:
         assert call(old,'3662').stdout.strip()==b'3662'
         assert call(old,'100000').stdout.strip()==b'100000'
-        err=call(old,'1048577',code=2).stderr
-        assert err.startswith(b'R012 '),err
+        assert call(old,'1048577').stdout.strip()==b'1048577'
     src=work/'err.gy'
     src.write_bytes(b'fn main()->i64 {return true + 1;}')
     failure=json.loads(call(cc,'check',src,code=1).stdout)
@@ -34,4 +33,5 @@ with TemporaryDirectory(prefix='text-repro-',dir=root/'build') as folder:
     selected=src.read_bytes()[span['start']:span['end']].decode()
     if len(sys.argv)==1: assert selected=='true',selected
     else: assert selected=='true +',selected
-    print(json.dumps(dict(passed=5 if len(sys.argv)>1 else 7,largeChecked=3661 if len(sys.argv)>1 else 100000,limitError=err.decode().strip(),selected=selected)))
+    print(json.dumps(dict(passed=5 if len(sys.argv)>1 else 7,largeChecked=3661 if len(sys.argv)>1 else 1048577,
+                          limitError=err.decode().strip() if len(sys.argv)>1 else None,selected=selected)))

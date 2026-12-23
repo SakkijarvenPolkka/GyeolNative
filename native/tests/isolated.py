@@ -71,7 +71,7 @@ if($restored -ne '55'){throw 'restore failed'}
 if(Get-ChildItem -LiteralPath . -Filter 'gyeol-local-*.exe'){throw 'unclean runner'}
 [ordered]@{absent=$absent;version=$version;sum=$sum;history=$log;verified=$verified;restored=$restored;nativeTests=1} | ConvertTo-Json -Compress
 """)
-        assert first['version']=='0.2.0-preview.27-dev'
+        assert first['version']=='0.2.0-preview.28-dev'
         assert first['verified']=='verified 2 revisions'
         cc=(stage/'cc.exe').read_bytes()
         assert (stage/'one.exe').read_bytes()==cc==(stage/'two.exe').read_bytes()

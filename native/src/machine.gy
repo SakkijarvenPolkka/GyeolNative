@@ -19,16 +19,22 @@ fn kernel_mode(at:i64)->i64 {
     return 0;
 }
 
+// Stable bits for the original fields, independent of new word IDs.
+const CONTRACT_INSTRUCTIONS = 8;
+fn contract_field(t:i64)->i64 {
+    if tk(t) != 1 { return -1; }
+    let at:i64 = pos(t);
+    let end:i64 = token_end(t);
+    if end-at == 16 && ascii_key(at,at+8) == KEY_max_inst &&
+       ascii_key(at+8,end) == KEY_ructions { return CONTRACT_INSTRUCTIONS; }
+    return word_range(t,68,75)-68;
+}
 fn read_contract()->i64 {
     let start:i64 = here();
     if !word_is(start, 67) { return fail_at(323, start); }
     _ = advance();
     if !take(123) { return fail_at(323, here()); }
-    var i:i64 = C_CONTRACT_SEEN;
-    while i < C_CONTRACT_SEEN + 8 {
-        _ = put(i, 0);
-        i = i + 1;
-    }
+    _ = put(C_LIMIT_INSTRUCTIONS,9223372036854775807);
     _ = put(C_CONTRACT_BYTES, 65536);
     _ = put(C_CONTRACT_SIMD, 0);
     _ = put(C_CONTRACT_FLAGS,0);
@@ -43,34 +49,34 @@ fn read_contract()->i64 {
             let range_status:i64 = obj_input_range();
             if range_status < 0 { return range_status; }
         } else {
-        let key:i64 = word_range(here(), 68, 75);
-        if key < 0 || get(C_CONTRACT_SEEN + key - 68) != 0 { return fail_at(323, here()); }
-        _ = put(C_CONTRACT_SEEN + key - 68, 1);
-        _ = put(C_CONTRACT_FLAGS,get(C_CONTRACT_FLAGS) | (1 << (key-68)));
-        _ = advance();
-        if !take(58) { return fail_at(323, here()); }
-        if key == 68 {
-            if !word_is(here(), 39) { return fail_at(324, here()); }
+            let key:i64 = contract_field(here());
+            let flags:i64 = get(C_CONTRACT_FLAGS);
+            if key < 0 || (flags & (1 << key)) != 0 { return fail_at(323,here()); }
+            _ = put(C_CONTRACT_FLAGS,flags | (1 << key));
             _ = advance();
-        } else {
-            if key <= 71 {
-                if kind() != 2 { return fail_at(323, here()); }
+            if !take(58) { return fail_at(323,here()); }
+            if key == 0 {
+                if !word_is(here(),39) { return fail_at(324,here()); }
+                _ = advance();
+            } else if key <= 3 || key == CONTRACT_INSTRUCTIONS {
+                if kind() != 2 { return fail_at(323,here()); }
                 let status:i64 = read_integer(false);
                 if status < 0 { return status; }
-                if key == 69 { _ = put(C_CONTRACT_BYTES, get(C_PARSED_INTEGER)); }
-                if key == 70 { _ = put(C_LIMIT_STACK,get(C_PARSED_INTEGER)); }
-                if key == 71 { _ = put(C_LIMIT_BRANCHES,get(C_PARSED_INTEGER)); }
+                let value:i64 = get(C_PARSED_INTEGER);
+                if key == 1 { _ = put(C_CONTRACT_BYTES,value); }
+                if key == 2 { _ = put(C_LIMIT_STACK,value); }
+                if key == 3 { _ = put(C_LIMIT_BRANCHES,value); }
+                if key == CONTRACT_INSTRUCTIONS { _ = put(C_LIMIT_INSTRUCTIONS,value); }
             } else {
-                if kind() != 307 && kind() != 308 { return fail_at(323, here()); }
+                if kind() != 307 && kind() != 308 { return fail_at(323,here()); }
                 if kind() == 307 {
-                    if key == 72 { _ = put(C_ALLOW_HEAP,1); }
-                    if key == 73 { _ = put(C_ALLOW_CALLS,1); }
-                    if key == 74 { _ = put(C_ALLOW_SPILL,1); }
-                    if key == 75 { _ = put(C_CONTRACT_SIMD,1); }
+                    if key == 4 { _ = put(C_ALLOW_HEAP,1); }
+                    if key == 5 { _ = put(C_ALLOW_CALLS,1); }
+                    if key == 6 { _ = put(C_ALLOW_SPILL,1); }
+                    if key == 7 { _ = put(C_CONTRACT_SIMD,1); }
                 }
                 _ = advance();
             }
-        }
         }
         _ = take(44);
     }
@@ -192,6 +198,13 @@ fn obj_number(code:i64)->i64 {
     if r < 0 { return r; }
     return get(C_PARSED_INTEGER);
 }
+// Return status separately. Every signed value, including INT64_MIN,
+// can occur in a contract or a reference expression.
+fn obj_signed(code:i64)->i64 {
+    let negative:bool = take(45);
+    if kind() != 2 { return fail_at(code,here()); }
+    return read_integer(negative);
+}
 fn obj_input_range()->i64 {
     let at:i64 = here();
     let index:i64 = obj_range_index(at);
@@ -200,15 +213,13 @@ fn obj_input_range()->i64 {
     if index < 0 || (mask & (1 << index)) != 0 { return fail_at(353,at); }
     _ = advance();
     if !take(58) { return fail_at(353,at); }
-    let neg_low:bool = take(45);
-    var lo:i64 = obj_number(353);
-    if lo < 0 { return lo; }
-    let neg_high:bool = take(45);
-    var hi:i64 = obj_number(353);
-    if hi < 0 { return hi; }
-    if neg_low { lo = -lo; }
-    if neg_high { hi = -hi; }
-    if lo < -32768 || lo > hi || hi > 4294967295 { return fail_at(353,at); }
+    let a:i64 = obj_signed(353);
+    if a < 0 { return a; }
+    let lo:i64 = get(C_PARSED_INTEGER);
+    let b:i64 = obj_signed(353);
+    if b < 0 { return b; }
+    let hi:i64 = get(C_PARSED_INTEGER);
+    if lo > hi { return fail_at(353,at); }
     _ = put(row+OBJ_RANGE_LOW+index,lo);
     _ = put(row+OBJ_RANGE_HIGH+index,hi);
     _ = put(row+OBJ_RANGES,mask | (1 << index));
@@ -243,6 +254,7 @@ fn module_contract(id:i64)->i64 {
     if c < 0 { return c; }
     _ = put(C_KERNEL_INPUT,0);
     _ = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
+    _ = put(row+OBJ_OP_LIMIT,get(C_LIMIT_INSTRUCTIONS));
     _ = put(row+OBJ_JUMPS,get(C_LIMIT_BRANCHES));
     _ = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
     _ = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
@@ -278,8 +290,13 @@ fn module_kernel(id:i64)->i64 {
         var i:i64 = 0;
         while i < count {
             if get(formal(base,i)+1) != ty { return fail_at(320,get(formal(base,i))); }
-            if get(row+SP_STYLE) != SP_RESULT && get(row+OBJ_RANGE_LOW+i) < 0 { return fail_at(353,get(formal(base,i))); }
-            if ty != OBJ_REG && get(row+OBJ_RANGE_HIGH+i) > 65535 { return fail_at(353,get(formal(base,i))); }
+            if get(row+SP_STYLE) != SP_RESULT {
+                var high:i64 = 65535;
+                if ty == OBJ_REG { high = 4294967295; }
+                if get(row+OBJ_RANGE_LOW+i) < 0 || get(row+OBJ_RANGE_HIGH+i) > high {
+                    return fail_at(353,get(formal(base,i)));
+                }
+            }
             i = i+1;
         }
     }
@@ -350,6 +367,7 @@ fn obj_verify(id:i64)->i64 {
     let code:CodeRange = code_range(id);
     _ = put(C_ACTIVE_FN,id);
     _ = put(C_CONTRACT_BYTES,get(row+OBJ_LIMIT));
+    _ = put(C_LIMIT_INSTRUCTIONS,get(row+OBJ_OP_LIMIT));
     _ = put(C_LIMIT_BRANCHES,get(row+OBJ_JUMPS));
     _ = put(C_CONTRACT_SIMD,get(row+OBJ_SIMD));
     _ = put(C_CONTRACT_FLAGS,get(row+OBJ_MASK));

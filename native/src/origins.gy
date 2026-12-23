@@ -7,14 +7,14 @@ const ORIGIN_MAX = 9223372036854775807;
 const ORIGIN_TAG = 1000;
 struct OriginalSpan { file:i64, start:i64, end:i64 }
 fn origin_row(i:i64)->i64 {
-    return region_row(Region(A_ORIGINS,N_ORIGINS,W_ORIGINS),i);
+    return paged_row(Region(A_ORIGINS,N_ORIGINS,W_ORIGINS),i,K_PAGE_ORIGINS);
 }
 fn origin_valid(file:i64,start:i64,end:i64)->bool {
     return file >= 1 && file <= ORIGIN_MAX-ORIGIN_TAG && start >= 0 && start < end;
 }
 fn origin_add(first:i64,last:i64,source:OriginalSpan)->i64 {
     let count:i64 = get(C_ORIGIN_COUNT);
-    if count >= N_ORIGINS || first < 0 || first >= last || last > 4194304 ||
+    if first < 0 || first >= last || peek(last-1) < 0 ||
        !origin_valid(source.file,source.start,source.end) { return -1; }
     if count > 0 && get(origin_row(count-1)+1) > first { return -1; }
     let at:i64 = origin_row(count);
@@ -76,10 +76,13 @@ fn emit_location(reg:i64,offset:i64)->i64 {
     if get(C_PACKED_IMAGE) == 0 { return x64_movabs(reg,locate(offset,100000)); }
     let file:i64 = source_index(offset);
     let local:i64 = local_location(offset);
-    if file >= ORIGIN_TAG {
-        return emit_span(reg,OriginalSpan(file,local/10000000,local%10000000));
+    let line:i64 = local >>> 32;
+    let column:i64 = local & 4294967295;
+    // Never carry a large column into the line or a line into the file.
+    if file >= ORIGIN_TAG || line >= 10000000 || column >= 10000000 {
+        return emit_span(reg,OriginalSpan(file,line,column));
     }
-    return x64_movabs(reg,file*100000000000000+local);
+    return x64_movabs(reg,file*100000000000000+line*10000000+column);
 }
 
 fn origin_number()->i64 {
@@ -117,8 +120,7 @@ fn origin_unit(first:i64,limit:i64)->i64 {
     if peek(p+5) != 49 || peek(p+6) != 32 { return fault(342,p); }
     _ = put(C_ORIGIN_CURSOR,p+6);
     let count:i64 = origin_number();
-    let begin:i64 = get(C_ORIGIN_COUNT);
-    if count < 1 || count > N_ORIGINS-begin || origin_lf() < 0 { return fault(342,p); }
+    if count < 1 || count > limit-first || origin_lf() < 0 { return fault(342,p); }
     // Determine the body base before translating any relative rows. Never
     // read a synthetic separator as part of a preceding unit's map.
     let table:i64 = get(C_ORIGIN_CURSOR);
@@ -150,10 +152,11 @@ fn origin_unit(first:i64,limit:i64)->i64 {
 fn origin_tables()->i64 {
     _ = put(C_ORIGIN_COUNT,0);
     let n:i64 = get(C_UNIT_COUNT);
+    let end:i64 = source_bytes();
     var i:i64 = 1;
     while i <= n || (n == 0 && i == 1) {
         var first:i64 = 0;
-        var limit:i64 = 4194304;
+        var limit:i64 = end;
         if n > 0 { first = get(file_cell(i)); }
         if i < n { limit = get(file_cell(i+1))-1; }
         let status:i64 = origin_unit(first,limit);

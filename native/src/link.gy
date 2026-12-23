@@ -34,11 +34,11 @@ fn link_platform() -> i64 {
     let length: i64 = object_at(408);
     if length < 3072 || length+rva > output_at(696) || length+raw > 4259840 || length % 512 != 0 { return -1; }
     if object_at(412) != 1024 || object_at(404) != 4096 { return -1; }
-    if object_at(644) - 4096 + rva != output_at(696) { return -1; }
+    if core_work() != output_at(696) { return -1; }
     let helpers:i64 = object_at(292) - count * 12;
     if helpers < 120 || helpers > 12288 || helpers % 12 != 0 { return -1; }
     let entries: i64 = object_at(492) + helpers;
-    if entries < 1024 + length || entries + count * 12 > object_at(572) { return -1; }
+    if entries < 1024 + length || entries + count * 12 > object_at(532) { return -1; }
     var out: i64 = output_at(492) + host_count * 12;
     var total: i64 = host_count;
     var previous: i64 = packed_first() - 1024;
@@ -109,27 +109,26 @@ fn link_elf() -> i64 {
     let len: i64 = object_at(408);
     if first < 1024 || first >= len || len > 4194304 || len % 512 != 0 { return -1; }
     if object_at(412) != 1024 || object_at(404) != 4096 { return -1; }
-    let pool: i64 = object_at(572);
-    if pool < 1024 + len || object_at(612) != pool + 16384 { return -1; }
-    if object_at(564) - 4096 + base != output_at(64 + 56 * 2 + 16) { return -1; }
-    let end: i64 = base + len;
-    let data: i64 = (end + 4095) / 4096 * 4096;
-    if elf_copy(base + first, 1024 + first, len - first) != 0 { return -1; }
+    let pool:i64 = object_at(612);
+    if pool < 1024+len { return -1; }
+    if object_at(604)-4096+base != output_at(64+56*3+16) { return -1; }
+    let end:i64 = base+len;
+    let data:i64 = hs_round(end,4096);
+    if elf_copy(base+first,1024+first,len-first) != 0 { return -1; }
     let tables:i64 = object_at(608);
-    if tables <= 0 || tables%4096 != 0 || tables > N_ARRAY_WORDS*8 { return -1; }
-    let size:i64 = 16384+tables;
-    if elf_copy(data,pool,size) != 0 { return -1; }
-    // Four load ranges: read-only headers, RX text, constants and RW work.
-    if write_word(64 + 56 + 32, end - 4096) < 0 { return -1; }
-    if write_word(64 + 56 + 40, end - 4096) < 0 { return -1; }
-    if write_word(64 + 112 + 8, data) < 0 { return -1; }
-    if write_word(64 + 112 + 32,size) < 0 { return -1; }
-    if write_word(64 + 112 + 40,size) < 0 { return -1; }
-    if write_word(64 + 168 + 8,data+size) < 0 { return -1; }
+    if tables <= 0 || tables%4096 != 0 || tables != get(C_TABLE_FILE_SIZE) || tables > table_capacity()*8 { return -1; }
+    // The common publisher appends the table pages after this prefix.
+    // Keep file offsets page-congruent and virtual addresses increasing.
+    if write_word(64+56+32,end-4096) < 0 { return -1; }
+    if write_word(64+56+40,end-4096) < 0 { return -1; }
+    if write_word(64+112+8,data) < 0 { return -1; }
+    if write_word(64+168+8,data) < 0 { return -1; }
+    if write_word(64+168+32,tables) < 0 { return -1; }
+    if write_word(64+168+40,tables) < 0 { return -1; }
     if write_word(516, get(signature(0) + 1)) < 0 { return -1; }
     if write_word(520, get(C_TEXT_ENTRY)) < 0 { return -1; }
     if write_word(524, get(C_UNIT_ENTRY)) < 0 { return -1; }
     if write_word(528, get(C_ELF_MODE) - 1) < 0 { return -1; }
     if get(C_IMAGE_LAYOUT) != 0 && write_word(532, get(C_ARGV_ENTRY)) < 0 { return -1; }
-    return data+size;
+    return data;
 }

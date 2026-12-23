@@ -1,21 +1,20 @@
-# Work after Preview 27
+# Work after Preview 28
 
-Use the [small compiler](../examples/frontend.gy) and its
-[execution tests](../tests/frontend.py) to decide where the next
-language or runtime change will help.
+Use the [brightness program](../examples/brightness.txt) and the
+[public translator](../examples/frontend.gy) as reproducible starting points.
 
-1. Measure direct Gyeol and the small frontend on equivalent translation
-   tasks. Hold model, prompt, acceptance tests and retry budget constant.
-   Record success rates, corrections and the available input, output and
-   reasoning token counts. Leave unreported fields unknown.
-2. Try real parser workloads with long identifiers, many source lines
-   and many small functions. Track live storage and rejected inputs.
-   Check whether bounded text, retained frame storage or the shared GIR
-   limits actually block the next consumer. Keep diagnostics tied to the
-   original byte ranges.
-3. Extend scalar widths and borrowing only where a consumer needs them.
-   Keep foreign integration in optional test tools. Require independent
-   evidence before extending a verified machine range.
+1. Compare direct Gyeol and translated programs on the same tasks with
+   the same checked functions, input domains, model, retry budget and
+   acceptance tests. Report successful programs, corrections and available
+   input, output and reasoning counts separately. Leave unavailable fields
+   unknown. Source token counts alone cannot establish reasoning savings.
+2. Measure live storage and compile time for programs with many borrowed
+   owners, long identifiers, mixed control flow and calls. Track the
+   first rejected input and its cause. Test ordinary Gyeol and generated
+   GIR separately before changing their remaining representation limits.
+3. Extend the contract profiles only when a real consumer requires it.
+   For each new operation, state the domain and proof boundary, then
+   require independently decoded bytes, failing mutants and original spans.
 
-Keep [the seed transition](selfhost.md#release-transition-policy)
-and [the proof boundary](memory.md) reproducible on both targets.
+Keep the [bootstrap paths](selfhost.md#release-transition-policy) and the
+[memory model](memory.md) reproducible on both targets.

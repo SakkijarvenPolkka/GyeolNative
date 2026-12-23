@@ -73,6 +73,64 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   size, alignment, endian order and padding. An unchecked foreign pointer
   requires a separate unsafe boundary. These are future ABI decisions.
 
+## Borrowing collections and builders
+
+A local owns the descriptor for a vector, map or builder. An ordinary
+function can borrow it for one synchronous call. The matching parameter
+types are `vec[T]`, `map[K,T]` and `builder`. Add `mut` for permission to
+update. Pass the owner's name. No copying or ownership transfer occurs.
+
+~~~gy
+fn record(names:mut vec[str], ids:mut map[str,i64], out:mut builder, name:str) {
+    ids[name]=vec_len(names);
+    names+=name;
+    append_join(out,",",name);
+}
+fn main() {
+    vec names:str;
+    map ids:str;
+    builder out;
+    record(names,ids,out,"blue");
+    record(names,ids,out,"green");
+    assert(ids[names[1]]==1);
+    print(finish(out));
+}
+~~~
+
+* Arguments evaluate once in source order. The loans begin on entry.
+  Multiple readers can share a name. If a parameter writes, the same
+  owner cannot also supply another argument in the same call (S334).
+* A helper can lend the owner to another helper. It may narrow write
+  permission to read access. It cannot grant write access it never had
+  (S304). Element types and key types must match exactly.
+* A borrowed owner cannot enter a return value, a field, an array or
+  another collection. Retrieved elements and `finish(out)` are snapshots.
+  Byte views have their own alias rules and cannot be collection elements.
+* A mutation may grow storage or keep new text alive in the caller.
+  Reclamation follows the resolved owner through loops and calls. A
+  compound update reads its left side first. After evaluating the right
+  side it finds the destination again. A removed element can then trap
+  with R007 or R024. The index expression runs only once.
+
+[Owner tests](../tests/owners.py) exercise growth, reborrowing, recursion,
+nested calls, writes inside loop conditions and rejected escapes.
+
+## Text and byte conversions
+
+`bytes_text(view)` validates UTF-8 and copies the complete view, including
+embedded zero bytes. Subsequent writes to the view leave the result intact.
+Invalid UTF-8 raises R013. Read binary formats with `read_bytes` and decode
+only the spans that have text semantics.
+
+Dynamic text and builders grow in stable mappings with their own cursor.
+Rewinding a temporary scope invalidates its text index entries. Up to eight
+random-access indexes keep checkpoints every eight Unicode scalars. Their
+storage grows on demand. A live result can keep earlier allocations alive.
+A single string uses unsigned 32-bit byte and scalar lengths, so its UTF-8
+encoding can occupy at most 4,294,967,295 bytes. R012 reports a length
+overflow and R014 reports text storage exhaustion. Transient buffers,
+snapshots and indexes can require more memory than the final text.
+
 ## Binary files and constant tables
 
 `read_bytes(name)` preserves all byte values, including NUL and invalid
@@ -105,10 +163,13 @@ line reads and file writes (S326) because they would run a warm-up.
 `const WEIGHTS: []u8 = [29,150,77];` packs one byte per entry and checks
 0 through 255. Each immutable table stores its length in a word and
 rounds its payload up to a word. Both forms accept character literals.
-The 1,048,576-token input budget also bounds the worst case for table
-storage. Each nonempty list requires at least two tokens per element
-plus enclosing syntax. The compiler reserves sparse workspace for this
-bound and emits the pages in use. There is no independent 8 KiB quota.
+The compiler places tables and string literals together in read-only
+pages after the program workspace. Equal decoded strings share a record.
+A string has two 32-bit lengths, UTF-8 bytes and a 32-bit value per
+Unicode scalar. The next record begins on a word boundary. The compiler
+checks that the final pages stay within signed x86-64 displacement reach.
+S407 and S408 report an unreachable literal or table. Available memory
+and the combined source size can limit an input earlier.
 
 By-value arrays hold at most 2,048 payload words. Larger integer tables
 support immutable bindings, indexing, length, summation and search.
@@ -130,8 +191,8 @@ workspace lazily. Each active depth owns its payload. A link at the
 parent records the next reusable slot. Siblings reuse the slot and
 the chain retains its maximum depth until process exit. The compiler
 checks both ends of the 4,480-word frame extension before emission.
-Text storage remains separate with a 32 MiB arena and a 1 MiB string
-limit. [Lifetime tests](../tests/lifetimes.py) and
+The text cursor is independent of the frame extension.
+[Lifetime tests](../tests/lifetimes.py) and
 [call tests](../tests/scale.py) exercise the boundaries.
 
 ## Gates
@@ -145,10 +206,9 @@ limit. [Lifetime tests](../tests/lifetimes.py) and
 4. Preserve finite arithmetic checking only for its supported domain.
    Resource checks, dependency analysis, arithmetic, and timing are
    different claims. Never call sampling exhaustive.
-5. Before adding a high-level frontend, run a small parser and emitter that
-   pass a shared byte buffer between functions. Verify that a failed lower
-   operation maps to the original file and byte interval. No privileged
-   compiler-only memory services are allowed in that consumer.
+5. Run the [frontend](../examples/frontend.gy) through translation, GIR
+   verification and execution. Check original source intervals on failures.
+   Its helpers use only public Gyeol features.
 
 ## Contracts on ordinary integer functions
 
@@ -169,7 +229,8 @@ fn affine(value:i64, factor:i64, bias:i64)->i64 {
 }
 ```
 
-The contract names arguments by position. Each range is inclusive and its endpoints must fit -32768 through 65535. With
+The contract names arguments by position. Each range is inclusive.
+Both endpoints and scalar formula literals can use the signed i64 range. With
 `@spec`, all arguments require bounds and their Cartesian product must fit
 65,536 cases. Out-of-domain inputs are rejected at ordinary Gyeol call
 sites. External callers must satisfy the declaration. GYEOL_DEBUG enables
@@ -177,6 +238,9 @@ the generated header's checks. The structural contract covers the exported
 body, including RET, and excludes both caller-side checks and ABI adapters.
 The compiler must decode the completed bytes before evaluating the cases.
 Removing a reference formula alone must preserve the generated instructions.
+The optional `max_instructions` counts every instruction through RET.
+Signed `min` and `max` use a compare and a conditional move. The decoder
+checks the operands and ordering and counts both instructions.
 A counterexample contains the input tuple, expected and actual values.
 Unsupported instructions or domains cannot produce an exhaustive result.
 

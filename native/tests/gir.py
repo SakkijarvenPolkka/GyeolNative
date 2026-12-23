@@ -90,6 +90,25 @@ def invariants(n):
              f'bb 3 1 {total+2} i64', f'ret i64 {total+2}']
     return unit(2,'\n'.join(rows))
 
+def large_allocations(pe):
+    # Inspect unwind entries, not opcode patterns in arbitrary section data.
+    def read(at,fmt):
+        return struct.unpack_from('<'+fmt,pe,at)
+    head,=read(60,'I')
+    offset=head+24+read(head+20,'H')[0]
+    sections=[read(offset+40*i+12,'III') for i in range(read(head+6,'H')[0])]
+    def rva(addr):
+        pos,=[start+addr-base for base,n,start in sections if base<=addr<base+n]
+        return pos
+    table,width=read(head+24+112+8*3,'II')
+    assert width%12==0 and width>0
+    for pos in range(rva(table),rva(table)+width,12):
+        at=rva(read(pos+8,'I')[0])
+        version,prolog,count,_=read(at,'BBBB')
+        if count>=3 and pe[at+5]==0x11:
+            assert version==1 and pe[at+4]==prolog
+            yield read(at+6,'I')[0]
+
 def pressure(n):
     a=['add i64 %d 1 1'%i for i in range(2,2+n)]
     j=2
@@ -118,7 +137,8 @@ to_i64 u8 7 6
 ret i64 7'''),True)
     for length,value,offset in [(1,-2,0),(32,456,31),(33,511,21)]:
         result(value&255,length,value,offset)
-    for length in (-1,MAX): trap('R007 1005:1:6',length,1,0)
+    trap('R007 1005:1:6',-1,1,0)
+    trap('R014 1005:1:6',MAX,1,0)
     trap('R007 999:3:1',0,1,0)
     compile_ir(unit(2,'''alloc ptr 3 1
 ld i64 4 3 2
@@ -310,7 +330,7 @@ ret i64 14''')
     for n in (0,1,500,4096):
         result(n+n*(n+1)//2,n)
     trap('R004 1004:7:12',200000)
-    # Exercise every block slot and a PE unwind table over 255 frames.
+    # Cross the inline block, value, frame, instruction and edge tables.
     # Even disjoint functions whose IDs differ by 64 cannot share values.
     def chain(n):
         rows=['gir1']
@@ -322,10 +342,18 @@ ret i64 14''')
             else: rows.append(f'ret i64 {v}')
             rows.append('end')
         return '\n'.join(rows)+'\n'
-    compile_ir(chain(512),True)
-    result(42,42)
+    for n in (512,513,2305):
+        compile_ir(chain(n),True)
+        result(42,42)
     reject(chain(65).replace('ret i64 129\n','ret i64 1\n'),'S344')
-    reject(chain(512)+'fn 512 i64\nbb 512 0\nret i64 1\nend\n','S348')
+    reject(chain(512)+'fn 512 i64\nbb 512 0\nret i64 1\nend\n','S344')
+    # One function with more than 8192 source locations. A single hot
+    # value remains live, avoiding any dependency on spill pressure.
+    rows=[f'at 5 {i} {i+1}\nadd i64 {i} {i-1} 1' for i in range(2,9002)]
+    compile_ir(unit(1,'\n'.join(rows+['ret i64 9001'])),True)
+    result(9001*3,3)
+    rows[-1]='at 5 9001 9002\nadd i64 9001 9002 1'
+    reject(unit(1,'\n'.join(rows+['ret i64 9001'])),'S344',dict(file=5,start=9001,end=9002))
     # Cross an old mask boundary with a diamond and a loop. A value
     # defined on just one arm does not dominate the join block.
     padding=''.join(f'jmp {b} 0\nbb {b} 0\n' for b in range(1,65))
@@ -356,7 +384,54 @@ ret i64 4''')
     result(1234,1234)
     reject(loop.replace('jmp 65 1 6','jmp 64 0'),'S346')
     reject(loop.replace('jmp 65 1 2','jmp 66 0'),'S346')
-    reject(pressure(132),'S348')
+    # A call captures all arguments before any destination is assigned.
+    # Reverse them, rotate once on a block edge, then use a noncommutative
+    # fold to catch a lost value, register cycle or wrong stack slot.
+    for n in (4,5,12,129,1025):
+        first=list(range(n+2,2*n+2))
+        second=list(range(2*n+2,3*n+2))
+        actual=' '.join(map(str,range(n,0,-1)))
+        shape=lambda ids:' '.join(str(j)+' i64' for j in ids)
+        order=' '.join(map(str,first[1:]+first[:1]))
+        rows=[f'call i64 {n+1} 1 {n} {actual}',f'ret i64 {n+1}','end','fn 1 i64',
+              f'bb 1 {n} '+shape(first),f'jmp 2 {n} {order}',f'bb 2 {n} '+shape(second)]
+        value=second[0]
+        for j,k in enumerate(second[1:]):
+            result_id=second[-1]+2*j+2
+            rows.extend([f'add i64 {result_id-1} {value} {value}',f'sub i64 {result_id} {result_id-1} {k}'])
+            value=result_id
+        rows.append(f'ret i64 {value}')
+        text=unit(n,'\n'.join(rows))
+        compile_ir(text,True)
+        values=[(j*73)%97-25 for j in range(n)]
+        terms=values[::-1]
+        terms=terms[1:]+terms[:1]
+        expected=terms[0]
+        for v in terms[1:]: expected=signed(2*expected-v)
+        result(expected,*values)
+        if n==5:
+            reject(text.replace('5 5 4 3 2 1','4 5 4 3 2'),'S345')
+            reject(text.replace('5 5 4 3 2 1','5 5 4 3 2 99'),'S344')
+    for n in (132,512,2049):
+        info=compile_ir(pressure(n),True,True)
+        check(info['spills']>=n-11,info)
+        for x in (-7,0,MAX): result(signed(2*n*x),x)
+    # More than 65535 spill words require the unscaled Windows encoding.
+    n=65600
+    compile_ir(pressure(n))
+    result(2*n*42,42)
+    pe=exe
+    if not win:
+        import resource
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK,(512<<10,512<<10))
+        failed=subprocess.run([exe,'42'],cwd=w,env=env,capture_output=True,timeout=15,preexec_fn=small_stack)
+        check(failed.returncode==2 and not failed.stdout and failed.stderr.startswith(b'R004 '),failed)
+        pe=w/'large-frame.exe'
+        invoke('build',src,'-o',pe,'--target','windows-x64')
+    sizes=list(large_allocations(pe.read_bytes()))
+    check(len(sizes)==1 and (n-11)*8<=sizes[0]<=(n+16)*8 and sizes[0]%8==0,sizes)
+    reject(unit(1,'jmp 1 2147483647 1'),'S343')
     regions=(root/'examples/ir-regions.gir').read_bytes().decode()
     info=compile_ir(regions,True,True)
     for reps,size in [(0,32),(2,41943040),(8193,4096),(123,1)]:
@@ -394,9 +469,44 @@ to_i64 f64 5 2
 ret i64 5'''))
     result(-998,-998)
     compile_ir(regions.replace('free ptr 9\n',''))
-    trap('R014 1001:10:16',4097,1)
+    for n in (2047,2048,4096,4097,8193):
+        result(sum(i&255 for i in range(n)),n,1)
+    # A live handle read after several page allocations still designates
+    # the original mapping. A released alias stays stale across reuse.
+    old=unit(1,'''imm i64 2 1
+imm i64 3 0
+imm u8 4 42
+alloc ptr 5 2
+st u8 5 3 4
+call i64 6 1 2 1 2
+ld u8 7 5 3
+free ptr 5
+to_i64 u8 8 7
+ret i64 8''')
+    def more_pages(offset):
+        # Number the helper's blocks and values independently.
+        return 'fn 1 i64\n'+f'bb 1 2 {offset+1} i64 {offset+2} i64\n'+f'''imm i64 {offset+3} 0
+jmp 2 1 {offset+3}
+loop 2 4 1 {offset+4} i64
+lt i64 {offset+5} {offset+4} {offset+1}
+br i64 {offset+5} 3 0 4 0
+bb 3 0
+alloc ptr {offset+6} {offset+2}
+add i64 {offset+7} {offset+4} {offset+2}
+jmp 2 1 {offset+7}
+bb 4 0
+ret i64 {offset+4}
+end
+'''
+    compile_ir(old+more_pages(8),True)
+    result(42,6144)
+    old=old.replace('ld u8 7 5 3','free ptr 5\nalloc ptr 7 2\nat 31 10 12\nld u8 8 5 3').replace('to_i64 u8 8 7','to_i64 u8 9 8').replace('ret i64 8','ret i64 9')
+    compile_ir(old+more_pages(9))
+    trap('R007 1031:10:12',6144)
     reject(unit(1,'free ptr 1\nret i64 1'),'S347')
-    reject(unit(1,'imm i64 2 2147483648\nalloc ptr 3 2\nret i64 1'),'S347')
+    reject(unit(1,'imm i64 2 -1\nalloc ptr 3 2\nret i64 1'),'S347')
+    compile_ir(unit(1,'imm i64 2 4294967299\nalloc ptr 3 2\nimm i64 4 4294967298\nimm u8 5 42\nst u8 3 4 5\nld u8 6 3 4\nfree ptr 3\nto_i64 u8 7 6\nret i64 7'),True)
+    if not win: result(42,0)
     # Known 42 leaf, with no stack frame, no external assembler and no data BSS.
     leaf=unit(0,'imm i64 1 42\nret i64 1')
     compile_ir(leaf,True)

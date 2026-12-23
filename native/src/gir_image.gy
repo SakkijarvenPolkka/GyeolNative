@@ -15,9 +15,11 @@ const TXT_STACK_TEXT = 98;
 // passes share no prebuilt entry point, instruction table or application BSS.
 // The image writer and GIR have dedicated label cells in the shared memory map.
 const GX_CELL = 32;
-const GX_HANDLES = 4096;
-const GX_GENERATION = 262144;
-const GX_DATA_MAX = 2147483647;
+// A word names a slot and its incarnation. Slot zero is never live.
+// Divide the slot into a directory index and a 64 KiB page offset.
+const GX_PAGE_SHIFT = 11;
+const GX_GENERATION = 134217728;
+const GX_DATA_MAX = 9223372036854775807;
 
 fn gx_linux()->bool { return get(C_ELF_MODE) != 0; }
 fn gx_mark(slot:i64)->i64 {
@@ -132,11 +134,11 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
     _ = hs_b(10);
     return hs_dword(length,x64_pc()-first);
 }
-fn gx_arg(i:i64)->i64 {
+fn gx_arg()->i64 {
     var kind:i64 = KEY_ld16;
     var step:i64 = 2;
     if gx_linux() { kind = KEY_ld8; step = 1; }
-    _ = x64_address(KEY_ld,10,12,8+i*8,true);
+    _ = x64_address(KEY_ld,10,12,8,true);
     _ = x64_lit(0,0);
     _ = x64_address(kind,11,10,0,true);
     _ = x64_alu(7,11,45);
@@ -164,7 +166,9 @@ fn gx_arg(i:i64)->i64 {
     _ = x64_rr(247,0,3);
     _ = gx_go(0,get(C_GX_USAGE));
     _ = x64_patch(negative,x64_pc());
-    return x64_address(KEY_st,0,4,64+8*i,true);
+    // Both OS argument vectors are writable and private to this process.
+    // Each consumed pointer can hold the parsed word until the entry call.
+    return x64_address(KEY_st,0,12,8,true);
 }
 fn gx_clock(offset:i64)->i64 {
     if gx_linux() {
@@ -203,24 +207,39 @@ fn gx_ticks()->i64 {
 // R15 holds the floor directly. No extra allocation is needed for calls.
 const GX_STACK_FAULT = 9;
 const GX_STACK_SLOT = 24;
+fn gx_extra(id:i64)->i64 { return gir_function(id).spills*8+gir_outgoing(id); }
+// A large entry frame needs the same protection as an internal call.
+// The fixed prologue and emergency diagnostic fit in K_STACK_HEADROOM.
+fn gx_guard(id:i64,site:i64)->i64 {
+    let extra:i64 = gx_extra(id);
+    _ = x64_address(KEY_lea,10,4,-extra,true);
+    if get(C_GX_HEAP) != 0 {
+        _ = x64_address(KEY_ld,11,15,GX_STACK_SLOT,true);
+        _ = x64_rr(57,10,11);
+    } else { _ = x64_rr(57,10,15); }
+    return gx_trap_unless(3,GX_STACK_FAULT,site);
+}
 fn gx_stack_floor()->i64 {
-    if get(C_GIR_CALLS) == 0 { return x64_pc(); }
+    if get(C_GIR_CALLS) == 0 && gx_extra(0) == 0 { return x64_pc(); }
     _ = x64_lit(10,K_GIR_STACK_RESERVE);
     if gx_linux() {
-        // Linux getrlimit(RLIMIT_STACK). Allow only half of a small
-        // inherited limit so argv, envp and startup pages still fit.
+        // Leave half the inherited Linux stack for argv and startup.
+        // With an unlimited setting use the application's fallback.
         _ = x64_lit(7,3);
         _ = x64_address(KEY_lea,6,4,32,true);
         _ = gx_sys(97);
         _ = x64_rr(133,0,0);
         let unknown:i64 = x64_branch(5);
         _ = x64_address(KEY_ld,0,4,32,true);
-        _ = x64_rr(193,0,5);
-        _ = x64_byte(1);
-        _ = x64_rr(57,0,10);
-        let plenty:i64 = x64_branch(3);
+        _ = x64_lit(10,8388608);
+        _ = x64_rr(133,0,0);
+        let unlimited:i64 = x64_branch(8);
+        _ = x64_shift(0,5,1);
+        _ = x64_rr(57,0,4);
+        let large:i64 = x64_branch(3);
         _ = move_word(10,0,true);
-        _ = x64_patch(plenty,x64_pc());
+        _ = x64_patch(large,x64_pc());
+        _ = x64_patch(unlimited,x64_pc());
         _ = x64_patch(unknown,x64_pc());
     }
     _ = x64_address(KEY_lea,0,4,K_STACK_HEADROOM,false);
@@ -250,17 +269,26 @@ fn gx_start()->i64 {
     _ = x64_alu(7,0,n+1);
     _ = gx_go(5,get(C_GX_USAGE));
     var i:i64 = 0;
-    while i < n { _ = gx_arg(i); i = i+1; }
+    if n > 0 {
+        _ = x64_lit(8,n);
+        let parse:i64 = x64_pc();
+        _ = gx_arg();
+        _ = x64_alu(0,12,8);
+        _ = x64_alu(5,8,1);
+        _ = gx_go(5,parse);
+        _ = x64_alu(5,12,n*8);
+    }
     if get(C_GX_HEAP) != 0 {
-        _ = x64_lit(0,(GX_HANDLES+1)*GX_CELL);
+        _ = x64_lit(0,GX_CELL+8*(GX_GENERATION >>> GX_PAGE_SHIFT));
         _ = gx_request(get(C_GX_HEAP));
         _ = move_word(15,0,true);
     }
     _ = gx_stack_floor();
     if timed { _ = gx_clock(104); }
-    i = 0;
-    while i < n {
-        _ = x64_address(KEY_ld,word_arg(i),4,64+8*i,true);
+    if gx_extra(0) != 0 { _ = gx_guard(0,gir_function(0).site); }
+    if n > G_ARG_REGISTERS { _ = x64_address(KEY_lea,10,12,8+8*G_ARG_REGISTERS,true); }
+    while i < n && i < G_ARG_REGISTERS {
+        _ = x64_address(KEY_ld,word_arg(i),12,8+8*i,true);
         i = i+1;
     }
     _ = gx_go(-2,gir_function(0).address);

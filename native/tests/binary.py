@@ -116,6 +116,25 @@ def streams():
                       ('write_bytes(1);','S305'),('let x=write_bytes(bytes(0));','S317')]:
         build('fn main(){'+call+'}',code)
 
+def decoding():
+    decoder=build("""fn own(input:[]u8)->str {return bytes_text(byte_slice(input,1,array_len(input)-1));}
+    fn main(){
+        let v=stdin_bytes();let s=own(v);v[1]=65;
+        print(byte_len(s));print(codepoint_count(s));print(s);
+    }""")
+    for data in [b'X',b'a\x00b','🌱결!'.encode(),('🌱abc'*200000).encode()]:
+        expect=str(len(data)).encode()+b'\n'+str(len(data.decode())).encode()+b'\n'+data+b'\n'
+        check(invoke([decoder],work,raw=b'\xff'+data+b'\xfe').stdout.replace(b'\r\n',b'\n')==expect,'snapshot')
+    temporary=build("fn main(){print(bytes_text(stdin_bytes()));}")
+    for stream in [b'',b'hi','🌱'.encode()]:
+        check(invoke([temporary],work,raw=stream).stdout.rstrip(b'\r\n')==stream,'temporary')
+    for stream in [b'\x80',b'\xc2',b'\xc0\x80',b'\xed\xa0\x80',b'\xf0\x9f',b'\xf4\x90\x80\x80']:
+        p=invoke([temporary],work,2,raw=stream)
+        check(not p.stdout and p.stderr.startswith(b'R013 '),stream)
+    check(run(build('const T:[]u8=[65,66];fn main(){print(bytes_text(T));}'))==[b'AB'],'table')
+    build('fn main(){print(bytes_text(1));}','S305')
+    build('fn main(){print(bytes_text());}','S307')
+
 def limits():
     caps=json.loads((root/'docs/language.json').read_bytes())['limits']
     for key in ('collectionArenaBytes','constantArrayPoolBytes','vectorElements','mapEntries'):
@@ -240,10 +259,41 @@ def tables():
     run(build('const T=[1,2];fn main()=T[2]'),error='R007')
     table='const T=['+','.join(['42']*1023)+'];'
     check(run(build(table+'const U=[];fn main(){let a=[2];print(T[1022]+array_len(U)+a[0]);}'))==[b'44'],'shared literals')
-    for n in (2047,2048,2049,524200):
+    for n in (2047,2048,2049,524200,524287,524288,524289):
         src='const T=['+'1,'*(n-1)+'42];const U:[]u8=[127,255];'
         src+='fn main(){print(array_len(T));print(array_sum(T));print(array_find(T,42));print(T[array_len(T)-1]+U[1]);}'
         check(run(build(src))==[str(v).encode() for v in [n,n+41,n-1,297]],('large integer table',n))
+    # The original inline bank, extension pages and a packed successor
+    # all belong to a read-only suffix. Exercise the image grow path too.
+    n=(1<<20)+16385
+    src='const T=['+'5,'*(n-1)+'-42];const U:[]u8=[1,2,3,0,255];const LAST=[10,-3];'
+    src+='fn main(){print(T[524287]);print(T[array_len(T)-1]);print(U[4]);print(LAST[1]);}'
+    native=build(src)
+    check(run(native)==[b'5',b'-42',b'255',b'-3'],'extended literal references')
+    other='windows-x64' if host=='linux-x64' else 'linux-x64'
+    cross=work/'tables.cross'
+    invoke([cc,'build',work/'input.gy','-o',cross,'--target',other],work)
+    expected=struct.pack('<Q',n)+struct.pack('<q',5)*(n-1)+struct.pack('<qQ8sQqq',-42,5,bytes([1,2,3,0,255]),2,10,-3)
+    for target,path in ((host,native),(other,cross)):
+        raw=path.read_bytes()
+        if target=='windows-x64':
+            pe=struct.unpack_from('<I',raw,60)[0]
+            at=pe+24+struct.unpack_from('<H',raw,pe+20)[0]
+            sections=struct.unpack_from('<H',raw,pe+6)[0]
+            table,=[j for j in range(at,at+40*sections,40) if raw[j:j+8]==b'.gconst\0']
+            size,base,length,first=struct.unpack_from('<IIII',raw,table+8)
+            check(size==length and base+size==struct.unpack_from('<I',raw,pe+80)[0],target)
+            check(struct.unpack_from('<I',raw,table+36)[0]==0x40000040,target)
+        else:
+            segments=[struct.unpack_from('<IIQQQQQQ',raw,64+56*i) for i in range(struct.unpack_from('<H',raw,56)[0])]
+            loads=[s for s in segments if s[0]==1]
+            check([s[1] for s in loads]==[4,5,6,4] and all(a[3]+a[6]<=b[3] for a,b in zip(loads,loads[1:])),target)
+            ro=loads[-1]
+            first=ro[2]
+            length=ro[5]
+            check(ro[2]%4096==ro[3]%4096 and ro[6]==ro[5],target)
+        check(length==(len(expected)+4095)//4096*4096 and first+length==len(raw),(first,length,len(raw)))
+        check(raw[first:]==expected+bytes(length-len(expected)),target)
     for n in (0,1,7,8,9,15,16,17,65539):
         payload=bytes((i*193+255)%256 for i in range(n))
         src='const T:[]u8=['+','.join(map(str,payload))+'];const U=[1001,-2];'
@@ -266,6 +316,40 @@ def tables():
     invoke([cc,'check-many',a,b,'--json'],work)
     invoke([cc,'build-many','-o',exe,a,b],work)
     check(run(exe)==[b'42'],'cross-unit table')
+
+def literals():
+    def record(value):
+        payload=value.encode()
+        points=b''.join(struct.pack('<I',ord(c)) for c in value)
+        return struct.pack('<II',len(payload),len(value))+payload+points+bytes(-(len(payload)+len(points))%8)
+    # Start the scalar index at every byte alignment. Exercise decoded
+    # escapes, supplementary scalars and embedded zeroes together.
+    for pad in range(8):
+        value='x'*pad+'결🙂é\0\\"\n\t\r'
+        literal='"'+'x'*pad+r'결🙂é\0\\\"\n\t\r"'
+        parts=[f'assert(codepoint_at(x,{i})=={ord(c)});' for i,c in enumerate(value)]
+        exe=build('fn main(){let x='+literal+';'+''.join(parts)+
+                  'print(byte_len(x));print(codepoint_count(x));}')
+        check(run(exe)==[str(n).encode() for n in (len(value.encode()),len(value))],pad)
+        check(exe.read_bytes().count(record(value))==1,pad)
+    # The UTF-8 payload and its index cross multiple sparse pages. A second
+    # spelling in a different function must share this read-only record.
+    word='x'*((1<<20)+1)+'끝🙂'
+    source='fn same(x:str)->bool{return x=="'+word+'";}\n'
+    source+='const B:[]u8=[7,0,255];const I=[-42,1000];'
+    source+='fn main(){let t="'+word+'";assert(same(t));print(byte_len(t));print(codepoint_count(t));'
+    source+='print(codepoint_at(t,codepoint_count(t)-1));print(B[2]+I[0]);}'
+    exe=build(source)
+    check(run(exe)==[str(x).encode() for x in (len(word.encode()),len(word),ord(word[-1]),213)],'long literal')
+    both=struct.pack('<II',len(word.encode()),len(word))+word.encode()
+    both+=struct.pack('<I',120)*(len(word)-2)+struct.pack('<II',ord(word[-2]),ord(word[-1]))
+    both+=bytes(-len(both)%8)+struct.pack('<Q8sQqq',3,bytes([7,0,255]),2,-42,1000)
+    cross=work/'literals.cross'
+    invoke([cc,'build',work/'input.gy','-o',cross,'--target',
+            'linux-x64' if host=='windows-x64' else 'windows-x64'],work)
+    for path in (exe,cross):
+        raw=path.read_bytes()
+        check(raw.count(word.encode())==1 and raw.count(both)==1,path.name)
 
 def image(width,height,channels,dib,rng):
     stride=(width*channels+3)//4*4
@@ -297,7 +381,8 @@ def bmp():
                 src.write_bytes(data)
                 check(run(exe,src.name,dst.name)==[str(len(data)).encode()],(width,height,channels))
                 check(dst.read_bytes()==expected and src.read_bytes()==data,(width,height,channels,'payload'))
-                check(run(exe,src.name,dst.name)==[b'destination exists'] and dst.read_bytes()==expected,'collision')
+                again=invoke([exe,src.name,dst.name],work,2)
+                check(not again.stdout and again.stderr.splitlines()==[b'destination exists'] and dst.read_bytes()==expected,'collision')
                 dst.unlink()
     # File input and binary stdin use the same public Gyeol filter.
     for width in (1,3,1027):
@@ -305,7 +390,7 @@ def bmp():
             data,expected=image(width,-257,channels,40,rng)
             check(invoke([exe],work,raw=data).stdout==expected,(width,channels,'pipe'))
     rejected=invoke([exe],work,2,raw=b'broken')
-    check(not rejected.stdout and rejected.stderr.startswith(b'R008 '),'invalid binary stream')
+    check(not rejected.stdout and rejected.stderr.splitlines()==[b'invalid or unsupported BMP'],'invalid binary stream')
     valid,_=image(3,2,3,40,rng)
     bad=[valid[:n] for n in [0,1,13,14,53,54,67,72]]
     for offset,fmt,value in [(0,'H',0),(2,'I',0),(6,'H',1),(10,'I',53),(10,'I',2**32-1),
@@ -323,14 +408,19 @@ def bmp():
     bad.append(short)
     for data in bad:
         src.write_bytes(data)
-        check(run(exe,src.name,dst.name)==[b'invalid or unsupported BMP'] and not dst.exists(),data[:54])
+        p=invoke([exe,src.name,dst.name],work,2)
+        check(not p.stdout and p.stderr.splitlines()==[b'invalid or unsupported BMP'] and not dst.exists(),data[:54])
+    usage=invoke([exe,'only-one'],work,2)
+    check(not usage.stdout and usage.stderr.splitlines()==[b'expected input and output paths'],usage)
 
 with TemporaryDirectory(dir=root/'build',prefix='binary-') as folder:
     work=Path(folder)
     files()
     streams()
+    decoding()
     limits()
     slices()
     tables()
+    literals()
     bmp()
     print(json.dumps(dict(passed=checks,host=host,programs=serial,seed=260026)))

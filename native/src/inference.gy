@@ -166,7 +166,8 @@ fn tail_value(first:i64)->bool {
             let target:i64 = find_function(name);
             if target >= 0 && get(signature(target) + 2) == 0 { return false; }
             if target < 0 && name == first && nominal(name) == 0 &&
-               (word_is(name, 28) || word_is(name, 98) || word_is(name, 99) || word_is(name, 101) ||
+               (word_is(name, 28) || output_builtin(name) != 0 || byte_builtin(name) == K_WRITE_BYTES ||
+                word_is(name, 98) || word_is(name, 99) || word_is(name, 101) ||
                 collection_mutator(word_range(name,117,128))) { return false; }
         }
     }
@@ -237,6 +238,7 @@ fn finish_return()->i64 {
 // A parameter group shares one explicit type, e.g. a,b:i64, ok:bool.
 // Expand it to the same formal slots as a:i64,b:i64,ok:bool.
 fn read_formals(base:i64,id:i64)->i64 {
+    _ = put(borrow_regions(base),0);
     var count:i64 = 0;
     if kind() == 41 { return 0; }
     var more:bool = true;
@@ -252,8 +254,23 @@ fn read_formals(base:i64,id:i64)->i64 {
             names = take(44);
         }
         if !take(58) { return missing(); }
-        let ty:i64 = module_type(get(base+15));
-        if ty < 0 { return ty; }
+        let start:i64 = here();
+        var ty:i64 = 0;
+        if get(base+15) == 0 {
+            if word_is(start,K_WORD_MUT) && owner_kind(start+1) != 0 { _ = advance(); }
+            ty = owner_kind(here());
+            // Preserve ordinary record names that predate borrow types.
+            if start == here() && tk(start+1) != 91 && ty != 0 && nominal(start) != 0 { ty = 0; }
+        }
+        if ty == 0 {
+            ty = module_type(get(base+15));
+            if ty < 0 { return ty; }
+        } else {
+            let site:i64 = here();
+            _ = advance();
+            let status:i64 = owner_parameter(base,ty,site,start);
+            if status < 0 { return status; }
+        }
         if id == 0 {
             if ty != 1 && ty != 3 { return fail_at(308, get(base)); }
             if first > 0 && ty != get(base + 5) { return fail_at(308, get(base)); }
@@ -264,7 +281,9 @@ fn read_formals(base:i64,id:i64)->i64 {
         }
         var i:i64 = first;
         while i < count {
-            _ = put(formal(base,i) + 1, ty);
+            let pair:i64 = formal(base,i);
+            _ = put(pair+1,ty);
+            if owner_type(ty) { _ = put(auxiliary(get(pair)),start); }
             i = i + 1;
         }
         more = take(44);

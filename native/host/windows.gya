@@ -1036,15 +1036,20 @@ label open-unit
   test rax
   je io
   ld r13 rsp 96
-  cmpi r13 4194304
+  cmpi r13 2147483646
   ja too-large
   ld rax rsp 560
   add rax r13
-  cmpi rax 4194304
+  cmpi rax 2147483646
   ja too-large
   st rax rsp 560
+  lea rcx rax 1
+  ld rdx rsp 552
+  call source-space
+  test rax
+  je io
+  mov r12 rax
   ld rax rsp 552
-  lea r12 r14 26849088
   add r12 rax
   mov rcx rdi
   mov rdx r12
@@ -1113,7 +1118,7 @@ label unit-done
   jae joined
   ld rdx rsp 560
   addi rdx 1
-  cmpi rdx 4194304
+  cmpi rdx 2147483646
   ja too-large
   st rdx rsp 560
   mov rcx r12
@@ -1125,7 +1130,7 @@ label unit-done
   jmp unit
 label joined
   mov r13 rax
-  lea r12 r14 26849088
+  ld r12 r14 8520136
   getrip rax self
   test rax
   je parse
@@ -1142,6 +1147,8 @@ label joined
   ld rax r14 48
   test rax
   jne io
+  cmpi r13 4194304
+  jae abi-error
   lea rcx r14 64
   mov rdx r12
   mov r8 r13
@@ -1192,8 +1199,14 @@ label load
   test rax
   je io
   ld r13 rsp 96
-  cmpi r13 4194304
+  cmpi r13 2147483646
   ja too-large
+  mov rcx r13
+  imm rdx 0
+  call source-space
+  test rax
+  je io
+  mov r12 rax
   mov rcx rdi
   mov rdx r12
   mov r8 r13
@@ -1274,17 +1287,35 @@ label parse-native
   jne artifact-ready
   ld rax r14 8523720
   test rax
+  jne artifact-ready
+  getrip rax self
+  test rax
+  jne post-compile
+  getrip rax linux
+  test rax
+  jne post-compile
+  ld rax rsp 128
+  ld rcx rsp 536
+  add rax rcx
+  test rax
   je post-compile
+  lea rcx r14 64
+  ld rdx r14 16
+  call append-tables
+  test rax
+  je io
+  st rdx r14 16
+  jmp post-compile
 label artifact-ready
   ld r8 r14 8523728
   cmpi r8 4
   jb io
-  cmpi r8 4259840
-  ja io
   st r8 r14 16
-  lea rcx r14 64
-  getrip rdx workspace
-  call win:copy
+  mov rcx r8
+  call artifact-space
+  test rax
+  je io
+  st rax r14 8520224
 label post-compile
   ld rax rsp 128
   test rax
@@ -1338,11 +1369,18 @@ label link-guest
   ld rcx r14 48
   test rcx
   jne link-error
-  st rax r14 16
-  mov r8 rax
-  lea rcx r14 64
-  getrip rdx workspace
-  call win:copy
+  mov rdx rax
+  getrip rcx workspace
+  getrip rax self
+  test rax
+  jne keep-host
+  call append-tables
+  test rax
+  je io
+  mov rcx rax
+label keep-host
+  st rcx r14 8520224
+  st rdx r14 16
 label ordinary-target
 label ready-to-create
   ld rcx rsp 536
@@ -1365,7 +1403,11 @@ label ready-to-create
   cmpi rax 1
   jne io
   mov rcx rdi
+  ld rdx r14 8520224
+  test rdx
+  jne publish-bytes
   lea rdx r14 64
+label publish-bytes
   ld r8 r14 16
   lea r9 rsp 104
   imm rax 0
@@ -1442,7 +1484,11 @@ label local-ready
   cmpi rax 1
   jne io
   mov rcx rdi
+  ld rdx r14 8520224
+  test rdx
+  jne run-bytes
   lea rdx r14 64
+label run-bytes
   ld r8 r14 16
   lea r9 rsp 104
   imm rax 0
@@ -1513,8 +1559,12 @@ label local-ready
   ld rax r14 16
   cmp rax r13
   jne runner
-  cmpi r13 8454144
-  ja runner
+  mov rcx r13
+  imm rdx 0
+  call source-space
+  test rax
+  je runner
+  mov r12 rax
   mov rcx rdi
   mov rdx r12
   mov r8 r13
@@ -1528,7 +1578,11 @@ label local-ready
   cmp rax r13
   jne io
   mov rcx r12
+  ld rdx r14 8520224
+  test rdx
+  jne compare-bytes
   lea rdx r14 64
+label compare-bytes
   mov r8 r13
   call win:different
   test rax
@@ -1616,11 +1670,11 @@ label spawn
   mov r8 r12
 label have-spawn-argv
   call win:run
-  cmpi rax 0
-  je finish
-  cmpi rax 2
-  je finish
-  jmp runner
+  # All language exit statuses are bytes. The launch failure sentinel
+  # and native exception codes lie outside that unsigned interval.
+  cmpi rax 255
+  ja runner
+  jmp finish
 label diagnostic
   st rax r14 8520488
   ld rcx r14 8520432
@@ -1650,7 +1704,7 @@ label report-one
   st rax rsp 576
   ld rcx rsp 112
   call fn:diagnostic_location
-  imm r10 10000000
+  imm r10 4294967296
   divide r10
   st rax rsp 32
   st rdx rsp 40
@@ -1663,7 +1717,7 @@ label unit-failure
 label single-diagnostic
   mov rcx rax
   call fn:diagnostic_location
-  imm r10 10000000
+  imm r10 4294967296
   divide r10
   st rdx rsp 32
   mov r9 rax
@@ -1937,6 +1991,13 @@ label @spec-reason-12-1
   call win:report
   jmp @348
 label @spec-reason-13-1
+  ld rax r14 8520192
+  cmpi rax 14
+  jne @spec-reason-14-1
+  addr rcx @spec-reason-14-2
+  call win:report
+  jmp @348
+label @spec-reason-14-1
   addr rcx @365
   call win:report
 label @348
@@ -2092,6 +2153,27 @@ label @spec-op-19-1
   call win:report
   jmp @369
 label @spec-op-20-1
+  ld rax r14 8520960
+  cmpi rax 21
+  jne @spec-op-21-1
+  addr rcx @spec-op-21-2
+  call win:report
+  jmp @369
+label @spec-op-21-1
+  ld rax r14 8520960
+  cmpi rax 22
+  jne @spec-op-22-1
+  addr rcx @spec-op-22-2
+  call win:report
+  jmp @369
+label @spec-op-22-1
+  ld rax r14 8520960
+  cmpi rax 23
+  jne @spec-op-23-1
+  addr rcx @spec-op-23-2
+  call win:report
+  jmp @369
+label @spec-op-23-1
   addr rcx @394
   call win:report
 label @369
@@ -2165,6 +2247,8 @@ label @396
   ld rax r14 8520192
   cmpi rax 3
   jbe @399
+  cmpi rax 14
+  je @399
   cmpi rax 8
   jne @400
 label @399
@@ -2442,143 +2526,126 @@ label @345
   ld rax r14 8523464
   cmpi rax 350
   jne @411
-  addr rcx @412
-  call win:report
-  jmp @403
+  addr rcx hint-S350
+  jmp report-hint
 label @411
   ld rax r14 8523464
   cmpi rax 351
   jne @413
-  addr rcx @414
-  call win:report
-  jmp @403
+  addr rcx hint-S351
+  jmp report-hint
 label @413
   ld rax r14 8523464
   cmpi rax 352
   jne @415
-  addr rcx @416
-  call win:report
-  jmp @403
+  addr rcx hint-S352
+  jmp report-hint
 label @415
   ld rax r14 8523464
   cmpi rax 353
   jne @417
-  addr rcx @418
-  call win:report
-  jmp @403
+  addr rcx hint-S353
+  jmp report-hint
 label @417
   ld rax r14 8523464
   cmpi rax 354
   jne @419
-  addr rcx @420
-  call win:report
-  jmp @403
+  addr rcx hint-S354
+  jmp report-hint
 label @419
   ld rax r14 8523464
   cmpi rax 355
   jne @421
-  addr rcx @422
-  call win:report
-  jmp @403
+  addr rcx hint-S355
+  jmp report-hint
 label @421
   ld rax r14 8523464
   cmpi rax 356
   jne @423
-  addr rcx @424
-  call win:report
-  jmp @403
+  addr rcx hint-S356
+  jmp report-hint
 label @423
   ld rax r14 8523464
   cmpi rax 357
   jne @kernel-hint-357-1
-  addr rcx @kernel-hint-357-2
-  call win:report
-  jmp @403
+  addr rcx hint-S357
+  jmp report-hint
 label @kernel-hint-357-1
   ld rax r14 8523464
   cmpi rax 358
   jne @kernel-hint-358-1
-  addr rcx @kernel-hint-358-2
-  call win:report
-  jmp @403
+  addr rcx hint-S358
+  jmp report-hint
 label @kernel-hint-358-1
   ld rax r14 8523464
   cmpi rax 359
   jne @kernel-hint-359-1
-  addr rcx @kernel-hint-359-2
-  call win:report
-  jmp @403
+  addr rcx hint-S359
+  jmp report-hint
 label @kernel-hint-359-1
   ld rax r14 8523464
   cmpi rax 109
   jne @425
-  addr rcx @426
-  call win:report
-  jmp @403
+  addr rcx hint-S109
+  jmp report-hint
 label @425
   ld rax r14 8523464
   cmpi rax 110
   jne @427
-  addr rcx @428
-  call win:report
-  jmp @403
+  addr rcx hint-S110
+  jmp report-hint
 label @427
   ld rax r14 8523464
   cmpi rax 341
   jne @429
-  addr rcx @430
-  call win:report
-  jmp @403
+  addr rcx hint-S341
+  jmp report-hint
 label @429
   ld rax r14 8523464
   cmpi rax 201
   jne @431
-  addr rcx @432
-  call win:report
-  jmp @403
+  addr rcx hint-S201
+  jmp report-hint
 label @431
   ld rax r14 8523464
   cmpi rax 203
   jne @433
-  addr rcx @434
-  call win:report
-  jmp @403
+  addr rcx hint-S203
+  jmp report-hint
 label @433
   ld rax r14 8523464
   cmpi rax 204
   jne @435
-  addr rcx @436
-  call win:report
-  jmp @403
+  addr rcx hint-S204
+  jmp report-hint
 label @435
   ld rax r14 8523464
   cmpi rax 329
   jne @437
-  addr rcx @438
-  call win:report
-  jmp @403
+  addr rcx hint-S329
+  jmp report-hint
 label @437
   ld rax r14 8523464
   cmpi rax 338
   jne @439
-  addr rcx @440
-  call win:report
-  jmp @403
+  addr rcx hint-S338
+  jmp report-hint
 label @439
   ld rax r14 8523464
   cmpi rax 340
   jne @441
-  addr rcx @442
-  call win:report
-  jmp @403
+  addr rcx hint-S340
+  jmp report-hint
 label @441
   ld rax r14 8523464
   cmpi rax 339
   jne @443
-  addr rcx @444
-  call win:report
-  jmp @403
+  addr rcx hint-S339
+  jmp report-hint
 label @443
+  jmp @403
+label report-hint
+  call win:report
   jmp @403
 label @410
   ld rax r14 8520216
@@ -2598,9 +2665,8 @@ label @410
   call win:report
   addr rcx @445
   call win:report
-  addr rcx @446
-  call win:report
-  jmp @403
+  addr rcx hint-entry
+  jmp report-hint
 label @408
   ld rax r14 8520160
   test rax
@@ -3081,9 +3147,8 @@ label @521
   addr rcx @489
   call win:report
 label @500
-  addr rcx @523
-  call win:report
-  jmp @403
+  addr rcx hint-types
+  jmp report-hint
 label @404
   ld rdx r14 8520176
   addr rcx @341
@@ -3097,13 +3162,11 @@ label @404
   ld rcx r14 8520184
   cmp rax rcx
   ja @524
-  addr rcx @525
-  call win:report
-  jmp @403
+  addr rcx hint-excess
+  jmp report-hint
 label @524
-  addr rcx @526
-  call win:report
-  jmp @403
+  addr rcx hint-missing
+  jmp report-hint
 label @407
   addr rcx @527
   call win:report
@@ -6055,7 +6118,37 @@ label next-test
   st rax rsp 136
   cmp rax rsi
   jae summary
-  imm rdi 0
+  ld rax r14 8520144
+  cmpi rax 4194304
+  jbe release-pages
+  ld rcx r14 8520136
+  imm rdx 0
+  imm r8 32768
+  invoke iat:VirtualFree
+  test rax
+  je io
+label release-pages
+  getrip rcx workspace
+  test rcx
+  je release-sparse
+  imm rdx 0
+  imm r8 32768
+  invoke iat:VirtualFree
+  test rax
+  je io
+  imm rax 0
+  putrip rax workspace
+label release-sparse
+  ld rdi r14 8520120
+label sparse-release
+  test rdi
+  je next-page
+  mov rcx rdi
+  ld rdi rcx 262144
+  imm rdx 0
+  imm r8 32768
+  invoke iat:VirtualFree
+  jmp sparse-release
 label next-page
   mov rcx r14
   add rcx rdi
@@ -6259,6 +6352,175 @@ label row-end
 label pattern-end
 end 1
 
+# The source and the artifact each own a (base, capacity) pair. Only
+# offsets survive a grow. The caller supplies a verified prefix length.
+frame source-space 0 0
+  ld rax r14 8520144
+  test rax
+  jne source-current
+  lea rax r14 26849088
+  st rax r14 8520136
+  imm rax 4194304
+  st rax r14 8520144
+label source-current
+  lea r8 r14 8520136
+  call buffer-space
+end 1
+
+# The normal host workspace is fixed by its ABI. Only a standalone GIR
+# writer can grow beyond it. Do not expose a partial or failed image.
+frame artifact-space 0 0
+  getrip rax workspace
+  test rax
+  je artifact-end
+  cmpi rcx 4259840
+  jbe artifact-end
+  ld rdx r14 8520128
+  test rdx
+  je artifact-invalid
+  cmpi rcx 2147483647
+  ja artifact-invalid
+  ld rdx r14 8520232
+  test rdx
+  jne artifact-current
+  st rax r14 8520224
+  imm rdx 4259840
+  st rdx r14 8520232
+label artifact-current
+  cmp rcx rdx
+  jbe artifact-end
+  lea r8 r14 8520224
+  call buffer-space
+  test rax
+  je artifact-end
+  putrip rax workspace
+  jmp artifact-end
+label artifact-invalid
+  imm rax 0
+label artifact-end
+end 1
+
+frame buffer-space 0 5 rbx rsi rdi r12 r13
+  mov r13 r8
+  mov rbx rdx
+  ld rax r13 0
+  ld rdx r13 8
+  cmp rbx rdx
+  ja buffer-fail
+  cmp rcx rdx
+  jbe buffer-done
+  mov rsi rdx
+label buffer-grow
+  add rsi rsi
+  cmp rcx rsi
+  ja buffer-grow
+  mov rdx rsi
+  call win:reserve
+  test rax
+  je buffer-fail
+  mov r12 rax
+  mov rcx r12
+  ld rdx r13 0
+  mov r8 rbx
+  call win:copy
+  ld rdi r13 8
+  cmpi rdi 4194304
+  je buffer-store
+  cmpi rdi 8454144
+  je buffer-store
+  ld rcx r13 0
+  imm rdx 0
+  imm r8 32768
+  invoke iat:VirtualFree
+  test rax
+  je buffer-fail
+label buffer-store
+  mov rax r12
+  mov rdx rsi
+  st rax r13 0
+  st rdx r13 8
+  jmp buffer-done
+label buffer-fail
+  imm rax 0
+label buffer-done
+end 1
+
+# A sparse logical word has three 15-bit components. One root is
+# private to this compilation. Reads of untouched pages do not allocate.
+# R8 selects read or write. Invalid addresses poison the pending output.
+frame sparse-cell 0 3 rbx rsi rdi
+  addi rcx 2228224
+  mov rbx rcx
+  mov rsi rdx
+  mov rdi r8
+  shr rcx 45
+  test rcx
+  jne sparse-invalid
+  mov rcx rbx
+  shr rcx 37
+  test rcx
+  je sparse-invalid
+  lea rcx r14 8520112
+  call sparse-page
+  test rax
+  je sparse-exit
+  mov rcx rbx
+  shr rcx 30
+  muli rcx 8
+  add rcx rax
+  call sparse-page
+  test rax
+  je sparse-exit
+  mov rcx rbx
+  shr rcx 15
+  andi rcx 32767
+  muli rcx 8
+  add rcx rax
+  call sparse-page
+  test rax
+  je sparse-exit
+  andi rbx 32767
+  muli rbx 8
+  add rbx rax
+  test rdi
+  je sparse-read
+  st rsi rbx 0
+  mov rax rsi
+  jmp sparse-exit
+label sparse-read
+  ld rax rbx 0
+  jmp sparse-exit
+label sparse-invalid
+  imm rax -1
+  st rax r14 48
+label sparse-exit
+end 1
+
+# RDI is the write flag. The slot is installed only after successful
+# allocation of a zero-filled page. Preserve every nonvolatile register.
+frame sparse-page 0 3 rbx rsi rdi
+  mov rbx rcx
+  ld rax rbx 0
+  test rax
+  jne sparse-ready
+  test rdi
+  je sparse-ready
+  imm rdx 262152
+  call win:reserve
+  test rax
+  je sparse-failed
+  ld rcx r14 8520120
+  st rcx rax 262144
+  st rax r14 8520120
+  st rax rbx 0
+  jmp sparse-ready
+label sparse-failed
+  imm rax -1
+  st rax r14 48
+  imm rax 0
+label sparse-ready
+end 1
+
 frame fn:get 0 0
   cmpi rcx 73
   jne arena-value
@@ -6269,7 +6531,7 @@ label arena-value
   jb @889
   subi rcx 2228224
   cmpi rcx 86671360
-  jae R_L1
+  jae sparse-0
   mov r10 rcx
   shr r10 15
   muli r10 8
@@ -6287,9 +6549,9 @@ label @889
   add rcx r14
   ld rax rcx 8519744
   jmp R_L2
-label R_L1
-  imm rax -1
-  st rax r14 48
+label sparse-0
+  imm r8 0
+  call sparse-cell
 label R_L2
 end 1
 
@@ -6298,7 +6560,7 @@ frame fn:put 0 0
   jb @890
   subi rcx 2228224
   cmpi rcx 86671360
-  jae R_L3
+  jae sparse-1
   call extra-store
   jmp R_L4
 label @890
@@ -6307,37 +6569,10 @@ label @890
   st rdx rcx 8519744
   mov rax rdx
   jmp R_L4
-label R_L3
-  imm rax -1
-  st rax r14 48
+label sparse-1
+  imm r8 1
+  call sparse-cell
 label R_L4
-end 1
-
-frame fn:pool_at 0 0
-  cmpi rcx 32768
-  jae R_L5
-  add rcx r14
-  ld8 rax rcx 26270872
-  jmp R_L6
-label R_L5
-  imm rax -1
-  st rax r14 48
-label R_L6
-end 1
-
-frame fn:pool_put 0 0
-  cmpi rcx 32768
-  jae R_L7
-  add rcx r14
-  cmpi rdx 255
-  ja R_L7
-  st8 rdx rcx 26270872
-  mov rax rdx
-  jmp R_L8
-label R_L7
-  imm rax -1
-  st rax r14 48
-label R_L8
 end 1
 
 frame fn:open_image 0 3 rbx rsi rdi
@@ -6395,22 +6630,6 @@ frame fn:open_image 0 3 rbx rsi rdi
   st32 rax r14 844
   ld rax r14 8520312
   st32 rax r14 848
-  ld32 rax rdi 132
-  ld32 r8 rdi 148
-  test r8
-  je pool-done
-  cmpi r8 16384
-  jne R_L9
-  mov r10 rax
-  add r10 r8
-  ld r11 r14 16
-  cmp r10 r11
-  ja R_L9
-  lea rcx r14 64
-  add rcx rax
-  lea rdx r14 26270872
-  call win:copy
-label pool-done
   imm rax 0
   st rax r14 48
   jmp R_L10
@@ -6420,8 +6639,70 @@ label R_L9
 label R_L10
 end 1
 
-# Append occupied table pages after the text literals. The table region
-# covers the entire input token budget. Its file size follows actual use.
+# RCX = compact application prefix, RDX = its length. ELF and PE both
+# finish with the same read-only words. RAX, RDX return the whole image.
+frame append-tables 0 5 rbx rsi rdi r12 r13
+  mov r12 rcx
+  mov r13 rdx
+  ld rbx r14 8520152
+  test rbx
+  je table-failed
+  ld rsi r14 8519872
+  mov rax rbx
+  shr rax 3
+  cmp rsi rax
+  ja table-failed
+  add rbx r13
+  cmpi rbx 2147483647
+  ja table-failed
+  st r12 r14 8520224
+  imm rax 8454144
+  st rax r14 8520232
+  mov rcx rbx
+  lea r8 r14 8520224
+  call buffer-space
+  test rax
+  je table-failed
+  mov r12 rax
+  mov rdi rax
+  add rdi r13
+  imm r13 0
+label table-next
+  cmp r13 rsi
+  jae table-pad
+  cmpi r13 524288
+  jae table-extended
+  lea rcx r13 88375296
+  jmp table-copy
+label table-extended
+  imm rcx 1924144824320
+  add rcx r13
+label table-copy
+  call fn:get
+  stx rax rdi r13
+  addi r13 1
+  jmp table-next
+label table-pad
+  ld r8 r14 8520152
+  muli r13 8
+  add rdi r13
+  sub r8 r13
+  mov rcx rdi
+  imm rdx 0
+  call win:fill
+  ld rax r14 48
+  test rax
+  jne table-failed
+  mov rax r12
+  mov rdx rbx
+  jmp table-ready
+label table-failed
+  imm rax 0
+label table-ready
+end 1
+
+# The section directory describes the final executable. Keep the
+# application's table payload separate until after unwind compaction.
 frame fn:seal_arrays 0 3 rbx rsi rdi
   ld rax r14 48
   test rax
@@ -6429,20 +6710,26 @@ frame fn:seal_arrays 0 3 rbx rsi rdi
   ld r10 r14 32
   test r10
   je R_L11
+  ld rsi r14 8519872
+  ld rax r14 8523664
+  test rax
+  je table-app
+  # A compiler link copies only function bodies into a fresh host.
+  test rsi
+  jne R_L11
+  imm rax 0
+  jmp R_L12
+label table-app
   ld32 rdi r10 152
   test rdi
   je R_L11
-  ld32 r8 r14 676
-  cmp r8 rdi
+  ld rax r14 16
+  cmp rdi rax
   jne R_L11
-  ld32 rdx r14 672
-  mov rax rdi
-  add rax rdx
-  ld r11 r14 16
-  cmp rax r11
+  ld32 rax r14 676
+  cmp rax rdi
   jne R_L11
-  ld rsi r14 8519872
-  cmpi rsi 524288
+  cmpi rsi 268435455
   ja R_L11
   mov rbx rsi
   muli rbx 8
@@ -6452,40 +6739,18 @@ frame fn:seal_arrays 0 3 rbx rsi rdi
   jne table-size
   imm rbx 4096
 label table-size
-  ld32 rax r14 664
-  cmp rbx rax
-  ja R_L11
-  mov rax rdi
+  ld32 rax r14 668
   add rax rbx
-  cmpi rax 8454144
+  cmpi rax 2147483647
   ja R_L11
-  st rax r14 16
+  st32 rax r14 272
+  st32 rbx r14 664
+  st32 rbx r14 672
+  st rbx r14 8520152
   ld32 rax r14 224
-  sub rax rdx
-  jb R_L11
   add rax rbx
   st32 rax r14 224
-  st32 rbx r14 672
-  add rdi r14
-  addi rdi 64
-  imm rbx 0
-label table-next
-  cmp rbx rsi
-  jae table-pad
-  lea rcx rbx 88375296
-  call fn:get
-  stx rax rdi rbx
-  addi rbx 1
-  jmp table-next
-label table-pad
-  ld32 r8 r14 672
-  muli rbx 8
-  add rdi rbx
-  sub r8 rbx
-  mov rcx rdi
-  imm rdx 0
-  call win:fill
-  ld rax r14 48
+  imm rax 0
   jmp R_L12
 label R_L11
   imm rax -1
@@ -6493,7 +6758,7 @@ label R_L11
 label R_L12
 end 1
 
-# Retired fixed-slot entry. Old ABI 13 callers receive a hard error.
+# Retired ABI 13 byte-pool and fixed-slot gates fail closed.
 frame fn:select_fn 0 0
   imm rax -1
   st rax r14 48
@@ -6687,10 +6952,13 @@ frame fn:packed_seal 0 3 rbx rsi rdi
   sub rax rdi
   st32 rax r14 596
   ld32 rax r14 636
+  test rax
+  je after-work
   cmpi rax 4195328
   jb R_L24
   sub rax rdi
   st32 rax r14 636
+label after-work
   ld32 rax r14 676
   cmpi rax 4195328
   jb R_L24
@@ -6756,8 +7024,11 @@ label unwind-move
   add rax rbx
   st32 rax r14 596
   ld32 rax r14 636
+  test rax
+  je adjust-literals
   add rax rbx
   st32 rax r14 636
+label adjust-literals
   ld32 rax r14 676
   add rax rbx
   st32 rax r14 676
@@ -6848,26 +7119,15 @@ label emit-reference
   jmp patch-address
 label maybe-array
   cmpi rsi 1069
-  jne maybe-string
+  jne R_L28
   ld r10 r14 8519872
-  cmpi r10 524288
+  cmpi r10 268435455
   ja R_L28
   cmp rdi r10
   jae R_L28
   muli rdi 8
   ld r10 r14 32
   ld32 rax r10 144
-  jmp patch-address
-label maybe-string
-  cmpi rsi 1064
-  jne R_L28
-  cmpi rdi 16376
-  ja R_L28
-  ld r10 r14 8519816
-  cmp rdi r10
-  jae R_L28
-  ld r10 r14 32
-  ld32 rax r10 136
 label patch-address
   test rax
   je R_L28
@@ -6954,16 +7214,6 @@ end 1
 frame gate:put 0 3 r12 r13 r14
   getrip r14 ctx
   call fn:put
-end 1
-
-frame gate:pool_at 0 3 r12 r13 r14
-  getrip r14 ctx
-  call fn:pool_at
-end 1
-
-frame gate:pool_put 0 3 r12 r13 r14
-  getrip r14 ctx
-  call fn:pool_put
 end 1
 
 frame gate:open_image 0 3 r12 r13 r14
@@ -7064,13 +7314,27 @@ label @891
 label @892
 end 1
 
-frame fn:output_at 0 0
+frame fn:output_at 2 0
   getrip r10 workspace
   test r10
   je @893
   cmpi rcx 4259836
-  ja @893
+  ja extend-893
   add rcx r10
+  ld32 rax rcx 0
+  jmp @894
+label extend-893
+  cmpi rcx 2147483643
+  ja @893
+  st rcx rsp 32
+  st rdx rsp 40
+  addi rcx 4
+  call artifact-space
+  test rax
+  je @893
+  ld rcx rsp 32
+  ld rdx rsp 40
+  add rcx rax
   ld32 rax rcx 0
   jmp @894
 label @893
@@ -7079,13 +7343,28 @@ label @893
 label @894
 end 1
 
-frame fn:write_word 0 0
+frame fn:write_word 2 0
   getrip r10 workspace
   test r10
   je @895
   cmpi rcx 4259836
-  ja @895
+  ja extend-895
   add rcx r10
+  st32 rdx rcx 0
+  imm rax 0
+  jmp @896
+label extend-895
+  cmpi rcx 2147483643
+  ja @895
+  st rcx rsp 32
+  st rdx rsp 40
+  addi rcx 4
+  call artifact-space
+  test rax
+  je @895
+  ld rcx rsp 32
+  ld rdx rsp 40
+  add rcx rax
   st32 rdx rcx 0
   imm rax 0
   jmp @896
@@ -7598,25 +7877,7 @@ text @397 ,\00
 text @398 ]\00
 text @401 ,"actual":\00
 text @402 ,"limit":\00
-text @412 ,"hint":"Use\20a\20contracted\20kernel\20or\20a\20straight-line\20i64\20function\20with\20let\20and\20return."\00
-text @414 ,"hint":"Choose\20a\20nonreserved\20ASCII\20C\20identifier."\00
-text @416 ,"hint":"ELF\20layout,\20symbol\20bounds\20or\20artifact\20capacity\20check\20failed."\00
-text @418 ,"hint":"Use\20rangeN:\20LOW\20HIGH\20per\20input.\20Scalar\20@spec\20needs\20all\20ranges\20within\20-32768..65535."\00
-text @420 ,"hint":"Check\20the\20slice\20type,\20access\20width,\20displacement,\20read\20order\20and\20full\20store\20coverage."\00
-text @422 ,"hint":"Use\20decreasing\20power-of-two\20loop\20strides\20followed\20by\20ret."\00
-text @424 ,"hint":"Check\20the\20opcode\20and\20initialize\20each\20register\20before\20use.\20Preserve\20initializer\20registers."\00
-text @426 ,"hint":"Quote\20exactly\20one\20Unicode\20scalar\20or\20one\20escape\20in\20single\20quotes."\00
-text @428 ,"hint":"Use\20a\20finite\20f64\20decimal\20such\20as\201.0\20or\202e-3.\20Supply\20digits\20on\20both\20sides\20of\20the\20decimal\20point."\00
-text @430 ,"hint":"Use\20print(real.text(value))\20with\20import\20real\20and\20stdlib/real.gy,\20or\20convert\20explicitly."\00
-text @432 ,"hint":"Check\20punctuation,\20braces\20and\20separators\20at\20this\20position."\00
-text @434 ,"hint":"Start\20a\20statement\20or\20return\20the\20final\20expression."\00
-text @436 ,"hint":"Supply\20an\20expression\20here."\00
-text @438 ,"hint":"Use\20a\20named\20field\20of\20a\20record."\00
-text @440 ,"hint":"End\20the\20binding\20with\20a\20semicolon\20before\20a\20negative\20result,\20or\20place\20subtraction\20on\20the\20preceding\20line."\00
-text @442 ,"hint":"Use\20direct\20self\20calls\20as\20entire\20returns\20and\20include\20a\20base\20case,\20or\20remove\20@tailrec."\00
-text @444 ,"hint":"Replace\20let\20mut\20with\20var.\20A\20let\20binding\20is\20immutable."\00
 text @445 ,"symbol":"main","expected_signature":"fn\20main([0..4\20i64\20|\201..4\20str])\20->\20i64\20|\20unit"\00
-text @446 ,"hint":"Return\20i64\20for\20decimal\20output\20or\20unit\20for\20explicit\20output.\20Use\20homogeneous\20i64\20or\20str\20arguments,\20or\20main()\20with\20arg_count()\20and\20arg_text(i)."\00
 text @447 ,"symbol":"\00
 text @448 %b\00
 text @449 ","argIndex":\00
@@ -7647,9 +7908,6 @@ text @496 "\00
 text @497 "[\00
 text @498 ;\00
 text @499 "[i64;\00
-text @523 ,"hint":"Use\20an\20expression\20of\20the\20expected\20type.\20Conversions\20are\20explicit."\00
-text @525 ,"hint":"Remove\20extra\20arguments\20starting\20at\20argIndex."\00
-text @526 ,"hint":"Supply\20the\20missing\20argument\20at\20argIndex."\00
 text @527 ","span":{"start":\00
 text @529 ,"expected":\00
 text @553 ,"suggestions":[\00
@@ -7673,8 +7931,8 @@ text @582 {"ok":false,"code":"S505"}\0a\00
 text @583 {"ok":false,"code":"S401"}\0a\00
 text @584 {"ok":false,"code":"S507"}\0a\00
 text @585 {"ok":false,"code":"S508"}\0a\00
-text @586 0.2.0-preview.27-dev\0a\00
-text @587 Gyeol\200.2.0-preview.27-dev\20for\20Windows\20x64\0a\20\20gyeol\20--version\0a\20\20gyeol\20object|header|proof\20FILE.gy\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20build\20FILE.gy\20-o\20OUTPUT\20[--timed]\20--target\20linux-x64\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\20\20\20(from\20the\20compiler\20source\20root)\0a\20\20gyeol\20check\20--export\20FILE.gy\20[--json]\0a\20\20gyeol\20check\20FILE.gy\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build\20FILE.gy\20-o\20NEW.exe\20[--timed]\0a\20\20gyeol\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20gyeol\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20gyeol\20extract|query\20FILE.gy\20[FILE.gy\20...]\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE.gy\20[FILE.gy\20...]\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE.gy\20[FILE.gy\20...]\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW.exe\20FILE.gy\20[FILE.gy\20...]\0a\20\20Many\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0a\20\20gyeol\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\20\20gyeol\20explain\20S305\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20(max\201048576\20bytes).\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
+text @586 0.2.0-preview.28-dev\0a\00
+text @587 Gyeol\200.2.0-preview.28-dev\20for\20Windows\20x64\0a\20\20gyeol\20--version\0a\20\20gyeol\20object|header|proof\20FILE.gy\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20build\20FILE.gy\20-o\20OUTPUT\20[--timed]\20--target\20linux-x64\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\20\20\20(from\20the\20compiler\20source\20root)\0a\20\20gyeol\20check\20--export\20FILE.gy\20[--json]\0a\20\20gyeol\20check\20FILE.gy\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build\20FILE.gy\20-o\20NEW.exe\20[--timed]\0a\20\20gyeol\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20gyeol\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20gyeol\20extract|query\20FILE.gy\20[FILE.gy\20...]\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE.gy\20[FILE.gy\20...]\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE.gy\20[FILE.gy\20...]\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW.exe\20FILE.gy\20[FILE.gy\20...]\0a\20\20Many\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0a\20\20gyeol\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\20\20gyeol\20explain\20S305\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
 text @590 {"ok":true,"ir":{"version":1\00
 text @591 ,"functions":\00
 text @592 ,"blocks":\00
@@ -7830,6 +8088,7 @@ bytes @spec-reason-10-2 spec_dependency\00
 bytes @spec-reason-11-2 spec_mismatch\00
 bytes @spec-reason-12-2 spec_budget\00
 bytes @spec-reason-13-2 spec_domain\00
+bytes @spec-reason-14-2 max_instructions\00
 bytes @spec-op-13-2 movd\00
 bytes @spec-op-14-2 add\20r64\00
 bytes @spec-op-15-2 sub\20r64\00
@@ -7838,6 +8097,9 @@ bytes @spec-op-17-2 and\20r64\00
 bytes @spec-op-18-2 or\20r64\00
 bytes @spec-op-19-2 xor\20r64\00
 bytes @spec-op-20-2 mov\20r64\00
+bytes @spec-op-21-2 cmp\20r64\00
+bytes @spec-op-22-2 cmovl\20r64\00
+bytes @spec-op-23-2 cmovg\20r64\00
 bytes @spec-detail-3 ,"pathBytes":\00
 bytes @spec-detail-5 ,"outputByte":\00
 bytes @spec-detail-7 ,"inputMask":\00
@@ -7855,9 +8117,6 @@ bytes @spec-detail-37 ,"inputs":[\00
 bytes @spec-detail-39 ,"sample":\00
 bytes @spec-detail-40 ,"c":\00
 bytes @spec-detail-41 ,"a":\00
-bytes @kernel-hint-357-2 ,"hint":"Use\20result:\20with\20x0..x2\20for\20scalars,\20or\20a\20matching\20layout\20with\20each:\20x\20or\20lanes:\20[x1,x0]."\00
-bytes @kernel-hint-358-2 ,"hint":"Use\20widen(slice)\20and\20pack_sat\20for\20bytes\20or\20load(slice)\20for\20words.\20Check\20the\20group\20size."\00
-bytes @kernel-hint-359-2 ,"hint":"Reduce\20the\20kernel\20to\20128\20names\20and\20512\20unique\20expression\20nodes."\00
 virtual guest:parse_program 8388608
 virtual guest:source_index 8388616
 virtual guest:local_offset 8388624
@@ -7879,8 +8138,8 @@ gate 1 gate:peek
 gate 2 gate:pattern
 gate 3 gate:get
 gate 4 gate:put
-gate 5 gate:pool_at
-gate 6 gate:pool_put
+gate 5 gate:select_fn
+gate 6 gate:select_fn
 gate 7 gate:open_image
 gate 8 gate:seal_arrays
 gate 9 gate:address

@@ -1,7 +1,7 @@
 // UTF-8 byte positions. Arena 0..38 stores traversal and inlining state. Tokens are
 // triples (kind, start, exclusive end). The first 262144 tokens and
 // first 1048577 line starts keep the small-program layout. Higher cells
-// grow on demand. All limits count the EOF token and the first line.
+// grow on demand, including the EOF token and last empty line.
 fn fault(code: i64, pos: i64) -> i64 {
     if code >= 101 && code <= 110 {
         _ = lexical_span(code,pos);
@@ -30,7 +30,6 @@ fn lex() -> i64 {
         let first: i64 = p;
         let c: i64 = peek(p);
         var kind: i64 = 0;
-        if index >= N_TOKENS + N_TOKEN_OVERFLOW { return fault(401, first); }
         if machine == 3 && c != 125 && c >= 0 {
             // Machine literals are unambiguous two-hex-digit tokens.
             let hi: i64 = hex_digit(c);

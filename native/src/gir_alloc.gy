@@ -3,7 +3,7 @@
 fn gir_range_check(q:IRInst,site:i64)->i64 {
     let v:IRValue = ir_value_info(q.left);
     if q.op == IR_ALLOC {
-        if v.fixed != 0 && (v.bits < 0 || v.bits > GX_DATA_MAX) { return fault(347,site); }
+        if v.fixed != 0 && v.bits < 0 { return fault(347,site); }
         return 0;
     }
     let off:IRValue = ir_value_info(q.right);
@@ -101,7 +101,9 @@ fn gir_allocate()->i64 {
         let first:i64 = ir_block_info(fn_info.entry).first-1;
         let last:i64 = ir_block_info(fn_info.limit-1).end-1;
         let high:i64 = gir_place(fn_info,first,last);
-        if high < 0 { return fault(348,fn_info.site); }
+        // Stack operands and the aligned SUB instruction use signed disp32.
+        if high < 0 || 72+high*8+gir_outgoing(i) > 2147483647 ||
+           ir_block_info(fn_info.entry).count*8 > 2147483647 { return fault(348,fn_info.site); }
         _ = put(gir_function_row(i)+G_FUNCTION_SPILLS,high);
         i = i+1;
     }

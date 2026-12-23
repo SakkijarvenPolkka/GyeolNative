@@ -37,7 +37,7 @@ fn local_read(destination: i64) -> i64 {
         _ = ir_constant(here()-1,constant_value(row_index),ty);
         return ty;
     }
-    if get(binding(slot) + 1) == 4096 { return fail_at(327, here()); }
+    if get(binding(slot) + 1) == K_BUILDER { return fail_at(327, here()); }
     if collection_owner(get(binding(slot) + 1)) { return fail_at(334, here()); }
     _ = advance();
     if !ir_capture() { _ = move_word(10*destination,local_place(slot),true); }
@@ -188,7 +188,7 @@ fn call_expression(level: i64) -> i64 {
         let nominal_type:i64 = nominal(name);
         if nominal_type != 0 { return construct(name, level, nominal_type); }
         let view:i64 = byte_builtin(name);
-        if view == K_WRITE_BYTES { return fail_at(317,name); }
+        if view == K_WRITE_BYTES || output_builtin(name) != 0 { return fail_at(317,name); }
         if view != 0 { return byte_call(name,level,view); }
         let float_op:i64 = word_range(name,K_WORD_TO_F64,K_WORD_SQRT);
         if float_op >= 0 { return f64_call(name,level,float_op); }
@@ -226,6 +226,7 @@ fn call_expression(level: i64) -> i64 {
     if staged < 0 { return staged; }
     var args:i64 = 0;
     var temporary:i64 = 0;
+    var loans:i64 = 0;
     var i: i64 = 0;
     let recur:bool = get(C_TAIL_ENABLED) != 0 && get(C_ACTIVE_FN) == target;
     let guarded:bool = get(fn_data+15) != 0 && get(obj_meta(target)+SP_STYLE) == SP_RESULT && get(obj_meta(target)+OBJ_RANGES) != 0;
@@ -235,13 +236,15 @@ fn call_expression(level: i64) -> i64 {
         while more {
             if i >= count { return arity_error(name, count); }
             let first: i64 = here();
-            _ = expect_at(first, get(formal(fn_data, i) + 1));
+            let pair:i64 = formal(fn_data,i);
+            let want:i64 = get(pair+1);
+            _ = expect_at(first,want);
             var ty: i64 = 0;
-            if direct && kind() == 1 {
+            if direct && kind() == 1 && !owner_type(want) {
                 let local: i64 = find_local(first);
                 if local < 0 { return fail_at(303, first); }
                 ty = get(binding(local) + 1);
-                if ty == 4096 { return fail_at(327, first); }
+                if ty == K_BUILDER { return fail_at(327, first); }
                 if collection_owner(ty) { return fail_at(334, first); }
                 _ = advance();
                 _ = move_word(word_arg(i),local_place(local),true);
@@ -250,7 +253,10 @@ fn call_expression(level: i64) -> i64 {
                 var depth:i64 = level+1;
                 if staged == 0 { depth = depth+i; }
                 _ = put(C_FRESH_VIEW,0);
-                ty = expression(1,depth);
+                if owner_type(want) {
+                    ty = borrow_argument(pair,loans);
+                    loans = first;
+                } else { ty = expression(1,depth); }
                 if ty < 0 { return ty; }
                 if direct {
                     _ = move_word(word_arg(i),0,true);
@@ -272,7 +278,6 @@ fn call_expression(level: i64) -> i64 {
                 }
             }
             args = ir_argument(args,i,ty,first);
-            let want:i64 = get(formal(fn_data,i)+1);
             if !argument_fits(want,ty) { return mismatch(first,want,ty,(name << 32)+i+1); }
             i = i + 1;
             more = take(44);
@@ -329,7 +334,14 @@ fn atom(level: i64) -> i64 {
     let token: i64 = here();
     if ir_capture() {
         if kind() == 1 {
-            if tk(token+1) == 40 || tk(token+1) == 46 || tk(token+1) == 91 { return fail_at(350,token); }
+            if tk(token+1) == 40 {
+                let id:i64 = utility_id(token);
+                if (id == 23 || id == 24) && builtin_call(token,id) {
+                    return utility_call(token,level,id);
+                }
+                return fail_at(350,token);
+            }
+            if tk(token+1) == 46 || tk(token+1) == 91 { return fail_at(350,token); }
             let local:i64 = local_read(0);
             if local < 0 { return local; }
             if local != 1 { return mismatch(token,1,local,0); }
@@ -352,7 +364,7 @@ fn atom(level: i64) -> i64 {
     if take(3) {
         // RIP-relative pointer to the unique immutable record for this value.
         _ = ir_constant(token,get(auxiliary(token)),3);
-        _ = emit(K_TEXT_REF,get(auxiliary(token)));
+        _ = emit(K_LITERAL_REF,get(auxiliary(token)));
         return 3;
     }
     if kind() == 1 {

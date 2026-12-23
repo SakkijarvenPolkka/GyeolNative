@@ -1,7 +1,7 @@
 // Lifetime facts come from resolved operations in the checked pass. The
 // only writeable roots outside a loop are locals that dominate its entry.
-// Arguments and aggregate returns are values. A builder or collection
-// descriptor cannot cross a call. There are no user globals or pointers.
+// Reborrowing a mutable owner is a possible write to the caller's root.
+// No owner descriptor can be copied to another binding or returned.
 // Store each loop's proof on its opening brace, unused by calls and strings.
 const REGION_TEXT = 1;
 const REGION_OWNERS = 2;
@@ -124,8 +124,13 @@ fn life_effect(created:i64, slot:i64, kept:i64)->i64 {
     return 0;
 }
 fn life_write(slot:i64)->i64 {
-    if get(C_LOOP_DEPTH) == 0 { return 0; }
+    if get(C_LOOP_DEPTH) == 0 && get(C_REGION_CONDITION) == 0 { return 0; }
     let ty:i64 = get(binding(slot)+1);
+    // Even a false final test can publish text through a mutable argument.
+    if get(C_REGION_CONDITION) != 0 && (ty == K_BUILDER ||
+       (collection_owner(ty) && carries_text(owner_types(slot).element))) {
+        _ = put(C_REGION_CONDITION,3);
+    }
     if collection_owner(ty) {
         let types:OwnerTypes = owner_types(slot);
         // String keys are copied once on insertion. Only values can retain
@@ -256,12 +261,12 @@ fn install_lifetimes()->i64 {
 
 // Function results and while conditions have known escape boundaries.
 // Storage in the caller was allocated before the callee's mark. The language
-// has no shared mutable user parameters. Only a return can expose new text.
+// retains new text for results and writes through borrowed descriptors.
 fn possible_text()->i64 {
     if get(C_REGION_MODE) == 0 && get(C_TAIL_ENABLED) != 0 {
         _ = put(C_REGION_POSSIBLE,get(C_REGION_POSSIBLE) | REGION_TEXT);
     }
-    if get(C_REGION_CONDITION) != 0 {
+    if get(C_REGION_CONDITION) == 1 {
         _ = put(C_REGION_CONDITION,2);
     }
     return life_effect(REGION_TEXT,-1,0);
@@ -295,6 +300,7 @@ fn restore_preserving_value(displacement:i64, token:i64)->i64 {
 
 fn function_text_begin(id:i64, result:i64)->i64 {
     if get(C_REGION_MODE) == 0 || id == 0 || (result != 0 && carries_text(result)) { return 0; }
+    if (get(borrow_regions(signature(id))) & REGION_TEXT) != 0 { return 0; }
     // A direct allocation or a call may leave unobserved temporaries.
     if get(life_stats(id)+3) == 0 && get(signature(id)+16) == 0 { return 0; }
     _ = put(C_RELEASE_RESULT,1);
@@ -306,8 +312,8 @@ fn function_text_end()->i64 {
     return restore_preserving_value(K_CALL_TEXT_MARK,get(signature(get(C_ACTIVE_FN))));
 }
 
-// A well-typed loop test is a bool. It cannot contain a store that
-// publishes its own text. read_line consumes input, which is never rewound.
+// Only a loop test without an escaping write can rewind temporary text.
+// read_line consumes input, which is never rewound.
 // A separate mark is needed since the condition can run a final time
 // when the body is skipped, and continue must also execute it again.
 fn condition_begin(keyword:i64)->i64 {

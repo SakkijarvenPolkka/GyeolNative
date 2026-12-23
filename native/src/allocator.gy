@@ -56,11 +56,45 @@ fn alloc_pick(bank:Region,mask:i64,span:LiveSpan)->i64 {
     _ = put(cell+2,span.home);
     return candidate;
 }
-fn alloc_spill(bank:Region,high:i64,span:LiveSpan)->i64 {
-    var slot:i64 = 0;
-    while slot < high && get(region_row(bank,slot)) > span.start { slot = slot+1; }
-    if slot >= bank.rows { return -1; }
-    _ = put(region_row(bank,slot),span.end);
+// Keep one (exclusive last use, slot) entry per stack word in a min-heap.
+// Birth order guarantees that the earliest ending word can be reused
+// whenever any word is available. Only the live heap prefix is consulted.
+fn spill_cell(i:i64)->i64 {
+    return paged_row(Region(A_IR_SPILLS,N_IR_SPILLS,W_IR_SPILLS),i,K_PAGE_SPILLS);
+}
+fn alloc_spill(limit:i64,high:i64,span:LiveSpan)->i64 {
+    var slot:i64 = high;
+    var at:i64 = high;
+    if high > 0 && (get(spill_cell(0)) >>> 32) <= span.start {
+        slot = get(spill_cell(0)) & 4294967295;
+        at = 0;
+    }
+    if slot >= limit { return -1; }
+    let key:i64 = (span.end << 32) | slot;
+    var moving:bool = true;
+    if at == high {
+        while at > 0 && moving {
+            let up:i64 = (at-1)/2;
+            let parent:i64 = get(spill_cell(up));
+            moving = parent > key;
+            if moving {
+                _ = put(spill_cell(at),parent);
+                at = up;
+            }
+        }
+    } else {
+        while at*2+1 < high && moving {
+            var child:i64 = at*2+1;
+            if child+1 < high && get(spill_cell(child+1)) < get(spill_cell(child)) { child = child+1; }
+            let next:i64 = get(spill_cell(child));
+            moving = next < key;
+            if moving {
+                _ = put(spill_cell(at),next);
+                at = child;
+            }
+        }
+    }
+    _ = put(spill_cell(at),key);
     return slot;
 }
 
@@ -179,7 +213,7 @@ const IR_BATCH_NEXT = 1;
 const IR_BATCH_CALLS = 2;
 const IR_BATCH_LIFT = 3;
 fn ir_batch(i:i64)->i64 {
-    return region_row(Region(A_IR_SPANS,N_IR_SPANS,W_IR_SPANS),i);
+    return paged_row(Region(A_IR_SPANS,N_IR_SPANS,W_IR_SPANS),i,K_PAGE_SPANS);
 }
 fn ir_place(id:i64)->i64 { return get(ir_value(id)+IR_VALUE_PLACE); }
 fn ir_assign(id:i64,place:i64)->i64 { return put(ir_value(id)+IR_VALUE_PLACE,place); }
@@ -211,7 +245,7 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
     let loop:bool = active >= 0;
     var mask:i64 = saved_registers();
     var base:i64 = 64;
-    var slots:i64 = N_IR_SPILLS;
+    var slots:i64 = stop-start+1;
     if loop {
         mask = mask | (3 << 8);
         base = K_FRAME_TEMP_BASE;
@@ -255,7 +289,6 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
 // a less valuable interval and assigns its stack word after placement.
 struct RegisterPolicy { mask:i64, base:i64, slots:i64, loop:bool, uniform:bool, input:i64 }
 fn scan_values(first:i64,last:i64,policy:RegisterPolicy)->i64 {
-    let spills:Region = Region(A_IR_SPILLS,policy.slots,W_IR_SPILLS);
     var x:i64 = 0;
     var i:i64 = 0;
     var pass:i64 = 0;
@@ -273,7 +306,7 @@ fn scan_values(first:i64,last:i64,policy:RegisterPolicy)->i64 {
                     }
                 } else if pass == 0 { x = assign_value(id,v,policy.loop,policy.mask); }
                 else if v.place == 0 {
-                    let slot:i64 = alloc_spill(spills,high,LiveSpan(v.born,v.last+1,0,0));
+                    let slot:i64 = alloc_spill(policy.slots,high,LiveSpan(v.born,v.last+1,0,0));
                     if slot < 0 { return -1; }
                     if slot == high { high = high+1; }
                     x = ir_assign(id,-policy.base-slot*8);

@@ -98,8 +98,27 @@ The binary GIR representation preserves all three words on a round trip.
 
 [Mapping tests](../tests/origins.py) exercise compile-time diagnostics,
 runtime traps, malformed spans and overflows. The [frontend test](../tests/frontend.py)
-builds and executes a 512-function input with 40 MiB of leading comment
-data. The comment exercises large physical offsets, not parser complexity.
+builds and executes 1,026 functions after 40 MiB of comment data to
+exercise physical offsets. A separate program has 30,000 chained bindings
+and 640 guards without comment padding. It crosses the former input and
+GIR limits through real tokens.
+
+## Source and image storage
+
+The combined file and separator length must fit 2,147,483,646 bytes.
+This leaves room for one-based signed coordinates. The initial 4 MiB
+input window grows as needed. Sparse pages extend token, metadata, line,
+formal, constant and GIR tables. A fresh input starts with empty extension
+pages. [Layout tests](../tests/state_layout.py) check row widths, bank
+assignments and displacements in both host implementations. The two
+retired string pool service positions retain their numbers so older
+seeds can still rebuild the new host.
+
+[Language limits](language.json) distinguish representation sizes from
+separate quotas. The ordinary Gyeol backend still has 65,536 bytes per
+function and a 4 MiB code section. Native functions, files and activation
+records have separate storage constraints. See the [memory rules](memory.md)
+and [GIR1 limits](target-v1.md) for each kind of input.
 
 ## Release transition policy
 
@@ -108,13 +127,12 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
-Preview 27 builds directly with both released Preview 26 executables.
-The table layout changes the location of the compiler workspace.
-During the transition each generation preserves the displacement of
-the compiler that emitted its code. Rebuild three times from Preview 26
-and compare the fourth result. Normal rebuilds from Preview 27 use the
-shorter paths above. Set `old` to the absolute path of the extracted
-Preview 26 `native` directory and run in the new `native` directory.
+Both released Preview 27 executables can build Preview 28 directly.
+Each transition stage inherits the workspace displacement of its emitter.
+Rebuild three times and compare the fourth result. The normal paths
+above apply to a matching Preview 28 seed or compiler. Set `old` to
+the absolute path of the extracted Preview 27 `native` directory
+and run in the new `native` directory.
 
 ~~~sh
 mkdir stages

@@ -12,7 +12,7 @@ fn loop_jump(list: i64) -> i64 {
     _ = life_leave(get(C_LOOP_DEPTH));
     let site: i64 = x64_branch(-1);
     if site < 0 { return fail_at(405, token); }
-    _ = put(auxiliary(token), site * 1048576 + get(list));
+    _ = put(auxiliary(token), (site << 32) | get(list));
     _ = put(list, token);
     _ = finish_at(token + 1);
     return 1;
@@ -46,8 +46,8 @@ fn patch_list(first: i64, target: i64) -> i64 {
     var token: i64 = first;
     while token > 0 {
         let entry: i64 = get(auxiliary(token));
-        _ = fix(entry / 1048576, target);
-        token = entry % 1048576;
+        _ = fix(entry >>> 32, target);
+        token = entry & 4294967295;
     }
     return 0;
 }

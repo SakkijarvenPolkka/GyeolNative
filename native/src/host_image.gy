@@ -69,12 +69,24 @@ const H_TOOL_BSS = 24576;
 // Preserve their displacement across bootstrap generations, even when
 // the new application template reserves a different constant span.
 fn core_work()->i64 {
-    let rva:i64 = object_at(644);
-    if rva < 4096+APP_TEXT_SIZE || rva > APP_WORK_RVA || rva%4096 != 0 ||
-       rva != object_at(604)+object_at(600) || object_at(640) < 16777216 {
-        return hs_fail();
+    // Find the issuing compiler's writable section by name and flags.
+    // Its order relative to the constant sections is generation-specific.
+    let count:i64 = object_at(132) >>> 16;
+    var i:i64 = 1;
+    if count > (1024-392)/40 { return hs_fail(); }
+    while i < count {
+        let at:i64 = 392+i*40;
+        if object_at(at) == (118139240539950 & 4294967295) && object_at(at+4) == (118139240539950 >>> 32) {
+            let rva:i64 = object_at(at+12);
+            if rva < 4096+APP_TEXT_SIZE || rva%4096 != 0 ||
+               rva != hs_round(object_at(at-28)+object_at(at-32),4096) ||
+               object_at(at+8) < 16777216 || object_at(at+16) != 0 || object_at(at+36) != 3221225600 ||
+               H_CORE_RVA+rva-4096+16777216 > H_EXTRA_RVA { return hs_fail(); }
+            return H_CORE_RVA+rva-4096;
+        }
+        i = i+1;
     }
-    return H_CORE_RVA+rva-4096;
+    return hs_fail();
 }
 fn image_pe(compiler:bool)->i64 {
     let tool:bool = get(C_H_TOOL) != 0;
@@ -255,7 +267,7 @@ fn hs_tool()->i64 {
 fn hs_image()->i64 {
     let start:i64 = hs_source();
     let target:i64 = hs_target();
-    if start <= 0 || start >= 4194304 || (target != 1 && target != 2) { return -1; }
+    if start <= 0 || peek(start) < 0 || (target != 1 && target != 2) { return -1; }
     _ = hs_reset(start,target);
     if hs_select(1) < 0 || hs_select(2) < 0 || get(C_H_BAD) != 0 { return -1; }
     if hs_words() < 0 || get(C_H_BAD) != 0 { return -1; }

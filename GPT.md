@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.27-dev · GPT
+# 결 / Gyeol 0.2.0-preview.28-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -33,23 +33,23 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 ## Language
 
 - Use UTF-8, optional initial BOM, ASCII identifiers, // comments. Strings support \\, \", \n, \r, \t, \0. No Unicode normalization.
-- Exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. Every value path must return.
+- Exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. A value path must return or exit. eprint writes a line to standard error. The exit(status) statement ends the process with 0..255 and no automatic output. Other status values raise R026. Timed builds reject exit (S326).
 - let and parameters are immutable. var enables assignment. Local types can be inferred from the initializer. Conditions require bool. && and || short-circuit. Arguments evaluate once left to right.
 - i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.
 - Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.
 - Ranges ascend and exclude the upper bound. Both bounds evaluate once. Use else if or else { if ... } for nested conditions.
-- UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream.
+- UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream. bytes_text(view) copies the exact view into a UTF-8 str, preserving embedded zeroes and rejecting malformed input with R013.
 - Arrays hold N values of one scalar or nominal struct type and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
 - A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.
 - check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f(). Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.
 - File APIs accept ordinary relative paths below the working directory, with / or backslash separators. Existing directories and leading dots are allowed. Reject absolute paths, empty components, parent traversal, device names, and links during lookup. read_file checks UTF-8. read_bytes returns raw mutable bytes. write_file_new and write_bytes_new never overwrite and return false on a name collision. Invalid paths raise R018 and failed operations R019. This is not an OS sandbox.
 - read_line includes LF when present and returns an empty str at EOF. stdin_bytes reads remaining redirected input into mutable bytes and returns an empty view after EOF. Mixing read_line, stdin_text and stdin_bytes raises R021. write_bytes sends the exact view to stdout without adding a newline. Timed builds reject these byte stream calls, read_line, write_file_new and write_bytes_new.
 - has_sse2, has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.
-- Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned, indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.
-- The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Inputs and outputs retain the 32 MiB text arena and 1 MiB per result limits.
+- Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. A helper may borrow the builder for the duration of a call. Copying, indexing or returning it is invalid. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.
+- The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Text storage grows in stable OS mappings. The two unsigned 32-bit lengths in a str allow up to 4294967295 UTF-8 bytes in a result (R012). Storage exhaustion raises R014.
 - Ordinary parameters and locals share the frame and code budgets. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.
-- Source and token budgets cover files, functions and constants together. Null counts mean no separate count quota. Each joined file adds one separator. OS argument length, available memory, final code and unwind size still apply.
-- Source indexing grows on demand above 262144 tokens or 1048576 newlines. By-value arrays hold up to 2048 elements. Large immutable integer tables remain in the read-only image. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literal and emitted code limits still apply.
+- The combined source limit is 2147483646 bytes including one separator per file boundary. Source, token and line storage grow on demand. Null limits still depend on representations, memory and OS argument size. Native .gy symbol tables have 174763 function slots including the entry slot, and 4194305 file slots. Final code and unwind storage may fill first.
+- By-value arrays hold up to 2048 elements. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literals and constant tables share a paged read-only image within signed x86-64 displacement reach. Identical decoded literals share their record.
 - Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Use var for direct field writes. Parameters and let stay immutable. A checked collection element or a mutable fixed array element supports field writes. Nominal types never convert implicitly.
 - Each struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. A group shares its type and occupies successive words from its first offset. Default offset is declaration index times eight. Padding is zeroed.
 - Result holds either Ok(i64) or Err(str). Check is_ok(r) and read value_or(r,defaultNumber) or error_or(r,defaultText). Fallbacks evaluate eagerly. There is no unchecked payload access.
@@ -60,13 +60,13 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - xs[i] = v is supported on var arrays. Evaluate the index then the value exactly once, check unsigned bounds, and update the private snapshot. The ordering and R007 trap match array_replace. Parameters and let bindings remain immutable.
 - Adjacent parameters can share their type, e.g. fn add(a,b:i64) = a+b. A single expression can follow = instead of a function block. End with a semicolon or on a new declaration line. All parameter types stay explicit.
 - A compound update like a[f()] += g() evaluates and checks f() once, then reads the old element, evaluates g() once, applies i64 arithmetic and stores. An invalid index traps before evaluating g().
-- Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, f64, bool, str, fixed array, struct or Result. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied, passed to user functions or returned. Retrieved values are independent snapshots.
+- Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, f64, bool, str, fixed array, struct or Result. Byte views cannot be elements. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied, stored in fields or returned. Parameters vec[T], map[K,T] and builder borrow a direct name until the call returns. Prefix a parameter type with mut to write. Multiple readers may share one owner. A writer must be its only borrower in the call. Arguments finish evaluating before callee borrows begin. Retrieved values are independent snapshots.
 - v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates accept i64 or f64 elements. Remainder requires i64. They read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fallback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.
 - Byte buffers and collections grow in separate, stable OS mappings. A call or proven temporary scope can rewind either cursor independently. Vectors and maps double from 8 slots. Clear keeps capacity. String keys are copied on insertion. Text values retain their own lifetime. Capacity arithmetic overflow traps R022. Invalid allocation sizes or unavailable storage trap R023. A timed second call starts with fresh cursors.
 - An unbound _ on the left of _ = expr evaluates the value once and discards it. All effects and traps remain. A declared _ still names its binding.
 - Use 0x or 0X for hexadecimal integers. The same signed i64 limits apply as for decimal integers. Exponents, floating literals and command line arguments stay decimal.
-- File-scope const accepts a signed i64, f64, character or a table of integer and character literals. const T = [42,-1]; stores i64 values. const LUT: []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. All tables share the source and token budgets. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward references and local shadowing are allowed.
-- Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target. When an RHS pops the vector it checks again before storing.
+- File-scope const accepts a signed i64, f64, character or a table of integer and character literals. const T = [42,-1]; stores i64 values. const LUT: []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward references and local shadowing are allowed.
+- Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target. Recheck the target after the right side runs because a helper can move or remove the element.
 - The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.
 - Single quotes denote one Unicode scalar as i64. Character escapes include \', \", \\, \n, \r, \t and \0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.
 - Use @tailrec before fn for checked direct self calls. Write an explicit i64 or bool result and use only i64/bool parameters. Include a base return. Every self call must return directly (S340). Arguments evaluate once from left to right before simultaneous rebinding. This does not guarantee termination. Other recursion retains the stack guard.
@@ -75,7 +75,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - For fixed arrays, T is one scalar or nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.
 - Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable requirement rejects every artifact. Execution time is measured separately.
 - bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023.
-- No independent source file or function quota applies. The null entries in limits leave source, token, name, code, host argument size and storage budgets in force. A source boundary occupies one byte.
+- GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked stack space. Compiled image offsets, host command lines, register allocation and stack space still constrain programs. See docs/target-v1.md.
 - Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header.
 
 ## CLI
@@ -143,23 +143,23 @@ Mixed .gy modules share one symbol table. build needs main. object, header and p
 
 ~~~json
 {
-  "sourceBytes": 4194304,
-  "sourceFiles": null,
-  "tokensIncludingEOF": 1048576,
-  "functions": null,
+  "sourceBytes": 2147483646,
+  "sourceFiles": 4194305,
+  "tokensIncludingEOF": null,
+  "functions": 174763,
   "arguments": null,
   "activeSlots": null,
   "identifierBytes": 128,
   "arrayElements": 2048,
   "constantArrayPoolBytes": null,
-  "stringLiteralPoolBytes": 16384,
+  "stringLiteralPoolBytes": null,
   "computedArrayWordsPerFrame": 4480,
   "expressionDepth": 64,
   "blockDepth": 48,
   "bodyBytes": 65536,
   "codeBytes": 4194304,
-  "textBytes": 1048576,
-  "textArenaBytes": 33554432,
+  "textBytes": 4294967295,
+  "textArenaBytes": null,
   "commandLineArgs": 64,
   "mainArguments": 4,
   "kernelArguments": 4,
@@ -178,7 +178,7 @@ Mixed .gy modules share one symbol table. build needs main. object, header and p
 ~~~ebnf
 program = sourceUnit, {sourceUnit} ;
 function = [identity], [intent], ["@tailrec"], [contracts], "fn", name, "(", [param,{",",param}], ")", ["->",result], functionBody ;
-param = name,{",",name},":",type ;
+param = name,{",",name},":",(type | borrow) ;
 type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView ;
 result = type | "unit" ;
 block = "{", {stmt}, "}" ;
@@ -224,6 +224,7 @@ decimal = digits, (".",digits,[exponent] | exponent) ;
 exponent = ("e" | "E"), ["+" | "-"], digits ;
 byteView = "[","]",["mut"],"u8" ;
 bound = ["-"],uint ;
+borrow = ["mut"], ("builder" | "vec","[",type,"]" | "map","[",("i64" | "str"),",",type,"]") ;
 ~~~
 
 Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >> >>>`, `+ -`, `* / %`, `unary ! - ~`, `index`.
@@ -243,7 +244,7 @@ byteOp = instruction | "ld",width,name,",",name,",",uint,";" | "st",width,name,"
 width = "u8" | "u16" | "u32" | "v128" ;
 spec = "@spec","{",("result",":",formula | "layout",":",laneSpec),"}" ;
 laneSpec = layout,["budget",":",("8" | "16" | "24")],("each",":",formula | "lanes",":","[",formula,{",",formula},"]") | "rgba8","rgb",":",formula,"alpha",":",formula | "pcm16","sample",":",formula ;
-formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | uint | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor"),"(",formula,",",formula,")" ;
+formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | bound | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor"),"(",formula,",",formula,")" ;
 ~~~
 
 ## Intrinsics
@@ -311,6 +312,9 @@ stdin_bytes()->[]mut u8
 write_bytes([]u8)->unit
 byte_slice([]u8,i64,i64)->[]u8
 byte_slice([]mut u8,i64,i64)->[]mut u8
+bytes_text([]u8)->str
+eprint(i64|bool|str)->unit
+exit(i64)->unit (terminal statement)
 ~~~
 
 ## Source libraries for build-many
@@ -401,8 +405,8 @@ text_count(s: str, part: str) -> i64
 
 ~~~json
 {
-  "ordinaryFunctions": "Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and external entry points use the same checked bytes.",
-  "scalarSpec": "@spec { result: add(mul(x0,x1),x2) } uses input positions. Declare inclusive rangeN: LOW HIGH in @machine_contract for every input within -32768..65535. The product must fit 65536 cases. The scalar reference requires signed 64-bit intermediates and results. Overflow or division by zero rejects the proof. The decoder evaluates the actual 64-bit register operations.",
+  "ordinaryFunctions": "Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using + - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry points use the same checked bytes.",
+  "scalarSpec": "@spec { result: add(mul(x0,x1),x2) } uses input positions. Each rangeN in @machine_contract has inclusive signed i64 endpoints. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
   "expressionKernels": "One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.",
   "mapOperations": "Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be resolved without spilling reports S325.",
   "arithmeticSpec": "Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.",
@@ -448,11 +452,12 @@ text_count(s: str, part: str) -> i64
     "allow_heap",
     "allow_calls",
     "allow_spill",
-    "require_simd"
+    "require_simd",
+    "max_instructions"
   ],
   "lowering": "In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
   "immediate": "Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits.",
-  "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first.",
+  "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first.",
   "wordMap": "kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero."
 }
 ~~~
@@ -597,4 +602,4 @@ fn main()->i64 {
 
 ## Unsupported by the core
 
-unrestricted assembly, network, OS sandbox, ARM64, WASM, collection aliases and transfer, map deletion
+unrestricted assembly, network, OS sandbox, ARM64, WASM, escaping owners and overlapping mutable owner arguments, map deletion

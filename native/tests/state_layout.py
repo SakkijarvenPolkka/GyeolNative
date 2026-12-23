@@ -5,7 +5,7 @@ import json,re,struct,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import root,cc,win,suffix,invoke,host
 sys.path.insert(0,str(root/'bootstrap'))
-from arena import validate,layout,EXTRA_FIRST,LAST,named_access,language_limits
+from arena import host_buffers,validate,layout,EXTRA_FIRST,LAST,named_access,language_limits
 count=0
 def check(ok,report=''):
     global count
@@ -21,6 +21,17 @@ for word,bits in keys:
 # alongside their Gyeol constants so insertion cannot silently shift an ID.
 program=(root/'host/program.gya').read_text('ascii')
 messages=re.findall(r'^message phrase-([\w-]+) past-\1$',program,re.M)
+hints=re.findall(r'^message (hint-[\w-]+) past-\1\n>([^\n]+)$',program,re.M)
+keys={k for k,_ in hints}
+check(len(keys)==len(hints)>0)
+for key,fragment in hints:
+    check(fragment.startswith(',') and '%' not in fragment and json.loads('{'+fragment[1:]+'}')['hint'],key)
+for target in ('windows','linux'):
+    host_text=(root/'host'/(target+'.gya')).read_text('ascii')
+    check(',"hint":' not in host_text)
+    check(set(re.findall(r'^  addr rcx (hint-[\w-]+)$',host_text,re.M))==keys)
+    if target=='linux':
+        check(set(re.findall(r'^  addr rcx (hint-[\w-]+)\n  addr rdx past-\1\n  jmp report-hint$',host_text,re.M))==keys)
 labels={}
 packed=[]
 positions=[]
@@ -49,6 +60,11 @@ check(slots and min(slots)>=32 and max(slots)+8<=stat and stat+144<=frame,
 check(int(re.search(r'  ld32 rax rsp (\d+)',adapter[call.end():])[1])==stat+24,
       'Linux struct stat mode')
 state,ranges=validate()
+for old in ('lea r8 r14 8520136','st rax r14 8520224','cmpi r13 524288','lea rcx r13 88375296',
+            'imm rcx 1924144824320','ld rbx r14 8520152'):
+    try: host_buffers(state,adapter.replace(old,old+'0'))
+    except ValueError: check(True)
+    else: raise AssertionError(('accepted corrupted host buffer access',old))
 src=(root/'src/arena.gy').read_text('ascii')
 check(all(x[1]<=y[0] for x,y in zip(ranges,ranges[1:])))
 check(state.A_INFERENCE>=state.A_REVERSE_EDGES+state.W_REVERSE_EDGES*state.N_REVERSE_EDGES)
@@ -62,7 +78,7 @@ check(state.A_UNITS>=EXTRA_FIRST and state.A_FUNCTIONS>=EXTRA_FIRST)
 for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_IR_SPILLS',state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW-1),('N_GLOBAL_NAMES',205000),
             ('A_FUNCTIONS',state.A_LOCAL_BINDINGS),('A_SELECTOR',state.A_QUERY_OUTPUT),
             ('A_INFERENCE',state.A_REVERSE_EDGES),('C_TOKEN_CURSOR',state.C_ACTIVE_FN),
-            ('C_CONTRACT_SEEN',state.C_LIMIT_STACK-7),('C_SELECTOR_BYTES',state.C_IMAGE_LAYOUT-1),
+            ('C_LIMIT_INSTRUCTIONS',state.C_EXCESS_INSTRUCTION),('C_SELECTOR_BYTES',state.C_IMAGE_LAYOUT-1),
             ('A_OWNER_TYPES',LAST-1),('A_IR_BLOCKS',EXTRA_FIRST-1),
             ('K_REGION_VALUES',511),('K_REGION_VALUES',2048),('W_IR_SPANS',3),('N_IR_XMM',7),('K_LEAF_XMM',7),
             ('W_KERNEL_NAMES',1),('W_KERNEL_STATE',9),
@@ -70,7 +86,7 @@ for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_IR_SPILLS',state.A_LINE_OVE
             ('W_STRUCTS',55),('W_FUNCTIONS',23),('W_FORMALS',1),('N_FORMALS',524287),('N_LOCAL_BINDINGS',4511),('W_INFERENCE',2),('W_REVERSE_EDGES',3),
             ('N_LIFETIME_FNS',2047),('N_MODULES',128),('N_LOCAL_ARRAYS',31),
             ('W_TOKEN_OVERFLOW',2),('N_IR_LOOPS',511),('N_IR_SPANS',4095),('W_IR_BLOCKS',15),
-            ('N_FLOW_FUNCTIONS',32),('W_FLOW_FUNCTIONS',8),('N_H_UNWIND',256),('K_STACK_HEADROOM',0),
+            ('K_PAGE_VALUES',state.K_PAGE_BLOCKS),('K_PAGE_BLOCKS',256),('C_PAGE_ROOT',49),('N_FLOW_FUNCTIONS',32),('W_FLOW_FUNCTIONS',9),('W_OWNER_TYPES',3),('C_ARTIFACT_BASE',123),('C_SOURCE_CAPACITY',124),('N_H_UNWIND',256),('K_STACK_HEADROOM',0),
             ('N_IR_VALUES',4095),('N_IR_ANALYSIS',8191),('W_IR_SCHEDULE',7),('W_LOCAL_NAMES',3),('W_LOCAL_BINDINGS',4),('K_VIEW_DATA',16),('K_VIEW_MARK',8),('K_VIEW_SIZE',8),('K_BYTE_CURSOR_OFFSET',524520),('N_IR_SCHEDULE',8191),
             ('N_IR_SPILLS',119),('W_IR_SPILLS',0),('A_IR_SPILLS',state.A_IR_INSTRUCTIONS-119),
             ('W_ORIGINS',4),('N_STABLE_IDS',2048),('K_EXTRA_WORDS',1),('N_SUGGESTIONS',2048),('C_QUERY_IR_FLAGS',187),('K_INVALID_ROW',17),('C_LOOP_DEPTH',state.A_FUNCTIONS)]:
@@ -90,7 +106,7 @@ for source in ('return get(42);','return put (\n ( 42 ),1);','v = get(-1);',
     else: raise AssertionError(('accepted unnamed or unbounded addressing',source))
 named_access('// put(42,0)\nreturn get(C_ACTIVE_FN);','src/new.gy')
 limits=json.loads((root/'docs/language.json').read_text('utf8'))['limits']
-for limit in ('functions','sourceFiles','arguments','activeSlots','constants','computedArrayWordsPerFrame','constantArrayPoolBytes','collectionArenaBytes','vectorElements','mapEntries','tokensIncludingEOF','sourceBytes'):
+for limit in ('functions','sourceFiles','arguments','activeSlots','constants','computedArrayWordsPerFrame','constantArrayPoolBytes','collectionArenaBytes','vectorElements','mapEntries','tokensIncludingEOF','sourceBytes','stringLiteralPoolBytes','textBytes','textArenaBytes'):
     try: language_limits(state,{**limits,limit:(limits[limit] or 0)+1})
     except ValueError: check(True)
     else: raise AssertionError(('unchecked published limit',limit))

@@ -11,12 +11,42 @@ fn le32(data:[]u8, p:i64)->i64 {
     return le16(data,p) | (le16(data,p+2) << 16);
 }
 
-fn grayscale(row:[]mut u8, channels:i64) {
+// A four-byte group has B, G, R and an untouched fourth byte.
+// The two generated paths are checked against all 24 color bits.
+@spec {
+    layout: u8x4 budget: 24
+    lanes: [
+        div(add(add(mul(x0,29),mul(x1,150)),add(mul(x2,77),128)),256),
+        div(add(add(mul(x0,29),mul(x1,150)),add(mul(x2,77),128)),256),
+        div(add(add(mul(x0,29),mul(x1,150)),add(mul(x2,77),128)),256),
+        x3
+    ]
+}
+@machine_contract {
+    target:x86_64 max_bytes:640 max_branches:8 max_stack:0
+    allow_calls:false allow_spill:false require_simd:true
+}
+fn bgrx_gray(buf:*mut u8, size:usize)->i32 {
+    kernel u8x4 {
+        let p = widen(buf);
+        let blue = mul_lo(shuffle(p,0,0,0,0),splat(29));
+        let g = mul_lo(shuffle(p,1,1,1,1),splat(150));
+        let red = mul_lo(shuffle(p,2,2,2,2),splat(77));
+        let y = shr_words(add_wrap(add_wrap(blue,g),add_wrap(red,splat(128))),8);
+        let mask = lane(3,255);
+        return pack_sat(or_bits(and_bits(y,xor_bits(splat(65535),mask)),and_bits(p,mask)));
+    }
+}
+
+// A BGR24 row can have padding. Its slice excludes those bytes.
+fn grayscale24(row:[]mut u8, weights:[]u8) {
+    let channels = array_len(weights);
+    assert(channels == 3 && array_len(row)%channels == 0);
     var p = 0;
     while p < array_len(row) {
         var sum = 128;
-        for c in 0..array_len(BGR_WEIGHTS) {
-            sum += row[p+c] * BGR_WEIGHTS[c];
+        for c in 0..channels {
+            sum += row[p+c] * weights[c];
         }
         let gray = sum >> 8;
         row[p] = gray;
@@ -52,9 +82,12 @@ fn filter(file:[]mut u8)->bool {
     let declared = le32(header,20);
     if declared != 0 && declared != length { return false; }
     let pixels = byte_slice(file,offset,offset+length);
+    if channels == 4 { return bgrx_gray(pixels,length) == 0; }
+    // Borrow a single read-only view for every row in this image.
+    let weights = BGR_WEIGHTS;
     for y in 0..rows {
         let start = y*stride;
-        grayscale(byte_slice(pixels,start,start+rowBytes),channels);
+        grayscale24(byte_slice(pixels,start,start+rowBytes),weights);
     }
     return true;
 }
@@ -64,13 +97,13 @@ fn filter(file:[]mut u8)->bool {
 fn main() {
     if arg_count() == 0 {
         let stream = stdin_bytes();
-        assert(filter(stream));
+        if !filter(stream) { eprint("invalid or unsupported BMP"); exit(2); }
         write_bytes(stream);
         return;
     }
-    if arg_count() != 2 { print("expected input and output paths"); return; }
+    if arg_count() != 2 { eprint("expected input and output paths"); exit(2); }
     let file = read_bytes(arg_text(0));
-    if !filter(file) { print("invalid or unsupported BMP"); return; }
-    if !write_bytes_new(arg_text(1),file) { print("destination exists"); return; }
+    if !filter(file) { eprint("invalid or unsupported BMP"); exit(2); }
+    if !write_bytes_new(arg_text(1),file) { eprint("destination exists"); exit(2); }
     print(array_len(file));
 }

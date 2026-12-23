@@ -1,7 +1,16 @@
-// A small source-to-GIR compiler using only public Gyeol. The entry
-// function is main. All functions take and return one signed word.
-// A guard returns immediately, leaving a fall-through block for the rest.
+// Translate a small integer language to GIR1 using public Gyeol.
+// Token spans always refer to bytes in the original file.
 struct Token { text:str, start,end:i64 }
+struct Function { target:str, arity:i64 }
+struct Local { value:i64, mutable,buffer:bool }
+struct Expr { end,top,value:i64 }
+struct Position { top,block:i64 }
+struct Loop { header,exit,first,locals,variables,buffers:i64 }
+
+fn fail(t:Token,reason:str) {
+    eprint(str_join("","[",int_text(t.start),",",int_text(t.end),") ",reason));
+    exit(2);
+}
 
 fn digit(c:i64)->bool { return c>='0' && c<='9'; }
 fn letter(c:i64)->bool {
@@ -9,10 +18,12 @@ fn letter(c:i64)->bool {
 }
 fn name(t:Token)->bool {
     let s=t.text;
-    return s!="" && letter(codepoint_at(s,0)) && s!="fn" && s!="let" && s!="if" && s!="return";
+    return s!="" && letter(codepoint_at(s,0)) && s!="fn" && s!="let" &&
+        s!="var" && s!="if" && s!="while" && s!="return" && s!="use" && s!="bytes";
 }
-fn scan(src:[]u8, from:i64)->Token {
-    var p=from;
+
+fn tokenize(src:[]u8,tokens:mut vec[Token]) {
+    var p=0;
     let n=array_len(src);
     while p<n {
         let c=src[p];
@@ -28,183 +39,427 @@ fn scan(src:[]u8, from:i64)->Token {
         } else if digit(c) {
             while p<n && digit(src[p]) {p+=1;}
         }
-        builder word;
-        for i in start..p { append(word,char_text(src[i])); }
-        return Token(finish(word),start,p);
+        if c>=128 {fail(Token("",start,p),"expected ASCII outside a comment");}
+        tokens+=Token(bytes_text(byte_slice(src,start,p)),start,p);
     }
-    return Token("",n,n);
+    tokens+=Token("",n,n);
 }
-fn fail(t:Token, reason:str)->bool {
-    print(str_join("","[",int_text(t.start),",",int_text(t.end),") ",reason));
-    return false;
+
+// GIR names the exit before the loop body. Count blocks once, keeping
+// the opening statement of every nested region. Guards add two blocks.
+fn layout(tokens:vec[Token],body:i64,widths:mut map[i64,i64])->i64 {
+    vec heads;
+    vec starts;
+    var blocks=0;
+    var p=body;
+    while true {
+        let t=tokens[p];
+        let s=t.text;
+        if s=="" {fail(t,"missing }");}
+        if s=="while" {heads+=p;starts+=blocks;blocks+=3;}
+        if s=="if" {heads+=0;starts+=blocks;blocks+=2;}
+        if s=="}" {
+            if vec_len(heads)==0 {return p+1;}
+            let head=vec_pop(heads);
+            let start=vec_pop(starts);
+            if head!=0 {widths[head]=blocks-start;}
+        }
+        p+=1;
+    }
+    return p;
 }
-fn mark(t:Token, op:str)->str {
-    return str_join("","at 1 ",int_text(t.start)," ",int_text(t.end),"\n",op," i64");
+
+// Collect signatures before emitting bodies. A use declaration names
+// a Gyeol export resolved and independently checked by build-many.
+fn collect(tokens:vec[Token],funcs:mut map[str,Function],
+           offsets:mut vec[i64],widths:mut map[i64,i64]) {
+    offsets+=0;
+    var p=0;
+    while tokens[p].text!="" {
+        let first=p;
+        let imported=tokens[p].text=="use";
+        if !imported && tokens[p].text!="fn" {fail(tokens[p],"expected fn or use");}
+        let id=tokens[p+1];
+        if !name(id) || map_has(funcs,id.text) || (imported && id.text=="main") {
+            fail(id,"expected a new function name");
+        }
+        p+=2;
+        if tokens[p].text!="(" {fail(tokens[p],"expected (");}
+        p+=1;
+        map seen:str;
+        if tokens[p].text!=")" {
+            while true {
+                let param=tokens[p];
+                if !name(param) || map_has(seen,param.text) {fail(param,"expected a new parameter");}
+                seen[param.text]=1;
+                p+=1;
+                if tokens[p].text!="," {break;}
+                p+=1;
+            }
+        }
+        if tokens[p].text!=")" {fail(tokens[p],"expected )");}
+        p+=1;
+        let arity=map_len(seen);
+        if imported {
+            if tokens[p].text!=";" {fail(tokens[p],"expected ;");}
+            funcs[id.text]=Function(id.text,arity);
+            p+=1;
+        } else {
+            if tokens[p].text!="{" {fail(tokens[p],"expected {");}
+            if id.text=="main" {
+                offsets[0]=first;
+                funcs[id.text]=Function("0",arity);
+            } else {
+                funcs[id.text]=Function(int_text(vec_len(offsets)),arity);
+                offsets+=first;
+            }
+            p=layout(tokens,p+1,widths);
+        }
+    }
+    if !map_has(funcs,"main") {fail(tokens[0],"expected a main function");}
 }
+
+fn mark(out:mut builder,t:Token,op:str) {
+    append(out,str_join("","at 1 ",int_text(t.start)," ",int_text(t.end),"\n",op));
+}
+fn number(out:mut builder,n:i64) {
+    append(out," ");append(out,int_text(n));
+}
+fn block(out:mut builder,id:i64) {
+    append(out,"bb");number(out,id);append(out," 0\n");
+}
+
 fn rank(op:str)->i64 {
-    if op=="*" || op=="/" {return 3;}
+    if op=="u-" {return 4;}
+    if op=="*" || op=="/" || op=="%" {return 3;}
     if op=="+" || op=="-" {return 2;}
     if op=="<" || op==">" {return 1;}
     return 0;
 }
 fn opcode(op:str)->str {
+    if op=="u-" {return "neg";}
     if op=="+" {return "add";}
     if op=="-" {return "sub";}
     if op=="*" {return "mul";}
     if op=="/" {return "div";}
+    if op=="%" {return "rem";}
     if op=="<" {return "lt";}
-    assert(op==">");
     return "gt";
 }
 
-fn translate(src:[]u8, path:str)->bool {
-    // Collect declarations before lowering bodies. Forward calls and
-    // the position of main in the file do not affect resolution.
-    vec tokens:Token;
-    vec offsets;
-    offsets+=0;
-    map funcs:str;
-    var pos=0;
-    while true {
-        let t=scan(src,pos);
-        tokens+=t;
-        if t.text=="" {break;}
-        pos=t.end;
-        if t.text=="fn" {
-            let id=scan(src,pos);
-            if !name(id) || map_has(funcs,id.text) {return fail(id,"expected a new function name");}
-            if id.text=="main" {
-                funcs[id.text]=0;
-                offsets[0]=vec_len(tokens)-1;
-            } else {
-                funcs[id.text]=vec_len(offsets);
-                offsets+=vec_len(tokens)-1;
-            }
-        }
+// Accumulate toward the negative limit so INT64_MIN is representable.
+fn integer(src:[]u8,t:Token,negative:bool)->i64 {
+    var x=0;
+    var limit=-9223372036854775807;
+    if negative {limit=-9223372036854775808;}
+    for i in t.start..t.end {
+        let d=src[i]-'0';
+        if x<(limit+d)/10 {fail(t,"integer overflow");}
+        x=x*10-d;
     }
-    if tokens[0].text!="fn" || !map_has(funcs,"main") {return fail(tokens[0],"expected functions including main");}
+    if negative {return x;}
+    return -x;
+}
 
-    builder output;
-    append(output,"gir1\n");
-    var value=0;
-    var block=0;
-    for f in 0..vec_len(offsets) {
-        var p=offsets[f];
-        if p+5>=vec_len(tokens) || tokens[p+2].text!="(" || !name(tokens[p+3]) ||
-           tokens[p+4].text!=")" || tokens[p+5].text!="{" {return fail(tokens[p+1],"expected (parameter) {");}
-        map locals:str;
-        value+=1;
-        locals[tokens[p+3].text]=value;
-        append(output,str_join("","fn ",int_text(f)," i64\nbb ",int_text(block)," 1 ",int_text(value)," i64\n"));
-        p+=6;
-        var guarded=false;
-        while true {
-            let stmt=tokens[p];
-            let kind=stmt.text;
-            if guarded && kind!="return" {return fail(stmt,"expected return inside guard");}
-            var binding="";
-            if kind=="let" {
-                if p+2>=vec_len(tokens) || !name(tokens[p+1]) || tokens[p+2].text!="=" {
-                    return fail(stmt,"expected let name = expression;");
-                }
-                binding=tokens[p+1].text;
-                if map_has(locals,binding) {return fail(tokens[p+1],"duplicate binding");}
-                p+=2;
-            } else if kind!="return" && kind!="if" {return fail(stmt,"expected let, if or return");}
-            p+=1;
+fn reduce(out:mut builder,t:Token,values:mut vec[i64],dest:i64) {
+    let rhs=vec_pop(values);
+    mark(out,t,opcode(t.text));append(out," i64");number(out,dest);
+    if t.text!="u-" {number(out,vec_pop(values));}
+    number(out,rhs);append(out,"\n");values+=dest;
+}
 
-            // Reduce operators in precedence order. A parenthesis or a
-            // pending call delimits a group. No expression consumes the
-            // host call stack, even with deeply nested parentheses.
-            vec pending:Token;
-            vec values;
-            var operand=true;
-            while true {
-                let t=tokens[p];
-                let s=t.text;
-                if operand {
-                    if s=="(" {pending+=t;p+=1;continue;}
-                    if name(t) && tokens[p+1].text=="(" {
-                        if !map_has(funcs,s) {return fail(t,"unknown function");}
-                        pending+=t;
-                        p+=2;
-                        continue;
-                    }
-                    if s!="" && digit(src[t.start]) {
-                        var x=0;
-                        for i in t.start..t.end {
-                            let d=src[i]-'0';
-                            if x>(9223372036854775807-d)/10 {return fail(t,"integer overflow");}
-                            x=x*10+d;
-                        }
-                        value+=1;
-                        append(output,str_join(" ",mark(t,"imm"),int_text(value),int_text(x)));
-                        append(output,"\n");
-                        values+=value;
-                    } else {
-                        if !map_has(locals,s) {return fail(t,"expected an integer or a bound variable");}
-                        values+=locals[s];
-                    }
-                    operand=false;
-                    p+=1;
-                    continue;
-                }
-                let order=rank(s);
-                while vec_len(pending)>0 {
-                    let top=pending[vec_len(pending)-1];
-                    let priority=rank(top.text);
-                    if priority==0 || priority<order {break;}
-                    _=vec_pop(pending);
-                    let rhs=vec_pop(values);
-                    let lhs=vec_pop(values);
-                    value+=1;
-                    append(output,str_join(" ",mark(top,opcode(top.text)),int_text(value),int_text(lhs),int_text(rhs)));
-                    append(output,"\n");
-                    values+=value;
-                }
-                if order>0 {pending+=t;operand=true;p+=1;continue;}
-                if s!=")" {break;}
-                if vec_len(pending)==0 {return fail(t,"unmatched )");}
-                let group=vec_pop(pending);
-                if group.text!="(" {
-                    let arg=vec_pop(values);
-                    value+=1;
-                    append(output,str_join(" ",mark(group,"call"),int_text(value),int_text(funcs[group.text]),"1",int_text(arg)));
-                    append(output,"\n");
-                    values+=value;
-                }
-                p+=1;
+fn local(locals:map[str,Local],t:Token)->Local {
+    if !map_has(locals,t.text) || locals[t.text].value==0 {fail(t,"unknown binding");}
+    return locals[t.text];
+}
+
+fn emit_call(out:mut builder,t:Token,f:Function,values:mut vec[i64],base:i64,dest:i64) {
+    let count=vec_len(values)-base;
+    if count!=f.arity {fail(t,"wrong argument count");}
+    mark(out,t,"call i64");number(out,dest);append(out," ");append(out,f.target);number(out,count);
+    for i in base..vec_len(values) {number(out,values[i]);}
+    append(out,"\n");
+    while vec_len(values)>base {_=vec_pop(values);}
+    values+=dest;
+}
+
+// Operator and argument stacks keep nesting independent of the native
+// stack. Each group owns exactly the values above its saved base.
+fn expression(src:[]u8,tokens:vec[Token],start:i64,first:i64,funcs:map[str,Function],
+              locals:map[str,Local],out:mut builder)->Expr {
+    vec pending:Token;
+    vec bases;
+    vec arrays;
+    vec values;
+    var operand=true;
+    var top=first;
+    var p=start;
+    while true {
+        let t=tokens[p];
+        let s=t.text;
+        if operand {
+            if s=="(" {
+                pending+=t;bases+=vec_len(values);arrays+=0;p+=1;continue;
             }
-            if vec_len(pending)!=0 {return fail(tokens[p],"missing )");}
-            let result=values[0];
-            if kind=="if" {
-                if tokens[p].text!="{" {return fail(tokens[p],"expected {");}
-                append(output,str_join(" ",mark(stmt,"br"),int_text(result),int_text(block+1),"0",int_text(block+2),"0"));
-                block+=1;
-                append(output,str_join("","\nbb ",int_text(block)," 0\n"));
-                guarded=true;
-                p+=1;
+            if name(t) && (tokens[p+1].text=="(" || tokens[p+1].text=="[") {
+                let call=tokens[p+1].text=="(";
+                var handle=0;
+                if call {
+                    if !map_has(funcs,s) {fail(t,"unknown function");}
+                    if tokens[p+2].text==")" {operand=false;}
+                } else {
+                    let item=local(locals,t);
+                    if !item.buffer {fail(t,"expected a byte buffer");}
+                    handle=item.value;
+                }
+                pending+=t;bases+=vec_len(values);arrays+=handle;p+=2;
                 continue;
             }
-            if tokens[p].text!=";" {return fail(tokens[p],"expected ;");}
-            p+=1;
-            if kind=="let" {locals[binding]=result;continue;}
-            append(output,str_join("",mark(stmt,"ret")," ",int_text(result),"\n"));
-            if tokens[p].text!="}" {return fail(tokens[p],"expected } after return");}
-            p+=1;
-            block+=1;
-            if !guarded {break;}
-            guarded=false;
-            append(output,str_join("","bb ",int_text(block)," 0\n"));
+            if s=="-" && (tokens[p+1].text=="" || !digit(src[tokens[p+1].start])) {
+                pending+=Token("u-",t.start,t.end);p+=1;continue;
+            }
+            if s=="-" || (s!="" && digit(src[t.start])) {
+                if s=="-" {p+=1;}
+                let literal=tokens[p];
+                let n=integer(src,literal,s=="-");
+                top+=1;
+                mark(out,literal,"imm i64");number(out,top);number(out,n);append(out,"\n");
+                values+=top;
+            } else {
+                if !name(t) {fail(t,"expected an integer, name or (");}
+                let item=local(locals,t);
+                if item.buffer {fail(t,"expected a buffer index");}
+                values+=item.value;
+            }
+            operand=false;p+=1;continue;
         }
-        if tokens[p].text!="" && tokens[p].text!="fn" {return fail(tokens[p],"expected fn");}
-        append(output,"end\n");
+        let order=rank(s);
+        while vec_len(pending)>0 {
+            let op=pending[vec_len(pending)-1];
+            if rank(op.text)==0 || rank(op.text)<order {break;}
+            top+=1;
+            reduce(out,vec_pop(pending),values,top);
+        }
+        if order>0 {pending+=t;operand=true;p+=1;continue;}
+        if vec_len(pending)==0 {break;}
+        let group=pending[vec_len(pending)-1];
+        if s=="," && group.text!="(" && arrays[vec_len(arrays)-1]==0 {
+            operand=true;p+=1;continue;
+        }
+        let handle=vec_pop(arrays);
+        if (handle==0 && s!=")") || (handle!=0 && s!="]") {fail(t,"unclosed group");}
+        _=vec_pop(pending);
+        let base=vec_pop(bases);
+        if handle!=0 {
+            let index=vec_pop(values);
+            top+=1;
+            mark(out,group,"ld u8");number(out,top);number(out,handle);number(out,index);append(out,"\n");
+            mark(out,group,"to_i64 u8");number(out,top+1);number(out,top);append(out,"\n");
+            top+=1;values+=top;
+        } else if group.text!="(" {
+            top+=1;
+            emit_call(out,group,funcs[group.text],values,base,top);
+        }
+        p+=1;
     }
-    if !write_file_new(path,finish(output)) {print("destination exists");return false;}
-    return true;
+    return Expr(p,top,values[0]);
+}
+
+// Feed every live var into a loop header. Its block arguments dominate
+// the exit and hold exactly the values from the last, false test.
+fn jump(out:mut builder,t:Token,target:i64,vars:vec[str],locals:map[str,Local],n:i64) {
+    mark(out,t,"jmp");number(out,target);number(out,n);
+    for i in 0..n {number(out,locals[vars[i]].value);}
+    append(out,"\n");
+}
+fn bind_header(locals:mut map[str,Local],vars:vec[str],first:i64) {
+    for i in 0..vec_len(vars) {locals[vars[i]]=Local(first+i,true,false);}
+}
+fn begin_loop(out:mut builder,t:Token,loop:Loop,locals:mut map[str,Local],vars:vec[str]) {
+    jump(out,t,loop.header,vars,locals,loop.variables);
+    append(out,"loop");number(out,loop.header);number(out,loop.exit);number(out,loop.variables);
+    for i in 0..loop.variables {number(out,loop.first+i);append(out," i64");}
+    append(out,"\n");
+    bind_header(locals,vars,loop.first);
+}
+// Only buffers own regions. A return never scans ordinary bindings.
+// Each loop saves the number that existed before entering its body.
+fn release(out:mut builder,buffers:vec[i64],start:i64) {
+    for i in start..vec_len(buffers) {
+        append(out,"free ptr");number(out,buffers[i]);append(out,"\n");
+    }
+}
+fn end_loop(out:mut builder,t:Token,loop:Loop,locals:mut map[str,Local],
+            names:mut vec[str],vars:mut vec[str],buffers:mut vec[i64]) {
+    release(out,buffers,loop.buffers);
+    while vec_len(buffers)>loop.buffers {_=vec_pop(buffers);}
+    while vec_len(names)>loop.locals {locals[vec_pop(names)]=Local(0,false,false);}
+    while vec_len(vars)>loop.variables {_=vec_pop(vars);}
+    jump(out,t,loop.header,vars,locals,loop.variables);
+    block(out,loop.exit);
+    bind_header(locals,vars,loop.first);
+}
+
+fn branch(out:mut builder,t:Token,test:i64,yes:i64,no:i64) {
+    mark(out,t,"br i64");number(out,test);number(out,yes);append(out," 0");number(out,no);append(out," 0\n");
+    block(out,yes);
+}
+fn return_word(out:mut builder,t:Token,value:i64,buffers:vec[i64]) {
+    release(out,buffers,0);
+    mark(out,t,"ret i64");number(out,value);append(out,"\n");
+}
+
+fn store(out:mut builder,t:Token,handle:i64,index:i64,rhs:Expr)->i64 {
+    let dest=rhs.top+1;
+    mark(out,t,"to_u8 i64");number(out,dest);number(out,rhs.value);append(out,"\n");
+    mark(out,t,"st u8");number(out,handle);number(out,index);number(out,dest);append(out,"\n");
+    return dest;
+}
+
+fn bind(tokens:vec[Token],stmt:i64,rhs:Expr,out:mut builder,locals:mut map[str,Local],
+        names:mut vec[str],vars:mut vec[str],buffer:bool)->i64 {
+    let kind=tokens[stmt].text;
+    let key=tokens[stmt+1].text;
+    var value=rhs.value;
+    if buffer {
+        value=rhs.top+1;
+        mark(out,tokens[stmt+3],"alloc ptr");number(out,value);number(out,rhs.value);append(out,"\n");
+    }
+    locals[key]=Local(value,kind=="var",buffer);
+    names+=key;
+    if kind=="var" {vars+=key;}
+    return max(rhs.top,value);
+}
+
+fn assignment(src:[]u8,tokens:vec[Token],start:i64,top:i64,funcs:map[str,Function],
+              locals:mut map[str,Local],out:mut builder)->Expr {
+    let t=tokens[start];
+    let item=local(locals,t);
+    var p=start+1;
+    var id=top;
+    var index=0;
+    if item.buffer {
+        if tokens[p].text!="[" {fail(t,"expected a buffer index");}
+        let offset=expression(src,tokens,p+1,id,funcs,locals,out);
+        index=offset.value;id=offset.top;p=offset.end;
+        if tokens[p].text!="]" {fail(tokens[p],"expected ]");}
+        p+=1;
+    } else if !item.mutable {fail(t,"immutable binding");}
+    if tokens[p].text!="=" {fail(tokens[p],"expected =");}
+    let rhs=expression(src,tokens,p+1,id,funcs,locals,out);
+    if item.buffer {return Expr(rhs.end,store(out,t,item.value,index,rhs),0);}
+    locals[t.text]=Local(rhs.value,true,false);
+    return rhs;
+}
+
+fn function(src:[]u8,tokens:vec[Token],start:i64,at:Position,funcs:map[str,Function],
+            widths:map[i64,i64],out:mut builder)->Position {
+    map locals:str,Local;
+    vec vars:str;
+    vec names:str;
+    vec buffers;
+    vec loops:Loop;
+    let f=funcs[tokens[start+1].text];
+    var top=at.top;
+    var current=at.block;
+    append(out,str_join("","fn ",f.target," i64\nbb ",int_text(current)));
+    number(out,f.arity);
+    var p=start+3;
+    for i in 0..f.arity {
+        if i>0 {p+=1;}
+        top+=1;
+        locals[tokens[p].text]=Local(top,false,false);
+        number(out,top);append(out," i64");p+=1;
+    }
+    append(out,"\n");
+    p+=2;
+    var guarded=false;
+    while true {
+        let t=tokens[p];
+        let kind=t.text;
+        if guarded && kind!="return" {fail(t,"expected return inside guard");}
+        if kind=="return" {
+            let rhs=expression(src,tokens,p+1,top,funcs,locals,out);
+            top=rhs.top;p=rhs.end;
+            if tokens[p].text!=";" {fail(tokens[p],"expected ;");}
+            return_word(out,t,rhs.value,buffers);
+            p+=1;
+            if tokens[p].text!="}" {fail(tokens[p],"expected } after return");}
+            p+=1;
+            current+=1;
+            if !guarded {
+                if vec_len(loops)!=0 {fail(t,"use a guarded return inside a loop");}
+                break;
+            }
+            guarded=false;block(out,current);continue;
+        }
+        if kind=="}" {
+            if vec_len(loops)==0 {fail(t,"expected a final return");}
+            let loop=vec_pop(loops);
+            end_loop(out,t,loop,locals,names,vars,buffers);
+            current=loop.exit;p+=1;continue;
+        }
+        if kind=="if" || kind=="while" {
+            var no=current+2;
+            if kind=="while" {
+                no=current+widths[p];
+                let loop=Loop(current+1,no,top+1,vec_len(names),vec_len(vars),vec_len(buffers));
+                begin_loop(out,t,loop,locals,vars);
+                loops+=loop;top+=loop.variables;current+=1;
+            } else {guarded=true;}
+            let test=expression(src,tokens,p+1,top,funcs,locals,out);
+            top=test.top;p=test.end;
+            if tokens[p].text!="{" {fail(tokens[p],"expected {");}
+            current+=1;branch(out,t,test.value,current,no);
+            p+=1;continue;
+        }
+        if kind=="let" || kind=="var" {
+            let id=tokens[p+1];
+            if !name(id) || tokens[p+2].text!="=" {fail(t,"expected a binding");}
+            if map_has(locals,id.text) && locals[id.text].value!=0 {fail(id,"duplicate binding");}
+            let startValue=p+3;
+            let buffer=tokens[startValue].text=="bytes";
+            var from=startValue;
+            if buffer {
+                if kind!="let" || tokens[from+1].text!="(" {fail(tokens[from],"expected let name = bytes(size)");}
+                from+=2;
+            }
+            let rhs=expression(src,tokens,from,top,funcs,locals,out);
+            top=bind(tokens,p,rhs,out,locals,names,vars,buffer);
+            p=rhs.end;
+            if buffer {
+                buffers+=top;
+                if tokens[p].text!=")" {fail(tokens[p],"expected )");}
+                p+=1;
+            }
+        } else if name(t) {
+            let changed=assignment(src,tokens,p,top,funcs,locals,out);
+            top=changed.top;p=changed.end;
+        } else {fail(t,"expected a statement");}
+        if tokens[p].text!=";" {fail(tokens[p],"expected ;");}
+        p+=1;
+    }
+    append(out,"end\n");
+    return Position(top,current);
+}
+
+fn translate(src:[]u8,path:str) {
+    vec tokens:Token;
+    vec offsets;
+    map funcs:str,Function;
+    map widths;
+    tokenize(src,tokens);
+    collect(tokens,funcs,offsets,widths);
+    builder output;
+    append(output,"gir1\n");
+    var at=Position(0,0);
+    for f in 0..vec_len(offsets) {
+        at=function(src,tokens,offsets[f],at,funcs,widths,output);
+    }
+    if !write_file_new(path,finish(output)) {eprint("destination exists");exit(2);}
 }
 
 fn main() {
-    assert(arg_count()==2);
-    assert(translate(read_bytes(arg_text(0)),arg_text(1)));
+    if arg_count()!=2 {eprint("expected input and output paths");exit(2);}
+    translate(read_bytes(arg_text(0)),arg_text(1));
 }

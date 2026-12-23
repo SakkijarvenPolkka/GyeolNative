@@ -120,20 +120,25 @@ fn assignment() -> i64 {
         if lookup_constant(name) >= 0 { return fail_at(304, name); }
         return fail_at(303, name);
     }
+    if collection_owner(get(binding(slot)+1)) {
+        _ = ir_effect(name);
+        let write:i64 = owner_write(slot,name);
+        if write < 0 { return write; }
+        return owner_update(slot,name);
+    }
     _ = life_write(slot);
     if byte_slice(get(binding(slot)+1)) {
         if get(binding(slot)+1) != K_MUT_BYTES || tk(name+1) != 91 { return fail_at(304,name); }
         return byte_store(slot,name);
     }
-    if collection_owner(get(binding(slot)+1)) || tk(name+1)==46 || tk(name+1)==91 { _ = ir_effect(name); }
-    if collection_owner(get(binding(slot) + 1)) { return owner_update(slot, name); }
+    if tk(name+1)==46 || tk(name+1)==91 { _ = ir_effect(name); }
     let ty:i64 = get(binding(slot)+1);
     if tk(name+1) == 91 && !array_kind(ty) && !record_array(ty) { return mismatch(name+1,-1,ty,0); }
     if get(binding(slot)+2) == 0 { return fail_at(304,name); }
     if tk(name+1) == 46 {
         _ = advance();
         _ = move_word(0,local_place(slot),true);
-        return edit_field(ty,0,-1);
+        return edit_field(ty,0,-1,false);
     }
     if tk(name+1) == 91 {
         if record_array(ty) { return store_record(name,slot); }
@@ -175,12 +180,13 @@ fn statement() -> i64 {
             if word_is(name, 18) { return loop_jump(C_BREAK_HEAD); }
             if word_is(name, 19) { return loop_jump(C_CONTINUE_HEAD); }
         }
-        if next == 1 && (word_is(name,97) || word_is(name,115) || word_is(name,116)) {
-            _ = ir_effect(name);
+        if next == 1 {
+            let owner:i64 = owner_kind(name);
+            if owner != 0 {
+                _ = ir_effect(name);
+                return owner_binding(owner);
+            }
         }
-        if next == 1 && word_is(name, 97) { return owner_binding(4096); }
-        if next == 1 && word_is(name, 115) { return owner_binding(4098); }
-        if next == 1 && word_is(name, 116) { return owner_binding(4099); }
         if next == 1 && word_is(name, 20) { return range_loop(); }
         if tail_value(name) { return return_value(true); }
         if next == 40 || (next == 46 && tk(name+3) == 40) { _ = ir_effect(name); }
@@ -279,6 +285,10 @@ fn lower(id: i64) -> i64 {
         let pair:i64 = formal(base, i);
         let slot: i64 = declare(get(pair), get(pair + 1), 0);
         if slot < 0 { return slot; }
+        if owner_type(get(pair+1)) {
+            let status:i64 = bind_borrow(slot,get(pair+1),get(pair));
+            if status < 0 { return status; }
+        }
         if i >= 4 {
             // Read the private home words before calling user code.
             if get(base+1) <= 8 {

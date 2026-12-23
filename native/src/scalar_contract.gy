@@ -11,7 +11,7 @@ const SC_RETURN = 3;
 const SC_CASES = 65536;
 
 fn sc_operator(op:i64)->bool {
-    return op == IR_ADD || op == IR_SUB || op == IR_MUL ||
+    return ir_extreme(op) || op == IR_ADD || op == IR_SUB || op == IR_MUL ||
            op == IR_AND || op == IR_OR || op == IR_XOR;
 }
 fn sc_signature(id:i64,row:i64)->i64 {
@@ -30,18 +30,19 @@ fn sc_signature(id:i64,row:i64)->i64 {
     _ = put(row+OBJ_BODY,get(base+3));
     let ranges:i64 = get(row+OBJ_RANGES);
     if spec != 0 && ranges != (1 << n)-1 { return fail_at(353,spec); }
+    if spec == 0 { return 0; }
     var i:i64 = 0;
     var cases:i64 = 1;
     while i < n {
-        if (ranges & (1 << i)) != 0 {
-            let hi:i64 = get(row+OBJ_RANGE_HIGH+i);
-            if hi > 65535 { return fail_at(353,get(formal(base,i))); }
-            let width:i64 = hi-get(row+OBJ_RANGE_LOW+i)+1;
-            cases = cases*width;
-        }
+        let span:i64 = get(row+OBJ_RANGE_HIGH+i)-get(row+OBJ_RANGE_LOW+i);
+        // Endpoints are ordered. A negative difference represents an
+        // unsigned span above INT64_MAX. Never wrap an oversized domain
+        // into the finite verification budget. Saturate only the count.
+        if span < 0 || span >= 9223372036854775807/cases {
+            cases = 9223372036854775807;
+        } else { cases = cases*(span+1); }
         i = i+1;
     }
-    if spec == 0 { return 0; }
     let size:i64 = sp_count(get(row+SP_FIELDS));
     i = 0;
     while i < size {
@@ -68,15 +69,19 @@ fn sc_argument(row:i64,index:i64,site:i64)->i64 {
     return assertion_guard(x64_le(0,4),site);
 }
 
-// Both native callers have captured the argument before this test.
+// Both adapters have captured the original value. Compute (x-lo)
+// modulo 2^64, compare against the unsigned distance to hi and branch
+// with JBE. R10 is volatile and carries no argument in either adapter.
+fn sc_bound(group:i64,n:i64)->i64 {
+    if x64_wide(n) { return x64_alu(group,0,n); }
+    _ = x64_movabs(10,n);
+    if group == 5 { return x64_rr(41,0,10); }
+    return x64_rr(57,0,10);
+}
 fn sc_test(row:i64,index:i64)->i64 {
     let low:i64 = get(row+OBJ_RANGE_LOW+index);
-    _ = x64_byte(72);
-    _ = x64_byte(45);
-    _ = x64_le(low,4);
-    _ = x64_byte(72);
-    _ = x64_byte(61);
-    return x64_le(get(row+OBJ_RANGE_HIGH+index)-low,4);
+    if low != 0 { _ = sc_bound(5,low); }
+    return sc_bound(7,get(row+OBJ_RANGE_HIGH+index)-low);
 }
 
 fn sc_body(id:i64)->i64 {
@@ -191,7 +196,8 @@ fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
             let prior:i64 = get(sc_slot(v.src)+1);
             if prior >= 0 { origin = prior; }
         } else {
-            if v.kind < MD_WIDE+MD_ADD || v.kind > MD_WIDE+MD_XOR { return false; }
+            if (v.kind < MD_WIDE+MD_ADD || v.kind > MD_WIDE+MD_XOR) &&
+               v.kind != MD_WIDE+MD_CMOVL && v.kind != MD_WIDE+MD_CMOVG { return false; }
             let lhs:i64 = get(sc_slot(v.dst));
             if lhs < 0 { return false; }
             if arithmetic { value = sv_make(v.kind,lhs,rhs); }

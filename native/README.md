@@ -1,13 +1,16 @@
 # Gyeol · An independent low-level language for x86-64
 
-**0.2.0-preview.27-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.28-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language for x86-64. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
 
-Preview 27 includes [a small compiler](examples/frontend.gy) written
-in public Gyeol. It translates variables, calls and conditional returns
-to GIR. [Compile the example](docs/changes.md#try-the-complete-path)
-from `src/app.lang` to `build/app.gir` and run it on either target.
+[The small compiler](examples/frontend.gy) uses public Gyeol to turn
+functions, loops, byte buffers and checked calls into GIR1. Its helpers
+borrow vectors, maps and builders. [Run the complete example](docs/changes.md#try-the-complete-path)
+to adjust a 256-byte image ramp with [a verified function](examples/brightness.gy).
+The checker compares all 65,536 byte and adjustment pairs with the
+formula and enforces a separate instruction budget.
+
 The seed, compiler and generated applications run without an external
 language runtime. Windows uses OS APIs and Linux uses direct system calls.
 The [native dependency tests](tests/runtime_deps.py) check both formats.
@@ -57,15 +60,16 @@ and writes the complete result to stdout.
 
 Shell redirection can replace an existing file. Use the two-path form
 for exclusive creation. In that mode the program prints the number of
-bytes written on success. It prints
-`invalid or unsupported BMP` on a format error or `destination exists`
-on a collision. Both cases leave the source and destination untouched.
+bytes written on success. Invalid data and name collisions produce
+a diagnostic on standard error and exit status 2. They leave the source
+and destination untouched. The 32-bit path calls a checked `u8x4`
+kernel. The 24-bit path excludes row padding before conversion.
 The [format checks](tests/binary.py) compare every output byte, including
 row padding, a fourth channel, optional metadata and trailing bytes.
 
 ## Try two independent failures
 
-The program you just ran calls an ordinary integer function.
+Use [affine.gy](examples/affine.gy) to try an arithmetic error and a machine budget error.
 
 ~~~gy
 @spec { result: add(mul(x0, x1), x2) }
@@ -92,7 +96,7 @@ cc=./build/gyeol-linux-x64
 1. In a copy, change `return product + bias` to `return product - bias` and run `check` on that copy. The checker reports `S324 spec_mismatch` at the subtraction. For inputs `[0, 0, 1]` the reference returns 1 and the decoded code returns -1.
 2. Restore the addition. Change `max_bytes` to 10. The arithmetic is unchanged, but the emitted symbol occupies 11 bytes and the compiler rejects it.
 
-The signed argument ranges are inclusive. A scalar `@spec` checks at most 65,536 tuples. A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Signed offset](examples/signed_offset.gy) demonstrates negative endpoints.
+The signed argument ranges are inclusive. A scalar `@spec` checks at most 65,536 tuples. A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Clamp offset](examples/clamp_offset.gy) exercises signed extrema and a domain crossing 2³². `max_instructions` bounds the physical instruction count, including RET.
 
 ## Use the same code in an application and a library
 

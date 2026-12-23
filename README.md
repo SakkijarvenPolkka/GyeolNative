@@ -1,36 +1,38 @@
 # 결 · Gyeol
 
-**0.2.0-preview.27-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.27-dev) · [MIT](LICENSE)
+**0.2.0-preview.28-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.28-dev) · [MIT](LICENSE)
 
 결은 독립적인 x86-64 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/SHA256SUMS)
 
-## 결로 만든 작은 컴파일러
+## 결로 만든 컴파일러와 검증한 함수 연결하기
 
-[frontend.gy](native/examples/frontend.gy)는 변수 바인딩, 함수 호출, 조건부 반환이 있는 작은 언어를 결의 중간 표현인 GIR1으로 번역합니다. 정의보다 앞에서 함수를 호출하거나 두 함수가 서로를 호출할 수 있습니다. 잘못된 이름이나 연산을 진단할 때는 원본 소스의 바이트 위치를 표시합니다.
+[결로 작성한 번역기](native/examples/frontend.gy)가 [밝기 조절 프로그램](native/examples/brightness.txt)을 GIR1으로 변환합니다. 프로그램은 반복문으로 0부터 255까지의 바이트를 채우고 각 값의 밝기를 조절한 뒤 합계를 구합니다. `use adjust(value,delta);`로 선언한 연산은 [계약이 있는 결 함수](native/examples/brightness.gy)와 연결합니다.
 
-[예제 입력](native/docs/changes.md#try-the-complete-path)을 `src/app.lang`으로 저장하고 `native` 디렉터리에서 다음 명령을 실행하세요. 입력값 `-22`에 대해 마지막 줄은 `42`를 출력합니다. `src`와 `build` 디렉터리가 있어야 합니다.
-
-~~~powershell
-.\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
-.\build\translate.exe src/app.lang build/app.gir
-.\build\gyeol.exe build build\app.gir -o build\app.exe
-.\build\app.exe -22
-~~~
+`native/`에서 실행하세요. 마지막 줄은 `32640`을 출력합니다. 인자를 `1`로 바꾸면 마지막 바이트는 255에 머무르고 합계는 `32895`가 됩니다. 다시 빌드할 때는 새 출력 이름을 사용하세요.
 
 ~~~sh
 ./build/gyeol-linux-x64 build examples/frontend.gy -o build/translate
-./build/translate src/app.lang build/app.gir
-./build/gyeol-linux-x64 build build/app.gir -o build/app
-./build/app -22
+./build/translate examples/brightness.txt build/ramp.gir
+./build/gyeol-linux-x64 build-many -o build/ramp build/ramp.gir examples/brightness.gy
+./build/ramp 0
 ~~~
 
-GIR1은 모듈당 최대 512개 기본 블록을 여러 함수가 나눠 씁니다. 재귀 호출이 스택 예산을 초과하면 `R004`로 중단합니다. [실행 검사](native/tests/frontend.py)에서 번역 결과와 직접 계산한 값을 대조합니다.
+~~~powershell
+.\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
+.\build\translate.exe examples/brightness.txt build/ramp.gir
+.\build\gyeol.exe build-many -o build\ramp.exe build\ramp.gir examples\brightness.gy
+.\build\ramp.exe 0
+~~~
+
+`@spec`은 바이트 256개와 밝기 변화량 −128부터 127까지의 모든 조합을 검사합니다. 원본을 복사한 뒤 `value+delta`를 `value-delta`로 바꾸면 `S324`와 함께 반례를 확인할 수 있습니다. 식을 원래대로 돌리고 `@machine_contract`의 `max_instructions`를 10에서 8로 줄여도 빌드가 실패합니다. 기계어를 독립적으로 해석해 센 명령어는 9개입니다. 이 검증은 연결한 함수 본문에만 적용됩니다.
+
+번역기는 `vec[T]`, `map[K,T]`, `builder`를 함수 호출 동안 빌려서 선언 수집과 구문 분석, 코드 생성을 나눕니다. `mut` 인자는 호출 중에 독점적으로 사용합니다. [실행 검사](native/tests/frontend.py)에서는 주석으로 크기를 늘리지 않은 30,643줄 입력을 번역하고 텍스트 GIR과 바이너리 GIB가 같은 실행 파일을 만드는지 확인합니다. AI 추론 토큰의 절감 효과는 아직 측정하지 않았습니다.
 
 ## 파일과 파이프 사용하기
 
@@ -51,7 +53,9 @@ GIR1은 모듈당 최대 512개 기본 블록을 여러 함수가 나눠 씁니�
 
 인자 없이 실행하면 `stdin_bytes()`로 끝까지 읽고 `write_bytes(file)`로 변환한 바이트만 내보냅니다. 셸의 `>`는 기존 파일을 덮어쓸 수 있으므로 새 파일 이름을 사용하세요. 파일 API는 각 디렉터리를 핸들로 열어 상위 경로, 절대 경로와 링크 경유를 막습니다.
 
-바이트 버퍼와 컬렉션은 필요할 때 운영체제에서 메모리를 더 받아 기존 뷰의 주소를 유지합니다. `const BGR_WEIGHTS: []u8 = [29,150,77];`처럼 선언한 표는 원소마다 1바이트를 씁니다. `const T = [...];`의 정수 표도 입력 토큰 범위까지 저장할 수 있습니다. [메모리 문서](native/docs/memory.md)에 남은 형식별 한도와 오류 처리를 정리했습니다.
+32비트 BMP는 검증한 커널로 처리하며 네 번째 바이트를 보존합니다. 24비트 BMP는 행 패딩을 건너뜁니다. 번역기와 필터는 잘못된 사용법과 입력 형식, 출력 이름 충돌을 `eprint`로 표준 오류에 알리고 `exit(2)`로 끝냅니다. 잘못된 이미지가 파이프로 들어오면 표준 출력은 비어 있습니다.
+
+바이트 버퍼와 컬렉션, 텍스트는 운영체제에서 메모리를 더 받아 성장합니다. `bytes_text(view)`는 UTF-8을 검사한 뒤 독립된 문자열로 복사합니다. `const BGR_WEIGHTS: []u8 = [29,150,77];`처럼 선언한 표는 원소마다 1바이트를 씁니다.
 
 [입출력·슬라이스·상수 표 검사](native/tests/binary.py) · [메모리와 한도](native/docs/memory.md) · [반복문 검사](native/tests/loops.py)
 
@@ -73,7 +77,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 26에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 27에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 
@@ -142,6 +146,8 @@ cc=./build/gyeol-linux-x64
 | 결로 작성한 작은 번역기와 원본 UTF-8 위치 추적 | [계약 번역기](native/examples/contract_compiler.gy) |
 
 ## 현재 범위
+
+GIR1의 블록·연산·값 표와 내부 호출의 인자 목록은 입력에 맞춰 커집니다. 문자열 하나의 길이는 최대 4,294,967,295바이트이며 구분자를 포함한 컴파일 입력 합계는 2,147,483,646바이트까지입니다. 일반 결 함수의 코드 한도는 함수당 64 KiB, 코드 섹션 전체 4 MiB입니다. [입력과 실행 파일의 제약](native/docs/selfhost.md#source-and-image-storage)과 [GIR1의 호출 규약](native/docs/target-v1.md)을 참고하세요.
 
 일반 정수 함수의 전수 검사는 분기·호출이 없는 순수 연산과 최대 65,536개 입력 조합을 지원합니다. SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
 

@@ -171,7 +171,7 @@ with two tie orders. An inexpensive lower bound can skip an alternative
 when no copies are needed. The cost includes any transfer to the return
 register. Instructions are decoded only after the selected schedule is
 emitted. The [GIR allocator](../src/gir_alloc.gy) retries without invariant
-motion if moving definitions caused spills or exhausted the spill area.
+motion if moving definitions caused spills.
 It restores the original intervals before retrying and reports the
 selected schedule's counters.
 
@@ -209,6 +209,14 @@ loop schedules, including headers. The site table has 8,192 slots and
 16 probes. An unresolved collision cannot select another site's plan.
 On overflow, omit the affected optimization. A failed speculative
 expansion that exceeds the code budget is rebuilt from the checked path.
+
+These scratch dimensions describe optional optimizations for ordinary
+`.gy` functions. The [GIR1 reader](target-v1.md) extends its tables by
+index. Each table has a disjoint address range. It materializes a page
+on first write and returns zero on an untouched read. The host releases
+extension pages between independent inputs. Spill placement reuses the
+lowest available slot via a minimum heap. The checked frame includes
+spill words and space for outgoing arguments.
 
 ## Reproduce
 

@@ -38,7 +38,7 @@ fn gx_trap_unless(cond:i64,service:i64,site:i64)->i64 {
 }
 // OS-backed byte regions. A pointer is an opaque generation and table offset,
 // never a raw address. Table fields are base, length, live token and freelist link.
-// The first row holds a high-water offset, free head and next generation.
+// The directory header holds the last issued slot, free head and stack floor.
 // Reusing an address or a descriptor cannot revive a released handle.
 fn gx_request(site:i64)->i64 {
     if gx_linux() {
@@ -55,9 +55,27 @@ fn gx_request(site:i64)->i64 {
     }
     return x64_pc();
 }
+// Only alloc and the private free list can supply a slot. Page entries
+// never move or disappear, so even a stale slot is safe to look up.
+// R11 starts with the slot or token. Preserve the operand in R10.
+fn gx_page()->i64 {
+    _ = x64_alu(4,11,GX_GENERATION-1);
+    _ = x64_shift(11,5,GX_PAGE_SHIFT);
+    _ = x64_shift(11,4,3);
+    _ = x64_rr(1,11,15);
+    return x64_alu(0,11,GX_CELL);
+}
+fn gx_cell()->i64 {
+    _ = move_word(1,11,true);
+    _ = x64_alu(4,1,(1 << GX_PAGE_SHIFT)-1);
+    _ = x64_shift(1,4,5);
+    _ = gx_page();
+    _ = x64_address(KEY_ld,11,11,0,true);
+    return x64_rr(1,11,1);
+}
 fn gx_allocate(site:i64)->i64 {
-    _ = x64_alu(7,0,GX_DATA_MAX);
-    _ = gx_trap_unless(6,11,site);
+    _ = x64_rr(133,0,0);
+    _ = gx_trap_unless(9,11,site);
     _ = x64_address(KEY_st,0,4,48,true);
     // A logical empty allocation still has its own token. No byte is readable.
     _ = x64_rr(133,0,0);
@@ -65,28 +83,43 @@ fn gx_allocate(site:i64)->i64 {
     _ = x64_lit(0,1);
     _ = x64_patch(nonempty,x64_pc());
     _ = gx_request(site);
+    _ = x64_address(KEY_st,0,4,56,true);
     _ = x64_address(KEY_ld,10,15,8,true);
     _ = x64_rr(133,10,10);
     let recycle:i64 = x64_branch(5);
     _ = x64_address(KEY_ld,10,15,0,true);
-    _ = x64_alu(0,10,GX_CELL);
-    _ = x64_alu(7,10,GX_HANDLES*GX_CELL);
-    _ = gx_trap_unless(6,14,site);
+    _ = x64_alu(0,10,1);
+    _ = x64_alu(7,10,GX_GENERATION);
+    _ = gx_trap_unless(2,14,site);
     _ = x64_address(KEY_st,10,15,0,true);
+    _ = move_word(11,10,true);
+    _ = gx_page();
+    _ = x64_address(KEY_ld,0,11,0,true);
+    _ = x64_rr(133,0,0);
+    let mapped:i64 = x64_branch(5);
+    _ = x64_lit(0,GX_CELL << GX_PAGE_SHIFT);
+    _ = gx_request(site);
+    _ = x64_address(KEY_ld,10,15,0,true);
+    _ = move_word(11,10,true);
+    _ = gx_page();
+    _ = x64_address(KEY_st,0,11,0,true);
+    _ = x64_patch(mapped,x64_pc());
+    _ = move_word(11,10,true);
+    _ = gx_cell();
     let ready:i64 = x64_branch(-1);
     _ = x64_patch(recycle,x64_pc());
-    _ = move_word(11,15,true); _ = x64_rr(1,11,10);
-    _ = x64_address(KEY_ld,11,11,24,true);
-    _ = x64_address(KEY_st,11,15,8,true);
+    _ = move_word(11,10,true);
+    _ = gx_cell();
+    _ = x64_address(KEY_ld,0,11,24,true);
+    _ = x64_address(KEY_st,0,15,8,true);
     _ = x64_patch(ready,x64_pc());
-    _ = move_word(11,15,true); _ = x64_rr(1,11,10);
+    _ = x64_address(KEY_ld,0,4,56,true);
     _ = x64_address(KEY_st,0,11,0,true);
     _ = x64_address(KEY_ld,0,4,48,true);
     _ = x64_address(KEY_st,0,11,8,true);
-    _ = x64_address(KEY_ld,0,15,16,true);
+    _ = x64_address(KEY_ld,0,11,16,true);
     _ = x64_alu(0,0,GX_GENERATION);
     _ = gx_trap_unless(3,14,site);
-    _ = x64_address(KEY_st,0,15,16,true);
     _ = x64_rr(9,0,10);
     return x64_address(KEY_st,0,11,16,true);
 }
@@ -94,8 +127,7 @@ fn gx_region(site:i64)->i64 {
     // Only alloc creates a handle. A load, store or release checks its
     // generation before dereferencing the base, even through a copied alias.
     _ = move_word(11,0,true);
-    _ = x64_alu(4,11,GX_GENERATION-1);
-    _ = x64_rr(1,11,15);
+    _ = gx_cell();
     _ = x64_address(KEY_ld,1,11,16,true);
     _ = x64_rr(57,0,1);
     return gx_trap_unless(4,11,site);
@@ -121,10 +153,20 @@ fn gx_release(site:i64)->i64 {
     }
     _ = x64_address(KEY_ld,11,4,48,true);
     _ = x64_lit(0,0);
-    _ = x64_address(KEY_st,0,11,16,true); _ = x64_address(KEY_st,0,11,0,true);
-    _ = x64_address(KEY_ld,10,15,8,true); _ = x64_address(KEY_st,10,11,24,true);
-    _ = x64_rr(41,11,15);
-    return x64_address(KEY_st,11,15,8,true);
+    _ = x64_address(KEY_st,0,11,0,true);
+    // Clearing only the slot bits invalidates all aliases. Retire this
+    // slot permanently before another increment could wrap to zero.
+    _ = x64_address(KEY_ld,0,11,16,true);
+    _ = move_word(10,0,true);
+    _ = x64_alu(4,0,-GX_GENERATION);
+    _ = x64_address(KEY_st,0,11,16,true);
+    _ = x64_alu(7,0,-GX_GENERATION);
+    let retired:i64 = x64_branch(4);
+    _ = x64_address(KEY_ld,0,15,8,true);
+    _ = x64_address(KEY_st,0,11,24,true);
+    _ = x64_alu(4,10,GX_GENERATION-1);
+    _ = x64_address(KEY_st,10,15,8,true);
+    return x64_patch(retired,x64_pc());
 }
 fn gx_memory(q:IRInst,site:i64)->i64 {
     _ = gx_region(site);
@@ -152,7 +194,8 @@ fn gx_parameters(block:i64)->i64 {
     let b:IRBlock = ir_block_info(block);
     var i:i64 = 0;
     while i < b.count {
-        _ = move_word(0,word_arg(i),true);
+        if i < G_ARG_REGISTERS { _ = move_word(0,word_arg(i),true); }
+        else { _ = x64_address(KEY_ld,0,10,(i-G_ARG_REGISTERS)*8,true); }
         _ = gx_save(b.params+i);
         i = i+1;
     }
@@ -165,7 +208,7 @@ const GX_SECTION_ENTRY = 5;
 const GX_RANGE_FAULT = 15;
 fn gx_kernel(index:i64,site:i64,callee:i64)->i64 {
     let first:i64 = gir_edge_row(index);
-    let args:i64 = first+G_EDGE_A;
+    let args:i64 = gir_operands(first);
     let count:i64 = get(first+G_EDGE_COUNT);
     let row:i64 = obj_meta(-callee);
     let scalar:bool = get(row+SP_STYLE) == SP_RESULT;
@@ -211,14 +254,21 @@ fn gx_kernel(index:i64,site:i64,callee:i64)->i64 {
 }
 fn gx_edge(id:i64,call:bool,callee:i64)->i64 {
     let count:i64 = get(gir_edge_row(id)+G_EDGE_COUNT);
-    let args:i64 = gir_edge_row(id)+G_EDGE_A;
+    let args:i64 = gir_operands(gir_edge_row(id));
     var i:i64 = 0;
-    // All argument registers are outside the allocation set. Reading all
-    // sources first implements parallel copies without stack staging.
+    // The extra words belong to the caller. Their area follows every
+    // live spill and remains disjoint until the callee has read it.
+    // Capture all operands before any block parameter is reassigned.
+    let base:i64 = get(C_GX_ARG_BASE);
     while i < count {
-        _ = gx_load(get(args+i),word_arg(i));
+        if i < G_ARG_REGISTERS { _ = gx_load(get(args+i),word_arg(i)); }
+        else {
+            _ = gx_load(get(args+i),0);
+            _ = x64_address(KEY_st,0,4,base+8*(i-G_ARG_REGISTERS),true);
+        }
         i = i+1;
     }
+    if count > G_ARG_REGISTERS { _ = x64_address(KEY_lea,10,4,base,true); }
     if call { return gx_go(-2,gir_function(callee).address); }
     _ = gx_parameters(callee);
     return gx_go(-1,ir_block_info(callee).address);
@@ -231,13 +281,7 @@ fn gx_instruction(i:i64,q:IRInst)->i64 {
     if op == IR_CALL {
         if q.data < 0 { _ = gx_kernel(i*2,site,q.data); }
         else {
-            // Check actual stack use, including mutual recursion and
-            // spills. Keep the call instruction's original source span.
-            if get(C_GX_HEAP) != 0 {
-                _ = x64_address(KEY_ld,11,15,GX_STACK_SLOT,true);
-                _ = x64_rr(57,4,11);
-            } else { _ = x64_rr(57,4,15); }
-            _ = gx_trap_unless(3,GX_STACK_FAULT,site);
+            _ = gx_guard(q.data,site);
             _ = gx_edge(i*2,true,q.data);
         }
         return gx_save(info.dest);
@@ -281,7 +325,7 @@ fn gx_lifted(header:i64)->i64 {
     }
     return x64_pc();
 }
-fn gx_frame(f:GirFn)->i64 {
+fn gx_frame(id:i64,f:GirFn)->i64 {
     var mask:i64 = 0;
     var i:i64 = f.start;
     while i < f.stop {
@@ -302,7 +346,8 @@ fn gx_frame(f:GirFn)->i64 {
         }
         i = i+1;
     }
-    if f.spills != 0 { need = 64+f.spills*8; }
+    _ = put(C_GX_ARG_BASE,64+f.spills*8);
+    if f.spills != 0 || gir_outgoing(id) != 0 { need = get(C_GX_ARG_BASE)+gir_outgoing(id); }
     return image_frame(mask,need,0);
 }
 
@@ -311,7 +356,7 @@ fn gx_function(id:i64,entry:i64)->i64 {
     let f:GirFn = gir_function(id);
     if get(C_RESOLVE_PASS) == 0 { _ = put(slot+G_FUNCTION_ADDRESS,entry); }
     else { if f.address != entry { return -1; } }
-    if gx_frame(f) < 0 || gx_parameters(f.entry) < 0 { return -1; }
+    if gx_frame(id,f) < 0 || gx_parameters(f.entry) < 0 { return -1; }
     var b:i64 = f.entry;
     while b < f.limit {
         let block:IRBlock = ir_block_info(b);
@@ -390,4 +435,3 @@ fn gir_compile(format:i64)->i64 {
     if get(C_ARTIFACT_MODE) != 0 { return 0; }
     return gir_generate();
 }
-

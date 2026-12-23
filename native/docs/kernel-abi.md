@@ -1,4 +1,4 @@
-# Easy Assembly | Preview 20 freestanding x86-64 contract
+# Freestanding x86-64 contracts
 
 This profile compiles a complete, explicitly contracted kernel into an
 ELF64 relocatable object for System V AMD64. The Gyeol seed emits the
@@ -82,11 +82,12 @@ See [affine](../examples/affine.gy) and [signed offset](../examples/signed_offse
 One to three i64 arguments use RDI, RSI and RDX. Return an i64 in RAX.
 Use ordinary immutable let bindings and a final return. The supported
 operators are addition, subtraction, multiplication, bitwise AND/OR/XOR,
-unary minus and complement. A call, conditional, division or unsafe
+unary minus, complement, signed `min` and `max`. A user call, branch, division or unsafe
 operation fails this profile even when its result is unused.
 
 A scalar `@spec { result: add(x0,x1) }` uses zero-based argument positions.
-For each argument give an inclusive rangeN within -32768 through 65535.
+Use inclusive signed i64 endpoints for each `rangeN`. Scalar result
+formulas allow signed i64 constants.
 The product of the range widths may be at most 65,536. The compiler
 evaluates that exact Cartesian product by decoding the final x86-64 bytes.
 Reference intermediates and results must fit signed 64 bits. Overflow and
@@ -95,6 +96,19 @@ divided by negative one. Buffer formulas retain signed 32-bit bounds. Native
 operations keep their 64-bit semantics. The Gyeol caller checks the ranges
 and traps with R008 before entry. The debug C header checks int64_t
 arguments including high bits. Other external callers own these preconditions.
+
+[The offset example](../examples/clamp_offset.gy) checks a domain crossing
+2³². [Brightness](../examples/brightness.gy) covers all byte values and all
+signed adjustments from −128 through 127. A signed extremum compiles to
+CMP and CMOVG or CMOVL. The decoder checks that the adjacent instructions
+refer to the same initialized operands. It evaluates the encoded direction
+independently of the source expression.
+
+The optional `max_instructions` applies to all contracted profiles.
+Each physical instruction counts, including both parts of an extremum,
+guard branches, loop control and RET. The proof field `maxInstructions`
+records a declared limit. In the checked-fields mask its bit is 8
+(counting from zero). The earlier bits keep their meanings.
 
 ## Expression maps
 

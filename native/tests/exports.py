@@ -59,7 +59,7 @@ def validate_elf(data,report,verified=frozenset(),*,pcm=frozenset(),lanes=None,r
             check(spec['evidence']=='decoded-x86-64' and spec['cases']==results[f['symbol']],spec)
             cases=1
             for i,r in enumerate(f['inputRanges']):
-                check(r['argument']==i and -32768<=r['min']<=r['max']<65536,r)
+                check(r['argument']==i and -(1<<63)<=r['min']<=r['max']<(1<<63),r)
                 cases*=r['max']-r['min']+1
             check(cases==spec['cases'],spec)
         elif lanes and f['symbol'] in lanes:

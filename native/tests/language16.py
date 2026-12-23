@@ -59,7 +59,7 @@ with TemporaryDirectory(dir=root/'build',prefix='language16-') as folder:
     case('struct Row{t:str} fn keep(n:i64)->Row{Row(int_text(n))} fn main(){let old=keep(42);'
          'for i in 0..1000000{let fresh=keep(i);assert(byte_len(fresh.t)>0)}print(old.t)}','42\n')
     case('fn main(){var x=0;for i in 0..1000000{let t=int_text(i);if i%2==0{continue} x+=1} x}','500000\n')
-    case('fn main(){let t=stdin_text();byte_len(t)}','',raw=b'x'*1048577,err='R012')
+    case('fn main(){let t=stdin_text();byte_len(t)}','1048577\n',raw=b'x'*1048577)
     for nl in ('\n','\r\n'):
         case(('fn f()->[i64;2]{\nlet b=5\n[b,2]\n}\nfn main()=array_sum(f())').replace('\n',nl),'7\n')
         case(('fn f(x:i64){let y=x\n(x+2)*3}\nfn main()=f(5)').replace('\n',nl),'21\n')

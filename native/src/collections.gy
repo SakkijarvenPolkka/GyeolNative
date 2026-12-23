@@ -1,8 +1,84 @@
-// The function and machine ABIs do not expose these block-local owners.
-// Only an exact local name in argument one can supply a descriptor.
+// Only a local descriptor or a synchronous reborrow may supply an owner.
+// Ordinary expressions, results, fields and foreign ABIs have no such type.
 // Words 117..128 correspond to service indices 13..24.
 fn collection_owner(ty:i64)->bool {
-    return ty == 4098 || ty == 4099;
+    return ty == K_VEC || ty == K_MAP;
+}
+
+fn owner_kind(name:i64)->i64 {
+    if word_is(name,97) { return K_BUILDER; }
+    if word_is(name,115) { return K_VEC; }
+    if word_is(name,116) { return K_MAP; }
+    return 0;
+}
+fn owner_type(ty:i64)->bool { return ty == K_BUILDER || collection_owner(ty); }
+
+fn owner_write(slot:i64,site:i64)->i64 {
+    if get(owner_row(slot)+2) == 0 { return fail_at(304,site); }
+    return life_write(slot);
+}
+
+// The opening parenthesis of the declaration records which caller
+// regions a mutable parameter can extend. The result is known before
+// lowering any bodies, including mutually recursive ones.
+fn borrow_regions(base:i64)->i64 { return auxiliary(get(base)+1); }
+fn owner_parameter(base:i64,ty:i64,site:i64,start:i64)->i64 {
+    let shape:i64 = owner_shape(ty,site,true);
+    if shape < 0 { return shape; }
+    if site == start { return 0; }
+    var kept:i64 = REGION_TEXT;
+    if collection_owner(ty) {
+        kept = REGION_OWNERS;
+        if carries_text(get(auxiliary(site+1))) { kept = kept | REGION_TEXT; }
+    }
+    let at:i64 = borrow_regions(base);
+    return put(at,get(at) | kept);
+}
+
+fn bind_borrow(slot:i64,ty:i64,name:i64)->i64 {
+    if collection_owner(ty) && get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    var site:i64 = get(auxiliary(name));
+    let write:bool = word_is(site,K_WORD_MUT);
+    if write { site = site+1; }
+    return owner_access(slot,ty,site,write);
+}
+
+// A borrow begins on entry after argument evaluation, so nested calls
+// have separate lists. Link only the direct name tokens of this call.
+// Each distinct name is a distinct root, by induction over checked calls.
+// Shared duplicates are legal. A writer must be the sole borrower.
+fn borrow_argument(pair:i64,head:i64)->i64 {
+    let first:i64 = here();
+    if kind() != 1 || (tk(first+1) != 44 && tk(first+1) != 41) { return fail_at(334,first); }
+    let slot:i64 = find_local(first);
+    if slot < 0 { return fail_at(303,first); }
+    let ty:i64 = get(pair+1);
+    if get(binding(slot)+1) != ty { return fail_at(334,first); }
+    var site:i64 = get(auxiliary(get(pair)));
+    let write:bool = word_is(site,K_WORD_MUT);
+    if write { site = site+1; }
+    if collection_owner(ty) {
+        let types:OwnerTypes = owner_types(slot);
+        if types.key != get(auxiliary(site)) || types.element != get(auxiliary(site+1)) {
+            return fail_at(334,first);
+        }
+    }
+    var prior:i64 = head;
+    while prior != 0 {
+        if same(first,prior) && (write || get(auxiliary(prior+1)) != 0) { return fail_at(334,first); }
+        prior = get(auxiliary(prior));
+    }
+    _ = put(auxiliary(first),head);
+    _ = put(auxiliary(first+1),0);
+    if write {
+        let status:i64 = owner_write(slot,first);
+        if status < 0 { return status; }
+        _ = put(auxiliary(first+1),1);
+    }
+    _ = advance();
+    _ = ir_read(first,slot);
+    _ = move_word(0,local_place(slot),true);
+    return ty;
 }
 
 fn collection_mutator(id:i64)->bool {
@@ -13,8 +89,8 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     var count:i64 = 2;
     if id == 117 || id == 119 || id == 122 || id == 123 || id == 128 { count = 1; }
     if id == 121 || id == 125 || id == 127 { count = 3; }
-    var expected:i64 = 4098;
-    if id >= 123 { expected = 4099; }
+    var expected:i64 = K_VEC;
+    if id >= 123 { expected = K_MAP; }
     _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, count); }
     let start:i64 = here();
@@ -30,7 +106,11 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     if actual != expected { return mismatch(start, expected, actual, (name << 32)+ 1); }
     if get(C_IMAGE_LAYOUT) != 2 { return fault(501, 0); }
     let types:OwnerTypes = owner_types(local);
-    if collection_mutator(id) { _ = life_write(local); }
+    // vec_pop is a write even though it returns a value.
+    if id == 119 || collection_mutator(id) {
+        let write:i64 = owner_write(local,start);
+        if write < 0 { return write; }
+    }
     _ = advance();
     _ = move_word(0,local_place(local),true);
     _ = save_temp(level);
@@ -59,7 +139,7 @@ fn owner_row(slot:i64)->i64 {
 }
 fn owner_types(slot:i64)->OwnerTypes {
     let at:i64 = owner_row(slot);
-    return OwnerTypes(get(at),get(at + 1),get(binding(slot) + 1) == 4099);
+    return OwnerTypes(get(at),get(at + 1),get(binding(slot) + 1) == K_MAP);
 }
 
 // Each activation owns an independent checkpoint for each growing arena.
@@ -74,7 +154,9 @@ fn arena_checkpoint(enter:bool, cursor:i64, mark:i64)->i64 {
 }
 fn owner_checkpoint(enter:bool)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return 0; }
-    _ = arena_checkpoint(enter,K_OWNER_CURSOR_OFFSET,K_CALL_OWNER_MARK);
+    if (get(borrow_regions(signature(get(C_ACTIVE_FN)))) & REGION_OWNERS) == 0 {
+        _ = arena_checkpoint(enter,K_OWNER_CURSOR_OFFSET,K_CALL_OWNER_MARK);
+    }
     return arena_checkpoint(enter,K_BYTE_CURSOR_OFFSET,K_CALL_BYTE_MARK);
 }
 
@@ -135,8 +217,7 @@ fn owner_update(slot:i64, name:i64)->i64 {
     if status < 0 { return status; }
     if kind() == 46 {
         _ = owner_fetch(0,site,types.table,false);
-        if types.table { return edit_field(types.element,2,-1); }
-        return edit_field(types.element,2,site);
+        return edit_field(types.element,2,site,types.table);
     }
     let op:i64 = member_update(types.element);
     if op < 0 { return op; }
@@ -175,6 +256,8 @@ fn byte_builtin(name:i64)->i64 {
     let tail:i64 = ascii_key(start+4,end);
     if head == KEY_read && tail == KEY__bytes { return K_FILE_BYTES; }
     if head == KEY_byte && tail == KEY__slice { return K_BYTES_SLICE; }
+    if end-start == 10 && ascii_key(start,start+5) == KEY_bytes &&
+       ascii_key(start+5,end) == KEY__text { return K_BYTES_TEXT; }
     if end-start == 11 && ascii_key(start+5,end) == KEY__bytes {
         let prefix:i64 = ascii_key(start,start+5);
         if prefix == KEY_stdin { return K_STDIN_BYTES; }
@@ -200,7 +283,8 @@ fn byte_call(name:i64,level:i64,id:i64)->i64 {
     var second:i64 = 1;
     if id == K_BYTES_NEW { first = 1; }
     if id == K_STDIN_BYTES { count = 0; }
-    if id == K_WRITE_BYTES { first = K_READ_BYTES; }
+    if id == K_WRITE_BYTES || id == K_BYTES_TEXT { first = K_READ_BYTES; }
+    if id == K_BYTES_TEXT { _ = allocate_text(); }
     if id == K_FILE_BYTES_NEW { count = 2; second = K_READ_BYTES; }
     if id == K_BYTES_SLICE {
         count = 3;
@@ -213,17 +297,18 @@ fn byte_call(name:i64,level:i64,id:i64)->i64 {
     }
     let args:i64 = builtin_operands(name,level,count,first,second,1);
     if args < 0 { return args; }
-    let output:bool = id == K_FILE_BYTES_NEW || id == K_WRITE_BYTES;
-    if output { owned = get(C_FRESH_VIEW) != 0; }
+    let consumes:bool = id == K_FILE_BYTES_NEW || id == K_WRITE_BYTES || id == K_BYTES_TEXT;
+    if consumes { owned = get(C_FRESH_VIEW) != 0; }
     if (count == 0 && kind() != 41) || kind() == 44 { return arity_error(name,count); }
     if !take(41) { return missing(); }
     _ = put(C_FRESH_VIEW,0);
     _ = ir_effect(name);
     _ = pass_arguments(count,level,0);
     _ = service_invoke(id,name);
-    if output {
+    if consumes {
         if owned { _ = view_rewind(temp_place(level+count-1)); }
         if id == K_WRITE_BYTES { return 0; }
+        if id == K_BYTES_TEXT { return 3; }
         return 2;
     }
     if owned {

@@ -1,10 +1,12 @@
 # Shared CLI text. > joins literal lines. | emits a newline.
 line spec-json spec-json-end
->{"name":"Gyeol","version":"0.2.0-preview.27-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N
+>{"name":"Gyeol","version":"0.2.0-preview.28-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N
 >]",
 >"[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
->"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)"],"grammar":["program = sourceUnit, {sourceUnit} ;","function = [identity], [intent],
-> [\"@tailrec\"], [contracts], \"fn\", name, \"(\", [param,{\",\",param}], \")\", [\"->\",result], functionBody ;","param = name,{\",\",name},\":\",type ;",
+>"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)","vec[T], map[K,T], builder (borrow parameters, optional mut)"],"grammar":["program =
+> sourceUnit, {sourceUnit} ;","function = [identity], [intent],
+> [\"@tailrec\"], [contracts], \"fn\", name, \"(\", [param,{\",\",param}], \")\", [\"->\",result], functionBody ;","param =
+> name,{\",\",name},\":\",(type | borrow) ;",
 >"type = scalar | \"[\", (scalar | structName), \";\", uint, \"]\" | structName | \"Result\" | byteView ;","result = type | \"unit\" ;","block = \"{\", {stmt},
 > \"}\" ;","stmt = \"builder\",name,terminator | \"vec\",name,[\":\",type], terminator | \"map\",name,[\":\",(\"i64\" | \"str\"),[\",\",type]],
 >terminator | binding | update | invocation, terminator | \"return\", [expr], terminator | (\"continue\" | \"break\"), terminator | conditional | \"while\",
@@ -32,18 +34,22 @@ line spec-json spec-json-end
 >rEntry}],\"]\" ;","integerEntry = [\"-\"],uint | character ;"
 >,"conditional = \"if\",expr,block,[\"else\",(block | conditional)] ;",
 >"character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;","decimal = digits, (\".\",digits,[exponent] | exponent) ;","exponent = (\"e\" |
-> \"E\"), [\"+\" | \"-\"], digits ;","byteView = \"[\",\"]\",[\"mut\"],\"u8\" ;","bound = [\"-\"],uint ;"],"precedenceLowToHigh":["||","&&","== !=","<
+> \"E\"), [\"+\" | \"-\"], digits ;","byteView = \"[\",\"]\",[\"mut\"],\"u8\" ;","bound = [\"-\"],uint ;","borrow = [\"mut\"], (\"builder\" |
+> \"vec\",\"[\",type,\"]\" | \"map\",\"[\",(\"i64\" | \"str\"),\",\",type,\"]\") ;"],"precedenceLowToHigh":["||","&&","== !=","<
 > <= > >=","|","^",
 >"&","<< >> >>>","+ -","* / %","unary ! - ~","index"],"semantics":["Use UTF-8, optional initial BOM, ASCII identifiers, // comments. Strings support \\\\,
-> \\\", \\n, \\r, \\t, \\0. No Unicode normalization.","Exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count
-> or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. Every value path must return.",
+> \\\", \\n, \\r, \\t, \\0. No Unicode normalization.","Exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses
+> arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. A value path must return
+> or exit. eprint writes a line to standard error. The exit(status) statement ends the process with 0..255 and no automatic output. Other status values
+> raise R026. Timed builds reject exit (S326).",
 >"let and parameters are immutable. var enables assignment. Local types can be inferred from the initializer. Conditions require bool. && and || short-circu
 >it. Arguments evaluate once left to right.","i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps,
 > remainder 0. Zero divisor raises R001. No implicit bool/int conversion.","Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps,
 > >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bin
 >d tighter than comparisons.","Ranges ascend and exclude the upper bound. Both bounds evaluate once. Use else if or else { if ... } for nested conditions.",
->"UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a compl
->ete redirected stream.","Arrays hold N values of one scalar or nominal struct type and have value semantics. array_replace returns a new value. Negative or
+>"UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a
+> complete redirected stream. bytes_text(view) copies the exact view into a UTF-8 str, preserving embedded zeroes and rejecting malformed input with
+> R013.","Arrays hold N values of one scalar or nominal struct type and have value semantics. array_replace returns a new value. Negative or
 > out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.",
 >"A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.",
 >"check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f().
@@ -58,19 +64,20 @@ line spec-json spec-json-end
 > Timed builds reject these byte stream calls, read_line, write_file_new and write_bytes_new."
 >,"has_sse2,
 > has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.",
->"Declare builder b; inside a function. append(b,text) and append_join(b,separator,
->text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned,
-> indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.",
->"The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix o
->f str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop,
-> keep immutable snapshots. Inputs and outputs retain the 32 MiB text arena and 1 MiB per result limits.",
+>"Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an
+> independent immutable str. A helper may borrow the builder for the duration of a call. Copying, indexing or returning it is invalid. str_join(sep,...)
+> uses one temporary builder. write(text) emits UTF-8 without a line ending.",
+>"The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the
+> prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots.
+> Text storage grows in stable OS mappings. The two unsigned 32-bit lengths in a str allow up to 4294967295 UTF-8 bytes in a result (R012). Storage
+> exhaustion raises R014.",
 >"Ordinary parameters and locals share the frame and code budgets. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 2
 >56 frames use the checked stack floor. R004 stops a call before it crosses the limit.",
->"Source and token budgets cover files, functions and constants together. Null counts mean no separate count quota. Each joined file adds one se
->parator. OS argument length, available memory, final code and unwind size still apply.",
->"Source indexing grows on demand above 262144 tokens or 1048576 newlines. By-value arrays hold up to 2048 elements. Large immutable integer tables
-> remain in the read-only image. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literal and emitted
-> code limits still apply.",
+>"The combined source limit is 2147483646 bytes including one separator per file boundary. Source, token and line storage grow on demand. Null limits
+> still depend on representations, memory and OS argument size. Native .gy symbol tables have 174763 function slots including the entry slot, and
+> 4194305 file slots. Final code and unwind storage may fill first.",
+>"By-value arrays hold up to 2048 elements. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literals
+> and constant tables share a paged read-only image within signed x86-64 displacement reach. Identical decoded literals share their record.",
 >"Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,
 >3) constructs a value in declaration order. Access p.x. Use var for direct field writes. Parameters and let stay immutable. A checked collection element or
 > a mutable fixed array element supports field writes. Nominal types never convert implicitly.",
@@ -93,9 +100,11 @@ line spec-json spec-json-end
 >"Adjacent parameters can share their type, e.g. fn add(a,b:i64) = a+b. A single expression can follow = instead of a function block. End with a semicolon o
 >r on a new declaration line. All parameter types stay explicit.","A compound update like a[f()] += g() evaluates and checks f() once,
 > then reads the old element, evaluates g() once, applies i64 arithmetic and stores. An invalid index traps before evaluating g().",
->"Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, f64, bool, str, fixed array,
-> struct or Result. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied,
-> passed to user functions or returned. Retrieved values are independent snapshots.",
+>"Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, f64, bool, str, fixed array, struct or
+> Result. Byte views cannot be elements. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners
+> cannot be copied, stored in fields or returned. Parameters vec[T], map[K,T] and builder borrow a direct name until the call returns. Prefix a
+> parameter type with mut to write. Multiple readers may share one owner. A writer must be its only borrower in the call. Arguments finish evaluating
+> before callee borrows begin. Retrieved values are independent snapshots.",
 >"v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates accept i64 or f64 elements. Remainder requires i64. They
 > read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fa
 >llback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap
@@ -106,12 +115,11 @@ line spec-json spec-json-end
 >ards it. All effects and traps remain. A declared _ still names its binding.","Use 0x or 0X for hexadecimal integers. The same signed i64 limits appl
 >y as for decimal integers. Exponents, floating literals and command line arguments stay decimal.",
 >"File-scope const accepts a signed i64, f64, character or a table of integer and character literals. const T = [42,-1]; stores i64 values. const LUT:
-> []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. All tables share
-> the source and token budgets. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward
-> references and local shadowing are allowed."
->,"Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n]
-> needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first ch
->ecks its target. When an RHS pops the vector it checks again before storing.","The compiler tracks escapes at loop boundaries,
+> []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. Large i64 tables
+> beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward references and local shadowing are allowed."
+>,"Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The
+> initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target.
+> Recheck the target after the right side runs because a helper can move or remove the element.","The compiler tracks escapes at loop boundaries,
 > while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit,
 > break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 add
 >resses invalidate the index. There is no manual release operation.","Single quotes denote one Unicode scalar as i64. Character escapes include \\', \\\",
@@ -130,8 +138,8 @@ line spec-json spec-json-end
 >"bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability.
 > Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each
 > descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023."
->,"No independent source file or function quota applies. The null entries in limits
-> leave source, token, name, code, host argument size and storage budgets in force. A source boundary occupies one byte.",
+>,"GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked stack space. Compiled image offsets, host
+> command lines, register allocation and stack space still constrain programs. See docs/target-v1.md.",
 >"Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R
 >008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header."],
 >"spans":{"offset":"zero-based physical UTF-8 byte offset","line":"one-based","column":"one-based UTF-8 byte column, initial BOM excluded","span":"[start,
@@ -149,10 +157,10 @@ line spec-json spec-json-end
 > fields, resolved call sites and ordinary host image offsets come from a complete check.",
 >"lifetimes":"machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime me
 >mory readings.","ir":"machine.ir reports per-function analysis and actual scheduling decisions. See docs/backend.md for counters,
-> scope and flags. Unscheduled operations keep ordinary checks."},"limits":{"sourceBytes":4194304,"sourceFiles":null,"tokensIncludingEOF":1048576,
->"functions":null,"arguments":null,"activeSlots":null,"identifierBytes":128,"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes"
->:16384,
->"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,"bodyBytes":65536,"codeBytes":4194304,"textBytes":1048576,"textArenaBytes":33554432,
+> scope and flags. Unscheduled operations keep ordinary checks."},"limits":{"sourceBytes":2147483646,"sourceFiles":4194305,"tokensIncludingEOF":null,
+>"functions":174763,"arguments":null,"activeSlots":null,"identifierBytes":128,"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolByte
+>s":null,
+>"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,"bodyBytes":65536,"codeBytes":4194304,"textBytes":4294967295,"textArenaBytes":null,
 >"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,"fields":16,"vectorElements":null,"mapEntries":null,
 >"collectionArenaBytes":null,"constants":null,"recordArrayPayloadWords":2048},"cli":{"both":["--version","--help","spec --json","capabilities --js
 >on",
@@ -182,15 +190,14 @@ line spec-json spec-json-end
 >"map_has(map,K)->bool","map_put(map,K,T)->unit","map_clear(map)->unit","to_f64(i64)->f64","trunc_i64(f64)->i64","f64_bits(f64)->i64",
 >"f64_from_bits(i64)->f64","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64",
 >"array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_bytes_new(str,[]u8)->bool","stdin_bytes()->[]mut
-> u8","write_bytes([]u8)->unit","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i6
->4,i64)->[]mut u8"
+> u8","write_bytes([]u8)->unit","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i64,i64)->[]mut u8","bytes_text([]u8)->str","eprint(i64|bool|str)
+>->unit","exit(i64)->unit (terminal statement)"
 >],
->"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let,
-> then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and exte
->rnal entry points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),
->x2) } uses input positions. Declare inclusive rangeN: LOW HIGH in @machine_contract for every input within -32768..65535. The product must fit 65536 cases.
-> The scalar reference requires signed 64-bit intermediates and results. Overflow or division by zero rejects the proof. The decoder evaluates the actual
-> 64-bit register operations.",
+>"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using
+> + - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry
+> points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Each rangeN in @machine_contract has
+> inclusive signed i64 endpoints. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and
+> division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
 >. The compiler generates a 16-byte loop and an element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,
@@ -210,18 +217,20 @@ line spec-json spec-json-end
 > asm u32 or machine x86_64 without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops,
 > eax and xmm0..7. Machine tokens are checked and re-encoded.","operations":["psubusw","paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw",
 >"movdqa","psrlw","psraw","psllw"],"expressions":["sub_sat","add_sat","sub_wrap","add_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words",
->"sar_words","shl_words"],"constraints":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd"],
+>"sar_words","shl_words"],"constraints":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd","max_i
+>nstructions"],
 >"lowering":"In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accu
 >mulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
 >"immediate":"Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shi
->ft. No masking to 4 bits.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_sta
->ck and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations,
-> calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector st
->ore for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a b
->it mask in constraints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals,
+>ft. No masking to 4 bits.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324.
+> max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack
+> bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The
+> instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of
+> each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in
+> constraints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals,
 > splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec,
 > s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero."},
->"unsupported":["unrestricted assembly","network","OS sandbox","ARM64","WASM","collection aliases and transfer","map deletion"],
+>"unsupported":["unrestricted assembly","network","OS sandbox","ARM64","WASM","escaping owners and overlapping mutable owner arguments","map deletion"],
 >"examples":[{"source":"fn main()->i64{return 42;}","output":"42"},{"source":"fn main(n:i64)->i64{var s:i64=0;for i in 0..n{s+=i;}return s;}","args":["5"],
 >"output":"10"},{"source":"fn main()->unit{print(codepoint_count(\"\uacb0\"));}","output":"1"},{"source":"fn main()->i64{let x:[i64;2]=[4,
 >7];return array_replace(x,1,9)[1];}","output":"9"},{"source":"fn main()->unit{print(str_concat(\"input=\",stdin_text()));}","stdin":"hello",
@@ -248,12 +257,13 @@ line spec-json spec-json-end
 >"byteOp = instruction | \"ld\",width,name,\",\",name,\",\",uint,\";\" | \"st\",width,name,\",\",uint,\",\",name,\";\" ;",
 >"width = \"u8\" | \"u16\" | \"u32\" | \"v128\" ;","spec = \"@spec\",\"{\",(\"result\",\":\",formula | \"layout\",\":\",laneSpec),\"}\" ;","laneSpec = layout,
 >[\"budget\",\":\",(\"8\" | \"16\" | \"24\")],(\"each\",\":\",formula | \"lanes\",\":\",\"[\",formula,{\",\",formula},\"]\") | \"rgba8\",\"rgb\",\":\",formula,
->\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | uint | (\"ad
->d\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"]}
+>\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound |
+> (\"add\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"]}
 line caps-json caps-json-end
->{"version":"0.2.0-preview.27-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
+>{"version":"0.2.0-preview.28-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
 >"[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
->"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)"],"cli":{"both":["--version","--help","spec --json","capabilities --json","context --budget N",
+>"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)","vec[T], map[K,T], builder (borrow parameters, optional
+> mut)"],"cli":{"both":["--version","--help","spec --json","capabilities --json","context --budget N",
 >"stdlib --json","examples --compact","explain array","explain S305","check FILE [--json [--fix-suggestions]]","check --export FILE [--json]",
 >"check-many FILE ... [--json [--fix-suggestions]]","build FILE -o NEW [--timed] [--target OS]","build-many [--timed] -o NEW FILE ... [--target OS]",
 >"object|header|proof FILE.gy -o NEW","ir-pack|ir-dump FILE -o NEW","rebuild -o NEW [--target OS]","rebuild-seed -o NEW [--target OS]",
@@ -270,17 +280,18 @@ line caps-json caps-json-end
 > an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.",
 >"Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build
 >-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments."]},
->"limits":{"sourceBytes":4194304,"sourceFiles":null,"tokensIncludingEOF":1048576,"functions":null,"arguments":null,"activeSlots":null,"identifierBytes":128,
->"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":16384,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
->"bodyBytes":65536,"codeBytes":4194304,"textBytes":1048576,"textArenaBytes":33554432,"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,
+>"limits":{"sourceBytes":2147483646,"sourceFiles":4194305,"tokensIncludingEOF":null,"functions":174763,"arguments":null,"activeSlots":null,"identifierByt
+>es":128,
+>"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":null,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
+>"bodyBytes":65536,"codeBytes":4194304,"textBytes":4294967295,"textArenaBytes":null,"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"str
+>ucts":128,
 >"fields":16,"vectorElements":null,"mapEntries":null,"collectionArenaBytes":null,"constants":null,"recordArrayPayloadWords":2048},
->"unsupported":["unrestricted assembly","network","OS sandbox","ARM64","WASM","collection aliases and transfer","map deletion"],
->"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let,
-> then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and exte
->rnal entry points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),
->x2) } uses input positions. Declare inclusive rangeN: LOW HIGH in @machine_contract for every input within -32768..65535. The product must fit 65536 cases.
-> The scalar reference requires signed 64-bit intermediates and results. Overflow or division by zero rejects the proof. The decoder evaluates the actual
-> 64-bit register operations.",
+>"unsupported":["unrestricted assembly","network","OS sandbox","ARM64","WASM","escaping owners and overlapping mutable owner arguments","map deletion"],
+>"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using
+> + - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry
+> points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Each rangeN in @machine_contract has
+> inclusive signed i64 endpoints. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and
+> division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
 >. The compiler generates a 16-byte loop and an element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,
@@ -300,15 +311,17 @@ line caps-json caps-json-end
 > asm u32 or machine x86_64 without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops,
 > eax and xmm0..7. Machine tokens are checked and re-encoded.","operations":["psubusw","paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw",
 >"movdqa","psrlw","psraw","psllw"],"expressions":["sub_sat","add_sat","sub_wrap","add_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words",
->"sar_words","shl_words"],"constraints":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd"],
+>"sar_words","shl_words"],"constraints":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd","max_i
+>nstructions"],
 >"lowering":"In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accu
 >mulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
 >"immediate":"Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shi
->ft. No masking to 4 bits.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_sta
->ck and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations,
-> calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector st
->ore for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a b
->it mask in constraints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals,
+>ft. No masking to 4 bits.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324.
+> max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack
+> bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The
+> instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of
+> each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in
+> constraints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals,
 > splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec,
 > s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero."}}
 line stdlib-json stdlib-json-end
@@ -322,8 +335,8 @@ line stdlib-json stdlib-json-end
 >"map_has(map,K)->bool","map_put(map,K,T)->unit","map_clear(map)->unit","to_f64(i64)->f64","trunc_i64(f64)->i64","f64_bits(f64)->i64",
 >"f64_from_bits(i64)->f64","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64",
 >"array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_bytes_new(str,[]u8)->bool","stdin_bytes()->[]mut
-> u8","write_bytes([]u8)->unit","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i6
->4,i64)->[]mut u8"
+> u8","write_bytes([]u8)->unit","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i64,i64)->[]mut u8","bytes_text([]u8)->str","eprint(i64|bool|str)
+>->unit","exit(i64)->unit (terminal statement)"
 >],
 >"files":{"decimal":["decimal_digit(c: i64) -> bool ","decimal_parse(s: str) -> [i64; 2] "],"expression":["calc_number(s: str, start: i64,
 > neg: bool) -> [i64; 3] ","calc_atom(s: str, start: i64, depth: i64) -> [i64; 3] ","calc_product(s: str, start: i64, depth: i64) -> [i64; 3] ",
@@ -358,7 +371,7 @@ line examples-json examples-json-end
 >ge1: 0 31 range2: 0 63\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()
 >->i64 {\n    return affine(12, 3, 5);\n}","output":"41"}]
 message guide guide-end
-|Gyeol 0.2.0-preview.27-dev
+|Gyeol 0.2.0-preview.28-dev
 >Program: check FILE --json. Export: check --export FILE --json (no output file); proof FILE -o NEW.json. Keep @spec (arithmetic) and @machine_contract (mac
 |hine limits).
 |@spec { result: add(mul(x0, x1), x2) }
@@ -379,9 +392,13 @@ message guide guide-end
 |fn main()->i64{return 42;}
 |Use read_bytes("src/data"), byte_slice(view,start,end) and write_bytes_new("build/out",view). The end is exclusive.
 |fn main(){write_bytes(stdin_bytes());}
+|fn add(out:mut vec[i64],x:i64){out+=x;}
+|fn main(){vec v;add(v,42);print(v[0]);}
+|Use eprint("error") and exit(2) for a diagnostic and failure status.
 |const LUT: []u8 = [0, 127, 255];
 >UTF8 .gy | i64, f64, bool, str, [i64;N], [f64;N], [bool;N], [str;N], [Record;N], nominal struct, Result (i64 or str error), unit (result only),
 | vec (local owner of T), map (local owner of K to T), []u8 (read-only byte view), []mut u8 (mutable byte view)
+|Helpers borrow vec[T], map[K,T] and builder. A mut parameter needs exclusive access. Owners cannot escape.
 |fn main(n:i64){var total=0
 |for i in 0..n{total+=i}
 |total}
@@ -396,7 +413,7 @@ message guide guide-end
 >Local vec and map owners never escape. Use vec_len/vec_get/vec_push/vec_pop/vec_set,
 | map_len/map_get/map_has/map_get_or/map_put. Clear reuses storage. See stdlib --json.
 >Exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i6
-|4 for automatic decimal output, or unit for explicit print. Every value path must return.
+|4 for automatic decimal output, or unit for explicit print. A value path must return or exit.
 >let and parameters are immutable. var enables assignment. Local types can be inferred from the initializer. Conditions require bool. && and || short-circui
 |t. Arguments evaluate once left to right.
 >Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63,
@@ -412,14 +429,15 @@ message guide guide-end
 |tes(i64)->[]mut u8 array_len([]u8)->i64 array_len([]mut u8)->i64
 |read_bytes(str)->[]mut u8 write_bytes_new(str,[]u8)->bool
 |stdin_bytes()->[]mut u8 write_bytes([]u8)->unit
+|bytes_text([]u8)->str eprint(i64|bool|str)->unit exit(i64)->unit (terminal statement)
 |byte_slice([]u8,i64,i64)->[]u8 byte_slice([]mut u8,i64,i64)->[]mut u8
 |i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.
 >UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a comple
-|te redirected stream.
-|No unrestricted assembly, network, OS sandbox, ARM64, WASM, collection aliases and transfer, map deletion
->limits {"sourceBytes":4194304,"sourceFiles":null,"tokensIncludingEOF":1048576,"functions":null,"arguments":null,"activeSlots":null,"identifierBytes":128,
->"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":16384,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
->"bodyBytes":65536,"codeBytes":4194304,"textBytes":1048576,"textArenaBytes":33554432,"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,
+|te redirected stream. bytes_text(view) takes a UTF-8 snapshot.
+|No unrestricted assembly, network, OS sandbox, ARM64, WASM, escaping owners and overlapping mutable owner arguments, map deletion
+>limits {"sourceBytes":2147483646,"sourceFiles":4194305,"tokensIncludingEOF":null,"functions":174763,"arguments":null,"activeSlots":null,"identifierBytes":128,
+>"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":null,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
+>"bodyBytes":65536,"codeBytes":4194304,"textBytes":4294967295,"textArenaBytes":null,"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,
 |"fields":16,"vectorElements":null,"mapEntries":null,"collectionArenaBytes":null,"constants":null,"recordArrayPayloadWords":2048}
 >spans {"offset":"zero-based physical UTF-8 byte offset","line":"one-based","column":"one-based UTF-8 byte column, initial BOM excluded","span":"[start,
 >end) physical UTF-8 bytes",
@@ -437,12 +455,11 @@ message guide guide-end
 >"lifetimes":"machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime me
 >mory readings.","ir":"machine.ir reports per-function analysis and actual scheduling decisions. See docs/backend.md for counters,
 | scope and flags. Unscheduled operations keep ordinary checks."}
->machine {"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let,
-> then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and exte
->rnal entry points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),
->x2) } uses input positions. Declare inclusive rangeN: LOW HIGH in @machine_contract for every input within -32768..65535. The product must fit 65536 cases.
-> The scalar reference requires signed 64-bit intermediates and results. Overflow or division by zero rejects the proof. The decoder evaluates the actual
-> 64-bit register operations.",
+>machine {"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using +
+> - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry points
+> use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Each rangeN in @machine_contract has inclusive
+> signed i64 endpoints. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and division
+> by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
 >. The compiler generates a 16-byte loop and an element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,
@@ -462,20 +479,22 @@ message guide guide-end
 > asm u32 or machine x86_64 without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops,
 > eax and xmm0..7. Machine tokens are checked and re-encoded.","operations":["psubusw","paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw",
 >"movdqa","psrlw","psraw","psllw"],"expressions":["sub_sat","add_sat","sub_wrap","add_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words",
->"sar_words","shl_words"],"constraints":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd"],
+>"sar_words","shl_words"],"constraints":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd","max_i
+>nstructions"],
 >"lowering":"In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accu
 >mulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
 >"immediate":"Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shi
->ft. No masking to 4 bits.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_sta
->ck and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations,
-> calls and spills. RET counts toward instructions and bytes. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector st
->ore for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a b
->it mask in constraints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals,
+>ft. No masking to 4 bits.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324.
+> max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack
+> bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The
+> instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of
+> each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in
+> constraints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals,
 > splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec,
 | s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero."}
 |program = sourceUnit, {sourceUnit} ;
 |function = [identity], [intent], ["@tailrec"], [contracts], "fn", name, "(", [param,{",",param}], ")", ["->",result], functionBody ;
-|param = name,{",",name},":",type ;
+|param = name,{",",name},":",(type | borrow) ;
 |type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView ;
 |result = type | "unit" ;
 |block = "{", {stmt}, "}" ;
@@ -524,6 +543,7 @@ message guide guide-end
 |exponent = ("e" | "E"), ["+" | "-"], digits ;
 |byteView = "[","]",["mut"],"u8" ;
 |bound = ["-"],uint ;
+|borrow = ["mut"], ("builder" | "vec","[",type,"]" | "map","[",("i64" | "str"),",",type,"]") ;
 |contracts = [spec],contract | contract,spec ;
 |export = contracts,"fn",name,"(",[exportParam,{",",exportParam}],")","->",exportType,"{",(mapKernel | kernel | bytesKernel | scalarBody),"}" ;
 |exportParam = name,{",",name},":",exportType ;
@@ -537,8 +557,58 @@ message guide guide-end
 |spec = "@spec","{",("result",":",formula | "layout",":",laneSpec),"}" ;
 >laneSpec = layout,["budget",":",("8" | "16" | "24")],("each",":",formula | "lanes",":","[",formula,{",",formula},"]") | "rgba8","rgb",":",formula,"alpha",":",
 |formula | "pcm16","sample",":",formula ;
->formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | uint | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor"),"(",
+>formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | bound | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor"),"(",
 >formula,",",formula,")" ;
+# Optional diagnostic fields. Linux uses the two symbol addresses.
+# Windows writes up to the terminator installed by the same assembler.
+message hint-S350 past-hint-S350
+>,"hint":"Use a contracted kernel or a straight-line i64 function with let and return."
+message hint-S351 past-hint-S351
+>,"hint":"Choose a nonreserved ASCII C identifier."
+message hint-S352 past-hint-S352
+>,"hint":"ELF layout, symbol bounds or artifact capacity check failed."
+message hint-S353 past-hint-S353
+>,"hint":"Use rangeN: LOW HIGH per input. Scalar @spec requires ordered signed i64 bounds."
+message hint-S354 past-hint-S354
+>,"hint":"Check the slice type, access width, displacement, read order and full store coverage."
+message hint-S355 past-hint-S355
+>,"hint":"Use decreasing power-of-two loop strides followed by ret."
+message hint-S356 past-hint-S356
+>,"hint":"Check the opcode and initialize each register before use. Preserve initializer registers."
+message hint-S357 past-hint-S357
+>,"hint":"Use result: with x0..x2 for scalars, or a matching layout with each: x or lanes: [x1,x0]."
+message hint-S358 past-hint-S358
+>,"hint":"Use widen(slice) and pack_sat for bytes or load(slice) for words. Check the group size."
+message hint-S359 past-hint-S359
+>,"hint":"Reduce the kernel to 128 names and 512 unique expression nodes."
+message hint-S109 past-hint-S109
+>,"hint":"Quote exactly one Unicode scalar or one escape in single quotes."
+message hint-S110 past-hint-S110
+>,"hint":"Use a finite f64 decimal such as 1.0 or 2e-3. Supply digits on both sides of the decimal point."
+message hint-S341 past-hint-S341
+>,"hint":"Use print(real.text(value)) with import real and stdlib/real.gy, or convert explicitly."
+message hint-S201 past-hint-S201
+>,"hint":"Check punctuation, braces and separators at this position."
+message hint-S203 past-hint-S203
+>,"hint":"Start a statement or return the final expression."
+message hint-S204 past-hint-S204
+>,"hint":"Supply an expression here."
+message hint-S329 past-hint-S329
+>,"hint":"Use a named field of a record."
+message hint-S338 past-hint-S338
+>,"hint":"End the binding with a semicolon before a negative result, or place subtraction on the preceding line."
+message hint-S340 past-hint-S340
+>,"hint":"Use direct self calls as entire returns and include a base case, or remove @tailrec."
+message hint-S339 past-hint-S339
+>,"hint":"Replace let mut with var. A let binding is immutable."
+message hint-entry past-hint-entry
+>,"hint":"Return i64 for decimal output or unit for explicit output. Use homogeneous i64 or str arguments, or main() with arg_count() and arg_text(i)."
+message hint-types past-hint-types
+>,"hint":"Use an expression of the expected type. Conversions are explicit."
+message hint-excess past-hint-excess
+>,"hint":"Remove extra arguments starting at argIndex."
+message hint-missing past-hint-missing
+>,"hint":"Supply the missing argument at argIndex."
 # Shared diagnostic text. Each row contains an ASCII key and a quoted
 # message. The host writes only the matching key and message, never padding.
 message explain-prefix past-explain-prefix
@@ -559,9 +629,9 @@ message explain-table past-explain-table
 |R009 "Invalid command-line text or insufficient input storage. Use UTF-8 on Linux and UTF-16 on Windows."
 |R010 "Could not write program output. Check standard output and available memory."
 |R011 "Redirect standard input from a file or pipe when calling stdin_text."
-|R012 "Text exceeds the 1048576-byte UTF-8 limit. Reduce the input or concatenation size."
+|R012 "A text value must fit a 32-bit UTF-8 byte length. Split the value or use byte views."
 |R013 "Standard input contains invalid UTF-8. Supply complete Unicode scalar sequences."
-|R014 "Text storage exhausted. Each call to main has a 32 MiB temporary text budget."
+|R014 "The operating system could not provide text storage. Check live text values and available memory."
 |R015 "Invalid scalar range. Use 0 <= start <= end <= codepoint_count(text) for str_slice."
 |R016 "Reading standard input failed. Verify the input stream and its availability."
 |R017 "Invalid Unicode scalar. Use 0 through 1114111 excluding surrogate values 55296 through 57343."
@@ -573,6 +643,7 @@ message explain-table past-explain-table
 |R023 "The allocation size is invalid or the operating system could not provide storage. Check sizes and live buffers."
 |R024 "Map key not found. Check map_has or use map_get_or with an explicit default."
 |R025 "Map probe invariant failed. Stop using this generated image and report the input."
+|R026 "Use an integer from 0 to 255 as the process exit status."
 |S101 "Invalid character. Use ASCII identifiers, operators and punctuation outside comments and strings."
 |S102 "Identifier longer than 128 bytes. Use a shorter name."
 |S103 "Malformed integer or missing separator. Use digits after 0x and separate numbers from names."
@@ -590,7 +661,7 @@ message explain-table past-explain-table
 |S301 "A function with this name already exists. Rename one definition."
 |S302 "A binding with this name is active. Choose a different parameter, local or loop variable."
 |S303 "Unknown local. Declare it first and check its scope."
-|S304 "Cannot reassign this binding. Only var permits reassignment. Loop indices and parameters are immutable."
+|S304 "This binding cannot be written. Reassignment requires var. Writing a borrowed collection or builder requires a mut parameter."
 |S305 "Type mismatch. Check argument, operand and return types, array lengths, and bool conditions."
 |S306 "Unknown function. Check spelling and add a declaration if needed."
 |S307 "Wrong argument count. Check the function signature."
@@ -606,17 +677,17 @@ message explain-table past-explain-table
 |S321 "Undefined, unavailable or uninitialized kernel register. Only xmm0 through xmm5 are volatile vector registers."
 |S322 "Expected a complete supported register-only x86-64 instruction or a final RET. Direct memory operands are not supported."
 |S323 "Invalid machine contract. Use one of the documented keys once with a valid value."
-|S324 "Machine contract cannot be certified for this body, target, byte budget or SIMD requirement."
+|S324 "The final bytes do not meet a declared requirement or proof budget. Check the decoded instructions, resource limits and arithmetic evidence."
 |S325 "No register is free at this operation. Check liveDefinitions in register order and shorten overlapping lifetimes."
-|S326 "Timed builds run twice. Use a normal build for file creation, line reads or binary streams."
-|S327 "A builder is local to its block. Use append, append_join or finish. It cannot escape, be copied or be passed as an ordinary value."
+|S326 "Timed builds run twice. Use a normal build for exit, file creation, line reads or binary streams."
+|S327 "Use append, append_join or finish. Pass a named builder to a builder or mut builder parameter. Do not copy or return the owner."
 |S328 "Invalid or duplicate struct, field or constructor. Use 1..16 distinct i64, f64, bool or str fields and up to 128 global structs."
 |S329 "Unknown field or value without fields. Use is_ok, value_or or error_or for a Result."
 |S330 "Field offsets must be distinct payload byte offsets between 0 and 120, divisible by eight."
 |S331 "Unknown, repeated or misplaced module/import. Pass complete sources explicitly and import the module before qualified calls."
 |S332 "Invalid or duplicate @id or @intent. Use one unique ASCII ID before the optional one-line UTF-8 intent."
 |S333 "Result type inference needs an explicit -> type for a recursive dependency or a machine kernel."
-|S334 "Use a local vec or map with the matching operation. Collection owners cannot be copied, passed to user functions or returned."
+|S334 "Check owner name, type and permissions. Use matching vec[T], map[K,T] or builder parameters. A mut borrow must be exclusive. Owners cannot be copied or returned."
 |S335 "Use a unique file-scope constant name and a literal value. Elements of a []u8 table must be integers or characters in 0..255."
 |S336 "Use i64 or str for a map key."
 |S338 "A leading minus after the final binding is ambiguous. End the binding with a semicolon, or move subtraction to the preceding line."
@@ -629,26 +700,26 @@ message explain-table past-explain-table
 |S345 "GIR1 operand, result, block argument or call type mismatch."
 |S346 "Invalid control flow. Check terminators, loop regions, target blocks and reachability."
 |S347 "Invalid region allocation, memory operation or pointer conversion."
-|S348 "Block, instruction or spill storage exceeds the GIR1 budget."
-|S349 "Use a GIR1 text entry followed by .gy units with unique contracted slice names. Check the called symbol and avoid a second main."
+|S348 "The GIR representation, generated image or stack frame exceeds available storage or its layout."
+|S349 "Use a GIR1 text entry followed by .gy units with unique contracted names. Check the symbol, signature and absence of a second main."
 |S350 "Use @machine_contract on a supported kernel or a straight-line i64 function with let and return."
 |S351 "Use a portable, nonreserved C identifier for the exact exported symbol."
 |S352 "Invalid ELF layout, symbol range or output capacity. No artifact was published."
-|S353 "Use inclusive rangeN: LOW HIGH. Every scalar @spec input needs a range within -32768..65535."
+|S353 "Declare an inclusive rangeN: LOW HIGH with ordered signed i64 endpoints for every scalar @spec argument."
 |S354 "Invalid slice access. Check byte width, displacement, load order, initialization and exact store coverage."
 |S355 "A bytes kernel needs decreasing power-of-two loops through its final element width and a final ret."
 |S356 "Unsupported bytes instruction or register. Only documented operations with defined operands can be certified."
 |S357 "Invalid @spec. Use result: with x0..x2 for scalar arguments, or each: x or lanes: [x1,x0] with a matching layout."
 |S358 "Invalid map. Use u8 with widen and pack_sat, or u16/i16 with load. Optional x2 and x4 groups have matching local types."
 |S359 "Kernel expression storage exhausted. Use at most 128 names including vector arguments and 512 distinct expression nodes per function."
-|S401 "Source or token limit exceeded. Use at most 4194304 bytes and 1048576 tokens including end of file."
+|S401 "Check available storage and the combined source size, including separators. UTF-8 byte positions use at most 2147483646 input bytes."
 |S402 "Nesting is too deep. Split the expression or nested blocks into smaller pieces."
 |S403 "Legacy local-count limit. Current programs share checked frame storage. See S410."
 |S404 "Legacy parameter-count limit. Ordinary calls use frame storage. Entry points and kernels keep their ABI limits."
 |S405 "Function code exceeds 65536 bytes or the 4 MiB code section is full. Split or reduce generated code."
-|S406 "Function table exceeded the token budget. Check compiler memory layout."
-|S407 "The 16 KiB UTF-8 string pool is full. Shorten the literals."
-|S408 "The read-only table layout exceeds the storage derived from the token budget."
+|S406 "No ordinary function slot is available. Check the current function limit and entry slot."
+|S407 "A string literal would put the read-only section beyond signed x86-64 displacement reach."
+|S408 "A constant table would put the read-only section beyond signed x86-64 displacement reach."
 |S409 "Use a nonnegative literal count. By-value arrays use at most 2048 payload words. Use a const table for larger lookups."
 |S410 "The 4480-word frame extension is full. Reduce live locals, wide arguments, aggregate copies or array storage."
 |S500 "Invalid command or arguments. Use --help for the command list."
@@ -899,6 +970,8 @@ message phrase-c-reserved past-c-reserved
 |while xor xor_eq main size_t ptrdiff_t NULL __m128i GYEOL_SYSV GYEOL_DEBUG
 |int8_t uint8_t INT8_MAX UINT8_MAX int16_t uint16_t INT16_MAX UINT16_MAX int32_t uint32_t
 |INT32_MAX UINT32_MAX int64_t uint64_t INT64_MAX UINT64_MAX
+message phrase-max-instructions past-max-instructions
+>,"maxInstructions":
 message phrase-command past-command
 >GetCommandLineW
 message phrase-std-handle past-std-handle
@@ -1008,8 +1081,6 @@ label stack-limit
 on all
   addi rax 65536
   st rax rsp 304
-  addr rax slab
-  st rax rsp 144
   addr rsi options
   subi r12 1
   cmpi r12 64
@@ -1074,7 +1145,7 @@ label ready
   call user-main
   imm rax 0
   st rax rsp 136
-  st rax rsp 152
+  st rax rsp 144
 on owners
   st rax rsp 232
   st rax rsp 248
@@ -1442,6 +1513,11 @@ label fault-R025
   addr r8 reason-R025
   imm r9 24
   jmp report-fault
+label fault-R026
+  addr rdx code-R026
+  addr r8 reason-R026
+  imm r9 38
+  jmp report-fault
 
 frame report-fault 0 5 rbx rsi rdi r12 r13
   mov rbx rcx
@@ -1608,67 +1684,60 @@ label positive
 end 1
 
 frame print-int 0 0
-  ld rax r15 524424
-  test rax
-  jne print-int:1
-  imm r8 1
-  call decimal
-  addr rcx newline
-on windows
-  imm rdx 2
-on linux
   imm rdx 1
-on all
   imm r8 1
-  call write
-label print-int:1
+  call print-line
 end 1
 
 frame print-bool 0 0
-  ld rax r15 524424
-  test rax
-  jne print-bool:1
-  test rcx
-  je print-false
-  addr rcx bool-true
-  imm rdx 4
-  imm r8 1
-  call write
-  jmp bool-done
-label print-false
-  addr rcx bool-false
-  imm rdx 5
-  imm r8 1
-  call write
-label bool-done
-  addr rcx newline
-on windows
   imm rdx 2
-on linux
-  imm rdx 1
-on all
   imm r8 1
-  call write
-label print-bool:1
+  call print-line
 end 1
 
 frame print-str 0 0
+  imm rdx 3
+  imm r8 1
+  call print-line
+end 1
+
+# RCX value, RDX type, R8 channel. Timed warm-up suppresses both.
+frame print-line 0 1 rbx
   ld rax r15 524424
   test rax
-  jne print-str:1
+  jne line-muted
+  mov rbx r8
+  cmpi rdx 1
+  jne line-other
+  call decimal
+  jmp line-end
+label line-other
+  cmpi rdx 2
+  jne line-text
+  test rcx
+  je line-false
+  addr rcx bool-true
+  imm rdx 4
+  jmp line-write
+label line-false
+  addr rcx bool-false
+  imm rdx 5
+  jmp line-write
+label line-text
   ld32 rdx rcx 0
   addi rcx 8
-  imm r8 1
+label line-write
   call write
+label line-end
   addr rcx newline
 on windows
   imm rdx 2
 on linux
   imm rdx 1
 on all
-  imm r8 1
+  mov r8 rbx
   call write
-label print-str:1
+label line-muted
 end 1
 
 frame equal 0 2 rsi rdi
@@ -1744,34 +1813,6 @@ on linux
 on all
 end 1
 
-frame read-all 0 4 rbx rsi rdi r12
-  mov rdi rcx
-  mov rbx rdx
-  lea rsi rbx 8
-  imm r12 0
-label more-input
-  mov rcx rdi
-  mov rdx rsi
-  imm r8 1048577
-  sub r8 r12
-  call read-some
-  cmpi rax 0
-  jl input-bad
-  test rax
-  je input-eof
-  add r12 rax
-  cmpi r12 1048576
-  ja input-over
-  add rsi rax
-  jmp more-input
-label input-eof
-  st32 r12 rbx 0
-  mov rcx rbx
-  call decode
-  test rax
-  je input-invalid
-end 1
-
 frame stdin-text 0 0
   ld rax r15 524584
   test rax
@@ -1782,21 +1823,183 @@ frame stdin-text 0 0
   ld rax r15 524488
   test rax
   jne stream-conflict
-  call stdin-handle
-  mov rcx rax
-  addr rdx stdin-store
-  call read-all
+  imm rcx 1
+  call read-stream
   st rax r15 524448
 label stdin-end
 end 1
 
-# stdin_bytes consumes a redirected stream. Text, line and raw readers
-# cannot share buffered input. A second raw read naturally observes EOF.
-# Fill one existing scratch block before mapping any further chunks.
-# The returned view owns one exact, contiguous allocation. Only the
-# temporary chunks use a link word, and each is released after copying.
+frame read-line 0 0
+  ld rax r15 524584
+  test rax
+  jne stream-conflict
+  ld rax r15 524448
+  test rax
+  jne stream-conflict
+  imm rax 1
+  st rax r15 524488
+  imm rcx 2
+  call read-stream
+end 1
+
+# Return at most R8 bytes, stopping immediately after LF. Keep any
+# unread suffix for the next request, even when a block ends at LF.
+frame line-part 0 5 rbx rsi rdi r12 r13
+  mov rbx rdx
+  mov rsi r8
+  addr rdi input-chunk
+  ld r12 r15 524496
+  ld r13 r15 524504
+  cmp r12 r13
+  jb line-data
+  ld rax r15 524512
+  test rax
+  jne line-empty
+  mov rdx rdi
+  imm r8 4096
+  call read-some
+  test rax
+  jl input-bad
+  mov r13 rax
+  imm r12 0
+  test rax
+  jne line-data
+  imm rax 1
+  st rax r15 524512
+label line-empty
+  imm rax 0
+  jmp line-return
+label line-data
+  imm rax 0
+  add rdi r12
+label line-take
+  ld8 rdx rdi 0
+  st8 rdx rbx 0
+  addi rdi 1
+  addi rbx 1
+  addi rax 1
+  addi r12 1
+  cmpi rdx 10
+  je line-return
+  cmp r12 r13
+  je line-return
+  cmp rax rsi
+  jb line-take
+label line-return
+  st r12 r15 524496
+  st r13 r15 524504
+end 1
+
+# Mode 0 returns a byte view. Mode 1 caches immutable stdin independently
+# of lexical checkpoints. Mode 2 gives each line its normal text lifetime.
+frame read-stream 0 6 rbx rsi rdi r12 r13 r14
+  mov r13 rcx
+  call stdin-handle
+  mov r12 rax
+  addr rbx file-store
+  imm rsi 0
+  imm rdi 0
+label stream-read
+  mov rcx r12
+  lea rdx rbx 8
+  add rdx rsi
+  imm r8 1048568
+  sub r8 rsi
+  cmpi r13 2
+  jne stream-all
+  call line-part
+  jmp stream-taken
+label stream-all
+  call read-some
+label stream-taken
+  test rax
+  jl input-bad
+  je stream-finish
+  add rdi rax
+  jo collection-storage
+  add rsi rax
+  test r13
+  je stream-room
+  mov rcx rdi
+  shr rcx 32
+  test rcx
+  jne input-over
+  cmpi r13 2
+  jne stream-room
+  lea rcx rbx 7
+  add rcx rsi
+  ld8 rcx rcx 0
+  cmpi rcx 10
+  je stream-finish
+label stream-room
+  cmpi rsi 1048568
+  jb stream-read
+  imm rcx 1048576
+  call vm-map
+  test rax
+  je stream-memory
+  st rbx rax 0
+  mov rbx rax
+  imm rsi 0
+  jmp stream-read
+label stream-memory
+  test r13
+  je collection-storage
+  jmp text-storage
+label stream-finish
+  mov rcx rdi
 on owners
-frame stdin-bytes 0 6 rbx rsi rdi r12 r13 r14
+  test r13
+  jne stream-text
+  call bytes-reserve
+  mov r12 rax
+  ld r14 rax 8
+  jmp stream-copy
+label stream-text
+on all
+  cmpi r13 1
+  je stream-snapshot
+  mov rdx rdi
+  call allocate-text
+  jmp stream-buffer
+label stream-snapshot
+  muli rcx 5
+  addi rcx 8
+  call vm-map
+  test rax
+  je text-storage
+  st32 rdi rax 0
+label stream-buffer
+  mov r12 rax
+  lea r14 rax 8
+label stream-copy
+  sub rdi rsi
+  mov rcx r14
+  add rcx rdi
+  lea rdx rbx 8
+  mov r8 rsi
+  call os:memcpy
+  test rdi
+  je stream-ready
+  mov rcx rbx
+  ld rbx rbx 0
+  imm rdx 1048576
+  call vm-unmap
+  imm rsi 1048568
+  jmp stream-copy
+label stream-ready
+  mov rax r12
+  test r13
+  je stream-return
+  mov rcx r12
+  call decode
+  test rax
+  je input-invalid
+label stream-return
+end 1
+
+on owners
+frame stdin-bytes 0 0
   ld rax r15 524448
   test rax
   jne stream-conflict
@@ -1805,54 +2008,25 @@ frame stdin-bytes 0 6 rbx rsi rdi r12 r13 r14
   jne stream-conflict
   imm rax 1
   st rax r15 524584
-  call stdin-handle
-  mov r12 rax
-  addr rbx file-store
-  imm rsi 0
-  imm rdi 0
-label raw-read
-  mov rcx r12
-  lea rdx rbx 8
-  add rdx rsi
-  imm r8 1048568
-  sub r8 rsi
-  call read-some
-  test rax
-  jl input-bad
-  je raw-finish
-  add rdi rax
-  jo collection-storage
-  add rsi rax
-  cmpi rsi 1048568
-  jb raw-read
-  imm rcx 1048576
-  call vm-map
-  st rbx rax 0
-  mov rbx rax
-  imm rsi 0
-  jmp raw-read
-label raw-finish
-  mov rcx rdi
-  call bytes-reserve
-  mov r13 rax
-  ld r14 rax 8
-label raw-copy
-  sub rdi rsi
-  mov rcx r14
-  add rcx rdi
-  lea rdx rbx 8
-  mov r8 rsi
+  imm rcx 0
+  call read-stream
+end 1
+
+# An immutable UTF-8 snapshot can outlive both the view and its root.
+frame bytes-text 0 2 rbx rsi
+  mov rbx rcx
+  ld rcx rbx 0
+  mov rdx rcx
+  call allocate-text
+  mov rsi rax
+  lea rcx rax 8
+  ld rdx rbx 8
+  ld r8 rbx 0
   call os:memcpy
-  test rdi
-  je raw-ready
-  mov rcx rbx
-  ld rbx rbx 0
-  imm rdx 1048576
-  call vm-unmap
-  imm rsi 1048568
-  jmp raw-copy
-label raw-ready
-  mov rax r13
+  mov rcx rsi
+  call decode
+  test rax
+  je input-invalid
 end 1
 
 frame write-bytes 0 0
@@ -1868,82 +2042,6 @@ label write-bytes-end
 end 1
 on all
 
-frame copy-record 0 3 rbx rsi rdi
-  mov rbx rcx
-  ld32 rcx rbx 0
-  ld32 rdx rbx 4
-  lea rsi rcx 8
-  muli rdx 4
-  add rsi rdx
-  ld32 rdx rbx 4
-  call allocate-text
-  mov rdi rax
-  mov rcx rax
-  mov rdx rbx
-  mov r8 rsi
-  call os:memcpy
-  mov rax rdi
-end 1
-
-frame read-line 0 5 rbx rsi rdi r12 r13
-  ld rax r15 524584
-  test rax
-  jne stream-conflict
-  ld rax r15 524448
-  test rax
-  jne stream-conflict
-  imm rax 1
-  st rax r15 524488
-  addr rbx file-store
-  lea rsi rbx 8
-  addr rdi input-chunk
-  ld r12 r15 524496
-  ld r13 r15 524504
-label line-loop
-  cmp r12 r13
-  jb line-byte
-  ld rax r15 524512
-  test rax
-  jne line-eof
-  call stdin-handle
-  mov rcx rax
-  mov rdx rdi
-  imm r8 4096
-  call read-some
-  cmpi rax 0
-  jl input-bad
-  mov r13 rax
-  imm r12 0
-  test rax
-  jne line-byte
-  imm rax 1
-  st rax r15 524512
-  jmp line-eof
-label line-byte
-  lea rax rbx 1048584
-  cmp rsi rax
-  jae input-over
-  mov rcx rdi
-  add rcx r12
-  ld8 rax rcx 0
-  addi r12 1
-  st8 rax rsi 0
-  addi rsi 1
-  cmpi rax 10
-  jne line-loop
-label line-eof
-  st r12 r15 524496
-  st r13 r15 524504
-  sub rsi rbx
-  subi rsi 8
-  st32 rsi rbx 0
-  mov rcx rbx
-  call decode
-  test rax
-  je input-invalid
-  mov rcx rbx
-  call copy-record
-end 1
 label input-over
   ld rcx r15 524456
   call fault-R012
@@ -2129,37 +2227,29 @@ label ix-op-error
 label S_L1
 end 1
 
-frame allocate-text 0 3 rbx rsi rdi
-  cmpi rcx 1048576
-  ja S_L8
-  cmp rdx rcx
-  ja S_L9
+# A text record has two unsigned 32-bit counts, then UTF-8 bytes
+# and one 32-bit value per scalar. Use the actual representation bound.
+frame allocate-text 0 2 rbx rsi
   mov rbx rcx
   mov rsi rdx
-  mov rdi rsi
-  muli rdi 4
-  add rdi rbx
-  addi rdi 8
-  ld rax r15 524432
-  ld r10 r15 524440
-  add rdi r10
-  cmpi rdi 33554432
-  ja S_L9
-  st rdi r15 524440
-  add rax r10
+  mov rax rcx
+  shr rax 32
+  test rax
+  jne input-over
+  cmp rsi rbx
+  ja text-storage
+  muli rdx 4
+  add rcx rdx
+  addi rcx 8
+  lea rdx r15 524432
+  call arena-reserve
   st32 rbx rax 0
   st32 rsi rax 4
-  jmp S_L10
-label S_L8
-  ld rcx r15 524456
-  call fault-R012
-  int3
-label S_L9
+end 1
+label text-storage
   ld rcx r15 524456
   call fault-R014
   int3
-label S_L10
-end 1
 
 frame str-concat 0 6 rbx rsi rdi r12 r13 r14
   mov rbx rcx
@@ -2216,7 +2306,8 @@ label S_L12
 label S_L13
 end 1
 
-# Scalar indexing and checkpoint tables use byte offsets in the work region.
+# The cursor hash and eight checkpoint slots retain byte offsets.
+# Each slot grows separately for long strings. Its first offset stays zero.
 frame text-offset 2 0
   ld32 rax rcx 0
   ld32 r8 rcx 4
@@ -2366,11 +2457,40 @@ label ix-hit
   ld rax rdi 16
   cmp rsi rdx
   je ix-done
-  mov r14 rdi
-  sub r14 rcx
-  muli r14 16384
-  addr r11 index-store
-  add r14 r11
+  mov r13 rdi
+  sub r13 rcx
+  shr r13 1
+  add r13 rcx
+  addi r13 4360
+  ld r14 r13 0
+  ld32 rax rbx 4
+  shr rax 3
+  addi rax 1
+  muli rax 4
+  ld r8 r13 8
+  cmp rax r8
+  jbe ix-storage
+  test r14
+  je ix-map
+  mov rcx r14
+  mov rdx r8
+  call vm-unmap
+label ix-map
+  ld32 rcx rbx 4
+  shr rcx 3
+  addi rcx 1
+  muli rcx 4
+  addi rcx 4095
+  andi rcx -4096
+  st rcx r13 8
+  call vm-map
+  test rax
+  je text-storage
+  st rax r13 0
+  mov r14 rax
+label ix-storage
+  ld rdx rdi 8
+  ld rax rdi 16
   mov r11 rsi
   sub r11 rdx
   cmpi r11 8
@@ -2699,6 +2819,28 @@ end 1
 
 frame host 0 0
   st r9 r15 524456
+  cmpi r10 33
+  jne host:exit
+  imm r8 2
+  call print-line
+  jmp host-end
+label host:exit
+  cmpi r10 34
+  jne host:argv
+  cmpi rcx 255
+  ja host:status
+on windows
+  invoke iat:ExitProcess
+on linux
+  mov rdi rcx
+  imm rax 60
+  syscall
+on all
+  int3
+label host:status
+  ld rcx r15 524456
+  call fault-R026
+label host:argv
   cmpi r10 0
   jne host:1
   ld rax r15 524472
@@ -2863,8 +3005,13 @@ label host:31
   jmp host-end
 label host:32
   cmpi r10 32
-  jne bad-argv
+  jne host:35
   call activation
+  jmp host-end
+label host:35
+  cmpi r10 35
+  jne bad-argv
+  call bytes-text
   jmp host-end
 on all
 label bad-argv
@@ -2929,7 +3076,7 @@ frame file-path 0 4 rbx rsi rdi r12
   test rsi
   je bad-name
   lea rdi rcx 8
-  addr r12 file-store
+  mov r12 rdx
   mov rbx r12
 label path-loop
   ld8 rax rdi 0
@@ -2993,7 +3140,7 @@ label path-check
   jne path-loop
   imm rax 0
   st8 rax r12 0
-  addr rax file-store
+  mov rax r12
 end 1
 
 # Match complete reserved DOS device stems, including superscript
@@ -3082,10 +3229,24 @@ end 1
 # Open each component relative to the previous directory handle. No
 # component is looked up twice. A rename cannot redirect the next lookup.
 # Mode 0 reads a file, 1 creates exclusively, 2 opens a directory.
-frame file-open 3 6 rbx rsi rdi r12 r13 r14
+frame file-open 5 6 rbx rsi rdi r12 r13 r14
   mov r13 rdx
-  call file-path
+  mov rbx rcx
+  addr rsi file-store
+  ld32 rcx rbx 0
+  addi rcx 2
+  st rcx rsp 32
+  cmpi rcx 1048576
+  jbe path-space
+  call vm-map
+  test rax
+  je text-storage
   mov rsi rax
+label path-space
+  st rsi rsp 40
+  mov rcx rbx
+  mov rdx rsi
+  call file-path
 on windows
   addr rcx path-store
   imm rax 46
@@ -3147,6 +3308,17 @@ on all
   mov rsi rdi
   jmp path-next
 label path-ready
+  ld rcx rsp 32
+  cmpi rcx 1048576
+  jbe path-return
+  mov r14 rax
+  mov r13 rdx
+  mov rdx rcx
+  ld rcx rsp 40
+  call vm-unmap
+  mov rax r14
+  mov rdx r13
+label path-return
 end 1
 
 on windows
@@ -3317,73 +3489,61 @@ on linux
 on all
 end 1
 
-frame file-read 0 3 rbx r12 r13
-  mov r13 r10
+# Keep a single exact-length read and final probe for binary and
+# UTF-8 files. Reserve at most one Unicode scalar per incoming byte.
+frame file-read 0 5 rbx rsi rdi r12 r13
+  mov rdi r10
   imm rdx 0
   call file-open
   mov r12 rax
+  mov r13 rdx
+  mov rcx r13
 on owners
-  cmpi r13 28
+  cmpi rdi 28
   jne file-text
-  mov rcx rdx
-  mov rdx r12
-  call file-bytes
-  jmp file-close
-label file-text
-on all
-  mov rcx r12
-  addr rdx file-store
-  call read-all
-on owners
-label file-close
-on all
-  mov rbx rax
-  mov rcx r12
-  call close-handle
-on owners
-  mov rax rbx
-  cmpi r13 28
-  je file-done
-on all
-  mov rcx rbx
-  call copy-record
-on owners
-label file-done
-on all
-end 1
-
-# Read exactly the measured bytes. A premature EOF or growth makes the
-# snapshot invalid. The final probe is outside the returned allocation.
-on owners
-frame file-bytes 0 5 rbx rsi rdi r12 r13
-  mov r12 rdx
-  mov r13 rcx
   call bytes-reserve
   mov rbx rax
   ld rsi rbx 8
-label binary-input
+  jmp file-input
+label file-text
+on all
+  mov rdx r13
+  call allocate-text
+  mov rbx rax
+  lea rsi rbx 8
+label file-input
   test r13
-  je binary-probe
+  je file-probe
   mov rcx r12
   mov rdx rsi
   mov r8 r13
   call read-some
-  cmpi rax 0
+  test rax
   jle bad-io
   add rsi rax
   sub r13 rax
-  jmp binary-input
-label binary-probe
+  jmp file-input
+label file-probe
   mov rcx r12
   addr rdx file-store
   imm r8 1
   call read-some
   test rax
   jne bad-io
+  mov rcx r12
+  call close-handle
   mov rax rbx
+on owners
+  cmpi rdi 28
+  je file-done
+on all
+  mov rcx rbx
+  call decode
+  test rax
+  je input-invalid
+label file-done
 end 1
 
-on all
 frame file-new 5 5 rbx rsi rdi r12 r13
   ld32 r13 rdx 0
   lea rbx rdx 8
@@ -3466,8 +3626,10 @@ frame builder-put 0 6 rbx rsi rdi r12 r13 r14
   ld32 r13 rsi 0
   mov rdi r12
   add rdi r13
-  cmpi rdi 1048576
-  ja builder-large
+  mov rax rdi
+  shr rax 32
+  test rax
+  jne input-over
   ld r14 rbx 8
   cmp rdi r14
   jbe builder-have
@@ -3480,14 +3642,10 @@ label builder-grow
   add r14 r14
   jmp builder-grow
 label builder-allocate
-  ld rcx r15 524440
-  mov rdx rcx
-  add rdx r14
-  cmpi rdx 33554432
-  ja builder-full
-  st rdx r15 524440
-  ld rax r15 524432
-  add rcx rax
+  mov rcx r14
+  lea rdx r15 524432
+  call arena-reserve
+  mov rcx rax
   ld rdx rbx 16
   st r14 rbx 8
   st rcx rbx 16
@@ -3558,30 +3716,18 @@ frame write-no-lf 0 0
 label write-muted
   imm rax 0
 end 1
-label builder-large
-  ld rcx r15 524456
-  call fault-R012
-  int3
-label builder-full
-  ld rcx r15 524456
-  call fault-R014
-  int3
-
-on owners
-# Each arena is [next address, newest block]. Blocks never move, so a
-# live view or a borrowed owner survives growth in either arena. Rewinding
-# changes just the address. Reclaim newer blocks on the next reservation.
-# A block has [previous block, end address] followed by aligned storage.
+# Each arena is [next address, newest block]. Mappings never move.
+# Restores change the cursor. Reclaim newer blocks on the next request.
+# A block starts with [previous block, end address].
+on all
 frame vm-map 0 2 rdi rsi
-on winowner
+on windows
   mov rdx rcx
   imm rcx 0
   imm r8 12288
   imm r9 4
   invoke iat:VirtualAlloc
-  test rax
-  je collection-storage
-on linowner
+on linux
   mov rsi rcx
   imm rdi 0
   imm rdx 3
@@ -3591,36 +3737,38 @@ on linowner
   imm rax 9
   syscall
   test rax
-  jl collection-storage
-on owners
+  jge map-ready
+  imm rax 0
+on all
+label map-ready
 end 1
 
 frame vm-unmap 0 2 rdi rsi
-on winowner
+on windows
   imm rdx 0
   imm r8 32768
   invoke iat:VirtualFree
   test rax
   je collection-storage
-on linowner
+on linux
   mov rdi rcx
   mov rsi rdx
   imm rax 11
   syscall
   test rax
   jne collection-storage
-on owners
+on all
 end 1
 
 # RCX = request, RDX = arena. RDX returns 1 for fresh zero pages.
 frame arena-reserve 0 5 rbx rsi rdi r12 r13
+  mov rsi rdx
   test rcx
-  jl collection-storage
+  jl arena-failed
   addi rcx 7
-  jo collection-storage
+  jo arena-failed
   andi rcx -8
   mov rbx rcx
-  mov rsi rdx
   ld rdi rsi 0
   ld r12 rsi 8
 label arena-search
@@ -3661,11 +3809,11 @@ label arena-pop
   jmp arena-search
 label arena-empty
   test rdi
-  jne collection-storage
+  jne arena-failed
 label arena-grow
   mov r13 rbx
   addi r13 4111
-  jo collection-storage
+  jo arena-failed
   andi r13 -4096
   cmpi r13 65536
   jae arena-map
@@ -3673,6 +3821,8 @@ label arena-grow
 label arena-map
   mov rcx r13
   call vm-map
+  test rax
+  je arena-failed
   st r12 rax 0
   mov r12 rax
   add r13 rax
@@ -3688,6 +3838,13 @@ label arena-commit
   st r12 rsi 8
 end 1
 
+label arena-failed
+  lea rax r15 524432
+  cmp rsi rax
+  je text-storage
+  jmp collection-storage
+
+on owners
 # RCX points at the caller's extension slot, RDX is its byte charge
 # including one link word. The entry frame uses a root link instead.
 # No child can share the parent's payload. Sibling calls reuse a slot.
@@ -3800,8 +3957,6 @@ frame table-save-key 0 3 rbx rsi rdi
   je table-key-done
   mov rsi rdx
   ld32 rbx rsi 0
-  cmpi rbx 1048576
-  ja collection-storage
   addi rbx 15
   andi rbx -8
   mov rcx rbx
@@ -3817,52 +3972,61 @@ label table-key-done
 end 1
 
 on all
-# Invalidate cursors only in the discarded interval.
-frame rewind-temporaries 0 0
-  ld rdx r15 524440
+# Address order only has meaning within one mapping. Invalidate the
+# discarded part of each block, keeping cursors for older live records.
+frame rewind-temporaries 0 3 rbx rsi rdi
+  ld rdx r15 524432
   cmp rcx rdx
   je rewind-done
-  ja rewind-invalid
-  st rcx r15 524440
-  ld r8 r15 524432
-  add rcx r8
-  add rdx r8
+  st rcx r15 524432
+  mov rbx rcx
+  ld rsi r15 524440
   imm rax 0
   st rax r15 524464
   st rax r15 524480
+label rewind-block
+  test rsi
+  je rewind-root
+  lea rcx rsi 16
+  ld rdx rsi 8
+  imm rdi 0
+  cmp rbx rcx
+  jb rewind-range
+  cmp rbx rdx
+  ja rewind-range
+  mov rcx rbx
+  imm rdi 1
+label rewind-range
   addr r9 text-cache
   imm r10 8
-label rewind-temporaries:1
+  imm r8 32
+label rewind-scan
   ld r11 r9 0
   cmp r11 rcx
-  jb rewind-temporaries:2
+  jb rewind-skip
   cmp r11 rdx
-  jae rewind-temporaries:2
+  jae rewind-skip
   st rax r9 0
-label rewind-temporaries:2
-  addi r9 32
+label rewind-skip
+  add r9 r8
   subi r10 1
-  jne rewind-temporaries:1
-  addr r9 text-cache
-  addi r9 264
+  jne rewind-scan
+  cmpi r8 16
+  je rewind-next
+  addi r9 8
   imm r10 256
-label rewind-temporaries:3
-  ld r11 r9 0
-  cmp r11 rcx
-  jb rewind-temporaries:4
-  cmp r11 rdx
-  jae rewind-temporaries:4
-  st rax r9 0
-label rewind-temporaries:4
-  addi r9 16
-  subi r10 1
-  jne rewind-temporaries:3
+  imm r8 16
+  jmp rewind-scan
+label rewind-next
+  test rdi
+  jne rewind-done
+  ld rsi rsi 0
+  jmp rewind-block
+label rewind-root
+  test rbx
+  jne text-storage
 label rewind-done
 end 1
-label rewind-invalid
-  ld rcx r15 524456
-  call fault-R014
-  int3
 
 on owners
 frame vector-set 0 2 rbx rsi
@@ -3950,7 +4114,8 @@ frame table-clear 0 0
   call table-zero
 end 1
 
-# Multiply by the odd 64-bit Fibonacci constant before probing the map.
+# Fold and mix both word and string hashes before the power-of-two mask.
+# Otherwise long common prefixes and decimal suffixes cluster in low bits.
 frame table-find 0 4 rbx rsi rdi r12
   ld r8 rcx 8
   imm rax 0
@@ -3965,7 +4130,7 @@ frame table-find 0 4 rbx rsi rdi r12
   ld32 rsi rdx 0
   lea rdi rdx 8
   test rsi
-  je table-probe
+  je key-mix
 label key-byte
   ld8 rax rdi 0
   muli r10 33
@@ -3973,11 +4138,13 @@ label key-byte
   addi rdi 1
   subi rsi 1
   jne key-byte
-  jmp table-probe
+  jmp key-mix
 label integer-key
   mov r10 rdx
-  shr r10 32
-  xor r10 rdx
+label key-mix
+  mov r11 r10
+  shr r11 32
+  xor r10 r11
   imm r11 -7046029254386353131
   mul r10 r11
   mov r11 r10
@@ -4158,10 +4325,12 @@ label collection-capacity
   ld rcx r15 524456
   call fault-R022
   int3
+on all
 label collection-storage
   ld rcx r15 524456
   call fault-R023
   int3
+on owners
 label collection-key
   ld rcx r15 524456
   call fault-R024

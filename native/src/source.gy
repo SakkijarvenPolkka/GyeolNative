@@ -1,5 +1,19 @@
 // Shared source coordinates and names for the production compiler and the bootstrap subset.
 
+// Probe the host input, including embedded NULs. This stays valid for
+// a previous bootstrap host and for binary record streams without a
+// sentinel byte. A logical record consumes at least one input byte.
+fn source_bytes()->i64 {
+    var high:i64 = 1;
+    while peek(high) >= 0 { high = high*2; }
+    var low:i64 = 0;
+    while low < high {
+        let mid:i64 = low+(high-low)/2;
+        if peek(mid) < 0 { high = mid; } else { low = mid+1; }
+    }
+    return low;
+}
+
 fn file_cell(index: i64) -> i64 { return region_row(Region(A_UNITS,N_UNITS,W_UNITS),index - 1); }
 fn source_index(offset: i64) -> i64 {
     var high:i64 = get(C_UNIT_COUNT);
@@ -19,11 +33,12 @@ fn local_offset(offset: i64) -> i64 {
     return offset - get(cell) + get(cell + 1);
 }
 fn local_location(offset: i64) -> i64 {
-    let absolute: i64 = locate(offset, 10000000);
+    // One-based coordinates are independent lanes, including after a BOM.
+    let absolute: i64 = locate(offset, 4294967296);
     let f: i64 = source_index(offset);
     if f <= 1 { return absolute; }
-    let first: i64 = locate(get(file_cell(f)), 10000000);
-    return absolute - (first / 10000000 - 1) * 10000000;
+    let first: i64 = locate(get(file_cell(f)), 4294967296);
+    return absolute - (((first >>> 32) - 1) << 32);
 }
 
 fn digit(c: i64) -> bool {
@@ -122,19 +137,19 @@ fn punctuation(c: i64) -> bool {
            c == 60 || c == 62 || c == 46 || c == 38 || c == 124 || c == 94 || c == 126;
 }
 fn token_cell(i:i64)->i64 {
-    if i < 0 || i >= N_TOKENS + N_TOKEN_OVERFLOW { return -K_INVALID_ROW; }
+    if i < 0 { return -K_INVALID_ROW; }
     if i < N_TOKENS { return A_TOKENS + i * W_TOKENS; }
-    return A_TOKEN_OVERFLOW + (i - N_TOKENS) * W_TOKEN_OVERFLOW;
+    return paged_row(Region(A_TOKEN_OVERFLOW,N_TOKEN_OVERFLOW,W_TOKEN_OVERFLOW),i-N_TOKENS,K_PAGE_TOKENS);
 }
 fn auxiliary(i:i64)->i64 {
-    if i < 0 || i >= N_TOKEN_META + N_AUX_OVERFLOW { return -K_INVALID_ROW; }
+    if i < 0 { return -K_INVALID_ROW; }
     if i < N_TOKEN_META { return A_TOKEN_META + i; }
-    return A_AUX_OVERFLOW + i - N_TOKEN_META;
+    return paged_row(Region(A_AUX_OVERFLOW,N_AUX_OVERFLOW,W_AUX_OVERFLOW),i-N_TOKEN_META,K_PAGE_AUX);
 }
 fn line_cell(i:i64)->i64 {
-    if i < 0 || i >= N_SOURCE_LINES + N_LINE_OVERFLOW { return -K_INVALID_ROW; }
+    if i < 0 { return -K_INVALID_ROW; }
     if i < N_SOURCE_LINES { return A_SOURCE_LINES + i; }
-    return A_LINE_OVERFLOW + i - N_SOURCE_LINES;
+    return paged_row(Region(A_LINE_OVERFLOW,N_LINE_OVERFLOW,W_LINE_OVERFLOW),i-N_SOURCE_LINES,K_PAGE_LINES);
 }
 fn tk(i: i64) -> i64 {
     if i < 0 || i > get(C_END_TOKEN) { return 0; }
@@ -251,7 +266,7 @@ fn signature(id: i64) -> i64 {
 }
 fn formal(base:i64, index:i64)->i64 {
     if index < 4 { return base + 4 + 2 * index; }
-    return region_row(Region(A_FORMALS,N_FORMALS,W_FORMALS),get(base)/2+index);
+    return paged_row(Region(A_FORMALS,N_FORMALS,W_FORMALS),get(base)/2+index,K_PAGE_FORMALS);
 }
 fn binding(slot: i64) -> i64 {
     if slot < 0 || slot >= N_LOCAL_BINDINGS { return -K_INVALID_ROW; }
@@ -267,14 +282,17 @@ fn hash_identifier(name:i64,seed:i64,size:i64)->i64 {
     }
     return index;
 }
-// A declaration occupies at least five tokens, so the shared name index
-// always has a free slot. Positive entries hold a function ID plus one.
-// Negative entries point to the name token of a global constant.
+// Reserve at least one slot per three tokens. The shortest declaration
+// takes five. No amount of input can fill the index or lose its sentinel.
+// Positive entries hold a function ID plus one. Negative entries point
+// to the name token of a global constant.
 fn name_slot(name:i64,space:i64)->i64 {
-    var index:i64 = hash_identifier(name,0,N_GLOBAL_NAMES);
-    if space != 0 { index = hash_identifier(space,index,N_GLOBAL_NAMES); }
+    var size:i64 = get(C_END_TOKEN)/3+1;
+    if size < N_GLOBAL_NAMES { size = N_GLOBAL_NAMES; }
+    var index:i64 = hash_identifier(name,0,size);
+    if space != 0 { index = hash_identifier(space,index,size); }
     while true {
-        let slot:i64 = A_GLOBAL_NAMES+index;
+        let slot:i64 = paged_row(Region(A_GLOBAL_NAMES,N_GLOBAL_NAMES,W_GLOBAL_NAMES),index,K_PAGE_NAMES);
         let entry:i64 = get(slot);
         if entry == 0 { return slot; }
         if entry < 0 {
@@ -283,7 +301,7 @@ fn name_slot(name:i64,space:i64)->i64 {
             let row:i64 = signature(entry-1);
             if is_namespace(space,get(row+22)) && same(name,get(row)) { return slot; }
         }
-        index = (index+1) % N_GLOBAL_NAMES;
+        index = (index+1) % size;
     }
     return -1;
 }
@@ -319,12 +337,15 @@ fn table_payload(n:i64,packed:bool)->i64 {
     if packed { return (n+7)/8; }
     return n;
 }
+fn table_word(i:i64)->i64 {
+    return paged_row(Region(A_ARRAY_WORDS,N_ARRAY_WORDS,W_ARRAY_WORDS),i,K_PAGE_TABLES);
+}
 fn constant_words(packed:bool)->i64 {
     let first:i64 = here();
     _ = advance();
     let start:i64 = get(C_ARRAY_POOL_TOP);
-    let pool:Region = Region(A_ARRAY_WORDS,N_ARRAY_WORDS,W_ARRAY_WORDS);
-    if start >= N_ARRAY_WORDS { return fail_at(408,first); }
+    let limit:i64 = table_capacity();
+    if start >= limit { return fail_at(408,first); }
     var n:i64 = 0;
     if kind() != 93 {
         var more:bool = true;
@@ -342,8 +363,8 @@ fn constant_words(packed:bool)->i64 {
             let value:i64 = get(C_PARSED_INTEGER);
             if packed && (value < 0 || value > 255) { return fail_at(335,element); }
             let index:i64 = start+table_payload(n+1,packed);
-            if index >= N_ARRAY_WORDS { return fail_at(408,element); }
-            let cell:i64 = region_row(pool,index);
+            if index >= limit { return fail_at(408,element); }
+            let cell:i64 = table_word(index);
             if packed && (n & 7) != 0 {
                 _ = put(cell,get(cell) | (value << ((n & 7)*8)));
             } else {
@@ -355,7 +376,7 @@ fn constant_words(packed:bool)->i64 {
         }
     }
     if !take(93) { return missing(); }
-    _ = put(region_row(pool,start),n);
+    _ = put(table_word(start),n);
     _ = put(C_ARRAY_POOL_TOP,start+1+table_payload(n,packed));
     if packed { return K_READ_BYTES; }
     if n > 2048 { return K_WORD_TABLE+n; }

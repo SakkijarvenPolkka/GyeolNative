@@ -21,8 +21,8 @@ def check_elf(path,program=True):
     u=lambda at:struct.unpack_from('<H',b,at)[0]
     assert u(16)==3 and u(18)==62 and u(54)==56 and u(56)==(5 if program else 6)
     ph=[struct.unpack_from('<IIQQQQQQ',b,64+i*56) for i in range(u(56))]
-    extra=[] if program else [(1,5)]
-    assert [r[:2] for r in ph]==[(1,4),(1,5),(1,4)]+extra+[(1,6),(0x6474e551,6)]
+    flags=([4,5,4,6] if previous or stable else [4,5,6,4]) if program else [4,5,4,5,6]
+    assert [r[:2] for r in ph]==[(1,x) for x in flags]+[(0x6474e551,6)]
     end=0
     for _,flags,off,rva,_,filesz,memsz,align in ph[:-1]:
         assert rva>=end and rva%align==off%align and off+filesz<=len(b)
@@ -34,10 +34,13 @@ def check_elf(path,program=True):
         assert first%32==0 and argc<=4 and max(text,unit,timed)<=1
         assert b[32768+first:32768+first+9]==bytes.fromhex('535657415441554156')
         if previous or stable:
-            assert ph[2][5]==24576
+            assert ph[2][5]==24576 and ph[3][5]==0
         else:
-            assert ph[2][5]==ph[2][6]==20480 and ph[3][2]==len(b)
-        assert ph[3][5]==0
+            # Zero-fill workspace precedes the read-only literal suffix.
+            work,literals=ph[2:4]
+            assert work[5]==0 and work[6]>0 and work[2]==literals[2]
+            assert literals[5]==literals[6]>=4096 and literals[5]%4096==0
+            assert literals[2]+literals[5]==len(b)
 def check_pe(path):
     b=path.read_bytes()
     assert b[:2]==b'MZ' and b[128:134]==b'PE\0\0d\x86' and b[152:154]==b'\x0b\x02'
@@ -148,7 +151,7 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     work=Path(folder)
     check_elf(build/'gyeol-linux-x64',False)
     print('Host',TARGET,'compiler',digest(compiler),flush=True)
-    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.27-dev')
+    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.28-dev')
     assert cc('explain','S305')['code']=='S305'
     assert cc('unknown',code=1)['code']=='S500'
     hashes={}
@@ -238,5 +241,5 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
         assert run(text,raw=raw).stdout.splitlines()==[str(v).encode() for v in want]+[b'true']
     for raw in [b'\xc0\x80',b'\xed\xa0\x80',b'\xf4\x90\x80\x80',b'\x80',b'\xe1\x80']:
         assert run(text,raw=raw,code=2).stderr.startswith(b'R013')
-    assert run(text,raw=b'a'*1048577,code=2).stderr.startswith(b'R012')
+    assert run(text,raw=b'a'*1048577).stdout.splitlines()==[b'1048577',b'1048577',b'true']
     print(json.dumps(dict(host=TARGET,passed=tests,programs=len(hashes),hashes=hashes),sort_keys=True))

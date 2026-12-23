@@ -1,4 +1,11 @@
 // Lower application statements that use the text and output services.
+fn output_builtin(name:i64)->i64 {
+    let key:i64 = ascii_key(pos(name),token_end(name));
+    if key == KEY_eprint { return K_STDERR; }
+    if key == KEY_exit { return K_EXIT; }
+    return 0;
+}
+
 fn call_statement(name: i64) -> i64 {
     // An unqualified assertion is always the checked intrinsic. Preserve
     // old declarations for source compatibility, never call a shadow.
@@ -13,7 +20,8 @@ fn call_statement(name: i64) -> i64 {
         return 0;
     }
     if nominal(name) != 0 { return fail_at(317, name); }
-    if word_is(name, 28) { return emit_print(); }
+    let output:i64 = output_builtin(name);
+    if word_is(name, 28) || output != 0 { return emit_output(output); }
     if byte_builtin(name) == K_WRITE_BYTES {
         let status:i64 = byte_call(name,0,K_WRITE_BYTES);
         if status < 0 { return status; }
@@ -38,20 +46,33 @@ fn call_statement(name: i64) -> i64 {
     return fail_at(306, name);
 }
 
-fn emit_print() -> i64 {
-    if get(C_USE_OUTPUT) == 0 { return -596; }
+fn emit_output(output:i64) -> i64 {
     let name: i64 = here();
+    if output == 0 {
+        if get(C_USE_OUTPUT) == 0 { return -596; }
+    } else {
+        if get(C_IMAGE_LAYOUT) == 0 { return -594; }
+        if !service_allowed(output) { return fail_at(326,name); }
+    }
     _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 1); }
     let arg: i64 = here();
-    let ty: i64 = expression(1, 0);
+    var ty:i64 = 1;
+    if output == K_EXIT {
+        ty = checked_operand(1,0,(name << 32)+1);
+    } else {
+        ty = expression(1,0);
+        if ty == K_F64 { return fail_at(341,arg); }
+        if ty >= 4 { return mismatch(arg,-2,ty,(name << 32)+1); }
+    }
     if ty < 0 { return ty; }
-    if ty == K_F64 { return fail_at(341,arg); }
-    if ty >= 4 { return mismatch(arg, -2, ty, (name << 32)+ 1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) || !terminator() { return missing(); }
     _ = move_word(1,0,false);
-    _ = fix(x64_branch(-2), address(1 + ty));
+    if output == 0 { _ = fix(x64_branch(-2),address(1+ty)); return 0; }
+    if output == K_STDERR { _ = x64_lit(2,ty); }
+    _ = service_invoke(output,name);
+    if output == K_EXIT { return 1; }
     return 0;
 }
 
@@ -76,7 +97,7 @@ fn separator(offset: i64) -> bool {
 }
 
 fn service_allowed(id:i64)->bool {
-    if id != 3 && id != 4 && id != K_FILE_BYTES_NEW && id != K_STDIN_BYTES && id != K_WRITE_BYTES { return true; }
+    if id != K_EXIT && id != 3 && id != 4 && id != K_FILE_BYTES_NEW && id != K_STDIN_BYTES && id != K_WRITE_BYTES { return true; }
     return get(C_ELF_MODE) != 2 && get(C_HOST_TIMER) == 0;
 }
 

@@ -46,7 +46,13 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
         pos,=[i for i in range(start,start+40*count,40) if data[i:i+8]==b'.gwork\0\0']
         size,addr,raw=struct.unpack_from('<III',data,pos+8)
         assert raw==0 and addr%4096==0
-        assert addr+size==int.from_bytes(data[pe+80:pe+84],'little')
+        # The immutable suffix follows writable storage in virtual memory.
+        pos+=40
+        assert data[pos:pos+8].rstrip(b'\0')==b'.gconst'
+        extent,base=struct.unpack_from('<II',data,pos+8)
+        assert addr+size==base and extent>0
+        assert struct.unpack_from('<I',data,pos+36)[0]==0x40000040
+        assert base+extent==int.from_bytes(data[pe+80:pe+84],'little')
         return size
     # Dynamic blocks are mapped on demand. Enabling collections or
     # byte views must not reserve a second fixed arena in the image.
@@ -63,7 +69,7 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
                 out=w/('reservation'+str(count)+('.exe' if system=='windows-x64' else '.elf'))
                 invoke([cc,'build',path,'-o',out]+(['--timed'] if timed else [])+['--target',system],w)
                 reserved=work_bytes(out.read_bytes(),system)
-                check(reserved==84<<20,(system,timed,local,reserved))
+                check(0<reserved<40<<20,(system,timed,local,reserved))
                 if system==host:
                     result=invoke([out],w).stdout.splitlines()
                     check(len(result)==1+int(timed) and int(result[0])==expected,result)
@@ -210,13 +216,13 @@ fn main(){
         }
         write(first)
     }''',stream,header,{'textLoops':0,'retainingLoops':1,'ownerLoops':1})
-    # A loop with escaping text is bounded. Never silently reuse that memory.
+    # Retained records cross the old 32 MiB boundary without overwriting a live value.
     test('fn main(){var x="";for i in 0..400000{x=read_line()}write(x)}',
-         b'0123456789abcdef\n'*400000,b'',held,'R014')
+         b'0123456789abcdef\n'*400000,b'0123456789abcdef\n',held)
     check_stream=compile_one((root/'examples/stream.gy').read_text('utf8'),{'textLoops':1})
     test(check_stream,b'',b'0\n')
     test(check_stream,b'a\r\nlast',b'7\n')
     test(check_stream,b'\xe2\x82',b'',err='R013')
     test(check_stream,b'x'*1048576,b'1048576\n')
-    test(check_stream,b'x'*1048576+b'\n',b'',err='R012')
+    test(check_stream,b'x'*1048576+b'\n',b'1048577\n')
 print(json.dumps(dict(passed=count,host=host,manualRelease=False)))

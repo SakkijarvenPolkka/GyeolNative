@@ -69,7 +69,7 @@ fn member(ty:i64)->i64 {
 
 // RAX is a private record. Fixed arrays and owner values expose only
 // snapshots on reads. There is no way to acquire a mutable alias.
-fn edit_field(ty:i64, level:i64, vector_site:i64)->i64 {
+fn edit_field(ty:i64, level:i64, owner_site:i64, table:bool)->i64 {
     let at:i64 = resolve_member(ty);
     if at < 0 { return at; }
     let field:FieldInfo = field_info(at);
@@ -80,11 +80,11 @@ fn edit_field(ty:i64, level:i64, vector_site:i64)->i64 {
     let value:i64 = store_operand(op,field.kind_id,level+2);
     if value < 0 { return value; }
     let delta:i64 = (field.word+1)*8;
-    if vector_site >= 0 {
-        // vec_pop on the RHS may have removed this element. Recheck
-        // the saved index before storing. Never reevaluate the index.
+    if owner_site >= 0 {
+        // A call in the RHS can resize, clear or replace either collection.
+        // Resolve the same saved index or key again without evaluating it twice.
         _ = save_temp(level);
-        _ = owner_fetch(0,vector_site,false,false);
+        _ = owner_fetch(0,owner_site,table,false);
         _ = restore_temp(level);
         _ = x64_mem(137,0,10,delta);
     } else {

@@ -836,7 +836,9 @@ fn zero()=0
         want='시작\n'.encode()+dump([len(v)-2,len(v),len(v.encode())])
         check(run(out,n)[0]==want)
         if n<100: check(run(plain,n)==run(out,n))
-    check(run(plain,200000,code=2)[1].startswith(b'R014 '))
+    # The immutable variant retains O(n^2) bytes. At this length it
+    # exceeds the old arena and remains small enough for routine runs.
+    check(run(plain,5500)==run(out,5500))
     for test in ['let old=s;','if s=="a"{break;}','print(s);','let k=byte_len(s);',
                  'if i==2{s="earlier"}','let saved=box(s);','let d=str_concat(s,s);',
                  'if true{let t=s;}','if i==1{return s}']:
