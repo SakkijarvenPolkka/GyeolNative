@@ -2,7 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run
-import os,sys,json,random
+import sys,json,random
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import root,cc,host,suffix,invoke
 n=0

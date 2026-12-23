@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import copy_compiler,root,cc,win,host,suffix,invoke
+from variants import copy_compiler,root,cc,host,suffix,invoke
 n=0
 def check(ok,why):
     global n

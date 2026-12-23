@@ -1,7 +1,7 @@
 """One-thread A/B/C, whole process and internal clocks. Optional Linux references."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import argparse, hashlib, json, os, platform, random, statistics, subprocess, sys, time
+import argparse, hashlib, json, os, platform, random, subprocess, sys, time
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'))
 from variants import root, win, host, suffix, cc, variants, profiles, invoke, inspect_loop,release_executable
 parser=argparse.ArgumentParser()

@@ -6,7 +6,7 @@ from hashlib import sha256
 import subprocess as sp
 from tempfile import TemporaryDirectory
 from shutil import copyfile
-import os,json,sys
+import os,json
 ROOT=Path(__file__).resolve().parents[1]
 BUILD=ROOT/'build'
 names=['platform/sources.txt']+(ROOT/'platform'/'sources.txt').read_text('ascii').splitlines()+(ROOT/'platform/inputs.txt').read_text('ascii').splitlines()

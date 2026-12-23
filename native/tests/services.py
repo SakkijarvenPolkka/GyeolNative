@@ -2,7 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run
-import os,sys,json
+import sys,json
 root=Path(__file__).resolve().parents[1]
 win=sys.platform=='win32'
 cc=root/'build'/('gyeol.exe' if win else 'gyeol-linux-x64')
