@@ -75,25 +75,32 @@ def packages(source_only=False):
     version=canonical()['version']
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+(?:-dev)?',version):
         raise ValueError('unexpected version')
+    core=standalone(sources,version)
+    tools={k:v for k,v in sources.items() if k not in core}
     payloads={'src':{}}
     if not source_only:
+        payloads['tools']={}
         products=pair()
         for platform,ending in [('win64','.exe'),('linux-x64','-linux-x64')]:
             payloads[platform]={'native/build/'+n:v for n,v in products.items() if n.endswith(ending)}
     for platform,extra in payloads.items():
         label='Gyeol-'+version+'-'+platform
-        edition=sources if platform=='src' else standalone(sources,version)
+        edition=tools if platform=='tools' else core
         files={**edition,**extra}
         files['RELEASE.json']=encoded(dict(version=version,edition=platform,license='MIT',directory='native',
                                           sourceManifestSHA256=sha(manifest(edition)),sourceCount=len(edition),
                                           binaries={k:sha(v) for k,v in extra.items()}))
         intro='# Gyeol '+version+' / '+platform+'\n\nOpen the native directory and read README.md and GPT.md.\n'
-        if platform=='src':
+        if platform=='tools':
+            files['LICENSE']=sources['native/LICENSE']
+            intro='# Gyeol '+version+' / optional developer tools\n\n'
+            intro+='Copy the contents of native/ into the native/ directory of the matching platform or source archive. No existing file needs to be overwritten. See the optional development checks in that directory’s README.md.\n'
+        elif platform=='src':
             intro+='\nUse a matching Gyeol seed from a verified platform archive. See [the build guide](native/docs/selfhost.md).\n'
         else:
             command=r'.\build\gyeol-seed.exe rebuild -o stage.exe' if platform=='win64' else './build/gyeol-seed-linux-x64 rebuild -o stage'
             intro+='\n~~~\ncd native\n'+command+'\n~~~\n'
-            intro+='\nSee [the build guide](native/docs/selfhost.md) for promotion and verification. Links to omitted developer files open the matching source on GitHub. The source archive includes those files for offline use.\n'
+            intro+='\nSee [the build guide](native/docs/selfhost.md) for promotion and verification. Links to omitted developer files open the matching source on GitHub. The separate tools archive includes those files for offline use.\n'
         files['README.md']=intro.encode()
         files['SHA256SUMS']=manifest(files)
         yield label+'.zip',encode_zip(label,files)

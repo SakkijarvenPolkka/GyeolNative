@@ -59,6 +59,7 @@ fn capture_result(ty: i64, site: i64) -> i64 {
 }
 
 fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
+    if word_table(ty) { return ty; }
     if ty < 4 || ty == K_F64 || byte_slice(ty) || get(C_HAS_FRAME_STORAGE) == 0 { return ty; }
     if fresh && get(C_FRESH_STORAGE) != 0 {
         // The complete RHS was a fresh large literal evaluated into its
@@ -124,16 +125,42 @@ fn repeat_value(out:i64,count:i64,width:i64,record:bool)->i64 {
     return 0;
 }
 
+// The type determines the physical width. Validate the complete span
+// before emitting a relocation. Packed bytes borrow a descriptor in this
+// activation. The payload itself stays in the read-only image.
+fn table_ref(start:i64,ty:i64,site:i64)->i64 {
+    let end:i64 = get(C_ARRAY_POOL_TOP);
+    if start < 0 || start >= end || end > N_ARRAY_WORDS { return fault(501,0); }
+    let packed:bool = ty == K_READ_BYTES;
+    let at:i64 = region_row(Region(A_ARRAY_WORDS,N_ARRAY_WORDS,W_ARRAY_WORDS),start);
+    let n:i64 = get(at);
+    if n < 0 || n > N_TOKENS+N_TOKEN_OVERFLOW || start+1+table_payload(n,packed) > end ||
+       (!packed && n != array_words(ty)) { return fault(501,0); }
+    if packed && get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    _ = emit(K_ARRAY_REF,start);
+    if packed {
+        let frame:i64 = reserve_array(K_VIEW_SIZE/8-1,site);
+        if frame < 0 { return frame; }
+        _ = x64_frame(frame);
+        _ = x64_address(KEY_ld,10,0,0,true);
+        _ = x64_address(KEY_st,10,11,0,true);
+        _ = x64_address(KEY_lea,10,0,8,true);
+        _ = x64_address(KEY_st,10,11,K_VIEW_DATA,true);
+        _ = x64_lit(10,0);
+        _ = x64_address(KEY_st,10,11,K_VIEW_MARK,true);
+        _ = move_word(0,11,false);
+        _ = put(C_FRESH_VIEW,0);
+    }
+    return ty;
+}
 fn array_literal(level:i64)->i64 {
     let first:i64 = here();
     var n:i64 = initializer_shape(first);
-    // Only the signed integer pool has the static 1,024-word layout.
-    if n < N_ARRAY_WORDS && constant_tokens(first) {
+    if n > 0 && constant_tokens(first) {
         let start:i64 = get(C_ARRAY_POOL_TOP);
-        let ty:i64 = constant_words();
+        let ty:i64 = constant_words(false);
         if ty < 0 { return ty; }
-        _ = emit(K_ARRAY_REF,start);
-        return ty;
+        return table_ref(start,ty,first);
     }
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
     if n < 0 { return n; }

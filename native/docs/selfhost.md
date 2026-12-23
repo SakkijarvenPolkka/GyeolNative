@@ -79,6 +79,28 @@ Use a native first seed to build the other target's self-compiled seed.
   the trustworthiness of that host. Python, Git, a C toolchain and the test
   directories can all be absent from a clean build.
 
+## Source locations
+
+A producer can attach an original UTF-8 byte range to a generated
+instruction with `at FILE START END` in [GIR1](target-v1.md). In a generated
+Gyeol unit, start with `//%gy1 COUNT` and supply COUNT ordered rows of
+the form `//% A B FILE START END`. A and B address the translated body
+after the map and must fall on UTF-8 boundaries. Generated ranges are
+nonempty, half open and disjoint. The original ranges can overlap.
+
+Original offsets are independent nonnegative signed 64-bit values with
+START less than END. The original file can be larger than the generated
+input. The producer owns the original bytes and must ensure its offsets
+are meaningful. FILE is positive and FILE + 1000 must fit signed 64 bits.
+The diagnostic object carries the original file number, start and end.
+A runtime trap prints the tagged file number followed by the two offsets.
+The binary GIR representation preserves all three words on a round trip.
+
+[Mapping tests](../tests/origins.py) exercise compile-time diagnostics,
+runtime traps, malformed spans and overflows. The [frontend test](../tests/frontend.py)
+builds and executes a 512-function input with 40 MiB of leading comment
+data. The comment exercises large physical offsets, not parser complexity.
+
 ## Release transition policy
 
 Each release must build from the previous released compiler and converge
@@ -86,20 +108,29 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
-Preview 26 accepts the released Preview 25 compiler and small seed
-directly. The two paths converge without an intermediate release.
-Set `old` to the absolute path of the extracted Preview 25 `native`
-directory. Run from the Preview 26 `native` directory with a fresh
-output directory.
+Preview 27 builds directly with both released Preview 26 executables.
+The table layout changes the location of the compiler workspace.
+During the transition each generation preserves the displacement of
+the compiler that emitted its code. Rebuild three times from Preview 26
+and compare the fourth result. Normal rebuilds from Preview 27 use the
+shorter paths above. Set `old` to the absolute path of the extracted
+Preview 26 `native` directory and run in the new `native` directory.
 
 ~~~sh
 mkdir stages
-env -i "$old/build/gyeol-linux-x64" rebuild -o stages/full
-env -i "$old/build/gyeol-seed-linux-x64" rebuild-seed -o stages/seed
-env -i ./stages/seed rebuild -o stages/stack
+env -i "$old/build/gyeol-linux-x64" rebuild -o stages/full1
+env -i ./stages/full1 rebuild -o stages/full2
+env -i ./stages/full2 rebuild -o stages/full3
+env -i ./stages/full3 rebuild -o stages/full4
+cmp stages/full3 stages/full4
+env -i "$old/build/gyeol-seed-linux-x64" rebuild-seed -o stages/seed1
+env -i ./stages/seed1 rebuild-seed -o stages/seed2
+env -i ./stages/seed2 rebuild-seed -o stages/seed3
+env -i ./stages/seed3 rebuild-seed -o stages/seed4
+cmp stages/seed3 stages/seed4
+env -i ./stages/seed3 rebuild -o stages/stack
 env -i ./stages/stack rebuild -o stages/optimized
-env -i ./stages/full rebuild -o stages/repeat
-cmp stages/optimized stages/repeat
+cmp stages/optimized stages/full3
 ~~~
 
 On Windows use `gyeol.exe` and `gyeol-seed.exe` with the same rebuild

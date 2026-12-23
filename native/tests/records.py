@@ -78,7 +78,7 @@ fn main()->unit{let v=Triplet(p(1),txt(2),enabled(3));print(v.label);}'''),[1,2,
 }
 fn main(n:i64)->i64{return run(n,Triplet(0,"first",true)).x;}''')
     verify(record,[123],123)
-    assert run(record,'10000',code=2).stderr.startswith(b'R004 ')
+    assert run(record,'1000000',code=2).stderr.startswith(b'R004 ')
     res=make('''fn unwrap(a:Result)->i64{return value_or(a,-1);}
 fn lookup(n:i64)->Result{if n<0{return Err("오류");} if n>1{return lookup(n-1);}return Ok(n);}
 fn main(n:i64)->unit{

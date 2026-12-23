@@ -48,10 +48,13 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
         assert raw==0 and addr%4096==0
         assert addr+size==int.from_bytes(data[pe+80:pe+84],'little')
         return size
-    for local,term,expected,size in [
-        ('','0',15,84),
-        ('vec x;x+=i;','x[0]',25,116),
-        ('map x:str;x[t]=i;','x[t]',25,116)]:
+    # Dynamic blocks are mapped on demand. Enabling collections or
+    # byte views must not reserve a second fixed arena in the image.
+    for local,term,expected in [
+        ('','0',15),
+        ('vec x;x+=i;','x[0]',25),
+        ('map x:str;x[t]=i;','x[t]',25),
+        ('let x=bytes(1);x[0]=i;','x[0]',25)]:
         src=('fn main(){var sum=0;for i in 0..5{let t=str_concat("결",int_text(i));'
              +local+'let part=str_slice(t,0,1);sum+=byte_len(part)+'+term+'}sum}')
         path.write_bytes(src.encode())
@@ -60,7 +63,7 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
                 out=w/('reservation'+str(count)+('.exe' if system=='windows-x64' else '.elf'))
                 invoke([cc,'build',path,'-o',out]+(['--timed'] if timed else [])+['--target',system],w)
                 reserved=work_bytes(out.read_bytes(),system)
-                check(reserved==size<<20,(system,timed,local,reserved))
+                check(reserved==84<<20,(system,timed,local,reserved))
                 if system==host:
                     result=invoke([out],w).stdout.splitlines()
                     check(len(result)==1+int(timed) and int(result[0])==expected,result)

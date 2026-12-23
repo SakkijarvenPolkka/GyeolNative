@@ -6,13 +6,21 @@ const K_RECORD_ARRAY_TAG = 16384;
 const K_RECORD_ARRAY_MASK = 2047;
 const K_RECORD_ARRAY_SHIFT = 11;
 const K_TEXT_CURSOR_OFFSET = 524440;
+// The GIR caller checks its real stack address before a local call.
+// Leave room for the callee, guard page and terminal diagnostic.
+const K_GIR_STACK_RESERVE = 1048576;
+const K_STACK_HEADROOM = 65536;
+const K_STACK_FLOOR_OFFSET = 524592;
+const K_ACTIVATION = 32;
 const K_OWNER_CURSOR_OFFSET = 524520;
-const K_BYTE_END_OFFSET = 524536;
+const K_BYTE_CURSOR_OFFSET = 524536;
 const K_REWIND_SERVICE = 25;
 const K_BYTES_NEW = 26;
 const K_BYTES_SLICE = 27;
 const K_FILE_BYTES = 28;
 const K_FILE_BYTES_NEW = 29;
+const K_STDIN_BYTES = 30;
+const K_WRITE_BYTES = 31;
 const K_VIEW_DATA = 8;
 const K_VIEW_MARK = 16;
 const K_VIEW_SIZE = 24;
@@ -32,10 +40,11 @@ const K_WORD_SHIFT_EXPR = 133;
 const K_HOME_WORDS = 32;
 const K_FRAME_WORDS = 4480;
 const K_FRAME_TEMP_BASE = 288;
-const K_SAVED_RESULT = 1016;
-const K_CALL_TEXT_MARK = 1024;
-const K_TEST_TEXT_MARK = 1032;
-const K_CALL_OWNER_MARK = 1040;
+const K_SAVED_RESULT = 1008;
+const K_CALL_TEXT_MARK = 1016;
+const K_TEST_TEXT_MARK = 1024;
+const K_CALL_OWNER_MARK = 1032;
+const K_CALL_BYTE_MARK = 1040;
 const K_RECORD_AREA = 1048;
 const K_WORD_MUT = 136;
 const K_WORD_TAILREC = 137;
@@ -50,7 +59,9 @@ const K_BOOL_ARRAY = 278528;
 const K_FLOAT_ARRAY = 282624;
 const K_STR_ARRAY = 286720;
 const K_SCALAR_ARRAY_MASK = 4095;
-const K_EXTRA_WORDS = 86147072;
+// Counts beyond the by-value frame limit describe immutable word tables.
+const K_WORD_TABLE = 1048576;
+const K_EXTRA_WORDS = 86671360;
 const K_INVALID_ROW = 2147483648;
 
 const A_CONTROL = 0;
@@ -72,7 +83,7 @@ const A_LOCAL_BINDINGS = 9343808;
 const N_LOCAL_BINDINGS = 4512;
 const W_LOCAL_BINDINGS = 5;
 const A_IMAGE_TEXT = 9366368;
-const N_IMAGE_TEXT = 110;
+const N_IMAGE_TEXT = 112;
 const W_IMAGE_TEXT = 1;
 const A_LOCAL_ARRAYS = 9177824;
 const N_LOCAL_ARRAYS = 4512;
@@ -122,8 +133,11 @@ const W_REVERSE_EDGES = 4;
 const A_MACHINE_RANGES = 35914790;
 const N_MACHINE_RANGES = 174763;
 const W_MACHINE_RANGES = 6;
-const A_ARRAY_WORDS = 1169024;
-const N_ARRAY_WORDS = 1024;
+// A list consumes two tokens per value (separator and value), plus
+// brackets and its enclosing syntax. One length word per list fits too.
+// The last sparse pages therefore cover every table expressible in input.
+const A_ARRAY_WORDS = 88375296;
+const N_ARRAY_WORDS = 524288;
 const W_ARRAY_WORDS = 1;
 const A_SOURCE_LINES = 1170048;
 const N_SOURCE_LINES = 1048577;
@@ -443,7 +457,7 @@ const C_RETIRED_NAMES = 516;
 const C_TABLE_WORDS = 517;
 const A_ORIGINS = 9131520;
 const N_ORIGINS = 8192;
-const W_ORIGINS = 4;
+const W_ORIGINS = 5;
 
 // Per-module sections outlive the application optimizer's scratch tables.
 const A_KERNEL_DECLS = 65799263;
@@ -577,8 +591,10 @@ const A_H_FIXUPS = 10707008;
 const N_H_FIXUPS = 8192;
 const W_H_FIXUPS = 2;
 const A_H_UNWIND = 10723392;
-const N_H_UNWIND = 256;
+const N_H_UNWIND = 1024;
 const W_H_UNWIND = 16;
-const A_FLOW_FUNCTIONS = 10728226;
-const N_FLOW_FUNCTIONS = 32;
-const W_FLOW_FUNCTIONS = 10;
+// Every GIR function owns an entry block. The block table therefore
+// bounds the number of functions, even for one-instruction leaves.
+const A_FLOW_FUNCTIONS = 10739776;
+const N_FLOW_FUNCTIONS = 512;
+const W_FLOW_FUNCTIONS = 9;

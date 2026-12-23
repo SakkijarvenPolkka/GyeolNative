@@ -27,8 +27,13 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   an address are outside this safe profile.
 * `bytes(n)` clears every byte. `read_bytes(name)` initializes a mutable
   view with the complete file. Both allocate in the current activation.
-  Byte storage grows down in the same 32 MiB arena where vectors and maps
-  grow up. Exceeding the shared budget stops execution with R023.
+  Byte storage and collection storage have separate cursors. A request
+  that does not fit obtains another OS mapping. Existing storage stays
+  in place. Rewinding a cursor releases newer blocks on the next request.
+  A small initial mapping may be retained for reuse. Vector and map
+  growth checks capacity arithmetic before multiplication (R022).
+  Unrepresentable sizes and failed storage requests raise R023. Host
+  memory pressure and OS overcommit policies still apply.
 * `byte_slice(v, start, end)` requires `0 <= start <= end <= array_len(v)`.
   It borrows the half-open interval [start,end) without copying. Empty
   ranges include [length,length). A read-only input produces a read-only
@@ -36,7 +41,7 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   nested slice uses its parent’s length and origin for both checks.
 * A private descriptor holds the length, data pointer and previous arena
   cursor in three 8-byte words. Only roots pay for a payload, rounded up
-  to eight bytes. A single root in an empty arena can hold 33,554,408 bytes.
+  to eight bytes. Sizes and bounds use full machine words.
   Each live slice needs another 24 bytes. A root and its borrowed slices
   remain live until the final use that can observe them.
 * On a straight path, a block can recover a suffix of expired byte
@@ -46,9 +51,9 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   a child. Anonymous argument storage can be reclaimed on return.
   Loop exits preserve any collection that can outlive the iteration.
   A member name or an unrelated declaration in another scope cannot extend
-  a view's lifetime. Control flow can still delay reclamation. Two
-  simultaneously live 3840 × 2160 × 4 views still exhaust space with
-  R023. [The tests](../tests/unified.py) cover both reuse and retention.
+  a view's lifetime. Control flow can still delay reclamation.
+  [The tests](../tests/unified.py) cover both reuse and retention,
+  including simultaneously live 3840 × 2160 × 4 views.
 * Check an index as an unsigned offset before forming the address. Reject
   negative indices, one-past-end reads and out-of-range byte values.
   Never silently truncate writes. Checked operations retain their original
@@ -77,18 +82,57 @@ EOF or extra data. A concurrent update of the same length can go undetected.
 `false` if the name already exists. An I/O error after creation can leave
 a partial new file. Use a fresh destination for each run.
 
-Text and byte I/O share the local basename checks. Use 1–240 UTF-8 bytes
-without directory separators, a leading dot or a reserved device name.
-R018 identifies a rejected name and R019 an I/O error. These checks do
-not isolate a program from the filesystem. Timed builds reject writes
-with S326 because the timer runs a warm-up call.
+The text and byte APIs accept relative paths. Use slash or backslash as
+a separator. Directories must already exist. A leading dot in a name is
+valid, and `./` can prefix a component. Absolute and drive paths, parent
+traversal, empty components, reserved DOS devices, leading or trailing
+spaces, trailing dots and invalid Windows characters are rejected (R018).
+The file system can impose additional length limits. Open each directory
+relative to its predecessor and reject symlinks and Windows reparse
+points during traversal. R019 covers open and transfer failures. Exclusive
+creation reports an existing name, including an existing final link, as a
+collision. These rules do not provide filesystem isolation.
 
-A declaration such as `const WEIGHTS = [29,150,77];` defines an immutable
-fixed array of i64 values. Entries may be signed integer or character
-literals. The shared 8 KiB constant array pool charges one word for the
-length and one per entry. A lookup uses the ordinary array bounds check.
-A mutable local initialized from a table has its own value. See
-[the BMP filter](../examples/bmp.gy) and [boundary tests](../tests/binary.py).
+`stdin_bytes()` consumes redirected input until EOF. It stages chunks,
+allocates the exact returned size and releases the chunks as it copies.
+Peak storage can approach twice the input size. Repeated reads after EOF
+return empty views. Mixing it with either text reader raises R021.
+`write_bytes(view)` writes exactly that range to stdout. No line ending
+or character conversion is added. Timed builds reject these two calls,
+line reads and file writes (S326) because they would run a warm-up.
+
+`const WEIGHTS = [29,150,77];` stores i64 entries. The declaration
+`const WEIGHTS: []u8 = [29,150,77];` packs one byte per entry and checks
+0 through 255. Each immutable table stores its length in a word and
+rounds its payload up to a word. Both forms accept character literals.
+The 1,048,576-token input budget also bounds the worst case for table
+storage. Each nonempty list requires at least two tokens per element
+plus enclosing syntax. The compiler reserves sparse workspace for this
+bound and emits the pages in use. There is no independent 8 KiB quota.
+
+By-value arrays hold at most 2,048 payload words. Larger integer tables
+support immutable bindings, indexing, length, summation and search.
+A packed constant supplies a read-only byte view, including when sliced.
+See [the BMP filter](../examples/bmp.gy) and [tests](../tests/binary.py).
+
+## Calls and stack storage
+
+The application runtime checks recursive calls and long call chains
+against a stack floor. Windows provides the current thread stack limits.
+On Linux the guard allows half of the inherited stack limit to leave
+space for startup data, with an 8 MiB fallback for an unavailable or
+unlimited setting. A further 64 KiB is kept for system calls and errors.
+R004 stops a call that would cross the floor. Depth therefore depends
+on the host. The native bootstrap retains its own bounded word workspace.
+
+A deep application using extended locals, arrays or collections obtains
+workspace lazily. Each active depth owns its payload. A link at the
+parent records the next reusable slot. Siblings reuse the slot and
+the chain retains its maximum depth until process exit. The compiler
+checks both ends of the 4,480-word frame extension before emission.
+Text storage remains separate with a 32 MiB arena and a 1 MiB string
+limit. [Lifetime tests](../tests/lifetimes.py) and
+[call tests](../tests/scale.py) exercise the boundaries.
 
 ## Gates
 

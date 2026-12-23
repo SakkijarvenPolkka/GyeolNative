@@ -1,14 +1,16 @@
 # Gyeol · An independent low-level language for x86-64
 
-**0.2.0-preview.26-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.27-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language for x86-64. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
 
-Preview 26 adds raw file I/O, borrowed byte ranges and fixed constant
-tables. The [BMP filter](examples/bmp.gy) uses all three to process a
-file one row at a time in the input buffer. Integer `min` and `max`
-now share the ordinary expression and loop scheduler. See the
-[measurements and limits](docs/changes.md).
+Preview 27 includes [a small compiler](examples/frontend.gy) written
+in public Gyeol. It translates variables, calls and conditional returns
+to GIR. [Compile the example](docs/changes.md#try-the-complete-path)
+from `src/app.lang` to `build/app.gir` and run it on either target.
+The seed, compiler and generated applications run without an external
+language runtime. Windows uses OS APIs and Linux uses direct system calls.
+The [native dependency tests](tests/runtime_deps.py) check both formats.
 
 The distribution includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. The [previous release](docs/selfhost.md#release-transition-policy) can bootstrap this source tree.
 
@@ -38,8 +40,9 @@ Extract the Windows x64 or Linux x64 archive and open its `native` directory. Fo
 
 ## Process a binary file
 
-Place an uncompressed 24-bit or 32-bit Windows BMP in the current directory.
-Use local basenames for the input and the fresh output file.
+Choose an uncompressed 24-bit or 32-bit Windows BMP and a fresh output.
+Existing directories are supported. The no-argument form reads raw stdin
+and writes the complete result to stdout.
 
 ~~~powershell
 .\build\gyeol.exe build examples\bmp.gy -o build\bmp.exe
@@ -48,10 +51,13 @@ Use local basenames for the input and the fresh output file.
 
 ~~~sh
 ./build/gyeol-linux-x64 build examples/bmp.gy -o build/bmp
-./build/bmp input.bmp gray.bmp
+./build/bmp input.bmp build/gray.bmp
+./build/bmp < input.bmp > build/pipe.bmp
 ~~~
 
-The program prints the number of bytes written on success. It prints
+Shell redirection can replace an existing file. Use the two-path form
+for exclusive creation. In that mode the program prints the number of
+bytes written on success. It prints
 `invalid or unsupported BMP` on a format error or `destination exists`
 on a collision. Both cases leave the source and destination untouched.
 The [format checks](tests/binary.py) compare every output byte, including
@@ -121,9 +127,11 @@ An exhaustive result concerns the stated formula and input domain. The machine l
 
 ## Compare complete memory loops
 
-The source distribution includes [ordinary Gyeol loops](bench/memory.gy) and [C controls](bench/memory.c) for summation with `for` and `while`, transformation, checksum, search, conditional accumulation, early exits, row scoring and adjacent-byte comparisons. From the source tree with a compiler in `build/`, use `python3 -I -B -S bench/memory.py --out build/memory.json`. Include `--previous PATH` for a previous executable. Timed work includes initialization on both sides. C allocates its buffers before the timer. The report records raw ticks, invocation order and the static scheduling decisions. See [the benchmark method](docs/backend.md).
+The optional tools archive includes [ordinary Gyeol loops](bench/memory.gy) and [C controls](bench/memory.c) for summation with `for` and `while`, transformation, checksum, search, conditional accumulation, early exits, row scoring and adjacent-byte comparisons. From the source tree with a compiler in `build/`, use `python3 -I -B -S bench/memory.py --out build/memory.json`. Include `--previous PATH` for a previous executable. Timed work includes initialization on both sides. C allocates its buffers before the timer. The report records raw ticks, invocation order and the static scheduling decisions. See [the benchmark method](docs/backend.md).
 
 ## Optional C++ comparison on Linux
+
+Use the [separate developer tools](#optional-development-checks) for this comparison.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
@@ -165,7 +173,11 @@ cmp build/gyeol-linux-x64 optimized
 
 ## Optional development checks
 
-Run the following from the full source tree with a built compiler. The portable archives omit the Python tools, test harnesses and C comparison code. On Windows substitute `python` for `python3`.
+Run the following from a checkout with a built compiler. For a release
+archive, first copy the matching tools archive’s `native/` contents into
+the platform archive’s `native/` folder. All files in the overlay are new.
+Only the tools archive contains the Python scripts and external C, C++
+and assembly consumers. On Windows substitute `python` for `python3`.
 
 ~~~sh
 python3 -I -B -S bootstrap/catalog.py --check

@@ -1,6 +1,6 @@
 // GIR1 ABI and checked region operations. The shared instruction selector
 // consumes operands in RAX/R10. Block arguments move in parallel.
-const GX_RET_PC = 9;
+const GX_RET_PC = 8;
 fn gx_xmm(code:i64,xmm:i64,r:i64)->i64 {
     if xmm < 2 || xmm > 5 || r < 0 || r > 15 { return x64_byte(-1); }
     return x64_ext(102,72 | (r >> 3),code,192 | (xmm << 3) | (r & 7));
@@ -20,16 +20,16 @@ fn gx_save(id:i64)->i64 {
 }
 // A fault without a supplied source span uses a stable operation index.
 // Newlines in the binary representation carry no semantic information.
-fn gx_position(site:i64)->i64 {
-    let origin:i64 = mapped_position(site);
-    if origin != 0 { return origin; }
+fn gx_position(site:i64)->OriginalSpan {
+    let origin:i64 = origin_find(site);
+    if origin >= 0 { return tagged_span(origin); }
     var lo:i64 = 1;
     var hi:i64 = get(C_GIR_INSNS)+1;
     while lo < hi {
         let mid:i64 = (lo+hi)/2;
         if ir_info(mid).site < site { lo = mid+1; } else { hi = mid; }
     }
-    return 999*ORIGIN_FILE_SCALE+lo*ORIGIN_SCALE+1;
+    return OriginalSpan(999,lo,1);
 }
 fn gx_trap_unless(cond:i64,service:i64,site:i64)->i64 {
     let ok:i64 = x64_branch(cond);
@@ -230,7 +230,16 @@ fn gx_instruction(i:i64,q:IRInst)->i64 {
     if info.dest != 0 && ir_value_info(info.dest).fixed != 0 { return x64_pc(); }
     if op == IR_CALL {
         if q.data < 0 { _ = gx_kernel(i*2,site,q.data); }
-        else { _ = gx_edge(i*2,true,q.data); }
+        else {
+            // Check actual stack use, including mutual recursion and
+            // spills. Keep the call instruction's original source span.
+            if get(C_GX_HEAP) != 0 {
+                _ = x64_address(KEY_ld,11,15,GX_STACK_SLOT,true);
+                _ = x64_rr(57,4,11);
+            } else { _ = x64_rr(57,4,15); }
+            _ = gx_trap_unless(3,GX_STACK_FAULT,site);
+            _ = gx_edge(i*2,true,q.data);
+        }
         return gx_save(info.dest);
     }
     if op == IR_JMP { return gx_edge(i*2,false,ir_successor(info.block,0)); }

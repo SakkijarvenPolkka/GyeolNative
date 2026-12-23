@@ -33,7 +33,11 @@ def check_elf(path,program=True):
         first,argc,text,unit,timed=struct.unpack_from('<5I',b,512)
         assert first%32==0 and argc<=4 and max(text,unit,timed)<=1
         assert b[32768+first:32768+first+9]==bytes.fromhex('535657415441554156')
-        assert ph[2][5]==24576 and ph[3][5]==0
+        if previous or stable:
+            assert ph[2][5]==24576
+        else:
+            assert ph[2][5]==ph[2][6]==20480 and ph[3][2]==len(b)
+        assert ph[3][5]==0
 def check_pe(path):
     b=path.read_bytes()
     assert b[:2]==b'MZ' and b[128:134]==b'PE\0\0d\x86' and b[152:154]==b'\x0b\x02'
@@ -144,7 +148,7 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     work=Path(folder)
     check_elf(build/'gyeol-linux-x64',False)
     print('Host',TARGET,'compiler',digest(compiler),flush=True)
-    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.26-dev')
+    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.27-dev')
     assert cc('explain','S305')['code']=='S305'
     assert cc('unknown',code=1)['code']=='S500'
     hashes={}
@@ -228,7 +232,7 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     assert run(bounds,code=2).stderr.startswith(b'R002')
     rec=local('recursive','fn f(n:i64)->i64{if n==0{return 1;} return n*f(n-1);} fn main(n:i64)->i64{return f(n);}')
     assert int(run(rec,10).stdout)==3628800
-    assert run(rec,10000,code=2).stderr.startswith(b'R004')
+    assert run(rec,1000000,code=2).stderr.startswith(b'R004')
     text=local('unicode',r'fn main()->unit{let s:str=stdin_text(); print(byte_len(s));print(codepoint_count(s));print(s==stdin_text());}')
     for raw,want in [(b'',[0,0]),('결'.encode(),[3,1]),('결'.encode(),[9,3]),(b'Q\0Z',[3,3]),(b'a'*1048576,[1048576]*2)]:
         assert run(text,raw=raw).stdout.splitlines()==[str(v).encode() for v in want]+[b'true']

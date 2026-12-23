@@ -1,6 +1,6 @@
 # Shared CLI text. > joins literal lines. | emits a newline.
 line spec-json spec-json-end
->{"name":"Gyeol","version":"0.2.0-preview.26-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N
+>{"name":"Gyeol","version":"0.2.0-preview.27-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N
 >]",
 >"[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
 >"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)"],"grammar":["program = sourceUnit, {sourceUnit} ;","function = [identity], [intent],
@@ -27,7 +27,8 @@ line spec-json spec-json-end
 > {idCharacter} ;","idCharacter = asciiLetterOrUnderscore | digit | \"-\" | \".\" ;","intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;",
 >"functionBody = (\"{\", ( {stmt}, [expr] | kernel ), \"}\") | (\"=\",expr,equationEnd) ;",
 >"terminator = \";\" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;","equationEnd = \";\" | endOfFile | newlineBeforeNextDeclaration ;",
->"constant = \"const\",name,\"=\",([\"-\"],(uint | decimal) | character | integerTable),\";\" ;","integerTable = \"[\",[integerEntry,{\",\",intege
+>"constant = \"const\",name,(\"=\", ([\"-\"],(uint | decimal) | character | integerTable) | \":\", \"[\", \"]\", \"u8\", \"=\", integerTable),\";\"
+> ;","integerTable = \"[\",[integerEntry,{\",\",intege
 >rEntry}],\"]\" ;","integerEntry = [\"-\"],uint | character ;"
 >,"conditional = \"if\",expr,block,[\"else\",(block | conditional)] ;",
 >"character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;","decimal = digits, (\".\",digits,[exponent] | exponent) ;","exponent = (\"e\" |
@@ -47,12 +48,14 @@ line spec-json spec-json-end
 >"A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.",
 >"check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f().
 > Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.",
->"read_file and read_bytes open one ordinary local file. Use a basename of 1..240 UTF-8 bytes without separators or a leading dot. read_file check
->s UTF-8. read_bytes returns mutable raw bytes, including NUL. write_file_new and write_bytes_new create exclusively and return false if the desti
->nation exists. Invalid names and I/O errors stop with R018 or R019. This restriction is not an OS sandbox."
+>"File APIs accept ordinary relative paths below the working directory, with / or backslash separators. Existing directories and leading dots are
+> allowed. Reject absolute paths, empty components, parent traversal, device names, and links during lookup. read_file checks UTF-8. read_bytes returns
+> raw mutable bytes. write_file_new and write_bytes_new never overwrite and return false on a name collision. Invalid paths raise R018 and failed
+> operations R019. This is not an OS sandbox."
 >,
->"read_line reads a redirected UTF-8 stream and includes the LF when present. Empty str indicates EOF. Do not combine with stdin_text. A timed bui
->ld rejects read_line, write_file_new and write_bytes_new because warmup would consume input or repeat side effects."
+>"read_line includes LF when present and returns an empty str at EOF. stdin_bytes reads remaining redirected input into mutable bytes and returns an
+> empty view after EOF. Mixing read_line, stdin_text and stdin_bytes raises R021. write_bytes sends the exact view to stdout without adding a newline.
+> Timed builds reject these byte stream calls, read_line, write_file_new and write_bytes_new."
 >,"has_sse2,
 > has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.",
 >"Declare builder b; inside a function. append(b,text) and append_join(b,separator,
@@ -65,8 +68,9 @@ line spec-json spec-json-end
 >56 frames use the checked stack floor. R004 stops a call before it crosses the limit.",
 >"Source and token budgets cover files, functions and constants together. Null counts mean no separate count quota. Each joined file adds one se
 >parator. OS argument length, available memory, final code and unwind size still apply.",
->"Source indexing grows on demand above 262144 tokens or 1048576 newlines. Fixed arrays up to 2048 elements use checked frame storage for large literals. Ag
->gregate storage, spilled locals and wide call arguments share 4480 words per activation. Constant pool and emitted code limits still apply.",
+>"Source indexing grows on demand above 262144 tokens or 1048576 newlines. By-value arrays hold up to 2048 elements. Large immutable integer tables
+> remain in the read-only image. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literal and emitted
+> code limits still apply.",
 >"Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,
 >3) constructs a value in declaration order. Access p.x. Use var for direct field writes. Parameters and let stay immutable. A checked collection element or
 > a mutable fixed array element supports field writes. Nominal types never convert implicitly.",
@@ -95,14 +99,16 @@ line spec-json spec-json-end
 >"v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates accept i64 or f64 elements. Remainder requires i64. They
 > read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fa
 >llback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap
-> R024.","A separate 32 MiB collection arena grows buffers geometrically from 8. Clear keeps capacity. Old buffers and aggregate copies are reclaimed by fun
->ction return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022.
-> Arena exhaustion traps R023. A timed second call starts with a fresh arena.","An unbound _ on the left of _ = expr evaluates the value once and disc
+> R024.","Byte buffers and collections grow in separate, stable OS mappings. A call or proven temporary scope can rewind either cursor independently.
+> Vectors and maps double from 8 slots. Clear keeps capacity. String keys are copied on insertion. Text values retain their own lifetime. Capacity
+> arithmetic overflow traps R022. Invalid allocation sizes or unavailable storage trap R023. A timed second call starts with fresh cursors.","An unbound
+> _ on the left of _ = expr evaluates the value once and disc
 >ards it. All effects and traps remain. A declared _ still names its binding.","Use 0x or 0X for hexadecimal integers. The same signed i64 limits appl
 >y as for decimal integers. Exponents, floating literals and command line arguments stay decimal.",
->"File-scope const accepts a signed i64, f64, character or fixed i64 table of integer and character literals. The 8192-byte pool charges one lengt
->h word and one word per element, shared with literal arrays. Example: const LUT = [0, 0xff, -1]; Forward references and local shadowing are allow
->ed. A function cannot use the same name."
+>"File-scope const accepts a signed i64, f64, character or a table of integer and character literals. const T = [42,-1]; stores i64 values. const LUT:
+> []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. All tables share
+> the source and token budgets. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward
+> references and local shadowing are allowed."
 >,"Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n]
 > needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first ch
 >ecks its target. When an RHS pops the vector it checks again before storing.","The compiler tracks escapes at loop boundaries,
@@ -121,15 +127,18 @@ line spec-json spec-json-end
 >y. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.",
 >"Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable re
 >quirement rejects every artifact. Execution time is measured separately.",
->"bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutab
->ility. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape
-> their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in the shared collection arena. Allocation failure stops with R023."
+>"bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability.
+> Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each
+> descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023."
 >,"No independent source file or function quota applies. The null entries in limits
 > leave source, token, name, code, host argument size and storage budgets in force. A source boundary occupies one byte.",
 >"Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R
 >008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header."],
 >"spans":{"offset":"zero-based physical UTF-8 byte offset","line":"one-based","column":"one-based UTF-8 byte column, initial BOM excluded","span":"[start,
->end) physical UTF-8 bytes","fileIndex":"one-based for multiple files","argIndex":"one-based, null outside arguments",
+>end) physical UTF-8 bytes",
+>"origin":"Mapped file IDs are positive. Original [start,end) byte offsets use independent nonnegati
+>ve i64 values. Runtime locations print file+1000:start:end.",
+>"fileIndex":"one-based for multiple files","argIndex":"one-based, null outside arguments",
 >"types":"S305 expected and actual are type strings","arity":"S307 expected and actual are counts",
 >"suggestions":"S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,
 >compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Independent inferred results are resolved before re
@@ -141,10 +150,11 @@ line spec-json spec-json-end
 >"lifetimes":"machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime me
 >mory readings.","ir":"machine.ir reports per-function analysis and actual scheduling decisions. See docs/backend.md for counters,
 > scope and flags. Unscheduled operations keep ordinary checks."},"limits":{"sourceBytes":4194304,"sourceFiles":null,"tokensIncludingEOF":1048576,
->"functions":null,"arguments":null,"activeSlots":null,"identifierBytes":128,"arrayElements":2048,"constantArrayPoolBytes":8192,"stringLiteralPoolBytes":16384,
+>"functions":null,"arguments":null,"activeSlots":null,"identifierBytes":128,"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes"
+>:16384,
 >"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,"bodyBytes":65536,"codeBytes":4194304,"textBytes":1048576,"textArenaBytes":33554432,
->"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,"fields":16,"vectorElements":1048576,"mapEntries":196608,
->"collectionArenaBytes":33554432,"constants":null,"recordArrayPayloadWords":2048},"cli":{"both":["--version","--help","spec --json","capabilities --js
+>"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,"fields":16,"vectorElements":null,"mapEntries":null,
+>"collectionArenaBytes":null,"constants":null,"recordArrayPayloadWords":2048},"cli":{"both":["--version","--help","spec --json","capabilities --js
 >on",
 >"context --budget N","stdlib --json","examples --compact","explain array","explain S305","check FILE [--json [--fix-suggestions]]",
 >"check --export FILE [--json]","check-many FILE ... [--json [--fix-suggestions]]","build FILE -o NEW [--timed] [--target OS]",
@@ -171,7 +181,8 @@ line spec-json spec-json-end
 >"vec_pop(vec)->T","vec_push(vec,T)->unit","vec_set(vec,i64,T)->unit","vec_clear(vec)->unit","map_len(map)->i64","map_get(map,K)->T","map_get_or(map,K,T)->T",
 >"map_has(map,K)->bool","map_put(map,K,T)->unit","map_clear(map)->unit","to_f64(i64)->f64","trunc_i64(f64)->i64","f64_bits(f64)->i64",
 >"f64_from_bits(i64)->f64","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64",
->"array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_bytes_new(str,[]u8)->bool","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i6
+>"array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_bytes_new(str,[]u8)->bool","stdin_bytes()->[]mut
+> u8","write_bytes([]u8)->unit","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i6
 >4,i64)->[]mut u8"
 >],
 >"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let,
@@ -240,7 +251,7 @@ line spec-json spec-json-end
 >\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | uint | (\"ad
 >d\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"]}
 line caps-json caps-json-end
->{"version":"0.2.0-preview.26-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
+>{"version":"0.2.0-preview.27-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
 >"[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
 >"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)"],"cli":{"both":["--version","--help","spec --json","capabilities --json","context --budget N",
 >"stdlib --json","examples --compact","explain array","explain S305","check FILE [--json [--fix-suggestions]]","check --export FILE [--json]",
@@ -260,9 +271,9 @@ line caps-json caps-json-end
 >"Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build
 >-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments."]},
 >"limits":{"sourceBytes":4194304,"sourceFiles":null,"tokensIncludingEOF":1048576,"functions":null,"arguments":null,"activeSlots":null,"identifierBytes":128,
->"arrayElements":2048,"constantArrayPoolBytes":8192,"stringLiteralPoolBytes":16384,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
+>"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":16384,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
 >"bodyBytes":65536,"codeBytes":4194304,"textBytes":1048576,"textArenaBytes":33554432,"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,
->"fields":16,"vectorElements":1048576,"mapEntries":196608,"collectionArenaBytes":33554432,"constants":null,"recordArrayPayloadWords":2048},
+>"fields":16,"vectorElements":null,"mapEntries":null,"collectionArenaBytes":null,"constants":null,"recordArrayPayloadWords":2048},
 >"unsupported":["unrestricted assembly","network","OS sandbox","ARM64","WASM","collection aliases and transfer","map deletion"],
 >"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let,
 > then return an expression using + - * & | ^, unary - or ~. Calls, control flow, division and other effects fail in this profile. Both application and exte
@@ -310,7 +321,8 @@ line stdlib-json stdlib-json-end
 >"vec_pop(vec)->T","vec_push(vec,T)->unit","vec_set(vec,i64,T)->unit","vec_clear(vec)->unit","map_len(map)->i64","map_get(map,K)->T","map_get_or(map,K,T)->T",
 >"map_has(map,K)->bool","map_put(map,K,T)->unit","map_clear(map)->unit","to_f64(i64)->f64","trunc_i64(f64)->i64","f64_bits(f64)->i64",
 >"f64_from_bits(i64)->f64","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64",
->"array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_bytes_new(str,[]u8)->bool","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i6
+>"array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_bytes_new(str,[]u8)->bool","stdin_bytes()->[]mut
+> u8","write_bytes([]u8)->unit","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i6
 >4,i64)->[]mut u8"
 >],
 >"files":{"decimal":["decimal_digit(c: i64) -> bool ","decimal_parse(s: str) -> [i64; 2] "],"expression":["calc_number(s: str, start: i64,
@@ -346,7 +358,7 @@ line examples-json examples-json-end
 >ge1: 0 31 range2: 0 63\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()
 >->i64 {\n    return affine(12, 3, 5);\n}","output":"41"}]
 message guide guide-end
-|Gyeol 0.2.0-preview.26-dev
+|Gyeol 0.2.0-preview.27-dev
 >Program: check FILE --json. Export: check --export FILE --json (no output file); proof FILE -o NEW.json. Keep @spec (arithmetic) and @machine_contract (mac
 |hine limits).
 |@spec { result: add(mul(x0, x1), x2) }
@@ -365,8 +377,9 @@ message guide guide-end
 >Keep the contract when fixing the body. Read contractFailure inputs, expected, actual,
 | instruction and origin. S324 also covers a proof budget. S325 reports register pressure.
 |fn main()->i64{return 42;}
-|Use read_bytes(name), byte_slice(view,start,end) and write_bytes_new(name,view) for raw files. Use local basenames. The end is exclusive.
-|const LUT = [0, 127, 255];
+|Use read_bytes("src/data"), byte_slice(view,start,end) and write_bytes_new("build/out",view). The end is exclusive.
+|fn main(){write_bytes(stdin_bytes());}
+|const LUT: []u8 = [0, 127, 255];
 >UTF8 .gy | i64, f64, bool, str, [i64;N], [f64;N], [bool;N], [str;N], [Record;N], nominal struct, Result (i64 or str error), unit (result only),
 | vec (local owner of T), map (local owner of K to T), []u8 (read-only byte view), []mut u8 (mutable byte view)
 |fn main(n:i64){var total=0
@@ -398,17 +411,21 @@ message guide guide-end
 >T)->unit map_clear(map)->unit to_f64(i64)->f64 trunc_i64(f64)->i64 f64_bits(f64)->i64 f64_from_bits(i64)->f64 sqrt_f64(f64)->f64 array_sum([f64;N])->f64 by
 |tes(i64)->[]mut u8 array_len([]u8)->i64 array_len([]mut u8)->i64
 |read_bytes(str)->[]mut u8 write_bytes_new(str,[]u8)->bool
+|stdin_bytes()->[]mut u8 write_bytes([]u8)->unit
 |byte_slice([]u8,i64,i64)->[]u8 byte_slice([]mut u8,i64,i64)->[]mut u8
 |i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.
 >UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a comple
 |te redirected stream.
 |No unrestricted assembly, network, OS sandbox, ARM64, WASM, collection aliases and transfer, map deletion
 >limits {"sourceBytes":4194304,"sourceFiles":null,"tokensIncludingEOF":1048576,"functions":null,"arguments":null,"activeSlots":null,"identifierBytes":128,
->"arrayElements":2048,"constantArrayPoolBytes":8192,"stringLiteralPoolBytes":16384,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
+>"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":16384,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
 >"bodyBytes":65536,"codeBytes":4194304,"textBytes":1048576,"textArenaBytes":33554432,"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,
-|"fields":16,"vectorElements":1048576,"mapEntries":196608,"collectionArenaBytes":33554432,"constants":null,"recordArrayPayloadWords":2048}
+|"fields":16,"vectorElements":null,"mapEntries":null,"collectionArenaBytes":null,"constants":null,"recordArrayPayloadWords":2048}
 >spans {"offset":"zero-based physical UTF-8 byte offset","line":"one-based","column":"one-based UTF-8 byte column, initial BOM excluded","span":"[start,
->end) physical UTF-8 bytes","fileIndex":"one-based for multiple files","argIndex":"one-based, null outside arguments",
+>end) physical UTF-8 bytes",
+>"origin":"Mapped file IDs are positive. Original [start,end) byte offsets use independent nonnegati
+>ve i64 values. Runtime locations print file+1000:start:end.",
+>"fileIndex":"one-based for multiple files","argIndex":"one-based, null outside arguments",
 >"types":"S305 expected and actual are type strings","arity":"S307 expected and actual are counts",
 >"suggestions":"S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,
 >compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Independent inferred results are resolved before re
@@ -498,7 +515,7 @@ message guide guide-end
 |functionBody = ("{", ( {stmt}, [expr] | kernel ), "}") | ("=",expr,equationEnd) ;
 |terminator = ";" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;
 |equationEnd = ";" | endOfFile | newlineBeforeNextDeclaration ;
-|constant = "const",name,"=",(["-"],(uint | decimal) | character | integerTable),";" ;
+|constant = "const",name,("=", (["-"],(uint | decimal) | character | integerTable) | ":", "[", "]", "u8", "=", integerTable),";" ;
 |integerTable = "[",[integerEntry,{",",integerEntry}],"]" ;
 |integerEntry = ["-"],uint | character ;
 |conditional = "if",expr,block,["else",(block | conditional)] ;
@@ -548,12 +565,12 @@ message explain-table past-explain-table
 |R015 "Invalid scalar range. Use 0 <= start <= end <= codepoint_count(text) for str_slice."
 |R016 "Reading standard input failed. Verify the input stream and its availability."
 |R017 "Invalid Unicode scalar. Use 0 through 1114111 excluding surrogate values 55296 through 57343."
-|R018 "Use a single local file name of 1..240 UTF-8 bytes without separators, device names or leading dots."
+|R018 "Use an ordinary relative path. Avoid absolute paths, parent traversal, empty components, device names and trailing spaces or dots."
 |R019 "Could not read or create an ordinary file. Check the file name, type and available storage."
 |R020 "Argument index outside [0, arg_count())."
-|R021 "Choose either stdin_text() or read_line() for this invocation."
-|R022 "A vector supports 1048576 elements. A map supports 196608 distinct i64 or str keys."
-|R023 "Collection storage reached 32 MiB in this invocation. Declare outside loops and reuse storage with vec_clear or map_clear."
+|R021 "Choose just one stdin reader from stdin_text, read_line and stdin_bytes."
+|R022 "The next vector or map capacity cannot be represented safely."
+|R023 "The allocation size is invalid or the operating system could not provide storage. Check sizes and live buffers."
 |R024 "Map key not found. Check map_has or use map_get_or with an explicit default."
 |R025 "Map probe invariant failed. Stop using this generated image and report the input."
 |S101 "Invalid character. Use ASCII identifiers, operators and punctuation outside comments and strings."
@@ -591,7 +608,7 @@ message explain-table past-explain-table
 |S323 "Invalid machine contract. Use one of the documented keys once with a valid value."
 |S324 "Machine contract cannot be certified for this body, target, byte budget or SIMD requirement."
 |S325 "No register is free at this operation. Check liveDefinitions in register order and shorten overlapping lifetimes."
-|S326 "A timed build runs twice. File creation and streaming line reads require a normal build."
+|S326 "Timed builds run twice. Use a normal build for file creation, line reads or binary streams."
 |S327 "A builder is local to its block. Use append, append_join or finish. It cannot escape, be copied or be passed as an ordinary value."
 |S328 "Invalid or duplicate struct, field or constructor. Use 1..16 distinct i64, f64, bool or str fields and up to 128 global structs."
 |S329 "Unknown field or value without fields. Use is_ok, value_or or error_or for a Result."
@@ -600,7 +617,7 @@ message explain-table past-explain-table
 |S332 "Invalid or duplicate @id or @intent. Use one unique ASCII ID before the optional one-line UTF-8 intent."
 |S333 "Result type inference needs an explicit -> type for a recursive dependency or a machine kernel."
 |S334 "Use a local vec or map with the matching operation. Collection owners cannot be copied, passed to user functions or returned."
-|S335 "Use a unique top-level name for each scalar or integer table constant. Function names cannot collide with constants."
+|S335 "Use a unique file-scope constant name and a literal value. Elements of a []u8 table must be integers or characters in 0..255."
 |S336 "Use i64 or str for a map key."
 |S338 "A leading minus after the final binding is ambiguous. End the binding with a semicolon, or move subtraction to the preceding line."
 |S339 "Declare a mutable local with var name = value. let declares an immutable local."
@@ -612,7 +629,7 @@ message explain-table past-explain-table
 |S345 "GIR1 operand, result, block argument or call type mismatch."
 |S346 "Invalid control flow. Check terminators, loop regions, target blocks and reachability."
 |S347 "Invalid region allocation, memory operation or pointer conversion."
-|S348 "Function graph, register spill frame or target capacity exceeds the GIR1 contract."
+|S348 "Block, instruction or spill storage exceeds the GIR1 budget."
 |S349 "Use a GIR1 text entry followed by .gy units with unique contracted slice names. Check the called symbol and avoid a second main."
 |S350 "Use @machine_contract on a supported kernel or a straight-line i64 function with let and return."
 |S351 "Use a portable, nonreserved C identifier for the exact exported symbol."
@@ -631,8 +648,8 @@ message explain-table past-explain-table
 |S405 "Function code exceeds 65536 bytes or the 4 MiB code section is full. Split or reduce generated code."
 |S406 "Function table exceeded the token budget. Check compiler memory layout."
 |S407 "The 16 KiB UTF-8 string pool is full. Shorten the literals."
-|S408 "The 8 KiB constant array pool is full. Reuse a binding or use a computed initializer."
-|S409 "Use a nonnegative literal count. The complete array payload is limited to 2048 words."
+|S408 "The read-only table layout exceeds the storage derived from the token budget."
+|S409 "Use a nonnegative literal count. By-value arrays use at most 2048 payload words. Use a const table for larger lookups."
 |S410 "The 4480-word frame extension is full. Reduce live locals, wide arguments, aggregate copies or array storage."
 |S500 "Invalid command or arguments. Use --help for the command list."
 |S501 "Input, allocation or native compiler error. Check file access and size."
@@ -859,6 +876,10 @@ message phrase-capacity-text past-capacity-text
 > out of memory
 message phrase-region-text past-region-text
 > invalid region
+message phrase-call-depth past-call-depth
+>R004
+message phrase-stack-text past-stack-text
+> call stack exhausted
 message phrase-kernel32 past-kernel32
 >kernel32
 message phrase-shell32 past-shell32
@@ -899,7 +920,7 @@ message phrase-argv past-argv
 endmsg
 
 # Gyeol application runtime. The selected on-clause lasts until the next one.
-# Each build assembles both targets, with and without the collection work region.
+# Each build assembles both targets, with and without the collection services.
 # ldx and stx use base + index * 8. The first operand is the transferred register.
 # Frame declarations specify the number of local words followed by saved registers.
 program
@@ -907,19 +928,14 @@ program
 on windows
 # Decode startup arguments and reserve the frame floor.
 frame entry 44 7 rbx rsi rdi r12 r13 r14 r15
-  imm rax 0
-  st rax rsp 288
-  lea rax rsp 288
-  st rax rsp 32
-  lea rcx rsp 264
-  lea rdx rsp 272
-  lea r8 rsp 280
-  imm r9 0
-  invoke iat:__wgetmainargs
+  invoke iat:GetCommandLineW
+  mov rcx rax
+  lea rdx rsp 264
+  invoke iat:CommandLineToArgvW
   test rax
-  jne argc-error
+  je argc-error
+  mov rbx rax
   ld32 r12 rsp 264
-  ld rbx rsp 272
   addi rbx 8
 on linux
 label entry
@@ -954,11 +970,44 @@ on all
   st rax rsp 232
   st rax rsp 240
   st rax rsp 248
-on owners
-  addr rax collection-store
-  addi rax 33554432
-  st rax rsp 248
+  st rax rsp 256
+  st rax rsp 296
+  st rax rsp 312
+  st rax rsp 320
+  st rax rsp 328
+# R15 anchors the application state. It is independent of the checked
+# stack floor at +304. Leave 64 KiB for OS calls and diagnostics.
+on windows
+  lea rcx rsp 304
+  lea rdx rsp 336
+  invoke iat:GetCurrentThreadStackLimits
+  ld rax rsp 304
+on linux
+# getrlimit(RLIMIT_STACK). Leave half of a bounded initial stack for
+# argv, envp and startup. An unavailable/unlimited limit has no finite
+# lower address, so use the standard 8 MiB stack size as a fallback.
+  imm rdi 3
+  lea rsi rsp 304
+  imm rax 97
+  syscall
+  test rax
+  jne stack-default
+  ld rdx rsp 304
+  cmpi rdx -1
+  je stack-default
+  shr rdx 1
+  cmp rdx rsp
+  jb stack-limit
+label stack-default
+  imm rdx 8388608
+label stack-limit
+  mov rax rsp
+  sub rax rdx
+  imm rdx 0
+  st rdx rsp 312
 on all
+  addi rax 65536
+  st rax rsp 304
   addr rax slab
   st rax rsp 144
   addr rsi options
@@ -1028,6 +1077,7 @@ label ready
   st rax rsp 152
 on owners
   st rax rsp 232
+  st rax rsp 248
 on all
   st rax rsp 176
   st rax rsp 192
@@ -1291,7 +1341,7 @@ label accumulate
   neg rax
 label num-finish
 end 1
-# rcx = packed source position. The other arguments describe the diagnostic.
+# A negative position refers to a read-only three-word source span.
 label fault-R001
   addr rdx code-R001
   addr r8 reason-R001
@@ -1393,7 +1443,7 @@ label fault-R025
   imm r9 24
   jmp report-fault
 
-frame report-fault 0 3 rbx rsi rdi
+frame report-fault 0 5 rbx rsi rdi r12 r13
   mov rbx rcx
   mov rsi r8
   mov rdi r9
@@ -1401,13 +1451,27 @@ frame report-fault 0 3 rbx rsi rdi
   imm rdx 5
   imm r8 2
   call write
+  test rbx
+  jl fault:span
   mov rax rbx
   imm r10 100000000000000
   divide r10
+  mov r12 rax
+  mov rax rdx
+  imm r10 10000000
+  divide r10
+  mov r13 rax
   mov rbx rdx
-  test rax
+  jmp fault:coordinates
+label fault:span
+  neg rbx
+  ld r12 rbx 0
+  ld r13 rbx 8
+  ld rbx rbx 16
+label fault:coordinates
+  test r12
   je fault:single-source
-  mov rcx rax
+  mov rcx r12
   imm r8 2
   call decimal
   addr rcx colon
@@ -1415,11 +1479,7 @@ frame report-fault 0 3 rbx rsi rdi
   imm r8 2
   call write
 label fault:single-source
-  mov rax rbx
-  imm r10 10000000
-  divide r10
-  mov rbx rdx
-  mov rcx rax
+  mov rcx r13
   imm r8 2
   call decimal
   addr rcx colon
@@ -1452,10 +1512,6 @@ on all
   int3
 end 0
 
-on windows
-frame write 3 3 rbx rsi rdi
-
-on linux
 frame os:memcpy 0 2 rsi rdi
   mov rdi rcx
   mov rsi rdx
@@ -1463,21 +1519,9 @@ frame os:memcpy 0 2 rsi rdi
   movsb
 end 1
 
-frame os:memmove 0 2 rsi rdi
-  mov rdi rcx
-  mov rsi rdx
-  mov rcx r8
-  movsb
-end 1
-
-frame os:memset 0 2 rsi rdi
-  mov rdi rcx
-  mov rsi rdx
-  mov rcx r8
-  mov rax rdx
-  stosb
-end 1
-
+on windows
+frame write 3 3 rbx rsi rdi
+on linux
 frame write 0 2 rsi rdi
 on all
   mov rsi rcx
@@ -1502,6 +1546,10 @@ on windows
   mov rcx rbx
   mov rdx rsi
   mov r8 rdi
+  cmpi r8 2147479552
+  jbe stdout-request
+  imm r8 2147479552
+label stdout-request
   lea r9 rsp 40
   imm rax 0
   st rax rsp 32
@@ -1639,21 +1687,12 @@ frame equal 0 2 rsi rdi
 label eq-end
 end 1
 
-on linux
-frame os:calloc 0 0
-  cmpi rdx 4
-  jne alloc-error
-  cmpi rcx 1048576
-  ja alloc-error
-  addr rax index-store
-  jmp alloc-end
-label alloc-error
-  imm rax 0
-label alloc-end
-end 1
-
 on all
 frame read-some 4 2 rdi rsi
+  cmpi r8 2147479552
+  jbe read-request
+  imm r8 2147479552
+label read-request
 on windows
   lea r9 rsp 40
 on linux
@@ -1734,6 +1773,9 @@ label input-eof
 end 1
 
 frame stdin-text 0 0
+  ld rax r15 524584
+  test rax
+  jne stream-conflict
   ld rax r15 524448
   test rax
   jne stdin-end
@@ -1748,6 +1790,84 @@ frame stdin-text 0 0
 label stdin-end
 end 1
 
+# stdin_bytes consumes a redirected stream. Text, line and raw readers
+# cannot share buffered input. A second raw read naturally observes EOF.
+# Fill one existing scratch block before mapping any further chunks.
+# The returned view owns one exact, contiguous allocation. Only the
+# temporary chunks use a link word, and each is released after copying.
+on owners
+frame stdin-bytes 0 6 rbx rsi rdi r12 r13 r14
+  ld rax r15 524448
+  test rax
+  jne stream-conflict
+  ld rax r15 524488
+  test rax
+  jne stream-conflict
+  imm rax 1
+  st rax r15 524584
+  call stdin-handle
+  mov r12 rax
+  addr rbx file-store
+  imm rsi 0
+  imm rdi 0
+label raw-read
+  mov rcx r12
+  lea rdx rbx 8
+  add rdx rsi
+  imm r8 1048568
+  sub r8 rsi
+  call read-some
+  test rax
+  jl input-bad
+  je raw-finish
+  add rdi rax
+  jo collection-storage
+  add rsi rax
+  cmpi rsi 1048568
+  jb raw-read
+  imm rcx 1048576
+  call vm-map
+  st rbx rax 0
+  mov rbx rax
+  imm rsi 0
+  jmp raw-read
+label raw-finish
+  mov rcx rdi
+  call bytes-reserve
+  mov r13 rax
+  ld r14 rax 8
+label raw-copy
+  sub rdi rsi
+  mov rcx r14
+  add rcx rdi
+  lea rdx rbx 8
+  mov r8 rsi
+  call os:memcpy
+  test rdi
+  je raw-ready
+  mov rcx rbx
+  ld rbx rbx 0
+  imm rdx 1048576
+  call vm-unmap
+  imm rsi 1048568
+  jmp raw-copy
+label raw-ready
+  mov rax r13
+end 1
+
+frame write-bytes 0 0
+  ld rax r15 524424
+  test rax
+  jne write-bytes-end
+  ld rdx rcx 0
+  ld rcx rcx 8
+  imm r8 1
+  call write
+label write-bytes-end
+  imm rax 0
+end 1
+on all
+
 frame copy-record 0 3 rbx rsi rdi
   mov rbx rcx
   ld32 rcx rbx 0
@@ -1761,15 +1881,14 @@ frame copy-record 0 3 rbx rsi rdi
   mov rcx rax
   mov rdx rbx
   mov r8 rsi
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
   mov rax rdi
 end 1
 
 frame read-line 0 5 rbx rsi rdi r12 r13
+  ld rax r15 524584
+  test rax
+  jne stream-conflict
   ld rax r15 524448
   test rax
   jne stream-conflict
@@ -2022,19 +2141,6 @@ frame allocate-text 0 3 rbx rsi rdi
   add rdi rbx
   addi rdi 8
   ld rax r15 524432
-  test rax
-  jne S_L7
-  imm rcx 1
-  imm rdx 33554432
-on windows
-  invoke iat:calloc
-on linux
-  call os:calloc
-on all
-  test rax
-  je S_L9
-  st rax r15 524432
-label S_L7
   ld r10 r15 524440
   add rdi r10
   cmpi rdi 33554432
@@ -2075,20 +2181,12 @@ frame str-concat 0 6 rbx rsi rdi r12 r13 r14
   mov rcx r14
   lea rdx rbx 8
   mov r8 r12
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
   add r14 r12
   mov rcx r14
   lea rdx rsi 8
   mov r8 r13
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
   add r14 r13
   ld32 r12 rbx 4
   muli r12 4
@@ -2097,11 +2195,7 @@ on all
   add rdx rbx
   addi rdx 8
   mov r8 r12
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
   add r14 r12
   ld32 r12 rsi 4
   muli r12 4
@@ -2110,11 +2204,7 @@ on all
   add rdx rsi
   addi rdx 8
   mov r8 r12
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
   add r14 r12
   mov rax rdi
   jmp S_L13
@@ -2532,11 +2622,7 @@ label str-slice:5
   jmp str-slice:8
 label str-slice:6
 label str-slice:7
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
 label str-slice:8
   lea rcx r14 8
   add rcx r13
@@ -2558,11 +2644,7 @@ label str-slice:8
   jmp str-slice:11
 label str-slice:9
 label str-slice:10
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
 label str-slice:11
   mov rax r14
   jmp S_L27
@@ -2766,8 +2848,23 @@ label host:28
   jmp host-end
 label host:29
   cmpi r10 29
-  jne bad-argv
+  jne host:30
   call file-new
+  jmp host-end
+label host:30
+  cmpi r10 30
+  jne host:31
+  call stdin-bytes
+  jmp host-end
+label host:31
+  cmpi r10 31
+  jne host:32
+  call write-bytes
+  jmp host-end
+label host:32
+  cmpi r10 32
+  jne bad-argv
+  call activation
   jmp host-end
 on all
 label bad-argv
@@ -2823,30 +2920,31 @@ label no-feature
 label result-feature
 end 1
 
-frame file-name 6 4 rbx rsi rdi r12
-  mov rbx rcx
-  ld32 rsi rbx 0
+# Normalize separators into a list of NUL-terminated components in the
+# scratch record. Validate all names before touching the filesystem.
+# A component may start with a dot. Skip a standalone current directory
+# before another component. Empty components and traversal are invalid.
+frame file-path 0 4 rbx rsi rdi r12
+  ld32 rsi rcx 0
   test rsi
   je bad-name
-  cmpi rsi 240
-  ja bad-name
-  lea rdi rbx 8
-  ld8 rax rdi 0
-  cmpi rax 46
-  je bad-name
-  cmpi rax 32
-  je bad-name
-  addr r12 path-store
-  imm rcx 0
+  lea rdi rcx 8
+  addr r12 file-store
+  mov rbx r12
 label path-loop
   ld8 rax rdi 0
+  addi rdi 1
+  cmpi rax 47
+  je path-cut
+  cmpi rax 92
+  je path-cut
   cmpi rax 32
   jb bad-name
+  cmpi rax 127
+  je bad-name
   cmpi rax 34
   je bad-name
   cmpi rax 42
-  je bad-name
-  cmpi rax 47
   je bad-name
   cmpi rax 58
   je bad-name
@@ -2856,42 +2954,87 @@ label path-loop
   je bad-name
   cmpi rax 63
   je bad-name
-  cmpi rax 92
-  je bad-name
   cmpi rax 124
   je bad-name
   st8 rax r12 0
-  addi rdi 1
   addi r12 1
-  addi rcx 1
-  cmp rcx rsi
-  jb path-loop
+  subi rsi 1
+  jne path-loop
+  jmp path-check
+label path-cut
+  subi rsi 1
+  je bad-name
+  lea rax rbx 1
+  cmp r12 rax
+  jne path-check
+  ld8 rax rbx 0
+  cmpi rax 46
+  jne path-check
+  mov r12 rbx
+  jmp path-loop
+label path-check
+  cmp r12 rbx
+  je bad-name
+  ld8 rax r12 -1
   cmpi rax 46
   je bad-name
+  cmpi rax 32
+  je bad-name
+  ld8 rax rbx 0
   cmpi rax 32
   je bad-name
   imm rax 0
   st8 rax r12 0
-  addr rdi path-store
-  imm rcx 0
+  mov rcx rbx
+  call path-device
+  addi r12 1
+  mov rbx r12
+  test rsi
+  jne path-loop
+  imm rax 0
+  st8 rax r12 0
+  addr rax file-store
+end 1
+
+# Match complete reserved DOS device stems, including superscript
+# suffixes. Do not reject arbitrary four-letter words starting with COM.
+frame path-device 0 0
   imm r10 0
-label stem
-  ld8 rax rdi 0
+  imm r8 0
+label path-stem
+  ld8 rax rcx 0
   test rax
-  je check-stem
+  je path-stem-check
   cmpi rax 46
-  je check-stem
+  je path-stem-check
   cmpi rax 32
-  je check-stem
-  cmpi rcx 4
-  jae normal-name
-  andi rax 223
+  jne path-add
+# A space inside a normal basename does not terminate the stem.
+# Ignore only padding before a device extension, as in "nul .txt".
+label path-padding
+  addi rcx 1
+  ld8 rax rcx 0
+  cmpi rax 32
+  je path-padding
+  cmpi rax 46
+  je path-stem-check
+  jmp path-ok
+label path-add
+  cmpi r8 7
+  jae path-ok
+  cmpi rax 97
+  jb path-letter
+  cmpi rax 122
+  ja path-letter
+  subi rax 32
+label path-letter
   muli r10 256
   add r10 rax
+  addi r8 1
   addi rcx 1
-  addi rdi 1
-  jmp stem
-label check-stem
+  jmp path-stem
+label path-stem-check
+# NUL, PRN, AUX, CON, CONIN$, CONOUT$
   cmpi r10 5133644
   je bad-name
   cmpi r10 5263950
@@ -2900,98 +3043,289 @@ label check-stem
   je bad-name
   cmpi r10 4411214
   je bad-name
+  imm rax 74007894904356
+  cmp r10 rax
+  je bad-name
+  imm rax 18946021196649508
+  cmp r10 rax
+  je bad-name
+  cmpi r8 4
+  jne path-superscript
+  mov rax r10
+  andi rax 255
+  subi rax 48
+  cmpi rax 9
+  ja path-ok
   shr r10 8
+  jmp path-serial
+label path-superscript
+  cmpi r8 5
+  jne path-ok
+  mov rax r10
+  andi rax 65535
+  cmpi rax 49849
+  je path-super
+  cmpi rax 49842
+  je path-super
+  cmpi rax 49843
+  jne path-ok
+label path-super
+  shr r10 16
+label path-serial
   cmpi r10 4411213
   je bad-name
   cmpi r10 5001300
   je bad-name
-label normal-name
-on windows
-  imm rcx 65001
-  imm rdx 8
-  addr r8 path-store
-  imm r9 -1
-  lea rax r8 256
-  st rax rsp 32
-  imm rax 241
-  st rax rsp 40
-  invoke iat:MultiByteToWideChar
-  test rax
-  je bad-name
-on all
-  addr rax path-store
-on windows
-  addi rax 256
-on all
+label path-ok
 end 1
 
-frame file-read 28 5 rbx rsi rdi r12 r13
-  mov r13 r10
-  call file-name
+# Open each component relative to the previous directory handle. No
+# component is looked up twice. A rename cannot redirect the next lookup.
+# Mode 0 reads a file, 1 creates exclusively, 2 opens a directory.
+frame file-open 3 6 rbx rsi rdi r12 r13 r14
+  mov r13 rdx
+  call file-path
+  mov rsi rax
 on windows
-  mov rcx rax
-  imm rdx 2147483648
-  imm r8 1
+  addr rcx path-store
+  imm rax 46
+  st32 rax rcx 0
+  imm rdx 160
+  imm r8 7
   imm r9 0
   imm rax 3
   st rax rsp 32
-  imm rax 2097280
+  imm rax 33554432
   st rax rsp 40
   imm rax 0
   st rax rsp 48
   invoke iat:CreateFileW
   cmpi rax -1
   je bad-io
+  mov r12 rax
 on linux
-  imm rdi -100
-  mov rsi rax
+  imm r12 -100
+on all
+label path-next
+  mov rdi rsi
+label path-length
+  ld8 rax rdi 0
+  addi rdi 1
+  test rax
+  jne path-length
+  mov rbx r13
+  ld8 rax rdi 0
+  test rax
+  je path-open
+  imm rbx 2
+label path-open
+  mov rcx r12
+  mov rdx rsi
+  mov r8 rbx
+  call open-component
+  mov r14 rax
+on linux
+  cmpi r12 -100
+  je path-root
+on all
+  mov rcx r12
+  call close-handle
+on linux
+label path-root
+on all
+  mov rax r14
+  cmpi r14 -1
+  je path-ready
+  mov rcx r14
+  mov rdx rbx
+  call file-info
+  mov rdx rax
+  mov rax r14
+  cmpi rbx 2
+  jne path-ready
+  mov r12 r14
+  mov rsi rdi
+  jmp path-next
+label path-ready
+end 1
+
+on windows
+# NtCreateFile supports an explicit RootDirectory and a counted relative
+# name. Never concatenate an absolute path or follow a reparse point.
+frame open-component 20 2 rbx rsi
+  mov rsi rcx
+  mov rbx r8
+  mov r8 rdx
+  imm rcx 65001
+  imm rdx 8
+  imm r9 -1
+  addr rax path-store
+  st rax rsp 32
+  imm rax 32767
+  st rax rsp 40
+  invoke iat:MultiByteToWideChar
+  cmpi rax 2
+  jb bad-name
+  add rax rax
+  st16 rax rsp 114
+  subi rax 2
+  st16 rax rsp 112
+  addr rax path-store
+  st rax rsp 120
+  imm rax 48
+  st rax rsp 128
+  st rsi rsp 136
+  lea rax rsp 112
+  st rax rsp 144
+  imm rax 64
+  st rax rsp 152
+  imm rax 0
+  st rax rsp 160
+  st rax rsp 168
+  st rax rsp 32
+  st rax rsp 72
+  st rax rsp 80
+  imm rax 128
+  st rax rsp 40
+  imm rdx 1179785
+  imm r10 1
+  imm r11 1
+  imm rax 2097248
+  test rbx
+  je nt-open
+  cmpi rbx 1
+  jne nt-directory
+  # FILE_GENERIC_WRITE plus FILE_READ_ATTRIBUTES for the handle check.
+  imm rdx 1180054
+  imm r10 0
+  imm r11 2
+  jmp nt-open
+label nt-directory
+  imm rdx 1048736
+  imm r10 7
+  imm rax 2097185
+label nt-open
+  st r10 rsp 48
+  st r11 rsp 56
+  st rax rsp 64
+  lea rcx rsp 96
+  lea r8 rsp 128
+  lea r9 rsp 176
+  invoke iat:NtCreateFile
+  st32 rax rsp 104
+  ld32 rax rsp 104
+  test rax
+  je nt-handle
+  cmpi rbx 1
+  jne bad-io
+  imm r8 3221225525
+  cmp rax r8
+  jne bad-io
+  imm rax -1
+  jmp nt-ready
+label nt-handle
+  ld rax rsp 96
+label nt-ready
+end 1
+on linux
+frame open-component 0 3 rbx rdi rsi
+  mov rbx r8
+  mov rdi rcx
+  mov rsi rdx
   imm rdx 657408
+  test rbx
+  je component-retry
+  imm rdx 655553
+  cmpi rbx 1
+  je component-retry
+# O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+  imm rdx 2818048
+label component-retry
   imm r10 384
   imm rax 257
   syscall
-  cmpi rax 0
-  jl bad-io
+  cmpi rax -4
+  je component-retry
+  test rax
+  jge component-ready
+  cmpi rbx 1
+  jne bad-io
+  cmpi rax -17
+  jne bad-io
+  imm rax -1
+label component-ready
+end 1
+
 on all
-  mov r12 rax
+# Check the object and its measured size on the same open handle.
+frame file-info 18 3 rbx rsi rdi
+  mov rbx rdx
+  mov rdi rcx
 on windows
-  mov rcx rax
   invoke iat:GetFileType
   cmpi rax 1
-on linux
-  mov rdi rax
-  lea rsi rsp 64
-  imm rax 5
-  syscall
-  test rax
-on all
   jne bad-io
-on windows
-  mov rcx r12
-  lea rdx rsp 64
+  mov rcx rdi
+  lea rdx rsp 32
   invoke iat:GetFileInformationByHandle
   test rax
   je bad-io
-  ld32 rax rsp 64
+  ld32 rax rsp 32
   andi rax 1040
-  test rax
-on linux
-  ld32 rax rsp 88
-  andi rax 61440
-  cmpi rax 32768
-on all
+  imm rdx 0
+  cmpi rbx 2
+  jne file-kind
+  imm rdx 16
+label file-kind
+  cmp rax rdx
   jne bad-io
+  ld32 rax rsp 64
+  imm r8 4294967296
+  mul rax r8
+  ld32 rdx rsp 68
+  add rax rdx
+on linux
+  lea rsi rsp 32
+  imm rax 5
+  syscall
+  test rax
+  jne bad-io
+  ld32 rax rsp 56
+  andi rax 61440
+  imm rdx 32768
+  cmpi rbx 2
+  jne file-kind
+  imm rdx 16384
+label file-kind
+  cmp rax rdx
+  jne bad-io
+  ld rax rsp 80
+on all
+end 1
+
+frame close-handle 0 1 rdi
+on windows
+  invoke iat:CloseHandle
+  test rax
+  je bad-io
+on linux
+  mov rdi rcx
+  imm rax 3
+  syscall
+  test rax
+  jne bad-io
+on all
+end 1
+
+frame file-read 0 3 rbx r12 r13
+  mov r13 r10
+  imm rdx 0
+  call file-open
+  mov r12 rax
 on owners
-# The size comes from the open handle, never a second path lookup.
   cmpi r13 28
   jne file-text
-on winowner
-  ld32 rcx rsp 96
-  test rcx
-  jne collection-storage
-  ld32 rcx rsp 100
-on linowner
-  ld rcx rsp 112
-on owners
+  mov rcx rdx
   mov rdx r12
   call file-bytes
   jmp file-close
@@ -3004,19 +3338,8 @@ on owners
 label file-close
 on all
   mov rbx rax
-on windows
   mov rcx r12
-  invoke iat:CloseHandle
-on linux
-  mov rdi r12
-  imm rax 3
-  syscall
-on all
-  test rax
-on windows
-  je bad-io
-on linux
-  jne bad-io
+  call close-handle
 on owners
   mov rax rbx
   cmpi r13 28
@@ -3061,79 +3384,21 @@ label binary-probe
 end 1
 
 on all
-frame file-new 28 5 rbx rsi rdi r12 r13
+frame file-new 5 5 rbx rsi rdi r12 r13
   ld32 r13 rdx 0
   lea rbx rdx 8
 on owners
   cmpi r10 29
   jne file-payload
+  ld r13 rdx 0
   ld rbx rdx 8
 label file-payload
 on all
-  call file-name
-on windows
-  mov rcx rax
-  imm rdx 1073741824
-  imm r8 0
-  imm r9 0
-  imm rax 1
-  st rax rsp 32
-  imm rax 2097280
-  st rax rsp 40
-  imm rax 0
-  st rax rsp 48
-  invoke iat:CreateFileW
+  imm rdx 1
+  call file-open
   cmpi rax -1
-  jne exclusive-success
-  invoke iat:GetLastError
-  cmpi rax 80
-on linux
-  imm rdi -100
-  mov rsi rax
-  imm rdx 655553
-  imm r10 384
-  imm rax 257
-  syscall
-  cmpi rax -17
-on all
   je file-exists
-on windows
-  cmpi rax 183
-  je file-exists
-  jmp bad-io
-label exclusive-success
-on linux
-  cmpi rax 0
-  jl bad-io
-on all
   mov r12 rax
-on windows
-  mov rcx rax
-  invoke iat:GetFileType
-  cmpi rax 1
-on linux
-  mov rdi rax
-  lea rsi rsp 64
-  imm rax 5
-  syscall
-  test rax
-on all
-  jne bad-io
-on windows
-  mov rcx r12
-  lea rdx rsp 64
-  invoke iat:GetFileInformationByHandle
-  test rax
-  je bad-io
-  ld32 rax rsp 64
-  andi rax 1040
-  test rax
-on linux
-  ld32 rax rsp 88
-  andi rax 61440
-  cmpi rax 32768
-on all
-  jne bad-io
   mov rsi rbx
 label body-write
   test r13
@@ -3142,6 +3407,10 @@ on windows
   mov rcx r12
   mov rdx rsi
   mov r8 r13
+  cmpi r8 2147479552
+  jbe file-request
+  imm r8 2147479552
+label file-request
   lea r9 rsp 64
   imm rax 0
   st rax rsp 32
@@ -3165,20 +3434,8 @@ on all
   sub r13 rax
   jmp body-write
 label written
-on windows
   mov rcx r12
-  invoke iat:CloseHandle
-on linux
-  mov rdi r12
-  imm rax 3
-  syscall
-on all
-  test rax
-on windows
-  je bad-io
-on linux
-  jne bad-io
-on all
+  call close-handle
   imm rax 1
   jmp write-success
 label file-exists
@@ -3237,11 +3494,7 @@ label builder-allocate
   test r12
   je builder-have
   mov r8 r12
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
 label builder-have
   test r13
   je builder-stored
@@ -3249,11 +3502,7 @@ label builder-have
   add rcx r12
   lea rdx rsi 8
   mov r8 r13
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
 label builder-stored
   st rdi rbx 0
   ld rax rbx 24
@@ -3290,11 +3539,7 @@ frame builder-finish 0 2 rbx rsi
   je builder-decode
   lea rcx rsi 8
   ld rdx rbx 16
-on windows
-  invoke iat:memcpy
-on linux
   call os:memcpy
-on all
 label builder-decode
   mov rcx rsi
   call decode
@@ -3323,39 +3568,179 @@ label builder-full
   int3
 
 on owners
-# The low and high halves of the saved owner cursor count live bytes
-# from opposite ends of the same arena. A growing map never pins a
-# completed byte view. The combined charge cannot exceed 32 MiB.
-# All views use [length, data address, prior high cursor]. A subview
-# consumes a descriptor only and keeps the same backing allocation.
-frame bytes-reserve 0 0
-  cmpi rcx 33554408
-  ja collection-storage
-  ld32 r8 r15 524524
-  lea r9 rcx 31
-  andi r9 -8
-  add r9 r8
-  ld32 rdx r15 524520
-  add rdx r9
-  cmpi rdx 33554432
-  ja collection-storage
-  st32 r9 r15 524524
-  ld rax r15 524536
-  sub rax r9
-  st rcx rax 0
-  lea rdx rax 24
-  st rdx rax 8
-  st r8 rax 16
+# Each arena is [next address, newest block]. Blocks never move, so a
+# live view or a borrowed owner survives growth in either arena. Rewinding
+# changes just the address. Reclaim newer blocks on the next reservation.
+# A block has [previous block, end address] followed by aligned storage.
+frame vm-map 0 2 rdi rsi
+on winowner
+  mov rdx rcx
+  imm rcx 0
+  imm r8 12288
+  imm r9 4
+  invoke iat:VirtualAlloc
+  test rax
+  je collection-storage
+on linowner
+  mov rsi rcx
+  imm rdi 0
+  imm rdx 3
+  imm r10 34
+  imm r8 -1
+  imm r9 0
+  imm rax 9
+  syscall
+  test rax
+  jl collection-storage
+on owners
+end 1
+
+frame vm-unmap 0 2 rdi rsi
+on winowner
+  imm rdx 0
+  imm r8 32768
+  invoke iat:VirtualFree
+  test rax
+  je collection-storage
+on linowner
+  mov rdi rcx
+  mov rsi rdx
+  imm rax 11
+  syscall
+  test rax
+  jne collection-storage
+on owners
+end 1
+
+# RCX = request, RDX = arena. RDX returns 1 for fresh zero pages.
+frame arena-reserve 0 5 rbx rsi rdi r12 r13
+  test rcx
+  jl collection-storage
+  addi rcx 7
+  jo collection-storage
+  andi rcx -8
+  mov rbx rcx
+  mov rsi rdx
+  ld rdi rsi 0
+  ld r12 rsi 8
+label arena-search
+  test r12
+  je arena-empty
+  lea rax r12 16
+  ld r13 r12 8
+  test rdi
+  je arena-start
+  cmp rdi rax
+  jb arena-pop
+  cmp rdi r13
+  ja arena-pop
+  sub r13 rdi
+  cmp rbx r13
+  ja arena-grow
+  mov rax rdi
+  jmp arena-reuse
+label arena-start
+  ld rcx r12 0
+  test rcx
+  jne arena-pop
+  # Keep just the small initial block. Reusing a very large sparse
+  # mapping would touch every page to clear it, even for a sparse user.
+  mov rcx r13
+  sub rcx r12
+  cmpi rcx 65536
+  ja arena-pop
+  subi rcx 16
+  cmp rbx rcx
+  jbe arena-reuse
+label arena-pop
+  mov rcx r12
+  ld r12 rcx 0
+  mov rdx r13
+  sub rdx rcx
+  call vm-unmap
+  jmp arena-search
+label arena-empty
+  test rdi
+  jne collection-storage
+label arena-grow
+  mov r13 rbx
+  addi r13 4111
+  jo collection-storage
+  andi r13 -4096
+  cmpi r13 65536
+  jae arena-map
+  imm r13 65536
+label arena-map
+  mov rcx r13
+  call vm-map
+  st r12 rax 0
+  mov r12 rax
+  add r13 rax
+  st r13 rax 8
+  addi rax 16
+  imm rdx 1
+  jmp arena-commit
+label arena-reuse
+  imm rdx 0
+label arena-commit
+  add rbx rax
+  st rbx rsi 0
+  st r12 rsi 8
+end 1
+
+# RCX points at the caller's extension slot, RDX is its byte charge
+# including one link word. The entry frame uses a root link instead.
+# No child can share the parent's payload. Sibling calls reuse a slot.
+# This high-water chain is private to the process and survives returns.
+frame activation 0 1 rbx
+  lea rax r15 524288
+  lea rbx r15 524600
+  cmp rcx rax
+  jae activation-slot
+  ld rbx rcx 0
+  subi rbx 8
+label activation-slot
+  ld rax rbx 0
+  test rax
+  jne activation-ready
+  mov rcx rdx
+  lea rdx r15 524608
+  call arena-reserve
+  imm rdx 0
+  st rdx rax 0
+  addi rax 8
+  st rax rbx 0
+label activation-ready
+end 1
+
+# A slice is [length, data address, previous cursor]. Subviews allocate
+# only the descriptor. Reject overflow before rounding or touching memory.
+frame bytes-reserve 0 2 rbx rsi
+  test rcx
+  jl collection-storage
+  mov rbx rcx
+  addi rcx 24
+  jo collection-storage
+  ld rsi r15 524536
+  lea rdx r15 524536
+  call arena-reserve
+  st rbx rax 0
+  lea rcx rax 24
+  st rcx rax 8
+  st rsi rax 16
 end 1
 
 frame bytes-new 0 2 rbx rdi
   call bytes-reserve
+  test rdx
+  jne bytes-clear
   mov rbx rax
   ld rdi rbx 8
   ld rcx rbx 0
   imm rax 0
   stosb
   mov rax rbx
+label bytes-clear
 end 1
 
 frame bytes-slice 0 2 rbx rsi
@@ -3380,15 +3765,8 @@ label slice-ready
 end 1
 
 frame owner-allocate 0 0
-  ld32 rdx r15 524520
-  add rcx rdx
-  ld32 rax r15 524524
-  add rax rcx
-  cmpi rax 33554432
-  ja collection-storage
-  st32 rcx r15 524520
-  addr rax collection-store
-  add rax rdx
+  lea rdx r15 524520
+  call arena-reserve
 end 1
 
 frame owner-value 0 3 rbx rsi rdi
@@ -3410,11 +3788,7 @@ frame owner-value 0 3 rbx rsi rdi
   mov rcx rax
   mov rdx rsi
   mov r8 rbx
-on winowner
-  invoke iat:memcpy
-on linowner
   call os:memcpy
-on owners
   mov rax rdi
 label owner-ready
 end 1
@@ -3437,11 +3811,7 @@ frame table-save-key 0 3 rbx rsi rdi
   mov rdx rsi
   ld32 r8 rsi 0
   addi r8 8
-on winowner
-  invoke iat:memcpy
-on linowner
   call os:memcpy
-on owners
   mov rax rdi
 label table-key-done
 end 1
@@ -3530,15 +3900,15 @@ frame vector-push 0 4 rbx rsi rdi r12
   ld r12 rbx 8
   cmp rdi r12
   jb vector-space
-  cmpi r12 1048576
-  jae collection-capacity
   test r12
   jne vector-grow
   imm r12 4
 label vector-grow
   add r12 r12
+  jo collection-capacity
   mov rcx r12
   muli rcx 8
+  jo collection-capacity
   call owner-allocate
   ld rdx rbx 16
   st rax rbx 16
@@ -3548,11 +3918,7 @@ label vector-grow
   mov rcx rax
   mov r8 rdi
   muli r8 8
-on winowner
-  invoke iat:memcpy
-on linowner
   call os:memcpy
-on owners
 label vector-space
   mov rcx rbx
   mov rdx rsi
@@ -3614,7 +3980,9 @@ label integer-key
   xor r10 rdx
   imm r11 -7046029254386353131
   mul r10 r11
-  shr r10 32
+  mov r11 r10
+  shr r11 32
+  xor r10 r11
 label table-probe
   and r10 r9
   mov rax r10
@@ -3660,16 +4028,16 @@ frame table-grow 0 4 rbx rsi rdi r12
   mov rbx rcx
   ld rsi rbx 16
   ld rdi rbx 8
-  cmpi rdi 262144
-  jae collection-capacity
   mov r12 rdi
   test r12
   jne table-double
   imm r12 4
 label table-double
   add r12 r12
+  jo collection-capacity
   mov rcx r12
   muli rcx 24
+  jo collection-capacity
   call owner-allocate
   st r12 rbx 8
   st rax rbx 16

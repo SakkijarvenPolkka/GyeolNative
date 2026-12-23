@@ -51,8 +51,14 @@ def extract(data,name,out):
     check(meta['version']==version and meta['license']=='MIT')
     missing=missing_links(names)
     if missing: raise AssertionError(('broken archive links',missing))
-    files=allfiles if meta['edition']=='src' else standalone(allfiles,version)
-    if meta['edition']!='src': check(not any(k.endswith(('.py','.gyt')) for k in names))
+    files=standalone(allfiles,version)
+    if meta['edition']=='tools':
+        check(names.pop('LICENSE')==allfiles['native/LICENSE'] and not meta['binaries'])
+        files={k:v for k,v in allfiles.items() if k not in files}
+        check({'native/project.py','native/bootstrap/package.py','native/tests/run.py','native/bench/memory.c'}<=files.keys())
+    else:
+        check(not any(k.endswith(('.py','.c','.cpp','.S','.gyt')) or k.startswith(
+            ('native/tests/','native/bench/','native/bootstrap/')) for k in names))
     check(meta['sourceManifestSHA256']==sha(manifest(files)) and meta['sourceCount']==len(files))
     check({k:names[k] for k in files}==files)
     check(set(names)==set(files)|{'README.md','RELEASE.json'}|set(meta['binaries']))
@@ -103,7 +109,7 @@ check(b'github.com' not in fixture[guide] and 'native/tests/probe.py' not in pac
 
 allfiles=source_files()
 archives=dict(packages())
-check(len(archives)==3)
+check(len(archives)==4)
 check(dict(packages())==archives)
 check(next(iter(packages(True)))==next(iter(archives.items())))
 with TemporaryDirectory(prefix='zip-roundtrip-',dir=root/'build') as tmp:
@@ -114,6 +120,7 @@ with TemporaryDirectory(prefix='zip-roundtrip-',dir=root/'build') as tmp:
         target=folder/name[:-4] if local or source else None
         meta=extract(data,name,target)
         if source:
+            source_tree=target
             check(not meta['binaries'] and not (target/'native'/'build').exists())
             work=target/'native'
             (work/'build').mkdir()
@@ -125,6 +132,18 @@ with TemporaryDirectory(prefix='zip-roundtrip-',dir=root/'build') as tmp:
             check(json.loads(run(work,stage,'rebuild','-o',path))['ok'])
             if win: check(json.loads(run(work,path,'rebuild-history','-o','build/gyeol-history.exe'))['ok'])
             smoke(work)
+        if name.endswith('-tools.zip'):
+            # The optional developer overlay must fit without replacing any
+            # native source. Check the recovered lock from the extracted tree.
+            with ZipFile(BytesIO(data)) as z:
+                for info in z.infolist():
+                    rel=info.filename[len(name[:-4])+1:]
+                    if not rel.startswith('native/'): continue
+                    dst=source_tree/rel
+                    dst.parent.mkdir(parents=True,exist_ok=True)
+                    with dst.open('xb') as f: f.write(z.read(info))
+            check(all((source_tree/k).is_file() for k in allfiles))
+            run(source_tree/'native',sys.executable,'-I','-B','-S','bootstrap/catalog.py','--check')
         if local:
             work=target/'native'
             seed=work/'build'/('gyeol-seed.exe' if win else 'gyeol-seed-linux-x64')

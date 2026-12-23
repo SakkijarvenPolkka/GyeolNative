@@ -7,11 +7,9 @@ fn gir_regions(fn_id:i64)->i64 {
     let f:GirFn = gir_function(fn_id);
     var head:i64 = -1;
     var b:i64 = f.entry;
-    var mask:i64 = 0;
     var depth:i64 = 0;
     while b < f.limit {
         while head >= 0 && ir_block_info(head).exit == b {
-            mask = mask & ~(1 << head);
             depth = depth-1;
             head = ir_block_info(head).parent;
         }
@@ -24,22 +22,39 @@ fn gir_regions(fn_id:i64)->i64 {
             }
             head = b;
             depth = depth+1;
-            mask = mask | (1 << b);
         }
         if depth > get(C_GIR_DEPTH) { _ = put(C_GIR_DEPTH,depth); }
         _ = put(at+IR_BLOCK_DEPTH,depth);
-        _ = put(at+IR_BLOCK_LOOPS,mask);
-        _ = put(at+IR_BLOCK_DOM,0);
+        _ = put(at+IR_BLOCK_HEADER,head);
+        _ = put(at+IR_BLOCK_DOM,-1);
         b = b+1;
     }
     return 0;
+}
+
+// Forward edges arrive in topological order. Each immediate dominator
+// precedes its child. Intersect two predecessor paths by walking the
+// larger ID up the tree. A function entry has no parent.
+fn gir_meet(a:i64,b:i64)->i64 {
+    var x:i64 = a;
+    var y:i64 = b;
+    while x != y {
+        if x > y { x = get(ir_block_addr(x)+IR_BLOCK_DOM); }
+        else { y = get(ir_block_addr(y)+IR_BLOCK_DOM); }
+    }
+    return x;
+}
+fn gir_dominates(ancestor:i64,b:i64)->bool {
+    var x:i64 = b;
+    while x > ancestor { x = get(ir_block_addr(x)+IR_BLOCK_DOM); }
+    return x == ancestor;
 }
 
 fn gir_use(id:i64,site:i64,b:i64)->i64 {
     if id <= 0 || id > get(C_GIR_VALUES) { return 0; }
     let val:IRValue = ir_value_info(id);
     let block:IRBlock = ir_block_info(b);
-    if val.born >= site || (block.dom & (1 << val.block)) == 0 { return 0; }
+    if val.born >= site || !gir_dominates(val.block,b) { return 0; }
     let at:i64 = ir_value(id);
     var n:i64 = block.depth;
     if n > 8 { n = 8; }
@@ -47,15 +62,12 @@ fn gir_use(id:i64,site:i64,b:i64)->i64 {
     // A dominating value consumed in a loop stays live through the latch
     // even if there is no textual use after that loop.
     var live:i64 = site;
-    var mask:i64 = block.loops & ~ir_block_info(val.block).loops;
-    var j:i64 = 0;
-    while mask != 0 {
-        if (mask & 1) != 0 {
-            let limit:i64 = ir_block_info(ir_block_info(j).exit-1).end-1;
-            if live < limit { live = limit; }
-        }
-        j = j+1;
-        mask = mask >>> 1;
+    var head:i64 = block.header;
+    while head > val.block {
+        let loop_info:IRBlock = ir_block_info(head);
+        let limit:i64 = ir_block_info(loop_info.exit-1).end-1;
+        if live < limit { live = limit; }
+        head = loop_info.parent;
     }
     if live > val.last { _ = put(at+IR_VALUE_LAST,live); }
     return val.ty;
@@ -82,25 +94,23 @@ fn gir_branch(edge:i64,b:i64,site:i64,conditional:bool)->i64 {
     if dst <= f.entry || dst >= f.limit { return 346; }
     let next:IRBlock = ir_block_info(dst);
     let at:i64 = ir_block_addr(dst);
-    let entered:i64 = next.loops & ~src.loops;
-    let left:i64 = src.loops & ~next.loops;
-    if entered != 0 && (entered != (1 << dst) || next.exit == 0) { return 346; }
-    if left != 0 {
-        var head:i64 = src.parent;
-        if src.exit != 0 { head = b; }
-        if head < 0 || left != (1 << head) || ir_block_info(head).exit != dst { return 346; }
-    }
     if dst <= b {
-        if next.exit == 0 || b >= next.exit || (src.dom & (1 << dst)) == 0 { return 346; }
-        _ = put(at+IR_BLOCK_BACK,next.back | (1 << b));
+        // A latch can target only the innermost enclosing header.
+        if src.header != dst || next.exit == 0 || b >= next.exit || !gir_dominates(dst,b) { return 346; }
+        _ = put(at+IR_BLOCK_BACK,next.back+1);
     } else {
-        if next.exit != 0 {
-            if conditional || dst != b+1 || next.pred != 0 { return 346; }
+        // An edge stays in its region or leaves exactly one through its
+        // declared exit. A following loop can begin at the same exit.
+        if src.header != next.parent {
+            if src.header < 0 { return 346; }
+            let enclosing:IRBlock = ir_block_info(src.header);
+            if enclosing.exit != dst || enclosing.parent != next.parent { return 346; }
         }
-        var dom:i64 = src.dom;
-        if next.pred != 0 { dom = dom & next.dom; }
+        if next.exit != 0 && (conditional || dst != b+1 || next.pred != 0) { return 346; }
+        var dom:i64 = b;
+        if next.pred != 0 { dom = gir_meet(b,next.dom); }
         _ = put(at+IR_BLOCK_DOM,dom);
-        _ = put(at+IR_BLOCK_PRED,next.pred | (1 << b));
+        _ = put(at+IR_BLOCK_PRED,next.pred+1);
     }
     return gir_arguments(edge,dst,site,b);
 }
@@ -127,8 +137,6 @@ fn gir_check_call(i:i64,ty:i64,b:i64,callee:i64)->i64 {
     if callee >= get(C_GIR_FUNCTIONS) { return 346; }
     let target:GirFn = gir_function(callee);
     if target.ty != ty { return 345; }
-    let at:i64 = gir_function_row(ir_block_info(b).owner)+G_FUNCTION_CALLS;
-    _ = put(at,get(at) | (1 << callee));
     _ = put(C_GIR_CALLS,get(C_GIR_CALLS)+1);
     return gir_arguments(2*i,target.entry,i,b);
 }
@@ -202,7 +210,6 @@ fn gir_verify()->i64 {
         while b < unit.limit {
             let block:IRBlock = ir_block_info(b);
             if b != unit.entry && block.pred == 0 { return fault(346,block.site); }
-            _ = put(ir_block_addr(b)+IR_BLOCK_DOM,block.dom | (1 << b));
             var i:i64 = block.first;
             while i < block.end {
                 let code:i64 = gir_check_insn(i);
@@ -218,19 +225,6 @@ fn gir_verify()->i64 {
             b = b+1;
         }
         f = f+1;
-    }
-    // Transitive closure of the bounded call graph. This limits stack
-    // use before any executable is built, including indirect recursion.
-    var k:i64 = 0;
-    while k < get(C_GIR_FUNCTIONS) {
-        f = 0;
-        while f < get(C_GIR_FUNCTIONS) {
-            let row_id:i64 = gir_function_row(f)+G_FUNCTION_CALLS;
-            if (get(row_id) & (1 << k)) != 0 { _ = put(row_id,get(row_id) | gir_function(k).calls); }
-            if (get(row_id) & (1 << f)) != 0 { return fault(348,gir_function(f).site); }
-            f = f+1;
-        }
-        k = k+1;
     }
     return 0;
 }

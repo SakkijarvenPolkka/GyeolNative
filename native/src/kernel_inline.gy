@@ -2,8 +2,8 @@
 // Native test rebuilds change this one policy in an isolated source tree.
 fn kernel_policy()->i64 { return 2; }
 
-// The parameters are already in RCX/RDX/R8/R9. Only volatile XMMs are
-// used, and every lane is initialized even for an unaligned byte address.
+// Load each lane even for an unaligned address. The instruction uses
+// only the supplied address and volatile XMM registers.
 fn load_vector(index:i64,addr:i64,ty:i64)->i64 {
     if ty == 6 { return x64_lane(243,111,index,addr,8); }
     var lane:i64 = 0;
@@ -14,10 +14,15 @@ fn load_vector(index:i64,addr:i64,ty:i64)->i64 {
     }
     return x64_pc();
 }
-fn load_vectors(base:i64)->i64 {
+// An inline operation consumes the freshly staged call arguments. A
+// callee uses the preserved parameter homes because its prologue may
+// call a runtime service before it reaches the vector wrapper.
+fn load_vectors(base:i64,callee:bool)->i64 {
     var i:i64 = 0;
     while i < get(base+1) {
-        _ = load_vector(i,word_arg(i),get(base+2));
+        var source:i64 = word_arg(i);
+        if callee { source = reg_home(i); }
+        _ = load_vector(i,source,get(base+2));
         i = i+1;
     }
     return x64_pc();
@@ -73,7 +78,7 @@ fn inline_vector(id:i64, name:i64)->i64 {
     let ty:i64 = get(base + 2);
     let out:i64 = reserve_array(ty - 4, name);
     if out < 0 { return out; }
-    _ = load_vectors(base);
+    _ = load_vectors(base,false);
     let result:i64 = splice_vector(id,false);
     if result < 0 { return result; }
     if get(C_VECTOR_ASSIGNMENT) == name && boundary(here()) {

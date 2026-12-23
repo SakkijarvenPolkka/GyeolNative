@@ -68,8 +68,13 @@ with TemporaryDirectory(prefix='services-',dir=root/'build') as tmp:
     original.write_bytes(b'other')
     assert invoke(files,first,second)==b'destination exists\n'
     assert copy.read_bytes()==raw
-    for name in ('','../new.txt','\\new.txt','C:new.txt','.hidden','nul','NUL.txt','bad ','a/b','x'*241):
+    for name in ('','../new.txt','\\new.txt','C:new.txt','nul','NUL.txt','bad ','a/../b','a//b'):
         invoke(files,name,'out',code=2,error='R018')
+    (work/'.src').mkdir()
+    (work/'.src'/'.text').write_bytes(raw)
+    assert int(invoke(files,'./.src/.text','.src/copy'))==len(raw)
+    assert (work/'.src'/'copy').read_bytes()==raw
+    invoke(files,'missing/file','out',code=2,error='R019')
     invoke(files,'missing','other',code=2,error='R019')
     original.write_bytes(b'\xff')
     invoke(files,first,'out',code=2,error='R013')

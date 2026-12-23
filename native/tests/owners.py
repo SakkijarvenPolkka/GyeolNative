@@ -78,11 +78,20 @@ with TemporaryDirectory(dir=root/'build') as folder:
     run('fn one()->i64{vec v;for i in 0..65536{v+=i}v[1]} fn main(){var t=0;for i in 0..125{t+=one()}t}',[125])
     cap=build('fn main(n:i64){vec v;for i in 0..n{v+=i}v[n-1]}')
     run(cap,[1048575],1048576)
-    run(cap,[],1048577,err='R022')
+    run(cap,[1048576],1048577)
     cap=build('fn main(n:i64){map m;for i in 0..n{m[i]=i}m[5]=42;m[5]+map_len(m)}')
     run(cap,[196608+42],196608)
-    run(cap,[],196609,err='R022')
-    run('fn main(){vec a;vec b;vec c;for i in 0..1048576{a+=i;b+=i}for j in 0..9{c+=j}c[3]}',[],err='R023')
+    run(cap,[196609+42],196609)
+    run('fn main(){vec a;vec b;vec c;for i in 0..1048576{a+=i;b+=i}for j in 0..9{c+=j}c[3]}',[3])
+    # Grow both structures across block boundaries while retaining an
+    # unrelated byte view. Rehash must keep keys already in the old table.
+    run("""fn main(){
+        let a=bytes(22000000);a[0]=19;
+        vec v;map t;
+        for i in 0..2100000 {v+=i;if i%5==0 {t[i]=i;}}
+        let b=bytes(22000000);
+        print(v[2099999]);print(map_len(t));print(t[1500000]+t[10]+a[0]+b[0]);
+    }""",[2099999,420000,1500029])
     algo='''fn main(seed:i64){
         var x=seed
         vec v:str

@@ -256,6 +256,14 @@ ret i64 13'''),True,True)
                 unit(0,'imm i64 1 9223372036854775808\nret i64 1'),
                 unit(0,'imm i64 1 -9223372036854775809\nret i64 1')):
         reject(bad,'S343')
+    for source,start,end in [(1,9999999,10000000),(65536,1<<32,(1<<32)+7),(MAX-1000,MAX-10,MAX)]:
+        prefix=f'at {source} {start} {end}\n'
+        compile_ir(unit(2,prefix+'div i64 3 1 2\nret i64 3'),True)
+        result(42,84,2)
+        trap(f'R001 {1000+source}:{start}:{end}',7,0)
+        reject(unit(1,prefix+'ret f64 1'),'S345',dict(file=source,start=start,end=end))
+    reject(unit(1,f'at {MAX-999} 1 2\nret i64 1'),'S342')
+    reject(unit(1,f'at 1 0 {MAX+1}\nret i64 1'),'S343')
     reject(unit(1,'at 0 2 12\nret i64 1'),'S342')
     reject(unit(1,'at 19 20 12\nret i64 1'),'S342')
     reject(unit(1,'ret i64 2'),'S344')
@@ -271,7 +279,83 @@ ret i64 13'''),True,True)
     reject(unit(1,'ld i64 2 1 1\nret i64 2'),'S347')
     reject(unit(1,'imm i64 2 7\nalloc ptr 3 2\nimm i64 4 0\nld i64 5 3 4\nret i64 5'),'S347')
     reject(unit(1,'alloc ptr 2 1\nst ptr 2 1 2\nret i64 1'),'S347')
-    reject(unit(1,'call i64 2 0 1 1\nret i64 2'),'S348')
+    # Calls guard the physical stack, including both direct and mutual
+    # recursion. Handle metadata must remain independent of the guard.
+    compile_ir(unit(1,'at 2 3 12\ncall i64 2 0 1 1\nret i64 2'),True)
+    trap('R004 1002:3:12',1)
+    recursive=unit(1,'''imm i64 2 8
+alloc ptr 3 2
+imm i64 4 0
+st i64 3 4 1
+call i64 5 1 2 1 3
+free ptr 3
+ret i64 5
+end
+fn 1 i64
+bb 1 2 6 i64 7 ptr
+imm i64 8 0
+gt i64 9 6 8
+br i64 9 2 0 3 0
+bb 2 0
+imm i64 10 1
+sub i64 11 6 10
+at 4 7 12
+call i64 12 1 2 11 7
+add i64 13 12 6
+ret i64 13
+bb 3 0
+ld i64 14 7 8
+ret i64 14''')
+    compile_ir(recursive,True)
+    for n in (0,1,500,4096):
+        result(n+n*(n+1)//2,n)
+    trap('R004 1004:7:12',200000)
+    # Exercise every block slot and a PE unwind table over 255 frames.
+    # Even disjoint functions whose IDs differ by 64 cannot share values.
+    def chain(n):
+        rows=['gir1']
+        for i in range(n):
+            v=2*i+1
+            rows.extend([f'fn {i} i64',f'bb {i} 1 {v} i64'])
+            if i+1<n:
+                rows.extend([f'call i64 {v+1} {i+1} 1 {v}',f'ret i64 {v+1}'])
+            else: rows.append(f'ret i64 {v}')
+            rows.append('end')
+        return '\n'.join(rows)+'\n'
+    compile_ir(chain(512),True)
+    result(42,42)
+    reject(chain(65).replace('ret i64 129\n','ret i64 1\n'),'S344')
+    reject(chain(512)+'fn 512 i64\nbb 512 0\nret i64 1\nend\n','S348')
+    # Cross an old mask boundary with a diamond and a loop. A value
+    # defined on just one arm does not dominate the join block.
+    padding=''.join(f'jmp {b} 0\nbb {b} 0\n' for b in range(1,65))
+    diamond=unit(1,padding+'''br i64 1 65 0 66 0
+bb 65 0
+imm i64 2 7
+jmp 67 1 2
+bb 66 0
+jmp 67 1 1
+bb 67 1 3 i64
+ret i64 3''')
+    compile_ir(diamond,True)
+    result(7,1)
+    result(0,0)
+    reject(diamond.replace('ret i64 3','ret i64 2'),'S344')
+    loop=unit(1,padding+'''imm i64 2 0
+imm i64 3 1
+jmp 65 1 2
+loop 65 67 1 4 i64
+lt i64 5 4 1
+br i64 5 66 0 67 0
+bb 66 0
+add i64 6 4 3
+jmp 65 1 6
+bb 67 0
+ret i64 4''')
+    compile_ir(loop,True)
+    result(1234,1234)
+    reject(loop.replace('jmp 65 1 6','jmp 64 0'),'S346')
+    reject(loop.replace('jmp 65 1 2','jmp 66 0'),'S346')
     reject(pressure(132),'S348')
     regions=(root/'examples/ir-regions.gir').read_bytes().decode()
     info=compile_ir(regions,True,True)

@@ -5,14 +5,14 @@ import re,json
 ROOT=Path(__file__).resolve().parents[1]
 BASE_END=2218891
 EXTRA_FIRST=2228224
-EXTRA_WORDS=2629*32768
+EXTRA_WORDS=2645*32768
 LAST=EXTRA_FIRST+EXTRA_WORDS
 
 # Validate the consumers as well as the disjoint intervals. Shrinking a
 # row can be unsafe without moving a single region into another interval.
 # These are the minimum number of words read or written by each consumer.
 MIN_ROW={
-    'IMAGE_STATE':51,'FLOW_FUNCTIONS':10,
+    'ORIGINS':5,'IMAGE_STATE':51,'FLOW_FUNCTIONS':9,
     'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,
     'IMAGE_TEXT':1,'LOCAL_BINDINGS':5,'LOCAL_NAMES':4,'LIFETIMES':6,'FUNCTIONS':24,'FORMALS':2,'STRUCTS':56,'MODULES':2,
     'METADATA':4,'SUGGESTIONS':4,'REVERSE_EDGES':4,'MACHINE_RANGES':5,'UNITS':2,
@@ -56,7 +56,10 @@ def consumers(f):
         any(f['W_'+k]!=1 for k in ('TOKEN_META','AUX_OVERFLOW','SOURCE_LINES','LINE_OVERFLOW',
             'LOCAL_ARRAYS','ARRAY_WORDS','GLOBAL_NAMES','STABLE_IDS'))):
         raise ValueError('token, line or single-word table mismatch')
-    for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192,H_UNWIND=256,FLOW_FUNCTIONS=32).items():
+    if (f['N_FLOW_FUNCTIONS']!=f['N_IR_BLOCKS'] or f['N_H_UNWIND']<f['N_FLOW_FUNCTIONS']+3 or
+        f['K_GIR_STACK_RESERVE']<=f['K_STACK_HEADROOM'] or f['K_STACK_HEADROOM']<8192):
+        raise ValueError('GIR functions, unwind rows or stack reserve')
+    for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192).items():
         if f['N_'+name]!=rows: raise ValueError('image workspace '+name)
     if f['N_SECTION']<1048576: raise ValueError('kernel image too short')
     if (f['N_SPEC_TEMP']<65 or f['N_SPEC_NODES']<4096 or f['N_SPEC_OUTPUTS']<40 or
@@ -75,11 +78,12 @@ def language_limits(state,limits):
     for key,actual in (
         ('computedArrayWordsPerFrame',state.K_FRAME_WORDS),
         ('structs',state.N_STRUCTS),
-        ('blockDepth',state.N_LIFETIMES-1),('constantArrayPoolBytes',state.N_ARRAY_WORDS*8),
+        ('blockDepth',state.N_LIFETIMES-1),
         ('tokensIncludingEOF',state.N_TOKENS+state.N_TOKEN_OVERFLOW),
         ('sourceBytes',state.N_SOURCE_LINES+state.N_LINE_OVERFLOW-1)):
         if limits[key]!=actual: raise ValueError('language limit disagrees with table '+key)
-    if any(limits[k] is not None for k in ('functions','sourceFiles','activeSlots','arguments','constants')):
+    if any(limits[k] is not None for k in ('functions','sourceFiles','activeSlots','arguments','constants',
+                                           'constantArrayPoolBytes','collectionArenaBytes','vectorElements','mapEntries')):
         raise ValueError('counts use the input and activation budgets')
 
 def named_access(text,path):
@@ -126,13 +130,14 @@ def layout(text):
     if (fields['K_F64']!=4095 or fields['N_DECIMAL_WORK']!=2 or
         fields['W_DECIMAL_WORK']<125):
         raise ValueError('invalid decimal scratch')
-    if fields['K_TEXT_CURSOR_OFFSET']!=524288+152 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232 or fields['K_BYTE_END_OFFSET']!=524288+248:
+    if (fields['K_TEXT_CURSOR_OFFSET']!=524288+152 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232 or
+        fields['K_BYTE_CURSOR_OFFSET']!=524288+248 or fields['K_STACK_FLOOR_OFFSET']!=524288+304):
         raise ValueError('invalid cursor ABI')
     if [fields[k] for k in ('K_VIEW_DATA','K_VIEW_MARK','K_VIEW_SIZE')]!=[8,16,24]:
         raise ValueError('invalid byte descriptor ABI')
     scratch=[fields[k] for k in ('K_SAVED_RESULT','K_CALL_TEXT_MARK','K_TEST_TEXT_MARK',
-                                   'K_CALL_OWNER_MARK','K_RECORD_AREA')]
-    if fields['K_FRAME_TEMP_BASE']!=288 or scratch!=list(range(1016,1056,8)):
+                                   'K_CALL_OWNER_MARK','K_CALL_BYTE_MARK','K_RECORD_AREA')]
+    if fields['K_FRAME_TEMP_BASE']!=288 or scratch!=list(range(1008,1056,8)):
         raise ValueError('overlapping or invalid activation ABI')
     ranges=[]
     for key in regions:
@@ -161,8 +166,10 @@ def layout(text):
 def validate(root=ROOT):
     state,ranges=layout((root/'src/arena.gy').read_text('ascii'))
     if (state.A_CONTROL,state.A_TOKENS,state.A_ARRAY_WORDS,
-        state.A_TOKEN_OVERFLOW)!=(0,1024,1169024,EXTRA_FIRST):
+        state.A_TOKEN_OVERFLOW)!=(0,1024,88375296,EXTRA_FIRST):
         raise ValueError('host ABI displacement mismatch')
+    if state.A_ARRAY_WORDS+state.N_ARRAY_WORDS!=LAST or 2*state.N_ARRAY_WORDS!=state.N_TOKENS+state.N_TOKEN_OVERFLOW:
+        raise ValueError('table pages must cover the lexer budget')
     if (state.A_HOST_UNITS!=state.A_UNITS+state.N_UNITS*state.W_UNITS or
         state.N_HOST_UNITS!=5 or state.W_HOST_UNITS!=2 or
         state.A_UNITS<EXTRA_FIRST):

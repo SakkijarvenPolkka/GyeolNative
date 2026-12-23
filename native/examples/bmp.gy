@@ -1,7 +1,7 @@
 // Convert uncompressed Windows BGR24 or BGRX32 to grayscale in place.
 // The input file stays untouched. Only the three color bytes change.
 const DIB_SIZES = [40,52,56,108,124];
-const BGR_WEIGHTS = [29,150,77];
+const BGR_WEIGHTS: []u8 = [29,150,77];
 
 fn le16(data:[]u8, p:i64)->i64 {
     return data[p] | (data[p+1] << 8);
@@ -59,9 +59,18 @@ fn filter(file:[]mut u8)->bool {
     return true;
 }
 
-fn main(source:str,destination:str) {
-    let file = read_bytes(source);
+// With no paths, use a binary pipeline. A rejected stream fails before
+// stdout receives any bytes, so diagnostics cannot corrupt the image.
+fn main() {
+    if arg_count() == 0 {
+        let stream = stdin_bytes();
+        assert(filter(stream));
+        write_bytes(stream);
+        return;
+    }
+    if arg_count() != 2 { print("expected input and output paths"); return; }
+    let file = read_bytes(arg_text(0));
     if !filter(file) { print("invalid or unsupported BMP"); return; }
-    if !write_bytes_new(destination,file) { print("destination exists"); return; }
+    if !write_bytes_new(arg_text(1),file) { print("destination exists"); return; }
     print(array_len(file));
 }

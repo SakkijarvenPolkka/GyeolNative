@@ -48,13 +48,16 @@ end
   All edge arguments are evaluated before the destination parameters change.
 * An edge E contains a target ID, a count, and that many value IDs.
   `br i64 X E E` selects the first edge when X is nonzero. `call`
-  targets a function, and calls are acyclic. Function zero is the program
+  targets a function. Calls can be recursive. Function zero is the program
   entry with i64 arguments and result.
 * Prefix one instruction with `at FILE START END` to preserve a half-open
-  original UTF-8 byte interval. See [source locations](selfhost.md).
-* Limits per module are 32 functions, 63 blocks, 4,095 values and 4,095
-  operations. The verifier rejects unknown types, missing arguments,
-  unreachable blocks and unstructured back edges.
+  original UTF-8 byte interval. START and END can use the nonnegative
+  i64 range independently. See [source locations](selfhost.md#source-locations).
+* A module has room for 512 blocks, 4,095 values and 4,095 operations.
+  Each function needs an entry block. There is no additional function
+  quota. The verifier intersects predecessor paths in the dominator
+  tree and follows enclosing loop headers. It rejects unknown types,
+  cross-function uses, unreachable blocks and unstructured back edges.
 
 ## Encoding
 
@@ -112,7 +115,12 @@ are one byte for u8 and eight bytes for i64 or f64. Raw pointers and
 storing handles in memory are excluded. See [ir-regions.gir](../examples/ir-regions.gir).
 
 Internal calls pass up to four words in RCX, RDX, R8, R9 and return one
-word in RAX. Floating values cross this private boundary as bits. GIR1
+word in RAX. Floating values cross this private boundary as bits.
+Recursive and mutually recursive calls use the same stack check. A local
+call tests the current stack pointer against a floor derived from the
+1 MiB image stack budget, reduced on Linux when half the inherited stack
+limit is smaller. The guard leaves 64 KiB for the next frame and error
+reporting. Exhaustion reports R004 at the call site. GIR1
 emits whole-program PE or ELF executables and has no public C ABI.
 
 ## Calling a Gyeol buffer function

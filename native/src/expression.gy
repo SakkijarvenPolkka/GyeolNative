@@ -26,9 +26,10 @@ fn local_read(destination: i64) -> i64 {
         if row_index < 0 { return fail_at(303, here()); }
         _ = advance();
         let ty:i64 = constant_type(row_index);
-        if array_kind(ty) {
+        if array_kind(ty) || ty == K_READ_BYTES {
             if ir_capture() { return fail_at(350,here()-1); }
-            _ = emit(K_ARRAY_REF,constant_value(row_index));
+            let status:i64 = table_ref(constant_value(row_index),ty,here()-1);
+            if status < 0 { return status; }
             _ = ir_opaque(here()-1,ty);
             return ty;
         }
@@ -93,7 +94,7 @@ fn string_call(name: i64, level: i64) -> i64 {
         _ = restore_temp(level);
         // Unsigned i < count rejects every negative signed index as well.
         let in_range: i64 = index_guard(true);
-        _ = x64_movabs(0,location(pos(name)));
+        _ = emit_location(0,pos(name));
         _ = move_word(1,0,false);
         _ = fix(x64_branch(-2), address(10));
         _ = fix(in_range, pc());
@@ -187,6 +188,7 @@ fn call_expression(level: i64) -> i64 {
         let nominal_type:i64 = nominal(name);
         if nominal_type != 0 { return construct(name, level, nominal_type); }
         let view:i64 = byte_builtin(name);
+        if view == K_WRITE_BYTES { return fail_at(317,name); }
         if view != 0 { return byte_call(name,level,view); }
         let float_op:i64 = word_range(name,K_WORD_TO_F64,K_WORD_SQRT);
         if float_op >= 0 { return f64_call(name,level,float_op); }
@@ -303,10 +305,15 @@ fn call_expression(level: i64) -> i64 {
     }
     if get(C_STACK_GUARD) == 1 {
         // Arguments have been evaluated left to right. The fast path changes
-        // only volatile R11 and flags, leaving RCX/RDX/R8/R9 untouched.
-        _ = x64_stack_test();
+        // only volatile RAX/R11 and flags, leaving all arguments intact.
+        if get(C_HOST_KIND) != 0 { _ = x64_stack_test(); }
+        else {
+            _ = x64_address(KEY_lea,11,4,-K_CALLER_HOME,false);
+            _ = x64_mem(139,0,15,K_STACK_FLOOR_OFFSET);
+            _ = x64_rr(57,11,0);
+        }
         let enough: i64 = x64_branch(3);
-        _ = x64_movabs(0,location(pos(get(fn_data))));
+        _ = emit_location(0,pos(get(fn_data)));
         _ = move_word(1,0,false);
         let limit: i64 = x64_branch(-2);
         _ = fix(limit, address(9));

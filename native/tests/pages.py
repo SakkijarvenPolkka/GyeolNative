@@ -70,7 +70,7 @@ fn main()->i64{var sum:i64=0;for n in 0..8{
     recur=build('''fn f(n:i64)->[i64;2048] {if n==0{return [11;2048];}return f(n-1);}
 fn main(n:i64)->i64{return f(n)[2047];}''')
     assert run(recur,'200').stdout.strip()==b'11'
-    assert run(recur,'5000',code=2).stderr.startswith(b'R004 ')
+    assert run(recur,'1000000',code=2).stderr.startswith(b'R004 ')
     build('fn main()->i64{return array_len([2;2049]);}','S409')
     build('fn main()->i64{let xs:[i64;2049]=[1];return 0;}','S409')
     build('fn main()->i64{let a:[i64;2048]=[1;2048];let b:[i64;2048]=a;let c:[i64;2048]=b;return 1;}','S410')

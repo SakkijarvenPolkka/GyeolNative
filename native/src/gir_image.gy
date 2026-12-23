@@ -8,6 +8,8 @@ const TXT_RANGE_TEXT = 93;
 const TXT_DIVIDE_TEXT = 94;
 const TXT_CAPACITY_TEXT = 95;
 const TXT_REGION_TEXT = 96;
+const TXT_CALL_DEPTH = 97;
+const TXT_STACK_TEXT = 98;
 
 // Native GIR1 image writer. A target owns a fresh bounded buffer. The two
 // passes share no prebuilt entry point, instruction table or application BSS.
@@ -106,18 +108,20 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
     let first:i64 = x64_pc();
     if service == 0 { _ = image_text(TXT_ARGUMENTS); }
     else {
-        if service == GX_RANGE_FAULT { _ = image_token(TXT_RANGE); }
+        if service == GX_STACK_FAULT { _ = image_token(TXT_CALL_DEPTH); }
+        else if service == GX_RANGE_FAULT { _ = image_token(TXT_RANGE); }
         else if service == 8 { _ = image_token(TXT_DIVIDE); }
         else {
             if service == 14 { _ = image_token(TXT_CAPACITY); } else { _ = image_token(TXT_REGION); }
         }
-        let location_id:i64 = gx_position(site);
-        _ = gir_digits(-(location_id/ORIGIN_FILE_SCALE));
+        let point:OriginalSpan = gx_position(site);
+        _ = gir_digits(-point.file);
         _ = hs_b(58);
-        _ = gir_digits(-((location_id/ORIGIN_SCALE)%ORIGIN_SCALE));
+        _ = gir_digits(-point.start);
         _ = hs_b(58);
-        _ = gir_digits(-(location_id%ORIGIN_SCALE));
-        if service == GX_RANGE_FAULT {
+        _ = gir_digits(-point.end);
+        if service == GX_STACK_FAULT { _ = image_text(TXT_STACK_TEXT); }
+        else if service == GX_RANGE_FAULT {
             _ = image_text(TXT_RANGE_TEXT);
         } else if service == 8 { _ = image_text(TXT_DIVIDE_TEXT); }
         else {
@@ -194,6 +198,36 @@ fn gx_ticks()->i64 {
     _ = x64_rr(41,0,10);
     return gx_number(32);
 }
+// R15 is outside the register allocator. A module with a handle table
+// keeps its stack floor in the spare word of the table header. Otherwise
+// R15 holds the floor directly. No extra allocation is needed for calls.
+const GX_STACK_FAULT = 9;
+const GX_STACK_SLOT = 24;
+fn gx_stack_floor()->i64 {
+    if get(C_GIR_CALLS) == 0 { return x64_pc(); }
+    _ = x64_lit(10,K_GIR_STACK_RESERVE);
+    if gx_linux() {
+        // Linux getrlimit(RLIMIT_STACK). Allow only half of a small
+        // inherited limit so argv, envp and startup pages still fit.
+        _ = x64_lit(7,3);
+        _ = x64_address(KEY_lea,6,4,32,true);
+        _ = gx_sys(97);
+        _ = x64_rr(133,0,0);
+        let unknown:i64 = x64_branch(5);
+        _ = x64_address(KEY_ld,0,4,32,true);
+        _ = x64_rr(193,0,5);
+        _ = x64_byte(1);
+        _ = x64_rr(57,0,10);
+        let plenty:i64 = x64_branch(3);
+        _ = move_word(10,0,true);
+        _ = x64_patch(plenty,x64_pc());
+        _ = x64_patch(unknown,x64_pc());
+    }
+    _ = x64_address(KEY_lea,0,4,K_STACK_HEADROOM,false);
+    _ = x64_rr(41,0,10);
+    if get(C_GX_HEAP) != 0 { return x64_address(KEY_st,0,15,GX_STACK_SLOT,true); }
+    return move_word(15,0,true);
+}
 fn gx_start()->i64 {
     let n:i64 = ir_block_info(0).count;
     let timed:bool = get(C_GIR_TIMED) != 0;
@@ -222,6 +256,7 @@ fn gx_start()->i64 {
         _ = gx_request(get(C_GX_HEAP));
         _ = move_word(15,0,true);
     }
+    _ = gx_stack_floor();
     if timed { _ = gx_clock(104); }
     i = 0;
     while i < n {

@@ -214,6 +214,15 @@ fn x64_rex(r:i64,b:i64,wide:bool)->i64 {
 fn x64_mod(mode:i64,r:i64,b:i64)->i64 {
     return x64_byte((mode << 6) | ((r & 7) << 3) | (b & 7));
 }
+// RIP-relative memory operand. The caller supplies the displacement.
+fn x64_rip(k:i64,r:i64)->i64 {
+    _ = x64_rex(r,0,true);
+    if k == KEY_addr { _ = x64_byte(141); }
+    else if k == KEY_getrip { _ = x64_byte(139); }
+    else if k == KEY_putrip { _ = x64_byte(137); }
+    else { return x64_byte(-1); }
+    return x64_mod(0,r,5);
+}
 fn x64_lit(reg:i64,v:i64)->i64 {
     if reg < 0 || reg > 15 { return x64_byte(-1); }
     if v == 0 {

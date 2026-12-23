@@ -5,8 +5,7 @@
 // Store each loop's proof on its opening brace, unused by calls and strings.
 const REGION_TEXT = 1;
 const REGION_OWNERS = 2;
-// Only the upper half of the shared cursor is private when a loop writes
-// an outer vector/map. Byte views cannot escape through such a store.
+// A byte view cannot escape through a store to an outer vector or map.
 const REGION_BYTES = 8;
 // Keep a whole iteration if an executed store can publish one of its values.
 // Other iterations can reclaim their temporary text at the original boundary.
@@ -63,7 +62,7 @@ fn view_bind(slot:i64,name:i64)->i64 {
 
 // Roll back the entire dead suffix in one operation. A slice can have
 // any length, so the descriptor records the original arena checkpoint.
-// Only the high half changes here, even if an outer collection grew.
+// Only the byte cursor changes here, even if an outer collection grew.
 fn view_release(leaving:bool)->i64 {
     if leaving && get(C_BLOCK_DEPTH) == 1 { return 0; }
     var head:i64 = get(C_VIEW_HEAD);
@@ -82,7 +81,7 @@ fn view_release(leaving:bool)->i64 {
 fn view_rewind(place:i64)->i64 {
     _ = move_word(1,place,true);
     _ = x64_address(KEY_ld,10,1,K_VIEW_MARK,true);
-    return x64_address(KEY_st32,10,15,K_OWNER_CURSOR_OFFSET+4,false);
+    return x64_mem(137,10,15,K_BYTE_CURSOR_OFFSET);
 }
 
 // A nested write is a root for each enclosing loop whose entry it crosses.
@@ -156,20 +155,29 @@ fn life_enter(depth:i64, site:i64)->i64 {
     if (mask & (REGION_OWNERS | REGION_BYTES)) != 0 && get(C_IMAGE_LAYOUT) != 2 { return fault(501,0); }
     // One private word per live cursor. R11 receives the current activation
     // base plus the checked, compile-time word displacement.
-    var more:i64 = 0;
-    if (mask & (REGION_OWNERS | REGION_BYTES)) != 0 && (mask & (REGION_TEXT | REGION_GUARDED)) != 0 { more = 1; }
-    let frame:i64 = reserve_array(more,site);
+    var count:i64 = 0;
+    if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 { count = 1; }
+    if (mask & REGION_OWNERS) != 0 { count = count+1; }
+    if (mask & REGION_BYTES) != 0 { count = count+1; }
+    let frame:i64 = reserve_array(count-1,site);
     if frame < 0 { return frame; }
     _ = put(at+4,frame);
     _ = put(at+5,mask);
     _ = x64_frame(frame);
+    var offset:i64 = 0;
     if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 {
         _ = x64_mem(139,10,15,K_TEXT_CURSOR_OFFSET);
-        _ = x64_mem(137,10,11,0);
+        _ = x64_mem(137,10,11,offset);
+        offset = offset+8;
     }
-    if (mask & (REGION_OWNERS | REGION_BYTES)) != 0 {
+    if (mask & REGION_OWNERS) != 0 {
         _ = x64_mem(139,10,15,K_OWNER_CURSOR_OFFSET);
-        _ = x64_mem(137,10,11,more*8);
+        _ = x64_mem(137,10,11,offset);
+        offset = offset+8;
+    }
+    if (mask & REGION_BYTES) != 0 {
+        _ = x64_mem(139,10,15,K_BYTE_CURSOR_OFFSET);
+        _ = x64_mem(137,10,11,offset);
     }
     return 0;
 }
@@ -182,16 +190,16 @@ fn life_leave(depth:i64)->i64 {
     let mask:i64 = facts.release;
     if mask == 0 { return 0; }
     _ = x64_frame(facts.frame);
-    if (mask & (REGION_OWNERS | REGION_BYTES)) != 0 {
-        var offset:i64 = 0;
-        if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 { offset = 8; }
-        if (mask & REGION_BYTES) != 0 {
-            _ = x64_address(KEY_ld32,10,11,offset+4,false);
-            _ = x64_address(KEY_st32,10,15,K_OWNER_CURSOR_OFFSET+4,false);
-        } else {
-            _ = x64_mem(139,10,11,offset);
-            _ = x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
-        }
+    var offset:i64 = 0;
+    if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 { offset = 8; }
+    if (mask & REGION_OWNERS) != 0 {
+        _ = x64_mem(139,10,11,offset);
+        _ = x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
+        offset = offset+8;
+    }
+    if (mask & REGION_BYTES) != 0 {
+        _ = x64_mem(139,10,11,offset);
+        _ = x64_mem(137,10,15,K_BYTE_CURSOR_OFFSET);
     }
     if (mask & (REGION_TEXT | REGION_GUARDED)) != 0 {
         _ = x64_mem(139,1,11,0);
@@ -211,11 +219,8 @@ fn life_leave(depth:i64)->i64 {
 
 fn life_finish(depth:i64, fallthrough:bool)->i64 {
     let facts:LoopFacts = loop_facts(life_base(depth));
-    var allowed:i64 = facts.created & (3 ^ facts.kept);
-    if (facts.created & REGION_BYTES) != 0 {
-        if (facts.kept & REGION_OWNERS) != 0 { allowed = allowed | REGION_BYTES; }
-        else { allowed = allowed | REGION_OWNERS; }
-    }
+    let arenas:i64 = REGION_TEXT | REGION_OWNERS | REGION_BYTES;
+    var allowed:i64 = facts.created & (arenas ^ facts.kept);
     if (facts.created & facts.kept & REGION_TEXT) != 0 { allowed = allowed | REGION_GUARDED; }
     let stats:i64 = life_stats(get(C_ACTIVE_FN));
     if get(C_REGION_MODE) == 0 {

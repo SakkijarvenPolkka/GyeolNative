@@ -402,6 +402,14 @@ label self-output
   ld rax rsp 200
   st rax rbx 0
   imm rsi 1
+  ld rcx rsp 168
+  test rcx
+  jne multi
+  st rax rbx 8
+  addr rcx @477
+  st rcx rbx 0
+  imm rsi 2
+  st rsi rsp 56
   jmp multi
 label not-rebuild
   ld rcx rsp 40
@@ -898,7 +906,7 @@ label multi
   st rsi rsp 64
 label prepare
   addr r14 arena-start
-  lea r12 r14 4259904
+  lea r12 r14 26849088
   ld rax rsp 176
   st rax r14 8520432
   ld rax rsp 184
@@ -985,7 +993,7 @@ label compiler-unit-path
   jae abi-error
   lea r9 r14 64
   add r9 rax
-  lea rcx r14 26324672
+  lea rcx r14 26324800
   mov r8 rcx
   imm r10 4096
 label compiler-path-char
@@ -1205,7 +1213,7 @@ label runtime-ready
   call os:memcpy
 label link
   call fn:link_self
-  cmpi rax 4259840
+  cmpi rax 8454144
   ja link-error
   cmpi rax 32768
   jb link-error
@@ -7228,7 +7236,7 @@ label arena-value
   cmpi rcx 2218891
   jb @1467
   subi rcx 2228224
-  cmpi rcx 86147072
+  cmpi rcx 86671360
   jae R_L1
   addr r10 extra-rows
   muli rcx 8
@@ -7250,7 +7258,7 @@ frame fn:put 0 0
   cmpi rcx 2218891
   jb @1468
   subi rcx 2228224
-  cmpi rcx 86147072
+  cmpi rcx 86671360
   jae R_L3
   addr r10 extra-rows
   muli rcx 8
@@ -7377,30 +7385,72 @@ label R_L9
 label R_L10
 end 1
 
-frame fn:seal_arrays 0 0
+# Append occupied table pages after the text literals. The table region
+# covers the entire input token budget. Its file size follows actual use.
+frame fn:seal_arrays 0 3 rbx rsi rdi
   ld rax r14 48
   test rax
   jne R_L11
   ld r10 r14 32
   test r10
   je R_L11
-  ld32 rax r10 152
-  test rax
+  ld32 rdi r10 152
+  test rdi
   je R_L11
-  mov rcx rax
-  addi rax 8192
+  ld32 r8 r14 676
+  cmp r8 rdi
+  jne R_L11
+  ld32 rdx r14 672
+  mov rax rdi
+  add rax rdx
   ld r11 r14 16
   cmp rax r11
   jne R_L11
-  ld r8 r14 8519872
-  cmpi r8 1024
+  ld rsi r14 8519872
+  cmpi rsi 524288
   ja R_L11
-  lea rax r14 64
-  add rcx rax
-  lea rdx r14 17871936
-  imm r8 8192
-  call os:memcpy
-  imm rax 0
+  mov rbx rsi
+  muli rbx 8
+  addi rbx 4095
+  andi rbx -4096
+  test rbx
+  jne table-size
+  imm rbx 4096
+label table-size
+  ld32 rax r14 664
+  cmp rbx rax
+  ja R_L11
+  mov rax rdi
+  add rax rbx
+  cmpi rax 8454144
+  ja R_L11
+  st rax r14 16
+  ld32 rax r14 224
+  sub rax rdx
+  jb R_L11
+  add rax rbx
+  st32 rax r14 224
+  st32 rbx r14 672
+  add rdi r14
+  addi rdi 64
+  imm rbx 0
+label table-next
+  cmp rbx rsi
+  jae table-pad
+  lea rcx rbx 88375296
+  call fn:get
+  stx rax rdi rbx
+  addi rbx 1
+  jmp table-next
+label table-pad
+  ld32 r8 r14 672
+  muli rbx 8
+  add rdi rbx
+  sub r8 rbx
+  mov rcx rdi
+  imm rdx 0
+  call os:memset
+  ld rax r14 48
   jmp R_L12
 label R_L11
   imm rax -1
@@ -7507,7 +7557,7 @@ frame fn:packed_end 0 1 rbx
   je legacy-pdata-index
   cmpi rcx 65536
   jae R_L22
-  lea rdx r14 26324608
+  lea rdx r14 26324736
   muli rcx 8
   add rdx rcx
   jmp packed-end-range
@@ -7642,7 +7692,7 @@ frame fn:packed_seal 0 3 rbx rsi rdi
   ld rdi r14 16
   mov rax rdi
   add rax rbx
-  cmpi rax 4259840
+  cmpi rax 8454144
   ja R_L24
   st rax r14 16
   ld32 r9 r14 596
@@ -7686,7 +7736,7 @@ label ranges-ready
   muli rax 12
   sub rcx rax
   ld32 r11 rcx 8
-  lea r10 r14 26324672
+  lea r10 r14 26324800
 label emit-unwind-range
   ld rax r10 0
   st rax rcx 0
@@ -7764,20 +7814,12 @@ label emit-reference
 label maybe-array
   cmpi rsi 1069
   jne maybe-string
-  cmpi rdi 1024
-  jae R_L28
   ld r10 r14 8519872
-  cmpi r10 1024
+  cmpi r10 524288
   ja R_L28
   cmp rdi r10
   jae R_L28
-  sub r10 rdi
   muli rdi 8
-  lea r11 r14 17871936
-  add r11 rdi
-  ld rax r11 0
-  cmp rax r10
-  jae R_L28
   ld r10 r14 32
   ld32 rax r10 144
   jmp patch-address
@@ -7888,11 +7930,11 @@ frame fn:move_code 0 0
   getrip r10 workspace
   test r10
   je @1475
-  cmpi rcx 4259836
+  cmpi rcx 8454140
   ja @1475
   cmpi rdx 1024
   jb @1475
-  cmpi rdx 4259840
+  cmpi rdx 8454144
   ja @1475
   cmpi r8 65664
   ja @1475
@@ -7901,7 +7943,7 @@ frame fn:move_code 0 0
   jb @1475
   mov rax rcx
   add rax r8
-  cmpi rax 4259840
+  cmpi rax 8454144
   ja @1475
   mov rax rdx
   add rax r8
@@ -8037,8 +8079,8 @@ text @479 platform/words.txt\00
 text @480 host/program.gya\00
 text @481 host/services.gya\00
 wordabi packed-prologue packed-epilogue
-bytes @3 0.2.0-preview.26-dev\0a
-bytes @6 Gyeol\20compiler\200.2.0-preview.26-dev\20/\20Linux\20x64\0a\20\20gyeol\20--version\0a\20\20gyeol\20object|header|proof\20FILE.gy\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE\20...\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20linux-x64|windows-x64]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20linux-x64|windows-x64]\0a\20\20gyeol\20explain\20S305\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0aNames\20are\20relative\20to\20the\20calling\20process,\20the\20output\20must\20be\20new.\0a
+bytes @3 0.2.0-preview.27-dev\0a
+bytes @6 Gyeol\20compiler\200.2.0-preview.27-dev\20/\20Linux\20x64\0a\20\20gyeol\20--version\0a\20\20gyeol\20object|header|proof\20FILE.gy\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE\20...\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20linux-x64|windows-x64]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20linux-x64|windows-x64]\0a\20\20gyeol\20explain\20S305\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0aNames\20are\20relative\20to\20the\20calling\20process,\20the\20output\20must\20be\20new.\0a
 bytes @26 Arrays\20hold\20N\20values\20of\20one\20scalar\20or\20nominal\20struct\20type\20and\20have\20value\20semantics.\20array_replace\20returns\20a\20new\20value.\20Negative\20or\20out-of-range\20indices\20stop\20with\20R007.\20A\20mutable\20local\20supports\20xs[i]=v\20with\20the\20same\20checks\20and\20private\20value\20semantics.\20fn\20main()->i64{let\20x:[i64;2]=[4,7];return\20array_replace(x,1,9)[1];}\0a
 bytes @115 \0a
 bytes @485 {"ok":false,"diagnostics":[
@@ -8723,15 +8765,15 @@ virtual guest:local_offset 8388624
 virtual guest:diagnostic_location 8388632
 virtual guest:link_self 8388640
 virtual guest:describe 8388648
-virtual ctx 33554432
-virtual input 33554440
-virtual size 33554448
-virtual workspace 33554456
-virtual library-size 33554464
-virtual sources 33554560
-virtual arena-start 33558528
-virtual payload 60821504
-virtual extra-rows 67108864
+virtual ctx 36700160
+virtual input 36700168
+virtual size 36700176
+virtual workspace 36700184
+virtual library-size 36700192
+virtual sources 36700288
+virtual arena-start 36704256
+virtual payload 69206016
+virtual extra-rows 79691776
 entry entry internal-fault
 gate 1 gate:peek
 gate 2 gate:pattern

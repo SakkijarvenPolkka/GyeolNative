@@ -58,7 +58,8 @@ with TemporaryDirectory(prefix='modules-',dir=root/'build') as tmp:
     a='module a;import b;fn f(n:i64)->i64{if n==0{return 17;}return b.f(n-1);}'
     b='module b;import a;fn f(n:i64)->i64{if n==0{return 18;}return a.f(n-1);}'
     rec=make(a,b,'import a;fn main(n:i64)->i64{return a.f(n);}')
-    out(rec,53,expected=[18]); assert run(rec,'3000',code=2).stderr.startswith(b'R004 ')
+    out(rec,53,expected=[18]); out(rec,1024,expected=[17])
+    assert run(rec,'1000000',code=2).stderr.startswith(b'R004 ')
     danger='module a;fn assert(v:bool)->unit{} fn bad()->unit{assert(false);}'
     for expr in ('a.bad();','a.assert(false);','assert(false);'):
         e=make(danger,'import a;fn main()->unit{'+expr+'}')

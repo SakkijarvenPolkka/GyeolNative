@@ -1,12 +1,14 @@
 # Application imports, literal data, work offsets and callable symbols.
-# The two targets share a 24 KiB constant pool. Workspace offsets are in bytes.
+# The two targets share the same paged constant layout. Workspace offsets are in bytes.
 on windows
-imports 2 17
-dll KERNEL32.dll 14
+imports 3 20
+dll KERNEL32.dll 18
 api CloseHandle iat:CloseHandle
 api CreateFileW iat:CreateFileW
 api ExitProcess iat:ExitProcess
+api GetCommandLineW iat:GetCommandLineW
 api GetConsoleMode iat:GetConsoleMode
+api GetCurrentThreadStackLimits iat:GetCurrentThreadStackLimits
 api GetFileInformationByHandle iat:GetFileInformationByHandle
 api GetFileType iat:GetFileType
 api GetLastError iat:GetLastError
@@ -15,12 +17,14 @@ api MultiByteToWideChar iat:MultiByteToWideChar
 api QueryPerformanceCounter iat:QueryPerformanceCounter
 api QueryPerformanceFrequency iat:QueryPerformanceFrequency
 api ReadFile iat:ReadFile
+api VirtualAlloc iat:VirtualAlloc
+api VirtualFree iat:VirtualFree
 api WideCharToMultiByte iat:WideCharToMultiByte
 api WriteFile iat:WriteFile
-dll msvcrt.dll 3
-api __wgetmainargs iat:__wgetmainargs
-api calloc iat:calloc
-api memcpy iat:memcpy
+dll SHELL32.dll 1
+api CommandLineToArgvW iat:CommandLineToArgvW
+dll ntdll.dll 1
+api NtCreateFile iat:NtCreateFile
 on linux
 imports 0 0
 on all
@@ -66,7 +70,7 @@ bytes reason-R016 \20stream\20read\20failed
 bytes code-R017 R017\20
 bytes reason-R017 \20invalid\20Unicode\20scalar
 bytes code-R018 R018\20
-bytes reason-R018 \20expected\20an\20ordinary\20local\20file\20name
+bytes reason-R018 \20expected\20an\20ordinary\20relative\20path
 bytes code-R019 R019\20
 bytes reason-R019 \20local\20file\20operation\20failed
 bytes code-R020 R020\20
@@ -90,9 +94,6 @@ work path-store 84934656
 work argv-table 85983232
 work input-chunk 87031808
 work text-cache 87097344
-on owners
-work collection-store 88080384
-on all
 program entry options user-main
 gate 5 equal
 gate 8 print-int

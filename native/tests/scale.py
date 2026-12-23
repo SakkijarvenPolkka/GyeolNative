@@ -152,7 +152,8 @@ def wide_frames():
     call=f'fn main(n:i64)->i64{{return roll(n,{first});}}'
     exe=build(fn+call)
     output(exe,43,expected=[302])
-    trap(exe,'R004',5000)
+    output(exe,1043,expected=[302])
+    trap(exe,'R004',1000000)
     output(build('@tailrec '+fn+call),100003,expected=[302])
 
 def flat(n):
@@ -211,7 +212,7 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
     assert last[err['span']['start']:err['span']['end']]==b'false',err
     # A very long DAG needs guards regardless of cycle detection.
     output(build(chain(270)),expected=[73])
-    trap(build(chain(1024)),'R004')
+    output(build(chain(1024)),expected=[73])
     x=(root/'examples/eight.gy').read_text('utf8')
     exe=build(x)
     output(exe,expected=[204])
@@ -244,7 +245,28 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
  return a+b+c+codepoint_count(s)+x[0]+x[1]+last;}
  fn main(n:i64)->i64 {return f(n,1,2,3,true,"결🌱",[4,5],6);}''')
     output(values,50,expected=[73])
-    trap(values,'R004',5000)
+    output(values,1024,expected=[1047])
+    trap(values,'R004',1000000)
+    # A sibling call must reuse its own workspace without invalidating
+    # its parent's array or either independent arena checkpoint.
+    deep=build("""fn walk(n:i64, v:[i64;2])->i64 {
+        let a=bytes(7);a[6]=n & 255;
+        let local=[v[0],v[1]+1]; vec t;t+=v[1];
+        if n==0 {return local[1];}
+        let child=walk(n-1,local);
+        assert(t[0]+1==local[1] && a[6]==(n & 255));
+        return child+local[1]+a[6];
+    }fn main(n:i64){for i in 0..3{print(walk(n,[17,i]));}}""")
+    for n in (0,1,512,1024):
+        output(deep,n,expected=[sum(range(i+1,i+n+2))+sum(j&255 for j in range(1,n+1)) for i in range(3)])
+    if not win:
+        # The runtime must honor a process with less stack than usual.
+        import resource,subprocess
+        def smaller():
+            resource.setrlimit(resource.RLIMIT_STACK,(512<<10,512<<10))
+        p=subprocess.run([deep,'1024'],cwd=work,capture_output=True,preexec_fn=smaller,timeout=20)
+        assert p.returncode==2 and p.stderr.startswith(b'R004 '),(p.returncode,p.stderr)
+        count+=1
     cyc=build(flat(1024).replace('return 1023;','return f1023();'))
     trap(cyc,'R004')
     # The call-site link and jump lists occupy distinct token slots.
@@ -253,4 +275,4 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
  for i in 0..10 {if i==1 {continue;} if i==5 {break;} s+=weighted(1,2,3,4,5,6,7,8);}
  return s;}'''
     output(build(nested),expected=[816])
-    print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=129,liveLocals=129,frameWords=4480,deepDag='R004',image8193=fingerprint,sourceFiles=len(names))))
+    print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=129,liveLocals=129,frameWords=4480,deepDag=1024,image8193=fingerprint,sourceFiles=len(names))))

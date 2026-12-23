@@ -1,15 +1,16 @@
 // Optional source map carried by a generated unit. Offsets in its table
 // are local to the first byte after the table. A FILE is the producer's
 // stable numeric source ID. A reported original span is always half open.
-const ORIGIN_SCALE = 10000000;
-const ORIGIN_FILE_SCALE = 100000000000000;
+// Source offsets are independent of the size of the translated module.
+// The runtime uses the existing file tag solely in its printed diagnostic.
+const ORIGIN_MAX = 9223372036854775807;
 const ORIGIN_TAG = 1000;
 struct OriginalSpan { file:i64, start:i64, end:i64 }
 fn origin_row(i:i64)->i64 {
     return region_row(Region(A_ORIGINS,N_ORIGINS,W_ORIGINS),i);
 }
 fn origin_valid(file:i64,start:i64,end:i64)->bool {
-    return file >= 1 && file <= 65535 && start >= 0 && start < end && end < ORIGIN_SCALE;
+    return file >= 1 && file <= ORIGIN_MAX-ORIGIN_TAG && start >= 0 && start < end;
 }
 fn origin_add(first:i64,last:i64,source:OriginalSpan)->i64 {
     let count:i64 = get(C_ORIGIN_COUNT);
@@ -20,7 +21,8 @@ fn origin_add(first:i64,last:i64,source:OriginalSpan)->i64 {
     _ = put(at,first);
     _ = put(at+1,last);
     _ = put(at+2,source.file);
-    _ = put(at+3,source.start*ORIGIN_SCALE+source.end);
+    _ = put(at+3,source.start);
+    _ = put(at+4,source.end);
     return put(C_ORIGIN_COUNT,count+1);
 }
 fn origin_find(offset:i64)->i64 {
@@ -36,19 +38,50 @@ fn origin_find(offset:i64)->i64 {
     if offset >= get(at+1) { return -1; }
     return at;
 }
-fn mapped_position(offset:i64)->i64 {
-    let at:i64 = origin_find(offset);
-    if at < 0 { return 0; }
-    return (get(at+2)+ORIGIN_TAG)*ORIGIN_FILE_SCALE+get(at+3);
+fn original_span(at:i64)->OriginalSpan {
+    return OriginalSpan(get(at+2),get(at+3),get(at+4));
+}
+fn tagged_span(at:i64)->OriginalSpan {
+    let span:OriginalSpan = original_span(at);
+    return OriginalSpan(span.file+ORIGIN_TAG,span.start,span.end);
 }
 fn origin_report(offset:i64)->i64 {
     let at:i64 = origin_find(offset);
     if at < 0 { return put(C_ORIGIN_FILE,0); }
-    let packed:i64 = get(at+3);
-    _ = put(C_ORIGIN_START,packed/ORIGIN_SCALE);
-    _ = put(C_ORIGIN_END,packed%ORIGIN_SCALE);
-    return put(C_ORIGIN_FILE,get(at+2));
+    let span:OriginalSpan = original_span(at);
+    _ = put(C_ORIGIN_START,span.start);
+    _ = put(C_ORIGIN_END,span.end);
+    return put(C_ORIGIN_FILE,span.file);
 }
+// An ordinary line and column fit the compact diagnostic ABI. A producer's
+// original coordinates can be much larger. Keep the three words immutable
+// beside their use. A negated RIP-relative address distinguishes them from
+// a nonnegative compact location, including across service calls.
+fn emit_span(reg:i64,span:OriginalSpan)->i64 {
+    let after:i64 = x64_branch(-1);
+    let first:i64 = x64_pc();
+    _ = x64_le(span.file,8);
+    _ = x64_le(span.start,8);
+    _ = x64_le(span.end,8);
+    _ = fix(after,x64_pc());
+    _ = x64_rip(KEY_addr,reg);
+    _ = x64_le(first-x64_pc()-4,4);
+    return x64_rr(247,reg,3);
+}
+fn emit_location(reg:i64,offset:i64)->i64 {
+    if get(C_ORIGIN_COUNT) != 0 {
+        let at:i64 = origin_find(offset);
+        if at >= 0 { return emit_span(reg,tagged_span(at)); }
+    }
+    if get(C_PACKED_IMAGE) == 0 { return x64_movabs(reg,locate(offset,100000)); }
+    let file:i64 = source_index(offset);
+    let local:i64 = local_location(offset);
+    if file >= ORIGIN_TAG {
+        return emit_span(reg,OriginalSpan(file,local/10000000,local%10000000));
+    }
+    return x64_movabs(reg,file*100000000000000+local);
+}
+
 fn origin_number()->i64 {
     var p:i64 = get(C_ORIGIN_CURSOR);
     if peek(p) != 32 { return -1; }
@@ -56,8 +89,9 @@ fn origin_number()->i64 {
     if !digit(peek(p)) { return -1; }
     var v:i64 = 0;
     while digit(peek(p)) {
-        v = v*10+peek(p)-48;
-        if v >= ORIGIN_SCALE { return -1; }
+        let d:i64 = peek(p)-48;
+        if v > (ORIGIN_MAX-d)/10 { return -1; }
+        v = v*10+d;
         p = p+1;
     }
     _ = put(C_ORIGIN_CURSOR,p);
@@ -106,7 +140,7 @@ fn origin_unit(first:i64,limit:i64)->i64 {
         let file:i64 = origin_number();
         let start:i64 = origin_number();
         let end:i64 = origin_number();
-        if a < 0 || b <= a || body+b > limit || peek(body+b-1) < 0 || origin_lf() < 0 ||
+        if a < 0 || b <= a || b > limit-body || peek(body+b-1) < 0 || origin_lf() < 0 ||
            !origin_boundary(body+a) || !origin_boundary(body+b) ||
            origin_add(body+a,body+b,OriginalSpan(file,start,end)) < 0 { return fault(342,p); }
         i = i+1;

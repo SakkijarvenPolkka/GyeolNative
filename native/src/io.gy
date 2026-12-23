@@ -14,6 +14,12 @@ fn call_statement(name: i64) -> i64 {
     }
     if nominal(name) != 0 { return fail_at(317, name); }
     if word_is(name, 28) { return emit_print(); }
+    if byte_builtin(name) == K_WRITE_BYTES {
+        let status:i64 = byte_call(name,0,K_WRITE_BYTES);
+        if status < 0 { return status; }
+        if !terminator() { return missing(); }
+        return 0;
+    }
     if word_is(name, 98) || word_is(name, 99) || word_is(name, 101) {
         let op:i64 = word_range(name, 98, 101) - 89;
         let status:i64 = builder_call(name, 0, op);
@@ -70,7 +76,7 @@ fn separator(offset: i64) -> bool {
 }
 
 fn service_allowed(id:i64)->bool {
-    if id != 3 && id != 4 && id != K_FILE_BYTES_NEW { return true; }
+    if id != 3 && id != 4 && id != K_FILE_BYTES_NEW && id != K_STDIN_BYTES && id != K_WRITE_BYTES { return true; }
     return get(C_ELF_MODE) != 2 && get(C_HOST_TIMER) == 0;
 }
 

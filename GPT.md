@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.26-dev · GPT
+# 결 / Gyeol 0.2.0-preview.27-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -42,14 +42,14 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Arrays hold N values of one scalar or nominal struct type and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
 - A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.
 - check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f(). Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.
-- read_file and read_bytes open one ordinary local file. Use a basename of 1..240 UTF-8 bytes without separators or a leading dot. read_file checks UTF-8. read_bytes returns mutable raw bytes, including NUL. write_file_new and write_bytes_new create exclusively and return false if the destination exists. Invalid names and I/O errors stop with R018 or R019. This restriction is not an OS sandbox.
-- read_line reads a redirected UTF-8 stream and includes the LF when present. Empty str indicates EOF. Do not combine with stdin_text. A timed build rejects read_line, write_file_new and write_bytes_new because warmup would consume input or repeat side effects.
+- File APIs accept ordinary relative paths below the working directory, with / or backslash separators. Existing directories and leading dots are allowed. Reject absolute paths, empty components, parent traversal, device names, and links during lookup. read_file checks UTF-8. read_bytes returns raw mutable bytes. write_file_new and write_bytes_new never overwrite and return false on a name collision. Invalid paths raise R018 and failed operations R019. This is not an OS sandbox.
+- read_line includes LF when present and returns an empty str at EOF. stdin_bytes reads remaining redirected input into mutable bytes and returns an empty view after EOF. Mixing read_line, stdin_text and stdin_bytes raises R021. write_bytes sends the exact view to stdout without adding a newline. Timed builds reject these byte stream calls, read_line, write_file_new and write_bytes_new.
 - has_sse2, has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.
 - Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. The builder cannot be copied, returned, indexed or passed to user functions. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.
 - The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Inputs and outputs retain the 32 MiB text arena and 1 MiB per result limits.
 - Ordinary parameters and locals share the frame and code budgets. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.
 - Source and token budgets cover files, functions and constants together. Null counts mean no separate count quota. Each joined file adds one separator. OS argument length, available memory, final code and unwind size still apply.
-- Source indexing grows on demand above 262144 tokens or 1048576 newlines. Fixed arrays up to 2048 elements use checked frame storage for large literals. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. Constant pool and emitted code limits still apply.
+- Source indexing grows on demand above 262144 tokens or 1048576 newlines. By-value arrays hold up to 2048 elements. Large immutable integer tables remain in the read-only image. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literal and emitted code limits still apply.
 - Declare struct Point{x,y:i64}, equivalent to struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Access p.x. Use var for direct field writes. Parameters and let stay immutable. A checked collection element or a mutable fixed array element supports field writes. Nominal types never convert implicitly.
 - Each struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. A group shares its type and occupies successive words from its first offset. Default offset is declaration index times eight. Padding is zeroed.
 - Result holds either Ok(i64) or Err(str). Check is_ok(r) and read value_or(r,defaultNumber) or error_or(r,defaultText). Fallbacks evaluate eagerly. There is no unchecked payload access.
@@ -62,10 +62,10 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - A compound update like a[f()] += g() evaluates and checks f() once, then reads the old element, evaluates g() once, applies i64 arithmetic and stores. An invalid index traps before evaluating g().
 - Declare vec v:T or map m:K,T inside a block. Omitted types default to i64. K is i64 or str. T can be i64, f64, bool, str, fixed array, struct or Result. Use vec v:str and map counts:str for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Owners cannot be copied, passed to user functions or returned. Retrieved values are independent snapshots.
 - v += x appends. Use v[i] or m[k] to read and v[i]=x or m[k]=x to write. Indexed compound updates accept i64 or f64 elements. Remainder requires i64. They read and check the old value before evaluating the right side. Missing keys start at zero only for compound updates. Arguments including the map_get_or fallback evaluate once left to right. Ordinary stores check after all operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.
-- A separate 32 MiB collection arena grows buffers geometrically from 8. Clear keeps capacity. Old buffers and aggregate copies are reclaimed by function return. String keys use a private byte copy on first insertion. Text values retain their original lifetime. Exceeding the per-owner limit traps R022. Arena exhaustion traps R023. A timed second call starts with a fresh arena.
+- Byte buffers and collections grow in separate, stable OS mappings. A call or proven temporary scope can rewind either cursor independently. Vectors and maps double from 8 slots. Clear keeps capacity. String keys are copied on insertion. Text values retain their own lifetime. Capacity arithmetic overflow traps R022. Invalid allocation sizes or unavailable storage trap R023. A timed second call starts with fresh cursors.
 - An unbound _ on the left of _ = expr evaluates the value once and discards it. All effects and traps remain. A declared _ still names its binding.
 - Use 0x or 0X for hexadecimal integers. The same signed i64 limits apply as for decimal integers. Exponents, floating literals and command line arguments stay decimal.
-- File-scope const accepts a signed i64, f64, character or fixed i64 table of integer and character literals. The 8192-byte pool charges one length word and one word per element, shared with literal arrays. Example: const LUT = [0, 0xff, -1]; Forward references and local shadowing are allowed. A function cannot use the same name.
+- File-scope const accepts a signed i64, f64, character or a table of integer and character literals. const T = [42,-1]; stores i64 values. const LUT: []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. All tables share the source and token budgets. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward references and local shadowing are allowed.
 - Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target. When an RHS pops the vector it checks again before storing.
 - The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.
 - Single quotes denote one Unicode scalar as i64. Character escapes include \', \", \\, \n, \r, \t and \0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.
@@ -74,7 +74,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.
 - For fixed arrays, T is one scalar or nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.
 - Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable requirement rejects every artifact. Execution time is measured separately.
-- bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in the shared collection arena. Allocation failure stops with R023.
+- bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023.
 - No independent source file or function quota applies. The null entries in limits leave source, token, name, code, host argument size and storage budgets in force. A source boundary occupies one byte.
 - Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header.
 
@@ -128,6 +128,7 @@ Mixed .gy modules share one symbol table. build needs main. object, header and p
 - `line` one-based
 - `column` one-based UTF-8 byte column, initial BOM excluded
 - `span` [start,end) physical UTF-8 bytes
+- `origin` Mapped file IDs are positive. Original [start,end) byte offsets use independent nonnegative i64 values. Runtime locations print file+1000:start:end.
 - `fileIndex` one-based for multiple files
 - `argIndex` one-based, null outside arguments
 - `types` S305 expected and actual are type strings
@@ -150,7 +151,7 @@ Mixed .gy modules share one symbol table. build needs main. object, header and p
   "activeSlots": null,
   "identifierBytes": 128,
   "arrayElements": 2048,
-  "constantArrayPoolBytes": 8192,
+  "constantArrayPoolBytes": null,
   "stringLiteralPoolBytes": 16384,
   "computedArrayWordsPerFrame": 4480,
   "expressionDepth": 64,
@@ -164,9 +165,9 @@ Mixed .gy modules share one symbol table. build needs main. object, header and p
   "kernelArguments": 4,
   "structs": 128,
   "fields": 16,
-  "vectorElements": 1048576,
-  "mapEntries": 196608,
-  "collectionArenaBytes": 33554432,
+  "vectorElements": null,
+  "mapEntries": null,
+  "collectionArenaBytes": null,
   "constants": null,
   "recordArrayPayloadWords": 2048
 }
@@ -214,7 +215,7 @@ intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;
 functionBody = ("{", ( {stmt}, [expr] | kernel ), "}") | ("=",expr,equationEnd) ;
 terminator = ";" | physicalNewlineAfterCompleteStatement | beforeClosingBrace ;
 equationEnd = ";" | endOfFile | newlineBeforeNextDeclaration ;
-constant = "const",name,"=",(["-"],(uint | decimal) | character | integerTable),";" ;
+constant = "const",name,("=", (["-"],(uint | decimal) | character | integerTable) | ":", "[", "]", "u8", "=", integerTable),";" ;
 integerTable = "[",[integerEntry,{",",integerEntry}],"]" ;
 integerEntry = ["-"],uint | character ;
 conditional = "if",expr,block,["else",(block | conditional)] ;
@@ -306,6 +307,8 @@ array_len([]u8)->i64
 array_len([]mut u8)->i64
 read_bytes(str)->[]mut u8
 write_bytes_new(str,[]u8)->bool
+stdin_bytes()->[]mut u8
+write_bytes([]u8)->unit
 byte_slice([]u8,i64,i64)->[]u8
 byte_slice([]mut u8,i64,i64)->[]mut u8
 ~~~

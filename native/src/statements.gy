@@ -86,6 +86,7 @@ fn declaration(mutable: i64) -> i64 {
         return fail_at(338,get(C_MULTILINE_MINUS));
     }
     if ty == 0 { ty = value; }
+    if mutable != 0 && word_table(ty) { return fail_at(304,name); }
     if !argument_fits(ty,value) { return mismatch(first, ty, value, 0); }
     if !terminator() { return missing(); }
     let slot: i64 = bind_local(name,ty,mutable,true);
@@ -237,6 +238,18 @@ fn block_contents()->i64 {
     return returns;
 }
 
+// The bootstrap core has its own bounded workspace. A deep application
+// instead keeps its extension alive at the corresponding call depth.
+// The word ABI already saved the four incoming registers. Further
+// arguments are above this frame, outside the service's home area.
+fn app_workspace(name:i64)->i64 {
+    if get(C_STACK_GUARD) == 0 || get(C_HOST_KIND) != 0 { return word_workspace(); }
+    _ = x64_address(KEY_lea,1,4,K_CALLER_HOME+K_RECORD_AREA,false);
+    _ = x64_lit(2,(K_FRAME_WORDS+1)*8);
+    _ = service_invoke(K_ACTIVATION,name);
+    return x64_mem(137,0,4,K_RECORD_AREA);
+}
+
 fn lower(id: i64) -> i64 {
     let base: i64 = signature(id);
     _ = put(C_TOKEN_CURSOR, get(base + 3));
@@ -257,7 +270,7 @@ fn lower(id: i64) -> i64 {
     _ = put(C_STORED_DIRECT, 0);
     if get(base+2) == K_BYTE_STATUS { return link_section(id,base); }
     if get(C_HAS_FRAME_STORAGE) == 1 {
-        _ = word_workspace();
+        _ = app_workspace(get(base));
         _ = owner_checkpoint(true);
         _ = function_text_begin(id,get(base+2));
     }
@@ -413,6 +426,9 @@ fn gy_module()->i64 {
         // Avoid inlining in this mode: the exact depth must not depend on
         // the selected compiler profile. Never fall back to unguarded code.
         _ = put(C_STACK_GUARD, 1);
+        if get(C_HOST_KIND) == 0 && get(C_HAS_FRAME_STORAGE) != 0 {
+            _ = put(C_IMAGE_LAYOUT,2);
+        }
         status = generate_checked();
         if status < 0 { return status; }
     } else {

@@ -4,16 +4,22 @@
 fn scalar_type(ty:i64)->bool {
     return ty == 1 || ty == 2 || ty == 3 || ty == K_F64;
 }
+fn word_table(ty:i64)->bool {
+    return ty > K_WORD_TABLE+2048 && ty < K_WORD_TABLE+N_ARRAY_WORDS;
+}
 fn array_kind(ty:i64)->bool {
+    if word_table(ty) { return true; }
     if ty >= 4 && ty <= 2052 { return true; }
     if ty < K_BOOL_ARRAY || ty > K_STR_ARRAY+2048 { return false; }
     return (ty & K_SCALAR_ARRAY_MASK) <= 2048;
 }
 fn array_words(ty:i64)->i64 {
+    if word_table(ty) { return ty-K_WORD_TABLE; }
     if ty < K_BOOL_ARRAY { return ty-4; }
     return ty & K_SCALAR_ARRAY_MASK;
 }
 fn element_type(ty:i64)->i64 {
+    if word_table(ty) { return 1; }
     if record_array(ty) { return record_type(ty); }
     if ty >= K_STR_ARRAY { return 3; }
     if ty >= K_FLOAT_ARRAY { return K_F64; }

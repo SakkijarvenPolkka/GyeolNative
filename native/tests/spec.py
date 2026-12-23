@@ -29,7 +29,7 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
     assert set(lib['files'])=={p.stem for p in (root/'stdlib').glob('*.gy')}
     assert b'array_replace' in invoke(cc,'explain','array')
     guide=invoke(cc,'context','--budget','1000000')
-    assert all(word in guide for word in (b'read_bytes',b'write_bytes_new',b'byte_slice',b'integerTable'))
+    assert all(word in guide for word in (b'read_bytes',b'write_bytes_new',b'stdin_bytes()',b'write_bytes([]u8)',b'byte_slice',b'integerTable'))
     # Every topic must yield exactly one complete object and no trailing
     # padding, including message lengths that land on an alignment boundary.
     messages=(root/'host/program.gya').read_text('utf8')

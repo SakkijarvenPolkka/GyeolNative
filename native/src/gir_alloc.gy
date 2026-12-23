@@ -20,21 +20,20 @@ fn gir_range_check(q:IRInst,site:i64)->i64 {
     }
     return 0;
 }
-fn gir_invariant(id:i64,dom:i64)->bool {
+fn gir_invariant(id:i64,preheader:i64)->bool {
     if id == 0 { return true; }
     let value:IRValue = ir_value_info(id);
-    return value.fixed != 0 || (dom & (1 << value.block)) != 0;
+    return value.fixed != 0 || gir_dominates(value.block,preheader);
 }
 fn gir_lift(i:i64,q:IRInst,info:IRInfo)->i64 {
     if info.dest == 0 || q.op == IR_LD || q.op == IR_ALLOC || q.op == IR_CALL ||
        q.op == IR_DIV || q.op == IR_REM || ir_value_info(info.dest).fixed != 0 { return 0; }
     let b:IRBlock = ir_block_info(info.block);
     if b.depth == 0 { return 0; }
-    var head:i64 = b.parent;
-    if b.exit != 0 { head = info.block; }
+    let head:i64 = b.header;
     let h:IRBlock = ir_block_info(head);
     let pre:IRBlock = ir_block_info(head-1);
-    if !gir_invariant(q.left,pre.dom) || !gir_invariant(q.right,pre.dom) { return 0; }
+    if !gir_invariant(q.left,head-1) || !gir_invariant(q.right,head-1) { return 0; }
     // Schedule the definition before the preheader's edge assignment.
     // Extend the live interval so a later iteration cannot clobber it.
     let v:i64 = ir_value(info.dest);

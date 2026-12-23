@@ -315,7 +315,11 @@ fn constant_tokens(first: i64) -> bool {
     return false;
 }
 
-fn constant_words()->i64 {
+fn table_payload(n:i64,packed:bool)->i64 {
+    if packed { return (n+7)/8; }
+    return n;
+}
+fn constant_words(packed:bool)->i64 {
     let first:i64 = here();
     _ = advance();
     let start:i64 = get(C_ARRAY_POOL_TOP);
@@ -335,20 +339,31 @@ fn constant_words()->i64 {
                 let status:i64 = read_integer(negative);
                 if status < 0 { return status; }
             }
-            if start+n+1 >= N_ARRAY_WORDS { return fail_at(408,element); }
+            let value:i64 = get(C_PARSED_INTEGER);
+            if packed && (value < 0 || value > 255) { return fail_at(335,element); }
+            let index:i64 = start+table_payload(n+1,packed);
+            if index >= N_ARRAY_WORDS { return fail_at(408,element); }
+            let cell:i64 = region_row(pool,index);
+            if packed && (n & 7) != 0 {
+                _ = put(cell,get(cell) | (value << ((n & 7)*8)));
+            } else {
+                // Initialize the complete word, including unused tail bytes.
+                _ = put(cell,value);
+            }
             n = n+1;
-            _ = put(region_row(pool,start+n),get(C_PARSED_INTEGER));
             more = take(44);
         }
     }
     if !take(93) { return missing(); }
     _ = put(region_row(pool,start),n);
-    _ = put(C_ARRAY_POOL_TOP,start+n+1);
+    _ = put(C_ARRAY_POOL_TOP,start+1+table_payload(n,packed));
+    if packed { return K_READ_BYTES; }
+    if n > 2048 { return K_WORD_TABLE+n; }
     return 4+n;
 }
 
 // The declaration owns its token metadata for the whole compilation.
-// Keep the value on the name and the type on '='. These can straddle
+// Keep the value on the name and the type on its next token. They can straddle
 // token pages. The 'const' token keeps the position of the next item.
 fn constant_value(name:i64)->i64 { return get(auxiliary(name)); }
 fn constant_type(name:i64)->i64 { return get(auxiliary(name+1)); }
@@ -356,12 +371,20 @@ fn read_constant(tables:bool)->i64 {
     let keyword:i64 = here();
     _ = advance();
     let name:i64 = here();
-    if !take(1) || !take(61) { return missing(); }
+    if !take(1) { return missing(); }
+    let packed:bool = tables && take(58);
+    if packed {
+        if !take(91) || !take(93) || kind() != 1 ||
+           ascii_key(pos(here()),token_end(here())) != KEY_u8 { return fail_at(335,here()); }
+        _ = advance();
+    }
+    if !take(61) { return missing(); }
+    if packed && kind() != 91 { return fail_at(335,here()); }
     let negative:bool = take(45);
     var ty:i64 = 1;
     if tables && kind() == 91 && !negative {
         let start:i64 = get(C_ARRAY_POOL_TOP);
-        ty = constant_words();
+        ty = constant_words(packed);
         if ty < 0 { return ty; }
         _ = put(C_PARSED_INTEGER,start);
         _ = put(C_TABLE_WORDS,get(C_ARRAY_POOL_TOP));

@@ -65,6 +65,17 @@ fn image_pe_fields(h:PeFields)->i64 {
 // layout. They share alignment, relocation, unwind and PE32+ serialization.
 const H_TOOL_BSS = 24576;
 
+// The issuer generated the core with RIP-relative frame references.
+// Preserve their displacement across bootstrap generations, even when
+// the new application template reserves a different constant span.
+fn core_work()->i64 {
+    let rva:i64 = object_at(644);
+    if rva < 4096+APP_TEXT_SIZE || rva > APP_WORK_RVA || rva%4096 != 0 ||
+       rva != object_at(604)+object_at(600) || object_at(640) < 16777216 {
+        return hs_fail();
+    }
+    return H_CORE_RVA+rva-4096;
+}
 fn image_pe(compiler:bool)->i64 {
     let tool:bool = get(C_H_TOOL) != 0;
     if !compiler {
@@ -95,8 +106,9 @@ fn image_pe(compiler:bool)->i64 {
     var base:i64 = 0;
     var image:i64 = hs_round(v+init,4096);
     var bss:i64 = 0;
+    var work:i64 = 0;
     var sections:i64 = 2;
-    var stack:i64 = 1048576;
+    var stack:i64 = K_GIR_STACK_RESERVE;
     var entry:i64 = 4096;
     if compiler {
         data_end = pdata;
@@ -104,7 +116,8 @@ fn image_pe(compiler:bool)->i64 {
         rv = hs_round(pv+plen,4096);
         base = rv+4096;
         if base+4096 > H_CORE_RVA { return hs_fail(); }
-        image = H_WORK+16777216;
+        if !tool { work = core_work(); }
+        image = work+16777216;
         bss = H_CORE_RVA-base+16777216;
         sections = 7;
         if tool { sections = 5; bss = H_TOOL_BSS; image = base+bss; }
@@ -134,8 +147,8 @@ fn image_pe(compiler:bool)->i64 {
         return raw;
     }
     _ = hs_section(4,HostSection(418564367406,H_CORE_RVA-base,base,0,0,3221225600));
-    _ = hs_section(5,HostSection(435711599406,H_WORK-H_CORE_RVA,H_CORE_RVA,0,0,1610612768));
-    _ = hs_section(6,HostSection(8314896634767307310,16777216,H_WORK,0,0,3221225600));
+    _ = hs_section(5,HostSection(435711599406,work-H_CORE_RVA,H_CORE_RVA,0,0,1610612768));
+    _ = hs_section(6,HostSection(8314896634767307310,16777216,work,0,0,3221225600));
     return raw;
 }
 struct HostSegment { address:i64, offset:i64, file:i64, memory:i64, flags:i64 }
@@ -187,7 +200,8 @@ fn image_elf(compiler:bool)->i64 {
     _ = hs_segment(1,HostSegment(4096,4096,data-4096,data-4096,5));
     _ = hs_segment(2,HostSegment(data,data,raw-data,raw-data,4));
     _ = hs_segment(3,HostSegment(H_CORE_RVA,raw,0,0,5));
-    _ = hs_segment(4,HostSegment(H_WORK,0,0,67108864+K_EXTRA_WORDS*8-H_WORK,6));
+    let work:i64 = core_work();
+    _ = hs_segment(4,HostSegment(work,0,0,H_EXTRA_RVA+K_EXTRA_WORDS*8-work,6));
     return raw;
 }
 
@@ -223,6 +237,14 @@ fn hs_reset(start:i64,target:i64)->i64 {
 fn hs_tool()->i64 {
     _ = hs_reset(0,1);
     _ = put(C_H_TOOL,1);
+    // history and the compiler import one checked Win32 support section.
+    if get(C_UNIT_COUNT) != 2 || hs_key() != KEY_host || hs_num() != 1 { return fault(508,0); }
+    let next:i64 = get(file_cell(2));
+    while hs_key() != KEY_winshare {
+        if get(C_H_BAD) != 0 || get(C_H_IN) >= next { return fault(508,0); }
+    }
+    if hs_frames() < 0 || get(C_H_IN) >= next { return fault(508,0); }
+    _ = put(C_H_IN,next);
     if hs_key() != KEY_tool || hs_num() != 1 || hs_code() < 0 || hs_literals() < 0 { return fault(508,0); }
     let raw:i64 = image_pe(true);
     if raw < 4096 || raw > H_LIMIT || hs_resolve() < 0 || get(C_H_BAD) != 0 { return fault(508,0); }
@@ -252,7 +274,7 @@ fn hs_image()->i64 {
     _ = hs_dword(684,H_CORE_RVA);
     _ = hs_dword(688,get(C_H_TRAP));
     _ = hs_dword(692,12+target);
-    _ = hs_dword(696,H_WORK);
+    _ = hs_dword(696,core_work());
     if get(C_H_BAD) != 0 || app_images(program,layout,elf) < 0 { return -1; }
     return raw;
 }

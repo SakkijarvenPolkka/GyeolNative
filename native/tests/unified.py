@@ -291,7 +291,7 @@ def byte_lifetimes():
     for alias,read in [('','a[0]'),('let c:[]u8=a;','c[0]'),('let t=a;let c:[]u8=t;','c[0]')]:
         exe=compile_one(head+first+alias+second+'return b[0]+'+read+';}')
         check(int(invoke([exe,'9'],work).stdout)==12,alias)
-        check(invoke([exe,'33177600'],work,2).stderr.startswith(b'R023 '),alias)
+        check(int(invoke([exe,'33177600'],work).stdout)==12,alias)
     # Lifetime uses resolve to one declaration, even in nested scopes,
     # after an unrelated member access or a later declaration of its name.
     for field in ('buf','other'):
@@ -306,7 +306,7 @@ def byte_lifetimes():
     for use in ('total=read(a);','a[0]=2;','for i in 0..a[0]{total+=1;}'):
         src='fn read(a:[]u8)->i64{return a[0];}'+head+first+'total+=1;'*1100+second+use+'return b[0];}'
         exe=compile_one(src)
-        check(invoke([exe,'20000000'],work,2).stderr.startswith(b'R023 '),use)
+        check(int(invoke([exe,'20000000'],work).stdout)==5,use)
         check(int(invoke([exe,'9'],work).stdout)==5,use)
     # A younger allocation may expire earlier. The older borrowed bytes
     # still belong to the outer activation and retain their contents.
@@ -329,12 +329,12 @@ def byte_lifetimes():
         exe=compile_one(prefix+head+body+second+'return total+b[0];}')
         check(int(invoke([exe,'33177600'],work).stdout)==want+5,body)
     exe=compile_one(pair+head+'return pair(bytes(n),bytes(n),0);}')
-    check(invoke([exe,'33177600'],work,2).stderr.startswith(b'R023 '),'temporary arguments')
-    # A vector and a view still draw against one combined byte limit.
+    check(int(invoke([exe,'33177600'],work).stdout)==9,'temporary arguments')
+    # A growing vector must not invalidate an independent byte view.
     for code in ['vec t;t+=1;let a=bytes(n);return t[0]+a[0];',
                  'let a=bytes(n);vec t;t+=1;return t[0]+a[0];']:
         exe=compile_one(head+code+'}')
-        check(invoke([exe,'33554424'],work,2).stderr.startswith(b'R023 '),code)
+        check(int(invoke([exe,'33554424'],work).stdout)==1,code)
         check(int(invoke([exe,'33177600'],work).stdout)==1,code)
 
 def timing_controls():

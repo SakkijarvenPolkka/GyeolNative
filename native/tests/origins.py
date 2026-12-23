@@ -49,6 +49,33 @@ with TemporaryDirectory(dir=root/'build',prefix='origins-') as tmp:
         check(err.startswith(name.encode()+b' '+location(loc)+b' '),(err,loc))
         check(src[loc['start']:loc['end']]==f,loc)
         run(cc,'build',p,'-o',w/(name+('.elf' if win else '.exe')),'--target','linux-x64' if win else 'windows-x64')
+    # The original file need not fit in the translated module. Both endpoints,
+    # the file ID and all diagnostics must survive without decimal packing.
+    top=(1<<63)-1
+    def at(body,word,source,start,end):
+        begin=body.index(word)
+        return f'//%gy1 1\n//% {begin} {begin+len(word)} {source} {start} {end}\n'.encode()+body
+    for i,(source,start,end) in enumerate([(1,9999999,10000000),(65536,1<<32,(1<<32)+1),
+                                           (top-1000,top-19,top)]):
+        span=dict(file=source,start=start,end=end)
+        p.write_bytes(at(b'fn main()->i64 { return false; }',b'false',source,start,end))
+        obj=json.loads(run(cc,'check',p,'--json',code=1).stdout)
+        check(obj['code']=='S305' and obj.get('origin')==span,obj)
+        for trap,body,word in [
+            ('R001',b'fn main(x:i64)->i64{return 10/x;}',b'/'),
+            ('R007',b'fn main(x:i64)->i64{var v=[1,2];return v[x-1];}',b'[x-1]'),
+            ('R019',b'fn main(x:i64)->i64{let b=read_bytes("absent.file");return array_len(b);}',b'read_bytes')]:
+            p.write_bytes(at(body,word,source,start,end))
+            dest=w/(f'wide-{i}-{trap}'+('.exe' if win else ''))
+            run(cc,'build',p,'-o',dest)
+            error=run(dest,'0',code=2).stderr
+            check(error.startswith(trap.encode()+b' '+location(span)+b' '),error)
+    for a,b,source,start,end in [(0,top,1,0,1),(0,2,top-999,0,1),
+                                (0,2,1,0,top+1),(0,2,1,top,top),(0,2,1,0,10**120)]:
+        p.write_bytes(f'//%gy1 1\n//% {a} {b} {source} {start} {end}\nfn main()=1'.encode())
+        dest=w/'bad-span.exe'
+        error=json.loads(run(cc,'build',p,'-o',dest,code=1).stdout)
+        check(error['code']=='S342' and not dest.exists(),error)
     for bad in (b'//%gy1 0\n',b'//%gy1 1\n//% 0 999 1 0 1\n',b'//%gy1 1\n//% 0 5 0 1 2\n',
         b'//%gy1 2\n//% 0 7 1 0 2\n//% 6 9 1 2 3\n',b'//%gy2 1\n',b'//%gy1 1\n//% 1 2 2 1 0\n'):
         p.write_bytes(bad+b'fn main()=1')

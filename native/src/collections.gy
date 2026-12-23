@@ -62,19 +62,20 @@ fn owner_types(slot:i64)->OwnerTypes {
     return OwnerTypes(get(at),get(at + 1),get(binding(slot) + 1) == 4099);
 }
 
-// The cursor belongs to a function activation. Values crossing a return
-// have already been copied into ordinary frame storage. Text always lives
-// in the independent text arena, an argument, or a read-only literal.
-// RSP+1040 is temporary word 94, above the expression-depth limit and
-// below the reserved aggregate pointer. R10 is volatile, RAX is preserved.
+// Each activation owns an independent checkpoint for each growing arena.
+// Returns are values copied to ordinary frame storage. RAX is preserved.
+fn arena_checkpoint(enter:bool, cursor:i64, mark:i64)->i64 {
+    if enter {
+        _ = x64_mem(139,10,15,cursor);
+        return x64_mem(137,10,4,mark);
+    }
+    _ = x64_mem(139,10,4,mark);
+    return x64_mem(137,10,15,cursor);
+}
 fn owner_checkpoint(enter:bool)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return 0; }
-    if enter {
-        _ = x64_mem(139,10,15,K_OWNER_CURSOR_OFFSET);
-        return x64_mem(137,10,4,K_CALL_OWNER_MARK);
-    }
-    _ = x64_mem(139,10,4,K_CALL_OWNER_MARK);
-    return x64_mem(137,10,15,K_OWNER_CURSOR_OFFSET);
+    _ = arena_checkpoint(enter,K_OWNER_CURSOR_OFFSET,K_CALL_OWNER_MARK);
+    return arena_checkpoint(enter,K_BYTE_CURSOR_OFFSET,K_CALL_BYTE_MARK);
 }
 
 // Materialize an index exactly once, preserving its descriptor across calls.
@@ -174,6 +175,11 @@ fn byte_builtin(name:i64)->i64 {
     let tail:i64 = ascii_key(start+4,end);
     if head == KEY_read && tail == KEY__bytes { return K_FILE_BYTES; }
     if head == KEY_byte && tail == KEY__slice { return K_BYTES_SLICE; }
+    if end-start == 11 && ascii_key(start+5,end) == KEY__bytes {
+        let prefix:i64 = ascii_key(start,start+5);
+        if prefix == KEY_stdin { return K_STDIN_BYTES; }
+        if prefix == KEY_write { return K_WRITE_BYTES; }
+    }
     if end-start == 15 && ascii_key(start,start+5) == KEY_write &&
        ascii_key(start+5,end-4) == KEY__bytes && ascii_key(end-4,end) == KEY__new {
         return K_FILE_BYTES_NEW;
@@ -193,6 +199,8 @@ fn byte_call(name:i64,level:i64,id:i64)->i64 {
     var first:i64 = 3;
     var second:i64 = 1;
     if id == K_BYTES_NEW { first = 1; }
+    if id == K_STDIN_BYTES { count = 0; }
+    if id == K_WRITE_BYTES { first = K_READ_BYTES; }
     if id == K_FILE_BYTES_NEW { count = 2; second = K_READ_BYTES; }
     if id == K_BYTES_SLICE {
         count = 3;
@@ -205,15 +213,17 @@ fn byte_call(name:i64,level:i64,id:i64)->i64 {
     }
     let args:i64 = builtin_operands(name,level,count,first,second,1);
     if args < 0 { return args; }
-    if id == K_FILE_BYTES_NEW { owned = get(C_FRESH_VIEW) != 0; }
-    if kind() == 44 { return arity_error(name,count); }
+    let output:bool = id == K_FILE_BYTES_NEW || id == K_WRITE_BYTES;
+    if output { owned = get(C_FRESH_VIEW) != 0; }
+    if (count == 0 && kind() != 41) || kind() == 44 { return arity_error(name,count); }
     if !take(41) { return missing(); }
     _ = put(C_FRESH_VIEW,0);
     _ = ir_effect(name);
     _ = pass_arguments(count,level,0);
     _ = service_invoke(id,name);
-    if id == K_FILE_BYTES_NEW {
-        if owned { _ = view_rewind(temp_place(level+1)); }
+    if output {
+        if owned { _ = view_rewind(temp_place(level+count-1)); }
+        if id == K_WRITE_BYTES { return 0; }
         return 2;
     }
     if owned {

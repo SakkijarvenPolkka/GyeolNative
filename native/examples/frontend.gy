@@ -1,0 +1,210 @@
+// A small source-to-GIR compiler using only public Gyeol. The entry
+// function is main. All functions take and return one signed word.
+// A guard returns immediately, leaving a fall-through block for the rest.
+struct Token { text:str, start,end:i64 }
+
+fn digit(c:i64)->bool { return c>='0' && c<='9'; }
+fn letter(c:i64)->bool {
+    return c=='_' || (c>='a' && c<='z') || (c>='A' && c<='Z');
+}
+fn name(t:Token)->bool {
+    let s=t.text;
+    return s!="" && letter(codepoint_at(s,0)) && s!="fn" && s!="let" && s!="if" && s!="return";
+}
+fn scan(src:[]u8, from:i64)->Token {
+    var p=from;
+    let n=array_len(src);
+    while p<n {
+        let c=src[p];
+        if c==32 || c==9 || c==13 || c==10 {p+=1;continue;}
+        if c=='/' && p+1<n && src[p+1]=='/' {
+            while p<n && src[p]!=10 {p+=1;}
+            continue;
+        }
+        let start=p;
+        p+=1;
+        if letter(c) {
+            while p<n && (letter(src[p]) || digit(src[p])) {p+=1;}
+        } else if digit(c) {
+            while p<n && digit(src[p]) {p+=1;}
+        }
+        builder word;
+        for i in start..p { append(word,char_text(src[i])); }
+        return Token(finish(word),start,p);
+    }
+    return Token("",n,n);
+}
+fn fail(t:Token, reason:str)->bool {
+    print(str_join("","[",int_text(t.start),",",int_text(t.end),") ",reason));
+    return false;
+}
+fn mark(t:Token, op:str)->str {
+    return str_join("","at 1 ",int_text(t.start)," ",int_text(t.end),"\n",op," i64");
+}
+fn rank(op:str)->i64 {
+    if op=="*" || op=="/" {return 3;}
+    if op=="+" || op=="-" {return 2;}
+    if op=="<" || op==">" {return 1;}
+    return 0;
+}
+fn opcode(op:str)->str {
+    if op=="+" {return "add";}
+    if op=="-" {return "sub";}
+    if op=="*" {return "mul";}
+    if op=="/" {return "div";}
+    if op=="<" {return "lt";}
+    assert(op==">");
+    return "gt";
+}
+
+fn translate(src:[]u8, path:str)->bool {
+    // Collect declarations before lowering bodies. Forward calls and
+    // the position of main in the file do not affect resolution.
+    vec tokens:Token;
+    vec offsets;
+    offsets+=0;
+    map funcs:str;
+    var pos=0;
+    while true {
+        let t=scan(src,pos);
+        tokens+=t;
+        if t.text=="" {break;}
+        pos=t.end;
+        if t.text=="fn" {
+            let id=scan(src,pos);
+            if !name(id) || map_has(funcs,id.text) {return fail(id,"expected a new function name");}
+            if id.text=="main" {
+                funcs[id.text]=0;
+                offsets[0]=vec_len(tokens)-1;
+            } else {
+                funcs[id.text]=vec_len(offsets);
+                offsets+=vec_len(tokens)-1;
+            }
+        }
+    }
+    if tokens[0].text!="fn" || !map_has(funcs,"main") {return fail(tokens[0],"expected functions including main");}
+
+    builder output;
+    append(output,"gir1\n");
+    var value=0;
+    var block=0;
+    for f in 0..vec_len(offsets) {
+        var p=offsets[f];
+        if p+5>=vec_len(tokens) || tokens[p+2].text!="(" || !name(tokens[p+3]) ||
+           tokens[p+4].text!=")" || tokens[p+5].text!="{" {return fail(tokens[p+1],"expected (parameter) {");}
+        map locals:str;
+        value+=1;
+        locals[tokens[p+3].text]=value;
+        append(output,str_join("","fn ",int_text(f)," i64\nbb ",int_text(block)," 1 ",int_text(value)," i64\n"));
+        p+=6;
+        var guarded=false;
+        while true {
+            let stmt=tokens[p];
+            let kind=stmt.text;
+            if guarded && kind!="return" {return fail(stmt,"expected return inside guard");}
+            var binding="";
+            if kind=="let" {
+                if p+2>=vec_len(tokens) || !name(tokens[p+1]) || tokens[p+2].text!="=" {
+                    return fail(stmt,"expected let name = expression;");
+                }
+                binding=tokens[p+1].text;
+                if map_has(locals,binding) {return fail(tokens[p+1],"duplicate binding");}
+                p+=2;
+            } else if kind!="return" && kind!="if" {return fail(stmt,"expected let, if or return");}
+            p+=1;
+
+            // Reduce operators in precedence order. A parenthesis or a
+            // pending call delimits a group. No expression consumes the
+            // host call stack, even with deeply nested parentheses.
+            vec pending:Token;
+            vec values;
+            var operand=true;
+            while true {
+                let t=tokens[p];
+                let s=t.text;
+                if operand {
+                    if s=="(" {pending+=t;p+=1;continue;}
+                    if name(t) && tokens[p+1].text=="(" {
+                        if !map_has(funcs,s) {return fail(t,"unknown function");}
+                        pending+=t;
+                        p+=2;
+                        continue;
+                    }
+                    if s!="" && digit(src[t.start]) {
+                        var x=0;
+                        for i in t.start..t.end {
+                            let d=src[i]-'0';
+                            if x>(9223372036854775807-d)/10 {return fail(t,"integer overflow");}
+                            x=x*10+d;
+                        }
+                        value+=1;
+                        append(output,str_join(" ",mark(t,"imm"),int_text(value),int_text(x)));
+                        append(output,"\n");
+                        values+=value;
+                    } else {
+                        if !map_has(locals,s) {return fail(t,"expected an integer or a bound variable");}
+                        values+=locals[s];
+                    }
+                    operand=false;
+                    p+=1;
+                    continue;
+                }
+                let order=rank(s);
+                while vec_len(pending)>0 {
+                    let top=pending[vec_len(pending)-1];
+                    let priority=rank(top.text);
+                    if priority==0 || priority<order {break;}
+                    _=vec_pop(pending);
+                    let rhs=vec_pop(values);
+                    let lhs=vec_pop(values);
+                    value+=1;
+                    append(output,str_join(" ",mark(top,opcode(top.text)),int_text(value),int_text(lhs),int_text(rhs)));
+                    append(output,"\n");
+                    values+=value;
+                }
+                if order>0 {pending+=t;operand=true;p+=1;continue;}
+                if s!=")" {break;}
+                if vec_len(pending)==0 {return fail(t,"unmatched )");}
+                let group=vec_pop(pending);
+                if group.text!="(" {
+                    let arg=vec_pop(values);
+                    value+=1;
+                    append(output,str_join(" ",mark(group,"call"),int_text(value),int_text(funcs[group.text]),"1",int_text(arg)));
+                    append(output,"\n");
+                    values+=value;
+                }
+                p+=1;
+            }
+            if vec_len(pending)!=0 {return fail(tokens[p],"missing )");}
+            let result=values[0];
+            if kind=="if" {
+                if tokens[p].text!="{" {return fail(tokens[p],"expected {");}
+                append(output,str_join(" ",mark(stmt,"br"),int_text(result),int_text(block+1),"0",int_text(block+2),"0"));
+                block+=1;
+                append(output,str_join("","\nbb ",int_text(block)," 0\n"));
+                guarded=true;
+                p+=1;
+                continue;
+            }
+            if tokens[p].text!=";" {return fail(tokens[p],"expected ;");}
+            p+=1;
+            if kind=="let" {locals[binding]=result;continue;}
+            append(output,str_join("",mark(stmt,"ret")," ",int_text(result),"\n"));
+            if tokens[p].text!="}" {return fail(tokens[p],"expected } after return");}
+            p+=1;
+            block+=1;
+            if !guarded {break;}
+            guarded=false;
+            append(output,str_join("","bb ",int_text(block)," 0\n"));
+        }
+        if tokens[p].text!="" && tokens[p].text!="fn" {return fail(tokens[p],"expected fn");}
+        append(output,"end\n");
+    }
+    if !write_file_new(path,finish(output)) {print("destination exists");return false;}
+    return true;
+}
+
+fn main() {
+    assert(arg_count()==2);
+    assert(translate(read_bytes(arg_text(0)),arg_text(1)));
+}

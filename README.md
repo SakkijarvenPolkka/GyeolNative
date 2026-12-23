@@ -1,28 +1,57 @@
 # 결 · Gyeol
 
-**0.2.0-preview.26-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.27-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.27-dev) · [MIT](LICENSE)
 
 결은 독립적인 x86-64 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
-## Preview 26에서 BMP 파일 처리하기
+## 다운로드
 
-[결로 작성한 BMP 필터](native/examples/bmp.gy)는 압축하지 않은 24비트와 32비트 Windows BMP를 읽고 회색조로 저장합니다. 헤더와 행 끝 패딩, 32비트 픽셀의 네 번째 바이트는 그대로 둡니다. 원본은 보존하고 대상 파일이 이미 있으면 쓰지 않습니다.
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-bmp.zip)
 
-`native` 디렉터리에 `input.bmp`를 두고 실행하세요. 입력과 출력에는 현재 디렉터리의 파일 이름만 씁니다.
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/Gyeol-0.2.0-preview.27-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/SHA256SUMS)
+
+## 결로 만든 작은 컴파일러
+
+[frontend.gy](native/examples/frontend.gy)는 변수 바인딩, 함수 호출, 조건부 반환이 있는 작은 언어를 결의 중간 표현인 GIR1으로 번역합니다. 정의보다 앞에서 함수를 호출하거나 두 함수가 서로를 호출할 수 있습니다. 잘못된 이름이나 연산을 진단할 때는 원본 소스의 바이트 위치를 표시합니다.
+
+[예제 입력](native/docs/changes.md#try-the-complete-path)을 `src/app.lang`으로 저장하고 `native` 디렉터리에서 다음 명령을 실행하세요. 입력값 `-22`에 대해 마지막 줄은 `42`를 출력합니다. `src`와 `build` 디렉터리가 있어야 합니다.
+
+~~~powershell
+.\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
+.\build\translate.exe src/app.lang build/app.gir
+.\build\gyeol.exe build build\app.gir -o build\app.exe
+.\build\app.exe -22
+~~~
+
+~~~sh
+./build/gyeol-linux-x64 build examples/frontend.gy -o build/translate
+./build/translate src/app.lang build/app.gir
+./build/gyeol-linux-x64 build build/app.gir -o build/app
+./build/app -22
+~~~
+
+GIR1은 모듈당 최대 512개 기본 블록을 여러 함수가 나눠 씁니다. 재귀 호출이 스택 예산을 초과하면 `R004`로 중단합니다. [실행 검사](native/tests/frontend.py)에서 번역 결과와 직접 계산한 값을 대조합니다.
+
+## 파일과 파이프 사용하기
+
+결 컴파일러와 소형 시드, 기록 도구, 생성된 실행 파일은 외부 언어 런타임을 요구하지 않습니다. Linux에서는 시스템 호출을 사용하고 Windows에서는 운영체제의 파일·메모리·프로세스 API를 사용합니다. Python 검증·배포 도구와 C·C++ 대조 코드는 선택형 개발 도구에 따로 담았습니다. 해당 묶음의 `native/`를 같은 버전의 소스 또는 플랫폼 묶음에 복사하면 됩니다.
+
+[결로 작성한 BMP 필터](native/examples/bmp.gy)는 24비트와 32비트 비압축 BMP의 색상만 회색조로 바꿉니다. `native`에서 실행하세요. 아래 예시는 `src/input.bmp`와 `build` 디렉터리가 있는 상태를 가정합니다. 같은 이름의 출력 파일이 있으면 원본을 보존합니다.
 
 ~~~powershell
 .\build\gyeol.exe build examples\bmp.gy -o build\bmp.exe
-.\build\bmp.exe input.bmp gray.bmp
+.\build\bmp.exe src/input.bmp build/gray.bmp
 ~~~
 
 ~~~sh
 ./build/gyeol-linux-x64 build examples/bmp.gy -o build/bmp
-./build/bmp input.bmp gray.bmp
+./build/bmp src/input.bmp build/gray.bmp
+./build/bmp < src/input.bmp > build/stream.bmp
 ~~~
 
-`read_bytes`는 파일을 UTF-8로 해석하지 않고 읽습니다. `byte_slice(file, start, end)`는 끝 위치를 제외한 구간을 빌려 원본의 해당 부분을 직접 바꿀 수 있습니다. `write_bytes_new`는 지정한 구간만 새 파일에 씁니다. 필터가 사용하는 가중치와 지원하는 헤더 크기는 `const` 정수 배열로 선언합니다.
+인자 없이 실행하면 `stdin_bytes()`로 끝까지 읽고 `write_bytes(file)`로 변환한 바이트만 내보냅니다. 셸의 `>`는 기존 파일을 덮어쓸 수 있으므로 새 파일 이름을 사용하세요. 파일 API는 각 디렉터리를 핸들로 열어 상위 경로, 절대 경로와 링크 경유를 막습니다.
 
-`min`과 `max`도 일반 정수 연산과 같은 경로에서 처리합니다. 예를 들어 `total += max(x-y, y-x)`에서 두 입력이 바이트라는 사실을 확인하면 음수 차이를 보존하면서 여러 값을 함께 계산할 수 있습니다. 일반 루프의 검증 범위와 커널의 기계어 계약은 구분합니다.
+바이트 버퍼와 컬렉션은 필요할 때 운영체제에서 메모리를 더 받아 기존 뷰의 주소를 유지합니다. `const BGR_WEIGHTS: []u8 = [29,150,77];`처럼 선언한 표는 원소마다 1바이트를 씁니다. `const T = [...];`의 정수 표도 입력 토큰 범위까지 저장할 수 있습니다. [메모리 문서](native/docs/memory.md)에 남은 형식별 한도와 오류 처리를 정리했습니다.
 
 [입출력·슬라이스·상수 표 검사](native/tests/binary.py) · [메모리와 한도](native/docs/memory.md) · [반복문 검사](native/tests/loops.py)
 
@@ -44,7 +73,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 25에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 26에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 

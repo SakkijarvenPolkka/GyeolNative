@@ -115,16 +115,21 @@ fn link_elf() -> i64 {
     let end: i64 = base + len;
     let data: i64 = (end + 4095) / 4096 * 4096;
     if elf_copy(base + first, 1024 + first, len - first) != 0 { return -1; }
-    if elf_copy(data, pool, 24576) != 0 { return -1; }
+    let tables:i64 = object_at(608);
+    if tables <= 0 || tables%4096 != 0 || tables > N_ARRAY_WORDS*8 { return -1; }
+    let size:i64 = 16384+tables;
+    if elf_copy(data,pool,size) != 0 { return -1; }
     // Four load ranges: read-only headers, RX text, constants and RW work.
     if write_word(64 + 56 + 32, end - 4096) < 0 { return -1; }
     if write_word(64 + 56 + 40, end - 4096) < 0 { return -1; }
     if write_word(64 + 112 + 8, data) < 0 { return -1; }
-    if write_word(64 + 168 + 8, data + 24576) < 0 { return -1; }
+    if write_word(64 + 112 + 32,size) < 0 { return -1; }
+    if write_word(64 + 112 + 40,size) < 0 { return -1; }
+    if write_word(64 + 168 + 8,data+size) < 0 { return -1; }
     if write_word(516, get(signature(0) + 1)) < 0 { return -1; }
     if write_word(520, get(C_TEXT_ENTRY)) < 0 { return -1; }
     if write_word(524, get(C_UNIT_ENTRY)) < 0 { return -1; }
     if write_word(528, get(C_ELF_MODE) - 1) < 0 { return -1; }
     if get(C_IMAGE_LAYOUT) != 0 && write_word(532, get(C_ARGV_ENTRY)) < 0 { return -1; }
-    return data + 24576;
+    return data+size;
 }

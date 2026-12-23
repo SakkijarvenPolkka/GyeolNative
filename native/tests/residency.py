@@ -93,8 +93,13 @@ with TemporaryDirectory(prefix='xmm-',dir=root/'build') as tmp:
     compare(source(kernel='asm u16x8 {paddw xmm1,xmm2;psubusw xmm0,xmm1;ret;}'),[4])
     compare(source(kernel='kernel u16x8 {return add_sat(sub_sat(a,b),sub_sat(a,c));}'),[4])
     compare(source(body='var i:i64=0;while i<n {x=f(x,y,z); i+=2;}'),[5])
-    compare(source(body='for i in 0..n {x=f(x,y,z);}',extra='let marker:i64=recursive(1);')+
-            'fn recursive(t:i64)->i64 {if t==0{return 0;}return recursive(t-1);}',[5])
+    # A guarded frame may call the workspace service on entry. Exercise
+    # each wrapper with both lane layouts and an independent value oracle.
+    for form in range(len(modes)):
+        for packed in (False,True):
+            text=source(form,packed,extra='let marker:i64=recursive(512);')+(
+                'fn recursive(t:i64)->i64 {if t==0{return 0;}return recursive(t-1);}')
+            compare(text,[0,1,5],lambda n:expected(n,packed))
     # No partially written result or duplicated side effects on argument traps.
     code=source(body='x=f(side(x,1),side(y,2),side(z,3));')+"""
 fn side(t:[i64;8],i:i64)->[i64;8]{print(i);assert(i!=2);return t;}"""

@@ -1,122 +1,113 @@
-# Preview 26 · Process a binary file in Gyeol
+# Preview 27 · A compiler written in public Gyeol
 
-The [BMP filter](../examples/bmp.gy) reads a file, validates the layout,
-changes each pixel to grayscale and saves a new file. It uses only public
-Gyeol operations. The compiled program needs no other compiler, image
-library, Python interpreter or host-side conversion.
+[frontend.gy](../examples/frontend.gy) translates a small expression language
+to GIR1. Both the translator and the generated executable run directly on
+the target OS. The translator uses only public Gyeol features. It reads
+`src/app.lang` as bytes and creates `build/app.gir` once.
 
-## Run the example
+## Try the complete path
 
-From the `native` directory, put a supported `input.bmp` in the current
-directory. Choose a new output name for every invocation.
+Use the following source in `src/app.lang`. Create `src` and `build` first.
+Choose new output names if you have already run the example.
 
-~~~powershell
-.\build\gyeol.exe build examples\bmp.gy -o build\bmp.exe
-.\build\bmp.exe input.bmp gray.bmp
+~~~text
+fn main(x) {
+    let y = twice(x + 1);
+    if y < 0 { return 0 - y; }
+    return y;
+}
+fn twice(x) { return x * 2; }
 ~~~
 
 ~~~sh
-./build/gyeol-linux-x64 build examples/bmp.gy -o build/bmp
-./build/bmp input.bmp gray.bmp
+./build/gyeol-linux-x64 build examples/frontend.gy -o build/translate
+./build/translate src/app.lang build/app.gir
+./build/gyeol-linux-x64 build build/app.gir -o build/app
+./build/app -22
 ~~~
 
-The supported subset is uncompressed Windows BMP with a 40, 52, 56,
-108 or 124-byte DIB header, one plane and 24 or 32 bits per pixel. The
-file size field must match the file. Both row orders work. Before
-multiplying the dimensions, the program checks that the available space
-can hold every padded row. It also checks the header extent, pixel
-offset, declared color table and optional image size.
+~~~powershell
+.\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
+.\build\translate.exe src/app.lang build/app.gir
+.\build\gyeol.exe build build\app.gir -o build\app.exe
+.\build\app.exe -22
+~~~
 
-Each pixel becomes `(29*blue + 150*green + 77*red + 128) >> 8` in all
-three color channels. The fourth byte, row padding, headers, gaps and
-trailing bytes are preserved. The filter ignores color management
-metadata. It does not decode compressed or indexed images. A rejected
-format creates no output. A destination collision leaves the old file
-intact. The program prints the byte count on success.
+The last line prints `42`. Change `twice(x + 1)` to `twice(unknown)`.
+The translator reports the offending byte interval before it creates a
+file. For an execution error try `return 100 / x;` and pass zero. The
+`R001` location refers to the slash in the input. File ID 1 appears
+as 1001 in the runtime location convention.
 
-## Public operations
+Each function takes one i64 argument. Use immutable `let` bindings,
+returning guards of the form `if expression { return expression; }`
+and a final return. Expressions support variables, decimal integers
+from 0 to 9223372036854775807, calls, parentheses, `+`, `-`, `*`, `/`,
+`<` and `>`. Comparisons produce zero or one. Identifiers are ASCII.
+Line comments may contain UTF-8. A missing operand, unknown name or
+duplicate binding stops translation. Function order is free. Recursive
+and mutually recursive calls are legal. The separate GIR verifier still
+checks the resulting program against its own resource and type rules.
 
-* `read_bytes(name)` returns initialized mutable bytes. The text and binary
-  paths share filename checks, regular-file checks and handle lifetime.
-  Binary reads skip UTF-8 decoding and verify the measured length.
-* `byte_slice(view, start, end)` borrows a checked half-open range, including
-  an empty range. The result keeps the source's permissions. Nested and
-  overlapping views see writes to the original storage.
-* `write_bytes_new(name, view)` writes just that interval to a new local
-  file. It returns false on collision. Timed builds reject file writes.
-* `const WEIGHTS = [29,150,77];` defines a read-only i64 table. File-scope
-  tables and literal arrays share the existing 8 KiB pool. A table costs
-  one length word plus its elements. The small bootstrap subset still
-  uses scalar declarations.
+[Consumer tests](../tests/frontend.py) compare expression results with
+an independent evaluator, compile both GIR and GIB, check original byte
+ranges, exercise chains of 82 and 512 functions and reject malformed inputs.
+The longer chain follows 40 MiB of comment data. The test checks the
+generated program and the byte offset of a division trap near the end.
+[Source locations](selfhost.md#source-locations) preserve independent
+64-bit endpoints in Gyeol source maps, GIR and GIB.
+These tests measure correctness. No model reasoning token savings have
+been measured.
 
-The collection arena remains 32 MiB. Each root and each slice now uses a
-24-byte descriptor. Roots also pay for the payload rounded up to eight
-bytes. Compared with Preview 25, the maximum single allocation in an empty
-arena decreases by 16 bytes to 33,554,408 bytes. Allow extra space for
-slices or concurrent allocations. See [ownership and errors](memory.md).
-A loop writing through multiple bindings falls back to scalar order when
-one binding is a subview. This covers overlapping windows without
-assuming that different names imply different storage.
+## Native execution and independent tooling
 
-## Integer min and max
+The Windows seed, compiler and history tool now implement their host
+services in Gyeol assembly. The compiler uses Windows APIs for argument
+decoding, file handles and child processes. Formatting, copying and
+comparison run in the executable. The seed and compiler import only
+KERNEL32 and SHELL32. History also uses bcrypt. Ordinary programs use
+ntdll to open file components relative to directory handles. Linux
+programs make system calls directly.
 
-Both operations now enter the typed IR. Arguments evaluate exactly once
-from left to right. Constant propagation, ordinary code and scheduled
-loops use the same signed i64 semantics. Exact bytes and bounded signed
-differences can use SSE2. A full-width operand, unsupported dependency
-or unavailable register keeps the scalar path. The
-[backend notes](backend.md#processing-iterations-in-groups) describe the
-bounds that permit a narrower selection.
+[Import checks](../tests/runtime_deps.py) read the PE import directories
+and ELF program headers of the compiler, seed, history tool and generated
+programs. They also reject deliberately altered copies in memory. The
+checks cover direct executable dependencies. OS internals remain outside
+their scope.
 
-The following measurements compare the released Preview 25 compiler
-with Preview 26 on one Windows x64 laptop. Each row gives the median
-elapsed time in milliseconds for the entire batch over 12 samples of
-each version and form. Columns refer to the same three functions in one
-timed executable per compiler.
+The source archive and both platform archives contain only native sources,
+data and documentation, plus the appropriate executables on each platform.
+The separate tools archive holds the optional Python test and release
+scripts, comparison implementations and external link checks. Copy its
+`native/` contents into the matching source or platform tree to run them.
+The overlay requires no file replacements. See [self-hosting](selfhost.md)
+for the two bootstrap paths from Preview 26.
 
-| Bytes | Repetitions | 25 max | 25 if | 25 direct | 26 max | 26 if | 26 direct |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 8 | 100,000 | 2.744 | 3.351 | 4.449 | 1.441 | 3.376 | 1.330 |
-| 16 | 100,000 | 4.690 | 0.920 | 7.383 | 1.046 | 1.172 | 1.427 |
-| 31 | 80,000 | 6.932 | 3.514 | 11.682 | 2.955 | 3.188 | 2.533 |
-| 64 | 50,000 | 9.024 | 1.219 | 15.225 | 1.275 | 0.900 | 1.954 |
-| 257 | 25,000 | 27.190 | 0.742 | 45.114 | 2.302 | 1.325 | 3.018 |
-| 1,000,000 | 10 | 38.711 | 2.288 | 50.132 | 2.776 | 1.439 | 3.708 |
+## Storage and control flow
 
-The first form binds `x=a[i]` and `y=b[i]` and adds `max(x-y,y-x)`.
-The second adds the positive difference using an `if/else`. The third
-uses `max(a[i]-b[i], b[i]-a[i])` directly. Each timed call initializes
-the two arrays with `(31*i+13)&255` and `(113*i+29)&255`, then repeats
-the reduction. The driver rotates the six invocations and reverses
-their order in the second half. Every result is checked against a
-separate integer sum.
+* [Byte I/O](memory.md#binary-files-and-constant-tables) accepts nested
+  relative paths and raw stdin and stdout. The [BMP filter](../examples/bmp.gy)
+  works on files or a binary pipe.
+* Stable mappings replace the 32 MiB shared allocation budget. Byte roots
+  can remain live while vectors and maps grow. The text arena has a
+  separate 32 MiB budget and each string is limited to 1 MiB.
+* `const LUT: []u8 = [0,127,255];` packs one byte per entry. Integer
+  tables and local literals share the source and token budget. Only used
+  table pages are included in the file. The old 8 KiB pool is gone.
+* Ordinary deep calls check an OS-derived stack floor. Their extension
+  storage grows by call depth and is reused by siblings. Stack exhaustion
+  reports `R004`. Use `@tailrec` for constant-space tail calls.
+* [GIR1](target-v1.md) uses the shared 512-block workspace. Immediate
+  dominators and enclosing loop headers replace single-word masks.
+  The verifier checks dominance and cross-function use without relying
+  on a bit position for each ID. Internal calls check the stack before
+  entering the callee. The former 32-function quota and cycle rejection
+  are gone. The current 4,095-operation and 4,095-value budgets remain.
 
-At one million bytes the middle half of the measurements for the first
-form was 31.520–50.856 ms in Preview 25 and 2.534–3.345 ms in Preview 26.
-The Preview 26 branch form still took only 1.417–1.815 ms over its
-middle half. These times include setup, depend on code layout and
-workload, and do not predict performance relative to C. Both forms of
-`max` now show one scheduled loop and flag 4 in `inspect --symbols`.
-That flag records the presence of a packed path. A short input can
-still run entirely in the scalar tail.
+The public language still uses fixed-size by-value arrays, a bounded
+compiler input and checked frame storage. The independent machine decoder
+continues to verify only the contracted byte ranges described in the
+[memory model](memory.md). Ordinary applications, the translator and the
+runtime are covered by tests and separate implementation checks.
 
-## Verification boundary
-
-[Binary tests](../tests/binary.py) compare every byte of valid outputs,
-exercise malformed BMPs and check collisions, empty ranges, exhausted
-storage and overlapping copies. [Loop tests](../tests/loops.py) compare
-signed extrema with an independent oracle and an unscheduled compiler,
-including all 65,536 ordered pairs of byte inputs and full-width seeds.
-
-[Mixed-module checks](../tests/unified.py) invoke the same contracted
-kernel on unaligned subviews, preserve adjacent bytes and reject invalid
-lengths before any store. The symbol extracted from the program must
-match the verified object. `@spec` and `@machine_contract` still apply
-to supported function bodies. The ordinary optimizer, descriptor adapter
-and BMP parser are outside that proof boundary.
-
-The [bootstrap policy](selfhost.md#release-transition-policy) compares
-the previous compiler and the small seed. The
-[Preview 25 report](https://github.com/SakkijarvenPolkka/GyeolNative/blob/76dd5c3102bab9d0b5752cbf0667183da73b60d3/native/docs/changes.md)
-retains the earlier measurements. The [next experiment](next.md) uses
-a small language to test the compiler interface.
+[Preview 26 changes and measurements](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.26-dev/native/docs/changes.md)

@@ -5,82 +5,80 @@
 tool 1
 
 frame entry 12 7 rbx rsi rdi r12 r13 r14 r15
-  addr rcx argc
-  addr rdx argv
-  addr r8 envp
-  imm r9 0
-  addr rax boot
-  st rax rsp 32
-  invoke iat:__wgetmainargs
+  invoke iat:GetCommandLineW
+  mov rcx rax
+  addr rdx argc
+  invoke iat:CommandLineToArgvW
   test rax
-  jne err-usage
+  je err-usage
+  putrip rax argv
   getrip rbx argc
   cmpi rbx 2
   jb err-usage
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W0
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt---help
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W1
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt---version
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W2
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-init
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W3
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-commit
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W4
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-status
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W5
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-diff
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W6
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-log
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W7
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-verify
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W8
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-show
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W9
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-restore
   getrip rcx argv
   ld rcx rcx 8
   addr rdx W10
-  invoke iat:wcscmp
+  call win:wide-different
   test rax
   je opt-export
   jmp err-usage
@@ -182,15 +180,13 @@ label repository
   invoke iat:BCryptOpenAlgorithmProvider
   test rax
   jne err-hash
-  imm rcx 1
   imm rdx 16913568
-  invoke iat:calloc
+  call win:reserve
   test rax
   je err-memory
   putrip rax previous
-  imm rcx 1
   imm rdx 16913568
-  invoke iat:calloc
+  call win:reserve
   test rax
   je err-memory
   putrip rax next
@@ -243,7 +239,7 @@ label verify
   call walk
   getrip rdx revision
   addr rcx @6
-  invoke iat:printf
+  call win:report
   jmp success
 label lookup-call
   call lookup
@@ -259,162 +255,147 @@ label export
   jmp success
 label success
   imm rcx 0
-  invoke iat:exit
+  invoke iat:ExitProcess
 end 0
 label err-usage
   imm rcx 2
   addr rdx @8
   imm r8 35
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-unsafe
   imm rcx 2
   addr rdx @9
   imm r8 48
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-read
   imm rcx 2
   addr rdx @10
   imm r8 44
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-exists
   imm rcx 2
   addr rdx @11
   imm r8 48
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-bad
   imm rcx 2
   addr rdx @12
   imm r8 49
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-limit
   imm rcx 2
   addr rdx @13
   imm r8 60
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-duplicate
   imm rcx 2
   addr rdx @14
   imm r8 19
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-empty
   imm rcx 2
   addr rdx @15
   imm r8 50
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-unknown
   imm rcx 2
   addr rdx @16
   imm r8 38
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-memory
   imm rcx 2
   addr rdx @17
   imm r8 23
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-hash
   imm rcx 2
   addr rdx @18
   imm r8 37
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-write
   imm rcx 2
   addr rdx @19
   imm r8 18
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-absent
   imm rcx 2
   addr rdx @20
   imm r8 40
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-same
   imm rcx 2
   addr rdx @21
   imm r8 16
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-out
   imm rcx 2
   addr rdx @22
   imm r8 19
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 label err-gap
   imm rcx 2
   addr rdx @23
   imm r8 28
-  invoke iat:_write
+  call win:write
   imm rcx 2
-  invoke iat:exit
+  invoke iat:ExitProcess
   int3
 
-frame raw 6 2 rbx rsi
-  mov rbx rcx
-  mov rsi rdx
-  test rsi
-  je raw-done
-  imm rcx -11
-  invoke iat:GetStdHandle
-  mov rcx rax
-  mov rdx rbx
-  mov r8 rsi
-  lea r9 rsp 56
-  imm rax 0
-  st rax rsp 32
-  invoke iat:WriteFile
-  test rax
-  je err-out
-  ld32 rax rsp 56
-  cmp rax rsi
-  jne err-out
-label raw-done
+frame raw 0 0
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
 end 1
 
 frame print-z 0 1 rbx
   mov rbx rcx
-  invoke iat:strlen
+  call byte-count
   mov rcx rbx
   mov rdx rax
   call raw
@@ -786,7 +767,7 @@ frame rev-path 0 0
   addr rcx cwd
   imm rdx 256
   addr r8 W14
-  invoke iat:_snwprintf
+  call win:path
   cmpi rax 254
   ja err-limit
   addr rax cwd
@@ -923,19 +904,19 @@ frame load-revision 10 6 rbx rsi rdi r12 r13 r14
   mov rdx rbx
   add rdx rdi
   imm r8 32
-  invoke iat:memcmp
+  call win:different
   test rax
   jne err-bad
   addr rcx parent-hash
   lea rdx rbx 40
   imm r8 32
-  invoke iat:memcmp
+  call win:different
   test rax
   jne err-bad
   addr rcx parent-hash
   addr rdx digest
   imm r8 32
-  invoke iat:memcpy
+  call win:copy
   lea rcx rbx 80
   ld rdx rbx 72
   call msg-check
@@ -977,7 +958,7 @@ frame walk 2 3 rbx rsi rdi
   addr rcx parent-hash
   imm rdx 0
   imm r8 32
-  invoke iat:memset
+  call win:fill
 label walk-next
   cmp rsi rdi
   ja walk-done
@@ -990,7 +971,7 @@ label walk-next
   ld r8 rax 16
   lea r9 rax 80
   addr rcx @24
-  invoke iat:printf
+  call win:report
 label walk-no-log
   cmpi rbx 2
   jne walk-not-export
@@ -1048,7 +1029,7 @@ label gather-reuse
   addi rdx 1168
   lea rcx rdi 16
   imm r8 512
-  invoke iat:memcpy
+  call win:copy
 label gather-name
   mov rcx rbx
   lea rdx rdi 16
@@ -1105,7 +1086,7 @@ label compare-next
   je compare-added
   lea rcx r13 16
   lea rdx rdi 16
-  invoke iat:strcmp
+  call byte-different
   test rax
   jne compare-case
   ld rcx r13 8
@@ -1116,13 +1097,13 @@ label compare-next
   ld rax rdi 0
   cmp r8 rax
   jne compare-modified
-  invoke iat:memcmp
+  call win:different
   test rax
   je compare-step
 label compare-modified
   lea rdx rdi 16
   addr rcx @25
-  invoke iat:printf
+  call win:report
   addi r15 1
   getrip rax detail
   test rax
@@ -1150,24 +1131,24 @@ label diff-scan
 label diff-print
   mov rdx r14
   addr rcx @26
-  invoke iat:printf
+  call win:report
   jmp compare-step
 label compare-added
   lea rdx rdi 16
   addr rcx @27
-  invoke iat:printf
+  call win:report
   addi r15 1
   jmp compare-step
 label compare-missing
   lea rdx rdi 16
   addr rcx @28
-  invoke iat:printf
+  call win:report
   addi r15 1
   jmp compare-step
 label compare-case
   lea rdx rdi 16
   addr rcx @25
-  invoke iat:printf
+  call win:report
   addi r15 1
   jmp compare-step
 label compare-step
@@ -1187,7 +1168,7 @@ label removed-next
   jne removed-step
   lea rdx rdi 16
   addr rcx @29
-  invoke iat:printf
+  call win:report
   addi r15 1
 label removed-step
   addi rdi 528
@@ -1217,7 +1198,7 @@ frame commit 9 3 rbx rsi rdi
   lea rcx rbx 40
   addr rdx parent-hash
   imm r8 32
-  invoke iat:memcpy
+  call win:copy
   imm rcx 2
   call arg-at
   mov rcx rax
@@ -1245,7 +1226,7 @@ frame commit 9 3 rbx rsi rdi
   add rcx rdi
   addr rdx digest
   imm r8 32
-  invoke iat:memcpy
+  call win:copy
   mov rcx rsi
   call rev-path
   mov rcx rax
@@ -1255,16 +1236,16 @@ frame commit 9 3 rbx rsi rdi
   mov rdx rsi
   ld r8 rbx 16
   addr rcx @30
-  invoke iat:printf
+  call win:report
 end 1
 
-frame unsigned 0 0
-  mov r8 rcx
-  addr rcx buffer
-  addr rdx @31
-  invoke iat:sprintf
-  addr rcx buffer
-  mov rdx rax
+frame unsigned 4 0
+  lea rdx rsp 63
+  imm r8 10
+  call win:digits
+  mov rcx rax
+  lea rdx rsp 63
+  sub rdx rax
   call raw
 end 1
 
@@ -1417,20 +1398,45 @@ label restore-path
 label lookup-end
 end 1
 
+frame byte-count 0 0
+  mov rax rcx
+label count:next
+  ld8 rdx rax 0
+  test rdx
+  je count:end
+  addi rax 1
+  jmp count:next
+label count:end
+  sub rax rcx
+end 1
+
+frame byte-different 0 0
+label difference:next
+  ld8 rax rcx 0
+  ld8 r8 rdx 0
+  sub rax r8
+  jne difference:done
+  test r8
+  je difference:done
+  addi rcx 1
+  addi rdx 1
+  jmp difference:next
+label difference:done
+end 1
+
 data
-imports 3 35
-dll bcrypt.dll 2
-api BCryptHash iat:BCryptHash
-api BCryptOpenAlgorithmProvider iat:BCryptOpenAlgorithmProvider
-dll KERNEL32.dll 20
+imports 3 26
+dll KERNEL32.dll 23
 api CloseHandle iat:CloseHandle
 api CompareStringOrdinal iat:CompareStringOrdinal
 api CreateDirectoryW iat:CreateDirectoryW
 api CreateFileW iat:CreateFileW
+api ExitProcess iat:ExitProcess
 api FindClose iat:FindClose
 api FindFirstFileW iat:FindFirstFileW
 api FindNextFileW iat:FindNextFileW
 api FlushFileBuffers iat:FlushFileBuffers
+api GetCommandLineW iat:GetCommandLineW
 api GetFileAttributesW iat:GetFileAttributesW
 api GetFileInformationByHandle iat:GetFileInformationByHandle
 api GetFileSizeEx iat:GetFileSizeEx
@@ -1441,28 +1447,20 @@ api GetSystemTimeAsFileTime iat:GetSystemTimeAsFileTime
 api MultiByteToWideChar iat:MultiByteToWideChar
 api ReadFile iat:ReadFile
 api SetFileInformationByHandle iat:SetFileInformationByHandle
+api VirtualAlloc iat:VirtualAlloc
 api WideCharToMultiByte iat:WideCharToMultiByte
 api WriteFile iat:WriteFile
-dll msvcrt.dll 13
-api __wgetmainargs iat:__wgetmainargs
-api _snwprintf iat:_snwprintf
-api _write iat:_write
-api calloc iat:calloc
-api exit iat:exit
-api memcmp iat:memcmp
-api memcpy iat:memcpy
-api memset iat:memset
-api printf iat:printf
-api sprintf iat:sprintf
-api strcmp iat:strcmp
-api strlen iat:strlen
-api wcscmp iat:wcscmp
+dll bcrypt.dll 2
+api BCryptHash iat:BCryptHash
+api BCryptOpenAlgorithmProvider iat:BCryptOpenAlgorithmProvider
+dll SHELL32.dll 1
+api CommandLineToArgvW iat:CommandLineToArgvW
 text @1 gyeol-history\200.2.0-preview.13\0a\20\20init\0a\20\20commit\20MESSAGE\20[FILE\20...]\20\20\20\20explicit\20full\20list,\20or\20reuse\20last\20list\0a\20\20status\20[FILE\20...]\20\20\20\20\20\20\20\20\20\20\20\20compare\20the\20complete\20chosen\20list\0a\20\20diff\20[FILE\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20\20first\20differing\20byte\20and\20size\0a\20\20log\20|\20verify\0a\20\20show\20REV\20FILE\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20raw\20file\20contents\20on\20stdout\0a\20\20restore\20REV\20FILE\20NEW\20\20\20\20\20\20\20\20\20create\20a\20new\20file,\20never\20overwrite\0a\20\20export\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20\20Git\20fast-import\20stream\20on\20stdout\0aPaths\20relative\20to\20this\20folder.\20No\20dot\20components,\20device\20names\20or\20reparse\20points.\0aUse\20trusted\20local\20workspaces.\20No\20automatic\20file\20discovery.\0a\00
 text @2 0.2.0-preview.13\0a\00
 text @3 GYEOL13\0a\00
 text @4 initialized\20.gyeol-history\0a\00
 text @5 clean\0a\00
-text @6 verified\20%I64u\20revisions\0a\00
+text @6 verified\20%d\20revisions\0a\00
 text @7 done\0a\00
 text @8 H001\20invalid\20arguments,\20see\20--help\0a\00
 text @9 H002\20unsafe,\20reserved\20or\20too\20long\20relative\20path\0a\00
@@ -1480,14 +1478,13 @@ text @20 H013\20run\20init\20in\20the\20project\20root\20first\0a\00
 text @21 H014\20no\20changes\0a\00
 text @22 H015\20stdout\20failed\0a\00
 text @23 H016\20non-contiguous\20history\0a\00
-text @24 r%I64u\20files=%I64u\20%s\0a\00
+text @24 r%d\20files=%d\20%s\0a\00
 text @25 M\20%s\0a\00
-text @26 \20\20byte=%I64u\20old=%I64u\20new=%I64u\0a\00
+text @26 \20\20byte=%d\20old=%d\20new=%d\0a\00
 text @27 A\20%s\0a\00
 text @28 !\20%s\0a\00
 text @29 D\20%s\0a\00
-text @30 committed\20r%I64u\20files=%I64u\0a\00
-text @31 %I64u\00
+text @30 committed\20r%d\20files=%d\0a\00
 text @32 commit\20refs/heads/gyeol-history\0amark\20:\00
 text @33 \0acommitter\20Gyeol\20Local\20<gyeol@localhost.invalid>\20\00
 text @34 \20+0000\0adata\20\00
@@ -1515,8 +1512,6 @@ wide W14 .gyeol-history\5c%08u.gyr\00
 wide W15 .gyeol-history\5c*.gyr\00
 bss argc 0
 bss argv 8
-bss envp 16
-bss boot 24
 bss previous 32
 bss next 40
 bss revision 48
