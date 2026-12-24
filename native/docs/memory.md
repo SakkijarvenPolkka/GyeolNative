@@ -230,6 +230,9 @@ fn affine(value:i64, factor:i64, bias:i64)->i64 {
 ```
 
 The contract names arguments by position. Each range is inclusive.
+To request only the result check, move the ranges before `result` in
+`@spec` and omit `@machine_contract`. The same machine decoder runs in
+either case. A range repeated across the two annotations is an error.
 Both endpoints and scalar formula literals can use the signed i64 range. With
 `@spec`, all arguments require bounds and their Cartesian product must fit
 65,536 cases. Out-of-domain inputs are rejected at ordinary Gyeol call
@@ -237,7 +240,8 @@ sites. External callers must satisfy the declaration. GYEOL_DEBUG enables
 the generated header's checks. The structural contract covers the exported
 body, including RET, and excludes both caller-side checks and ABI adapters.
 The compiler must decode the completed bytes before evaluating the cases.
-Removing a reference formula alone must preserve the generated instructions.
+With the machine contract and ranges retained, removing a reference formula
+must preserve the generated instructions.
 The optional `max_instructions` counts every instruction through RET.
 Signed `min` and `max` use a compare and a conditional move. The decoder
 checks the operands and ordering and counts both instructions.

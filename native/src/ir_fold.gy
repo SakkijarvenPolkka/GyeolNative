@@ -23,7 +23,7 @@ fn ir_evaluate(op:i64, x:i64, y:i64)->i64 {
     if op == IR_NEG { return -x; }
     if op == IR_INVERT { return ~x; }
     if op == IR_NOT { return x ^ 1; }
-    if op == IR_TO_U8 { return x & 255; }
+    if op == IR_TO_U8 || op == IR_CHECK_U8 { return x & 255; }
     if op == IR_TO_I64 || op == IR_BITS || op == IR_FROMBITS { return x; }
     if (op == IR_EQ && x == y) || (op == IR_NE && x != y) ||
        (op == IR_LT && x < y) || (op == IR_LE && x <= y) ||
@@ -40,6 +40,8 @@ fn ir_fold_value(id:i64,q:IRInst)->bool {
     if op == IR_SQRT || op == IR_TO_F64 || (q.ty == K_F64 && op != IR_BITS) { return false; }
     let a:IRConst = ir_known(q.left);
     if a.known == 0 { return false; }
+    // A failed conversion traps only when execution reaches this block.
+    if op == IR_CHECK_U8 && (a.value < 0 || a.value > 255) { return false; }
     let b:IRConst = ir_known(q.right);
     if q.right != 0 && b.known == 0 { return false; }
     if (op == IR_DIV || op == IR_REM) && b.value == 0 { return false; }

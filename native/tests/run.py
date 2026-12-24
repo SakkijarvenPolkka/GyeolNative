@@ -52,6 +52,7 @@ def main():
     vocab=['--vocab',args.vocab.resolve()] if args.vocab else []
     if not vocab: skipped.append('sourceTokenCounts')
     execute('tokens','bench/tokens.py',*vocab)
+    execute('frontends','bench/frontends.py',*vocab)
     for name,path,script,opts in [('previous',args.previous,'tests/targets.py',['--previous']),
                                   ('stable',args.stable,'tests/targets.py',['--stable']),
                                   ('preFix',args.pre_fix,'tests/reproduction.py',[]),

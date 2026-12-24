@@ -308,7 +308,11 @@ fn gx_instruction(i:i64,q:IRInst)->i64 {
         if q.right != 0 { _ = gx_load(q.right,10); }
         if op == IR_FREE { return gx_release(site); }
         if op == IR_ST { return gx_memory(q,site); }
-        if op == IR_LD { _ = gx_memory(q,site); }
+        if op == IR_CHECK_U8 {
+            // Unsigned <= rejects negative words and large positive values.
+            _ = x64_alu(7,0,255);
+            _ = gx_trap_unless(6,GX_BYTE_FAULT,site);
+        } else if op == IR_LD { _ = gx_memory(q,site); }
         else if op == IR_ALLOC { _ = gx_allocate(site); }
         else { _ = x64_select(q,0,10,0,site); }
     }
@@ -338,7 +342,7 @@ fn gx_frame(id:i64,f:GirFn)->i64 {
     while i < ir_block_info(f.limit-1).end {
         let q:IRInst = ir_node(i);
         let op:i64 = q.op;
-        if op == IR_CALL || op == IR_LD || op == IR_ST { if need < 32 { need = 32; } }
+        if op == IR_CALL || op == IR_LD || op == IR_ST || op == IR_CHECK_U8 { if need < 32 { need = 32; } }
         if op == IR_ALLOC || op == IR_FREE || (op == IR_CALL && q.data < 0) { need = 64; }
         if (op == IR_DIV || op == IR_REM) && q.ty == IR_I64 && need < 32 {
             let divisor:IRValue = ir_value_info(q.right);
@@ -422,11 +426,11 @@ fn gir_generate()->i64 {
     x = put(C_ARTIFACT_BYTES,length);
     return 0;
 }
-fn gir_compile(format:i64)->i64 {
+fn gir_compile(format:i64,first:i64)->i64 {
     if format == 0 || (get(C_UNIT_COUNT) != 0 && get(C_GIR_INPUT_END) == 0) || get(C_QUERY_MODE) > 1 || get(C_HOST_KIND) != 0 {
         return fault(349,0);
     }
-    var status:i64 = gir_decode(format);
+    var status:i64 = gir_decode(format,first);
     if status < 0 { return status; }
     status = gir_verify();
     if status < 0 { return status; }

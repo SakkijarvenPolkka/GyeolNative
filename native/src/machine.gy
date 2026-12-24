@@ -21,6 +21,11 @@ fn kernel_mode(at:i64)->i64 {
 
 // Stable bits for the original fields, independent of new word IDs.
 const CONTRACT_INSTRUCTIONS = 8;
+const CONTRACT_SPEC_ONLY = 512;
+fn export_fields(row:i64)->bool {
+    let flags:i64 = get(row+OBJ_MASK);
+    return flags == CONTRACT_SPEC_ONLY || (flags & 3) == 3;
+}
 fn contract_field(t:i64)->i64 {
     if tk(t) != 1 { return -1; }
     let at:i64 = pos(t);
@@ -29,11 +34,7 @@ fn contract_field(t:i64)->i64 {
        ascii_key(at+8,end) == KEY_ructions { return CONTRACT_INSTRUCTIONS; }
     return word_range(t,68,75)-68;
 }
-fn read_contract()->i64 {
-    let start:i64 = here();
-    if !word_is(start, 67) { return fail_at(323, start); }
-    _ = advance();
-    if !take(123) { return fail_at(323, here()); }
+fn contract_defaults()->i64 {
     _ = put(C_LIMIT_INSTRUCTIONS,9223372036854775807);
     _ = put(C_CONTRACT_BYTES, 65536);
     _ = put(C_CONTRACT_SIMD, 0);
@@ -43,6 +44,13 @@ fn read_contract()->i64 {
     _ = put(C_ALLOW_HEAP,0);
     _ = put(C_ALLOW_CALLS,0);
     _ = put(C_ALLOW_SPILL,0);
+    return 0;
+}
+fn read_contract()->i64 {
+    let start:i64 = here();
+    if !word_is(start, 67) { return fail_at(323, start); }
+    _ = advance();
+    if !take(123) { return fail_at(323, here()); }
     if kind() == 125 { return fail_at(323, here()); }
     while !take(125) {
         if get(C_KERNEL_INPUT) != 0 && obj_range_index(here()) >= 0 {
@@ -244,14 +252,23 @@ fn module_contract(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     _ = put(C_ACTIVE_FN,id);
     _ = put(C_KERNEL_INPUT,1);
-    if spec_name(here()+1) {
+    _ = contract_defaults();
+    var contract:i64 = here()+1;
+    if spec_name(contract) {
         let before:i64 = sp_clause(row);
         if before < 0 { return before; }
     }
-    if !take(64) { return fail_at(323,here()); }
-    let contract:i64 = here();
-    let c:i64 = read_contract();
-    if c < 0 { return c; }
+    if get(row+SP_TOKEN) != 0 && kind() != 64 {
+        // A reference alone requests no additional machine limits. The
+        // independent decoder and the existing symbol profile still apply.
+        _ = put(C_CONTRACT_FLAGS,CONTRACT_SPEC_ONLY);
+        _ = put(C_LIMIT_BRANCHES,get(C_CONTRACT_BYTES));
+    } else {
+        if !take(64) { return fail_at(323,here()); }
+        contract = here();
+        let c:i64 = read_contract();
+        if c < 0 { return c; }
+    }
     _ = put(C_KERNEL_INPUT,0);
     _ = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
     _ = put(row+OBJ_OP_LIMIT,get(C_LIMIT_INSTRUCTIONS));
@@ -283,7 +300,7 @@ fn module_kernel(id:i64)->i64 {
     if ranges >= (1 << count) { return fail_at(353,at); }
     if ty == K_BYTE_STATUS {
         if count != 2 || get(base+5) != K_MUT_BYTES || get(base+7) != K_BYTE_COUNT { return fail_at(354,at); }
-        if (get(row+OBJ_MASK) & 3) != 3 { return fail_at(323,get(base+15)); }
+        if !export_fields(row) { return fail_at(323,get(base+15)); }
         if ranges != 0 { return fail_at(353,at); }
     } else {
         if ty != OBJ_VEC && ty != 6 && (ty != OBJ_REG || (count != 2 && get(row+SP_STYLE) != SP_RESULT)) { return fail_at(320,at); }
@@ -370,7 +387,9 @@ fn obj_verify(id:i64)->i64 {
     _ = put(C_LIMIT_INSTRUCTIONS,get(row+OBJ_OP_LIMIT));
     _ = put(C_LIMIT_BRANCHES,get(row+OBJ_JUMPS));
     _ = put(C_CONTRACT_SIMD,get(row+OBJ_SIMD));
-    _ = put(C_CONTRACT_FLAGS,get(row+OBJ_MASK));
+    var flags:i64 = get(row+OBJ_MASK);
+    if flags == CONTRACT_SPEC_ONLY { flags = 0; }
+    _ = put(C_CONTRACT_FLAGS,flags);
     // The export profile is stricter than a permissive bound. There are
     // no stack, heap or external-call operations in either instruction set.
     _ = put(C_LIMIT_STACK,0);
@@ -400,7 +419,7 @@ fn module_sections()->i64 {
         let id:i64 = export_id(i);
         if object_output() {
             if !obj_identifier(get(signature(id))) { return fail_at(351,get(signature(id))); }
-            if (get(obj_meta(id)+OBJ_MASK) & 3) != 3 { return fail_at(323,get(signature(id)+15)); }
+            if !export_fields(obj_meta(id)) { return fail_at(323,get(signature(id)+15)); }
         }
         let lowered:i64 = lower_section(id);
         if lowered < 0 { return lowered; }

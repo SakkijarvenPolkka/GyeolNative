@@ -389,17 +389,19 @@ fn parse_program() -> i64 {
     if get(C_ARTIFACT_MODE) == 6 { return hs_tool(); }
     if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
     let format:i64 = gir_format();
-    if format == 1 && get(C_UNIT_COUNT) > 1 && get(C_HOST_KIND) == 0 && get(C_ARTIFACT_MODE) == 0 {
-        // The first source supplies the entry point. Parse every remaining
-        // declaration once and verify all contracts before resolving calls.
-        _ = put(C_GIR_INPUT_END,get(file_cell(2)));
-        let checked:i64 = gy_module();
-        if checked < 0 { return checked; }
-        return gir_compile(format);
+    var first:i64 = 4;
+    if format == 1 && get(C_HOST_KIND) == 0 {
+        first = gir_entry();
+        if first < 0 { return first; }
+        if get(C_GIR_INPUT_END) != 0 {
+            let checked:i64 = gy_module();
+            if checked < 0 { return checked; }
+            return gir_compile(format,first);
+        }
     }
     if format != 0 || (get(C_ARTIFACT_MODE) != 0 && !object_output()) {
         if object_output() { return fault(350,0); }
-        return gir_compile(format);
+        return gir_compile(format,first);
     }
     return gy_module();
 }

@@ -1,4 +1,4 @@
-# 결 / Gyeol 0.2.0-preview.28-dev · GPT
+# 결 / Gyeol 0.2.0-preview.29-dev · GPT
 
 Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -71,9 +71,9 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - f64 uses nearest-even binary64 with gradual underflow and IEEE operations + - * / and sqrt_f64. Use 2.0 or 2e0. No implicit integer conversion. Infinity or NaN can result from arithmetic, including division by zero. NaN compares unequal even to itself. All ordered comparisons involving NaN are false. Literal overflow gives S110.
 - to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.
 - For fixed arrays, T is one scalar or nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.
-- Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable requirement rejects every artifact. Execution time is measured separately.
+- Use @spec alone for a reference computation on a supported scalar or buffer function. Add @machine_contract for explicit resource limits. The verifier still decodes the complete exported symbol. A failed or undecidable requirement rejects every artifact.
 - bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023.
-- GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked stack space. Compiled image offsets, host command lines, register allocation and stack space still constrain programs. See docs/target-v1.md.
+- GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked stack space. Compiled image offsets, host command lines, register allocation and stack space still constrain programs. See docs/target-v1.md. The frontend uses check_u8 for byte stores. A value outside 0..255 traps with R007 when reached. Explicit GIR1 to_u8 keeps the low byte.
 - Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header.
 
 ## CLI
@@ -118,7 +118,7 @@ Windows output uses .exe. Never overwrite a build destination. Run rebuild from 
 context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.
 inspect reports machine byte intervals after a successful check. The offsetBasis identifies the executable or relocatable object. A module without main reports object offsets for exported symbols and no body interval for unexported helpers. reservedWords and finalReserved count the emitted frame extension in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals frameLimit minus validationPeak.
 query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.
-Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments.
+Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can also embed checked declarations after its records using a link byte count. Use check, build, object, header or proof. GIB1 has numeric calls only.
 
 ## Spans
 
@@ -190,7 +190,8 @@ invocation = [moduleName,"."], name, "(", [expr,{",",expr}], ")" ;
 array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
 contract = "@machine_contract","{",field,{ [","],field },[","],"}" ;
-field = name,":",(uint | name | "true" | "false") | ("range0" | "range1" | "range2" | "range3"),":",bound,bound ;
+field = name,":",(uint | name | "true" | "false") | inputRange ;
+inputRange = ("range0" | "range1" | "range2" | "range3"),":",bound,bound ;
 kernel = ("kernel" | "simd"), ("u16x8","{",{"let",name,[":","u16x8"],"=",expr,";"},"return",expr,";","}" | "u32","{","return",expr,";","}") | "asm",lane,"{",{instruction},"ret",[";"],"}" | "machine","x86_64","{",{hexbyte},"C3","}" ;
 lane = "u16x8" | "u32" ;
 instruction = name,name,",",(name | uint),(";" | newline) ;
@@ -230,7 +231,7 @@ Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `
 ## Export grammar
 
 ~~~ebnf
-contracts = [spec],contract | contract,spec ;
+contracts = spec,[contract] | contract,[spec] ;
 export = contracts,"fn",name,"(",[exportParam,{",",exportParam}],")","->",exportType,"{",(mapKernel | kernel | bytesKernel | scalarBody),"}" ;
 exportParam = name,{",",name},":",exportType ;
 exportType = "i64" | "u32" | "u16x8" | "[","i64",";","8","]" | "*","mut","u8" | "usize" | "i32" ;
@@ -240,7 +241,7 @@ layout = "u8" | "u8x2" | "u8x4" | "u16" | "u16x2" | "u16x4" | "i16" | "i16x2" | 
 bytesKernel = "asm","bytes","{",["init","{",{instruction},"}"],"loop",uint,"{",{byteOp},"}",{"loop",uint,"{",{byteOp},"}"},"ret",";","}" ;
 byteOp = instruction | "ld",width,name,",",name,",",uint,";" | "st",width,name,",",uint,",",name,";" ;
 width = "u8" | "u16" | "u32" | "v128" ;
-spec = "@spec","{",("result",":",formula | "layout",":",laneSpec),"}" ;
+spec = "@spec","{",({inputRange,[","]},"result",":",formula | "layout",":",laneSpec),"}" ;
 laneSpec = layout,["budget",":",("8" | "16" | "24")],("each",":",formula | "lanes",":","[",formula,{",",formula},"]") | "rgba8","rgb",":",formula,"alpha",":",formula | "pcm16","sample",":",formula ;
 formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | bound | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor"),"(",formula,",",formula,")" ;
 ~~~
@@ -404,7 +405,7 @@ text_count(s: str, part: str) -> i64
 ~~~json
 {
   "ordinaryFunctions": "Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using + - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry points use the same checked bytes.",
-  "scalarSpec": "@spec { result: add(mul(x0,x1),x2) } uses input positions. Each rangeN in @machine_contract has inclusive signed i64 endpoints. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
+  "scalarSpec": "@spec { result: add(mul(x0,x1),x2) } uses input positions. Declare each inclusive signed i64 rangeN once, before result in @spec or in @machine_contract. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
   "expressionKernels": "One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.",
   "mapOperations": "Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be resolved without spilling reports S325.",
   "arithmeticSpec": "Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.",

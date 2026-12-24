@@ -60,10 +60,14 @@ checks the entire source before selecting exports. The application needs
 a main function. The object, header and proof commands require at least
 one contracted symbol and exclude ordinary helpers and the entry point.
 Use nonreserved ASCII C names for exports. The gyeol_ prefix is reserved
-for header helpers. Every contract must include target
-x86_64 and max_bytes. Stack and branch limits default to zero. Operations
-outside the restricted profile are always rejected, even if a budget
-would otherwise allow them.
+for header helpers. An explicit `@machine_contract` for export must
+include `target: x86_64` and `max_bytes`. Its stack and branch limits
+default to zero. With `@spec` alone the compiler still decodes the
+symbol and checks the selected scalar or slice profile. The proof
+reports measured resources and omits undeclared machine limits.
+Operations outside the profile are always rejected.
+A [linked GIR entry](target-v1.md#embedded-declarations) can supply
+the checked definitions in the same input.
 
 Register functions use one to four matching u16x8 arguments and a u16x8
 result, mapped to __m128i in the generated header. Legacy [i64;8] and
@@ -85,9 +89,21 @@ operators are addition, subtraction, multiplication, bitwise AND/OR/XOR,
 unary minus, complement, signed `min` and `max`. A user call, branch, division or unsafe
 operation fails this profile even when its result is unused.
 
-A scalar `@spec { result: add(x0,x1) }` uses zero-based argument positions.
-Use inclusive signed i64 endpoints for each `rangeN`. Scalar result
-formulas allow signed i64 constants.
+A scalar reference uses zero-based argument positions. For example,
+this standalone declaration compares an interval width with the
+magnitude of the signed difference.
+
+~~~gy
+@spec { range0: 0 255 range1: 0 255 result: sub(max(x0,x1),min(x0,x1)) }
+fn distance(a:i64,b:i64)->i64 {
+    let d = a - b;
+    return max(d,-d);
+}
+~~~
+
+Give each `rangeN` once, before `result` in `@spec` or in the optional
+`@machine_contract`. Both annotation orders work. Endpoints are inclusive
+signed i64 values. Scalar result formulas allow signed i64 constants.
 The product of the range widths may be at most 65,536. The compiler
 evaluates that exact Cartesian product by decoding the final x86-64 bytes.
 Reference intermediates and results must fit signed 64 bits. Overflow and
@@ -143,9 +159,12 @@ The store moves the low word back through EAX and writes AX only.
 
 ## Optional arithmetic contract
 
-A single `@spec` can precede or follow `@machine_contract` on a slice.
-The implementation and reference are separate. Removing the annotation
-leaves the code and header of a successful export unchanged.
+A slice accepts `@spec` alone, before `@machine_contract` or after it.
+The [BMP filter](../examples/bmp.gy) specifies the weighted color
+formula and preservation of the fourth channel independently of the
+shuffle, multiply and packing operations in its implementation. When
+a machine contract remains, removing the reference leaves the code
+and header of a successful export unchanged.
 
 ~~~text
 @spec { layout: rgba8 rgb: div(add(mul(c,a),127),255) alpha: a }

@@ -507,6 +507,31 @@ end
     reject(unit(1,'imm i64 2 -1\nalloc ptr 3 2\nret i64 1'),'S347')
     compile_ir(unit(1,'imm i64 2 4294967299\nalloc ptr 3 2\nimm i64 4 4294967298\nimm u8 5 42\nst u8 3 4 5\nld u8 6 3 4\nfree ptr 3\nto_i64 u8 7 6\nret i64 7'),True)
     if not win: result(42,0)
+    # Numeric and binary readers must agree on checked conversions.
+    for op in ('check_u8','to_u8'):
+        compile_ir(unit(1,f'at 1 18 22\n{op} i64 2 1\nto_i64 u8 3 2\nret i64 3'),True)
+        for x in (MIN,-1,0,1,255,256,300,MAX):
+            if op=='check_u8' and not 0<=x<=255:trap('R007 1001:18:22',x)
+            else:result(x&255,x)
+    reject(unit(1,'check_u8 f64 2 1\nret i64 1'),'S345')
+    reject(unit(1,'check_u8 i64 2 1\nret i64 2'),'S345')
+    # The checked operand does not depend on the loop index. Its trap
+    # must not move to the preheader, even if the value is unused.
+    compile_ir(unit(2,'''imm i64 3 0
+imm i64 4 1
+jmp 1 1 1
+loop 1 3 1 5 i64
+br i64 5 2 0 3 0
+bb 2 0
+at 1 5 6
+check_u8 i64 6 2
+sub i64 7 5 4
+jmp 1 1 7
+bb 3 0
+ret i64 3'''),True)
+    result(0,0,-1)
+    result(0,10,255)
+    trap('R007 1001:5:6',1,256)
     # Known 42 leaf, with no stack frame, no external assembler and no data BSS.
     leaf=unit(0,'imm i64 1 42\nret i64 1')
     compile_ir(leaf,True)
@@ -531,6 +556,6 @@ end
     if win: check(run(cc,'run',src,'100').stdout.strip()==b'4950','local run')
     for bad in [(),('1','2'),('+',),('123x',),('9223372036854775808',),('-9223372036854775809',)]:
         trap('R002',*bad)
-    expected=set('free imm rol ror add sub mul div rem and or xor not shl sar shr eq ne lt le gt ge to_f64 to_i64 to_u8 bits frombits alloc ld st call jmp br ret neg sqrt'.split())
+    expected=set('free check_u8 imm rol ror add sub mul div rem and or xor not shl sar shr eq ne lt le gt ge to_f64 to_i64 to_u8 bits frombits alloc ld st call jmp br ret neg sqrt'.split())
     check(expected<=seen,sorted(expected-seen))
 print(json.dumps(dict(passed=passed,executions=executions,programs=serial,ops=len(expected))))

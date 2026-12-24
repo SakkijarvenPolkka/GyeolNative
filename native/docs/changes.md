@@ -1,110 +1,150 @@
-# Preview 28 · A compiler that calls checked code
+# Preview 29 · A checked function in one source file
 
-The [translator](../examples/frontend.gy) reads a small integer language
-and emits GIR1. [The sample program](../examples/brightness.txt) builds a
-byte ramp, adjusts its brightness and sums the result. The operation
-`adjust` lives in [brightness.gy](../examples/brightness.gy). The caller
-names the function and the Gyeol compiler verifies its contract before
-linking it into the executable.
+[contrast.txt](../examples/contrast.txt) finds the largest absolute
+difference between adjacent bytes of a nonnegative integer. Its
+[translator](../examples/frontend.gy) is written in public Gyeol.
+Both operating systems run the translator and the final program without
+a separate language runtime.
+
+~~~text
+fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
+    let d = a - b;
+    return max(d,-d);
+}
+~~~
+
+The reference gives the width of the interval between the inputs. The
+implementation computes the magnitude of a signed difference. Inside
+the main loop, `if gap > best { best = gap; }` updates the running maximum.
+The proof covers `distance`. The [execution tests](../tests/frontend.py)
+cover the loop and its calls.
 
 ## Try the complete path
 
-Run from `native/` with a matching build. Use fresh output names.
-The last command prints `32640` for zero adjustment. With an adjustment
-of `1` the sum is `32895`. The last byte saturates at 255.
+Run from `native` with a matching platform archive and fresh output names.
 
 ~~~sh
 ./build/gyeol-linux-x64 build examples/frontend.gy -o build/translate
-./build/translate examples/brightness.txt build/ramp.gir
-./build/gyeol-linux-x64 build-many -o build/ramp build/ramp.gir examples/brightness.gy
-./build/ramp 0
+./build/translate examples/contrast.txt build/contrast.gir
+./build/gyeol-linux-x64 proof build/contrast.gir -o build/contrast.json
+./build/gyeol-linux-x64 build build/contrast.gir -o build/contrast
+./build/contrast 10752
 ~~~
 
 ~~~powershell
 .\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
-.\build\translate.exe examples/brightness.txt build/ramp.gir
-.\build\gyeol.exe build-many -o build\ramp.exe build\ramp.gir examples\brightness.gy
-.\build\ramp.exe 0
+.\build\translate.exe examples/contrast.txt build/contrast.gir
+.\build\gyeol.exe proof build\contrast.gir -o build\contrast.json
+.\build\gyeol.exe build build\contrast.gir -o build\contrast.exe
+.\build\contrast.exe 10752
 ~~~
 
-For a counterexample, work on a copy of `brightness.gy`. Replace
-`value+delta` with `value-delta` while keeping the contract intact.
-The build fails with S324. To test a resource failure, restore the sum
-and change `max_instructions` from 10 to 8. The current body needs nine
-instructions. To see an input error, run the original program with
-`128`. R008 refers to the `adjust` call in the original input.
+The last line prints `42`. The input is `0x2A00` and its two bytes are
+42 and 0. Input `65280` gives 255. A negative input returns −1.
 
-## What is checked
+The translator creates a single [text GIR1 entry](target-v1.md#embedded-declarations).
+The Gyeol compiler checks the contracts during `check`, `proof` and `build`.
+Inspect `exports[0]` in `contrast.json`. The decoder compares the function
+bytes with the reference on all 256 × 256 input pairs. A successful
+translation alone does not establish the result.
 
-* The reference covers all 256 possible bytes and all signed adjustments
-  from −128 through 127. The independent decoder checks the emitted
-  symbol, including the signed comparisons and conditional moves for
-  `min` and `max`. Each instruction counts toward the budget. Range
-  endpoints and scalar formula literals now accept signed i64 values.
-  [Clamp offset](../examples/clamp_offset.gy) crosses 2³².
-* The arithmetic domain of a scalar contract still has at most 65,536
-  tuples. Excess work, unknown instructions and invalid reference
-  arithmetic fail closed. A symbol proof excludes the caller, translator,
-  compiler and runtime. [Contract details](kernel-abi.md) explain the
-  evidence and the obligations of an external caller.
-* [The BMP filter](../examples/bmp.gy) sends 32-bit BGRX data through
-  a checked `u8x4` kernel after validating the image. Its lane formulas
-  cover all 24 color bits and preserve the fourth byte. The 24-bit
-  path processes each unpadded row separately. [Image tests](../tests/binary.py)
-  compare the complete file, including metadata, padding and trailing data.
+* Change `a - b` in a copy to `a + b`. Translate again. The compiler
+  rejects the result with S324 and the first counterexample `[1, 1]`.
+  The expected value is 0 and the actual value is 2.
+* Change the first range to `0..256`. The 65,792 pairs exceed the
+  verification budget. The compiler reports `spec_budget` and produces
+  no executable. It never substitutes sampling for an exhaustive check.
+* An input outside a proved domain traps with R008 at the original call
+  site. The reference, choice of domain and surrounding control flow
+  still require review.
 
-## Language and tool behavior
+## Writing a program
 
-Helpers can borrow `vec[T]`, `map[K,T]` and `builder` parameters.
-A `mut` parameter needs exclusive access during the call. The
-[borrowing rules](memory.md#borrowing-collections-and-builders) prevent
-a callee from returning or storing an owner. The translator splits scanning,
-declaration collection, block layout, expression parsing and emission
-across functions. `bytes_text(view)` validates and snapshots a token
-without rebuilding it one scalar at a time.
+Each function accepts zero or more signed i64 arguments and returns one
+i64. The entry is `main`. Define functions in any order, including mutual
+recursion. Use ASCII names and decimal integer literals. A `//` comment
+runs to the end of its line. The translator reports half-open byte spans
+in the source. No name can shadow a visible binding.
 
-`eprint(value)` writes one line to standard error. `exit(status)`
-terminates with a code from 0 through 255. Other codes raise R026.
-The translator and BMP filter use status 2 for invalid usage, malformed
-input and destination collisions. Expected errors no longer add assertion
-diagnostics. A rejected binary stream leaves stdout empty.
+* `let` names an immutable value. Use `var` and assignment to update a word.
+  `if`, `else if`, `else` and `while` take braced blocks. Each arm has
+  its own local bindings. Every live path must return. Statements after an
+  unconditional return are rejected.
+* From low to high, precedence is `||`, `&&`, equality (`==` and `!=`),
+  ordered comparisons (`<`, `<=`, `>` and `>=`), addition and subtraction,
+  multiplication, division and remainder, then prefix `!` and `-`.
+  Use parentheses for grouping. Nonzero is true. Comparisons and logical
+  operations yield 0 or 1. The right operand of `&&` or `||` runs only
+  when necessary. For example, `x == 0 || 100 / x > 2` never divides by zero.
+* `let b = bytes(n);` creates a zero-filled local buffer. Read with `b[i]`
+  and write with `b[i] = value;`. Each executed write checks 0 through 255.
+  A value such as 300 produces R007 at the assignment. The low-level
+  `to_u8` conversion still permits explicit truncation. Each buffer is
+  released on scope exit, including early returns.
+* A checked definition declares one to three inclusive signed ranges,
+  followed by `@spec` and a result expression. It can use immutable
+  bindings, a final return, `+`, `-`, `*`, unary minus, `min` and `max`.
+  A reference may also use `/` and `%`. Names in the reference are the
+  parameters. A program with inline checks reserves `min` and `max` as
+  function names. The ordinary entry and its loops remain outside the
+  straight-line profile. For a separate machine budget or a pre-existing
+  checked symbol, [use an external declaration](../examples/brightness.txt)
+  and `build-many` with the [corresponding Gyeol unit](../examples/brightness.gy).
 
-## The example language
+The translator uses explicit stacks for expressions and control flow.
+Branches pass the changed values of live variables as block arguments.
+An arm that returned contributes no edge. Short-circuit operands occupy
+different blocks, so a skipped computation cannot raise a runtime trap.
+Both arms still undergo name, type and static memory checks.
 
-Write `fn main(...)` and optional helper functions in any order. All
-arguments and results are signed words. Recursion and mutual recursion
-are supported. `let` declares a binding and `var` permits later assignment.
-Use nested `while` loops, returning guards of the form
-`if condition { return value; }` and a final return. Comparisons yield
-zero or one. Expressions support calls, parentheses, signed decimal
-integers, unary minus, `+`, `-`, `*`, `/`, `%`, `<` and `>`.
-Use ASCII identifiers. Line comments start with `//`.
+## Independent references
 
-Declare a zero-initialized buffer with `let a=bytes(n);`. Read or write
-`a[i]`. Stores keep the low eight bits, following the explicit GIR1
-conversion. Direct Gyeol byte-view stores instead check 0 through 255.
-The translator releases buffers at scope exit and before returning.
-`use adjust(value,delta);` declares an imported word operation. The
-link step resolves it against a contracted Gyeol definition. A malformed
-translation can fail in the frontend or in the independent GIR verifier.
+In Gyeol itself, `@spec` works alone for a supported scalar or buffer
+function. Declare each scalar range once before `result` or in a separate
+`@machine_contract`. An explicit machine contract can still limit bytes,
+branches and instructions. A standalone proof reports actual instruction
+counts without inventing user limits. [Supported signatures and arithmetic](kernel-abi.md)
+still apply. A scalar formula has at most 32 terms in postfix form and
+nesting depth at most 12. Its intermediates must fit signed i64.
 
-## Scale and remaining limits
+For a buffer example, [the BMP filter](../examples/bmp.gy) specifies
+`(29B + 150G + 77R + 128) / 256` and preservation of the fourth byte.
+Its implementation uses SIMD shuffles, word operations and packing.
+The verifier checks all 24 color bits for the channel calculation.
+[Separate tests](../tests/binary.py) exercise the parser, row padding,
+file handling and the 24-bit fallback.
 
-* [The execution tests](../tests/frontend.py) translate 30,000 chained
-  bindings and 640 guards in 30,643 lines without comment padding. The
-  4,342,304-byte input produces 5,139,596 bytes of GIR. Another input
-  has 40 MiB of leading comment data and 1,026 functions. It tests large
-  offsets. Text and packed GIR must produce identical executables.
-* [GIR1](target-v1.md) grows block, instruction, argument and value tables
-  from the input. Internal calls and block transfers can carry more than
-  four values. The [GIR tests](../tests/gir.py) exercise 1,025 arguments,
-  large frames and stale allocation handles.
-* Dynamic text storage uses OS mappings. A string has 32-bit byte and
-  scalar lengths. Read-only literals and tables share paged image storage.
-  Source files, line positions, executable offsets, ordinary Gyeol frame
-  storage and the OS still have [specific limits](selfhost.md#source-and-image-storage).
+## What the token counts measure
 
-These checks measure correctness and scale. Model reasoning tokens and
-success rates on matched tasks remain unmeasured.
+[Six paired programs](../bench/frontends.py) use the same tasks, inputs
+and expected outputs. Both paths run on each of the 39 input tuples.
+The checked pair also has identical proved bytes, ranges and case count.
+We count complete source with `o200k_base`, including the declarations
+and both implementations of the checked function. The example's opening
+comment is omitted. The generated GIR and build commands are excluded.
 
-[Preview 27 notes](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.27-dev/native/docs/changes.md)
+| Task | Direct Gyeol | Translated language |
+| --- | ---: | ---: |
+| Greatest common divisor | 46 | 42 |
+| Prime sieve | 76 | 82 |
+| Collatz steps | 59 | 60 |
+| Longest run of one bits | 72 | 73 |
+| Leap year | 38 | 36 |
+| Checked adjacent distance | 152 | 133 |
+| **Total** | **443** | **426** |
+
+The checked example accounts for a 19-token reduction. The other five
+programs use 291 and 293 tokens respectively. These totals describe the
+selected source files. There were no model generation trials. Reasoning
+tokens, retries and model success rates remain unknown.
+
+With the optional tools installed, run the command below. Supply a local
+vocabulary file or omit `--vocab PATH` to run just the correctness checks.
+The tool verifies the vocabulary digest and records the source hashes.
+
+~~~sh
+python3 -I -B -S bench/frontends.py --vocab PATH --save build/pairs.json
+~~~
+
+[Bootstrap from Preview 28](selfhost.md#release-transition-policy) ·
+[Preview 28 changes](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.28-dev/native/docs/changes.md)

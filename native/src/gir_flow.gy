@@ -115,7 +115,7 @@ fn gir_line(block:i64)->i64 {
         _ = put(C_GIR_SITE,gir_next());
         op = gir_word(G_KEY);
     }
-    if op < IR_CONST || (op > IR_SQRT && op != IR_FREE) { return gir_problem(346); }
+    if op < IR_CONST || (op > IR_SQRT && (op < IR_FREE || op > IR_CHECK_U8)) { return gir_problem(346); }
     let status:i64 = gir_insn(op,block);
     if file != 0 {
         let first:i64 = get(C_GIR_SITE);
@@ -187,8 +187,8 @@ fn gir_read_function()->i64 {
     }
     return 0;
 }
-fn gir_decode(format:i64)->i64 {
-    _ = gir_begin(format);
+fn gir_decode(format:i64,first:i64)->i64 {
+    _ = gir_begin(format,first);
     while peek(gir_next()) >= 0 && (get(C_GIR_INPUT_END) == 0 || gir_next() < get(C_GIR_INPUT_END)) {
         _ = put(C_GIR_SITE,gir_next());
         if gir_word(G_KEY) != G_FN { return gir_problem(343); }
@@ -198,6 +198,6 @@ fn gir_decode(format:i64)->i64 {
     if get(C_GIR_FUNCTIONS) == 0 || get(C_GIR_ERROR) != 0 || get(C_H_BAD) != 0 { return gir_problem(343); }
     if get(C_ARTIFACT_MODE) == 2 { _ = hs_b(10); }
     if get(C_H_BAD) != 0 { return gir_problem(343); }
-    _ = put(C_ARTIFACT_BYTES,get(C_H_OUT));
+    if get(C_ARTIFACT_MODE) < 3 { _ = put(C_ARTIFACT_BYTES,get(C_H_OUT)); }
     return 0;
 }

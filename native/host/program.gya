@@ -1,6 +1,6 @@
 # Shared CLI text. > joins literal lines. | emits a newline.
 line spec-json spec-json-end
->{"name":"Gyeol","version":"0.2.0-preview.28-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N
+>{"name":"Gyeol","version":"0.2.0-preview.29-dev","schema":1,"targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N
 >]",
 >"[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
 >"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)","vec[T], map[K,T], builder (borrow parameters, optional mut)"],"grammar":["program =
@@ -17,7 +17,8 @@ line spec-json spec-json-end
 > name, \"(\", [expr,{\",\",expr}], \")\" ;","array = \"[\", [expr, ({\",\",expr} | \";\",uint)], \"]\" ;",
 >"binop = \"||\" | \"&&\" | \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" | \"|\" | \"^\" | \"&\" | \"<<\" | \">>\" | \">>>\" | \"+\" | \"-\" | \"*\" |
 > \"/\" | \"%\" ;","contract = \"@machine_contract\",\"{\",field,{ [\",\"],field },[\",\"],\"}\" ;","field = name,\":\",
->(uint | name | \"true\" | \"false\") | (\"range0\" | \"range1\" | \"range2\" | \"range3\"),\":\",bound,bound ;","kernel = (\"kernel\" | \"simd\"), (\"u16x8\",
+>(uint | name | \"true\" | \"false\") | inputRange ;","inputRange = (\"range0\" | \"range1\" | \"range2\" | \"range3\"),\":\",bound,bound ;","kernel = (\"ke
+>rnel\" | \"simd\"), (\"u16x8\",
 >\"{\",{\"let\",name,[\":\",\"u16x8\"],\"=\",expr,\";\"},\"return\",expr,\";\",\"}\" | \"u32\",\"{\",\"return\",expr,\";\",\"}\") | \"asm\",lane,\"{\",
 >{instruction},\"ret\",[\";\"],\"}\" | \"machine\",\"x86_64\",\"{\",{hexbyte},\"C3\",\"}\" ;","lane = \"u16x8\" | \"u32\" ;","instruction = name,name,\",\",
 >(name | uint),(\";\" | newline) ;","name = asciiLetterOrUnderscore, {asciiLetterOrUnderscore | digit} ;","digits = digit,{digit} ;","uint = digits |
@@ -133,13 +134,13 @@ line spec-json spec-json-end
 >(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.","For fixed arrays,
 > T is one scalar or nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equalit
 >y. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.",
->"Write @spec for the reference computation and @machine_contract for machine limits. Use check FILE --json for the whole module. A failed or undecidable re
->quirement rejects every artifact. Execution time is measured separately.",
->"bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability.
-> Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each
-> descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023."
->,"GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked stack space. Compiled image offsets, host
-> command lines, register allocation and stack space still constrain programs. See docs/target-v1.md.",
+>"Use @spec alone for a reference computation on a supported scalar or buffer function. Add @machine_contract for explicit resource limits. The verifier sti
+>ll decodes the complete exported symbol. A failed or undecidable requirement rejects every artifact.","bytes(n) creates zero-filled storage. Use array_len(
+>v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects
+> invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in sta
+>ble storage. Allocation failure stops with R023.","GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked
+> stack space. Compiled image offsets, host command lines, register allocation and stack space still constrain programs. See docs/target-v1.md. The frontend
+> uses check_u8 for byte stores. A value outside 0..255 traps with R007 when reached. Explicit GIR1 to_u8 keeps the low byte.",
 >"Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R
 >008 guards a scalar input against its declared range. The external C ABI relies on its caller and offers a debug header."],
 >"spans":{"offset":"zero-based physical UTF-8 byte offset","line":"one-based","column":"one-based UTF-8 byte column, initial BOM excluded","span":"[start,
@@ -179,7 +180,9 @@ line spec-json spec-json-end
 >"query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without
 > an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.",
 >"Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build
->-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments."]},
+>-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A
+> text GIR1 entry can also embed checked declarations after its records using a link byte count. Use check, build, object, header or proof. GIB1 has numeric
+> calls only."]},
 >"intrinsics":["assert(bool)->unit","print(i64|bool|str)->unit","min(i64,i64)->i64","max(i64,i64)->i64","byte_len(str)->i64","codepoint_count(str)->i64",
 >"codepoint_at(str,i64)->i64","array_len([T;N])->i64","array_replace([T;N],i64,T)->[T;N]","array_sum([i64;N])->i64","array_contains([S;N],S)->bool",
 >"array_find([S;N],S)->i64","stdin_text()->str","str_concat(str,str)->str","str_slice(str,i64,i64)->str","int_text(i64)->str","char_text(i64)->str",
@@ -195,8 +198,9 @@ line spec-json spec-json-end
 >],
 >"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using
 > + - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry
-> points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Each rangeN in @machine_contract has
-> inclusive signed i64 endpoints. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and
+> points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Declare each inclusive signed i64 rangeN once
+>, before result in @spec or in @machine_contract. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. The domain product mus
+>t fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and
 > division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
@@ -247,20 +251,20 @@ line spec-json spec-json-end
 >{"source":"fn main() = trunc_i64(sqrt_f64(1764.0))","output":"42"},{"source":"fn main(){var x=[0.5,1.5]; x[0]*=5.0; trunc_i64(array_sum(x))}","output":"4"},
 >{"source":"@spec { result: add(mul(x0, x1), x2) }\n@machine_contract {\n    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0\n    range0: 0 31 ran
 >ge1: 0 31 range2: 0 63\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()
->->i64 {\n    return affine(12, 3, 5);\n}","output":"41"}],"compactExamples":[10,13,14,15,16],"exportGrammar":["contracts = [spec],contract | contract,spec ;",
->"export = contracts,\"fn\",name,\"(\",[exportParam,{\",\",exportParam}],\")\",\"->\",exportType,\"{\",(mapKernel | kernel | bytesKernel | scalarBody),
->\"}\" ;","exportParam = name,{\",\",name},\":\",exportType ;","exportType = \"i64\" | \"u32\" | \"u16x8\" | \"[\",\"i64\",\";\",\"8\",\"]\" | \"*\",\"mut\",
->\"u8\" | \"usize\" | \"i32\" ;","scalarBody = {\"let\",name,[\":\",\"i64\"],\"=\",expr,terminator},\"return\",expr,terminator ;","mapKernel = \"kernel\",
->layout,\"{\",{\"let\",name,[\":\",layout],\"=\",expr,\";\"},\"return\",expr,\";\",\"}\" ;",
->"layout = \"u8\" | \"u8x2\" | \"u8x4\" | \"u16\" | \"u16x2\" | \"u16x4\" | \"i16\" | \"i16x2\" | \"i16x4\" ;","bytesKernel = \"asm\",\"bytes\",\"{\",
->[\"init\",\"{\",{instruction},\"}\"],\"loop\",uint,\"{\",{byteOp},\"}\",{\"loop\",uint,\"{\",{byteOp},\"}\"},\"ret\",\";\",\"}\" ;",
->"byteOp = instruction | \"ld\",width,name,\",\",name,\",\",uint,\";\" | \"st\",width,name,\",\",uint,\",\",name,\";\" ;",
->"width = \"u8\" | \"u16\" | \"u32\" | \"v128\" ;","spec = \"@spec\",\"{\",(\"result\",\":\",formula | \"layout\",\":\",laneSpec),\"}\" ;","laneSpec = layout,
+>->i64 {\n    return affine(12, 3, 5);\n}","output":"41"}],"compactExamples":[10,13,14,15,16],"exportGrammar":["contracts = spec,[contract] | contract,[spec
+>] ;","export = contracts,\"fn\",name,\"(\",[exportParam,{\",\",exportParam}],\")\",\"->\",exportType,\"{\",(mapKernel | kernel | bytesKernel | scalarBody),
+>\"}\" ;","exportParam = name,{\",\",name},\":\",exportType ;","exportType = \"i64\" | \"u32\" | \"u16x8\" | \"[\",\"i64\",\";\",\"8\",\"]\" | \"*\",\"mut\"
+>,\"u8\" | \"usize\" | \"i32\" ;","scalarBody = {\"let\",name,[\":\",\"i64\"],\"=\",expr,terminator},\"return\",expr,terminator ;","mapKernel = \"kernel\",l
+>ayout,\"{\",{\"let\",name,[\":\",layout],\"=\",expr,\";\"},\"return\",expr,\";\",\"}\" ;","layout = \"u8\" | \"u8x2\" | \"u8x4\" | \"u16\" | \"u16x2\" | \"
+>u16x4\" | \"i16\" | \"i16x2\" | \"i16x4\" ;","bytesKernel = \"asm\",\"bytes\",\"{\",[\"init\",\"{\",{instruction},\"}\"],\"loop\",uint,\"{\",{byteOp},\"}\"
+>,{\"loop\",uint,\"{\",{byteOp},\"}\"},\"ret\",\";\",\"}\" ;","byteOp = instruction | \"ld\",width,name,\",\",name,\",\",uint,\";\" | \"st\",width,name,\",
+>\",uint,\",\",name,\";\" ;","width = \"u8\" | \"u16\" | \"u32\" | \"v128\" ;","spec = \"@spec\",\"{\",({inputRange,[\",\"]},\"result\",\":\",formula | \"la
+>yout\",\":\",laneSpec),\"}\" ;","laneSpec = layout,
 >[\"budget\",\":\",(\"8\" | \"16\" | \"24\")],(\"each\",\":\",formula | \"lanes\",\":\",\"[\",formula,{\",\",formula},\"]\") | \"rgba8\",\"rgb\",\":\",formula,
 >\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound |
 > (\"add\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"]}
 line caps-json caps-json-end
->{"version":"0.2.0-preview.28-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
+>{"version":"0.2.0-preview.29-dev","targets":["windows-x64","linux-x64"],"types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]",
 >"[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)","map (local owner of K to T)",
 >"[]u8 (read-only byte view)","[]mut u8 (mutable byte view)","vec[T], map[K,T], builder (borrow parameters, optional
 > mut)"],"cli":{"both":["--version","--help","spec --json","capabilities --json","context --budget N",
@@ -279,7 +283,9 @@ line caps-json caps-json-end
 >"query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without
 > an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.",
 >"Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build
->-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments."]},
+>-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A
+> text GIR1 entry can also embed checked declarations after its records using a link byte count. Use check, build, object, header or proof. GIB1 has numeric
+> calls only."]},
 >"limits":{"sourceBytes":2147483646,"sourceFiles":4194305,"tokensIncludingEOF":null,"functions":174763,"arguments":null,"activeSlots":null,"identifierByt
 >es":128,
 >"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":null,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,
@@ -289,8 +295,9 @@ line caps-json caps-json-end
 >"unsupported":["unrestricted assembly","network","OS sandbox","ARM64","WASM","escaping owners and overlapping mutable owner arguments","map deletion"],
 >"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using
 > + - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry
-> points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Each rangeN in @machine_contract has
-> inclusive signed i64 endpoints. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and
+> points use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Declare each inclusive signed i64 rangeN once
+>, before result in @spec or in @machine_contract. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. The domain product mus
+>t fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and
 > division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
@@ -371,9 +378,8 @@ line examples-json examples-json-end
 >ge1: 0 31 range2: 0 63\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()
 >->i64 {\n    return affine(12, 3, 5);\n}","output":"41"}]
 message guide guide-end
-|Gyeol 0.2.0-preview.28-dev
->Program: check FILE --json. Export: check --export FILE --json (no output file); proof FILE -o NEW.json. Keep @spec (arithmetic) and @machine_contract (mac
-|hine limits).
+|Gyeol 0.2.0-preview.29-dev
+|Use check FILE --json or check --export FILE --json and proof FILE -o NEW.json. @spec can stand alone. Preserve existing machine limits.
 |@spec { result: add(mul(x0, x1), x2) }
 |@machine_contract {
 |    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0
@@ -457,8 +463,9 @@ message guide guide-end
 | scope and flags. Unscheduled operations keep ordinary checks."}
 >machine {"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using +
 > - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry points
-> use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Each rangeN in @machine_contract has inclusive
-> signed i64 endpoints. The domain product must fit 65536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and division
+> use the same checked bytes.","scalarSpec":"@spec { result: add(mul(x0,x1),x2) } uses input positions. Declare each inclusive signed i64 rangeN once, befor
+>e result in @spec or in @machine_contract. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. The domain product must fit 6
+>5536 cases. Scalar literals, intermediates and results must fit signed i64. Overflow and division
 > by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
 >"expressionKernels":"One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16,
 > optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data)
@@ -510,7 +517,8 @@ message guide guide-end
 |array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 |binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
 |contract = "@machine_contract","{",field,{ [","],field },[","],"}" ;
-|field = name,":",(uint | name | "true" | "false") | ("range0" | "range1" | "range2" | "range3"),":",bound,bound ;
+|field = name,":",(uint | name | "true" | "false") | inputRange ;
+|inputRange = ("range0" | "range1" | "range2" | "range3"),":",bound,bound ;
 >kernel = ("kernel" | "simd"), ("u16x8","{",{"let",name,[":","u16x8"],"=",expr,";"},"return",expr,";","}" | "u32","{","return",expr,";","}") | "asm",lane,"{",
 |{instruction},"ret",[";"],"}" | "machine","x86_64","{",{hexbyte},"C3","}" ;
 |lane = "u16x8" | "u32" ;
@@ -544,7 +552,7 @@ message guide guide-end
 |byteView = "[","]",["mut"],"u8" ;
 |bound = ["-"],uint ;
 |borrow = ["mut"], ("builder" | "vec","[",type,"]" | "map","[",("i64" | "str"),",",type,"]") ;
-|contracts = [spec],contract | contract,spec ;
+|contracts = spec,[contract] | contract,[spec] ;
 |export = contracts,"fn",name,"(",[exportParam,{",",exportParam}],")","->",exportType,"{",(mapKernel | kernel | bytesKernel | scalarBody),"}" ;
 |exportParam = name,{",",name},":",exportType ;
 |exportType = "i64" | "u32" | "u16x8" | "[","i64",";","8","]" | "*","mut","u8" | "usize" | "i32" ;
@@ -554,7 +562,7 @@ message guide guide-end
 |bytesKernel = "asm","bytes","{",["init","{",{instruction},"}"],"loop",uint,"{",{byteOp},"}",{"loop",uint,"{",{byteOp},"}"},"ret",";","}" ;
 |byteOp = instruction | "ld",width,name,",",name,",",uint,";" | "st",width,name,",",uint,",",name,";" ;
 |width = "u8" | "u16" | "u32" | "v128" ;
-|spec = "@spec","{",("result",":",formula | "layout",":",laneSpec),"}" ;
+|spec = "@spec","{",({inputRange,[","]},"result",":",formula | "layout",":",laneSpec),"}" ;
 >laneSpec = layout,["budget",":",("8" | "16" | "24")],("each",":",formula | "lanes",":","[",formula,{",",formula},"]") | "rgba8","rgb",":",formula,"alpha",":",
 |formula | "pcm16","sample",":",formula ;
 >formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | bound | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor"),"(",
@@ -624,7 +632,7 @@ message explain-table past-explain-table
 |R004 "Call stack limit reached. Reduce recursion or use an iterative algorithm."
 |R005 "The Windows performance counter is unavailable. Try an untimed build."
 |R006 "Code point index out of range. Use 0 <= i < codepoint_count(s), in Unicode scalars."
-|R007 "Array index out of range. Use 0 <= i < array_len(xs) for reads and replacements."
+|R007 "Check the live region, index bounds and byte value. Use 0 <= i < array_len(xs) and store bytes from 0 through 255."
 |R008 "Assertion failed. Inspect the bool expression at the indicated line and UTF-8 byte column."
 |R009 "Invalid command-line text or insufficient input storage. Use UTF-8 on Linux and UTF-16 on Windows."
 |R010 "Could not write program output. Check standard output and available memory."
@@ -701,8 +709,8 @@ message explain-table past-explain-table
 |S346 "Invalid control flow. Check terminators, loop regions, target blocks and reachability."
 |S347 "Invalid region allocation, memory operation or pointer conversion."
 |S348 "The GIR representation, generated image or stack frame exceeds available storage or its layout."
-|S349 "Use a GIR1 text entry followed by .gy units with unique contracted names. Check the symbol, signature and absence of a second main."
-|S350 "Use @machine_contract on a supported kernel or a straight-line i64 function with let and return."
+|S349 "Link unique checked symbols to one text GIR1 entry. Check names, signatures and main. GIB1 stores numeric calls only."
+|S350 "Use @spec or @machine_contract on a supported kernel or a straight-line i64 function with let and return."
 |S351 "Use a portable, nonreserved C identifier for the exact exported symbol."
 |S352 "Invalid ELF layout, symbol range or output capacity. No artifact was published."
 |S353 "Declare an inclusive rangeN: LOW HIGH with ordered signed i64 endpoints for every scalar @spec argument."
@@ -972,6 +980,8 @@ message phrase-c-reserved past-c-reserved
 |INT32_MAX UINT32_MAX int64_t uint64_t INT64_MAX UINT64_MAX
 message phrase-max-instructions past-max-instructions
 >,"maxInstructions":
+message phrase-byte-value past-byte-value
+> byte value outside 0..255
 message phrase-command past-command
 >GetCommandLineW
 message phrase-std-handle past-std-handle

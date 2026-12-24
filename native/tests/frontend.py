@@ -13,7 +13,7 @@ def check(ok,why):
     assert ok,why
     checks+=1
 
-def translate(text):
+def translate(text,linked=False):
     global serial,sizes
     serial+=1
     src.write_bytes(text.encode())
@@ -21,11 +21,15 @@ def translate(text):
     cmd=[compiler,'src/app.lang','build/'+dest.name]
     invoke(cmd,work)
     raw=dest.read_bytes()
-    check(raw.startswith(b'gir1\n') and raw.endswith(b'end\n'),raw[:180])
+    if linked:
+        key,size,tail=raw.split(b'\n',2)
+        check(key==b'gir1' and size.startswith(b'link ') and tail[int(size[5:]):].startswith(b'//%gy1 '),raw[:180])
+    else:
+        check(raw.startswith(b'gir1\n') and raw.endswith(b'end\n'),raw[:180])
     source=src.read_bytes()
     for a,b in re.findall(rb'^at 1 (\d+) (\d+)$',raw,re.M):
         token=source[int(a):int(b)]
-        if not re.fullmatch(rb'[A-Za-z_]\w*|[0-9]+|[-+*/%<>}]',token): raise AssertionError((a,b,token))
+        if not re.fullmatch(rb'[A-Za-z_]\w*|[0-9]+|[<>!=]=|&&|\|\||[-+*/%<>!}]',token): raise AssertionError((a,b,token))
     check(bool(source),len(source))
     again=invoke(cmd,work,2)
     check(not again.stdout and again.stderr.splitlines()==[b'destination exists'] and dest.read_bytes()==raw,'exclusive output')
@@ -81,6 +85,180 @@ def tree(rng,depth):
         return bounded({'+':left+right,'-':left-right,'*':left*right,'<':int(left<right),'>':int(left>right)}[op])
     return '('+a+' '+op+' '+b+')',oracle
 
+
+def control_flow():
+    # At joins, simultaneous changes are block arguments, not a sequence
+    # of assignments that could overwrite values on the other arm.
+    program="""fn main(n){
+        var a=2; var b=7; var i=0; var total=0;
+        while i<n && i<=33 {
+            if i%3==0 {
+                let old=a; a=b; b=old;
+                if i==21 {return total-a;}
+            } else if i%3==1 {
+                let row=bytes(2);
+                row[0]=b; row[1]=a;
+                if row[0]>=row[1] {a=a+1;} else {b=b+2;}
+            } else {
+                let row=bytes(1);
+                row[0]=a+b;
+                total=total+row[0];
+            }
+            total=total+a-b;
+            i=i+1;
+        }
+        if n<0 {a=-a;}
+        if n==0 {return b;} else if n==1 {return a;} else {return total+a+b;}
+    }"""
+    exe=lower(program)
+    def expected(n):
+        a,b,total=2,7,0
+        for i in range(min(n,34)):
+            if i%3==0:
+                a,b=b,a
+                if i==21: return total-a
+            elif i%3==1:
+                if b>=a: a+=1
+                else: b+=2
+            else: total+=a+b
+            total+=a-b
+        if n<0: a=-a
+        return b if n==0 else a if n==1 else total+a+b
+    for x in [-2**63,-1,*range(36),2**63-1]: result(exe,x,expected(x))
+    exe=lower('fn min(a,b){if a<b{return a;}return b;}fn main(x){return min(x,10);}')
+    for x in (-8,10,11,42):result(exe,x,min(x,10))
+    exe=lower('fn main(x){var best=10;if x>best {best=x;} return best;}')
+    for x in (-8,10,11,42):result(exe,x,max(x,10))
+    # A while whose body cannot fall through has no loop latch.
+    exe=lower('fn main(x){while x>0 {if x==1{return 3;}else{return 9;}}return 4;}')
+    for x,want in [(0,4),(1,3),(2,9)]:result(exe,x,want)
+    exe=lower('fn main(x){var y=2;if x<0{y=3;}else{return 1;}return y;}')
+    for x in (-1,0):result(exe,x,3 if x<0 else 1)
+    # Branches in operands of calls and in indices, including untaken
+    # divisions and dynamic out-of-bounds reads.
+    code="""fn sum(a,b){return a*10+b;}
+fn main(x){
+    let a=bytes(2);
+    a[0]=5;a[1]=9;
+    return sum(x==0 || 9/x>1, a[x!=0 && (x<0 || x==1 && a[x]>0)]);
+}"""
+    exe=lower(code)
+    for x in (-6,-1,0,1,2,4,9,99):result(exe,x,10*int(0<=x<=4)+(9 if x<0 or x==1 else 5))
+    code='fn main(x){return x==0 || (x!=1 && 42/(x-2)>0);}'
+    exe=lower(code)
+    for x in (-1,0,1,3,99):result(exe,x,int(x==0 or 3<=x<=44))
+    at=code.index('/')
+    err=invoke([exe,'2'],work,2)
+    check(err.stderr.startswith(f'R001 1001:{at}:{at+1} '.encode()),err)
+    exe=lower('fn main(x){return !(x==0) + 10*(2 || 0 && 1/0) + 100*(x && -7);}')
+    for x in (-2**63,-1,0,1,2**63-1):result(exe,x,111 if x else 10)
+    # An else-if chain and very deep lexical nesting use explicit stacks.
+    chain=''.join(f'if x=={i} {{s={i+1};}}else ' for i in range(550))
+    exe=lower('fn main(x){var s=0;'+chain+'{s=-1;}return s;}')
+    for x in (-1,0,1,255,511,549,550):result(exe,x,x+1 if 0<=x<550 else -1)
+    exe=lower('fn main(x){var y=2;'+'if x{'*600+'y=7;'+'}'*600+'return y;}')
+    for x in (0,1):result(exe,x,7 if x else 2)
+
+def linked_contract():
+    source=(root/'examples/contrast.txt').read_text('ascii')
+    entry=translate(source,True)
+    proof=work/'distance.json'
+    invoke([cc,'proof',entry,'-o',proof],work)
+    symbol,=json.loads(proof.read_bytes())['exports']
+    body=bytes.fromhex(symbol['hex'])
+    check(symbol['spec']['cases']==65536 and 'maxBytes' not in symbol['proof'],symbol)
+    for target in ('linux-x64','windows-x64'):
+        out=work/('distance-'+target+suffix)
+        invoke([cc,'build',entry,'-o',out,'--target',target],work)
+        check(out.read_bytes().count(body)==1,target)
+        if host==target:
+            for x in [-1,0,1,255,256,257,10752,65280,65535,2**63-1,0x300B427BA0135]:
+                data=x.to_bytes(max(1,(x.bit_length()+7)//8),'big',signed=x<0)
+                expected=-1 if x<0 else max((abs(a-b) for a,b in zip(data,data[1:])),default=0)
+                result(out,x,expected)
+    for mode in ('object','header'):
+        out=work/('distance.'+mode)
+        invoke([cc,mode,entry,'-o',out],work)
+        check((body if mode=='object' else b'distance') in out.read_bytes(),mode)
+    # Numeric GIB1 cannot represent symbolic definitions. Never strip them.
+    out=work/'dropped.gib'
+    invoke([cc,'ir-pack',entry,'-o',out],work,1)
+    check(not out.exists(),out)
+    for before,after,why in [('a - b','a + b','spec_mismatch'),('a: 0..255','a: -1..255','spec_budget')]:
+        text='// 검증 🌱\n'+source.replace(before,after)
+        dest=translate(text,True)
+        for mode in ('check','build','object','header','proof'):
+            out=work/('bad-'+mode+suffix)
+            cmd=[cc,mode,dest]+(['--json'] if mode=='check' else ['-o',out])
+            info=json.loads(invoke(cmd,work,1).stdout)
+            check(info['code']=='S324' and not out.exists(),info)
+            err=info['contractFailure']
+            check(err['reason']==why,err)
+            origin=info['origin']
+            check(text.encode()[origin['start']:origin['end']]==(b'max' if why=='spec_mismatch' else b'@'),info)
+            if why=='spec_mismatch':
+                check((err['inputs'],err['expected'],err['actual'])==([1,1],0,2),err)
+    # The count is in bytes after the link line. CRLF on that line
+    # cannot change the start of either payload. A malformed boundary
+    # must fail before any writer can publish even a partial module.
+    _,size,tail=entry.read_bytes().split(b'\n',2)
+    count=int(size[5:])
+    other=work/'boundary.gir'
+    for n in (0,-1,count-1,count+1,len(tail),10**19,2**63-1,count):
+        other.write_bytes(b'gir1\r\nlink '+str(n).encode()+b'\r\n'+tail)
+        out=work/('boundary'+suffix)
+        code=int(n!=count)
+        reply=json.loads(invoke([cc,'build',other,'-o',out],work,code).stdout)
+        if code:
+            check(reply['code']=='S343' and not out.exists(),reply)
+        else:
+            result(out,10752,42)
+    # An embedded declaration can coexist with a separately checked
+    # module. Check both inputs, including the source map of the latter.
+    src1='fn f(a:0..1) @spec a {return a;}fn main(x){return f(x)+outer(x);}use outer(x);'
+    link=translate(src1,True)
+    external=work/'external.gy'
+    for sign in ('-','+'):
+        text='@spec { range0: 0 1 result: add(x0,1) } fn outer(x:i64)->i64{return x'+sign+'1;}'
+        external.write_bytes(f'//%gy1 1\n//% 0 {len(text)} 19 100 123\n{text}'.encode())
+        out=work/('external'+suffix)
+        info=json.loads(invoke([cc,'build-many','-o',out,link,external],work,int(sign=='-')).stdout)
+        if sign=='-':
+            check(info['code']=='S324' and not out.exists() and
+                  info['origin']==dict(file=19,start=100,end=123),info)
+        else:
+            result(out,1,3)
+    # A deep left spine does not require recursive string construction.
+    # The independent checker rejects oversized formulas in their domain.
+    text='fn f(a:0..1) @spec a'+'+0'*50000+' {return a;}fn main(x){return f(x);}'
+    huge=translate(text,True)
+    info=json.loads(invoke([cc,'check',huge,'--json'],work,1).stdout)
+    check(info['code']=='S357' and 'origin' in info,info)
+    text='fn f(a:-4..4) @spec -(a*2+1) {return -a-a-1;}fn main(x){return f(x);}'
+    neg=translate(text,True)
+    out=work/('neg'+suffix)
+    invoke([cc,'build',neg,'-o',out],work)
+    for a in range(-4,5):result(out,a,-a*2-1)
+    # Preserve ranges for every call including forward and nested calls.
+    text="""fn main(x){if x==99{return 42;}return twice(shift(x));}
+fn twice(z:-5..5) @spec z*2 {return z+z;}
+fn shift(x:-10..10) @spec x-1 {return x+(-1);}"""
+    dest=translate(text,True)
+    exe=work/('linked'+suffix)
+    invoke([cc,'build',dest,'-o',exe],work)
+    for x in (-4,1,6,99):result(exe,x,42 if x==99 else (x-1)*2)
+    for x,op in [(-5,'twice'),(7,'twice'),(-11,'shift'),(11,'shift')]:
+        start=text.index(op)
+        err=invoke([exe,str(x)],work,2)
+        check(err.stderr.startswith(f'R008 1001:{start}:{start+len(op)} '.encode()),err)
+    # All writers must verify the entry, even if the definitions are sound.
+    broken=work/'unreachable.gir'
+    broken.write_bytes(dest.read_bytes().replace(b'ret i64',b'bad i64',1))
+    for mode in ('build','proof','object','header'):
+        out=work/('invalid-'+mode+suffix)
+        info=json.loads(invoke([cc,mode,broken,'-o',out],work,1).stdout)
+        check(info['code']=='S343' and not out.exists(),info)
+
 with TemporaryDirectory(prefix='frontend-',dir=root/'build') as tmp:
     work=Path(tmp)
     (work/'src').mkdir()
@@ -98,6 +276,8 @@ fn main(x) {
 }
 fn twice(x) { return x * 2; }
 """
+    linked_contract()
+    control_flow()
     # Symbolic calls must be resolved by the Gyeol contract checker.
     # Validate both machine images and every signed adjustment.
     level=(root/'examples/brightness.txt').read_text('ascii')
@@ -179,8 +359,20 @@ fn twice(x) { return x * 2; }
                 total+=last
         return total+last
     for n in (-2,0,1,2,33,45,46,47,100):result(exe,n,loop(n))
-    exe=lower("fn main(n){let a=bytes(2);a[0]=-1;a[1]=300;return a[0]+a[1]+n;}")
-    result(exe,1,300)
+    # The front end requests checked narrowing. The low-level to_u8
+    # instruction retains its explicitly truncating semantics.
+    for value in ['n','300','-1','n*256+1']:
+        text='fn main(n){let a=bytes(1);if n!=42 {a[0]='+value+';}return a[0];}'
+        exe=lower(text)
+        result(exe,42,0)
+        off=text.index('a[0]')
+        for n in (-2**63,-1,0,1,255,256,300,2**63-1):
+            v=bounded(n*256+1) if value.startswith('n*') else (n if value=='n' else int(value))
+            if 0<=v<=255:
+                result(exe,n,v)
+            else:
+                err=invoke([exe,str(n)],work,2)
+                check(not err.stdout and err.stderr.startswith(f'R007 1001:{off}:{off+1} '.encode()),err)
     for bad in ('a[n]=3;return 0;','return a[n];'):
         text='fn main(n){let a=bytes(2);'+bad+'}'
         exe=lower(text)
@@ -265,12 +457,27 @@ fn odd(n){ if n<1 {return 0;} return even(n-1); }''')
         ('fn main(x){x=1;return x;}','x'),
         ('fn main(x){let v=x;v=2;return v;}','v'),
         ('fn main(x){while x {let y=0;}return y;}','y'),
-        ('fn main(x){while x {return x;}return 0;}','return'),
+        ('fn main(x){while x {return x; x=2;}return 0;}','x'),
         ('fn main(x){let buf=bytes(x);return buf;}','buf'),
         ('fn main(x){return x[0];}','x'),
         ('fn main(x){let a=bytes(x);return a[];} ',']'),
         ('fn main(){let b=bytes(1);return b[0);}',')'),
         ('fn main(){return (2+3][4];}',']'),
+        ('fn main(x){if x {let y=1;}return y;}','y'),
+        ('fn main(x){if x {let y=1;}else{return y;}return 0;}','y'),
+        ('fn main(x){if x {return 1;}}','}'),
+        ('fn main(x){if x {return 1;}else{return 2;}return 0;}','return'),
+        ('fn main(x){if x {return 1;}else return 2;}','return'),
+        ('fn main(x){return x&&;}',';'),
+        ('fn main(x){return x | 1;}','|'),
+        ('fn f(x:0..1){return x;}fn main(){return f(0);}','{'),
+        ('fn main(x:0..1) @spec x {return x;}','main'),
+        ('fn f(x) @spec x {return x;}fn main(){return 0;}','f'),
+        ('fn f(x:0..1) @spec y {return x;}fn main(){return 0;}','y'),
+        ('fn f(x:0..1) @spec x {return x/2;}fn main(){return 0;}','/'),
+        ('fn f(x:0..1) @spec x {return g(x);}fn main(){return 0;}','g'),
+        ('fn min(x,y){return x;}fn f(x:0..1) @spec x {return x;}fn main(){return 0;}','min'),
+        ('fn f(x:0..1) @spec x {return x;}use max(a,b);fn main(){return 0;}','max'),
         ('use main(x);','main'),
         ('use f(a);fn main(x){return f(x,);}',')')]:
         reject(source,bad)

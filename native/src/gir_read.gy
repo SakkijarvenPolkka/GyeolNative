@@ -58,6 +58,7 @@ fn gir_spelling(tag:i64,num:i64)->i64 {
     if num == G_AT { return KEY_at; }
     if num == G_LOOP { return KEY_loop; }
     if num == IR_FREE { return KEY_free; }
+    if num == IR_CHECK_U8 { return KEY_check_u8; }
     return 0;
 }
 
@@ -67,6 +68,30 @@ fn gir_format()->i64 {
     if key == KEY_gir1 &&
        (peek(4) == 10 || peek(4) == 13 || peek(4) == 32 || peek(4) == 9) { return 1; }
     return 0;
+}
+// A text producer can package its entry records and a checked module
+// in a single file. "link N" counts bytes after its line ending. As with
+// build-many, Gyeol declarations are checked before resolving any name.
+fn gir_entry()->i64 {
+    var limit:i64 = source_bytes();
+    if get(C_UNIT_COUNT) > 1 {
+        _ = put(C_GIR_INPUT_END,get(file_cell(2)));
+        limit = get(C_GIR_INPUT_END)-1;
+    }
+    _ = put(C_H_IN,4);
+    let key:i64 = hs_skip();
+    if key+4 >= limit || ascii_key(key,key+4) != KEY_link || peek(key+4) > 32 { return 4; }
+    if get(C_ARTIFACT_MODE) == 1 || get(C_ARTIFACT_MODE) == 2 { return fault(349,key); }
+    _ = put(C_H_IN,key+4);
+    let count:i64 = hs_natural(limit);
+    var at:i64 = get(C_H_IN);
+    if peek(at) == 13 { at = at+1; }
+    if count == 0 || peek(at) != 10 { return fault(343,key); }
+    let end:i64 = at+1+count;
+    // Do not let a word or comment span the declaration boundary.
+    if end >= limit || peek(end-1) != 10 { return fault(343,key); }
+    _ = put(C_GIR_INPUT_END,end);
+    return at+1;
 }
 fn gir_reject(code:i64)->i64 {
     if get(C_GIR_ERROR) == 0 {
@@ -92,7 +117,7 @@ fn gir_digits(n:i64)->i64 {
 }
 fn gir_write(tag:i64,n:i64)->i64 {
     let mode:i64 = get(C_ARTIFACT_MODE);
-    if mode == 0 { return 0; }
+    if mode != 1 && mode != 2 { return 0; }
     if mode == 1 {
         _ = hs_i(n);
         return hs_i(n >>> 32);
@@ -125,8 +150,8 @@ fn gir_word(tag:i64)->i64 {
             let k:i64 = hs_key();
             if k <= 0 { return gir_reject(343); }
             num = 1;
-            while num <= IR_FREE && gir_spelling(tag,num) != k { num = num+1; }
-            if num > IR_FREE { return gir_reject(343); }
+            while num <= IR_CHECK_U8 && gir_spelling(tag,num) != k { num = num+1; }
+            if num > IR_CHECK_U8 { return gir_reject(343); }
         }
     }
     if get(C_H_BAD) != 0 || gir_write(tag,num) < 0 { return gir_reject(343); }
@@ -148,12 +173,12 @@ fn gir_uint(limit:i64)->i64 {
     if n < 0 || n > limit { return gir_reject(343); }
     return n;
 }
-fn gir_begin(format:i64)->i64 {
+fn gir_begin(format:i64,first:i64)->i64 {
     _ = put(C_GIR_FORMAT,format);
     var limit:i64 = get(C_GIR_INPUT_END);
     if limit == 0 { limit = source_bytes(); }
     _ = put(C_GIR_BOUND,limit);
-    _ = put(C_H_IN,4);
+    _ = put(C_H_IN,first);
     _ = put(C_H_BAD,0);
     _ = put(C_H_OUT,0);
     _ = put(C_GIR_ERROR,0);

@@ -1,38 +1,51 @@
 # 결 · Gyeol
 
-**0.2.0-preview.28-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.28-dev) · [MIT](LICENSE)
+**0.2.0-preview.29-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.29-dev) · [MIT](LICENSE)
 
 결은 독립적인 x86-64 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/Gyeol-0.2.0-preview.28-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/SHA256SUMS)
 
-## 결로 만든 컴파일러와 검증한 함수 연결하기
+## 상위 언어에서 함수의 결과 검증하기
 
-[결로 작성한 번역기](native/examples/frontend.gy)가 [밝기 조절 프로그램](native/examples/brightness.txt)을 GIR1으로 변환합니다. 프로그램은 반복문으로 0부터 255까지의 바이트를 채우고 각 값의 밝기를 조절한 뒤 합계를 구합니다. `use adjust(value,delta);`로 선언한 연산은 [계약이 있는 결 함수](native/examples/brightness.gy)와 연결합니다.
+[결로 작성한 번역기](native/examples/frontend.gy)로 [인접 바이트의 가장 큰 차이를 구하는 프로그램](native/examples/contrast.txt)을 빌드해 보세요. 함수 선언에 입력 범위와 결과식을 함께 적을 수 있습니다.
 
-`native/`에서 실행하세요. 마지막 줄은 `32640`을 출력합니다. 인자를 `1`로 바꾸면 마지막 바이트는 255에 머무르고 합계는 `32895`가 됩니다. 다시 빌드할 때는 새 출력 이름을 사용하세요.
+~~~text
+fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
+    let d = a - b;
+    return max(d,-d);
+}
+~~~
+
+기준식은 두 값이 이루는 구간의 폭을 구하고, 본문은 차의 절댓값을 구합니다. 결은 최종 기계어를 독립적으로 디코딩해 65,536가지 입력 쌍에서 두 결과를 비교합니다. `@machine_contract`는 코드 크기나 명령어 수 등을 추가로 제한할 때 씁니다.
+
+배포본의 `native` 디렉터리에서 실행하세요. 같은 이름의 출력이 있으면 새 이름을 사용하세요.
 
 ~~~sh
 ./build/gyeol-linux-x64 build examples/frontend.gy -o build/translate
-./build/translate examples/brightness.txt build/ramp.gir
-./build/gyeol-linux-x64 build-many -o build/ramp build/ramp.gir examples/brightness.gy
-./build/ramp 0
+./build/translate examples/contrast.txt build/contrast.gir
+./build/gyeol-linux-x64 proof build/contrast.gir -o build/contrast.json
+./build/gyeol-linux-x64 build build/contrast.gir -o build/contrast
+./build/contrast 10752
 ~~~
 
 ~~~powershell
 .\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
-.\build\translate.exe examples/brightness.txt build/ramp.gir
-.\build\gyeol.exe build-many -o build\ramp.exe build\ramp.gir examples\brightness.gy
-.\build\ramp.exe 0
+.\build\translate.exe examples/contrast.txt build/contrast.gir
+.\build\gyeol.exe proof build\contrast.gir -o build\contrast.json
+.\build\gyeol.exe build build\contrast.gir -o build\contrast.exe
+.\build\contrast.exe 10752
 ~~~
 
-`@spec`은 바이트 256개와 밝기 변화량 −128부터 127까지의 모든 조합을 검사합니다. 원본을 복사한 뒤 `value+delta`를 `value-delta`로 바꾸면 `S324`와 함께 반례를 확인할 수 있습니다. 식을 원래대로 돌리고 `@machine_contract`의 `max_instructions`를 10에서 8로 줄여도 빌드가 실패합니다. 기계어를 독립적으로 해석해 센 명령어는 9개입니다. 이 검증은 연결한 함수 본문에만 적용됩니다.
+`10752`는 16진수로 `0x2A00`입니다. 두 바이트의 차이는 `42`입니다. 예제 사본에서 `a - b`를 `a + b`로 바꾸고 다른 이름으로 다시 번역한 뒤 `proof` 또는 `build`를 실행하면 `S324`가 발생합니다. 첫 반례는 입력 `[1, 1]`, 기대값 `0`, 실제값 `2`입니다. 검증 범위는 `distance`이며 호출부의 반복문은 [실행 검사](native/tests/frontend.py)에서 확인합니다.
 
-번역기는 `vec[T]`, `map[K,T]`, `builder`를 함수 호출 동안 빌려서 선언 수집과 구문 분석, 코드 생성을 나눕니다. `mut` 인자는 호출 중에 독점적으로 사용합니다. [실행 검사](native/tests/frontend.py)에서는 주석으로 크기를 늘리지 않은 30,643줄 입력을 번역하고 텍스트 GIR과 바이너리 GIB가 같은 실행 파일을 만드는지 확인합니다. AI 추론 토큰의 절감 효과는 아직 측정하지 않았습니다.
+상위 언어의 `if`와 `else` 안에서 변수를 바꾸고 반복문을 중첩할 수 있습니다. `&&`와 `||`는 필요한 피연산자만 평가합니다. 바이트 버퍼에 `300`을 쓰는 경로를 실행하면 원본 위치를 가리키는 `R007`로 멈춥니다.
+
+[같은 과제 여섯 개](native/bench/frontends.py)의 완성된 소스는 `o200k_base` 기준 결 443토큰, 상위 언어 426토큰이었습니다. 검증 예제를 뺀 다섯 과제는 각각 291토큰과 293토큰이었습니다. [측정 방법과 결과](native/docs/changes.md#what-the-token-counts-measure)에 과제별 수치를 공개했습니다. 모델의 추론 토큰과 재시도 횟수는 아직 측정하지 않았습니다.
 
 ## 파일과 파이프 사용하기
 
@@ -53,7 +66,7 @@
 
 인자 없이 실행하면 `stdin_bytes()`로 끝까지 읽고 `write_bytes(file)`로 변환한 바이트만 내보냅니다. 셸의 `>`는 기존 파일을 덮어쓸 수 있으므로 새 파일 이름을 사용하세요. 파일 API는 각 디렉터리를 핸들로 열어 상위 경로, 절대 경로와 링크 경유를 막습니다.
 
-32비트 BMP는 검증한 커널로 처리하며 네 번째 바이트를 보존합니다. 24비트 BMP는 행 패딩을 건너뜁니다. 번역기와 필터는 잘못된 사용법과 입력 형식, 출력 이름 충돌을 `eprint`로 표준 오류에 알리고 `exit(2)`로 끝냅니다. 잘못된 이미지가 파이프로 들어오면 표준 출력은 비어 있습니다.
+32비트 BMP의 `bgrx_gray`는 기준식 `(29B + 150G + 77R + 128) / 256`과 SIMD 구현을 따로 작성했습니다. 검증기는 24비트 색상 조합을 모두 대조하고 네 번째 바이트가 유지되는지 확인합니다. 검증 대상은 색상 변환 커널이며 파일 헤더와 행 경계는 [별도 검사](native/tests/binary.py)로 확인합니다. 24비트 BMP는 행 패딩을 건너뜁니다. 번역기와 필터는 잘못된 사용법과 입력 형식, 출력 이름 충돌을 `eprint`로 표준 오류에 알리고 `exit(2)`로 끝냅니다. 잘못된 이미지가 파이프로 들어오면 표준 출력은 비어 있습니다.
 
 바이트 버퍼와 컬렉션, 텍스트는 운영체제에서 메모리를 더 받아 성장합니다. `bytes_text(view)`는 UTF-8을 검사한 뒤 독립된 문자열로 복사합니다. `const BGR_WEIGHTS: []u8 = [29,150,77];`처럼 선언한 표는 원소마다 1바이트를 씁니다.
 
@@ -77,7 +90,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 27에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 28에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 

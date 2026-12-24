@@ -1,20 +1,22 @@
-# Work after Preview 28
+# Work after Preview 29
 
-Use the [brightness program](../examples/brightness.txt) and the
-[public translator](../examples/frontend.gy) as reproducible starting points.
+Use [the six pairs](../bench/frontends.py) as reproducible examples and
+keep separate held-out tasks for a model comparison.
 
-1. Compare direct Gyeol and translated programs on the same tasks with
-   the same checked functions, input domains, model, retry budget and
-   acceptance tests. Report successful programs, corrections and available
-   input, output and reasoning counts separately. Leave unavailable fields
-   unknown. Source token counts alone cannot establish reasoning savings.
-2. Measure live storage and compile time for programs with many borrowed
-   owners, long identifiers, mixed control flow and calls. Track the
-   first rejected input and its cause. Test ordinary Gyeol and generated
-   GIR separately before changing their remaining representation limits.
-3. Extend the contract profiles only when a real consumer requires it.
-   For each new operation, state the domain and proof boundary, then
-   require independently decoded bytes, failing mutants and original spans.
+1. Give each language the same behavior requirements, acceptance tests,
+   contract domains and retry budget. Match the model and reasoning
+   settings. Randomize order and keep the reference implementations out
+   of the prompts. Record failures, corrections and the available input,
+   output and reasoning counts per attempt. Leave missing counts unknown.
+   Report [finished source size](changes.md#what-the-token-counts-measure)
+   separately.
+2. Compare the first errors and required workarounds. Use the original
+   input positions to distinguish syntax, verifier and execution failures.
+   Keep an incorrect formula, an incorrect implementation and an excessive
+   domain as separate controls.
+3. Change a language or backend rule only when a consumer demonstrates
+   the need. Extend a contract profile together with independent decoding,
+   counterexamples and byte-level tests on both targets.
 
-Keep the [bootstrap paths](selfhost.md#release-transition-policy) and the
-[memory model](memory.md) reproducible on both targets.
+Keep [the bootstrap paths](selfhost.md#release-transition-policy) and
+[the proof boundary](kernel-abi.md) reproducible.

@@ -1,7 +1,7 @@
 name: Gyeol native Linux x64
 on:
   push:
-    branches: [native-next, preview28-native]
+    branches: [native-next, preview29-native]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -48,40 +48,35 @@ jobs:
           ref: f420e85eed9223ae01ab482e6c97eb7309af7aec
           path: stable
           persist-credentials: false
-      - name: Bootstrap Preview 28 from both released Preview 27 binaries
+      - name: Bootstrap Preview 29 from both released Preview 28 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.27-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.28-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.27-dev/$rel.zip" -o "$t/prev.zip"
-          echo '491b88a1b16dc999129138c968ef759afb5d6249e7e5de79848cdec9aece146a  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/$rel.zip" -o "$t/prev.zip"
+          echo '79bdb4983bc0472433a4d0d76317d95e503c0b1fb2fcbd548b75e13d11131bfe  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '4f49d77a865ce1607109a0564608b7b517d2acc8d0b37e32af9418a8f060e63f  build/prev' | sha256sum --check
-          echo '694ac701c0f98600074d014a1f5ed4f64e3cee9a2c8459a62e95b1a6afadb668  build/prev-seed' | sha256sum --check
-          # Preserve the frame displacement of each issuer while the
-          # new constant layout propagates through both bootstrap paths.
-          env -i build/prev rebuild -o "$t/full1"
-          env -i "$t/full1" rebuild -o "$t/full2"
-          env -i "$t/full2" rebuild -o build/gyeol-linux-x64
-          env -i build/gyeol-linux-x64 rebuild -o "$t/full4"
-          cmp "$t/full4" build/gyeol-linux-x64
-          env -i build/prev-seed rebuild-seed -o "$t/seed1"
-          env -i "$t/seed1" rebuild-seed -o "$t/seed2"
-          env -i "$t/seed2" rebuild-seed -o build/first
+          echo '0f8c35dfc115fc18a75422845e9087bdfb92638e47d109174087e5e5245a8117  build/prev' | sha256sum --check
+          echo '4d2dad7e736da603e87e99fdd465da5a130504515120a30c6d1ae153697baa71  build/prev-seed' | sha256sum --check
+          # Each released issuer reaches its fixed point on its first build.
+          env -i build/prev rebuild -o build/gyeol-linux-x64
+          env -i build/gyeol-linux-x64 rebuild -o "$t/full2"
+          cmp "$t/full2" build/gyeol-linux-x64
+          env -i build/prev-seed rebuild-seed -o build/first
+          env -i build/first rebuild-seed -o "$t/seed2"
+          cmp "$t/seed2" build/first
           env -i build/prev rebuild-seed -o "$t/from-full"
           env -i "$t/from-full" rebuild-seed -o "$t/from-full2"
-          cmp "$t/seed2" "$t/from-full2"
-          env -i "$t/from-full2" rebuild-seed -o "$t/from-full3"
-          cmp "$t/from-full3" build/first
+          cmp "$t/from-full2" build/first
           env -i build/first rebuild -o "$t/stack"
           env -i "$t/stack" rebuild -o "$t/optimized"
           cmp "$t/optimized" build/gyeol-linux-x64
-          sha256sum build/prev build/prev-seed build/first "$t/stack" "$t/optimized" "$t/full4"
+          sha256sum build/prev build/prev-seed build/first "$t/stack" "$t/optimized" "$t/full2"
       - name: Rebuild from the Gyeol seed using only text inputs and an empty environment
         shell: bash
         run: |

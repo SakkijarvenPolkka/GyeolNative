@@ -28,6 +28,10 @@ for key,fragment in hints:
     check(fragment.startswith(',') and '%' not in fragment and json.loads('{'+fragment[1:]+'}')['hint'],key)
 for target in ('windows','linux'):
     host_text=(root/'host'/(target+'.gya')).read_text('ascii')
+    # The host exposes one contiguous NUL-terminated message bank. A new
+    # phrase outside these labels would invalidate every lookup at startup.
+    span=re.search(r'label output-text\n  addr r10 phrase-([\w-]+)\n  addr r11 past-([\w-]+)\n',host_text)
+    check(span and span.groups()==(messages[0],messages[-1]),target)
     check(',"hint":' not in host_text)
     check(set(re.findall(r'^  addr rcx (hint-[\w-]+)$',host_text,re.M))==keys)
     if target=='linux':

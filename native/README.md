@@ -1,15 +1,17 @@
 # Gyeol · An independent low-level language for x86-64
 
-**0.2.0-preview.28-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.29-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language for x86-64. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
 
-[The small compiler](examples/frontend.gy) uses public Gyeol to turn
-functions, loops, byte buffers and checked calls into GIR1. Its helpers
-borrow vectors, maps and builders. [Run the complete example](docs/changes.md#try-the-complete-path)
-to adjust a 256-byte image ramp with [a verified function](examples/brightness.gy).
-The checker compares all 65,536 byte and adjustment pairs with the
-formula and enforces a separate instruction budget.
+[The small compiler](examples/frontend.gy) uses public Gyeol to translate
+a language with integer functions, loops, ordinary `if` and `else` blocks,
+short-circuit conditions and checked byte buffers. In the
+[distance example](examples/contrast.txt), the reference measures the
+width of an interval and the implementation takes an absolute difference.
+[Build it from one file](docs/changes.md#try-the-complete-path) to check
+the emitted function on every pair of bytes. `@spec` works by itself.
+Add `@machine_contract` for explicit resource limits.
 
 The seed, compiler and generated applications run without an external
 language runtime. Windows uses OS APIs and Linux uses direct system calls.
@@ -180,15 +182,20 @@ cmp build/gyeol-linux-x64 optimized
 Run the following from a checkout with a built compiler. For a release
 archive, first copy the matching tools archive’s `native/` contents into
 the platform archive’s `native/` folder. All files in the overlay are new.
-Only the tools archive contains the Python scripts and external C, C++
-and assembly consumers. On Windows substitute `python` for `python3`.
+The tools archive contains the Python development scripts and external C, C++
+and assembly consumers. The separate verification archive includes replay scripts. On Windows substitute `python` for `python3`.
 
 ~~~sh
 python3 -I -B -S bootstrap/catalog.py --check
 python3 -I -B -S bootstrap/portable.py
 python3 -I -B -S tests/run.py
+python3 -I -B -S bench/frontends.py
 python3 -I -B -S bootstrap/package.py --write
 ~~~
+
+The [paired examples](bench/frontends.py) run during the suite. Pass
+`--vocab PATH` to either command to count finished source with a local
+`o200k_base.tiktoken` file. See [measurement limits](docs/changes.md#what-the-token-counts-measure).
 
 The [suite](tests/run.py) includes the [shared module](tests/unified.py), [scalar expressions and counterexamples](tests/scalar_contract.py), [equivalent rewrites](tests/contract_flow.py), [capacity](tests/scale.py) and [mutation](tests/spec_mutations.py) checks. It reports any skipped historical comparisons separately. The packaging command writes deterministic archives and per-file checksums under `build/packages`.
 

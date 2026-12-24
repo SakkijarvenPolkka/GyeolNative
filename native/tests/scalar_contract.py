@@ -293,6 +293,59 @@ def wide_spec():
     small=small.replace('widen(data)','load(data)').replace('pack_sat(mul_lo(p,splat(0)))','mul_lo(p,splat(0))')
     check(compile_one(small,'object','S324')['contractFailure']['reason']=='spec_budget',small)
 
+
+def independent_spec():
+    source="""@spec {range0: -7 7, range1: -5 5 result: sub(max(x0,x1),min(x0,x1))}
+fn distance(a,b:i64)->i64 { let d=a-b; return max(d,-d); }
+fn main(a:i64,b:i64)->i64 {return distance(a,b);}
+"""
+    proof=compile_one(source,'proof')
+    obj=compile_one(source,'object')
+    validate_elf(obj,proof,results={'distance':165})
+    f,=proof['exports']
+    check(not {'maxBytes','maxInstructions','maxBranches','requireSimd'}.intersection(f['proof']),f)
+    limits='@machine_contract {target:x86_64 max_bytes:64 max_instructions:16}\n'
+    for combined in [limits+source,source.replace('fn distance',limits+'fn distance')]:
+        check(compile_one(combined,'object')==obj,'adding machine limits changed the symbol')
+        check(compile_one(combined,'proof')['exports'][0]['proof']['maxInstructions']==16,combined)
+    header=compile_one(source,'header')
+    check(b'distance' in header and b'GYEOL_DEBUG' in header,header)
+    compile_one(source,'check')
+    for system in ('windows-x64','linux-x64'):
+        exe=compile_one(source,target=system)
+        check(exe.read_bytes().count(bytes.fromhex(f['hex']))==1,system)
+        if host==system:
+            for x,y in [(-7,5),(-5,-5),(0,-2),(7,-5)]:
+                check(int(invoke([exe,str(x),str(y)],work).stdout)==abs(x-y),(x,y))
+            for x,y in [(-8,0),(7,-6),(0,6)]:
+                check(invoke([exe,str(x),str(y)],work,2).stderr.startswith(b'R008 '),(x,y))
+    for verb in ('check','build','object','proof','header'):
+        for code,why in [(source.replace('d=a-b','d=a+b'),'spec_mismatch'),
+                        (source.replace('-7 7','-4096 4096'),'spec_budget'),
+                        (limits.replace('instructions:16','instructions:1')+source,'max_instructions')]:
+            failure=compile_one(code,verb,'S324')['contractFailure']
+            check(failure['reason']==why,failure)
+            if why=='spec_mismatch':
+                a,b=failure['inputs']
+                check(failure['actual']==abs(a+b) and failure['expected']==abs(a-b),failure)
+    for bad in [source.replace('range1: -5 5',''),source.replace('-7 7','7 -7'),
+                source.replace('range1','range0'),limits.replace('target:', 'range1: 0 1 target:')+source]:
+        compile_one(bad,'proof','S353')
+    # A second declaration must never inherit limits from the first.
+    second='@spec { range0: -1 1 result: x0 }\nfn identity(x:i64)->i64 {return x;}\n'
+    rows=compile_one(limits+source+second,'proof')['exports']
+    check('maxBytes' in rows[0]['proof'] and 'maxBytes' not in rows[1]['proof'],rows)
+    # A standalone buffer reference still has to pass the independent
+    # decoder, memory-boundary checks and exhaustive arithmetic proof.
+    pcm=(root/'examples/pcm_double.gy').read_text('ascii')
+    simple=pcm.split('@machine_contract')[0]+'fn pcm_double'+pcm.split('fn pcm_double')[1]
+    plain=compile_one(simple,'object')
+    check(plain==compile_one(pcm,'object'),simple)
+    validate_elf(plain,compile_one(simple,'proof'),pcm={'pcm_double'})
+    failure=compile_one(simple.replace('mul(s,2)','mul(s,1)'),'proof','S324')['contractFailure']
+    check(failure['reason']=='spec_mismatch',failure)
+    compile_one(simple.replace('layout:', 'range0: 0 1 layout:'),'proof','S353')
+
 def selections():
     source=(root/'examples/clamp_offset.gy').read_text('ascii')
     proof=compile_one(source,'proof')
@@ -466,6 +519,7 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     work=Path(d)
     compile_one=ModuleBuilder(work,check)
     src=(root/'examples/affine.gy').read_text('ascii')
+    independent_spec()
     selections()
     signed_limits()
     corrupt_selections()

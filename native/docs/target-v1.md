@@ -88,6 +88,7 @@ f64, 3 for u8 and 4 for ptr. These are the opcode positions.
 25 bits   26 frombits         27 alloc   28 ld      29 st
 30 call   31 jmp    32 br     33 ret     34 neg     35 sqrt
 36 fn     37 bb     38 end    39 at      40 loop    41 free
+42 check_u8
 ```
 
 A unary instruction is `OP T D X`. A binary instruction adds Y. The type
@@ -114,7 +115,12 @@ wraps and has remainder zero. Shift and rotate counts use the low six
 bits. Comparisons yield i64 zero or one. NaNs are unequal and fail ordered
 comparisons. `bits` and `frombits` preserve binary64 representations.
 `to_i64` zero-extends u8 or truncates f64 with saturation and maps NaN
-to zero. `to_u8` keeps the low byte.
+to zero. `to_u8 i64 D X` keeps the low byte. `check_u8 i64 D X` produces
+the same u8 result for inputs in 0..255 and traps with R007 for any
+other input, including a negative word. The check runs when control
+reaches the instruction. The [public frontend](../examples/frontend.gy)
+uses it before a byte store and records the assignment target as the
+original span. A failed conversion leaves the destination unchanged.
 
 `alloc ptr` obtains zero-filled private storage from the OS. Handles carry
 a generation and can be passed as arguments. A nonzero 27-bit slot
@@ -141,6 +147,29 @@ stack limit, with an 8 MiB fallback for an unlimited setting. Large
 Windows frames probe each page and carry unwind records with the full
 allocation size. Exhaustion reports R004 at the call site. GIR1
 emits whole-program PE or ELF executables and has no public C ABI.
+
+## Embedded declarations
+
+A producer that supplies both the entry and checked functions may emit
+a single text file. The first word after `gir1` is `link`, followed by
+a positive decimal byte count and LF or CRLF. The next bytes contain the
+ordinary GIR records, including the final LF after `end`. The count covers
+only these bytes. Append a Gyeol source unit directly after them. This
+unit can start with a [source map](selfhost.md#source-locations). Its
+offsets are relative to its own translated body. The byte count must
+survive transport, so do not apply text line-ending conversions to
+a generated file.
+
+The compiler checks all declarations, resolves named calls, then verifies
+the entry's types and control flow. Function zero supplies the entry. A
+second `main` is an error. A separate `.gy` unit may still be passed via
+`build-many`. For a single linked entry use `check`, `build`, `proof`,
+`object` or `header`. The last three export only the declared checked
+symbols. An invalid entry or failed proof prevents all five operations.
+
+GIB1 has numeric call targets only. `ir-pack` rejects a linked entry with
+S349 so the declarations cannot disappear. Ordinary numeric programs keep
+the existing wire values. See the [complete example](changes.md#try-the-complete-path).
 
 ## Calling a Gyeol buffer function
 
