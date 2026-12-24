@@ -12,6 +12,9 @@ fn native_arg(index:i64)->i64 {
     if arm_target() { return index; }
     if rv_target() { return index+10; }
     if get(C_SYSTEM_TARGET) == EFI_X64 { return word_arg(index); }
+    return sysv_arg(index);
+}
+fn sysv_arg(index:i64)->i64 {
     if index == 0 { return 7; }
     if index == 1 { return 6; }
     if index == 2 { return 2; }
@@ -19,6 +22,7 @@ fn native_arg(index:i64)->i64 {
     return index+4;
 }
 fn native_prefix()->i64 {
+    if get(C_CALLBACK) != 0 { return get(C_CALLBACK_SPACE); }
     if get(C_SYSTEM_TARGET) == EFI_X64 { return 32; }
     if wide_code() { return 8; }
     return 0;
@@ -37,6 +41,7 @@ fn native_frame(words:i64)->i64 {
     return hs_round(n+8,16)-8;
 }
 fn native_enter(arity:i64)->i64 {
+    if get(C_CALLBACK) != 0 { return callback_enter(arity); }
     let bytes:i64 = get(C_NATIVE_FRAME);
     if rv_target() {
         _ = rv_adjust(-bytes);
@@ -55,6 +60,7 @@ fn native_enter(arity:i64)->i64 {
     return 0;
 }
 fn native_leave()->i64 {
+    if get(C_CALLBACK) != 0 { return native_jump(get(C_NATIVE_END),false); }
     let bytes:i64 = get(C_NATIVE_FRAME);
     if rv_target() {
         _ = rv_slot(false,1,0);

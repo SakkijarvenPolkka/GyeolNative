@@ -12,6 +12,7 @@ fn native_plan(id:i64)->i64 {
         if id == 0 && (arity != 2 || get(base+2) != 1 ||
             get(formal(base,0)+1) != 1 || get(formal(base,1)+1) != 1) { return fail_at(362,get(base)); }
     }
+    if get(C_CALLBACK) != 0 { max_args = K_SAVED_RESULT/8; }
     if !bare_type(get(base+2)) || arity > max_args || get(C_IR_TRUNCATED) != 0 {
         return fail_at(362,get(base));
     }
@@ -32,6 +33,12 @@ fn native_plan(id:i64)->i64 {
         }
         if q.op == IR_LOOP && q.right != 0 && words < q.data+2 { words = q.data+2; }
         if q.op == IR_CALL {
+            if get(C_CALLBACK) != 0 {
+                let count:i64 = get(signature(q.data)+1);
+                var need:i64 = abi_stack(count);
+                if !abi_linux() && need < 32 { need = 32; }
+                if need > get(C_CALLBACK_SPACE) { _ = put(C_CALLBACK_SPACE,need); }
+            }
             // Keep every actual value alive until all arguments have
             // been evaluated. A nested call can clobber all inputs.
             var arg:i64 = q.left;
@@ -76,6 +83,7 @@ fn native_save(index:i64)->i64 {
     return native_slot(true,native_acc(),get(ir_value(index)+1));
 }
 fn native_call(q:IRInst)->i64 {
+    if get(C_CALLBACK) != 0 { return callback_call(q); }
     var arg:i64 = q.left;
     while arg > 0 {
         let p:IRInst = ir_node(arg);
@@ -213,7 +221,7 @@ fn native_body(id:i64,resolve:bool)->i64 {
     _ = put(C_NATIVE_END,get(C_H_OUT));
     if get(signature(id)+2) == 0 {
         _ = native_constant(0);
-        _ = native_leave();
+        if get(C_CALLBACK) == 0 { _ = native_leave(); }
     }
     return 0;
 }

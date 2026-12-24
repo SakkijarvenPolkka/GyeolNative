@@ -21,6 +21,12 @@ damage the process or the device. The checks below apply to typed
 hosted operations. The program's machine proofs do not cover raw
 operations or the contents of inline assembly.
 
+For [imports and callbacks](foreign.md), keep each owner alive until
+the foreign code has stopped using its address. Join a worker before
+reading its writes. A callback uses its caller's native stack and has
+no access to the application allocation cursors. Its code and the code
+of imported functions are outside the proof boundary.
+
 ## Module
 
 One UTF-8 .gy module has one declaration order, symbol table, call graph
@@ -88,7 +94,7 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
 * The first layout uses byte alignment for payload access. The descriptor
   header is private. Stable foreign record layouts require explicit offsets,
   size, alignment, endian order and padding. An unchecked foreign pointer
-  requires a separate unsafe boundary. These are future ABI decisions.
+  requires an unsafe boundary. No hosted record has an implicit C layout.
 
 ## Borrowing collections and builders
 

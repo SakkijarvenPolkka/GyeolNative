@@ -70,8 +70,9 @@ fn raw_store(slot:i64,name:i64,ty:i64)->i64 {
 fn raw_address(name:i64)->i64 {
     let site:i64 = here();
     if kind() != 1 { return fail_at(360,site); }
+    if tk(site+1) == 46 && tk(site+2) == 1 { return callback_address(site+2,name); }
     let slot:i64 = find_local(site);
-    if slot < 0 { return fail_at(303,site); }
+    if slot < 0 { return callback_address(site,name); }
     let ty:i64 = get(binding(slot)+1);
     if !raw_type(ty) && !byte_slice(ty) { return fail_at(360,site); }
     _ = advance();

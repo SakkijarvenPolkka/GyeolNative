@@ -174,8 +174,17 @@ fn hs_reserve(n:i64)->i64 {
     if n < 0 || n > hs_limit() || hs_seek(at+n) < 0 { return hs_fail(); }
     return at;
 }
-fn hs_b(v:i64)->i64 { return hs_byte(hs_reserve(1),v); }
-fn hs_i(v:i64)->i64 { return hs_dword(hs_reserve(4),v); }
+// Callback instructions share the native encoder and the packed image
+// gate. Their offsets must agree for every branch in both passes.
+fn hs_b(v:i64)->i64 {
+    if get(C_CALLBACK) == 0 { return hs_byte(hs_reserve(1),v); }
+    _ = hs_reserve(1);
+    return emit(K_APPEND_BYTE,v);
+}
+fn hs_i(v:i64)->i64 {
+    if get(C_CALLBACK) == 0 { return hs_dword(hs_reserve(4),v); }
+    return x64_le(v,4);
+}
 fn hs_addr()->i64 { return get(C_H_OUT)-get(C_H_TEXT)+4096; }
 fn hs_rdata(at:i64)->i64 { return at-get(C_H_DATA)+get(C_H_RVA); }
 fn hs_ref(slot:i64)->i64 {

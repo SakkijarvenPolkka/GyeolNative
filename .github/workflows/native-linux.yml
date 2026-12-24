@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview32-native]
+    branches: [native-next, preview33-native]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,21 +54,21 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Bootstrap Preview 32 from both released Preview 31 binaries
+      - name: Bootstrap Preview 33 from both released Preview 32 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.31-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.32-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/$rel.zip" -o "$t/prev.zip"
-          echo 'f9b0f452d5eab223557457ed24866b4760c03a32afcc6b60e64d137cbfe078f1  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/$rel.zip" -o "$t/prev.zip"
+          echo 'e2dc46cab67efa9b3c278d500b6ed9e98df114e5b6582a288b3f9e48c1106828  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '9b6201b63d41138480971375d521fa5e710974ebc7cb3d50f3cadc0b58d9a2bc  build/prev' | sha256sum --check
-          echo 'f7df03c885c042ccec900e6ed5cc86a34f96061437d3e7b3c90ade5891c82b89  build/prev-seed' | sha256sum --check
+          echo '1fca50dfc9c1bb8562ec120ff7a618c2d6f48191f8201cdab82cc9fe984ad798  build/prev' | sha256sum --check
+          echo '9c41737d4b2d0f14bb908af0a41d15b01b07b70c55eb0c7b4ba366f95471c05c  build/prev-seed' | sha256sum --check
           # Each released issuer reaches its fixed point on its first build.
           env -i build/prev rebuild -o build/gyeol-linux-x64
           env -i build/gyeol-linux-x64 rebuild -o "$t/full2"
@@ -125,6 +125,7 @@ jobs:
         run: python3 -I -B -S bootstrap/portable.py --write
       - name: Link and run the exported System V kernels with C and C++
         run: |
+          python3 -I -B -S tests/link_abi.py
           python3 -I -B -S tests/link_kernels.py --out build/linked-linux --luma --mutations --all-pixels
           sha256sum build/portable/gyeol-linux-x64 build/portable/gyeol.exe build/linked-linux/{rgba8,affine,offset,luma}.o
           cat build/linked-linux/measurements.json
@@ -192,18 +193,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $rel = 'Gyeol-0.2.0-preview.31-dev-win64'
-          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev'
+          $rel = 'Gyeol-0.2.0-preview.32-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev'
           $archive = Join-Path $env:RUNNER_TEMP 'prev.zip'
           curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
           function Confirm-FileHash($Path, $Expected) {
             if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) { throw "Hash mismatch for $Path" }
           }
-          Confirm-FileHash $archive 'aab491481282feb2e3f40b8a1fedb9fed33dbbfa0f6d8a04474e261e4ded2645'
+          Confirm-FileHash $archive '72da4d20e3a4fe732d808416247b5dadf797b0def0cace23f44fa5a94cb215be'
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           $old = Join-Path $env:RUNNER_TEMP "$rel/native/build"
-          Confirm-FileHash "$old/gyeol.exe" 'dc3b7b2dbebd62d0cbdfa928a1639fdc9728082245a86a9f3679cf3d2e293dfc'
-          Confirm-FileHash "$old/gyeol-seed.exe" '524600828365b1b75cf8d50b2f520d5031ceab0e6a8782af26891f171a9ead6b'
+          Confirm-FileHash "$old/gyeol.exe" '8b0df5ea42b005499b393b5fdeb476dcad02e1398b365825844273c91af05f5a'
+          Confirm-FileHash "$old/gyeol-seed.exe" 'c57200de143e0ff3b2d6d55761218dd12aa080a481df6f048299f26fcba55524'
           New-Item -ItemType Directory -Path build | Out-Null
           & "$old/gyeol.exe" rebuild -o build/gyeol.exe
           & "$old/gyeol-seed.exe" rebuild-seed -o build/gyeol-seed.exe

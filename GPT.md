@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.32-dev · GPT
+# 결 / Gyeol 0.2.0-preview.33-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -80,6 +80,8 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - ptr(*mut u16,address) reinterprets address bits. addr(local) reads the address held by a pointer or the first byte of a named byte view. No copy or lifetime extension is implied. Raw indexing scales the signed i64 index by element width. Reads zero-extend narrow values. Writes keep the low bits. Ordinary byte views retain bounds, permission and range checks.
 - asm(isa,left,right){...} evaluates two i64 inputs in order and returns i64. x86_64 uses rax,rcx and scratch r10,r11. aarch64 uses x0,x1 and scratch x9,x10. riscv64 uses a0,a1 and scratch t0,t1. The first input register holds the result. Raw byte on x86 or word on the other targets bypasses instruction validation. See docs/systems.md.
 - A bare image is position-independent code with main at offset zero unless @boot(stackTop) supplies the initial aligned stack and calls main. Without @boot the caller supplies a valid stack and return address. Use i64, bool, unit results and raw pointers. Recursion needs available stack. Division by zero faults on the CPU. UEFI main takes two i64 values and returns a status word.
+- An @extern("library","symbol") declaration on hosted x86-64 adds a load-time import. Only unsafe code can call it. Use a fixed prototype, a trusted library basename and its exact exported name. ABI-only i32 and u32 parameters pass the low 32 bits of an i64. Signed results sign-extend, unsigned results zero-extend.
+- Use addr(name) inside @unsafe to pass an @callback function to a native API. Callbacks use integer and pointer operations, other callbacks and compatible imports. They cannot use hosted services. Keep all referenced storage live through the final return and synchronize concurrent access. These declarations exclude timed and device builds. See docs/foreign.md.
 
 ## CLI
 
@@ -181,7 +183,13 @@ OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-r
 
 ~~~ebnf
 program = sourceUnit, {sourceUnit} ;
-function = [identity], [intent], [boot], ("@unsafe" | ["@tailrec"], [contracts]), "fn", name, "(", [param,{",",param}], ")", "->",result, functionBody ;
+function = [identity], [intent], (ordinaryFunction | foreignDeclaration | callbackFunction) ;
+ordinaryFunction = [boot], ("@unsafe" | ["@tailrec"], [contracts]), "fn", name, "(", [param,{",",param}], ")", "->",result, functionBody ;
+foreignDeclaration = "@extern","(",string,",",string,")","fn",name,"(",[abiParam,{",",abiParam}],")","->",(abiType | "unit"),";" ;
+abiParam = name,":",abiType ;
+abiType = "i64" | "i32" | "u32" | "f64" | pointer ;
+callbackFunction = "@callback","fn",name,"(",[callbackParam,{",",callbackParam}],")","->",("i64" | pointer | "unit"),block ;
+callbackParam = name,":",("i64" | pointer) ;
 param = name,":",(type | borrow) ;
 type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView | pointer ;
 result = type | "unit" ;
@@ -322,7 +330,7 @@ bytes_text([]u8)->str
 eprint(i64|bool|str)->unit
 exit(i64)->unit (terminal statement)
 ptr(pointer,i64)->pointer
-addr(pointer|byteView)->i64
+addr(pointer|byteView|callback)->i64
 asm(isa,i64,i64){operations}->i64
 ~~~
 
@@ -474,6 +482,16 @@ text_count(s: str, part: str) -> i64
     "bare-rv64": "RV64IM integer calling convention, eight word arguments",
     "uefi-x64": "PE32+ EFI application, Microsoft x64, four word arguments",
     "scope": "Only hosted x86-64 supports the full language, ordinary runtime services and proof exports. No OS, language runtime or foreign dependencies are added to device targets."
+  },
+  "nativeCalls": {
+    "targets": [
+      "linux-x64",
+      "windows-x64"
+    ],
+    "from": "@unsafe, @callback",
+    "arguments": "Fixed signatures, one word per argument. System V AMD64 on Linux, Microsoft x64 on Windows. No aggregate, vector or variadic calls.",
+    "callbacks": "addr(name) takes a non-capturing native callback address. Integer and pointer ABI only. Native code owns lifetime, stack space and synchronization.",
+    "scope": "Only @extern declarations create a loader dependency. The compiler and applications without imports keep the independent OS runtime. These functions have no decoded proof."
   }
 }
 ~~~
@@ -615,4 +633,4 @@ fn main()->i64 {
 
 ## Unsupported by the core
 
-network, OS sandbox, WASM, escaping owners and overlapping mutable owner arguments, map deletion, hosted ARM64 and RISC-V, automatic raw pointer safety, device runtime services
+OS sandbox, WASM, escaping owners and overlapping mutable owner arguments, map deletion, hosted ARM64 and RISC-V, automatic raw pointer safety, device runtime services, variadic and aggregate foreign calls, hosted services inside native callbacks

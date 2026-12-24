@@ -1,0 +1,16 @@
+@extern("WS2_32.dll","WSAStartup") fn wsa_start(version:u32,info:*mut u8)->i32;
+@extern("WS2_32.dll","WSACleanup") fn wsa_stop()->i32;
+@extern("WS2_32.dll","socket") fn datagram(family:i32,kind:i32,protocol:i32)->i64;
+@extern("WS2_32.dll","bind") fn bind_to(fd:i64,endpoint:*mut u8,len:u32)->i32;
+@extern("WS2_32.dll","getsockname") fn local_name(fd:i64,endpoint:*mut u8,size:*mut u32)->i32;
+@extern("WS2_32.dll","sendto") fn send_to(fd:i64,data:*mut u8,len:i32,flags:i32,peer:*mut u8,n:u32)->i32;
+@extern("WS2_32.dll","recvfrom") fn receive(fd:i64,data:*mut u8,len:i32,flags:i32,peer:i64,n:i64)->i32;
+@extern("WS2_32.dll","closesocket") fn socket_close(fd:i64)->i32;
+
+@unsafe fn main()->i64 {
+    let info=bytes(512);
+    if wsa_start(514,ptr(*mut u8,addr(info)))!=0 {return report(-1);}
+    let value=roundtrip();
+    if wsa_stop()!=0 {return report(-1);}
+    return report(value);
+}

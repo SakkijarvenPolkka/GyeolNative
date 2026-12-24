@@ -1,0 +1,38 @@
+// Bind only 127.0.0.1 and let the operating system choose the port.
+@unsafe fn exchange(fd:i64)->i64 {
+    let endpoint=bytes(20);
+    endpoint[0]=2;
+    endpoint[4]=127;
+    endpoint[7]=1;
+    let address=ptr(*mut u8,addr(endpoint));
+    let size=ptr(*mut u32,addr(endpoint)+16);
+    size[0]=16;
+    if bind_to(fd,address,16)!=0 {return -1;}
+    if local_name(fd,address,size)!=0 {return -1;}
+    if size[0]!=16 || endpoint[4]!=127 || endpoint[7]!=1 {return -1;}
+    if endpoint[2]==0 && endpoint[3]==0 {return -1;}
+    let packet=bytes(3);
+    packet[0]=255;
+    packet[1]=0;
+    packet[2]=42;
+    let p=ptr(*mut u8,addr(packet));
+    if send_to(fd,p,3,0,address,16)!=3 {return -1;}
+    packet[0]=0;
+    packet[2]=0;
+    if receive(fd,p,3,0,0,0)!=3 {return -1;}
+    if packet[0]!=255 || packet[1]!=0 || packet[2]!=42 {return -1;}
+    return packet[2];
+}
+
+@unsafe fn roundtrip()->i64 {
+    let fd=datagram(2,2,0);
+    if fd==-1 {return -1;}
+    let value=exchange(fd);
+    if socket_close(fd)!=0 {return -1;}
+    return value;
+}
+
+fn report(value:i64)->i64 {
+    if value<0 {eprint("UDP loopback failed");exit(2);}
+    return value;
+}

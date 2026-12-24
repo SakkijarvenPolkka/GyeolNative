@@ -1,63 +1,42 @@
-# Preview 32 · Running Gyeol without a process
+# Preview 33 · Native library calls
 
-[The same function](../examples/device/samples.gy) now runs as part of a
-hosted program, as a callable block of machine code and on two virtual
-boards. It reads four 16-bit sensor samples, writes their differences in
-place and returns the sum. [Build and boot the examples](systems.md)
-from a Linux or Windows compiler. A separate
-[UEFI entry](../examples/device/efi.gy) checks a firmware table and
-returns a status to the caller.
+[Call an external function or start a worker](foreign.md). The examples
+share one implementation of each operation across Windows and Linux.
+Their platform files declare the functions and handle platform-specific
+setup and cleanup. The [worker](../examples/ffi/thread.gy) passes a
+callback and a pointer to an OS thread. The [UDP round trip](../examples/ffi/udp.gy)
+sends a packet containing both zero and 255 through a local socket.
 
-| Target | What starts it | What the compiler emits |
-| --- | --- | --- |
-| `bare-x64` | Long-mode caller or loader | Flat System V AMD64 code |
-| `bare-arm64` | AArch64 caller or loader | Flat AAPCS64 code |
-| `bare-rv64` | RV64IM caller or loader | Flat LP64 code |
-| `uefi-x64` | UEFI firmware | EFI application with Microsoft x64 entry |
+## How the boundary works
 
-The three flat formats can use a caller's stack or an explicit
-`@boot(stackTop)`. The compiler selects an entry stub from that
-declaration. Board addresses, CPU setup and the decision to stop or
-return live with the caller or the program. The integer backends use
-the same checked functions, evaluate call arguments in source order and
-preserve live results across nested calls. A partially recorded function
-is rejected before publishing an image.
-
-## Opting into machine access
-
-Both hosted and device code support `@unsafe` functions, typed raw
-pointers, `addr`, `ptr` and target-specific inline `asm`. A raw u16
-store keeps the low 16 bits. Ordinary byte views still check their
-bounds and the value supplied to a store. Reading arbitrary addresses
-or executing a raw instruction can corrupt memory or stop the machine.
-[Read the calling rules](systems.md#raw-memory-and-inline-assembly)
-before using the new operations. They are outside the verified ranges
-of `@spec` and `@machine_contract`.
+* An `@extern` declaration gives a library basename, an exact symbol
+  name and a typed signature. A call from an ordinary safe function
+  fails with `S360`. Inside an unsafe function, arguments are evaluated
+  once in source order and passed to the platform ABI.
+* `@callback` emits a function for a native caller. Its local state
+  stays on the calling thread's stack. It can call compatible imports
+  and other callbacks. It has no access to the hosted allocation cursors.
+* The [shared declaration table](../src/foreign.gy) groups imports by
+  library. [Loader metadata](../src/imports.gy) is generated from this
+  table. Programs without imports keep their existing dependency rules.
+  Compiler builds and checks never execute a declared library.
 
 ## What was checked
 
-[Hosted tests](../tests/raw.py) check width, offsets, aliasing, evaluation
-order and failure cases. [Cross-target tests](../tests/freestanding.py)
-inspect flat images and the EFI header and reject wrong instructions,
-unsupported services and invalid entry declarations.
-[Execution tests](../tests/boot.py) compare generated code with a separate
-integer evaluator. On Linux x86-64 this includes a native System V
-caller, two QEMU virt machines and x86-64 OVMF firmware. Each runs
-340 cases. The two board examples also send byte 42 followed by a
-newline. No physical board or firmware installation was tested.
+[Loader tests](../tests/foreign.py) read PE and ELF images, check
+interleaved declarations and exercise tables that span several pages.
+The tests change an imported name in a copy and require rejection.
+They also execute the examples on each host. The [ABI tests](../tests/link_abi.py)
+compile a separate shared library and compare the two sides of a call
+including mixed register and stack arguments, return values and a
+callback into Gyeol. All external-language test code remains in the
+optional tools archive.
 
-The full process runtime, text, collections, floating point and verified
-kernel exports remain on hosted x86-64. Bare targets use the integer and
-pointer subset in [the target guide](systems.md#language-and-verification-boundary).
-The compiler, seed and default applications still have no external
-language runtime. Test and release tools remain optional.
+The compiler cannot establish that a declaration matches an installed
+library, or prove the effects of its code. Only the supported Gyeol
+function bodies and kernel symbols are covered by machine contracts.
+See [the memory model](memory.md) and [signature limits](foreign.md#signatures).
+The bare targets, UEFI and GIR keep their existing calling conventions.
 
-Windows startup now rounds available stack space down before reserving
-diagnostic space. This stabilizes R004 locations across processes with
-different stack offsets. The [call tests](../tests/call_effects.py)
-exercise mutual recursion repeatedly under both compilation profiles.
-
-[Bootstrap from Preview 31](selfhost.md#release-transition-policy) ·
-[Core migration and the upper language](frontend.md) ·
-[Preview 31 measurements](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.31-dev/native/docs/changes.md#program-costs) ·
-[Model trial](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.31-dev/native/docs/changes.md#model-trial)
+[Bootstrap from Preview 32](selfhost.md#release-transition-policy) ·
+[Preview 32 changes](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.32-dev/native/docs/changes.md)

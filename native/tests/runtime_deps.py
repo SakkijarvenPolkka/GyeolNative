@@ -8,7 +8,7 @@ from variants import cc,root,invoke
 sys.path.insert(0,str(root/'bootstrap'))
 from portable import pair
 
-def imports(raw):
+def imports(raw,extra=()):
     def read(fmt,pos):
         return unpack_from('<'+fmt,raw,pos)
     if raw[:4]==b'\x7fELF':
@@ -46,17 +46,31 @@ def imports(raw):
             break
         names,_,_,name,iat=row
         dll=string(name).lower()
-        assert dll not in libraries
+        appended=i-(width//20-1-len(extra))
+        if appended<0:
+            assert dll not in libraries
         symbols=[]
         for j in range(len(raw)//8):
             entry,=read('Q',offset((names or iat)+8*j))
             if not entry: break
             assert entry<2**32,'ordinal import'
             symbol=string(entry+2)
-            assert not symbol.startswith(('LoadLibrary','GetProcAddress','LdrLoadDll'))
+            if appended<0:
+                assert not symbol.startswith(('LoadLibrary','GetProcAddress','LdrLoadDll'))
             symbols.append(symbol)
         assert symbols
-        libraries[dll]=symbols
+        if appended<0:
+            libraries[dll]=symbols
+        else:
+            assert extra[appended]==(dll,symbols),(dll,symbols,extra)
+            assert names and iat and names!=iat
+            count=len(symbols)+1
+            pointers=read(str(count)+'Q',offset(iat))
+            assert pointers==read(str(count)+'Q',offset(names)) and not pointers[-1]
+            flags=[read('I',opt+size+40*k+36)[0] for k,(base,width,_) in enumerate(sections)
+                   if base<=iat and iat+8*count<=base+width]
+            assert len(flags)==1 and flags[0]&0xe0000000==0xc0000000
+    assert len(libraries)+len(extra)+1==width//20
     return libraries
 
 def verify(raw,expected):
@@ -69,28 +83,32 @@ def rejected(raw,expected):
     except AssertionError: return
     raise AssertionError('accepted injected dependency')
 
-images=pair()
-with TemporaryDirectory(prefix='deps-',dir=root/'build') as folder:
-    work=Path(folder)
-    for name,path in [('program','examples/bmp.gy'),('gir','examples/ir-sum.gir')]:
-        for target,ext in [('windows-x64','.exe'),('linux-x64','-linux-x64')]:
-            out=work/(name+ext)
-            invoke([cc,'build',root/path,'-o',out,'--target',target],work)
-            images[out.name]=out.read_bytes()
-deps={}
-base={'kernel32.dll','shell32.dll'}
-for name,raw in images.items():
-    expected=set()
-    if name.endswith('.exe'):
-        expected=base.copy()
-        if name=='gyeol-history.exe': expected.add('bcrypt.dll')
-        if name=='program.exe': expected.add('ntdll.dll')
-    deps[name]=verify(raw,expected)
-pe=images['gyeol.exe']
-assert b'KERNEL32.dll\0' in pe
-rejected(pe.replace(b'KERNEL32.dll\0',b'msvcrt.dll\0\0\0'),base)
-for kind in (2,3):
-    elf=bytearray(images['gyeol-linux-x64'])
-    pack_into('<I',elf,unpack_from('<Q',elf,32)[0],kind)
-    rejected(elf,set())
-print(json.dumps(dict(passed=len(images)+3,images=deps)))
+def main():
+    images=pair()
+    with TemporaryDirectory(prefix='deps-',dir=root/'build') as folder:
+        work=Path(folder)
+        for name,path in [('program','examples/bmp.gy'),('gir','examples/ir-sum.gir')]:
+            for target,ext in [('windows-x64','.exe'),('linux-x64','-linux-x64')]:
+                out=work/(name+ext)
+                invoke([cc,'build',root/path,'-o',out,'--target',target],work)
+                images[out.name]=out.read_bytes()
+    deps={}
+    base={'kernel32.dll','shell32.dll'}
+    for name,raw in images.items():
+        expected=set()
+        if name.endswith('.exe'):
+            expected=base.copy()
+            if name=='gyeol-history.exe': expected.add('bcrypt.dll')
+            if name=='program.exe': expected.add('ntdll.dll')
+        deps[name]=verify(raw,expected)
+    pe=images['gyeol.exe']
+    assert b'KERNEL32.dll\0' in pe
+    rejected(pe.replace(b'KERNEL32.dll\0',b'msvcrt.dll\0\0\0'),base)
+    for kind in (2,3):
+        elf=bytearray(images['gyeol-linux-x64'])
+        pack_into('<I',elf,unpack_from('<Q',elf,32)[0],kind)
+        rejected(elf,set())
+    print(json.dumps(dict(passed=len(images)+3,images=deps)))
+
+if __name__=='__main__':
+    main()

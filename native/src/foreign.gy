@@ -1,0 +1,288 @@
+// The annotation is also the unsafe marker. Use one declaration table for
+// type checking and both loaders. Library and symbol order follow the source.
+const ABI_IMPORT = 316;
+const ABI_CALLBACK = 317;
+const ABI_NEXT_GROUP = 0;
+const ABI_GROUP_TAIL = 1;
+const ABI_NEXT = 2;
+const ABI_SLOT = 3;
+const ABI_WIDTH = 4;
+const ABI_STRING = 5;
+const ABI_SIZE = 6;
+
+fn abi_kind(id:i64)->i64 {
+    let marker:i64 = get(auxiliary(get(signature(id))));
+    if marker == 0 { return 0; }
+    return tk(marker-1);
+}
+fn abi_row(id:i64)->i64 {
+    return paged_row(Region(0,0,ABI_SIZE+1),id,K_PAGE_ABI);
+}
+fn abi_library(id:i64)->i64 { return get(auxiliary(get(signature(id))))+1; }
+fn abi_symbol(id:i64)->i64 { return abi_library(id)+2; }
+
+fn abi_text(token:i64,library:bool)->bool {
+    let a:i64 = pos(token)+1;
+    let b:i64 = token_end(token)-1;
+    if a >= b || (library && (!word_byte(peek(a)) || !word_byte(peek(b-1)))) { return false; }
+    var p:i64 = a;
+    while p < b {
+        let c:i64 = peek(p);
+        if !word_byte(c) && c != 46 && c != 45 && c != 43 &&
+            (library || (c != 64 && c != 63 && c != 36)) { return false; }
+        p = p+1;
+    }
+    return true;
+}
+
+fn abi_header()->i64 {
+    let site:i64 = here();
+    if get(C_SYSTEM_TARGET) != 0 || get(C_GIR_INPUT_END) != 0 || !single_run() {
+        return fail_at(363,site);
+    }
+    _ = advance();
+    _ = put(C_UNSAFE,here());
+    if tk(site) == ABI_IMPORT {
+        if !take(40) || !take(3) || !take(44) || !take(3) || !take(41) { return fail_at(363,site); }
+        if !abi_text(site+2,true) { return fail_at(363,site+2); }
+        if !abi_text(site+4,false) { return fail_at(363,site+4); }
+    }
+    if kind() != 300 { return fail_at(363,here()); }
+    return 0;
+}
+
+// ELF resolves names in a common search scope. PE symbols are scoped to
+// a case-insensitive DLL. Never accept two declarations of the same import.
+fn abi_fold(c:i64,fold:bool)->i64 {
+    if fold && c >= 65 && c <= 90 { return c+32; }
+    return c;
+}
+fn abi_equal(a:i64,b:i64,fold:bool)->bool {
+    var p:i64 = pos(a);
+    var q:i64 = pos(b);
+    let end:i64 = token_end(a);
+    if end-p != token_end(b)-q { return false; }
+    while p < end {
+        if abi_fold(peek(p),fold) != abi_fold(peek(q),fold) { return false; }
+        p = p+1;
+        q = q+1;
+    }
+    return true;
+}
+fn abi_bucket(name:i64,group:i64)->i64 {
+    let size:i64 = get(C_END_TOKEN)/3+1;
+    let fold:bool = group == 0 && get(C_ELF_MODE) == 0;
+    var index:i64 = group+1;
+    var p:i64 = pos(name);
+    let end:i64 = token_end(name);
+    while p < end {
+        index = (index*131+abi_fold(peek(p),fold)) % size;
+        p = p+1;
+    }
+    while true {
+        let at:i64 = paged_row(Region(0,0,2),index,K_PAGE_ABI_HASH);
+        if get(at) == 0 { return at; }
+        if get(at+1) == group {
+            var other:i64 = abi_library(get(at));
+            if group != 0 { other = other+2; }
+            if abi_equal(name,other,fold) { return at; }
+        }
+        index = (index+1)%size;
+    }
+    return -1;
+}
+fn abi_import(id:i64)->i64 {
+    let slot:i64 = abi_bucket(abi_library(id),0);
+    var head:i64 = get(slot);
+    if head == 0 {
+        head = id;
+        _ = put(slot,id);
+        if get(C_ABI_LAST) == 0 { _ = put(C_ABI_FIRST,id); }
+        else { _ = put(abi_row(get(C_ABI_LAST))+ABI_NEXT_GROUP,id); }
+        _ = put(C_ABI_LAST,id);
+        _ = put(C_ABI_LIBS,get(C_ABI_LIBS)+1);
+    } else {
+        let tail:i64 = get(abi_row(head)+ABI_GROUP_TAIL);
+        _ = put(abi_row(tail)+ABI_NEXT,id);
+    }
+    _ = put(abi_row(head)+ABI_GROUP_TAIL,id);
+    _ = put(abi_row(head)+ABI_SIZE,get(abi_row(head)+ABI_SIZE)+1);
+    var scope:i64 = head;
+    if get(C_ELF_MODE) != 0 { scope = -1; }
+    let symbol:i64 = abi_bucket(abi_symbol(id),scope);
+    if get(symbol) != 0 { return fail_at(363,abi_symbol(id)); }
+    _ = put(symbol,id);
+    _ = put(symbol+1,scope);
+    return put(C_ABI_IMPORTS,get(C_ABI_IMPORTS)+1);
+}
+
+// i32/u32 are C ABI spellings at the boundary. Expression values remain
+// i64. An imported result may define only the low half of RAX.
+fn abi_narrow()->i64 {
+    if obj_take(KEY_i32) { return -1; }
+    if take_word(76) { return 1; }
+    return 0;
+}
+fn abi_type(ty:i64,flavor:i64)->bool {
+    return ty == 1 || raw_type(ty) || (flavor == ABI_IMPORT && ty == K_F64);
+}
+
+// Outbound thunks use the same unwindable frame as other functions.
+// The private ABI has already evaluated and staged all actuals.
+fn abi_linux()->bool { return get(C_ELF_MODE) != 0; }
+fn abi_result(id:i64)->i64 {
+    let width:i64 = get(abi_row(id)+ABI_WIDTH);
+    if width < 0 { return x64_rr(99,0,0); }
+    if width > 0 { return x64_word_pair(137,0,0); }
+    if get(signature(id)+2) == K_F64 { return x64_ext(102,72,126,192); }
+    return 0;
+}
+fn abi_invoke(id:i64)->i64 {
+    var bias:i64 = 4096-1024;
+    if abi_linux() { bias = APP_ELF_TEXT-1024; }
+    _ = x64_byte(255);
+    _ = x64_byte(21);
+    _ = x64_le(get(abi_row(id)+ABI_SLOT)-bias-x64_pc()-4,4);
+    return abi_result(id);
+}
+fn abi_load(i:i64,count:i64)->i64 {
+    if i < 4 {
+        if i == 1 { return x64_rr(137,0,13); }
+        if i == 2 { return x64_rr(137,0,14); }
+        return x64_rr(137,0,reg_home(i));
+    }
+    if count <= 8 { return x64_mem(139,0,4,K_CALLER_HOME+8*(i-4)); }
+    return x64_address(KEY_ld,0,10,8*i,true);
+}
+fn abi_outgoing(id:i64)->i64 {
+    let base:i64 = signature(id);
+    let count:i64 = get(base+1);
+    // SysV RDI and RSI are destinations as well as private argument homes.
+    if count > 1 { _ = x64_rr(137,13,6); }
+    if count > 2 { _ = x64_rr(137,14,7); }
+    if count > 8 { _ = x64_mem(139,10,4,K_CALLER_HOME); }
+    var gpr:i64 = 0;
+    var fp:i64 = 0;
+    var stack:i64 = 0;
+    if !abi_linux() { stack = 32; }
+    var i:i64 = 0;
+    while i < count {
+        let pair:i64 = formal(base,i);
+        let real:bool = get(pair+1) == K_F64;
+        _ = abi_load(i,count);
+        var reg:i64 = -1;
+        if abi_linux() {
+            if real {
+                if fp < 8 { reg = fp; fp = fp+1; }
+            } else {
+                if gpr < 6 { reg = sysv_arg(gpr); gpr = gpr+1; }
+            }
+        } else {
+            if i < 4 {
+                if real { reg = i; } else { reg = word_arg(i); }
+            }
+        }
+        if reg < 0 {
+            if stack+8 > K_SAVED_RESULT { return fail_at(363,get(pair)); }
+            _ = x64_address(KEY_st,0,4,stack,true);
+            stack = stack+8;
+        } else {
+            if real { _ = x64_ext(102,72,110,192 | (reg << 3)); }
+            else { _ = x64_rr(137,reg,0); }
+        }
+        i = i+1;
+    }
+    _ = abi_invoke(id);
+    return end_function(id);
+}
+
+// An OS thread never acquires a hosted activation, text cursor or owner
+// checkpoint. Enter through the normal unwindable frame and lower only
+// operations the standalone word backend can represent.
+fn callback_address(site:i64,name:i64)->i64 {
+    let id:i64 = find_function(site);
+    if id <= 0 { return fail_at(303,site); }
+    if get(C_SYSTEM_TARGET) != 0 || abi_kind(id) != ABI_CALLBACK { return fail_at(363,site); }
+    _ = put(C_TOKEN_CURSOR,site+1);
+    if !take(41) { return missing(); }
+    _ = x64_rip(KEY_addr,0);
+    _ = x64_le(user_address(id)-pc()-4,4);
+    _ = ir_opaque(name,1);
+    return 1;
+}
+fn abi_registers()->i64 {
+    if abi_linux() { return 6; }
+    return 4;
+}
+fn abi_stack(index:i64)->i64 {
+    if abi_linux() { return (index-6)*8; }
+    return index*8;
+}
+fn callback_enter(arity:i64)->i64 {
+    var i:i64 = 0;
+    while i < arity {
+        // The prologue saved the original RDI and RSI. RDX, RCX, R8
+        // and R9 are still available at entry into the callback body.
+        var r:i64 = 0;
+        if i >= abi_registers() {
+            _ = x64_mem(139,0,4,K_CALLER_HOME+abi_stack(i));
+        } else {
+            if abi_linux() && i < 2 {
+                _ = x64_mem(139,0,4,K_CALLER_HOME-32+8*i);
+            } else { r = native_arg(i); }
+        }
+        _ = native_slot(true,r,i);
+        i = i+1;
+    }
+    return 0;
+}
+fn callback_call(q:IRInst)->i64 {
+    var p:i64 = q.left;
+    while p != 0 {
+        let arg:IRInst = ir_node(p);
+        if arg.data < abi_registers() { _ = native_load(arg.right,native_arg(arg.data)); }
+        else {
+            _ = native_load(arg.right,0);
+            _ = x64_address(KEY_st,0,4,abi_stack(arg.data),true);
+        }
+        p = arg.left;
+    }
+    if abi_kind(q.data) == ABI_IMPORT { return abi_invoke(q.data); }
+    return native_jump(user_address(q.data),true);
+}
+fn callback_body(id:i64)->i64 {
+    let status:i64 = native_plan(id);
+    if status < 0 { return status; }
+    let name:i64 = get(signature(id));
+    if get(C_NATIVE_FRAME) > K_SAVED_RESULT { return fail_at(363,name); }
+    _ = put(C_NATIVE_END,0);
+    let cursor:i64 = here();
+    var pass:i64 = 0;
+    var result:i64 = 0;
+    while pass < 2 && result == 0 {
+        if packed_begin(get(C_NEXT_ENTRY)) < 0 { return fail_at(405,name); }
+        _ = put(C_H_OUT,pc());
+        _ = put(C_STREAM_FORMAT,STREAM_NATIVE);
+        result = native_body(id,pass == 1);
+        _ = put(C_STREAM_FORMAT,0);
+        _ = put(C_TOKEN_CURSOR,cursor);
+        if get(C_H_BAD) != 0 || pc() != get(C_H_OUT) { return fail_at(363,name); }
+        pass = pass+1;
+    }
+    if result < 0 { return result; }
+    return end_function(id);
+}
+fn callback_lower(id:i64)->i64 {
+    let ir_mode:i64 = get(C_IR_MODE);
+    _ = put(C_CALLBACK,id);
+    _ = put(C_CALLBACK_SPACE,0);
+    if abi_linux() { _ = put(C_SYSTEM_TARGET,BARE_X64); }
+    else { _ = put(C_SYSTEM_TARGET,EFI_X64); }
+    _ = put(C_IR_MODE,1);
+    _ = ir_begin(id);
+    let result:i64 = lower(id);
+    _ = put(C_SYSTEM_TARGET,0);
+    _ = put(C_CALLBACK,0);
+    _ = put(C_IR_MODE,ir_mode);
+    return result;
+}

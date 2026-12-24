@@ -1,14 +1,30 @@
 # 결 · Gyeol
 
-**0.2.0-preview.32-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.32-dev) · [MIT](LICENSE)
+**0.2.0-preview.33-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.33-dev) · [MIT](LICENSE)
 
 결은 x86-64, ARM64, RISC-V 코드를 생성하는 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/SHA256SUMS)
+
+## 외부 라이브러리와 연결하기
+
+Windows와 Linux x64에서 `@extern`으로 외부 함수를 선언하고 `@unsafe` 함수에서 호출할 수 있습니다. 아래 예제는 Linux에서 현재 프로세스의 ID를 출력합니다.
+
+~~~gy
+@extern("libc.so.6","getpid") fn process_id()->i32;
+
+@unsafe fn main()->i64 {
+    return process_id();
+}
+~~~
+
+Windows에서는 첫 줄을 `@extern("KERNEL32.dll","GetCurrentProcessId") fn process_id()->u32;`로 바꾸세요. 라이브러리는 프로그램 시작 시 운영체제가 불러옵니다. 실제 함수의 인자와 반환형이 선언과 일치하는지 확인하세요. 잘못된 선언이나 수명이 끝난 주소를 넘기면 프로세스가 종료되거나 메모리가 손상될 수 있습니다.
+
+[스레드 예제](native/examples/ffi/thread.gy)는 `@callback` 함수에서 세 수를 더하고, 호출한 쪽에서 작업이 끝날 때까지 기다립니다. [UDP 예제](native/examples/ffi/udp.gy)는 운영체제가 고른 로컬 포트로 바이트 세 개를 보내고 확인합니다. 두 예제 모두 `42`를 출력합니다. [운영체제별 실행 명령과 호출 규약](native/docs/foreign.md#run-the-examples)을 참고하세요.
 
 ## 운영체제 없이 실행하기
 
@@ -80,7 +96,7 @@ fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
 
 ## 파일과 파이프 사용하기
 
-결 컴파일러와 소형 시드, 기록 도구, 생성된 실행 파일은 외부 언어 런타임을 요구하지 않습니다. Linux에서는 시스템 호출을 사용하고 Windows에서는 운영체제의 파일·메모리·프로세스 API를 사용합니다. Python 검증·배포 도구와 C·C++ 대조 코드는 선택형 개발 도구에 따로 담았습니다. 해당 묶음의 `native/`를 같은 버전의 소스 또는 플랫폼 묶음에 복사하면 됩니다.
+결 컴파일러와 소형 시드, 기록 도구, 외부 함수를 선언하지 않은 실행 파일은 외부 언어 런타임을 요구하지 않습니다. Linux에서는 시스템 호출을 사용하고 Windows에서는 운영체제의 파일·메모리·프로세스 API를 사용합니다. Python 검증·배포 도구와 C·C++ 대조 코드는 선택형 개발 도구에 따로 담았습니다. 해당 묶음의 `native/`를 같은 버전의 소스 또는 플랫폼 묶음에 복사하면 됩니다.
 
 [결로 작성한 BMP 필터](native/examples/bmp.gy)는 24비트와 32비트 비압축 BMP의 색상만 회색조로 바꿉니다. `native`에서 실행하세요. 아래 예시는 `src/input.bmp`와 `build` 디렉터리가 있는 상태를 가정합니다. 같은 이름의 출력 파일이 있으면 원본을 보존합니다.
 
@@ -121,7 +137,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 31에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 32에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 

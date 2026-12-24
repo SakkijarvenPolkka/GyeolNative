@@ -1,8 +1,15 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.32-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.33-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language for x86-64, AArch64 and RV64IM. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
+
+[Call a native library](docs/foreign.md) on Windows or Linux x64.
+The [worker](examples/ffi/thread.gy) passes a Gyeol callback to an OS
+thread and joins it. The [UDP example](examples/ffi/udp.gy) sends
+a binary message to a local socket. Both print `42`. Only applications
+that declare imports depend on the requested libraries. Check the ABI
+and the lifetime of every address crossing that boundary.
 
 [Run one program on a host and two boards](docs/systems.md).
 The flat targets support integer functions and raw pointers. A separate
@@ -20,7 +27,7 @@ width of an interval and the implementation takes an absolute difference.
 the emitted function on every pair of bytes. `@spec` works by itself.
 Add `@machine_contract` for explicit resource limits.
 
-The seed, compiler and generated applications run without an external
+The seed, compiler and default applications run without an external
 language runtime. Windows uses OS APIs and Linux uses direct system calls.
 The [native dependency tests](tests/runtime_deps.py) check both formats.
 

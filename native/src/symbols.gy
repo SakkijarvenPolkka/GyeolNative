@@ -82,6 +82,7 @@ fn result_name() -> i64 {
 
 fn read_formals(base:i64,id:i64)->i64 {
     _ = put(borrow_regions(base),0);
+    let flavor:i64 = abi_kind(id);
     var count:i64 = 0;
     if kind() == 41 { return 0; }
     var more:bool = true;
@@ -98,7 +99,8 @@ fn read_formals(base:i64,id:i64)->i64 {
             // Preserve ordinary record names that predate borrow types.
             if start == here() && tk(start+1) != 91 && ty != 0 && nominal(start) != 0 { ty = 0; }
         }
-        if ty == 0 {
+        if flavor == ABI_IMPORT && abi_narrow() != 0 { ty = 1; }
+        else { if ty == 0 {
             ty = module_type(get(base+15));
             if ty < 0 { return ty; }
         } else {
@@ -106,7 +108,8 @@ fn read_formals(base:i64,id:i64)->i64 {
             _ = advance();
             let status:i64 = owner_parameter(base,ty,site,start);
             if status < 0 { return status; }
-        }
+        } }
+        if (flavor == ABI_IMPORT || flavor == ABI_CALLBACK) && !abi_type(ty,flavor) { return fail_at(363,start); }
         if id == 0 && get(C_SYSTEM_TARGET) == 0 {
             if ty != 1 && ty != 3 { return fail_at(308, get(base)); }
             if count > 0 && ty != get(base + 5) { return fail_at(308, get(base)); }
@@ -125,6 +128,41 @@ fn read_formals(base:i64,id:i64)->i64 {
     return count;
 }
 
+fn collect_body(id:i64,contract:i64,result_type:i64,name:i64)->i64 {
+    if kind() == 61 { return syntax_help(201,here(),606); }
+    if !take(123) { return missing(); }
+    if kernel_mode(here()) != 0 || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
+        let registered:i64 = module_kernel(id);
+        if registered < 0 { return registered; }
+        if result_type >= 4 && result_type != K_BYTE_STATUS {
+            _ = put(C_HAS_FRAME_STORAGE, 1);
+        }
+    } else {
+        if contract != 0 { return fail_at(324, contract); }
+    }
+    if contract != 0 && get(C_UNIT_COUNT) != 0 && source_index(pos(contract)) != source_index(pos(name)) {
+        return fail_at(316, contract);
+    }
+    // Link matching braces without a recursive parser stack. Use
+    // the opening brace as the parent link until it is closed.
+    var open:i64 = here()-1;
+    _ = put(auxiliary(open),0);
+    while open != 0 {
+        if kind() == 0 { return missing(); }
+        if kind() == 123 {
+            _ = put(auxiliary(here()),open);
+            open = here();
+        }
+        if kind() == 125 {
+            let parent:i64 = get(auxiliary(open));
+            _ = put(auxiliary(open),here());
+            _ = put(auxiliary(here()),open);
+            open = parent;
+        }
+        _ = advance();
+    }
+    return 0;
+}
 fn collect() -> i64 {
     var next: i64 = 1;
     while another_function() {
@@ -151,6 +189,12 @@ fn collect() -> i64 {
             let top:i64 = get(C_PARSED_INTEGER);
             if top == 0 || (top & 15) != 0 { return fail_at(362,site); }
             _ = put(C_BOOT_STACK,top);
+        }
+        var flavor:i64 = 0;
+        if kind() == ABI_IMPORT || kind() == ABI_CALLBACK {
+            flavor = kind();
+            let status:i64 = abi_header();
+            if status < 0 { return status; }
         }
         if take(314) {
             _ = put(C_UNSAFE,here());
@@ -185,6 +229,7 @@ fn collect() -> i64 {
         if get(C_SYSTEM_TARGET) != 0 && (tail_site != 0 || contract != 0) {
             return fail_at(362,declaration_start);
         }
+        if flavor != 0 && id == 0 { return fail_at(363,name); }
         let base: i64 = signature(id);
         _ = put(base, name);
         _ = put(auxiliary(name),get(C_UNSAFE));
@@ -201,9 +246,15 @@ fn collect() -> i64 {
         if !take(41) { return missing(); }
         if !take(256) { return fail_at(333,here()); }
         var result_type:i64 = 0;
-        if contract != 0 { result_type = module_type(contract); }
-        else { result_type = result_name(); }
+        if flavor == ABI_IMPORT {
+            let width:i64 = abi_narrow();
+            _ = put(abi_row(id)+ABI_WIDTH,width);
+            if width == 0 { result_type = result_name(); }
+            else { result_type = 1; }
+        } else { if contract != 0 { result_type = module_type(contract); }
+        else { result_type = result_name(); } }
         if result_type < 0 { return result_type; }
+        if flavor != 0 && result_type != 0 && !abi_type(result_type,flavor) { return fail_at(363,here()-1); }
         // A boot stub supplies the stack and calls main without
         // arguments. There is no caller to receive a result.
         if boot && (id != 0 || count != 0 || result_type != 0) {
@@ -220,37 +271,13 @@ fn collect() -> i64 {
             let accepted:i64 = tail_signature(id,tail_site,contract);
             if accepted < 0 { return accepted; }
         }
-        if kind() == 61 { return syntax_help(201,here(),606); }
-        if !take(123) { return missing(); }
-        if kernel_mode(here()) != 0 || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
-            let registered:i64 = module_kernel(id);
-            if registered < 0 { return registered; }
-            if result_type >= 4 && result_type != K_BYTE_STATUS {
-                _ = put(C_HAS_FRAME_STORAGE, 1);
-            }
+        if flavor == ABI_IMPORT {
+            if !take(59) { return fail_at(363,here()); }
+            let status:i64 = abi_import(id);
+            if status < 0 { return status; }
         } else {
-            if contract != 0 { return fail_at(324, contract); }
-        }
-        if contract != 0 && get(C_UNIT_COUNT) != 0 && source_index(pos(contract)) != source_index(pos(name)) {
-            return fail_at(316, contract);
-        }
-        // Link matching braces without a recursive parser stack. Use
-        // the opening brace as the parent link until it is closed.
-        var open:i64 = here()-1;
-        _ = put(auxiliary(open),0);
-        while open != 0 {
-            if kind() == 0 { return missing(); }
-            if kind() == 123 {
-                _ = put(auxiliary(here()),open);
-                open = here();
-            }
-            if kind() == 125 {
-                let parent:i64 = get(auxiliary(open));
-                _ = put(auxiliary(open),here());
-                _ = put(auxiliary(here()),open);
-                open = parent;
-            }
-            _ = advance();
+            let status:i64 = collect_body(id,contract,result_type,name);
+            if status < 0 { return status; }
         }
         _ = put(base + 23, here() - 1);
         if get(C_UNIT_COUNT) != 0 && source_index(pos(declaration_start)) != source_index(pos(here() - 1)) {

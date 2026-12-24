@@ -5,6 +5,9 @@ when checking the source and again when building it. The build machine
 can run Windows x64 or Linux x64. There is no cross assembler or linker
 to install.
 
+[Library calls and native callbacks](foreign.md) use the two hosted
+x64 targets. Firmware and flat images do not use the hosted loader.
+
 ## Pick the entry convention
 
 | Target | Artifact | Entry convention | Argument limit per function |

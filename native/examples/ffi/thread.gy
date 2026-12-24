@@ -1,0 +1,20 @@
+// The worker owns the first four words until the join finishes.
+// The final word is available for an OS thread ID.
+@callback fn sum(data:*mut i64)->i64 {
+    var total=0;
+    for i in 1..data[0]+1 { total=total+data[i]; }
+    data[0]=total;
+    return 0;
+}
+
+@unsafe fn main()->i64 {
+    let storage=bytes(40);
+    let data=ptr(*mut i64,addr(storage));
+    data[0]=3;
+    data[1]=10;
+    data[2]=12;
+    data[3]=20;
+    run_worker(addr(sum),data,ptr(*mut i64,addr(storage)+32));
+    assert(data[0]==42 && storage[0]==42);
+    return data[0];
+}

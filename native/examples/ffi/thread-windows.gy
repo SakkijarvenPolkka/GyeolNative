@@ -1,0 +1,11 @@
+@extern("KERNEL32.dll","CreateThread") fn start_thread(sa:i64,stack:i64,entry:i64,data:*mut i64,flags:u32,id:*mut u32)->i64;
+@extern("KERNEL32.dll","WaitForSingleObject") fn wait_for(handle:i64,timeout:u32)->u32;
+@extern("KERNEL32.dll","CloseHandle") fn close_handle(handle:i64)->i32;
+
+@unsafe fn run_worker(entry:i64,data:*mut i64,id:*mut i64)->unit {
+    let handle=start_thread(0,0,entry,data,0,ptr(*mut u32,addr(id)));
+    assert(handle!=0);
+    let ready=wait_for(handle,4294967295);
+    assert(close_handle(handle)!=0);
+    assert(ready==0);
+}

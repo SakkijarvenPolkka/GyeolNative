@@ -3592,10 +3592,7 @@ label @863
   imm rdx 8
   imm r8 1
   call write
-  addr rcx @875
-  imm rdx 7
-  imm r8 1
-  call write
+  call write-form
   addr rcx @876
   imm rdx 10
   imm r8 1
@@ -4875,10 +4872,7 @@ label @1171
   imm rdx 8
   imm r8 1
   call write
-  addr rcx @1183
-  imm rdx 7
-  imm r8 1
-  call write
+  call write-form
   addr rcx @1184
   imm rdx 10
   imm r8 1
@@ -6998,6 +6992,38 @@ label adjust-literals
   add rax rbx
   st32 rax r14 676
 label ranges-ready
+  # Only the final raw offset is known here, after text and unwind
+  # compaction. C_ABI_START splits .idata from the read-only tables.
+  imm rcx 10682425
+  call fn:get
+  mov r11 rax
+  test r11
+  je imports-ready
+  ld32 rax r14 672
+  cmp rax r11
+  jbe R_L24
+  sub rax r11
+  st32 rax r14 704
+  st32 rax r14 712
+  st32 r11 r14 664
+  st32 r11 r14 672
+  ld32 rax r14 676
+  add rax r11
+  st32 rax r14 716
+  ld32 rax r14 668
+  add rax r11
+  st32 rax r14 708
+  st32 rax r14 336
+  imm rcx 10682426
+  call fn:get
+  st32 rax r14 340
+  imm rax 493156
+  st32 rax r14 196
+  imm rax 107152478071086
+  st rax r14 696
+  imm rax 3221225536
+  st32 rax r14 732
+label imports-ready
   ld32 rcx r14 556
   add rcx r14
   addi rcx 64
@@ -7321,6 +7347,30 @@ label positive
   call write
 end 1
 
+frame write-form 0 0
+  ld rax r14 8520864
+  cmpi rax 316
+  je import-form
+  cmpi rax 317
+  je callback-form
+  addr rcx @875
+  imm rdx 7
+  imm r8 1
+  call write
+  jmp form-ready
+label import-form
+  addr rcx form-extern
+  imm rdx 8
+  imm r8 1
+  call write
+  jmp form-ready
+label callback-form
+  addr rcx form-callback
+  imm rdx 10
+  imm r8 1
+  call write
+label form-ready
+end 1
 frame write-parameters 0 0
   ld rax r14 8520864
   test rax
@@ -7426,8 +7476,8 @@ text @479 platform/words.txt\00
 text @480 host/program.gya\00
 text @481 host/services.gya\00
 wordabi packed-prologue packed-epilogue
-bytes @3 0.2.0-preview.32-dev\0a
-bytes @6 Gyeol\20compiler\200.2.0-preview.32-dev\20/\20Linux\20x64\0a\20\20gyeol\20--version\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20gyeol\20object|header|proof\20FILE\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE\20...\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\0a\20\20gyeol\20explain\20S305\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0aNames\20are\20relative\20to\20the\20calling\20process,\20the\20output\20must\20be\20new.
+bytes @3 0.2.0-preview.33-dev\0a
+bytes @6 Gyeol\20compiler\200.2.0-preview.33-dev\20/\20Linux\20x64\0a\20\20gyeol\20--version\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20gyeol\20object|header|proof\20FILE\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE\20...\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\0a\20\20gyeol\20explain\20S305\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0aNames\20are\20relative\20to\20the\20calling\20process,\20the\20output\20must\20be\20new.
 bytes @26 Arrays\20hold\20N\20values\20of\20one\20scalar\20or\20nominal\20struct\20type\20and\20have\20value\20semantics.\20array_replace\20returns\20a\20new\20value.\20Negative\20or\20out-of-range\20indices\20stop\20with\20R007.\20A\20mutable\20local\20supports\20xs[i]=v\20with\20the\20same\20checks\20and\20private\20value\20semantics.\20fn\20main()->i64{let\20x:[i64;2]=[4,7];return\20array_replace(x,1,9)[1];}\0a
 bytes @115 \0a
 bytes @485 {"ok":false,"diagnostics":[
@@ -7690,6 +7740,8 @@ bytes @926 ;
 bytes @927 ]"
 bytes @928 "[i64;
 bytes @929 ]"
+bytes form-callback "callback"
+bytes form-extern "extern"
 bytes unsafe-flag ,"unsafe":true
 bytes @930 ,"parameters":[
 bytes @934 ,
@@ -7850,7 +7902,6 @@ bytes @1176 {"start":
 bytes @1177 ,"end":
 bytes @1178 }
 bytes @1179 ,"form":
-bytes @1183 "block"
 bytes @1184 ,"result":
 bytes @1187 "*mut\20u8"
 bytes @1189 "[i64;N]|[f64;N]"

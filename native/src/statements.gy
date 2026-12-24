@@ -376,8 +376,20 @@ fn lower(id: i64) -> i64 {
     _ = put(C_ARG_WORDS,0);
     _ = put(C_REPLACE_SITE, 0);
     _ = put(C_STORED_DIRECT, 0);
+    if abi_kind(id) == ABI_IMPORT {
+        // A declaration has no body, but duplicate formal names must
+        // still be checked. No activation is needed for the ABI thunk.
+        var a:i64 = 0;
+        while a < get(base+1) {
+            let fp:i64 = formal(base,a);
+            let arg:i64 = declare(get(fp),get(fp+1),0);
+            if arg < 0 { return arg; }
+            a = a+1;
+        }
+        return abi_outgoing(id);
+    }
     if get(base+2) == K_BYTE_STATUS { return link_section(id,base); }
-    if get(C_HAS_FRAME_STORAGE) == 1 {
+    if get(C_HAS_FRAME_STORAGE) == 1 && get(C_CALLBACK) == 0 {
         _ = app_workspace(get(base));
         _ = owner_checkpoint(true);
         _ = function_text_begin(id,get(base+2));
@@ -421,6 +433,7 @@ fn lower(id: i64) -> i64 {
     } else {
         if result == 0 { return fail_at(309, get(base)); }
     }
+    if get(C_CALLBACK) != 0 { return callback_body(id); }
     return end_function(id);
 }
 
@@ -452,11 +465,14 @@ fn generate_body(expand: i64) -> i64 {
         if get(C_DIAGNOSTIC_MODE) == 1 {
             _ = put(C_RECOVER_FN, id + 1);
         }
-        _ = ir_begin(id);
+        let flavor:i64 = abi_kind(id);
+        if flavor != ABI_CALLBACK { _ = ir_begin(id); }
         if expand == 0 && get(C_QUERY_MODE) != 0 {
             _ = put(ir_metrics(id)+IR_ARGUMENT_STAGING,0);
         }
-        let status: i64 = lower(id);
+        var status:i64 = 0;
+        if flavor == ABI_CALLBACK { status = callback_lower(id); }
+        else { status = lower(id); }
         if status < 0 { return status; }
         if expand == 0 && get(C_QUERY_MODE) != 0 {
             _ = put(ir_metrics(id)+IR_VALIDATION_PEAK,frame_used());
@@ -470,10 +486,12 @@ fn generate_body(expand: i64) -> i64 {
         if get(C_SYSTEM_TARGET) != 0 {
             let native:i64 = bare_function(id);
             if native < 0 { return native; }
-        } else { _ = ir_end(id); }
+        } else { if flavor != ABI_CALLBACK && flavor != ABI_IMPORT { _ = ir_end(id); } }
         id = id + 1;
     }
     if get(C_SYSTEM_TARGET) != 0 { return bare_finish(); }
+    let imports:i64 = abi_tables();
+    if imports < 0 { return imports; }
     if seal_arrays() != 0 { return fault(501, 0); }
     if get(C_RESOLVE_PASS) != 0 {
         if packed_seal(get(C_NEXT_ENTRY), get(C_FUNCTION_COUNT)) != 0 { return fault(501, 0); }

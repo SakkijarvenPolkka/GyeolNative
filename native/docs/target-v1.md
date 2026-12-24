@@ -203,4 +203,5 @@ Use ordinary numeric targets for local calls. The [scalar caller](../examples/ir
 by position to an ordinary contracted i64 function. A scalar input outside
 the declared range traps with R008 at the call. Both adapters reuse the
 verified symbol. Other signatures and external linking of GIR entry
-points are outside the current ABI.
+points are outside the current ABI. The [foreign function ABI](foreign.md) is
+for hosted Gyeol modules. GIR calls can only use the adapters above.

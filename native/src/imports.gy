@@ -1,0 +1,172 @@
+// The image publisher already streams paged words. Append each loader's
+// tables after a whole page boundary, keeping user constants read-only.
+fn abi_pool()->i64 {
+    if abi_linux() { return APP_WORK_RVA-4096+APP_ELF_TEXT+APP_STORAGE; }
+    return APP_WORK_RVA+APP_STORAGE;
+}
+fn abi_take(n:i64,alignment:i64)->i64 {
+    let at:i64 = hs_round(get(C_ABI_TOP),alignment);
+    let end:i64 = at+n;
+    if n < 0 || end > table_capacity()*8 {
+        _ = put(C_ABI_FAULT,1);
+        return 0;
+    }
+    var i:i64 = get(C_ARRAY_POOL_TOP);
+    let limit:i64 = (end+7)/8;
+    while i < limit {
+        _ = put(table_word(i),0);
+        i = i+1;
+    }
+    _ = put(C_ARRAY_POOL_TOP,i);
+    _ = put(C_ABI_TOP,end);
+    return at;
+}
+fn abi_store(at:i64,value:i64)->i64 {
+    if get(C_ABI_FAULT) != 0 || at < 0 || at+8 > get(C_ABI_TOP) || (at & 7) != 0 { return put(C_ABI_FAULT,1); }
+    return put(table_word(at/8),value);
+}
+fn abi_part(at:i64,value:i64,mask:i64)->i64 {
+    if get(C_ABI_FAULT) != 0 || at < 0 || at >= get(C_ABI_TOP) || (value & mask) != value {
+        return put(C_ABI_FAULT,1);
+    }
+    let cell:i64 = table_word(at/8);
+    let bits:i64 = (at & 7)*8;
+    return put(cell,(get(cell) & ~(mask << bits)) | (value << bits));
+}
+fn abi_dword(at:i64,v:i64)->i64 {
+    if (at & 3) != 0 || at+4 > get(C_ABI_TOP) { return put(C_ABI_FAULT,1); }
+    return abi_part(at,v,4294967295);
+}
+fn abi_name(token:i64,hint:bool)->i64 {
+    let start:i64 = pos(token)+1;
+    let len:i64 = token_end(token)-1-start;
+    var extra:i64 = 0;
+    if hint { extra = 2; }
+    let at:i64 = abi_take(extra+len+1,1+extra/2);
+    var i:i64 = 0;
+    while i < len {
+        _ = abi_part(at+extra+i,peek(start+i),255);
+        i = i+1;
+    }
+    return at;
+}
+
+fn abi_pe()->i64 {
+    // Preserve the original API names and thunks, which are already
+    // referenced by the startup code. Replace only the descriptor list.
+    let old:i64 = object_at(272)-object_at(444)+object_at(452);
+    let size:i64 = object_at(276);
+    if old < object_at(452) || size < 40 || size%20 != 0 ||
+       old+size > object_at(452)+object_at(448) { return -1; }
+    let bytes:i64 = size+get(C_ABI_LIBS)*20;
+    let dir:i64 = abi_take(bytes,8);
+    _ = put(C_ABI_START,dir);
+    _ = put(C_ABI_SIZE,bytes);
+    var i:i64 = 0;
+    while i < size-20 {
+        _ = abi_dword(dir+i,object_at(old+i));
+        i = i+4;
+    }
+    let pool:i64 = abi_pool();
+    var head:i64 = get(C_ABI_FIRST);
+    while head != 0 {
+        let row:i64 = abi_row(head);
+        let width:i64 = (get(row+ABI_SIZE)+1)*8;
+        let names:i64 = abi_take(width,8);
+        let iat:i64 = abi_take(width,8);
+        _ = abi_dword(dir+i,pool+names);
+        _ = abi_dword(dir+i+12,pool+abi_name(abi_library(head),false));
+        _ = abi_dword(dir+i+16,pool+iat);
+        var id:i64 = head;
+        var slot:i64 = 0;
+        while id != 0 {
+            let sym:i64 = pool+abi_name(abi_symbol(id),true);
+            _ = abi_store(names+slot,sym);
+            _ = abi_store(iat+slot,sym);
+            _ = put(abi_row(id)+ABI_SLOT,pool+iat+slot);
+            slot = slot+8;
+            id = get(abi_row(id)+ABI_NEXT);
+        }
+        if slot+8 != width { return -1; }
+        i = i+20;
+        head = get(row+ABI_NEXT_GROUP);
+    }
+    if i+20 != bytes { return -1; }
+    return 0;
+}
+
+fn elf_tag(tag:i64,value:i64)->i64 {
+    let at:i64 = abi_take(16,8);
+    _ = abi_store(at,tag);
+    return abi_store(at+8,value);
+}
+// A single SysV hash bucket links the undefined entries in declaration
+// order. BIND_NOW data relocations use absolute slots in the writable
+// zero-fill segment. No resolver stubs, relocations in code or RWX pages.
+fn abi_elf()->i64 {
+    let pool:i64 = abi_pool();
+    let count:i64 = get(C_ABI_IMPORTS);
+    let got:i64 = pool-APP_STORAGE-hs_round(count*8,4096);
+    if got < APP_ELF_TEXT { return -1; }
+    _ = put(C_ABI_GOT,got);
+    let symbols:i64 = abi_take((count+1)*24,8);
+    let relocs:i64 = abi_take(count*24,8);
+    let hash:i64 = abi_take((count+4)*4,4);
+    _ = abi_dword(hash,1);
+    _ = abi_dword(hash+4,count+1);
+    _ = abi_dword(hash+8,1);
+    let strings:i64 = abi_take(1,1);
+    var group:i64 = get(C_ABI_FIRST);
+    var i:i64 = 0;
+    while group != 0 {
+        let row:i64 = abi_row(group);
+        _ = put(row+ABI_STRING,abi_name(abi_library(group),false)-strings);
+        var id:i64 = group;
+        while id != 0 {
+            let name:i64 = abi_name(abi_symbol(id),false)-strings;
+            let slot:i64 = got+8*i;
+            _ = put(abi_row(id)+ABI_SLOT,slot);
+            // GLOB_DAT refers to the next symbol after STN_UNDEF.
+            _ = abi_store(relocs+24*i,slot);
+            _ = abi_store(relocs+24*i+8,((i+1) << 32) | 6);
+            i = i+1;
+            _ = abi_store(symbols+24*i,name | (18 << 32));
+            if i < count { _ = abi_dword(hash+12+4*i,i+1); }
+            id = get(abi_row(id)+ABI_NEXT);
+        }
+        group = get(row+ABI_NEXT_GROUP);
+    }
+    if i != count { return -1; }
+    let len:i64 = get(C_ABI_TOP)-strings;
+    let table:i64 = abi_take(0,8);
+    group = get(C_ABI_FIRST);
+    while group != 0 {
+        let row:i64 = abi_row(group);
+        _ = elf_tag(1,get(row+ABI_STRING));
+        group = get(row+ABI_NEXT_GROUP);
+    }
+    _ = elf_tag(4,pool+hash);
+    _ = elf_tag(5,pool+strings);
+    _ = elf_tag(6,pool+symbols);
+    _ = elf_tag(10,len);
+    _ = elf_tag(11,24);
+    _ = elf_tag(7,pool+relocs);
+    _ = elf_tag(8,count*24);
+    _ = elf_tag(9,24);
+    _ = elf_tag(0,0);
+    _ = put(C_ABI_TABLE,table);
+    _ = put(C_ABI_SIZE,get(C_ABI_TOP)-table);
+    return 0;
+}
+fn abi_tables()->i64 {
+    let first:i64 = get(C_ABI_FIRST);
+    if first == 0 { return 0; }
+    var begin:i64 = hs_round(get(C_ARRAY_POOL_TOP)*8,4096);
+    if begin == 0 { begin = 4096; }
+    _ = put(C_ABI_TOP,begin);
+    var status:i64 = 0;
+    if abi_linux() { status = abi_elf(); }
+    else { status = abi_pe(); }
+    if status < 0 || get(C_ABI_FAULT) != 0 { return fail_at(363,abi_library(first)); }
+    return 0;
+}

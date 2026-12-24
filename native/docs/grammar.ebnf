@@ -1,5 +1,11 @@
 program = sourceUnit, {sourceUnit} ;
-function = [identity], [intent], [boot], ("@unsafe" | ["@tailrec"], [contracts]), "fn", name, "(", [param,{",",param}], ")", "->",result, functionBody ;
+function = [identity], [intent], (ordinaryFunction | foreignDeclaration | callbackFunction) ;
+ordinaryFunction = [boot], ("@unsafe" | ["@tailrec"], [contracts]), "fn", name, "(", [param,{",",param}], ")", "->",result, functionBody ;
+foreignDeclaration = "@extern","(",string,",",string,")","fn",name,"(",[abiParam,{",",abiParam}],")","->",(abiType | "unit"),";" ;
+abiParam = name,":",abiType ;
+abiType = "i64" | "i32" | "u32" | "f64" | pointer ;
+callbackFunction = "@callback","fn",name,"(",[callbackParam,{",",callbackParam}],")","->",("i64" | pointer | "unit"),block ;
+callbackParam = name,":",("i64" | pointer) ;
 param = name,":",(type | borrow) ;
 type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView | pointer ;
 result = type | "unit" ;
