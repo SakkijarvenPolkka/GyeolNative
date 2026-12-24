@@ -178,9 +178,19 @@ def host_buffers(state,text):
     def frame(key):
         start=text.index('frame '+key+' ')
         return text[start:text.index('\nend 1',start)]
+    if ('  ld rax r14 '+str(8519744+8*state.C_QUERY_UNSAFE)+'\n') not in frame('write-parameters'):
+        raise ValueError('invalid raw memory flag')
+    selector='label store-arch\n'
+    choice='  st rax r14 '+str(8519744+8*state.C_SYSTEM_TARGET)
+    if text.count(selector)!=1 or text.count(choice+'\n')!=1 or choice not in text.split(selector,1)[1].split('label strip-target',1)[0]:
+        raise ValueError('invalid target selector')
+    if 'label have-output' in text:
+        path_check=text.split('label have-output',1)[1].split('label accepted-path',1)[0]
+        if ('  ld rax r14 '+str(8519744+8*state.C_SYSTEM_TARGET)+'\n  test rax\n  jne accepted-path') not in path_check:
+            raise ValueError('invalid system artifact path check')
     frames=[]
     for name,keys in [('source-space','SOURCE_CAPACITY SOURCE_BASE SOURCE_CAPACITY SOURCE_BASE'),
-                      ('artifact-space','GIR_BOUND ARTIFACT_CAPACITY ARTIFACT_BASE ARTIFACT_CAPACITY ARTIFACT_BASE'),
+                      ('artifact-space','GIR_BOUND SYSTEM_TARGET ARTIFACT_CAPACITY ARTIFACT_BASE ARTIFACT_CAPACITY ARTIFACT_BASE'),
                       ('append-tables','TABLE_FILE_SIZE ARRAY_POOL_TOP ARTIFACT_BASE ARTIFACT_CAPACITY ARTIFACT_BASE TABLE_FILE_SIZE')]:
         body=frame(name)
         expected=[8519744+8*getattr(state,'C_'+key) for key in keys.split()]

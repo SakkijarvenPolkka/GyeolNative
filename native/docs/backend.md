@@ -41,6 +41,18 @@ reaches the loop's writeback, a `continue` reaches the latch and a
 `while` update cannot become an implicit increment if a continue can
 skip it. Bounds failures keep the original source location.
 
+## Freestanding functions
+
+[The device path](systems.md) consumes the typed instructions before
+hosted optimization. [Function lowering](../src/bare.gy) computes the
+live ranges of temporaries, keeps call arguments live through nested
+calls and assigns stack slots. An incomplete IR is an error in this
+path. [The image writer](../src/bare_image.gy) applies the entry ABI
+and resolves branches and calls. Target instructions are selected by
+the x86-64, [AArch64](../src/aarch64.gy) and [RV64](../src/riscv.gy)
+encoders. Board details belong to application code. The remaining
+sections describe the hosted compiler.
+
 ## Data flow and safety
 
 * [Inlining](../src/inline.gy) accepts a checked scalar return tree of

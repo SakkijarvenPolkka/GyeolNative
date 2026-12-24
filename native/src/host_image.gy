@@ -28,7 +28,15 @@ fn hs_pdata(p:i64)->i64 {
     return 0;
 }
 struct PeFields { sections:i64, text:i64, data:i64, bss:i64, entry:i64, image:i64, stack:i64, pdata:i64, unwind:i64, reloc:i64 }
-fn image_pe_fields(h:PeFields)->i64 {
+// All PE images put executable bytes at RVA 4096 and raw offset 1024.
+// The relocation block is a fixed size even for position-independent code.
+fn pe_code(code:i64,raw:i64)->i64 {
+    return hs_section(0,HostSection(500236121134,code,4096,raw,1024,1610612768));
+}
+fn pe_relocations(index:i64,rva:i64,offset:i64)->i64 {
+    return hs_section(index,HostSection(109330211107374,12,rva,512,offset,1107296320));
+}
+fn image_pe_fields(h:PeFields,firmware:bool)->i64 {
     var x:i64 = 0;
     x = hs_dword(0,23117);
     x = hs_dword(60,128);
@@ -41,19 +49,26 @@ fn image_pe_fields(h:PeFields)->i64 {
     x = hs_dword(164,h.bss);
     x = hs_dword(168,h.entry);
     x = hs_dword(172,4096);
-    x = hs_dword(176,1073741824);
-    x = hs_dword(180,1);
+    if !firmware {
+        x = hs_dword(176,1073741824);
+        x = hs_dword(180,1);
+    }
     x = hs_dword(184,4096);
     x = hs_dword(188,512);
     x = hs_dword(192,6);
     x = hs_dword(200,6);
     x = hs_dword(208,h.image);
     x = hs_dword(212,1024);
-    x = hs_dword(220,3 | (33120 << 16));
-    x = hs_dword(224,h.stack);
-    x = hs_dword(232,4096);
-    x = hs_dword(240,1048576);
-    x = hs_dword(248,4096);
+    if firmware {
+        // The UEFI loader chooses both base and stack.
+        x = hs_dword(220,10);
+    } else {
+        x = hs_dword(220,3 | (33120 << 16));
+        x = hs_dword(224,h.stack);
+        x = hs_dword(232,4096);
+        x = hs_dword(240,1048576);
+        x = hs_dword(248,4096);
+    }
     x = hs_dword(260,16);
     x = hs_dword(288,h.pdata);
     x = hs_dword(292,h.unwind);
@@ -147,13 +162,13 @@ fn image_pe(compiler:bool)->i64 {
             _ = hs_dword(72,925976140);
         }
     }
-    _ = image_pe_fields(PeFields(sections,d-1024,raw-d,bss,entry,image,stack,pv,plen,rv));
+    _ = image_pe_fields(PeFields(sections,d-1024,raw-d,bss,entry,image,stack,pv,plen,rv),false);
     // .text, .rdata, .pdata, .reloc, .data, .core and .records
-    _ = hs_section(0,HostSection(500236121134,code,4096,d-1024,1024,1610612768));
+    _ = pe_code(code,d-1024);
     _ = hs_section(1,HostSection(107152478073390,init,v,data_end-d,d,1073741888));
     if !compiler { return raw; }
     _ = hs_section(2,HostSection(107152478072878,plen,pv,reloc-pdata,pdata,1073741888));
-    _ = hs_section(3,HostSection(109330211107374,12,rv,512,reloc,1107296320));
+    _ = pe_relocations(3,rv,reloc);
     if tool {
         _ = hs_section(4,HostSection(418564367406,H_TOOL_BSS,base,0,0,3221225600));
         return raw;

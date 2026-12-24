@@ -7,7 +7,7 @@ from urllib.parse import urljoin,urlsplit
 import json,os,re,stat,subprocess,sys
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'bootstrap'))
-from package import packages,standalone,manifest,canonical,sha,source_files
+from package import allowed_source,packages,standalone,manifest,canonical,sha,source_files
 win=sys.platform=='win32'
 env={'PATH':''}
 if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
@@ -107,7 +107,16 @@ packed=standalone(fixture,version)
 check(packed[guide].decode()==f'[api](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v{version}/native/tests/probe.py#entry) [example](../examples/probe.gy)')
 check(b'github.com' not in fixture[guide] and 'native/tests/probe.py' not in packed)
 
+check(allowed_source('examples/board/spi-2/clock.gy'))
+for bad in ('examples//clock.gy', 'examples/../clock.gy', 'examples/./clock.gy',
+            'examples/.hidden/clock.gy', 'examples/device/serial.PEM',
+            'examples/CON/clock.gy', 'examples/device/nUL.gy', 'examples/port/LPT7.txt',
+            r'examples/device\clock.gy', 'examples/D:/clock.gy', '/examples/clock.gy',
+            'src/other/clock.gy', 'private/clock.gy'):
+    check(not allowed_source(bad))
+
 allfiles=source_files()
+check('native/examples/device/samples.gy' in allfiles)
 archives=dict(packages())
 check(len(archives)==4)
 check(dict(packages())==archives)

@@ -24,6 +24,9 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
     assert invoke(cc,'--version').decode().strip()==spec['version']
     caps=json.loads(invoke(cc,'capabilities','--json'))
     assert all(spec[k]==v for k,v in caps.items())
+    help_text=invoke(cc,'--help')
+    assert spec['version'].encode() in help_text
+    assert ('|'.join(spec['targets'])).encode() in help_text
     lib=json.loads(invoke(cc,'stdlib','--json'))
     assert lib['intrinsics']==spec['intrinsics']
     import re
@@ -49,7 +52,7 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
         response=invoke(cc,'explain',key)
         assert json.loads(response)==expected and response.endswith(b'\n'),(key,response)
         seen.add(key)
-    assert {'S101','S312','S335','S359','S508','R009'}<=seen
+    assert {'S101','S312','S335','S359','S360','S361','S362','S508','R009'}<=seen
     for key in ('','S','S33','S3350','S335 ','R000','X335'):
         assert json.loads(invoke(cc,'explain',key,code=1))['code']=='S504'
     if sys.platform=='win32':

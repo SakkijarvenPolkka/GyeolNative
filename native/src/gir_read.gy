@@ -179,7 +179,7 @@ fn gir_word(tag:i64)->i64 {
     if get(C_GIR_ERROR) != 0 { return 0; }
     if get(C_GIR_INPUT_END) != 0 && gir_next() >= get(C_GIR_INPUT_END) { return gir_reject(343); }
     var num:i64 = 0;
-    if get(C_GIR_FORMAT) == 2 {
+    if get(C_STREAM_FORMAT) == 2 {
         let p:i64 = get(C_H_IN);
         if p+8 > get(C_GIR_BOUND) { return gir_reject(343); }
         num = gir_bits(p,8);
@@ -206,7 +206,7 @@ fn gir_word(tag:i64)->i64 {
     return num;
 }
 fn gir_next()->i64 {
-    if get(C_GIR_FORMAT) == 1 { return hs_skip(); }
+    if get(C_STREAM_FORMAT) == 1 { return hs_skip(); }
     return get(C_H_IN);
 }
 fn gir_uint(limit:i64)->i64 {
@@ -215,7 +215,7 @@ fn gir_uint(limit:i64)->i64 {
     return n;
 }
 fn gir_begin(format:i64,first:i64)->i64 {
-    _ = put(C_GIR_FORMAT,format);
+    _ = put(C_STREAM_FORMAT,format);
     var limit:i64 = get(C_GIR_INPUT_END);
     if limit == 0 { limit = source_bytes(); }
     _ = put(C_GIR_BOUND,limit);

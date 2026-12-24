@@ -4,6 +4,23 @@
 them through ordinary Gyeol functions and calls a verified kernel. The
 same source also exports the kernel as an ELF symbol.
 
+## Raw access
+
+The [system targets and unsafe functions](systems.md) have a separate
+memory boundary. A raw pointer represents an address in one word.
+It carries a width and write permission in its static type, with no
+runtime extent or ownership record. A call to `addr` on a named view
+returns the data address at the start of that view. In an unsafe
+function, the compiler keeps local byte allocations through their
+ordinary scope, even after the last visible view use. An integer address
+does not keep storage alive across scope exit or return.
+
+Use naturally aligned live memory. Reading outside the object, writing
+to immutable backing storage and concurrent conflicting accesses can
+damage the process or the device. The checks below apply to typed
+hosted operations. The program's machine proofs do not cover raw
+operations or the contents of inline assembly.
+
 ## Module
 
 One UTF-8 .gy module has one declaration order, symbol table, call graph
@@ -179,7 +196,10 @@ See [the BMP filter](../examples/bmp.gy) and [tests](../tests/binary.py).
 ## Calls and stack storage
 
 The application runtime checks recursive calls and long call chains
-against a stack floor. Windows provides the current thread stack limits.
+against a stack floor. On Windows, count complete 64 KiB units from
+the startup stack pointer down to the OS thread's lower bound. Rounding
+the available space down absorbs small process startup variations, so
+the same mutually recursive call reports the same trap site.
 On Linux the guard allows half of the inherited stack limit to leave
 space for startup data, with an 8 MiB fallback for an unavailable or
 unlimited setting. A further 64 KiB is kept for system calls and errors.

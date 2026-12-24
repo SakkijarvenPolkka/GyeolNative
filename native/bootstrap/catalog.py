@@ -65,6 +65,21 @@ def messages(root,s,lib):
     source=(root/'host/program.gya').read_text('utf8')
     return '\n'.join(rows)+'\n'+source[source.index('# Optional diagnostic fields.'):]
 
+def banners(root, spec):
+    # The CLI version and its target list belong to the same catalog as
+    # --version and capabilities. Leave command decoding in the host source.
+    for path in ('host/linux.gya','host/windows.gya'):
+        raw=(root/path).read_text('utf8')
+        previous,=re.findall(r'^(?:bytes|text) \S+ (\d+\.\d+\.\d+[\w.-]*)\\0a(?:\\00)?$',raw,re.M)
+        if raw.count(previous)!=2:
+            raise ValueError('expected version and help banners in '+path)
+        names='|'.join(spec['targets'])
+        raw,count=re.subn(r'(?<=TARGET\\20)[a-z0-9|-]+',names,raw)
+        if count!=1:
+            raise ValueError('expected target list in '+path)
+        yield path,raw.replace(previous,spec['version'])
+
+
 def docs(root=ROOT):
     s=canonical(root)
     lib=libraries(root)
@@ -106,12 +121,13 @@ def docs(root=ROOT):
     locked+=['platform/inputs.txt']+(root/'platform/inputs.txt').read_text('ascii').splitlines()
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
-    data=messages(root,s,lib)
+    generated=dict(banners(root,s))
+    generated['host/program.gya']=messages(root,s,lib)
     def digest_of(p):
-        raw=data.encode('utf8') if p=='host/program.gya' else (root/p).read_bytes()
+        raw=generated[p].encode('utf8') if p in generated else (root/p).read_bytes()
         return sha256(raw).hexdigest()
     digest={p:digest_of(p) for p in sorted(locked)}
-    return {'host/program.gya':data,'GPT.md':'\n'.join(lines),'docs/grammar.ebnf':'\n'.join(s['grammar']+s['exportGrammar'])+'\n',
+    return {**generated,'GPT.md':'\n'.join(lines),'docs/grammar.ebnf':'\n'.join(s['grammar']+s['exportGrammar'])+'\n',
             'docs/spec-lock.json':json.dumps(digest,indent=2)+'\n'}
 
 def validate(root=ROOT,write=False):

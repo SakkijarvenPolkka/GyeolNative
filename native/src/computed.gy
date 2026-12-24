@@ -52,15 +52,19 @@ fn snapshot(start: i64, ty: i64) -> i64 {
 }
 
 fn capture_result(ty: i64, site: i64) -> i64 {
-    if ty < 4 || ty == K_F64 || byte_slice(ty) || get(C_HAS_FRAME_STORAGE) == 0 { return ty; }
-    let out: i64 = reserve_array(aggregate_words(ty), site);
+    if ty < 4 || get(C_HAS_FRAME_STORAGE) == 0 { return ty; }
+    let words:i64 = aggregate_words(ty);
+    if words < 0 { return ty; }
+    let out: i64 = reserve_array(words, site);
     if out < 0 { return out; }
     return snapshot(out, ty);
 }
 
 fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
     if word_table(ty) { return ty; }
-    if ty < 4 || ty == K_F64 || byte_slice(ty) || get(C_HAS_FRAME_STORAGE) == 0 { return ty; }
+    if ty < 4 || get(C_HAS_FRAME_STORAGE) == 0 { return ty; }
+    let words:i64 = aggregate_words(ty);
+    if words < 0 { return ty; }
     if fresh && get(C_FRESH_STORAGE) != 0 {
         // The complete RHS was a fresh large literal evaluated into its
         // own activation record. No earlier source expression owns it.
@@ -68,7 +72,7 @@ fn bind_array(slot: i64, ty: i64, site: i64, fresh: bool) -> i64 {
         return ty;
     }
     if fresh {
-        let out: i64 = reserve_array(aggregate_words(ty), site);
+        let out: i64 = reserve_array(words, site);
         if out < 0 { return out; }
         _ = put(local_array_entry(slot), out);
     }

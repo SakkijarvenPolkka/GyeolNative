@@ -1,14 +1,30 @@
 # 결 · Gyeol
 
-**0.2.0-preview.31-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.31-dev) · [MIT](LICENSE)
+**0.2.0-preview.32-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.32-dev) · [MIT](LICENSE)
 
-결은 독립적인 x86-64 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
+결은 x86-64, ARM64, RISC-V 코드를 생성하는 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/Gyeol-0.2.0-preview.32-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/SHA256SUMS)
+
+## 운영체제 없이 실행하기
+
+[센서 예제](native/examples/device/samples.gy)는 16비트 측정값을 앞선 값과의 차이로 바꿉니다. 같은 함수를 Windows·Linux 프로그램에서 호출하거나 ARM64·RISC-V 가상 보드에 올릴 수 있습니다. `native`에서 다음 명령으로 실행 파일과 보드 이미지를 만듭니다.
+
+~~~sh
+./build/gyeol-linux-x64 build-many -o build/samples examples/device/samples.gy examples/device/host.gy
+./build/samples
+./build/gyeol-linux-x64 build-many -o build/arm.bin examples/device/samples.gy examples/device/virt-arm64.gy --target bare-arm64
+~~~
+
+Windows에서는 `build/gyeol.exe`로 같은 보드 이미지를 생성할 수 있습니다. 일반 프로그램은 `42`를 출력합니다. 가상 보드는 값이 42인 바이트 하나와 줄바꿈을 전송합니다. [기기별 빌드와 QEMU 실행](native/docs/systems.md)에 메모리 배치와 진입 조건을 설명했습니다.
+
+`bare-x64`, `bare-arm64`, `bare-rv64`는 정수와 포인터 연산을 지원하며, 호출자가 스택을 준비하거나 `@boot`로 스택의 시작 주소를 정합니다. `uefi-x64`는 [UEFI 응용 프로그램](native/examples/device/efi.gy)을 만듭니다. 문자열, 컬렉션과 파일 서비스는 Windows·Linux x64에서 사용합니다.
+
+`@unsafe` 함수는 지정한 주소를 직접 읽고 쓰거나 인라인 어셈블리를 실행할 수 있습니다. 이 영역에서는 주소, 정렬, 수명과 레지스터 규약을 작성자가 책임집니다. `@spec`과 `@machine_contract`가 원시 포인터나 임의의 명령을 검증해 주지는 않습니다.
 
 ## 결 본체의 표기
 
@@ -23,7 +39,7 @@ fn main()->i64 {
 }
 ~~~
 
-이 프로그램은 `42`를 출력합니다. 이전 결 소스는 [변환 안내](native/docs/changes.md#migrating-a-core-source)를 참고하세요. 선택형 개발 도구의 [변환기](native/bootstrap/migrate.py)는 Preview 28·29 원본을 읽어 두 컴파일러로 검사하고 새 폴더에 저장합니다. 표준 라이브러리 등 함께 빌드하던 파일도 같은 순서로 넘겨 주세요.
+이 프로그램은 `42`를 출력합니다. 이전 결 소스는 [변환 안내](native/docs/frontend.md#migrating-a-core-source)를 참고하세요. 선택형 개발 도구의 [변환기](native/bootstrap/migrate.py)는 Preview 28·29 원본을 읽어 두 컴파일러로 검사하고 새 폴더에 저장합니다. 표준 라이브러리 등 함께 빌드하던 파일도 같은 순서로 넘겨 주세요.
 
 ## 상위 언어에서 함수의 결과 검증하기
 
@@ -60,7 +76,7 @@ fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
 
 상위 언어는 `if`, `else if`, `while`, `for i in 0..n`과 비트 연산을 지원합니다. [연결된 GIR](native/docs/target-v1.md#embedded-declarations)을 GIB로 묶으면 함수 이름과 계약 선언이 보존됩니다. `&&`와 `||`는 필요한 피연산자만 평가합니다. 바이트 버퍼에 `300`을 쓰는 경로를 실행하면 원본 위치를 가리키는 `R007`로 멈춥니다.
 
-[같은 과제 여섯 개](native/bench/frontends.py)의 완성된 소스는 `o200k_base` 기준 결 462토큰, 상위 언어 426토큰이었습니다. 29보다 본체는 19토큰 늘었고 상위 언어는 같습니다. [측정 방법과 결과](native/docs/changes.md#what-the-token-counts-measure)에 과제별 수치를 공개했습니다. [별도 모델 실험](native/docs/changes.md#model-trial)에서 첫 시도와 재시도를 비교했습니다. GPT의 추론 토큰 절감 여부는 아직 알 수 없습니다.
+[같은 과제 여섯 개](native/bench/frontends.py)의 완성된 소스는 `o200k_base` 기준 결 462토큰, 상위 언어 426토큰이었습니다. 29보다 본체는 19토큰 늘었고 상위 언어는 같습니다. [측정 방법과 결과](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.31-dev/native/docs/changes.md#what-the-token-counts-measure)에 과제별 수치를 공개했습니다. [별도 모델 실험](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.31-dev/native/docs/changes.md#model-trial)에서 첫 시도와 재시도를 비교했습니다. GPT의 추론 토큰 절감 여부는 아직 알 수 없습니다.
 
 ## 파일과 파이프 사용하기
 
@@ -105,7 +121,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 30에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 31에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 

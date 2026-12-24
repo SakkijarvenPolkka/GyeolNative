@@ -23,6 +23,7 @@ fn ir_arithmetic(op:i64)->bool {
 // different width. GIR1 encodes tests as i64 and .gy uses bool.
 fn ir_result_type(op:i64,ty:i64,truth:i64)->i64 {
     if ir_compare(op) { return truth; }
+    if op == IR_RAW_LOAD { return IR_I64; }
     if op == IR_LENGTH || (op == IR_LD && loop_descriptor(ty)) { return IR_I64; }
     if op == IR_TO_I64 || op == IR_BITS { return IR_I64; }
     if op == IR_TO_F64 || op == IR_FROMBITS { return K_F64; }
@@ -211,15 +212,21 @@ fn ir_emit(ins:IRInst, first:i64, site:i64)->i64 {
     if ir_capture() { return ir_pure(ins,site); }
     return ir_append(ins,first,here(),site,get(C_IR_BLOCK));
 }
+// Hosted scheduling uses bounded scratch and can replay the source.
+// A device backend needs the complete body. Its instruction, value,
+// block and loop rows grow in the same page service as GIR.
+fn ir_room(id:i64,rows:i64)->bool {
+    return id < rows || get(C_SYSTEM_TARGET) != 0;
+}
 fn ir_append(ins:IRInst,first:i64,end:i64,site:i64,block:i64)->i64 {
     let id:i64 = get(C_IR_COUNT)+1;
-    if id >= N_IR_INSTRUCTIONS || ins.left >= id || ins.right >= id { return ir_give_up(); }
-    if ins.op == IR_ST && (ins.data <= 0 || ins.data >= id) { return ir_give_up(); }
+    if !ir_room(id,N_IR_INSTRUCTIONS) || ins.left >= id || ins.right >= id { return ir_give_up(); }
+    if (ins.op == IR_ST || ins.op == IR_RAW_STORE) && (ins.data <= 0 || ins.data >= id) { return ir_give_up(); }
     _ = ir_record(id,ins,first,end,site,block,id);
     _ = ir_define(id,ir_result_type(ins.op,ins.ty,2),block,id);
     _ = ir_use(ins.left,id);
     _ = ir_use(ins.right,id);
-    if ins.op == IR_ST { _ = ir_use(ins.data,id); }
+    if ins.op == IR_ST || ins.op == IR_RAW_STORE { _ = ir_use(ins.data,id); }
     _ = put(C_IR_COUNT,id);
     _ = put(C_IR_LAST,id);
     return id;

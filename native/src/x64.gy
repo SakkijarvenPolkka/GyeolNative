@@ -1,8 +1,9 @@
 // Private compiler encoder. The emission gate bounds-checks both byte
-// value and remaining function capacity. No user opcode bypasses a verifier.
+// value and remaining function capacity. Only contracted symbols enter
+// the independent decoder. Unsafe inline instructions have no proof.
 fn x64_byte(b:i64)->i64 {
     if kernel_pass() { return obj_b(b); }
-    if get(C_GIR_FORMAT) != 0 || get(C_H_KIND) != 0 { return hs_b(b); }
+    if get(C_STREAM_FORMAT) != 0 || get(C_H_KIND) != 0 { return hs_b(b); }
     return emit(K_APPEND_BYTE, b);
 }
 
@@ -78,7 +79,7 @@ fn x64_shape(words:i64, header:i64)->i64 {
 // storage adapter alone translates an end offset into a patch address.
 fn x64_pc()->i64 {
     if kernel_pass() { return obj_at(); }
-    if get(C_GIR_FORMAT) != 0 || get(C_H_KIND) != 0 { return get(C_H_OUT); }
+    if get(C_STREAM_FORMAT) != 0 || get(C_H_KIND) != 0 { return get(C_H_OUT); }
     return pc();
 }
 fn x64_patch(site:i64,target:i64)->i64 {
@@ -86,7 +87,7 @@ fn x64_patch(site:i64,target:i64)->i64 {
         if site < OBJ_TEXT+4 || site > obj_at() || target < OBJ_TEXT || target > obj_at() { return obj_abort(); }
         return obj_put(site-4,target-site);
     }
-    if get(C_GIR_FORMAT) == 0 { return fix(site,target); }
+    if get(C_STREAM_FORMAT) == 0 { return fix(site,target); }
     if get(C_RESOLVE_PASS) == 0 { return x64_pc(); }
     if site < get(C_H_TEXT)+4 || target < get(C_H_TEXT) || target > get(C_GX_CODE_END) ||
        site > x64_pc() || hs_dword(site-4,target-site) < 0 { return hs_fail(); }

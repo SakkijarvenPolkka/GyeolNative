@@ -1,0 +1,12 @@
+// QEMU virt, one hart, 128 MiB. Load at 0x80000000.
+// UART0 transmits the result. The test device powers off the board.
+@boot(0x87fff000)
+@unsafe fn main()->unit {
+    let tx=ptr(*mut u8,0x10000000);
+    let stop=ptr(*mut u32,0x100000);
+    let answer=exercise(0x84000000);
+    tx[0]=answer;
+    tx[0]=10;
+    _ = asm(riscv64,0,0) { fence; };
+    stop[0]=0x5555;
+}

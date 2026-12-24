@@ -2,6 +2,7 @@
 // the four entry registers, code metadata and graph traversal state.
 // Additional parameter records are billed to the shared token budget.
 fn type_name() -> i64 {
+    if take(42) { return raw_pointee(); }
     if take(91) { return array_type(); }
     if take(309) { return 1; }
     if take(310) { return 2; }
@@ -86,7 +87,7 @@ fn read_formals(base:i64,id:i64)->i64 {
     var more:bool = true;
     while more {
         let param:i64 = here();
-        if id == 0 && count == 4 { return fail_at(308, get(base)); }
+        if id == 0 && get(C_SYSTEM_TARGET) == 0 && count == 4 { return fail_at(308, get(base)); }
         let named:i64 = typed_name();
         if named < 0 { return named; }
         let start:i64 = here();
@@ -106,7 +107,7 @@ fn read_formals(base:i64,id:i64)->i64 {
             let status:i64 = owner_parameter(base,ty,site,start);
             if status < 0 { return status; }
         }
-        if id == 0 {
+        if id == 0 && get(C_SYSTEM_TARGET) == 0 {
             if ty != 1 && ty != 3 { return fail_at(308, get(base)); }
             if count > 0 && ty != get(base + 5) { return fail_at(308, get(base)); }
             if ty == 3 {
@@ -140,6 +141,21 @@ fn collect() -> i64 {
             _ = advance();
         }
         if kind() == 311 || kind() == 312 { return fail_at(332, here()); }
+        _ = put(C_UNSAFE,0);
+        let boot:bool = take(315);
+        if boot {
+            let site:i64 = here()-1;
+            let target:i64 = get(C_SYSTEM_TARGET);
+            if (target != BARE_RV64 && target != BARE_X64 && target != BARE_ARM64) || !take(40) { return fail_at(362,site); }
+            if kind() != 2 || read_integer(false) < 0 || !take(41) { return fail_at(362,site); }
+            let top:i64 = get(C_PARSED_INTEGER);
+            if top == 0 || (top & 15) != 0 { return fail_at(362,site); }
+            _ = put(C_BOOT_STACK,top);
+        }
+        if take(314) {
+            _ = put(C_UNSAFE,here());
+            if kind() != 300 { return fail_at(360,here()); }
+        }
         var tail_site:i64 = 0;
         if take(313) { tail_site = here(); }
         var contract: i64 = 0;
@@ -166,8 +182,12 @@ fn collect() -> i64 {
             // the declaration before consulting the next export's metadata.
             if contract != 0 { return fail_at(324, contract); }
         }
+        if get(C_SYSTEM_TARGET) != 0 && (tail_site != 0 || contract != 0) {
+            return fail_at(362,declaration_start);
+        }
         let base: i64 = signature(id);
         _ = put(base, name);
+        _ = put(auxiliary(name),get(C_UNSAFE));
         _ = put(base + 22, space);
         _ = put(metadata(id), declaration_start);
         _ = put(metadata(id) + 1, stable);
@@ -184,10 +204,15 @@ fn collect() -> i64 {
         if contract != 0 { result_type = module_type(contract); }
         else { result_type = result_name(); }
         if result_type < 0 { return result_type; }
+        // A boot stub supplies the stack and calls main without
+        // arguments. There is no caller to receive a result.
+        if boot && (id != 0 || count != 0 || result_type != 0) {
+            return fail_at(362,declaration_start);
+        }
         if byte_slice(result_type) { return fail_at(334,name); }
         if id == 0 {
             if result_type == 0 { _ = put(C_UNIT_ENTRY, 1); }
-            if result_type > 1 { return fail_at(308, name); }
+            if get(C_SYSTEM_TARGET) == 0 && result_type > 1 { return fail_at(308, name); }
         }
         _ = put(base + 2, result_type);
         _ = put(base + 3, here());
@@ -232,6 +257,7 @@ fn collect() -> i64 {
             return fail_at(316, name - 1);
         }
     }
+    _ = put(C_UNSAFE,0);
     if get(signature(0)) == 0 && get(C_EXPORT_COUNT) != 0 {
         if get(C_CHECK_ONLY) == 1 || get(C_QUERY_MODE) != 0 { _ = put(C_CHECK_ONLY,2); }
         if get(C_QUERY_MODE) != 0 { _ = put(C_QUERY_FIRST,1); }
@@ -358,6 +384,7 @@ fn call_graph()->i64 {
 // The whole module keeps its call-site stack checks. Restrict frame
 // substitution on paths that can approach the checked stack floor.
 fn shallow_caller()->bool {
+    if get(C_UNSAFE) != 0 { return false; }
     if get(C_STACK_GUARD) == 0 { return true; }
     let base:i64 = signature(get(C_ACTIVE_FN));
     return get(C_HOST_KIND) == 0 && get(base+FN_INCOMING) == 0 && get(base+FN_DEPTH) < SHALLOW_FRAMES;

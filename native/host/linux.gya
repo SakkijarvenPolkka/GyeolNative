@@ -412,6 +412,111 @@ label self-output
   st rsi rsp 56
   jmp multi
 label not-rebuild
+  cmpi rsi 5
+  jb have-target
+  ld rcx rbx 8
+  addr rdx @449
+  call same-string
+  test rax
+  jne target-arg
+  ld rcx rbx 8
+  addr rdx @461
+  call same-string
+  test rax
+  jne target-arg
+  cmpi rsi 7
+  jb have-target
+  ld rcx rbx 8
+  addr rdx @472
+  call same-string
+  test rax
+  jne target-arg
+  ld rcx rbx 8
+  addr rdx @474
+  call same-string
+  test rax
+  je have-target
+label target-arg
+  mov rax rsi
+  muli rax 8
+  add rax rbx
+  ld rcx rax -16
+  addr rdx @444
+  call same-string
+  test rax
+  je have-target
+  mov rax rsi
+  muli rax 8
+  add rax rbx
+  ld rcx rax -8
+  addr rdx @445
+  call same-string
+  test rax
+  jne strip-target
+  mov rax rsi
+  muli rax 8
+  add rax rbx
+  ld rcx rax -8
+  addr rdx @446
+  call same-string
+  test rax
+  jne other-host
+  mov rax rsi
+  muli rax 8
+  add rax rbx
+  ld rcx rax -8
+  addr rdx name-bare-x64
+  call same-string
+  test rax
+  jne select-bare-x64
+  mov rax rsi
+  muli rax 8
+  add rax rbx
+  ld rcx rax -8
+  addr rdx name-bare-rv64
+  call same-string
+  test rax
+  jne select-bare-rv64
+  mov rax rsi
+  muli rax 8
+  add rax rbx
+  ld rcx rax -8
+  addr rdx name-uefi-x64
+  call same-string
+  test rax
+  jne select-uefi-x64
+  mov rax rsi
+  muli rax 8
+  add rax rbx
+  ld rcx rax -8
+  addr rdx name-bare-arm64
+  call same-string
+  test rax
+  jne select-bare-arm64
+  jmp usage
+label other-host
+  imm rax 0
+  st rax rsp 112
+  jmp strip-target
+label select-bare-x64
+  imm rax 1
+  jmp store-arch
+label select-bare-rv64
+  imm rax 2
+  jmp store-arch
+label select-uefi-x64
+  imm rax 3
+  jmp store-arch
+label select-bare-arm64
+  imm rax 4
+  jmp store-arch
+label store-arch
+  addr r14 arena-start
+  st rax r14 8523888
+label strip-target
+  subi rsi 2
+  st rsi rsp 32
+label have-target
   ld rcx rsp 40
   ld rcx rcx 8
   addr rdx @449
@@ -788,41 +893,6 @@ label @468
   jmp prepare
 label @470
 label ordinary-verb
-  cmpi rsi 7
-  jb target-selected
-  ld rax rsp 32
-  muli rax 8
-  ld rcx rsp 40
-  add rcx rax
-  ld rcx rcx -16
-  addr rdx @444
-  call same-string
-  test rax
-  je target-selected
-  ld rax rsp 32
-  muli rax 8
-  ld rcx rsp 40
-  add rcx rax
-  ld rcx rcx -8
-  addr rdx @445
-  call same-string
-  test rax
-  je need-windows
-  jmp consume-target
-label need-windows
-  ld rax rsp 32
-  muli rax 8
-  ld rcx rsp 40
-  add rcx rax
-  ld rcx rcx -8
-  addr rdx @446
-  call same-string
-  test rax
-  je usage
-  imm rax 0
-  st rax rsp 112
-label consume-target
-  subi rsi 2
 label target-selected
   ld rcx rsp 40
   ld rcx rcx 8
@@ -2531,118 +2601,9 @@ label @624
   jmp @619
 label @626
   ld rax r14 8520176
-  cmpi rax 0
-  jne @628
-  addr rcx @629
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @619
-label @628
-  ld rax r14 8520176
-  cmpi rax 1
-  jne @630
-  addr rcx @631
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @619
-label @630
-  ld rax r14 8520176
-  cmpi rax 2
-  jne @632
-  addr rcx @633
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @619
-label @632
-  ld rax r14 8520176
-  cmpi rax 3
-  jne @634
-  addr rcx @635
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @619
-label @634
-  ld rax r14 8520176
-  cmpi rax 4095
-  jne @636
-  addr rcx @637
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @619
-label @636
-  ld rax r14 8520176
-  cmpi rax 4096
-  jne @638
-  addr rcx @639
-  imm rdx 9
-  imm r8 1
-  call write
-  jmp @619
-label @638
-  ld rax r14 8520176
-  cmpi rax 4097
-  jne @640
-  addr rcx @641
-  imm rdx 8
-  imm r8 1
-  call write
-  jmp @619
-label @640
-  ld rax r14 8520176
-  cmpi rax 4098
-  jne @642
-  addr rcx @643
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @619
-label @642
-  ld rax r14 8520176
-  cmpi rax 4099
-  jne @644
-  addr rcx @645
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @619
-label @644
-  ld rax r14 8520176
-  cmpi rax 4100
-  jne @646
-  addr rcx @647
-  imm rdx 10
-  imm r8 1
-  call write
-  jmp @619
-label @646
-  ld rax r14 8520176
-  cmpi rax 4103
-  jne @648
-  addr rcx @649
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @619
-label @648
-  ld rax r14 8520176
-  cmpi rax 4101
-  jne @650
-  addr rcx @651
-  imm rdx 7
-  imm r8 1
-  call write
-  jmp @619
-label @650
-  ld rax r14 8520176
-  cmpi rax 4102
-  jne @652
-  addr rcx @653
-  imm rdx 5
+  call simple-type
+  test rcx
+  je @652
   imm r8 1
   call write
   jmp @619
@@ -2812,118 +2773,9 @@ label @678
   jmp @673
 label @680
   ld rax r14 8520184
-  cmpi rax 0
-  jne @682
-  addr rcx @683
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @673
-label @682
-  ld rax r14 8520184
-  cmpi rax 1
-  jne @684
-  addr rcx @685
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @673
-label @684
-  ld rax r14 8520184
-  cmpi rax 2
-  jne @686
-  addr rcx @687
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @673
-label @686
-  ld rax r14 8520184
-  cmpi rax 3
-  jne @688
-  addr rcx @689
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @673
-label @688
-  ld rax r14 8520184
-  cmpi rax 4095
-  jne @690
-  addr rcx @691
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @673
-label @690
-  ld rax r14 8520184
-  cmpi rax 4096
-  jne @692
-  addr rcx @693
-  imm rdx 9
-  imm r8 1
-  call write
-  jmp @673
-label @692
-  ld rax r14 8520184
-  cmpi rax 4097
-  jne @694
-  addr rcx @695
-  imm rdx 8
-  imm r8 1
-  call write
-  jmp @673
-label @694
-  ld rax r14 8520184
-  cmpi rax 4098
-  jne @696
-  addr rcx @697
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @673
-label @696
-  ld rax r14 8520184
-  cmpi rax 4099
-  jne @698
-  addr rcx @699
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @673
-label @698
-  ld rax r14 8520184
-  cmpi rax 4100
-  jne @700
-  addr rcx @701
-  imm rdx 10
-  imm r8 1
-  call write
-  jmp @673
-label @700
-  ld rax r14 8520184
-  cmpi rax 4103
-  jne @702
-  addr rcx @703
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @673
-label @702
-  ld rax r14 8520184
-  cmpi rax 4101
-  jne @704
-  addr rcx @705
-  imm rdx 7
-  imm r8 1
-  call write
-  jmp @673
-label @704
-  ld rax r14 8520184
-  cmpi rax 4102
-  jne @706
-  addr rcx @707
-  imm rdx 5
+  call simple-type
+  test rcx
+  je @706
   imm r8 1
   call write
   jmp @673
@@ -3140,118 +2992,9 @@ label @741
   jmp @736
 label @743
   ld rax r14 8520464
-  cmpi rax 0
-  jne @745
-  addr rcx @746
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @736
-label @745
-  ld rax r14 8520464
-  cmpi rax 1
-  jne @747
-  addr rcx @748
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @736
-label @747
-  ld rax r14 8520464
-  cmpi rax 2
-  jne @749
-  addr rcx @750
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @736
-label @749
-  ld rax r14 8520464
-  cmpi rax 3
-  jne @751
-  addr rcx @752
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @736
-label @751
-  ld rax r14 8520464
-  cmpi rax 4095
-  jne @753
-  addr rcx @754
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @736
-label @753
-  ld rax r14 8520464
-  cmpi rax 4096
-  jne @755
-  addr rcx @756
-  imm rdx 9
-  imm r8 1
-  call write
-  jmp @736
-label @755
-  ld rax r14 8520464
-  cmpi rax 4097
-  jne @757
-  addr rcx @758
-  imm rdx 8
-  imm r8 1
-  call write
-  jmp @736
-label @757
-  ld rax r14 8520464
-  cmpi rax 4098
-  jne @759
-  addr rcx @760
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @736
-label @759
-  ld rax r14 8520464
-  cmpi rax 4099
-  jne @761
-  addr rcx @762
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @736
-label @761
-  ld rax r14 8520464
-  cmpi rax 4100
-  jne @763
-  addr rcx @764
-  imm rdx 10
-  imm r8 1
-  call write
-  jmp @736
-label @763
-  ld rax r14 8520464
-  cmpi rax 4103
-  jne @765
-  addr rcx @766
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @736
-label @765
-  ld rax r14 8520464
-  cmpi rax 4101
-  jne @767
-  addr rcx @768
-  imm rdx 7
-  imm r8 1
-  call write
-  jmp @736
-label @767
-  ld rax r14 8520464
-  cmpi rax 4102
-  jne @769
-  addr rcx @770
-  imm rdx 5
+  call simple-type
+  test rcx
+  je @769
   imm r8 1
   call write
   jmp @736
@@ -3894,118 +3637,9 @@ label @882
   jmp @877
 label @884
   ld rax r14 8520872
-  cmpi rax 0
-  jne @886
-  addr rcx @887
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @877
-label @886
-  ld rax r14 8520872
-  cmpi rax 1
-  jne @888
-  addr rcx @889
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @877
-label @888
-  ld rax r14 8520872
-  cmpi rax 2
-  jne @890
-  addr rcx @891
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @877
-label @890
-  ld rax r14 8520872
-  cmpi rax 3
-  jne @892
-  addr rcx @893
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @877
-label @892
-  ld rax r14 8520872
-  cmpi rax 4095
-  jne @894
-  addr rcx @895
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @877
-label @894
-  ld rax r14 8520872
-  cmpi rax 4096
-  jne @896
-  addr rcx @897
-  imm rdx 9
-  imm r8 1
-  call write
-  jmp @877
-label @896
-  ld rax r14 8520872
-  cmpi rax 4097
-  jne @898
-  addr rcx @899
-  imm rdx 8
-  imm r8 1
-  call write
-  jmp @877
-label @898
-  ld rax r14 8520872
-  cmpi rax 4098
-  jne @900
-  addr rcx @901
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @877
-label @900
-  ld rax r14 8520872
-  cmpi rax 4099
-  jne @902
-  addr rcx @903
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @877
-label @902
-  ld rax r14 8520872
-  cmpi rax 4100
-  jne @904
-  addr rcx @905
-  imm rdx 10
-  imm r8 1
-  call write
-  jmp @877
-label @904
-  ld rax r14 8520872
-  cmpi rax 4103
-  jne @906
-  addr rcx @907
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @877
-label @906
-  ld rax r14 8520872
-  cmpi rax 4101
-  jne @908
-  addr rcx @909
-  imm rdx 7
-  imm r8 1
-  call write
-  jmp @877
-label @908
-  ld rax r14 8520872
-  cmpi rax 4102
-  jne @910
-  addr rcx @911
-  imm rdx 5
+  call simple-type
+  test rcx
+  je @910
   imm r8 1
   call write
   jmp @877
@@ -4134,10 +3768,7 @@ label @921
   imm r8 1
   call write
 label @877
-  addr rcx @930
-  imm rdx 15
-  imm r8 1
-  call write
+  call write-parameters
   imm rax 0
   st rax r14 8521208
 label @931
@@ -4228,118 +3859,9 @@ label @947
   jmp @942
 label @949
   ld rax r14 8520960
-  cmpi rax 0
-  jne @951
-  addr rcx @952
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @942
-label @951
-  ld rax r14 8520960
-  cmpi rax 1
-  jne @953
-  addr rcx @954
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @942
-label @953
-  ld rax r14 8520960
-  cmpi rax 2
-  jne @955
-  addr rcx @956
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @942
-label @955
-  ld rax r14 8520960
-  cmpi rax 3
-  jne @957
-  addr rcx @958
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @942
-label @957
-  ld rax r14 8520960
-  cmpi rax 4095
-  jne @959
-  addr rcx @960
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @942
-label @959
-  ld rax r14 8520960
-  cmpi rax 4096
-  jne @961
-  addr rcx @962
-  imm rdx 9
-  imm r8 1
-  call write
-  jmp @942
-label @961
-  ld rax r14 8520960
-  cmpi rax 4097
-  jne @963
-  addr rcx @964
-  imm rdx 8
-  imm r8 1
-  call write
-  jmp @942
-label @963
-  ld rax r14 8520960
-  cmpi rax 4098
-  jne @965
-  addr rcx @966
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @942
-label @965
-  ld rax r14 8520960
-  cmpi rax 4099
-  jne @967
-  addr rcx @968
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @942
-label @967
-  ld rax r14 8520960
-  cmpi rax 4100
-  jne @969
-  addr rcx @970
-  imm rdx 10
-  imm r8 1
-  call write
-  jmp @942
-label @969
-  ld rax r14 8520960
-  cmpi rax 4103
-  jne @971
-  addr rcx @972
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @942
-label @971
-  ld rax r14 8520960
-  cmpi rax 4101
-  jne @973
-  addr rcx @974
-  imm rdx 7
-  imm r8 1
-  call write
-  jmp @942
-label @973
-  ld rax r14 8520960
-  cmpi rax 4102
-  jne @975
-  addr rcx @976
-  imm rdx 5
+  call simple-type
+  test rcx
+  je @975
   imm r8 1
   call write
   jmp @942
@@ -5398,118 +4920,9 @@ label @1190
   jmp @1185
 label @1192
   ld rax r14 8520872
-  cmpi rax 0
-  jne @1194
-  addr rcx @1195
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1185
-label @1194
-  ld rax r14 8520872
-  cmpi rax 1
-  jne @1196
-  addr rcx @1197
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1185
-label @1196
-  ld rax r14 8520872
-  cmpi rax 2
-  jne @1198
-  addr rcx @1199
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1185
-label @1198
-  ld rax r14 8520872
-  cmpi rax 3
-  jne @1200
-  addr rcx @1201
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1185
-label @1200
-  ld rax r14 8520872
-  cmpi rax 4095
-  jne @1202
-  addr rcx @1203
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1185
-label @1202
-  ld rax r14 8520872
-  cmpi rax 4096
-  jne @1204
-  addr rcx @1205
-  imm rdx 9
-  imm r8 1
-  call write
-  jmp @1185
-label @1204
-  ld rax r14 8520872
-  cmpi rax 4097
-  jne @1206
-  addr rcx @1207
-  imm rdx 8
-  imm r8 1
-  call write
-  jmp @1185
-label @1206
-  ld rax r14 8520872
-  cmpi rax 4098
-  jne @1208
-  addr rcx @1209
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1185
-label @1208
-  ld rax r14 8520872
-  cmpi rax 4099
-  jne @1210
-  addr rcx @1211
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1185
-label @1210
-  ld rax r14 8520872
-  cmpi rax 4100
-  jne @1212
-  addr rcx @1213
-  imm rdx 10
-  imm r8 1
-  call write
-  jmp @1185
-label @1212
-  ld rax r14 8520872
-  cmpi rax 4103
-  jne @1214
-  addr rcx @1215
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1185
-label @1214
-  ld rax r14 8520872
-  cmpi rax 4101
-  jne @1216
-  addr rcx @1217
-  imm rdx 7
-  imm r8 1
-  call write
-  jmp @1185
-label @1216
-  ld rax r14 8520872
-  cmpi rax 4102
-  jne @1218
-  addr rcx @1219
-  imm rdx 5
+  call simple-type
+  test rcx
+  je @1218
   imm r8 1
   call write
   jmp @1185
@@ -5638,10 +5051,7 @@ label @1229
   imm r8 1
   call write
 label @1185
-  addr rcx @1238
-  imm rdx 15
-  imm r8 1
-  call write
+  call write-parameters
   imm rax 0
   st rax r14 8521208
 label @1239
@@ -5732,118 +5142,9 @@ label @1255
   jmp @1250
 label @1257
   ld rax r14 8520960
-  cmpi rax 0
-  jne @1259
-  addr rcx @1260
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1250
-label @1259
-  ld rax r14 8520960
-  cmpi rax 1
-  jne @1261
-  addr rcx @1262
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1250
-label @1261
-  ld rax r14 8520960
-  cmpi rax 2
-  jne @1263
-  addr rcx @1264
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1250
-label @1263
-  ld rax r14 8520960
-  cmpi rax 3
-  jne @1265
-  addr rcx @1266
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1250
-label @1265
-  ld rax r14 8520960
-  cmpi rax 4095
-  jne @1267
-  addr rcx @1268
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1250
-label @1267
-  ld rax r14 8520960
-  cmpi rax 4096
-  jne @1269
-  addr rcx @1270
-  imm rdx 9
-  imm r8 1
-  call write
-  jmp @1250
-label @1269
-  ld rax r14 8520960
-  cmpi rax 4097
-  jne @1271
-  addr rcx @1272
-  imm rdx 8
-  imm r8 1
-  call write
-  jmp @1250
-label @1271
-  ld rax r14 8520960
-  cmpi rax 4098
-  jne @1273
-  addr rcx @1274
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1250
-label @1273
-  ld rax r14 8520960
-  cmpi rax 4099
-  jne @1275
-  addr rcx @1276
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1250
-label @1275
-  ld rax r14 8520960
-  cmpi rax 4100
-  jne @1277
-  addr rcx @1278
-  imm rdx 10
-  imm r8 1
-  call write
-  jmp @1250
-label @1277
-  ld rax r14 8520960
-  cmpi rax 4103
-  jne @1279
-  addr rcx @1280
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1250
-label @1279
-  ld rax r14 8520960
-  cmpi rax 4101
-  jne @1281
-  addr rcx @1282
-  imm rdx 7
-  imm r8 1
-  call write
-  jmp @1250
-label @1281
-  ld rax r14 8520960
-  cmpi rax 4102
-  jne @1283
-  addr rcx @1284
-  imm rdx 5
+  call simple-type
+  test rcx
+  je @1283
   imm r8 1
   call write
   jmp @1250
@@ -6427,118 +5728,9 @@ label @1404
   jmp @1399
 label @1406
   ld rax r14 8520960
-  cmpi rax 0
-  jne @1408
-  addr rcx @1409
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1399
-label @1408
-  ld rax r14 8520960
-  cmpi rax 1
-  jne @1410
-  addr rcx @1411
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1399
-label @1410
-  ld rax r14 8520960
-  cmpi rax 2
-  jne @1412
-  addr rcx @1413
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1399
-label @1412
-  ld rax r14 8520960
-  cmpi rax 3
-  jne @1414
-  addr rcx @1415
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1399
-label @1414
-  ld rax r14 8520960
-  cmpi rax 4095
-  jne @1416
-  addr rcx @1417
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1399
-label @1416
-  ld rax r14 8520960
-  cmpi rax 4096
-  jne @1418
-  addr rcx @1419
-  imm rdx 9
-  imm r8 1
-  call write
-  jmp @1399
-label @1418
-  ld rax r14 8520960
-  cmpi rax 4097
-  jne @1420
-  addr rcx @1421
-  imm rdx 8
-  imm r8 1
-  call write
-  jmp @1399
-label @1420
-  ld rax r14 8520960
-  cmpi rax 4098
-  jne @1422
-  addr rcx @1423
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1399
-label @1422
-  ld rax r14 8520960
-  cmpi rax 4099
-  jne @1424
-  addr rcx @1425
-  imm rdx 5
-  imm r8 1
-  call write
-  jmp @1399
-label @1424
-  ld rax r14 8520960
-  cmpi rax 4100
-  jne @1426
-  addr rcx @1427
-  imm rdx 10
-  imm r8 1
-  call write
-  jmp @1399
-label @1426
-  ld rax r14 8520960
-  cmpi rax 4103
-  jne @1428
-  addr rcx @1429
-  imm rdx 6
-  imm r8 1
-  call write
-  jmp @1399
-label @1428
-  ld rax r14 8520960
-  cmpi rax 4101
-  jne @1430
-  addr rcx @1431
-  imm rdx 7
-  imm r8 1
-  call write
-  jmp @1399
-label @1430
-  ld rax r14 8520960
-  cmpi rax 4102
-  jne @1432
-  addr rcx @1433
-  imm rdx 5
+  call simple-type
+  test rcx
+  je @1432
   imm r8 1
   call write
   jmp @1399
@@ -7137,7 +6329,11 @@ frame artifact-space 0 0
   jbe artifact-end
   ld rdx r14 8520128
   test rdx
+  jne stream-size
+  ld rdx r14 8523888
+  test rdx
   je artifact-invalid
+label stream-size
   cmpi rcx 2147483647
   ja artifact-invalid
   ld rdx r14 8520232
@@ -8125,6 +7321,60 @@ label positive
   call write
 end 1
 
+frame write-parameters 0 0
+  ld rax r14 8520864
+  test rax
+  je safe-parameters
+  addr rcx unsafe-flag
+  imm rdx 14
+  imm r8 1
+  call write
+label safe-parameters
+  addr rcx @930
+  imm rdx 15
+  imm r8 1
+  call write
+end 1
+
+frame simple-type 0 0
+  mov r8 rax
+  addr rcx simple-types
+label type-row
+  ld8 rax rcx 0
+  test rax
+  je type-other
+  subi rax 48
+  imm r10 3
+label type-digit
+  muli rax 10
+  addi rcx 1
+  ld8 rdx rcx 0
+  subi rdx 48
+  add rax rdx
+  subi r10 1
+  jne type-digit
+  addi rcx 2
+  mov rdx rcx
+label type-tail
+  ld8 r9 rdx 0
+  test r9
+  je type-other
+  cmpi r9 10
+  je type-next
+  addi rdx 1
+  jmp type-tail
+label type-next
+  cmp rax r8
+  je type-found
+  lea rcx rdx 1
+  jmp type-row
+label type-other
+  imm rcx 0
+  jmp type-done
+label type-found
+  sub rdx rcx
+label type-done
+end 1
 data
 imports 0 0
 text @2 --version\00
@@ -8140,6 +7390,10 @@ text @25 array\00
 text @27 context\00
 text @28 --budget\00
 text @443 rebuild\00
+text name-bare-x64 bare-x64\00
+text name-bare-rv64 bare-rv64\00
+text name-uefi-x64 uefi-x64\00
+text name-bare-arm64 bare-arm64\00
 text cmd-seed rebuild-seed\00
 text seed-list seed/sources.txt\00
 text cmd-history rebuild-history\00
@@ -8172,8 +7426,8 @@ text @479 platform/words.txt\00
 text @480 host/program.gya\00
 text @481 host/services.gya\00
 wordabi packed-prologue packed-epilogue
-bytes @3 0.2.0-preview.31-dev\0a
-bytes @6 Gyeol\20compiler\200.2.0-preview.31-dev\20/\20Linux\20x64\0a\20\20gyeol\20--version\0a\20\20gyeol\20object|header|proof\20FILE\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE\20...\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20linux-x64|windows-x64]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20linux-x64|windows-x64]\0a\20\20gyeol\20explain\20S305\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0aNames\20are\20relative\20to\20the\20calling\20process,\20the\20output\20must\20be\20new.\0a
+bytes @3 0.2.0-preview.32-dev\0a
+bytes @6 Gyeol\20compiler\200.2.0-preview.32-dev\20/\20Linux\20x64\0a\20\20gyeol\20--version\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20gyeol\20object|header|proof\20FILE\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE\20...\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\0a\20\20gyeol\20explain\20S305\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0aNames\20are\20relative\20to\20the\20calling\20process,\20the\20output\20must\20be\20new.
 bytes @26 Arrays\20hold\20N\20values\20of\20one\20scalar\20or\20nominal\20struct\20type\20and\20have\20value\20semantics.\20array_replace\20returns\20a\20new\20value.\20Negative\20or\20out-of-range\20indices\20stop\20with\20R007.\20A\20mutable\20local\20supports\20xs[i]=v\20with\20the\20same\20checks\20and\20private\20value\20semantics.\20fn\20main()->i64{let\20x:[i64;2]=[4,7];return\20array_replace(x,1,9)[1];}\0a
 bytes @115 \0a
 bytes @485 {"ok":false,"diagnostics":[
@@ -8307,19 +7561,6 @@ bytes @621 "*mut\20u8"
 bytes @623 "[i64;N]|[f64;N]"
 bytes @625 "i64|bool|str"
 bytes @627 "[i64;N]"
-bytes @629 "unit"
-bytes @631 "i64"
-bytes @633 "bool"
-bytes @635 "str"
-bytes @637 "f64"
-bytes @639 "builder"
-bytes @641 "Result"
-bytes @643 "vec"
-bytes @645 "map"
-bytes @647 "[]mut\20u8"
-bytes @649 "[]u8"
-bytes @651 "usize"
-bytes @653 "i32"
 bytes @655 "[str;
 bytes @656 ]"
 bytes @658 "[f64;
@@ -8338,19 +7579,6 @@ bytes @675 "*mut\20u8"
 bytes @677 "[i64;N]|[f64;N]"
 bytes @679 "i64|bool|str"
 bytes @681 "[i64;N]"
-bytes @683 "unit"
-bytes @685 "i64"
-bytes @687 "bool"
-bytes @689 "str"
-bytes @691 "f64"
-bytes @693 "builder"
-bytes @695 "Result"
-bytes @697 "vec"
-bytes @699 "map"
-bytes @701 "[]mut\20u8"
-bytes @703 "[]u8"
-bytes @705 "usize"
-bytes @707 "i32"
 bytes @709 "[str;
 bytes @710 ]"
 bytes @712 "[f64;
@@ -8373,19 +7601,6 @@ bytes @738 "*mut\20u8"
 bytes @740 "[i64;N]|[f64;N]"
 bytes @742 "i64|bool|str"
 bytes @744 "[i64;N]"
-bytes @746 "unit"
-bytes @748 "i64"
-bytes @750 "bool"
-bytes @752 "str"
-bytes @754 "f64"
-bytes @756 "builder"
-bytes @758 "Result"
-bytes @760 "vec"
-bytes @762 "map"
-bytes @764 "[]mut\20u8"
-bytes @766 "[]u8"
-bytes @768 "usize"
-bytes @770 "i32"
 bytes @772 "[str;
 bytes @773 ]"
 bytes @775 "[f64;
@@ -8462,19 +7677,6 @@ bytes @879 "*mut\20u8"
 bytes @881 "[i64;N]|[f64;N]"
 bytes @883 "i64|bool|str"
 bytes @885 "[i64;N]"
-bytes @887 "unit"
-bytes @889 "i64"
-bytes @891 "bool"
-bytes @893 "str"
-bytes @895 "f64"
-bytes @897 "builder"
-bytes @899 "Result"
-bytes @901 "vec"
-bytes @903 "map"
-bytes @905 "[]mut\20u8"
-bytes @907 "[]u8"
-bytes @909 "usize"
-bytes @911 "i32"
 bytes @913 "[str;
 bytes @914 ]"
 bytes @916 "[f64;
@@ -8488,6 +7690,7 @@ bytes @926 ;
 bytes @927 ]"
 bytes @928 "[i64;
 bytes @929 ]"
+bytes unsafe-flag ,"unsafe":true
 bytes @930 ,"parameters":[
 bytes @934 ,
 bytes @935 {"name":
@@ -8499,19 +7702,6 @@ bytes @944 "*mut\20u8"
 bytes @946 "[i64;N]|[f64;N]"
 bytes @948 "i64|bool|str"
 bytes @950 "[i64;N]"
-bytes @952 "unit"
-bytes @954 "i64"
-bytes @956 "bool"
-bytes @958 "str"
-bytes @960 "f64"
-bytes @962 "builder"
-bytes @964 "Result"
-bytes @966 "vec"
-bytes @968 "map"
-bytes @970 "[]mut\20u8"
-bytes @972 "[]u8"
-bytes @974 "usize"
-bytes @976 "i32"
 bytes @978 "[str;
 bytes @979 ]"
 bytes @981 "[f64;
@@ -8666,19 +7856,6 @@ bytes @1187 "*mut\20u8"
 bytes @1189 "[i64;N]|[f64;N]"
 bytes @1191 "i64|bool|str"
 bytes @1193 "[i64;N]"
-bytes @1195 "unit"
-bytes @1197 "i64"
-bytes @1199 "bool"
-bytes @1201 "str"
-bytes @1203 "f64"
-bytes @1205 "builder"
-bytes @1207 "Result"
-bytes @1209 "vec"
-bytes @1211 "map"
-bytes @1213 "[]mut\20u8"
-bytes @1215 "[]u8"
-bytes @1217 "usize"
-bytes @1219 "i32"
 bytes @1221 "[str;
 bytes @1222 ]"
 bytes @1224 "[f64;
@@ -8692,7 +7869,6 @@ bytes @1234 ;
 bytes @1235 ]"
 bytes @1236 "[i64;
 bytes @1237 ]"
-bytes @1238 ,"parameters":[
 bytes @1242 ,
 bytes @1243 {"name":
 bytes @1246 "
@@ -8703,19 +7879,6 @@ bytes @1252 "*mut\20u8"
 bytes @1254 "[i64;N]|[f64;N]"
 bytes @1256 "i64|bool|str"
 bytes @1258 "[i64;N]"
-bytes @1260 "unit"
-bytes @1262 "i64"
-bytes @1264 "bool"
-bytes @1266 "str"
-bytes @1268 "f64"
-bytes @1270 "builder"
-bytes @1272 "Result"
-bytes @1274 "vec"
-bytes @1276 "map"
-bytes @1278 "[]mut\20u8"
-bytes @1280 "[]u8"
-bytes @1282 "usize"
-bytes @1284 "i32"
 bytes @1286 "[str;
 bytes @1287 ]"
 bytes @1289 "[f64;
@@ -8790,19 +7953,6 @@ bytes @1401 "*mut\20u8"
 bytes @1403 "[i64;N]|[f64;N]"
 bytes @1405 "i64|bool|str"
 bytes @1407 "[i64;N]"
-bytes @1409 "unit"
-bytes @1411 "i64"
-bytes @1413 "bool"
-bytes @1415 "str"
-bytes @1417 "f64"
-bytes @1419 "builder"
-bytes @1421 "Result"
-bytes @1423 "vec"
-bytes @1425 "map"
-bytes @1427 "[]mut\20u8"
-bytes @1429 "[]u8"
-bytes @1431 "usize"
-bytes @1433 "i32"
 bytes @1435 "[str;
 bytes @1436 ]"
 bytes @1438 "[f64;

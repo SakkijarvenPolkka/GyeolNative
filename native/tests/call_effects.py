@@ -73,8 +73,11 @@ def effects():
         exe,meta=graph(src,compiler)
         check(meta['a']['ir']['inlinedCalls']==0,meta)
         check(run(exe,128)==129,meta)
-        traps.append(run(exe,1000000,error='R004'))
-    check(traps[0]==traps[1],traps)
+        # Vary the OS startup layout across fresh processes as well as
+        # the compiler profile. Adjacent depths alternate the trap site.
+        for _ in range(8):
+            traps.append(run(exe,1000000,error='R004'))
+    check(len(set(traps))==1,traps)
 
 def shared():
     rng=Random(310031)

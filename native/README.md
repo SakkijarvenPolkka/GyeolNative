@@ -1,15 +1,22 @@
-# Gyeol · An independent low-level language for x86-64
+# Gyeol · An independent low-level language
 
-**0.2.0-preview.31-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.32-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
-Gyeol is an independent low-level language for x86-64. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
+Gyeol is an independent low-level language for x86-64, AArch64 and RV64IM. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
+
+[Run one program on a host and two boards](docs/systems.md).
+The flat targets support integer functions and raw pointers. A separate
+x64 EFI target accepts the firmware's image handle and system table.
+The full hosted language runs on Windows and Linux x86-64. Use
+`@unsafe` explicitly for raw memory access and inline assembly.
+The programmer owns the validity and lifetime of those addresses.
 
 [The small compiler](examples/frontend.gy) uses public Gyeol to translate
 a language with integer functions, loops, ordinary `if` and `else` blocks,
 short-circuit conditions and checked byte buffers. In the
 [distance example](examples/contrast.txt), the reference measures the
 width of an interval and the implementation takes an absolute difference.
-[Build it from one file](docs/changes.md#try-the-complete-path) to check
+[Build it from one file](docs/frontend.md#try-the-complete-path) to check
 the emitted function on every pair of bytes. `@spec` works by itself.
 Add `@machine_contract` for explicit resource limits.
 
@@ -26,7 +33,7 @@ Ordinary functions can pass more than eight arguments and keep more than 32 loca
 Every function declares its result, including `->unit`. Write each
 parameter type, use braces around the body and terminate simple
 statements with semicolons. Update with `=` and append with `vec_push`.
-See [the migration guide](docs/changes.md#migrating-a-core-source) for
+See [the migration guide](docs/frontend.md#migrating-a-core-source) for
 indexed updates, collections and contract ordering. The high-level example
 retains its own grammar.
 
@@ -203,7 +210,7 @@ python3 -I -B -S bootstrap/package.py --write
 
 The [paired examples](bench/frontends.py) run during the suite. Pass
 `--vocab PATH` to either command to count finished source with a local
-`o200k_base.tiktoken` file. See [measurement limits](docs/changes.md#what-the-token-counts-measure).
+`o200k_base.tiktoken` file. See [measurement limits](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.31-dev/native/docs/changes.md#what-the-token-counts-measure).
 
 The [suite](tests/run.py) includes the [shared module](tests/unified.py), [scalar expressions and counterexamples](tests/scalar_contract.py), [equivalent rewrites](tests/contract_flow.py), [capacity](tests/scale.py) and [mutation](tests/spec_mutations.py) checks. It reports any skipped historical comparisons separately. The packaging command writes deterministic archives and per-file checksums under `build/packages`.
 

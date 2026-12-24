@@ -78,13 +78,15 @@ fn loop_block() -> i64 {
     if result != 0 { return 0; }
     _ = expect_at(start, 2);
     let top: i64 = pc();
+    var head:i64 = 0;
+    if get(C_SYSTEM_TARGET) != 0 { head = ir_emit(IRInst(IR_HEAD,0,0,0,0),start,start); }
     _ = condition_begin(start-1);
     let test: i64 = expression(1, 0);
     if test < 0 { return test; }
     if test != 2 { return mismatch(start, 2, test, 0); }
     _ = condition_end(start-1);
     let out: i64 = x64_test_branch(4);
-    let body: i64 = loop_body(-1,-1,1,start,0);
+    let body: i64 = loop_body(-1,-1,1,start,head);
     if body < 0 { return body; }
     if body == 0 {
         let back: i64 = x64_branch(-1);
@@ -137,7 +139,7 @@ fn assignment() -> i64 {
     if slot < 0 {
         if tk(name+1) == 61 && discard_name(name) {
             _ = put(C_TOKEN_CURSOR,name+2);
-            _ = ir_effect(name);
+            if get(C_SYSTEM_TARGET) == 0 { _ = ir_effect(name); }
             _ = put(C_FRESH_VIEW,0);
             let value:i64 = expression(1,0);
             if value < 0 { return value; }
@@ -163,6 +165,9 @@ fn assignment() -> i64 {
         return owner_update(slot,name);
     }
     _ = life_write(slot);
+    if raw_type(get(binding(slot)+1)) && tk(name+1) == 91 {
+        return raw_store(slot,name,get(binding(slot)+1));
+    }
     if byte_slice(get(binding(slot)+1)) {
         if get(binding(slot)+1) != K_MUT_BYTES || tk(name+1) != 91 { return fail_at(304,name); }
         return byte_store(slot,name);
@@ -259,7 +264,7 @@ fn statement() -> i64 {
             }
         }
         if next == 1 && word_is(name, 20) { return range_loop(); }
-        if next == 40 || (next == 46 && tk(name+3) == 40) { _ = ir_effect(name); }
+        if get(C_SYSTEM_TARGET) == 0 && (next == 40 || (next == 46 && tk(name+3) == 40)) { _ = ir_effect(name); }
         if next == 46 && tk(name + 3) == 40 { return qualified(0, 1); }
         if next == 40 { return call_statement(name); }
         let status:i64 = assignment();
@@ -337,10 +342,26 @@ fn app_workspace(name:i64)->i64 {
     return x64_mem(137,0,4,K_RECORD_AREA);
 }
 
+// Windows randomizes the initial stack pointer within its top pages.
+// Round the OS floor up *relative* to the stable application anchor in
+// R15, so small changes in the startup offset cannot move mutual recursion
+// by a few calls. Idempotent even if main is called again. The OS guard
+// and diagnostic reserve always remain below or at the adjusted floor.
+fn app_stack_floor(id:i64)->i64 {
+    if id != 0 || get(C_STACK_GUARD) == 0 || get(C_HOST_KIND) != 0 || get(C_ELF_MODE) != 0 { return 0; }
+    _ = x64_mem(139,0,15,K_STACK_FLOOR_OFFSET);
+    _ = x64_rr(41,0,15);
+    _ = x64_alu(0,0,K_STACK_HEADROOM-1);
+    _ = x64_alu(4,0,-K_STACK_HEADROOM);
+    _ = x64_rr(1,0,15);
+    return x64_mem(137,0,15,K_STACK_FLOOR_OFFSET);
+}
+
 fn lower(id: i64) -> i64 {
     let base: i64 = signature(id);
     _ = put(C_TOKEN_CURSOR, get(base + 3));
     _ = put(C_ACTIVE_FN, id);
+    _ = put(C_UNSAFE,get(auxiliary(get(base))));
     _ = life_function(id);
     _ = put(C_BLOCK_DEPTH, 0);
     _ = put(C_STATEMENT_START, 0);
@@ -348,6 +369,7 @@ fn lower(id: i64) -> i64 {
     let epilogue: i64 = begin_function(id);
     if epilogue < 0 { return epilogue; }
     _ = put(C_RETURN_TARGET, epilogue);
+    _ = app_stack_floor(id);
     if get(C_QUERY_MODE) != 0 { _ = put(code_entry(id), pc()); }
     _ = put(C_FRAME_WORDS_USED, 0);
     _ = put(C_FRAME_HIGH,0);
@@ -406,7 +428,7 @@ fn generate_pass(expand:i64)->i64 {
     _ = ir_pass(expand);
     let result:i64 = generate_body(expand);
     _ = put(C_IR_MODE,0);
-    if result == 0 && expand == 0 && get(C_GRAPH_READY) == 0 { return call_graph(); }
+    if result == 0 && get(C_SYSTEM_TARGET) == 0 && expand == 0 && get(C_GRAPH_READY) == 0 { return call_graph(); }
     return result;
 }
 
@@ -423,6 +445,7 @@ fn generate_body(expand: i64) -> i64 {
     let first: i64 = packed_first();
     if first < 0 { return fault(501, 0); }
     _ = put(C_NEXT_ENTRY, first);
+    if get(C_SYSTEM_TARGET) != 0 { _ = bare_start(); }
     var id: i64 = 0;
     if get(signature(0)) == 0 { id = 1; }
     while id < get(C_FUNCTION_COUNT) {
@@ -444,9 +467,13 @@ fn generate_body(expand: i64) -> i64 {
             // A speculative rewrite must never use an omitted extension.
             if frame_used() != 0 && get(signature(id)+FN_FRAME) == 0 { return fail_at(405,get(signature(id))); }
         }
-        _ = ir_end(id);
+        if get(C_SYSTEM_TARGET) != 0 {
+            let native:i64 = bare_function(id);
+            if native < 0 { return native; }
+        } else { _ = ir_end(id); }
         id = id + 1;
     }
+    if get(C_SYSTEM_TARGET) != 0 { return bare_finish(); }
     if seal_arrays() != 0 { return fault(501, 0); }
     if get(C_RESOLVE_PASS) != 0 {
         if packed_seal(get(C_NEXT_ENTRY), get(C_FUNCTION_COUNT)) != 0 { return fault(501, 0); }
@@ -455,6 +482,10 @@ fn generate_body(expand: i64) -> i64 {
 }
 
 fn parse_program() -> i64 {
+    if get(C_SYSTEM_TARGET) != 0 && (get(C_HOST_KIND) != 0 || get(C_ARTIFACT_MODE) != 0 ||
+       get(C_CHECK_ONLY) == 2 || get(C_GIR_TIMED) != 0 || get(C_HOST_TIMER) != 0 || get(C_QUERY_MODE) != 0 || gir_format() != 0) {
+        return fault(362,0);
+    }
     if get(C_HOST_KIND) == -1 { return hs_sources(); }
     if get(C_ARTIFACT_MODE) == 6 { return hs_tool(); }
     if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
@@ -497,6 +528,7 @@ fn gy_module()->i64 {
     // the optimized output would fit. Check all cycles before substitution.
     status = generate_layout();
     if status < 0 { return status; }
+    if get(C_SYSTEM_TARGET) != 0 { return put(C_STREAM_FORMAT,STREAM_NATIVE); }
     status = install_builder_layout();
     if status < 0 { return status; }
     status = install_lifetimes();

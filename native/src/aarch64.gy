@@ -1,0 +1,96 @@
+// A64 integer subset. x0 is the result, x1 the right operand.
+// x9 is temporary. Calls use the base AAPCS64 word convention.
+fn arm_rr(code:i64,d:i64,a:i64,b:i64)->i64 {
+    return hs_i(code | (b << 16) | (a << 5) | d);
+}
+fn arm_compute(op:i64,d:i64,a:i64,b:i64)->i64 {
+    if op == IR_ADD { return arm_rr(0x8b000000,d,a,b); }
+    if op == IR_SUB { return arm_rr(0xcb000000,d,a,b); }
+    if op == IR_MUL { return arm_rr(0x9b007c00,d,a,b); }
+    if op == IR_AND { return arm_rr(0x8a000000,d,a,b); }
+    if op == IR_OR { return arm_rr(0xaa000000,d,a,b); }
+    if op == IR_XOR { return arm_rr(0xca000000,d,a,b); }
+    return hs_fail();
+}
+fn arm_const(r:i64,n:i64)->i64 {
+    // MOVZ followed by MOVK for each further nonzero halfword.
+    _ = hs_i(0xd2800000 | ((n & 65535) << 5) | r);
+    var shift:i64 = 16;
+    while shift < 64 {
+        let word:i64 = (n >>> shift) & 65535;
+        if word != 0 { _ = hs_i(0xf2800000 | (shift << 17) | (word << 5) | r); }
+        shift = shift+16;
+    }
+    return 0;
+}
+fn arm_adjust(n:i64)->i64 {
+    var left:i64 = n;
+    var op:i64 = 0x910003ff;
+    if n < 0 { left = -n; op = 0xd10003ff; }
+    // SP remains 16-byte aligned at every step.
+    while left > 4080 {
+        _ = hs_i(op | (4080 << 10));
+        left = left-4080;
+    }
+    return hs_i(op | (left << 10));
+}
+fn arm_slot(store:bool,reg:i64,offset:i64)->i64 {
+    var op:i64 = 0xf9400000;
+    if store { op = 0xf9000000; }
+    if offset < 32768 { return hs_i(op | (offset << 7) | (31 << 5) | reg); }
+    _ = arm_const(9,offset);
+    _ = hs_i(0x8b2963e9);
+    return hs_i(op | (9 << 5) | reg);
+}
+fn arm_jump(target:i64,call:bool)->i64 {
+    let d:i64 = target-get(C_H_OUT);
+    if (d & 3) != 0 || d < -134217728 || d >= 134217728 { return hs_fail(); }
+    var op:i64 = 0x14000000;
+    if call { op = 0x94000000; }
+    return hs_i(op | ((d >> 2) & 0x3ffffff));
+}
+fn arm_branch(target:i64,nonzero:bool)->i64 {
+    // Skip one B on the opposite condition, avoiding CBZ range limits.
+    if nonzero { _ = hs_i(0xb4000040); } else { _ = hs_i(0xb5000040); }
+    return arm_jump(target,false);
+}
+fn arm_memory(ty:i64,store:bool)->i64 {
+    let width:i64 = ty & 3;
+    var base:i64 = 0;
+    var op:i64 = 0x39400000;
+    if store { base = 1; op = 0x39000000; }
+    _ = arm_rr(0x8b000000 | (width << 10),9,base,base+1);
+    return hs_i((width << 30) | op | (9 << 5));
+}
+fn arm_cond(op:i64)->i64 {
+    if op == IR_EQ { return 0; }
+    if op == IR_NE { return 1; }
+    if op == IR_GE { return 10; }
+    if op == IR_LT || op == IR_MIN { return 11; }
+    if op == IR_GT || op == IR_MAX { return 12; }
+    if op == IR_LE { return 13; }
+    return hs_fail();
+}
+fn arm_math(op:i64)->i64 {
+    if op == IR_NEG { return arm_compute(IR_SUB,0,31,0); }
+    if op == IR_INVERT { return hs_i(0xaa2003e0); }
+    if op == IR_NOT { return hs_i(0xd2400000); }
+    if ir_compare(op) || ir_extreme(op) {
+        _ = hs_i(0xeb01001f);
+        let cond:i64 = arm_cond(op);
+        if ir_extreme(op) { return hs_i(0x9a810000 | (cond << 12)); }
+        return hs_i(0x9a9f07e0 | ((cond ^ 1) << 12));
+    }
+    if op == IR_SHL { return hs_i(0x9ac12000); }
+    if op == IR_SHR { return hs_i(0x9ac12400); }
+    if op == IR_SAR { return hs_i(0x9ac12800); }
+    if op == IR_DIV || op == IR_REM {
+        // Trap at the operation before SDIV can produce a silent zero.
+        _ = hs_i(0xb5000041);
+        _ = hs_i(0xd4200000);
+        if op == IR_DIV { return hs_i(0x9ac10c00); }
+        _ = hs_i(0x9ac10c09);
+        return hs_i(0x9b018120);
+    }
+    return arm_compute(op,0,0,1);
+}

@@ -1,0 +1,186 @@
+# Writing code for a board or firmware
+
+The same compiler reads hosted and freestanding Gyeol. Choose the target
+when checking the source and again when building it. The build machine
+can run Windows x64 or Linux x64. There is no cross assembler or linker
+to install.
+
+## Pick the entry convention
+
+| Target | Artifact | Entry convention | Argument limit per function |
+| --- | --- | --- | ---: |
+| `linux-x64` | ELF64 program | Gyeol process entry | Hosted rules |
+| `windows-x64` | PE32+ program | Gyeol process entry | Hosted rules |
+| `bare-x64` | Flat x86-64 code | System V AMD64 | 6 words |
+| `bare-arm64` | Flat AArch64 code | AAPCS64 integer registers | 8 words |
+| `bare-rv64` | Flat RV64IM code | RISC-V LP64 integer registers | 8 words |
+| `uefi-x64` | PE32+ EFI application | Microsoft x64 | 4 words |
+
+The three flat formats contain little-endian, position-independent code.
+They have no OS loader, dynamic imports, process startup, allocator or
+standard streams. A caller can place the bytes in executable memory and
+call offset zero in the indicated ABI. Supply a valid, aligned stack and
+return address. Instruction addresses must satisfy the ISA alignment
+rules. Flush instruction caches when required by the machine. Absolute
+addresses written in the source still name exactly those addresses.
+
+To enter directly from reset code or a loader, put `@boot(stackTop)` on
+`fn main()->unit`. Supply a nonzero, 16-byte aligned top in writable RAM
+with room to grow down. The entry stub sets the stack, calls main and
+spins if it returns. The board owner sets the CPU mode, memory map and
+privilege level, starts only the intended CPU, and handles interrupts.
+In particular `bare-x64` requires long mode. A flat image alone cannot
+start an x86 processor in real mode.
+
+For `uefi-x64`, use `fn main(image:i64,system:i64)->i64`. The firmware
+provides the image handle, system table and stack. Return an EFI status.
+The image has the EFI application subsystem, a relocation directory and
+no ordinary Windows imports. It is unsigned. The example reads the system
+table, validates the header and returns to the firmware.
+
+## Run one algorithm with and without an OS
+
+[The shared source](../examples/device/samples.gy) replaces each 16-bit
+reading by its absolute change from the previous reading, starting at
+zero. The exercise passes 3, 10, 2 and 26. The four stored changes are
+3, 7, 8 and 24, and their sum is 42.
+
+From `native/`, choose fresh output paths. On Windows the same commands
+work with `build/gyeol.exe`, a Windows executable suffix for the hosted
+example, and the shell's own variable syntax.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+d=examples/device
+"$cc" build-many -o build/samples "$d/samples.gy" "$d/host.gy"
+./build/samples
+"$cc" check-many "$d/samples.gy" "$d/raw.gy" --json --target bare-x64
+"$cc" build-many -o build/samples.bin "$d/samples.gy" "$d/raw.gy" --target bare-x64
+"$cc" build "$d/efi.gy" -o build/BOOTX64.EFI --target uefi-x64
+~~~
+
+The hosted example prints `42`. The [callable entry](../examples/device/raw.gy)
+takes a writable pointer and a signed length, mutates that many aligned
+u16 elements and returns the sum. A pointer carries no length. The
+caller has to supply a valid extent. Use the same two source files with
+`bare-arm64` or `bare-rv64` for the corresponding calling convention.
+
+### Booting the two QEMU virt examples
+
+Use a single CPU with 128 MiB. In these examples the addresses are board
+configuration in the entry files. Neither the program compiler nor
+the shared algorithm assumes a particular RAM base, UART or power device.
+
+~~~sh
+"$cc" build-many -o build/rv.bin "$d/samples.gy" "$d/virt-rv64.gy" --target bare-rv64
+qemu-system-riscv64 -machine virt -m 128M -bios none -nographic \
+  -monitor none -serial stdio -net none \
+  -device loader,file=build/rv.bin,addr=0x80000000,cpu-num=0,force-raw=on
+
+"$cc" build-many -o build/arm.bin "$d/samples.gy" "$d/virt-arm64.gy" --target bare-arm64
+qemu-system-aarch64 -machine virt -cpu cortex-a57 -m 128M -nographic \
+  -monitor none -serial stdio -net none \
+  -device loader,file=build/arm.bin,addr=0x40200000,cpu-num=0,force-raw=on
+~~~
+
+Each example transmits the single byte 42 (`*`) and a newline, then
+requests shutdown. [RV64](../examples/device/virt-rv64.gy) uses the
+virt UART and test device. [AArch64](../examples/device/virt-arm64.gy)
+leaves space for the device tree and uses the PL011 and PSCI over HVC.
+Check the board manual before adapting either example to real hardware.
+
+## Raw memory and inline assembly
+
+Mark the function `@unsafe` to use pointers, inline assembly or calls to
+other unsafe functions. This requirement propagates through direct calls.
+A hosted main using unsafe code must also opt in. The attribute does not
+disable ordinary checks on byte views, owner borrows or indexed arrays.
+For hosted source, `inspect` and `query` mark each unsafe declaration
+with `"unsafe":true` so tooling can identify it without scanning text.
+
+~~~gy
+@unsafe fn main()->i64 {
+    let storage=bytes(8);
+    let samples=ptr(*mut u16,addr(storage));
+    samples[1]=65537;
+    return samples[1];
+}
+~~~
+
+This hosted example returns 1. A raw store writes the low bits. The
+index is a signed word scaled by the element width. A read through
+`*u8`, `*u16` or `*u32` yields a zero-extended i64, and `*i64` preserves
+the full word. The corresponding `*mut` types permit writes. `ptr` takes
+an i64 bit pattern. `addr` accepts a named pointer or byte view and
+returns the address of its data, including a slice's start offset.
+
+The programmer is responsible for valid addresses, alignment, aliasing,
+access permissions, initialization and storage lifetime. A cast can
+discard all of that information. Never write to an immutable allocation,
+return an address into released storage or let another CPU retain a
+pointer past its lifetime. These accesses are ordinary loads and stores.
+Raw reads and writes do not provide synchronization. Device registers
+may require specific widths, barriers or privileged instructions.
+
+An inline assembly expression evaluates two i64 inputs in order. It
+returns the first register as an i64. The scratch registers start with
+unspecified values. Instructions end in a semicolon.
+
+| ISA selector | Inputs and result | Scratch | Example body |
+| --- | --- | --- | --- |
+| `x86_64` | rax, rcx → rax | r10, r11 | `add rax rcx;` |
+| `aarch64` | x0, x1 → x0 | x9, x10 | `add x0 x0 x1;` |
+| `riscv64` | a0, a1 → a0 | t0, t1 | `add a0 a0 a1;` |
+
+~~~gy
+@unsafe fn sum(a:i64,b:i64)->i64 {
+    return asm(x86_64,a,b) { mov r10 rax; add r10 rcx; mov rax r10; };
+}
+~~~
+
+All three targets accept `mov`, `add`, `sub`, `mul`, `and`, `or`, `xor`
+and `nop`. The x86 form uses two operands. ARM and RISC-V arithmetic
+uses a destination and two sources. Target instructions include x86
+`pause` and `bswap`, AArch64 `dmb` and RISC-V `fence`. To encode other
+instructions use `byte` on x86 or `word` on ARM and RISC-V. The compiler
+checks the selector, syntax, named registers and literal widths. It does
+not decode these arbitrary instructions. Preserve all other registers,
+the ABI, stack, machine state and control flow on return. Raw operations
+and their effects are outside the independent machine proofs.
+
+## Language and verification boundary
+
+Freestanding code supports i64, bool, raw pointers and unit results,
+direct calls, integer operations, local bindings, branches, short-circuit
+logic and loops. A bool passed at the boundary occupies a word containing
+0 or 1. Integer overflow wraps, shift counts use the low six bits and
+signed division of the minimum word by negative one wraps. Division by
+zero causes a CPU exception. Recursion consumes the stack the caller
+provided. There are no hosted R004 checks or other process diagnostics.
+
+The device backends consume checked function IR. Instructions, values,
+blocks and loop records grow by pages with the function. The parser's
+ordinary code and expression limits still apply. A truncated body, unsupported
+operation, invalid ABI or missing entry stops output. This release
+does not lower hosted storage, text, file services, floating point,
+GIR1, timed builds or verified kernel exports to these device targets.
+Use [the hosted backend](backend.md) and [the contract ABI](kernel-abi.md)
+for the scope of existing machine checks. S360 identifies the unsafe
+boundary, S361 an invalid assembly block and S362 an unavailable device
+operation or image.
+
+The ordinary suite includes [hosted checks](../tests/raw.py) and
+[cross-target tests](../tests/freestanding.py). The optional
+[execution harness](../tests/boot.py) also runs generated code. On
+Linux x86-64 with a system C compiler, QEMU system emulators for x86,
+AArch64 and RISC-V, and OVMF 4M firmware, run
+
+~~~sh
+python3 -I -B -S tests/boot.py --ovmf /usr/share/OVMF
+~~~
+
+The harness uses an external caller for the x86-64 function and starts
+three virtual machines for the firmware and two boards. The C compiler
+and emulators are test tools only. The tests check arithmetic and control
+flow against independent expected results. They cannot establish
+correctness for physical hardware or arbitrary machine code.

@@ -21,7 +21,7 @@ fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
     if get(C_H_OPEN) != 0 { return hs_fail(); }
     // Only the compiler and runtime templates live in fixed sections.
     // A GIR image emits one row per physical frame in its own section.
-    if get(C_GIR_FORMAT) == 0 && id >= N_H_UNWIND-1 { return hs_fail(); }
+    if get(C_STREAM_FORMAT) == 0 && id >= N_H_UNWIND-1 { return hs_fail(); }
     if mask == 0 && bytes == 0 { return 0; }
     let slot:i64 = hs_frame_row(id);
     _ = put(slot,hs_addr());
@@ -46,7 +46,7 @@ fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
     var size:i64 = bytes;
     if size > 0 {
         if (size+n*8)%16 != 8 { size = size+8; }
-        if size > 3968 && get(C_GIR_FORMAT) == 0 { return hs_fail(); }
+        if size > 3968 && get(C_STREAM_FORMAT) == 0 { return hs_fail(); }
         if size >= 4096 {
             // A guard page cannot be skipped. Keep RSP and the register
             // arguments (including the incoming R10 vector) intact until

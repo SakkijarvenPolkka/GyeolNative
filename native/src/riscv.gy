@@ -1,0 +1,119 @@
+// RV64IM instruction formats. Register numbers follow the integer ABI.
+fn rv_r(bits:i64,dst:i64,a:i64,b:i64)->i64 {
+    return hs_i(bits | (dst << 7) | (a << 15) | (b << 20));
+}
+fn rv_compute(op:i64,dst:i64,a:i64,b:i64)->i64 {
+    var bits:i64 = 0;
+    if op == IR_ADD { bits = 51; }
+    if op == IR_SUB { bits = 0x40000033; }
+    if op == IR_MUL { bits = 0x02000033; }
+    if op == IR_AND { bits = 0x7033; }
+    if op == IR_OR { bits = 0x6033; }
+    if op == IR_XOR { bits = 0x4033; }
+    if bits == 0 { return hs_fail(); }
+    return rv_r(bits,dst,a,b);
+}
+
+// The immediate fields in I and S forms contain the low 12 bits.
+// Split larger offsets before encoding either form.
+fn rv_i(op:i64,r:i64,a:i64,n:i64)->i64 {
+    return hs_i(op | (r << 7) | (a << 15) | ((n & 4095) << 20));
+}
+fn rv_s(size:i64,value:i64,base:i64,n:i64)->i64 {
+    return hs_i(35 | (size << 12) | (value << 20) | (base << 15) |
+                ((n & 31) << 7) | ((n & 4064) << 20));
+}
+fn rv_small(n:i64)->bool { return n >= -2048 && n <= 2047; }
+fn rv_const(r:i64,value:i64)->i64 {
+    if rv_small(value) { return rv_i(19,r,0,value); }
+    // Carry the sign of the low digit into the next digit. Extracting
+    // the high part first also works at both signed word endpoints.
+    let lo:i64 = (value << 52) >> 52;
+    var hi:i64 = value >> 12;
+    if lo < 0 { hi = hi+1; }
+    _ = rv_const(r,hi);
+    _ = rv_i(0x1013,r,r,12);
+    if lo == 0 { return 0; }
+    return rv_i(19,r,r,lo);
+}
+fn rv_adjust(n:i64)->i64 {
+    if rv_small(n) { return rv_i(19,2,2,n); }
+    _ = rv_const(5,n);
+    return rv_compute(IR_ADD,2,2,5);
+}
+fn rv_slot(store:bool,r:i64,offset:i64)->i64 {
+    var base:i64 = 2;
+    var n:i64 = offset;
+    if !rv_small(n) {
+        _ = rv_const(5,n);
+        _ = rv_compute(IR_ADD,5,2,5);
+        base = 5;
+        n = 0;
+    }
+    if store { return rv_s(3,r,base,n); }
+    return rv_i(0x3003,r,base,n);
+}
+
+// Use a fixed-size PC-relative pair for both calls and jumps. All
+// conditional branches skip exactly this pair, independent of distance.
+fn rv_jump(target:i64,call:bool)->i64 {
+    let d:i64 = target-get(C_H_OUT);
+    if d < -2147483648 || d > 2147481599 || (d & 3) != 0 { return hs_fail(); }
+    var link:i64 = 0;
+    if call { link = 1; }
+    _ = hs_i(((d+2048) & -4096) | (6 << 7) | 23);
+    return rv_i(103,link,6,d);
+}
+fn rv_branch(target:i64,nonzero:bool)->i64 {
+    // BEQ or BNE a0,zero,+12.
+    var op:i64 = 0x51663;
+    if nonzero { op = 0x50663; }
+    _ = hs_i(op);
+    return rv_jump(target,false);
+}
+
+fn rv_memory(ty:i64,store:bool)->i64 {
+    var base:i64 = 10;
+    if store { base = 11; }
+    let width:i64 = ty & 3;
+    _ = rv_i(0x1013,5,base+1,width);
+    _ = rv_compute(IR_ADD,5,5,base);
+    if store { return rv_s(width,10,5,0); }
+    if width == 3 { return rv_i(0x3003,10,5,0); }
+    return rv_i(0x4003 | (width << 12),10,5,0);
+}
+
+fn rv_math(op:i64)->i64 {
+    if op == IR_NEG { return rv_compute(IR_SUB,10,0,10); }
+    if op == IR_INVERT { return rv_i(0x4013,10,10,-1); }
+    if op == IR_NOT { return rv_i(0x3013,10,10,1); }
+    if op == IR_EQ || op == IR_NE {
+        _ = rv_compute(IR_XOR,10,10,11);
+        if op == IR_EQ { return rv_i(0x3013,10,10,1); }
+        return rv_r(0x3033,10,0,10);
+    }
+    if ir_compare(op) {
+        if op == IR_LT || op == IR_GE { _ = rv_r(0x2033,10,10,11); }
+        else { _ = rv_r(0x2033,10,11,10); }
+        if op == IR_LE || op == IR_GE { return rv_i(0x4013,10,10,1); }
+        return 0;
+    }
+    if ir_extreme(op) {
+        // Keep a0 if it is already the chosen value.
+        var test:i64 = 0x00b54463;
+        if op == IR_MAX { test = 0x00b55463; }
+        _ = hs_i(test);
+        return rv_i(19,10,11,0);
+    }
+    if op == IR_SHL { return rv_r(0x1033,10,10,11); }
+    if op == IR_SAR { return rv_r(0x40005033,10,10,11); }
+    if op == IR_SHR { return rv_r(0x5033,10,10,11); }
+    if op == IR_DIV || op == IR_REM {
+        // RISC-V division by zero would otherwise return a value.
+        _ = hs_i(0x59463);
+        _ = hs_i(0x00100073);
+        if op == IR_DIV { return rv_r(0x02004033,10,10,11); }
+        return rv_r(0x02006033,10,10,11);
+    }
+    return rv_compute(op,10,10,11);
+}

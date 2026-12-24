@@ -1,10 +1,14 @@
 {
   "name": "Gyeol",
-  "version": "0.2.0-preview.31-dev",
+  "version": "0.2.0-preview.32-dev",
   "schema": 1,
   "targets": [
     "windows-x64",
-    "linux-x64"
+    "linux-x64",
+    "bare-x64",
+    "bare-rv64",
+    "bare-arm64",
+    "uefi-x64"
   ],
   "types": [
     "i64",
@@ -23,13 +27,15 @@
     "map (local owner of K to T)",
     "[]u8 (read-only byte view)",
     "[]mut u8 (mutable byte view)",
-    "vec[T], map[K,T], builder (borrow parameters, optional mut)"
+    "vec[T], map[K,T], builder (borrow parameters, optional mut)",
+    "*T (raw read)",
+    "*mut T (raw read and write)"
   ],
   "grammar": [
     "program = sourceUnit, {sourceUnit} ;",
-    "function = [identity], [intent], [\"@tailrec\"], [contracts], \"fn\", name, \"(\", [param,{\",\",param}], \")\", \"->\",result, functionBody ;",
+    "function = [identity], [intent], [boot], (\"@unsafe\" | [\"@tailrec\"], [contracts]), \"fn\", name, \"(\", [param,{\",\",param}], \")\", \"->\",result, functionBody ;",
     "param = name,\":\",(type | borrow) ;",
-    "type = scalar | \"[\", (scalar | structName), \";\", uint, \"]\" | structName | \"Result\" | byteView ;",
+    "type = scalar | \"[\", (scalar | structName), \";\", uint, \"]\" | structName | \"Result\" | byteView | pointer ;",
     "result = type | \"unit\" ;",
     "block = \"{\", {stmt}, \"}\" ;",
     "stmt = \"builder\",name,terminator | \"vec\",name,\":\",type,terminator | \"map\",name,\":\",(\"i64\" | \"str\"),\",\",type,terminator | binding | update | invocation,terminator | \"return\",[expr],terminator | (\"continue\" | \"break\"),terminator | conditional | \"while\",expr,block | \"for\",name,\"in\",expr,\"..\",expr,block ;",
@@ -37,7 +43,7 @@
     "update = name,[\"[\",expr,\"]\"],[\".\",name],\"=\",expr,terminator ;",
     "expr = operand, { binop, operand } ;",
     "operand = { \"!\" | \"-\" | \"~\" }, primary, [ (\"[\",expr,\"]\",[\".\",name]) | (\".\",name) ] ;",
-    "primary = name | uint | decimal | character | string | \"true\" | \"false\" | invocation | array | \"(\",expr,\")\" ;",
+    "primary = name | uint | decimal | character | string | \"true\" | \"false\" | pointerCast | inlineAssembly | invocation | array | \"(\",expr,\")\" ;",
     "invocation = [moduleName,\".\"], name, \"(\", [expr,{\",\",expr}], \")\" ;",
     "array = \"[\", [expr, ({\",\",expr} | \";\",uint)], \"]\" ;",
     "binop = \"||\" | \"&&\" | \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" | \"|\" | \"^\" | \"&\" | \"<<\" | \">>\" | \">>>\" | \"+\" | \"-\" | \"*\" | \"/\" | \"%\" ;",
@@ -74,7 +80,13 @@
     "exponent = (\"e\" | \"E\"), [\"+\" | \"-\"], digits ;",
     "byteView = \"[\",\"]\",[\"mut\"],\"u8\" ;",
     "bound = [\"-\"],uint ;",
-    "borrow = [\"mut\"], (\"builder\" | \"vec\",\"[\",type,\"]\" | \"map\",\"[\",(\"i64\" | \"str\"),\",\",type,\"]\") ;"
+    "borrow = [\"mut\"], (\"builder\" | \"vec\",\"[\",type,\"]\" | \"map\",\"[\",(\"i64\" | \"str\"),\",\",type,\"]\") ;",
+    "boot = \"@boot\",\"(\",uint,\")\" ;",
+    "pointer = \"*\",[\"mut\"],(\"u8\" | \"u16\" | \"u32\" | \"i64\") ;",
+    "pointerCast = \"ptr\",\"(\",pointer,\",\",expr,\")\" ;",
+    "inlineAssembly = \"asm\",\"(\",isa,\",\",expr,\",\",expr,\")\",\"{\",operation,{operation},\"}\" ;",
+    "isa = \"x86_64\" | \"aarch64\" | \"riscv64\" ;",
+    "operation = (\"nop\" | \"pause\" | \"dmb\" | \"fence\" | (\"byte\" | \"word\"),uint | \"bswap\",name | \"mov\",name,name | (\"add\" | \"sub\" | \"mul\" | \"and\" | \"or\" | \"xor\"),name,name,[name]),\";\" ;"
   ],
   "precedenceLowToHigh": [
     "||",
@@ -92,7 +104,7 @@
   ],
   "semantics": [
     "Use UTF-8, optional initial BOM, ASCII identifiers, // comments. Strings support \\\\, \\\", \\n, \\r, \\t, \\0. No Unicode normalization.",
-    "Exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. A value path must return or exit. eprint writes a line to standard error. The exit(status) statement ends the process with 0..255 and no automatic output. Other status values raise R026. Timed builds reject exit (S326).",
+    "On a hosted target, exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. A value path must return or exit. eprint writes a line to standard error. The exit(status) statement ends the process with 0..255 and no automatic output. Other status values raise R026. Timed builds reject exit (S326).",
     "Parameters and let bindings are immutable. Use var for assignment. An initializer determines the local type. A type annotation checks a required type or restricts a mutable view to read-only access. Conditions require bool. && and || short-circuit. Arguments evaluate once from left to right.",
     "i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.",
     "Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.",
@@ -135,7 +147,11 @@
     "Place @spec before an optional @machine_contract. Separate fields with whitespace. Put each scalar range in @spec before result. Use @machine_contract alone for resource checks without a formula. The verifier decodes the entire exported symbol. Any failed or unavailable proof rejects all artifacts.",
     "bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023.",
     "GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked stack space. Compiled image offsets, host command lines, register allocation and stack space still constrain programs. See docs/target-v1.md. The frontend uses check_u8 for byte stores. A value outside 0..255 traps with R007 when reached. Explicit GIR1 to_u8 keeps the low byte.",
-    "Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R008 guards each scalar input whose containment in its declared range has not been established. Proof and byte limits cover the exported symbol only. The external C ABI relies on its caller and offers a debug header."
+    "Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R008 guards each scalar input whose containment in its declared range has not been established. Proof and byte limits cover the exported symbol only. The external C ABI relies on its caller and offers a debug header.",
+    "Raw pointers, inline assembly and calls to @unsafe functions require an @unsafe function. A checked signature cannot also opt in. An unsafe path owns alignment, validity, provenance, aliasing, lifetime and device requirements. Raw operations are outside @spec and @machine_contract.",
+    "ptr(*mut u16,address) reinterprets address bits. addr(local) reads the address held by a pointer or the first byte of a named byte view. No copy or lifetime extension is implied. Raw indexing scales the signed i64 index by element width. Reads zero-extend narrow values. Writes keep the low bits. Ordinary byte views retain bounds, permission and range checks.",
+    "asm(isa,left,right){...} evaluates two i64 inputs in order and returns i64. x86_64 uses rax,rcx and scratch r10,r11. aarch64 uses x0,x1 and scratch x9,x10. riscv64 uses a0,a1 and scratch t0,t1. The first input register holds the result. Raw byte on x86 or word on the other targets bypasses instruction validation. See docs/systems.md.",
+    "A bare image is position-independent code with main at offset zero unless @boot(stackTop) supplies the initial aligned stack and calls main. Without @boot the caller supplies a valid stack and return address. Use i64, bool, unit results and raw pointers. Recursion needs available stack. Division by zero faults on the CPU. UEFI main takes two i64 values and returns a status word."
   ],
   "spans": {
     "offset": "zero-based physical UTF-8 byte offset",
@@ -149,7 +165,7 @@
     "arity": "S307 expected and actual are counts",
     "suggestions": "S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Function suggestions use the declared result type even when a body has an error. Compatibility is null for unresolved or unknown types. Multiple candidates are ambiguous. auto_fix is always false.",
     "recovery": "check and check-many with --json --fix-suggestions report up to 16 errors. Recover after an independent semicolon-delimited outer statement or move to another body. Lexing and header errors stop recovery. complete:false on failure. No writes.",
-    "inspect": "Function, body and call spans use physical UTF-8 byte offsets. Functions have zero-based indices with main at 0. Names, module, optional id and intent, declared signatures, fields, resolved call sites and ordinary host image offsets come from a complete check.",
+    "inspect": "Function, body and call spans use physical UTF-8 byte offsets. The unsafe flag is true for each @unsafe declaration and absent otherwise. Functions have zero-based indices with main at 0. Names, module, optional id and intent, declared signatures, fields, resolved call sites and ordinary host image offsets come from a complete check.",
     "lifetimes": "machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime memory readings.",
     "ir": "machine.ir reports per-function analysis and actual scheduling decisions. See docs/backend.md for counters, scope and flags. Unscheduled operations keep ordinary checks."
   },
@@ -193,11 +209,11 @@
       "examples --compact",
       "explain array",
       "explain S305",
-      "check FILE [--json [--fix-suggestions]]",
+      "check FILE [--json [--fix-suggestions]] [--target TARGET]",
       "check --export FILE [--json]",
-      "check-many FILE ... [--json [--fix-suggestions]]",
-      "build FILE -o NEW [--timed] [--target OS]",
-      "build-many [--timed] -o NEW FILE ... [--target OS]",
+      "check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]",
+      "build FILE -o NEW [--timed] [--target TARGET]",
+      "build-many [--timed] -o NEW FILE ... [--target TARGET]",
       "object|header|proof FILE.gy -o NEW",
       "ir-pack|ir-dump FILE -o NEW",
       "rebuild -o NEW [--target OS]",
@@ -218,7 +234,8 @@
       "context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.",
       "inspect reports machine byte intervals after a successful check. The offsetBasis identifies the executable or relocatable object. A module without main reports object offsets for exported symbols and no body interval for unexported helpers. reservedWords and finalReserved count the emitted frame extension in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals frameLimit minus validationPeak.",
       "query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.",
-      "Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls."
+      "Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.",
+      "OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols."
     ]
   },
   "intrinsics": [
@@ -282,7 +299,10 @@
     "byte_slice([]mut u8,i64,i64)->[]mut u8",
     "bytes_text([]u8)->str",
     "eprint(i64|bool|str)->unit",
-    "exit(i64)->unit (terminal statement)"
+    "exit(i64)->unit (terminal statement)",
+    "ptr(pointer,i64)->pointer",
+    "addr(pointer|byteView)->i64",
+    "asm(isa,i64,i64){operations}->i64"
   ],
   "machine": {
     "ordinaryFunctions": "Use one to three explicit i64 inputs and an i64 result. Bind immutable values with let, then return an expression using + - * & | ^, unary - or ~, min and max. Other calls, control flow, division and effects fail in this profile. Both application and external entry points use the same checked bytes.",
@@ -338,16 +358,24 @@
     "lowering": "In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
     "immediate": "Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits.",
     "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first.",
-    "wordMap": "kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero."
+    "wordMap": "kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero.",
+    "systems": {
+      "bare-x64": "x86-64 System V, six word arguments",
+      "bare-arm64": "AArch64 AAPCS64, eight word arguments",
+      "bare-rv64": "RV64IM integer calling convention, eight word arguments",
+      "uefi-x64": "PE32+ EFI application, Microsoft x64, four word arguments",
+      "scope": "Only hosted x86-64 supports the full language, ordinary runtime services and proof exports. No OS, language runtime or foreign dependencies are added to device targets."
+    }
   },
   "unsupported": [
-    "unrestricted assembly",
     "network",
     "OS sandbox",
-    "ARM64",
     "WASM",
     "escaping owners and overlapping mutable owner arguments",
-    "map deletion"
+    "map deletion",
+    "hosted ARM64 and RISC-V",
+    "automatic raw pointer safety",
+    "device runtime services"
   ],
   "examples": [
     {
@@ -453,6 +481,10 @@
     {
       "source": "@spec { range0: 0 31 range1: 0 31 range2: 0 63 result: add(mul(x0, x1), x2) }\n@machine_contract {\n    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()->i64 {\n    return affine(12, 3, 5);\n}",
       "output": "41"
+    },
+    {
+      "source": "@unsafe fn main()->i64{let b=bytes(8);let p=ptr(*mut u16,addr(b));p[1]=42;return p[1];}",
+      "output": "42"
     }
   ],
   "exportGrammar": [

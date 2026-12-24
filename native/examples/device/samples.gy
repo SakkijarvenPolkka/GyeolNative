@@ -1,0 +1,25 @@
+// The caller supplies a valid, writable array of count aligned u16 words.
+// Replace samples by their distance from the previous reading.
+@unsafe fn changes(samples:*mut u16,count:i64)->i64 {
+    var previous=0;
+    var sum=0;
+    for i in 0..count {
+        let value=samples[i];
+        let delta=max(value,previous)-min(value,previous);
+        samples[i]=delta;
+        previous=value;
+        sum=sum+delta;
+    }
+    return sum;
+}
+
+@unsafe fn exercise(buffer:i64)->i64 {
+    let samples=ptr(*mut u16,buffer);
+    samples[0]=3;
+    samples[1]=10;
+    samples[2]=2;
+    samples[3]=26;
+    let total=changes(samples,4);
+    if samples[1]!=7 || samples[2]!=8 || samples[3]!=24 { return 0; }
+    return total;
+}

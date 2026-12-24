@@ -55,7 +55,7 @@ fn ir_open_block()->i64 {
     if get(C_IR_MODE) != 1 || get(C_IR_TRUNCATED) != 0 { return 0; }
     if get(C_IR_BLOCKS) != 0 { _ = ir_close_block(); }
     let block_id:i64 = get(C_IR_BLOCKS)+1;
-    if block_id >= N_IR_BLOCKS { return ir_give_up(); }
+    if !ir_room(block_id,N_IR_BLOCKS) { return ir_give_up(); }
     let at:i64 = ir_block_start(block_id,get(C_IR_FN),get(C_IR_COUNT)+1,here());
     _ = put(at+IR_BLOCK_DEPTH,get(C_LOOP_DEPTH));
     let outer:i64 = get(C_IR_LOOP);
@@ -83,7 +83,7 @@ fn ir_else(test:i64, returns:i64)->i64 {
     var last:i64 = get(C_IR_BLOCK);
     if returns != 0 { last = 0; }
     else {
-        if get(C_IR_LOOP) != 0 {
+        if get(C_IR_LOOP) != 0 || get(C_SYSTEM_TARGET) != 0 {
             // A fall-through then arm must skip the else arm. The join
             // installs its successor after both arms have been checked.
             _ = ir_emit(IRInst(IR_JMP,0,0,0,0),here(),here());
@@ -130,7 +130,7 @@ fn ir_bounds(start:i64)->LoopBounds {
 // Structured loop descriptors belong to headers, never to value slots.
 // Fields are enclosing loop, limit, step, active locals, latch and resume.
 fn ir_loop_info(id:i64)->i64 {
-    return region_row(Region(A_IR_LOOPS,N_IR_LOOPS,W_IR_LOOPS),ir_info(id).block);
+    return paged_row(Region(A_IR_LOOPS,N_IR_LOOPS,W_IR_LOOPS),ir_info(id).block,K_PAGE_LOOPS);
 }
 fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64, lower:i64)->i64 {
     if get(C_IR_MODE) != 1 { return 0; }
@@ -149,7 +149,12 @@ fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64, lower:i64)->i64 {
     let site:i64 = here();
     var upper:i64 = 0;
     if step == 0 { upper = get(C_IR_LAST); }
-    let loop_id:i64 = ir_emit(IRInst(IR_LOOP,lower,upper,lhs,1),site,key);
+    var start:i64 = lower;
+    if get(C_SYSTEM_TARGET) != 0 && step == 1 {
+        lhs = lower;
+        start = get(C_IR_LAST);
+    }
+    let loop_id:i64 = ir_emit(IRInst(IR_LOOP,start,upper,lhs,1),site,key);
     if loop_id == 0 { return 0; }
     let aux:i64 = ir_loop_info(loop_id);
     _ = put(aux,get(C_IR_LOOP));

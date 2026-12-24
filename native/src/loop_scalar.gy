@@ -27,7 +27,7 @@ fn local_place(slot:i64)->i64 {
 fn frame_op(op:i64,r:i64,place:i64,compact:bool)->i64 {
     let offset:i64 = -place;
     if offset < 32 || (offset & 7) != 0 { return x64_byte(-1); }
-    if get(C_GIR_FORMAT) != 0 || offset < K_RECORD_AREA+8 { return x64_address(op,r,4,offset,compact); }
+    if get(C_STREAM_FORMAT) != 0 || offset < K_RECORD_AREA+8 { return x64_address(op,r,4,offset,compact); }
     let displacement:i64 = K_FRAME_WORDS*8-(offset-K_RECORD_AREA);
     if r == 11 || displacement < 0 || displacement < (K_FRAME_WORDS-get(C_FRAME_HIGH))*8 {
         return x64_byte(-1);
@@ -80,7 +80,7 @@ fn integer_imm(op:i64, dst:i64, value:i64)->i64 {
 // variable integer divisions share the zero test and overflow semantics.
 fn x64_checked_divide(op:i64,site:i64)->i64 {
     _ = x64_rr(133,10,10);
-    if get(C_GIR_FORMAT) != 0 { _ = gx_trap_unless(5,8,site); }
+    if get(C_STREAM_FORMAT) != 0 { _ = gx_trap_unless(5,8,site); }
     else {
         let ordinary:i64 = x64_branch(5);
         _ = emit_location(0,pos(site));

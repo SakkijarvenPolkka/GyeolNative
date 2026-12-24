@@ -180,7 +180,7 @@ followed by that many bytes of the original name, without padding. Resolve
 that name against the checked declarations on every read. Numeric-only
 GIB1 keeps its existing representation. The packed suffix and the output
 from `ir-dump` use LF. External files cannot be silently dropped when
-packing. See [the complete example](changes.md#try-the-complete-path)
+packing. See [the complete example](frontend.md#try-the-complete-path)
 and [round-trip and corruption checks](../tests/frontend.py).
 
 ## Calling a Gyeol buffer function

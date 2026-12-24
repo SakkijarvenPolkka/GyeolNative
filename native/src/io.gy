@@ -9,7 +9,10 @@ fn output_builtin(name:i64)->i64 {
 fn call_statement(name: i64) -> i64 {
     // An unqualified assertion is always the checked intrinsic. Preserve
     // old declarations for source compatibility, never call a shadow.
-    if word_is(name, 22) { return assertion(); }
+    if word_is(name, 22) {
+        if get(C_SYSTEM_TARGET) != 0 { return fail_at(362,name); }
+        return assertion();
+    }
     let target: i64 = find_function(name);
     if target >= 0 {
         if get(signature(target) + 2) != 0 { return fail_at(317, name); }
@@ -18,6 +21,7 @@ fn call_statement(name: i64) -> i64 {
         if !take(59) { return syntax_help(201,here(),608); }
         return 0;
     }
+    if get(C_SYSTEM_TARGET) != 0 { return fail_at(362,name); }
     if nominal(name) != 0 { return fail_at(317, name); }
     let output:i64 = output_builtin(name);
     if word_is(name, 28) || output != 0 { return emit_output(output); }

@@ -1,0 +1,138 @@
+// A volatile expression receives two i64 words and returns the first
+// accumulator. The argument expressions run once, left to right.
+// Raw instruction units are an explicit escape from the assembler's
+// register checks. Their stack, clobbers and control flow are the
+// responsibility of the enclosing unsafe function.
+fn asm_reg()->i64 {
+    let key:i64 = obj_key(here());
+    var reg:i64 = x64_register(key);
+    if arm_target() {
+        reg = -1;
+        if key == KEY_x0 { reg = 0; }
+        if key == KEY_x1 { reg = 1; }
+        if key == KEY_x9 { reg = 9; }
+        if key == KEY_x10 { reg = 10; }
+        if reg >= 0 { _ = advance(); }
+        return reg;
+    }
+    if rv_target() {
+        reg = -1;
+        if key == KEY_a0 { reg = 10; }
+        if key == KEY_a1 { reg = 11; }
+        if key == KEY_t0 { reg = 5; }
+        if key == KEY_t1 { reg = 6; }
+    } else {
+        if reg != 0 && reg != 1 && reg != 10 && reg != 11 { reg = -1; }
+    }
+    if reg >= 0 { _ = advance(); }
+    return reg;
+}
+
+fn asm_instruction(k:i64,emit:bool)->bool {
+    let rv:bool = rv_target();
+    if (!wide_code() && k == KEY_byte) || (wide_code() && k == KEY_word) {
+        if kind() != 2 || read_integer(false) < 0 { return false; }
+        let n:i64 = get(C_PARSED_INTEGER);
+        if wide_code() {
+            if n < 0 || n > 4294967295 { return false; }
+            if emit { _ = hs_i(n); }
+        } else {
+            if n < 0 || n > 255 { return false; }
+            if emit { _ = x64_byte(n); }
+        }
+        return true;
+    }
+    if k == KEY_nop {
+        if emit {
+            if arm_target() { _ = hs_i(0xd503201f); }
+            if rv { _ = hs_i(19); }
+            if !wide_code() { _ = x64_byte(144); }
+        }
+        return true;
+    }
+    if rv && k == KEY_fence {
+        if emit { _ = x64_le(0x0ff0000f,4); }
+        return true;
+    }
+    if arm_target() && k == KEY_dmb {
+        if emit { _ = hs_i(0xd5033fbf); }
+        return true;
+    }
+    if !wide_code() && k == KEY_pause {
+        if emit { _ = x64_le(0x90f3,2); }
+        return true;
+    }
+    let dst:i64 = asm_reg();
+    if dst < 0 { return false; }
+    if k == KEY_bswap && !wide_code() {
+        if emit {
+            _ = x64_rex(0,dst,true);
+            _ = x64_byte(15);
+            _ = x64_byte(200+(dst & 7));
+        }
+        return true;
+    }
+    let left:i64 = asm_reg();
+    if left < 0 { return false; }
+    if k == KEY_mov {
+        if emit {
+            if rv { _ = rv_i(19,dst,left,0); }
+            if arm_target() { _ = arm_compute(IR_OR,dst,31,left); }
+            if !wide_code() { _ = x64_rr(137,dst,left); }
+        }
+        return true;
+    }
+    var op:i64 = 0;
+    if k == KEY_add { op = IR_ADD; }
+    if k == KEY_sub { op = IR_SUB; }
+    if k == KEY_and { op = IR_AND; }
+    if k == KEY_or { op = IR_OR; }
+    if k == KEY_xor { op = IR_XOR; }
+    if k == KEY_mul { op = IR_MUL; }
+    if op == 0 { return false; }
+    if wide_code() {
+        let right:i64 = asm_reg();
+        if right < 0 { return false; }
+        if emit && rv { _ = rv_compute(op,dst,left,right); }
+        if emit && arm_target() { _ = arm_compute(op,dst,left,right); }
+    } else {
+        if emit { _ = integer_rr(op,dst,left); }
+    }
+    return true;
+}
+
+fn asm_block(emit:bool)->i64 {
+    if !take(123) { return missing(); }
+    if kind() == 125 { return fail_at(361,here()); }
+    while !take(125) {
+        let pos_op:i64 = here();
+        let k:i64 = obj_key(pos_op);
+        if !take(1) || !asm_instruction(k,emit) { return fail_at(361,pos_op); }
+        if !take(59) { return missing(); }
+    }
+    return 0;
+}
+
+fn asm_expression(name:i64,level:i64)->i64 {
+    var target:i64 = KEY_x86_64;
+    if rv_target() { target = KEY_riscv64; }
+    if arm_target() { target = KEY_aarch64; }
+    if !obj_take(target) { return fail_at(361,here()); }
+    if !take(44) { return missing(); }
+    let first:i64 = checked_operand(1,level+1,0);
+    if first < 0 { return first; }
+    let left:i64 = get(C_IR_LAST);
+    _ = save_temp(level);
+    if !take(44) { return missing(); }
+    let second:i64 = checked_operand(1,level+1,0);
+    if second < 0 { return second; }
+    if !take(41) { return missing(); }
+    let right:i64 = get(C_IR_LAST);
+    _ = move_word(1,0,false);
+    _ = move_word(0,temp_place(level),false);
+    let start:i64 = here();
+    let status:i64 = asm_block(get(C_SYSTEM_TARGET) == 0);
+    if status < 0 { return status; }
+    _ = ir_emit(IRInst(IR_ASM,left,right,start,1),name,name);
+    return 1;
+}

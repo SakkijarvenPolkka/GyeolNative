@@ -96,7 +96,7 @@ fn postfix(level: i64) -> i64 {
     // A scalar cannot be indexed. A new line can begin a returned array.
     // Keep multi-line subscripts valid for actual array values.
     if !take(91) { return ty; }
-    if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
+    if !raw_type(ty) && !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
     let temporary:bool = byte_slice(ty) && get(C_FRESH_VIEW) != 0;
     _ = put(C_FRESH_VIEW,0);
     let base:i64 = get(C_IR_LAST);
@@ -106,6 +106,12 @@ fn postfix(level: i64) -> i64 {
     if !take(93) { return missing(); }
     if kind() == 91 { return mismatch(here(), -1, element_type(ty), 0); }
     _ = restore_temp(level);
+    if raw_type(ty) {
+        if get(C_UNSAFE) == 0 { return fail_at(360,bracket); }
+        _ = ir_emit(IRInst(IR_RAW_LOAD,base,get(C_IR_LAST),0,ty),start,bracket);
+        _ = raw_memory(ty,false,0,10);
+        return 1;
+    }
     if bracket == start+1 && edit_matches(start,start+2,93) { _ = edit_mark(); }
     if byte_slice(ty) {
         if get(C_IMAGE_LAYOUT) != 2 { return -591; }

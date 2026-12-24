@@ -1,0 +1,10 @@
+// QEMU virt, one CPU, 128 MiB. Load above the device tree at 0x40200000.
+// PL011 transmits the result. PSCI SYSTEM_OFF uses the HVC conduit.
+@boot(0x47fff000)
+@unsafe fn main()->unit {
+    let tx=ptr(*mut u32,0x09000000);
+    let answer=exercise(0x44000000);
+    tx[0]=answer;
+    tx[0]=10;
+    _ = asm(aarch64,0x84000008,0) { dmb; word 0xd4000002; };
+}

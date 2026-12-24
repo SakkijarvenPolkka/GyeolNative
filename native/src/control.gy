@@ -7,7 +7,9 @@ fn loop_jump(list: i64) -> i64 {
     let token: i64 = here();
     var edge:i64 = LOOP_BREAK;
     if list == C_CONTINUE_HEAD { edge = LOOP_CONTINUE; }
-    _ = ir_emit(IRInst(IR_JMP,0,0,edge,0),token,token);
+    var loop_id:i64 = 0;
+    if get(C_SYSTEM_TARGET) != 0 { loop_id = get(C_IR_LOOP); }
+    _ = ir_emit(IRInst(IR_JMP,loop_id,0,edge,0),token,token);
     if get(C_LOOP_DEPTH) == 0 { return fail_at(314 + list - C_BREAK_HEAD, token); }
     _ = life_leave(get(C_LOOP_DEPTH));
     let site: i64 = x64_branch(-1);

@@ -127,11 +127,11 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
-Both released Preview 30 executables can build Preview 31 directly.
+Both released Preview 31 executables can build Preview 32 directly.
 The first full build and the first seed build already reproduce
 themselves. Compare each with one more generation, then compare the
 optimized result of the seed path with the full build. Set `old` to
-the absolute path of the extracted Preview 30 `native` directory
+the absolute path of the extracted Preview 31 `native` directory
 and run in the new `native` directory.
 
 ~~~sh

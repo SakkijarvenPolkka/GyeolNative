@@ -1,0 +1,100 @@
+// Raw memory is opt-in per function. The pointer type encodes log2 of
+// the element width in its low bits. Permission is independent of width.
+const RAW_READ = 4112;
+const RAW_WRITE = 4116;
+const IR_RAW_LOAD = 128;
+const IR_RAW_STORE = 129;
+const IR_CAST = 130;
+const IR_ASM = 131;
+const IR_HEAD = 132;
+const BARE_X64 = 1;
+const BARE_RV64 = 2;
+const EFI_X64 = 3;
+const BARE_ARM64 = 4;
+
+fn raw_type(ty:i64)->bool {
+    return ty >= RAW_READ && ty < RAW_WRITE+4;
+}
+fn raw_signature(id:i64)->bool {
+    return get(auxiliary(get(signature(id)))) != 0;
+}
+fn raw_pointee()->i64 {
+    if get(C_UNSAFE) == 0 { return fail_at(360,here()-1); }
+    var kind_id:i64 = RAW_READ;
+    if take_word(K_WORD_MUT) { kind_id = RAW_WRITE; }
+    if obj_take(KEY_u8) { return kind_id; }
+    if obj_take(KEY_u16) { return kind_id+1; }
+    if take_word(76) { return kind_id+2; }
+    if take(309) { return kind_id+3; }
+    return fail_at(202,here());
+}
+fn raw_memory(ty:i64,store:bool,base:i64,index:i64)->i64 {
+    let size:i64 = ty & 3;
+    var op:i64 = KEY_ld;
+    if store {
+        op = KEY_st;
+        if size == 0 { op = KEY_st8; }
+        if size == 1 { op = KEY_st16; }
+        if size == 2 { op = KEY_st32; }
+    } else {
+        if size == 0 { op = KEY_ld8; }
+        if size == 1 { op = KEY_ld16; }
+        if size == 2 { op = KEY_ld32; }
+    }
+    return x64_indexed(op,0,base,index,0);
+}
+
+fn raw_store(slot:i64,name:i64,ty:i64)->i64 {
+    if get(C_UNSAFE) == 0 { return fail_at(360,name); }
+    if ty < RAW_WRITE { return fail_at(304,name); }
+    _ = put(C_TOKEN_CURSOR,name+2);
+    _ = ir_read(name,slot);
+    let pointer:i64 = get(C_IR_LAST);
+    let index:i64 = checked_operand(1,0,0);
+    if index < 0 { return index; }
+    let offset:i64 = get(C_IR_LAST);
+    if !take(93) || !take(61) { return missing(); }
+    _ = save_temp(0);
+    let value:i64 = checked_operand(1,1,0);
+    if value < 0 { return value; }
+    if !take(59) { return missing(); }
+    _ = ir_emit(IRInst(IR_RAW_STORE,pointer,offset,get(C_IR_LAST),ty),name,name+1);
+    _ = move_word(10,local_place(slot),false);
+    _ = move_word(11,temp_place(0),false);
+    _ = raw_memory(ty,true,10,11);
+    return 0;
+}
+
+// Only named views expose a data address. Borrow checking cannot follow
+// integers. The unsafe caller must keep the backing allocation alive.
+fn raw_address(name:i64)->i64 {
+    let site:i64 = here();
+    if kind() != 1 { return fail_at(360,site); }
+    let slot:i64 = find_local(site);
+    if slot < 0 { return fail_at(303,site); }
+    let ty:i64 = get(binding(slot)+1);
+    if !raw_type(ty) && !byte_slice(ty) { return fail_at(360,site); }
+    _ = advance();
+    _ = ir_read(site,slot);
+    if !take(41) { return missing(); }
+    _ = move_word(0,local_place(slot),true);
+    if byte_slice(ty) { _ = x64_address(KEY_ld,0,0,K_VIEW_DATA,true); }
+    _ = ir_emit(IRInst(IR_CAST,get(C_IR_LAST),0,ty,1),name,name);
+    return 1;
+}
+
+fn raw_call(name:i64,level:i64,op:i64)->i64 {
+    if get(C_UNSAFE) == 0 || ir_capture() { return fail_at(360,name); }
+    _ = put(C_TOKEN_CURSOR,name+2);
+    if op == KEY_addr { return raw_address(name); }
+    if op == KEY_asm { return asm_expression(name,level); }
+    if !take(42) { return missing(); }
+    let ty:i64 = raw_pointee();
+    if ty < 0 { return ty; }
+    if !take(44) { return missing(); }
+    let n:i64 = checked_operand(1,level+1,0);
+    if n < 0 { return n; }
+    if !take(41) { return missing(); }
+    _ = ir_emit(IRInst(IR_CAST,get(C_IR_LAST),0,1,ty),name,name);
+    return ty;
+}

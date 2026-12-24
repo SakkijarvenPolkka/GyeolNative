@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview31-native]
+    branches: [native-next, preview32-native]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,21 +54,21 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Bootstrap Preview 31 from both released Preview 30 binaries
+      - name: Bootstrap Preview 32 from both released Preview 31 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.30-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.31-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/$rel.zip" -o "$t/prev.zip"
-          echo '74eb00a6b8d6b93a72524140fadf00e760ac74e56fdeb1f8c26cfe139b7bc516  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/$rel.zip" -o "$t/prev.zip"
+          echo 'f9b0f452d5eab223557457ed24866b4760c03a32afcc6b60e64d137cbfe078f1  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '69fd3efd3cf183f2587182e26d452143804003762340e40e3fcc45c574c7dc7a  build/prev' | sha256sum --check
-          echo '3ca541c7c60e6c952837dbcdbc2ae369aa6709044142bc128f2609c11166a2cb  build/prev-seed' | sha256sum --check
+          echo '9b6201b63d41138480971375d521fa5e710974ebc7cb3d50f3cadc0b58d9a2bc  build/prev' | sha256sum --check
+          echo 'f7df03c885c042ccec900e6ed5cc86a34f96061437d3e7b3c90ade5891c82b89  build/prev-seed' | sha256sum --check
           # Each released issuer reaches its fixed point on its first build.
           env -i build/prev rebuild -o build/gyeol-linux-x64
           env -i build/gyeol-linux-x64 rebuild -o "$t/full2"
@@ -192,18 +192,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $rel = 'Gyeol-0.2.0-preview.30-dev-win64'
-          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev'
+          $rel = 'Gyeol-0.2.0-preview.31-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev'
           $archive = Join-Path $env:RUNNER_TEMP 'prev.zip'
           curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
           function Confirm-FileHash($Path, $Expected) {
             if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) { throw "Hash mismatch for $Path" }
           }
-          Confirm-FileHash $archive 'cfdca28e4ce8ab82a3ffb1b8ff27c07f2c8eb801aaec874d5fdc4f84073658d5'
+          Confirm-FileHash $archive 'aab491481282feb2e3f40b8a1fedb9fed33dbbfa0f6d8a04474e261e4ded2645'
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           $old = Join-Path $env:RUNNER_TEMP "$rel/native/build"
-          Confirm-FileHash "$old/gyeol.exe" '5b229321daa5959b26c4108cd7a41bea9d3db338163c3c58e1425296590d3b53'
-          Confirm-FileHash "$old/gyeol-seed.exe" '97bcd88d7bfe241ca368bd9b2c7d4584947d8ff7dead2eec44f09433ca7a0120'
+          Confirm-FileHash "$old/gyeol.exe" 'dc3b7b2dbebd62d0cbdfa928a1639fdc9728082245a86a9f3679cf3d2e293dfc'
+          Confirm-FileHash "$old/gyeol-seed.exe" '524600828365b1b75cf8d50b2f520d5031ceab0e6a8782af26891f171a9ead6b'
           New-Item -ItemType Directory -Path build | Out-Null
           & "$old/gyeol.exe" rebuild -o build/gyeol.exe
           & "$old/gyeol-seed.exe" rebuild-seed -o build/gyeol-seed.exe

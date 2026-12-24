@@ -1,0 +1,163 @@
+// The entry ABI also applies to internal word calls. Preserve all
+// callee-saved registers. Do not read a process runtime, TLS or heap.
+const STREAM_NATIVE = 3;
+fn arm_target()->bool { return get(C_SYSTEM_TARGET) == BARE_ARM64; }
+fn wide_code()->bool { return rv_target() || arm_target(); }
+fn rv_target()->bool { return get(C_SYSTEM_TARGET) == BARE_RV64; }
+fn native_acc()->i64 {
+    if rv_target() { return 10; }
+    return 0;
+}
+fn native_arg(index:i64)->i64 {
+    if arm_target() { return index; }
+    if rv_target() { return index+10; }
+    if get(C_SYSTEM_TARGET) == EFI_X64 { return word_arg(index); }
+    if index == 0 { return 7; }
+    if index == 1 { return 6; }
+    if index == 2 { return 2; }
+    if index == 3 { return 1; }
+    return index+4;
+}
+fn native_prefix()->i64 {
+    if get(C_SYSTEM_TARGET) == EFI_X64 { return 32; }
+    if wide_code() { return 8; }
+    return 0;
+}
+fn native_slot(store:bool,r:i64,slot:i64)->i64 {
+    if slot < 0 { return hs_fail(); }
+    let offset:i64 = native_prefix()+slot*8;
+    if arm_target() { return arm_slot(store,r,offset); }
+    if rv_target() { return rv_slot(store,r,offset); }
+    if store { return x64_address(KEY_st,r,4,offset,true); }
+    return x64_address(KEY_ld,r,4,offset,true);
+}
+fn native_frame(words:i64)->i64 {
+    let n:i64 = native_prefix()+words*8;
+    if wide_code() { return hs_round(n,16); }
+    return hs_round(n+8,16)-8;
+}
+fn native_enter(arity:i64)->i64 {
+    let bytes:i64 = get(C_NATIVE_FRAME);
+    if rv_target() {
+        _ = rv_adjust(-bytes);
+        _ = rv_slot(true,1,0);
+    }
+    if arm_target() {
+        _ = arm_adjust(-bytes);
+        _ = arm_slot(true,30,0);
+    }
+    if !wide_code() { _ = x64_alu(5,4,bytes); }
+    var i:i64 = 0;
+    while i < arity {
+        _ = native_slot(true,native_arg(i),i);
+        i = i+1;
+    }
+    return 0;
+}
+fn native_leave()->i64 {
+    let bytes:i64 = get(C_NATIVE_FRAME);
+    if rv_target() {
+        _ = rv_slot(false,1,0);
+        _ = rv_adjust(bytes);
+        return rv_i(103,0,1,0);
+    }
+    if arm_target() {
+        _ = arm_slot(false,30,0);
+        _ = arm_adjust(bytes);
+        return hs_i(0xd65f03c0);
+    }
+    _ = x64_alu(0,4,bytes);
+    return hs_b(195);
+}
+fn native_jump(target:i64,call:bool)->i64 {
+    if arm_target() { return arm_jump(target,call); }
+    if rv_target() { return rv_jump(target,call); }
+    if call { _ = hs_b(232); } else { _ = hs_b(233); }
+    return hs_i(target-get(C_H_OUT)-4);
+}
+fn native_branch(target:i64,nonzero:bool)->i64 {
+    if arm_target() { return arm_branch(target,nonzero); }
+    if rv_target() { return rv_branch(target,nonzero); }
+    _ = x64_rr(133,0,0);
+    _ = hs_b(15);
+    if nonzero { _ = hs_b(133); } else { _ = hs_b(132); }
+    return hs_i(target-get(C_H_OUT)-4);
+}
+fn native_constant(n:i64)->i64 {
+    if arm_target() { return arm_const(0,n); }
+    if rv_target() { return rv_const(10,n); }
+    return x64_lit(0,n);
+}
+fn native_math(op:i64)->i64 {
+    if arm_target() { return arm_math(op); }
+    if rv_target() { return rv_math(op); }
+    if ir_compare(op) || op == IR_NOT { return x64_compare(op); }
+    if ir_extreme(op) {
+        _ = x64_rr(57,0,10);
+        var cond:i64 = 79;
+        if op == IR_MAX { cond = 76; }
+        return x64_ext(0,73,cond,194);
+    }
+    let group:i64 = x64_shift_group(op);
+    if group >= 0 {
+        _ = x64_rr(137,1,10);
+        return x64_rr(211,0,group);
+    }
+    if op == IR_DIV || op == IR_REM {
+        _ = x64_rr(133,10,10);
+        _ = x64_le(0x0275,2);
+        _ = x64_le(0x0b0f,2);
+        return x64_divide(op);
+    }
+    return integer_rr(op,0,10);
+}
+
+// A boot stack is supplied explicitly by the board owner. A normal raw
+// entry inherits its caller's aligned stack and returns to that caller.
+fn bare_start()->i64 {
+    _ = put(C_IR_MODE,1);
+    _ = put(C_IR_LAST,0);
+    _ = put(C_H_BAD,0);
+    _ = put(C_H_TEXT,0);
+    _ = put(C_GX_CODE_END,2147483647);
+    _ = hs_seek(0);
+    if get(C_SYSTEM_TARGET) == EFI_X64 { _ = hs_seek(1024); }
+    let sp:i64 = get(C_BOOT_STACK);
+    if sp == 0 { return 0; }
+    _ = put(C_STREAM_FORMAT,STREAM_NATIVE);
+    if arm_target() {
+        _ = arm_const(9,sp);
+        _ = hs_i(0x9100013f);
+        _ = arm_jump(get(C_H_OUT)+8,true);
+        _ = hs_i(0x14000000);
+        return put(C_STREAM_FORMAT,0);
+    }
+    if rv_target() {
+        _ = rv_const(2,sp);
+        _ = rv_jump(get(C_H_OUT)+12,true);
+        _ = hs_i(111);
+    } else {
+        _ = x64_movabs(4,sp);
+        _ = native_jump(get(C_H_OUT)+7,true);
+        _ = x64_le(0xfeeb,2);
+    }
+    return put(C_STREAM_FORMAT,0);
+}
+
+fn bare_finish()->i64 {
+    if get(C_SYSTEM_TARGET) == EFI_X64 {
+        // Position-independent code. A single ABSOLUTE padding block
+        // keeps the relocation directory well-formed at any load base.
+        let code:i64 = get(C_H_OUT)-1024;
+        let size:i64 = hs_round(code,512);
+        let reloc:i64 = 4096+hs_round(code,4096);
+        _ = image_pe_fields(PeFields(2,size,512,0,4096,reloc+4096,0,0,0,reloc),true);
+        _ = pe_code(code,size);
+        _ = pe_relocations(1,reloc,1024+size);
+        _ = hs_dword(1024+size,4096);
+        _ = hs_dword(1028+size,12);
+        _ = hs_seek(1536+size);
+    }
+    if get(C_H_BAD) != 0 || get(C_H_OUT) < 4 { return fail_at(362,get(signature(0))); }
+    return put(C_ARTIFACT_BYTES,get(C_H_OUT));
+}

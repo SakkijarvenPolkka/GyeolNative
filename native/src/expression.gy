@@ -189,6 +189,10 @@ fn call_expression(level: i64) -> i64 {
         if name >= 2 && tk(name - 1) == 46 { return fail_at(306, name); }
         let nominal_type:i64 = nominal(name);
         if nominal_type != 0 { return construct(name, level, nominal_type); }
+        let raw:i64 = obj_key(name);
+        if raw == KEY_ptr || raw == KEY_addr || raw == KEY_asm { return raw_call(name,level,raw); }
+        let utility:i64 = utility_id(name);
+        if get(C_SYSTEM_TARGET) != 0 && utility != 23 && utility != 24 { return fail_at(362,name); }
         let view:i64 = byte_builtin(name);
         if view == K_WRITE_BYTES || output_builtin(name) != 0 { return fail_at(317,name); }
         if view != 0 { return byte_call(name,level,view); }
@@ -198,7 +202,6 @@ fn call_expression(level: i64) -> i64 {
         if result_op >= 0 { return result_call(name, level, result_op); }
         if keyword_at(pos(name), token_end(name), 16) { return array_length(name, level); }
         if keyword_at(pos(name), token_end(name), 17) { return replacement_call(name, level); }
-        let utility: i64 = utility_id(name);
         if utility != 0 { return utility_call(name, level, utility); }
         let dynamic: i64 = text_intrinsic(name);
         if dynamic > 0 { return dynamic_call(name, level, dynamic); }
@@ -215,6 +218,7 @@ fn call_expression(level: i64) -> i64 {
     }
     let fn_data: i64 = signature(target);
     let count: i64 = get(fn_data + 1);
+    if get(C_UNSAFE) == 0 && raw_signature(target) { return fail_at(360,name); }
     _ = record_call(target, name);
     _ = advance();
     _ = advance();
@@ -228,7 +232,7 @@ fn call_expression(level: i64) -> i64 {
     var i: i64 = 0;
     let recur:bool = get(C_TAIL_ENABLED) != 0 && get(C_ACTIVE_FN) == target;
     let guarded:bool = get(fn_data+15) != 0 && get(obj_meta(target)+SP_STYLE) == SP_RESULT && get(obj_meta(target)+OBJ_RANGES) != 0;
-    let direct: bool = !guarded && !recur && expanded == 0 && count <= 4 && simple_arguments(here());
+    let direct: bool = get(C_SYSTEM_TARGET) == 0 && !guarded && !recur && expanded == 0 && count <= 4 && simple_arguments(here());
     if kind() != 41 {
         var more: bool = true;
         while more {
@@ -480,7 +484,7 @@ fn expression(minimum: i64, level: i64) -> i64 {
         if prio <= 2 {
             _ = put(C_EDIT_SLOT,0);
             var edge:i64 = 0;
-            if get(C_IR_MODE) == 1 && get(C_IR_LOOP) != 0 {
+            if get(C_IR_MODE) == 1 && (get(C_IR_LOOP) != 0 || get(C_SYSTEM_TARGET) != 0) {
                 edge = ir_emit(IRInst(IR_BR,left_ir,0,prio,2),start,op_site);
             }
             let skip_other:i64 = x64_test_branch(6-prio);

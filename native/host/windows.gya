@@ -285,6 +285,18 @@ label not-explain
   st rax rsp 352
   imm rax 0
   st rax rsp 360
+  cmpi rsi 5
+  jb no-target
+  ld rcx rbx 8
+  addr rdx W145
+  call win:wide-different
+  test rax
+  je target-arg
+  ld rcx rbx 8
+  addr rdx W141
+  call win:wide-different
+  test rax
+  je target-arg
   cmpi rsi 6
   jb no-target
   ld rcx rbx 8
@@ -319,21 +331,73 @@ label target-arg
   call win:wide-different
   test rax
   jne no-target
-  subi rsi 2
   ld rax rsp 584
   ld rcx rax -8
   addr rdx W125
   call win:wide-different
   test rax
-  je no-target
+  je strip-target
   ld rax rsp 584
   ld rcx rax -8
   addr rdx W126
   call win:wide-different
   test rax
-  jne usage
+  je other-host
+  ld rcx rbx 8
+  addr rdx W121
+  call win:wide-different
+  test rax
+  je usage
+  ld rcx rbx 8
+  addr rdx cmd-seed
+  call win:wide-different
+  test rax
+  je usage
+  ld rax rsp 584
+  ld rcx rax -8
+  addr rdx name-bare-x64
+  call win:wide-different
+  test rax
+  je select-bare-x64
+  ld rax rsp 584
+  ld rcx rax -8
+  addr rdx name-bare-rv64
+  call win:wide-different
+  test rax
+  je select-bare-rv64
+  ld rax rsp 584
+  ld rcx rax -8
+  addr rdx name-uefi-x64
+  call win:wide-different
+  test rax
+  je select-uefi-x64
+  ld rax rsp 584
+  ld rcx rax -8
+  addr rdx name-bare-arm64
+  call win:wide-different
+  test rax
+  je select-bare-arm64
+  jmp usage
+label other-host
   imm rax 1
   putrip rax linux
+  jmp strip-target
+label select-bare-x64
+  imm rax 1
+  jmp store-arch
+label select-bare-rv64
+  imm rax 2
+  jmp store-arch
+label select-uefi-x64
+  imm rax 3
+  jmp store-arch
+label select-bare-arm64
+  imm rax 4
+  jmp store-arch
+label store-arch
+  st rax r14 8523888
+label strip-target
+  subi rsi 2
 label no-target
   addr rax W128
   st rax rsp 592
@@ -922,7 +986,12 @@ label ext
 label have-output
   st rax rsp 536
   mov rcx rax
+  # Only the hosted Windows program is required to end in .exe.
+  # Flat code and firmware images are named by the caller.
   getrip rax linux
+  test rax
+  jne accepted-path
+  ld rax r14 8523888
   test rax
   jne accepted-path
   invoke iat:lstrlenW
@@ -1228,6 +1297,9 @@ label load
 label parse
   ld rax r14 24
   st rax r14 8523784
+  ld rax r14 8523888
+  test rax
+  jne gir-work
   cmpi r13 4
   jb gir-ready
   ld32 rax r12 0
@@ -2660,94 +2732,13 @@ label @457
   jmp @452
 label @459
   ld rax r14 8520176
-  cmpi rax 0
-  jne @461
-  addr rcx @462
-  call win:report
-  jmp @452
-label @461
-  ld rax r14 8520176
-  cmpi rax 1
-  jne @463
-  addr rcx @464
-  call win:report
-  jmp @452
-label @463
-  ld rax r14 8520176
-  cmpi rax 2
-  jne @465
-  addr rcx @466
-  call win:report
-  jmp @452
-label @465
-  ld rax r14 8520176
-  cmpi rax 3
-  jne @467
-  addr rcx @468
-  call win:report
-  jmp @452
-label @467
-  ld rax r14 8520176
-  cmpi rax 4095
-  jne @469
-  addr rcx @470
-  call win:report
-  jmp @452
-label @469
-  ld rax r14 8520176
-  cmpi rax 4096
-  jne @471
-  addr rcx @472
-  call win:report
-  jmp @452
-label @471
-  ld rax r14 8520176
-  cmpi rax 4097
-  jne @473
-  addr rcx @474
-  call win:report
-  jmp @452
-label @473
-  ld rax r14 8520176
-  cmpi rax 4098
-  jne @475
-  addr rcx @476
-  call win:report
-  jmp @452
-label @475
-  ld rax r14 8520176
-  cmpi rax 4099
-  jne @477
-  addr rcx @478
-  call win:report
-  jmp @452
-label @477
-  ld rax r14 8520176
-  cmpi rax 4100
-  jne @479
-  addr rcx @480
-  call win:report
-  jmp @452
-label @479
-  ld rax r14 8520176
-  cmpi rax 4103
-  jne @481
-  addr rcx @482
-  call win:report
-  jmp @452
-label @481
-  ld rax r14 8520176
-  cmpi rax 4101
-  jne @483
-  addr rcx @484
-  call win:report
-  jmp @452
-label @483
-  ld rax r14 8520176
-  cmpi rax 4102
-  jne @485
-  addr rcx @486
-  call win:report
+  call simple-type
+  test rcx
+  je @485
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
   jmp @452
 label @485
   ld rax r14 8520176
@@ -2877,94 +2868,13 @@ label @503
   jmp @500
 label @504
   ld rax r14 8520184
-  cmpi rax 0
-  jne @505
-  addr rcx @462
-  call win:report
-  jmp @500
-label @505
-  ld rax r14 8520184
-  cmpi rax 1
-  jne @506
-  addr rcx @464
-  call win:report
-  jmp @500
-label @506
-  ld rax r14 8520184
-  cmpi rax 2
-  jne @507
-  addr rcx @466
-  call win:report
-  jmp @500
-label @507
-  ld rax r14 8520184
-  cmpi rax 3
-  jne @508
-  addr rcx @468
-  call win:report
-  jmp @500
-label @508
-  ld rax r14 8520184
-  cmpi rax 4095
-  jne @509
-  addr rcx @470
-  call win:report
-  jmp @500
-label @509
-  ld rax r14 8520184
-  cmpi rax 4096
-  jne @510
-  addr rcx @472
-  call win:report
-  jmp @500
-label @510
-  ld rax r14 8520184
-  cmpi rax 4097
-  jne @511
-  addr rcx @474
-  call win:report
-  jmp @500
-label @511
-  ld rax r14 8520184
-  cmpi rax 4098
-  jne @512
-  addr rcx @476
-  call win:report
-  jmp @500
-label @512
-  ld rax r14 8520184
-  cmpi rax 4099
-  jne @513
-  addr rcx @478
-  call win:report
-  jmp @500
-label @513
-  ld rax r14 8520184
-  cmpi rax 4100
-  jne @514
-  addr rcx @480
-  call win:report
-  jmp @500
-label @514
-  ld rax r14 8520184
-  cmpi rax 4103
-  jne @515
-  addr rcx @482
-  call win:report
-  jmp @500
-label @515
-  ld rax r14 8520184
-  cmpi rax 4101
-  jne @516
-  addr rcx @484
-  call win:report
-  jmp @500
-label @516
-  ld rax r14 8520184
-  cmpi rax 4102
-  jne @517
-  addr rcx @486
-  call win:report
+  call simple-type
+  test rcx
+  je @517
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
   jmp @500
 label @517
   ld rax r14 8520184
@@ -3130,94 +3040,13 @@ label @533
   jmp @530
 label @534
   ld rax r14 8520464
-  cmpi rax 0
-  jne @535
-  addr rcx @462
-  call win:report
-  jmp @530
-label @535
-  ld rax r14 8520464
-  cmpi rax 1
-  jne @536
-  addr rcx @464
-  call win:report
-  jmp @530
-label @536
-  ld rax r14 8520464
-  cmpi rax 2
-  jne @537
-  addr rcx @466
-  call win:report
-  jmp @530
-label @537
-  ld rax r14 8520464
-  cmpi rax 3
-  jne @538
-  addr rcx @468
-  call win:report
-  jmp @530
-label @538
-  ld rax r14 8520464
-  cmpi rax 4095
-  jne @539
-  addr rcx @470
-  call win:report
-  jmp @530
-label @539
-  ld rax r14 8520464
-  cmpi rax 4096
-  jne @540
-  addr rcx @472
-  call win:report
-  jmp @530
-label @540
-  ld rax r14 8520464
-  cmpi rax 4097
-  jne @541
-  addr rcx @474
-  call win:report
-  jmp @530
-label @541
-  ld rax r14 8520464
-  cmpi rax 4098
-  jne @542
-  addr rcx @476
-  call win:report
-  jmp @530
-label @542
-  ld rax r14 8520464
-  cmpi rax 4099
-  jne @543
-  addr rcx @478
-  call win:report
-  jmp @530
-label @543
-  ld rax r14 8520464
-  cmpi rax 4100
-  jne @544
-  addr rcx @480
-  call win:report
-  jmp @530
-label @544
-  ld rax r14 8520464
-  cmpi rax 4103
-  jne @545
-  addr rcx @482
-  call win:report
-  jmp @530
-label @545
-  ld rax r14 8520464
-  cmpi rax 4101
-  jne @546
-  addr rcx @484
-  call win:report
-  jmp @530
-label @546
-  ld rax r14 8520464
-  cmpi rax 4102
-  jne @547
-  addr rcx @486
-  call win:report
+  call simple-type
+  test rcx
+  je @547
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
   jmp @530
 label @547
   ld rax r14 8520464
@@ -3758,94 +3587,13 @@ label @636
   jmp @633
 label @637
   ld rax r14 8520872
-  cmpi rax 0
-  jne @638
-  addr rcx @462
-  call win:report
-  jmp @633
-label @638
-  ld rax r14 8520872
-  cmpi rax 1
-  jne @639
-  addr rcx @464
-  call win:report
-  jmp @633
-label @639
-  ld rax r14 8520872
-  cmpi rax 2
-  jne @640
-  addr rcx @466
-  call win:report
-  jmp @633
-label @640
-  ld rax r14 8520872
-  cmpi rax 3
-  jne @641
-  addr rcx @468
-  call win:report
-  jmp @633
-label @641
-  ld rax r14 8520872
-  cmpi rax 4095
-  jne @642
-  addr rcx @470
-  call win:report
-  jmp @633
-label @642
-  ld rax r14 8520872
-  cmpi rax 4096
-  jne @643
-  addr rcx @472
-  call win:report
-  jmp @633
-label @643
-  ld rax r14 8520872
-  cmpi rax 4097
-  jne @644
-  addr rcx @474
-  call win:report
-  jmp @633
-label @644
-  ld rax r14 8520872
-  cmpi rax 4098
-  jne @645
-  addr rcx @476
-  call win:report
-  jmp @633
-label @645
-  ld rax r14 8520872
-  cmpi rax 4099
-  jne @646
-  addr rcx @478
-  call win:report
-  jmp @633
-label @646
-  ld rax r14 8520872
-  cmpi rax 4100
-  jne @647
-  addr rcx @480
-  call win:report
-  jmp @633
-label @647
-  ld rax r14 8520872
-  cmpi rax 4103
-  jne @648
-  addr rcx @482
-  call win:report
-  jmp @633
-label @648
-  ld rax r14 8520872
-  cmpi rax 4101
-  jne @649
-  addr rcx @484
-  call win:report
-  jmp @633
-label @649
-  ld rax r14 8520872
-  cmpi rax 4102
-  jne @650
-  addr rcx @486
-  call win:report
+  call simple-type
+  test rcx
+  je @650
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
   jmp @633
 label @650
   ld rax r14 8520872
@@ -3944,8 +3692,7 @@ label @654
   addr rcx @489
   call win:report
 label @633
-  addr rcx @656
-  call win:report
+  call write-parameters
   imm rax 0
   st rax r14 8521208
 label @657
@@ -4015,94 +3762,13 @@ label @667
   jmp @664
 label @668
   ld rax r14 8520960
-  cmpi rax 0
-  jne @669
-  addr rcx @462
-  call win:report
-  jmp @664
-label @669
-  ld rax r14 8520960
-  cmpi rax 1
-  jne @670
-  addr rcx @464
-  call win:report
-  jmp @664
-label @670
-  ld rax r14 8520960
-  cmpi rax 2
-  jne @671
-  addr rcx @466
-  call win:report
-  jmp @664
-label @671
-  ld rax r14 8520960
-  cmpi rax 3
-  jne @672
-  addr rcx @468
-  call win:report
-  jmp @664
-label @672
-  ld rax r14 8520960
-  cmpi rax 4095
-  jne @673
-  addr rcx @470
-  call win:report
-  jmp @664
-label @673
-  ld rax r14 8520960
-  cmpi rax 4096
-  jne @674
-  addr rcx @472
-  call win:report
-  jmp @664
-label @674
-  ld rax r14 8520960
-  cmpi rax 4097
-  jne @675
-  addr rcx @474
-  call win:report
-  jmp @664
-label @675
-  ld rax r14 8520960
-  cmpi rax 4098
-  jne @676
-  addr rcx @476
-  call win:report
-  jmp @664
-label @676
-  ld rax r14 8520960
-  cmpi rax 4099
-  jne @677
-  addr rcx @478
-  call win:report
-  jmp @664
-label @677
-  ld rax r14 8520960
-  cmpi rax 4100
-  jne @678
-  addr rcx @480
-  call win:report
-  jmp @664
-label @678
-  ld rax r14 8520960
-  cmpi rax 4103
-  jne @679
-  addr rcx @482
-  call win:report
-  jmp @664
-label @679
-  ld rax r14 8520960
-  cmpi rax 4101
-  jne @680
-  addr rcx @484
-  call win:report
-  jmp @664
-label @680
-  ld rax r14 8520960
-  cmpi rax 4102
-  jne @681
-  addr rcx @486
-  call win:report
+  call simple-type
+  test rcx
+  je @681
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
   jmp @664
 label @681
   ld rax r14 8520960
@@ -4876,94 +4542,13 @@ label @783
   jmp @780
 label @784
   ld rax r14 8520872
-  cmpi rax 0
-  jne @785
-  addr rcx @462
-  call win:report
-  jmp @780
-label @785
-  ld rax r14 8520872
-  cmpi rax 1
-  jne @786
-  addr rcx @464
-  call win:report
-  jmp @780
-label @786
-  ld rax r14 8520872
-  cmpi rax 2
-  jne @787
-  addr rcx @466
-  call win:report
-  jmp @780
-label @787
-  ld rax r14 8520872
-  cmpi rax 3
-  jne @788
-  addr rcx @468
-  call win:report
-  jmp @780
-label @788
-  ld rax r14 8520872
-  cmpi rax 4095
-  jne @789
-  addr rcx @470
-  call win:report
-  jmp @780
-label @789
-  ld rax r14 8520872
-  cmpi rax 4096
-  jne @790
-  addr rcx @472
-  call win:report
-  jmp @780
-label @790
-  ld rax r14 8520872
-  cmpi rax 4097
-  jne @791
-  addr rcx @474
-  call win:report
-  jmp @780
-label @791
-  ld rax r14 8520872
-  cmpi rax 4098
-  jne @792
-  addr rcx @476
-  call win:report
-  jmp @780
-label @792
-  ld rax r14 8520872
-  cmpi rax 4099
-  jne @793
-  addr rcx @478
-  call win:report
-  jmp @780
-label @793
-  ld rax r14 8520872
-  cmpi rax 4100
-  jne @794
-  addr rcx @480
-  call win:report
-  jmp @780
-label @794
-  ld rax r14 8520872
-  cmpi rax 4103
-  jne @795
-  addr rcx @482
-  call win:report
-  jmp @780
-label @795
-  ld rax r14 8520872
-  cmpi rax 4101
-  jne @796
-  addr rcx @484
-  call win:report
-  jmp @780
-label @796
-  ld rax r14 8520872
-  cmpi rax 4102
-  jne @797
-  addr rcx @486
-  call win:report
+  call simple-type
+  test rcx
+  je @797
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
   jmp @780
 label @797
   ld rax r14 8520872
@@ -5062,8 +4647,7 @@ label @801
   addr rcx @489
   call win:report
 label @780
-  addr rcx @656
-  call win:report
+  call write-parameters
   imm rax 0
   st rax r14 8521208
 label @803
@@ -5133,94 +4717,13 @@ label @811
   jmp @808
 label @812
   ld rax r14 8520960
-  cmpi rax 0
-  jne @813
-  addr rcx @462
-  call win:report
-  jmp @808
-label @813
-  ld rax r14 8520960
-  cmpi rax 1
-  jne @814
-  addr rcx @464
-  call win:report
-  jmp @808
-label @814
-  ld rax r14 8520960
-  cmpi rax 2
-  jne @815
-  addr rcx @466
-  call win:report
-  jmp @808
-label @815
-  ld rax r14 8520960
-  cmpi rax 3
-  jne @816
-  addr rcx @468
-  call win:report
-  jmp @808
-label @816
-  ld rax r14 8520960
-  cmpi rax 4095
-  jne @817
-  addr rcx @470
-  call win:report
-  jmp @808
-label @817
-  ld rax r14 8520960
-  cmpi rax 4096
-  jne @818
-  addr rcx @472
-  call win:report
-  jmp @808
-label @818
-  ld rax r14 8520960
-  cmpi rax 4097
-  jne @819
-  addr rcx @474
-  call win:report
-  jmp @808
-label @819
-  ld rax r14 8520960
-  cmpi rax 4098
-  jne @820
-  addr rcx @476
-  call win:report
-  jmp @808
-label @820
-  ld rax r14 8520960
-  cmpi rax 4099
-  jne @821
-  addr rcx @478
-  call win:report
-  jmp @808
-label @821
-  ld rax r14 8520960
-  cmpi rax 4100
-  jne @822
-  addr rcx @480
-  call win:report
-  jmp @808
-label @822
-  ld rax r14 8520960
-  cmpi rax 4103
-  jne @823
-  addr rcx @482
-  call win:report
-  jmp @808
-label @823
-  ld rax r14 8520960
-  cmpi rax 4101
-  jne @824
-  addr rcx @484
-  call win:report
-  jmp @808
-label @824
-  ld rax r14 8520960
-  cmpi rax 4102
-  jne @825
-  addr rcx @486
-  call win:report
+  call simple-type
+  test rcx
+  je @825
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
   jmp @808
 label @825
   ld rax r14 8520960
@@ -5650,94 +5153,13 @@ label @861
   jmp @858
 label @862
   ld rax r14 8520960
-  cmpi rax 0
-  jne @863
-  addr rcx @462
-  call win:report
-  jmp @858
-label @863
-  ld rax r14 8520960
-  cmpi rax 1
-  jne @864
-  addr rcx @464
-  call win:report
-  jmp @858
-label @864
-  ld rax r14 8520960
-  cmpi rax 2
-  jne @865
-  addr rcx @466
-  call win:report
-  jmp @858
-label @865
-  ld rax r14 8520960
-  cmpi rax 3
-  jne @866
-  addr rcx @468
-  call win:report
-  jmp @858
-label @866
-  ld rax r14 8520960
-  cmpi rax 4095
-  jne @867
-  addr rcx @470
-  call win:report
-  jmp @858
-label @867
-  ld rax r14 8520960
-  cmpi rax 4096
-  jne @868
-  addr rcx @472
-  call win:report
-  jmp @858
-label @868
-  ld rax r14 8520960
-  cmpi rax 4097
-  jne @869
-  addr rcx @474
-  call win:report
-  jmp @858
-label @869
-  ld rax r14 8520960
-  cmpi rax 4098
-  jne @870
-  addr rcx @476
-  call win:report
-  jmp @858
-label @870
-  ld rax r14 8520960
-  cmpi rax 4099
-  jne @871
-  addr rcx @478
-  call win:report
-  jmp @858
-label @871
-  ld rax r14 8520960
-  cmpi rax 4100
-  jne @872
-  addr rcx @480
-  call win:report
-  jmp @858
-label @872
-  ld rax r14 8520960
-  cmpi rax 4103
-  jne @873
-  addr rcx @482
-  call win:report
-  jmp @858
-label @873
-  ld rax r14 8520960
-  cmpi rax 4101
-  jne @874
-  addr rcx @484
-  call win:report
-  jmp @858
-label @874
-  ld rax r14 8520960
-  cmpi rax 4102
-  jne @875
-  addr rcx @486
-  call win:report
+  call simple-type
+  test rcx
+  je @875
+  mov r8 rdx
+  mov rdx rcx
+  imm rcx 1
+  call win:write
   jmp @858
 label @875
   ld rax r14 8520960
@@ -6277,7 +5699,11 @@ frame artifact-space 0 0
   jbe artifact-end
   ld rdx r14 8520128
   test rdx
+  jne stream-size
+  ld rdx r14 8523888
+  test rdx
   je artifact-invalid
+label stream-size
   cmpi rcx 2147483647
   ja artifact-invalid
   ld rdx r14 8520232
@@ -7421,6 +6847,57 @@ label win:spawn-failed
 label win:spawn-end
 end 1
 
+frame write-parameters 0 0
+  ld rax r14 8520864
+  test rax
+  je safe-parameters
+  addr rcx unsafe-flag
+  call win:report
+label safe-parameters
+  addr rcx @656
+  call win:report
+end 1
+
+frame simple-type 0 0
+  mov r8 rax
+  addr rcx simple-types
+label type-row
+  ld8 rax rcx 0
+  test rax
+  je type-other
+  subi rax 48
+  imm r10 3
+label type-digit
+  muli rax 10
+  addi rcx 1
+  ld8 rdx rcx 0
+  subi rdx 48
+  add rax rdx
+  subi r10 1
+  jne type-digit
+  addi rcx 2
+  mov rdx rcx
+label type-tail
+  ld8 r9 rdx 0
+  test r9
+  je type-other
+  cmpi r9 10
+  je type-next
+  addi rdx 1
+  jmp type-tail
+label type-next
+  cmp rax r8
+  je type-found
+  lea rcx rdx 1
+  jmp type-row
+label type-other
+  imm rcx 0
+  jmp type-done
+label type-found
+  sub rdx rcx
+label type-done
+end 1
+
 # Shared Win32 services. The compiler assembles this suffix directly.
 # The checkpoint tool links the same frames before its own entry point.
 label winshare
@@ -7787,19 +7264,6 @@ text @454 "*mut\20u8"\00
 text @456 "[i64;N]|[f64;N]"\00
 text @458 "i64|bool|str"\00
 text @460 "[i64;N]"\00
-text @462 "unit"\00
-text @464 "i64"\00
-text @466 "bool"\00
-text @468 "str"\00
-text @470 "f64"\00
-text @472 "builder"\00
-text @474 "Result"\00
-text @476 "vec"\00
-text @478 "map"\00
-text @480 "[]mut\20u8"\00
-text @482 "[]u8"\00
-text @484 "usize"\00
-text @486 "i32"\00
 text @488 "[str;\00
 text @489 ]"\00
 text @491 "[f64;\00
@@ -7831,8 +7295,8 @@ text @582 {"ok":false,"code":"S505"}\0a\00
 text @583 {"ok":false,"code":"S401"}\0a\00
 text @584 {"ok":false,"code":"S507"}\0a\00
 text @585 {"ok":false,"code":"S508"}\0a\00
-text @586 0.2.0-preview.31-dev\0a\00
-text @587 Gyeol\200.2.0-preview.31-dev\20for\20Windows\20x64\0a\20\20gyeol\20--version\0a\20\20gyeol\20object|header|proof\20FILE\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20build\20FILE\20-o\20OUTPUT\20[--timed]\20--target\20linux-x64\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\20\20\20(from\20the\20compiler\20source\20root)\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build\20FILE\20-o\20NEW.exe\20[--timed]\0a\20\20gyeol\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20gyeol\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20gyeol\20extract|query\20FILE.gy\20[FILE.gy\20...]\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE.gy\20[FILE.gy\20...]\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE.gy\20[FILE.gy\20...]\20[--json\20[--fix-suggestions]]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW.exe\20FILE.gy\20[FILE.gy\20...]\0a\20\20Many\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0a\20\20gyeol\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\20\20gyeol\20explain\20S305\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
+text @586 0.2.0-preview.32-dev\0a\00
+text @587 Gyeol\200.2.0-preview.32-dev\20for\20Windows\20x64\0a\20\20gyeol\20--version\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20gyeol\20object|header|proof\20FILE\20-o\20NEW\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\20\20\20(from\20the\20compiler\20source\20root)\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20build\20FILE\20-o\20NEW.exe\20[--timed]\20[--target\20TARGET]\0a\20\20gyeol\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20gyeol\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20gyeol\20extract|query\20FILE.gy\20[FILE.gy\20...]\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE.gy\20[FILE.gy\20...]\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE.gy\20[FILE.gy\20...]\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW.exe\20FILE.gy\20[FILE.gy\20...]\20[--target\20TARGET]\0a\20\20Many\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0a\20\20gyeol\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\20\20gyeol\20explain\20S305\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
 text @590 {"ok":true,"ir":{"version":1\00
 text @591 ,"functions":\00
 text @592 ,"blocks":\00
@@ -7859,6 +7323,7 @@ text @626 ,"body":\00
 text @627 ,"form":\00
 text @631 "block"\00
 text @632 ,"result":\00
+text unsafe-flag ,"unsafe":true\00
 text @656 ,"parameters":[\00
 text @660 {"name":\00
 text @663 ,"type":\00
@@ -7927,6 +7392,10 @@ wide W9 array\00
 wide W10 context\00
 wide W11 --budget\00
 wide W121 rebuild\00
+wide name-bare-x64 bare-x64\00
+wide name-bare-rv64 bare-rv64\00
+wide name-uefi-x64 uefi-x64\00
+wide name-bare-arm64 bare-arm64\00
 wide cmd-seed rebuild-seed\00
 wide seed-list seed/sources.txt\00
 wide cmd-history rebuild-history\00

@@ -13,6 +13,22 @@ from catalog import validate,canonical
 def sha(raw): return sha256(raw).hexdigest()
 def encoded(obj): return (json.dumps(obj,sort_keys=True,indent=2,ensure_ascii=False)+'\n').encode()
 
+def allowed_source(name):
+    if name in {'.gitignore','.gitattributes','LICENSE','README.md','GPT.md','project.py'}:
+        return True
+    parts=name.split('/')
+    if len(parts)<2 or parts[0] not in {'bench','bootstrap','docs','examples','host','platform','seed','src','stdlib','tests'}:
+        return False
+    # Permit grouped examples while preserving the single-level layout
+    # for compiler inputs. Each component must be valid on both hosts.
+    if len(parts)>2 and parts[0]!='examples':
+        return False
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*\.(?:gy|gya|gir|py|txt|json|md|ebnf|c|cpp|S)',parts[-1]):
+        return False
+    if any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',p) for p in parts[1:-1]):
+        return False
+    return not any(re.fullmatch(r'(?i:con|nul|prn|aux|(?:com|lpt)[1-9])',p.partition('.')[0]) for p in parts)
+
 def source_files():
     if not __debug__: raise RuntimeError('verification requires assertions')
     validate()
@@ -27,10 +43,7 @@ def source_files():
     if not required.issubset(names): raise ValueError('incomplete distribution manifest')
     rows={}
     for name in names:
-        if name not in {'.gitignore','.gitattributes','LICENSE','README.md','GPT.md','project.py'}:
-            if not re.fullmatch(r'(?:bench|bootstrap|docs|examples|host|platform|seed|src|stdlib|tests)/'
-                                r'[A-Za-z0-9][A-Za-z0-9_-]*\.(?:gy|gya|gir|py|txt|json|md|ebnf|c|cpp|S)',name):
-                raise ValueError('disallowed path '+name)
+        if not allowed_source(name): raise ValueError('disallowed path '+name)
         path=ROOT/name
         if path.resolve()!=path or not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size>2<<20:
             raise ValueError('unsafe distribution source '+name)

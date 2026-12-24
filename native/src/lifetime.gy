@@ -64,6 +64,8 @@ fn view_bind(slot:i64,name:i64)->i64 {
 // any length, so the descriptor records the original arena checkpoint.
 // Only the byte cursor changes here, even if an outer collection grew.
 fn view_release(leaving:bool)->i64 {
+    // An address can be used after the last typed view read.
+    if get(C_UNSAFE) != 0 && !leaving { return 0; }
     if leaving && get(C_BLOCK_DEPTH) == 1 { return 0; }
     var head:i64 = get(C_VIEW_HEAD);
     var earliest:i64 = -1;

@@ -1,23 +1,18 @@
-# Work after Preview 31
+# Work after Preview 32
 
-Build the same small public program for a hosted process and for an
-environment with no OS services. Document who supplies the entry point,
-stack, memory and exit. Test the bytes in an independent CPU implementation.
+Exercise a real external API from [an unsafe function](systems.md).
+Keep the compiler and ordinary builds independent of foreign language
+runtimes. Give external declarations a concrete platform ABI.
 
-1. Separate explicit raw memory access and target instructions from
-   checked views. Require an explicit boundary around operations that
-   can corrupt memory. Keep unsupported code out of certified functions.
-2. Check the target ABI with an independently built consumer. Permit
-   explicit foreign declarations and compare the imported names against
-   those declarations. Preserve dependency tests for the compiler and
-   the default application builds.
-3. Exercise a second instruction set. Include branches, signed values,
-   loads and stores, parameters and calls. Check observable results on
-   both architectures. Report which targets support which operations.
+1. Compare imported symbol names with the program's declarations and
+   verify arguments, return values, stack alignment and register
+   preservation using an independently compiled caller and callee.
+2. Run a worker thread to completion. Check the lifetime of its inputs
+   and avoid sharing the process runtime's mutable state across threads.
+3. Send and receive a message through a local socket. Cover errors and
+   cleanup. Keep OS-specific constants in the consumer.
 
-Keep the [bootstrap transition](selfhost.md#release-transition-policy)
-and the [proof boundary](memory.md) reproducible. Repeat
-[the paired trial](changes.md#model-trial) with a stronger model and
-unseen tasks. Match the prompt, acceptance tests and retry budget.
-Record reasoning usage only when the model service reports it. Separate
-the effects of the compiler, guide and prompt from the language change.
+Repeat [the paired trial](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.31-dev/native/docs/changes.md#model-trial) with a stronger model
+and unseen tasks. Report per-attempt results and the actual token
+fields provided by the service. Keep [bootstrap](selfhost.md) and
+[proof boundaries](memory.md) reproducible across releases.
