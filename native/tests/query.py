@@ -41,7 +41,7 @@ def index(*units,execute=True):
         decl=part(src,fn['span']).decode()
         body=part(src,fn['body']).decode()
         assert decl.endswith(body) and ('fn '+fn['name']+'(') in decl,decl
-        assert body.startswith('=' if fn['form']=='equation' else '{')
+        assert fn['form']=='block' and body.startswith('{')
         for edge in fn['calls']:
             dest=fs[edge['target']]
             assert part(src,edge['span']).decode()==dest['name']
@@ -67,13 +67,13 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
         assert entry['calls'][0]['target']==net['index'] and not net['calls']
     changed,_=index(app.replace('.net(','.discounted('),helper.replace('fn net(','fn discounted('))
     assert changed['functions'][1]['id']=='prices.net'
-    meta='\ufeff// 한글\r\n@id("stable.key") @intent("계산 유지 🌱") fn answer(x,y:i64) = x+y;'
-    base='fn main()=answer(1,answer(40,1))'
+    meta='\ufeff// 한글\r\n@id("stable.key") @intent("계산 유지 🌱") fn answer(x:i64,y:i64)->i64 { return x+y; }'
+    base='fn main()->i64 { return answer(1,answer(40,1)); }'
     data,img=index(base,meta)
     entry,answer=data['functions']
     assert entry['result']=='i64' and len(entry['calls'])==2
     assert answer['intent']=='계산 유지 🌱' and answer['id']=='stable.key'
-    assert part(meta.encode(),answer['body'])==b'= x+y;'
+    assert part(meta.encode(),answer['body'])==b'{ return x+y; }'
     assert part(meta.encode(),answer['span']).startswith(b'@id(')
     assert b'stable.key' not in img and '계산 유지'.encode() not in img
     one,_=index(meta+'\r\n'+base,execute=host=='linux-x64')
@@ -89,14 +89,14 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
         data,img=index(example(name))
         leaf=data['functions'][1]['machine']['leaf']
         assert part(img,leaf)==bytes.fromhex('660fd9c1660fd9c2c3')
-    data,_=index('fn main()=f(3)\nfn f(x:i64)->i64{if x==0{return 0}f(x-1)}',execute=host=='linux-x64')
+    data,_=index('fn main()->i64 { return f(3); }\nfn f(x:i64)->i64{if x==0{return 0;}return f(x-1);}',execute=host=='linux-x64')
     assert data['functions'][1]['calls'][0]['target']==1
-    data,_=index('fn assert(x:bool)->unit{}fn main(){assert(false)}')
+    data,_=index('fn assert(x:bool)->unit{}fn main()->unit{assert(false);}')
     assert data['functions'][0]['calls']==[]
-    lines=''.join('fn f%d()=%d\n'%(i,i) for i in range(300))+'fn main()=f299()'
+    lines=''.join('fn f%d()->i64{return %d;}\n'%(i,i) for i in range(300))+'fn main()->i64 { return f299(); }'
     data,_=index(lines)
     assert len(data['functions'])==301 and data['functions'][0]['calls'][0]['target']==300
-    for decl,code in [('fn main()->i64{return true;}','S305'),('fn main(){return miss;}','S303')]:
+    for decl,code in [('fn main()->i64{return true;}','S305'),('fn main()->i64{return miss;}','S303')]:
         info=run(cc,'inspect',*prepare([decl]),'--symbols',code=1)
         assert info['code']==code and 'functions' not in info
     sources=['\ufefffn bad()->i64{return true;}','fn main()->i64{return 1;}','// 결\nfn err()->i64{return other;}']
@@ -127,21 +127,21 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
     extract([base,meta],'@stable.key',meta[meta.index('@id('):])
     extract([meta,base],'answer',meta[meta.index('@id('):])
     body='@id("a") @intent("원본 코드") fn save()->i64 {\r\n// '+('가나'*4000)+'\r\nreturn 1;\r\n}'
-    extract(['\ufeff// first\n'+body+'\nfn main()=save()'],'@a',body)
-    recursive='''fn main()=a(9)+a(1)
-        fn a(x:i64)->i64{if x==0{return b(0)}a(x-1)}
-        fn b(x:i64)->i64{if x>0{return a(x)}c()}
-        fn c()=1
-        fn unused()=c()'''
+    extract(['\ufeff// first\n'+body+'\nfn main()->i64 { return save(); }'],'@a',body)
+    recursive='''fn main()->i64 { return a(9)+a(1); }
+        fn a(x:i64)->i64{if x==0{return b(0);}return a(x-1);}
+        fn b(x:i64)->i64{if x>0{return a(x);}return c();}
+        fn c()->i64 { return 1; }
+        fn unused()->i64 { return c(); }'''
     query([recursive],'a',['a','b'],['a','b','main'],['a','b','main'])
     query([recursive],'b',['a','c'],['a'],['a','b','main'])
     query([recursive],'c',[],['b','unused'],['a','b','main','unused','c'])
     query([recursive],'unused',['c'],[],['unused'])
     query([recursive],'main',['a'],[],['main'])
     long='q'*128
-    src='@id("'+long+'") fn '+long+'()=42'
-    extract(['fn main()='+long+'()\n'+src],'@'+long,src)
-    cycle='fn main()=f0()\n'+''.join('fn f%d()=f%d()\n'%(i,i+1) for i in range(1022))+'fn f1022()=42'
+    src='@id("'+long+'") fn '+long+'()->i64{return 42;}'
+    extract(['fn main()->i64{return '+long+'();}\n'+src],'@'+long,src)
+    cycle='fn main()->i64 { return f0(); }\n'+''.join('fn f%d()->i64{return f%d();}\n'%(i,i+1) for i in range(1022))+'fn f1022()->i64 { return 42; }'
     query([cycle],'f1022',[],['f1021'],['main']+['f%d'%i for i in range(1023)])
     for verb in ['query','extract']:
         file=prepare([base,meta])

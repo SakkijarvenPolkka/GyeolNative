@@ -27,29 +27,27 @@ fn start_builder(name:i64)->i64 {
 // Declarations and borrow types share one check for keys and elements.
 // A collection keyword and the following name or opening bracket cannot
 // be literal sites, view declarations or calls. Store the resolved pair
-// on those tokens so parameter groups can share it across layout passes.
+// on those tokens so layout passes can share it.
 fn owner_shape(ty:i64,site:i64,parameter:bool)->i64 {
     if ty == K_BUILDER { return 0; }
-    var key:i64 = 1;
-    var element:i64 = 1;
-    if parameter && !take(91) { return missing(); }
-    if parameter || take(58) {
-        let start:i64 = here();
-        let first:i64 = type_name();
-        if first < 0 { return first; }
-        if ty == K_VEC { element = first; }
-        else {
-            if first != 1 && first != 3 { return fail_at(336,start); }
-            key = first;
-            if parameter && kind() != 44 { return missing(); }
-            if take(44) {
-                element = type_name();
-                if element < 0 { return element; }
-            }
-        }
-        if byte_slice(element) { return fail_at(334,site); }
-        if parameter && !take(93) { return missing(); }
+    if parameter {
+        if !take(91) { return missing(); }
+    } else {
+        if !take(58) { return missing(); }
     }
+    let start:i64 = here();
+    var key:i64 = 1;
+    var element:i64 = type_name();
+    if element < 0 { return element; }
+    if ty == K_MAP {
+        if element != 1 && element != 3 { return fail_at(336,start); }
+        key = element;
+        if !take(44) { return missing(); }
+        element = type_name();
+        if element < 0 { return element; }
+    }
+    if byte_slice(element) { return fail_at(334,site); }
+    if parameter && !take(93) { return missing(); }
     _ = put(auxiliary(site),key);
     _ = put(auxiliary(site+1),element);
     return 0;
@@ -72,7 +70,7 @@ fn owner_binding(ty:i64)->i64 {
     if !take(1) { return missing(); }
     let shape:i64 = owner_shape(ty,site,false);
     if shape < 0 { return shape; }
-    if !terminator() { return missing(); }
+    if !take(59) { return missing(); }
     if ty != K_BUILDER && get(C_IMAGE_LAYOUT) != 2 { return -591; }
     let slot:i64 = declare(name, ty, 0);
     if slot < 0 { return slot; }

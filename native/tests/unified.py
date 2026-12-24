@@ -102,7 +102,7 @@ def pipeline():
     # The checked export receives the selected data pointer and length,
     # including an unaligned interior window. Reject a count that fits
     # the owner but exceeds this slice before modifying any byte.
-    window=base+"""fn main(n:i64){
+    window=base+"""fn main(n:i64)->unit{
         let a=bytes(n+8);
         for i in 0..array_len(a){a[i]=i&255;}
         let v=byte_slice(a,3,3+n);
@@ -137,7 +137,7 @@ def pipeline():
         var total:i64 = 0;
         for i in 0..50000 {
             let b=bytes(1024);
-            total+=b[1023];
+            total=total+b[1023];
             b[1023]=255;
         }
         return total;
@@ -283,11 +283,11 @@ def byte_lifetimes():
     first='let a=bytes(n);a[0]=7;a[n-1]=8;'
     second='let b=bytes(n);assert(b[0]==0);assert(b[n-1]==0);b[0]=5;'
     for before,want in [
-        (first+'total+=a[0];',12),
-        ('if true{'+first+'total+=a[n-1];}',13),
-        (first+'let alias:[]u8=a;total+=alias[0];',12),
-        ('vec t;for i in 0..3{'+first+'t+=a[0];}total+=t[2];',12),
-        ('for i in 0..2{if true{'+first+'total+=a[0];}let x=bytes(n);total+=x[0];}',19)]:
+        (first+'total=total+a[0];',12),
+        ('if true{'+first+'total=total+a[n-1];}',13),
+        (first+'let alias:[]u8=a;total=total+alias[0];',12),
+        ('vec t:i64;for i in 0..3{'+first+'vec_push(t,a[0]);}total=total+t[2];',12),
+        ('for i in 0..2{if true{'+first+'total=total+a[0];}let x=bytes(n);total=total+x[0];}',19)]:
         exe=compile_one(head+before+second+'return total+b[0];}')
         for n in (9,33177600):
             check(int(invoke([exe,str(n)],work).stdout)==want,(before,n))
@@ -302,29 +302,29 @@ def byte_lifetimes():
         src+=f'let x=buf[0];let next=bytes(n);let s=Box(41);return x+next[0]+s.{field};}}'
         exe=compile_one(src)
         check(int(invoke([exe,'20000000'],work).stdout)==42,field)
-    src=head+'if true{'+first+'total=a[0];'+second+'total+=b[0];}let a=bytes(1);return total+a[0];}'
+    src=head+'if true{'+first+'total=a[0];'+second+'total=total+b[0];}let a=bytes(1);return total+a[0];}'
     check(int(invoke([compile_one(src),'20000000'],work).stdout)==12,src)
     # A call or indexed write is a use, even at the end of a long body
     # whose IR is truncated. The first allocation must remain live.
-    for use in ('total=read(a);','a[0]=2;','for i in 0..a[0]{total+=1;}'):
-        src='fn read(a:[]u8)->i64{return a[0];}'+head+first+'total+=1;'*1100+second+use+'return b[0];}'
+    for use in ('total=read(a);','a[0]=2;','for i in 0..a[0]{total=total+1;}'):
+        src='fn read(a:[]u8)->i64{return a[0];}'+head+first+'total=total+1;'*1100+second+use+'return b[0];}'
         exe=compile_one(src)
         check(int(invoke([exe,'20000000'],work).stdout)==5,use)
         check(int(invoke([exe,'9'],work).stdout)==5,use)
     # A younger allocation may expire earlier. The older borrowed bytes
     # still belong to the outer activation and retain their contents.
     src='fn use(p:[]u8,n:i64)->i64{let x=bytes(n);x[0]=2;return p[0]+x[0];}'+head+first
-    src+='let tmp=bytes(1300);let other=a;tmp[0]=8;total+=tmp[0];'
-    src+='for i in 0..6{let d=bytes(40);d[0]=1;total+=d[0]+use(other,825);}return total+a[n-1];}'
+    src+='let tmp=bytes(1300);let other=a;tmp[0]=8;total=total+tmp[0];'
+    src+='for i in 0..6{let d=bytes(40);d[0]=1;total=total+d[0]+use(other,825);}return total+a[n-1];}'
     exe=compile_one(src)
     check(int(invoke([exe,'33177600'],work).stdout)==8+6*(1+7+2)+8,src)
     # Early exits must rewind bytes without discarding an escaping vector.
     # Unbound allocations given to calls stay live across later arguments.
     use='fn take(p:[]mut u8)->i64{p[0]=3;return p[0];}'
-    pair='fn pair(p,q:[]mut u8,z:i64)->i64{p[0]=4;q[0]=5;return p[0]+q[0]+z;}'
-    wide='fn wide(a,b,c,d,e,f,g,h:i64,p:[]mut u8)->i64{p[0]=8;return p[0]+h;}'
+    pair='fn pair(p:[]mut u8,q:[]mut u8,z:i64)->i64{p[0]=4;q[0]=5;return p[0]+q[0]+z;}'
+    wide='fn wide(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64,g:i64,h:i64,p:[]mut u8)->i64{p[0]=8;return p[0]+h;}'
     for prefix,body,want in [
-        ('','vec v;for i in 0..5{let a=bytes(n);a[0]=i;v+=a[0];if i<4{continue;}break;}total=v[3]+v[4];',7),
+        ('','vec v:i64;for i in 0..5{let a=bytes(n);a[0]=i;vec_push(v,a[0]);if i<4{continue;}break;}total=v[3]+v[4];',7),
         (use,'total=take(bytes(n))+take(bytes(n));',6),
         (use+pair,'total=pair(bytes(40),bytes(35),take(bytes(n)))+take(bytes(n));',15),
         (wide,'total=wide(0,1,2,3,4,5,6,7,bytes(n))+array_len(bytes(n))-n;',15),
@@ -334,8 +334,8 @@ def byte_lifetimes():
     exe=compile_one(pair+head+'return pair(bytes(n),bytes(n),0);}')
     check(int(invoke([exe,'33177600'],work).stdout)==9,'temporary arguments')
     # A growing vector must not invalidate an independent byte view.
-    for code in ['vec t;t+=1;let a=bytes(n);return t[0]+a[0];',
-                 'let a=bytes(n);vec t;t+=1;return t[0]+a[0];']:
+    for code in ['vec t:i64;vec_push(t,1);let a=bytes(n);return t[0]+a[0];',
+                 'let a=bytes(n);vec t:i64;vec_push(t,1);return t[0]+a[0];']:
         exe=compile_one(head+code+'}')
         check(int(invoke([exe,'33554424'],work).stdout)==1,code)
         check(int(invoke([exe,'33177600'],work).stdout)==1,code)

@@ -113,10 +113,14 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
     if service == 0 { _ = image_text(TXT_ARGUMENTS); }
     else {
         if service == GX_STACK_FAULT { _ = image_token(TXT_CALL_DEPTH); }
-        else if service == GX_RANGE_FAULT { _ = image_token(TXT_RANGE); }
-        else if service == 8 { _ = image_token(TXT_DIVIDE); }
         else {
-            if service == 14 { _ = image_token(TXT_CAPACITY); } else { _ = image_token(TXT_REGION); }
+            if service == GX_RANGE_FAULT { _ = image_token(TXT_RANGE); }
+            else {
+                if service == 8 { _ = image_token(TXT_DIVIDE); }
+                else {
+                    if service == 14 { _ = image_token(TXT_CAPACITY); } else { _ = image_token(TXT_REGION); }
+                }
+            }
         }
         let point:OriginalSpan = gx_position(site);
         _ = gir_digits(-point.file);
@@ -125,13 +129,19 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
         _ = hs_b(58);
         _ = gir_digits(-point.end);
         if service == GX_STACK_FAULT { _ = image_text(TXT_STACK_TEXT); }
-        else if service == GX_BYTE_FAULT { _ = image_text(TXT_BYTE_VALUE); }
-        else if service == GX_RANGE_FAULT {
-            _ = image_text(TXT_RANGE_TEXT);
-        } else if service == 8 { _ = image_text(TXT_DIVIDE_TEXT); }
         else {
-            if service == 14 { _ = image_text(TXT_CAPACITY_TEXT); }
-            else { _ = image_text(TXT_REGION_TEXT); }
+            if service == GX_BYTE_FAULT { _ = image_text(TXT_BYTE_VALUE); }
+            else {
+                if service == GX_RANGE_FAULT {
+                    _ = image_text(TXT_RANGE_TEXT);
+                } else {
+                    if service == 8 { _ = image_text(TXT_DIVIDE_TEXT); }
+                    else {
+                        if service == 14 { _ = image_text(TXT_CAPACITY_TEXT); }
+                        else { _ = image_text(TXT_REGION_TEXT); }
+                    }
+                }
+            }
         }
     }
     _ = hs_b(10);

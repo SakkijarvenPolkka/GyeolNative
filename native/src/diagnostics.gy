@@ -103,7 +103,7 @@ fn nearby(token:i64, start:i64, size:i64)->bool {
 // typed context. Never treat the result type of a larger expression as
 // an expected type of one of its subexpressions.
 fn expect_at(token:i64, ty:i64)->i64 {
-    if ty <= 0 || ty == 8192 { return 0; }
+    if ty <= 0 { return 0; }
     if tk(token) == 91 && (array_kind(ty) || record_array(ty)) {
         return expect_at(token+1,element_type(ty));
     }
@@ -200,7 +200,7 @@ fn expected_name(token:i64)->i64 {
     if right > 4 { return 1; }
     if right > 0 && right <= 2 { return 2; }
     if get(C_EXPECTED_AT) != token + 1 { return -1; }
-    if boundary(stop) || t == 41 || t == 44 || t == 123 || t == 93 || t == 263 { return get(C_LOOKUP_TYPE); }
+    if tk(stop) == 59 || t == 41 || t == 44 || t == 123 || t == 93 || t == 263 { return get(C_LOOKUP_TYPE); }
     return -1;
 }
 
@@ -221,7 +221,7 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
     if !nearby(token, start, size) { return 0; }
     let want:i64 = get(C_LOOKUP_TYPE);
     var rank:i64 = 1;
-    if want > 0 && ty >= 0 && ty != 8192 {
+    if want > 0 && ty >= 0 {
         rank = 2;
         if want == ty { rank = 0; }
     }
@@ -255,25 +255,21 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
     return put(C_SUGGESTION_COUNT, count + 1);
 }
 
-// Shared by diagnostics and the newline disambiguator. Intrinsics with
-// argument-dependent results (array_replace, vec_pop, map_get...) are
+// Intrinsics with
+// argument-dependent results (array_replace, vec_pop, map_get_or...) are
 // callable even though the suggestion ranker has no fixed result type.
 fn callable_builtin(id:i64)->bool {
-    if id == 17 || id == 25 || id == 118 || id == 119 || id == 124 || id == 125 { return true; }
+    if id == 17 || id == 25 || id == K_WORD_VEC_POP || id == K_WORD_MAP_GET_OR { return true; }
     return builtin_result(id) >= 0;
 }
 
-fn callable_name(token:i64)->bool {
-    if find_function(token) >= 0 || nominal(token) != 0 { return true; }
-    return byte_builtin(token) != 0 || callable_builtin(word_range(token,13,K_WORD_SQRT));
-}
 fn builtin_result(id:i64)->i64 {
     if id == K_WORD_TRUNC || id == K_WORD_BITS { return 1; }
     if id == K_WORD_SQRT || id == K_WORD_FROM_BITS || id == K_WORD_TO_F64 { return K_F64; }
-    if id >= 117 && id <= 128 {
+    if id >= K_WORD_VEC_LEN && id <= K_WORD_MAP_CLEAR {
         if collection_mutator(id) { return 0; }
-        if id == 126 { return 2; }
-        if id == 117 || id == 123 { return 1; }
+        if id == K_WORD_MAP_HAS { return 2; }
+        if id == K_WORD_VEC_LEN || id == K_WORD_MAP_LEN { return 1; }
         return -1;
     }
     if (id >= 13 && id <= 16) || (id >= 23 && id <= 24) || id == 27 || id == 89 || id == 108 { return 1; }
@@ -295,7 +291,6 @@ fn describe_name(token:i64, category:i64)->i64 {
 }
 
 fn member_help(token:i64, base:i64)->i64 {
-    if get(C_SUPPRESS_CANDIDATES) != 0 { return fail_at(329, token); }
     _ = describe_name(token, 3);
     var i:i64 = 0;
     while i < get(base + 1) {
@@ -308,7 +303,6 @@ fn member_help(token:i64, base:i64)->i64 {
 }
 
 fn name_help(code:i64, token:i64)->i64 {
-    if get(C_SUPPRESS_CANDIDATES) != 0 { return 0; }
     if code == 308 {
         _ = put(C_SPAN_START,local_offset(pos(token)));
         _ = put(C_SPAN_END,local_offset(token_end(token)));
@@ -416,32 +410,20 @@ fn recover_body()->i64 {
         _ = put(C_FRAME_WORDS_USED,get(C_SAVED_WORDS));
         _ = put(C_ACTIVE_LOCALS,get(C_SAVED_LOCALS));
         _ = put(C_FRAME_HIGH,extra_locals());
-        _ = put(C_CURRENT_RESULT,get(C_SAVED_RESULT));
         _ = put(C_TOKEN_CURSOR,restart);
         _ = put(C_RETURN_TARGET,packed_first());
         if packed_begin(get(C_RETURN_TARGET)) < 0 { return fault(501,0); }
         let more:i64 = block_contents();
-        if more < 0 && more != -592 { return more; }
+        if more < 0 { return more; }
         _ = reset_scratch();
     }
-    // Inference visits dependencies before their callers. The first
-    // failure can be the last declaration, with earlier explicit bodies
-    // still unchecked. Scan every other body exactly once on recovery.
-    if get(C_INFER_RESULTS) != 0 {
-        _ = put(C_RECOVERY_SKIP, id);
-        _ = put(C_INFER_RESULTS, 0);
-        id = 0;
-    }
     while id < get(C_FUNCTION_COUNT) {
-        if id + 1 != get(C_RECOVERY_SKIP) {
-            _ = put(C_ARRAY_POOL_TOP,get(C_TABLE_WORDS));
-            _ = put(C_NEXT_ENTRY, packed_first());
-            _ = put(C_RECOVER_FN, id + 1);
-            let status:i64 = lower(id);
-            if status < 0 && status != -592 { return status; }
-            if status == -592 { _ = reset_scratch(); }
-        }
-        id = id + 1;
+        _ = put(C_ARRAY_POOL_TOP,get(C_TABLE_WORDS));
+        _ = put(C_NEXT_ENTRY,packed_first());
+        _ = put(C_RECOVER_FN,id+1);
+        let status:i64 = lower(id);
+        if status < 0 { return status; }
+        id = id+1;
     }
     return 0;
 }

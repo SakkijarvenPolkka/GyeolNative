@@ -76,7 +76,7 @@ with TemporaryDirectory(prefix='xmm-',dir=root/'build') as tmp:
         out=build(source(form),'resident')
         assert result(out,9)==expected(9)
         assert inspect_loop(out,ops)['loopBytes']<=24
-    for step in ('i+=1;', 'i=i+1;'):
+    for step in ('i=1+i;', 'i=i+1;'):
         out=build(source(body='var i:i64=0; while i<n {x=f(x,y,z);'+step+'} assert(i==max(0,n));'),'resident')
         for n in (-3,0,10): assert result(out,n)==expected(n)
     # Limit is spilled. Zero-trip and signed-overflow limits are explicit.
@@ -92,7 +92,7 @@ with TemporaryDirectory(prefix='xmm-',dir=root/'build') as tmp:
     # Writes to another argument register forbid keeping that argument live.
     compare(source(kernel='asm u16x8 {paddw xmm1,xmm2;psubusw xmm0,xmm1;ret;}'),[4])
     compare(source(kernel='kernel u16x8 {return add_sat(sub_sat(a,b),sub_sat(a,c));}'),[4])
-    compare(source(body='var i:i64=0;while i<n {x=f(x,y,z); i+=2;}'),[5])
+    compare(source(body='var i:i64=0;while i<n {x=f(x,y,z); i=i+2;}'),[5])
     # A guarded frame may call the workspace service on entry. Exercise
     # each wrapper with both lane layouts and an independent value oracle.
     for form in range(len(modes)):

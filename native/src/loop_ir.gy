@@ -171,10 +171,12 @@ fn short_target(i:i64,yes:bool)->i64 {
             return arm_start(id,1);
         }
         if q.op == IR_NOT { truth = !truth; }
-        else if q.op == IR_BR {
-            if truth != (q.data == 1) { return id+1; }
-            id = ir_info(id).last;
-        } else if q.op != IR_JOIN || q.ty != 2 { return 0; }
+        else {
+            if q.op == IR_BR {
+                if truth != (q.data == 1) { return id+1; }
+                id = ir_info(id).last;
+            } else { if q.op != IR_JOIN || q.ty != 2 { return 0; }
+            } }
     }
     return 0;
 }
@@ -211,12 +213,41 @@ fn ir_freeze(index:i64,begin:i64,key:i64)->i64 {
         if op == IR_BR {
             target = short_target(index,data == 1);
             if data != 1 { op = IR_TEST; }
-        } else if op == IR_TEST { target = arm_start(index,1); }
-        else { target = arm_start(index,0); }
+        } else {
+            if op == IR_TEST { target = arm_start(index,1); }
+            else { target = arm_start(index,0); }
+        }
         if target <= index || target >= get(ir_loop_info(begin)+4) { return -1; }
         data = target-begin;
     }
     return ir_write(at,IRInst(op,ir_relative(q.left,begin),ir_relative(q.right,begin),data,q.ty));
+}
+
+fn loop_scalar_step(i:i64,ins:IRInst,use:IRInfo)->bool {
+    if ins.op == IR_CALL { return inline_policy() && get(C_STACK_GUARD) == 0; }
+    if ins.op != IR_ARG { return ir_scalar_proof(ins); }
+    if use.uses != 1 || use.last <= i { return false; }
+    let next:IRInst = ir_node(use.last);
+    return loop_word(next.ty) && (next.op == IR_ARG || next.op == IR_CALL);
+}
+
+// The result counts distinct live vector bindings. No slot is allocated
+// for a store, a call result, or a repeated read of the same value.
+fn loop_vector_step(i:i64,ins:IRInst,use:IRInfo,active:i64,vectors:i64)->i64 {
+    if ins.ty != 6 && ins.ty != 12 { return -1; }
+    if ins.op == IR_READ {
+        if ins.data >= active || use.uses != 1 || get(ir_addr(use.last)) != IR_ARG { return -1; }
+        var lane:i64 = 0;
+        while lane < vectors && get(xmm_binding(lane)+2) != ins.data { lane = lane+1; }
+        if lane < vectors { return vectors; }
+        if lane >= K_LEAF_XMM { return -1; }
+        _ = put(xmm_binding(lane)+2,ins.data);
+        return vectors+1;
+    }
+    if ins.op == IR_CALL && ir_vector_proof(i,active) { return vectors; }
+    if ins.op == IR_STORE && ins.left == i-1 && get(ir_addr(ins.left)) == IR_CALL { return vectors; }
+    if ins.op == IR_ARG { return vectors; }
+    return -1;
 }
 
 fn ir_plan_loop(begin:i64)->i64 {
@@ -250,43 +281,18 @@ fn ir_plan_loop(begin:i64)->i64 {
             branches = true;
             if ins.op == IR_RETURN && ins.ty != 0 && !loop_word(ins.ty) { return 0; }
             if (ins.op == IR_TEST || ins.op == IR_BR) && (ins.left == 0 || ir_value_info(ins.left).ty != 2) { return 0; }
-        } else if byte_slice(ins.ty) {
-            if !loop_view(ins,use,begin,active) { return 0; }
-        } else if loop_word(ins.ty) {
-            if ins.op == IR_CALL {
-                if !inline_policy() || get(C_STACK_GUARD) != 0 { return 0; }
-                calls = calls+1;
-            } else {
-                if ins.op == IR_ARG {
-                    if use.uses != 1 || use.last <= i { return 0; }
-                    let next:IRInst = ir_node(use.last);
-                    if !loop_word(next.ty) || (next.op != IR_ARG && next.op != IR_CALL) { return 0; }
-                } else {
-                    if !ir_scalar_proof(ins) { return 0; }
-                }
-            }
-            if ins.op == IR_BIND && ins.data >= slots { slots = ins.data+1; }
         } else {
-            if ins.ty != 6 && ins.ty != 12 { return 0; }
-            if ins.op == IR_READ {
-                if ins.data >= active || use.uses != 1 || get(ir_addr(use.last)) != IR_ARG { return 0; }
-                var lane:i64 = 0;
-                while lane < vectors && get(xmm_binding(lane)+2) != ins.data { lane = lane+1; }
-                if lane == vectors {
-                    if lane >= K_LEAF_XMM { return 0; }
-                    _ = put(xmm_binding(lane)+2,ins.data);
-                    vectors = vectors+1;
-                }
+            if byte_slice(ins.ty) {
+                if !loop_view(ins,use,begin,active) { return 0; }
             } else {
-                if ins.op == IR_CALL {
-                    if !ir_vector_proof(i,active) { return 0; }
+                if loop_word(ins.ty) {
+                    if !loop_scalar_step(i,ins,use) { return 0; }
+                    if ins.op == IR_CALL { calls = calls+1; }
+                    if ins.op == IR_BIND && ins.data >= slots { slots = ins.data+1; }
                 } else {
-                    if ins.op == IR_STORE {
-                        if ins.left != i-1 || get(ir_addr(ins.left)) != IR_CALL { return 0; }
-                        outputs = outputs+1;
-                    } else {
-                        if ins.op != IR_ARG { return 0; }
-                    }
+                    vectors = loop_vector_step(i,ins,use,active,vectors);
+                    if vectors < 0 { return 0; }
+                    if ins.op == IR_STORE { outputs = outputs+1; }
                 }
             }
         }
@@ -352,18 +358,20 @@ fn replay_loop(key:i64)->bool {
             let base:i64 = get(signature(q.data)+12);
             if base != ir_inline_row(q.data) || get(base+2) != q.ty { return false; }
             id = inline_tree(InlineSite(base,key,q.left,site),get(base));
-        } else if q.op != 0 && (!loop_word(q.ty) || q.op != IR_ARG) {
-            var a:i64 = 0;
-            var b:i64 = 0;
-            if q.left != 0 { a = get(frozen(key+q.left)+6); }
-            if q.right != 0 { b = get(frozen(key+q.right)+6); }
-            var data:i64 = q.data;
-            if q.op == IR_ST { data = get(frozen(key+data)+6); }
-            if q.op == IR_LD { id = stored_byte(store,a,b); }
-            if q.op == IR_JOIN && q.ty == 2 { id = b; }
-            if id == 0 { id = replay_value(IRInst(q.op,a,b,data,q.ty),site); }
-            if q.op == IR_ST { store = id; }
-            if q.op == IR_BIND || q.op == IR_STORE || loop_control(q.op) { store = 0; }
+        } else {
+            if q.op != 0 && (!loop_word(q.ty) || q.op != IR_ARG) {
+                var a:i64 = 0;
+                var b:i64 = 0;
+                if q.left != 0 { a = get(frozen(key+q.left)+6); }
+                if q.right != 0 { b = get(frozen(key+q.right)+6); }
+                var data:i64 = q.data;
+                if q.op == IR_ST { data = get(frozen(key+data)+6); }
+                if q.op == IR_LD { id = stored_byte(store,a,b); }
+                if q.op == IR_JOIN && q.ty == 2 { id = b; }
+                if id == 0 { id = replay_value(IRInst(q.op,a,b,data,q.ty),site); }
+                if q.op == IR_ST { store = id; }
+                if q.op == IR_BIND || q.op == IR_STORE || loop_control(q.op) { store = 0; }
+            }
         }
         if id < 0 { return false; }
         _ = put(slot+6,id);

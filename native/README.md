@@ -1,6 +1,6 @@
 # Gyeol · An independent low-level language for x86-64
 
-**0.2.0-preview.29-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.30-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language for x86-64. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
 
@@ -20,6 +20,15 @@ The [native dependency tests](tests/runtime_deps.py) check both formats.
 The distribution includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. The [previous release](docs/selfhost.md#release-transition-policy) can bootstrap this source tree.
 
 Ordinary functions can pass more than eight arguments and keep more than 32 locals alive. Arrays, extra bindings and wide calls share a checked 4,480-word extension per activation. Entry points and kernel ABIs retain their existing signatures.
+
+## Core source conventions
+
+Every function declares its result, including `->unit`. Write each
+parameter type, use braces around the body and terminate simple
+statements with semicolons. Update with `=` and append with `vec_push`.
+See [the migration guide](docs/changes.md#migrating-a-core-source) for
+indexed updates, collections and contract ordering. The high-level example
+retains its own grammar.
 
 ## Run your first program
 
@@ -74,10 +83,9 @@ row padding, a fourth channel, optional metadata and trailing bytes.
 Use [affine.gy](examples/affine.gy) to try an arithmetic error and a machine budget error.
 
 ~~~gy
-@spec { result: add(mul(x0, x1), x2) }
+@spec { range0: 0 31 range1: 0 31 range2: 0 63 result: add(mul(x0, x1), x2) }
 @machine_contract {
     target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0
-    range0: 0 31 range1: 0 31 range2: 0 63
 }
 fn affine(value:i64, factor:i64, bias:i64)->i64 {
     let product = value * factor;

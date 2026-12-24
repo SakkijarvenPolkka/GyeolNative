@@ -57,11 +57,11 @@ with TemporaryDirectory(prefix='pages-',dir=root/'build') as tmp:
         assert build(b'('*n,'S201')['offset']==0
     # Deliberately put actual calls, strings, continue and break into the
     # auxiliary extension pages. Keep each body below the machine code cap.
-    step='s+='+'('*22+'1'+')'*22+';'
+    step='s=s+'+'('*22+'1'+')'*22+';'
     padding=''.join('fn pad%d()->i64{var s:i64=0;'%i+step*390+'return s;}' for i in range(15))
     tail='''fn pair(a:i64,b:i64)->i64{return a+b;}
 fn main()->i64{var sum:i64=0;for n in 0..8{
- if n==1{continue;} if n==4{break;} sum+=pair(n,byte_len("결"));}
+ if n==1{continue;} if n==4{break;} sum=sum+pair(n,byte_len("결"));}
  return pad14()+sum;}'''
     data=padding+tail
     assert 15*390*48>262144

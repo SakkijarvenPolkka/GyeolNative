@@ -114,10 +114,12 @@ fn hs_unwind_item(row_id:i64)->i64 {
         // UWOP_ALLOC_LARGE with OpInfo 1 stores the unscaled byte count.
         _ = hs_b(17);
         _ = hs_i(size);
-    } else if size > 128 {
-        _ = hs_b(1);
-        _ = hs_b((size/8) & 255);
-        _ = hs_b(size >> 11);
+    } else {
+        if size > 128 {
+            _ = hs_b(1);
+            _ = hs_b((size/8) & 255);
+            _ = hs_b(size >> 11);
+        }
     }
     var pc_offset:i64 = prolog-bytes;
     if size >= 4096 { pc_offset = get(row_id+14); }

@@ -38,8 +38,8 @@ def compile_one(text,verb='proof',error='',reason='',compiler=cc):
 
 def kernel(color,alpha,main='',tail=None,init='',name='change'):
     if tail is None:tail=main
-    return f"""@machine_contract {{ target:x86_64 max_bytes:2048 max_branches:8 }}
-@spec {{ layout: rgba8 rgb: {color} alpha: {alpha} }}
+    return f"""@spec {{ layout: rgba8 rgb: {color} alpha: {alpha} }}
+@machine_contract {{ target:x86_64 max_bytes:2048 max_branches:8 }}
 fn {name}(ptr:*mut u8,n:usize)->i32 {{
     asm bytes {{
         {init}

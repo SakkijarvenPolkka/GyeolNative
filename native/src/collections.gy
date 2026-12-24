@@ -1,6 +1,5 @@
 // Only a local descriptor or a synchronous reborrow may supply an owner.
 // Ordinary expressions, results, fields and foreign ABIs have no such type.
-// Words 117..128 correspond to service indices 13..24.
 fn collection_owner(ty:i64)->bool {
     return ty == K_VEC || ty == K_MAP;
 }
@@ -81,16 +80,29 @@ fn borrow_argument(pair:i64,head:i64)->i64 {
     return ty;
 }
 
+// Indexed access is shared with arrays. Only operations with their own
+// semantics, such as a missing-key default, have named intrinsics.
 fn collection_mutator(id:i64)->bool {
-    return (id >= 120 && id <= 122) || id == 127 || id == 128;
+    return id == K_WORD_VEC_PUSH || id == K_WORD_VEC_CLEAR || id == K_WORD_MAP_CLEAR;
+}
+
+// Host service numbers stay independent of source word positions.
+fn collection_service(id:i64)->i64 {
+    if id == K_WORD_VEC_POP { return 15; }
+    if id == K_WORD_VEC_PUSH { return 16; }
+    if id == K_WORD_VEC_CLEAR { return 18; }
+    if id == K_WORD_MAP_GET_OR { return 21; }
+    if id == K_WORD_MAP_HAS { return 22; }
+    if id == K_WORD_MAP_CLEAR { return 24; }
+    return 0;
 }
 
 fn collection_call(name:i64, level:i64, id:i64)->i64 {
-    var count:i64 = 2;
-    if id == 117 || id == 119 || id == 122 || id == 123 || id == 128 { count = 1; }
-    if id == 121 || id == 125 || id == 127 { count = 3; }
+    var count:i64 = 1;
+    if id == K_WORD_VEC_PUSH || id == K_WORD_MAP_HAS { count = 2; }
+    if id == K_WORD_MAP_GET_OR { count = 3; }
     var expected:i64 = K_VEC;
-    if id >= 123 { expected = K_MAP; }
+    if id >= K_WORD_MAP_LEN { expected = K_MAP; }
     _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, count); }
     let start:i64 = here();
@@ -107,7 +119,7 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return fault(501, 0); }
     let types:OwnerTypes = owner_types(local);
     // vec_pop is a write even though it returns a value.
-    if id == 119 || collection_mutator(id) {
+    if id == K_WORD_VEC_POP || collection_mutator(id) {
         let write:i64 = owner_write(local,start);
         if write < 0 { return write; }
     }
@@ -117,17 +129,20 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     // Keep the descriptor itself across nested calls. Read the current
     // payload only after evaluating all operands from left to right.
     var second:i64 = types.key;
-    if id == 120 { second = types.element; }
+    if id == K_WORD_VEC_PUSH { second = types.element; }
     let args:i64 = builtin_operands(name,level,count,0,second,types.element);
     if args < 0 { return args; }
     if kind() == 44 { return arity_error(name,count); }
     if !take(41) { return missing(); }
     _ = pass_arguments(count,level,0);
-    if id == 117 || id == 123 { _ = x64_address(KEY_ld,0,1,0,true); }
-    else if id == 118 { _ = vector_access(name,false); }
-    else if id == 121 && scalar_type(types.element) { _ = vector_access(name,true); }
-    else { _ = service_invoke(id - 104, name); }
-    if id == 118 || id == 119 || id == 124 || id == 125 {
+    if id == K_WORD_VEC_LEN || id == K_WORD_MAP_LEN {
+        _ = x64_address(KEY_ld,0,1,0,true);
+        return 1;
+    }
+    let service:i64 = collection_service(id);
+    if service == 0 { return fault(501,0); }
+    _ = service_invoke(service,name);
+    if id == K_WORD_VEC_POP || id == K_WORD_MAP_GET_OR {
         return capture_result(types.element, name);
     }
     return builtin_result(id);
@@ -179,60 +194,44 @@ fn vector_access(site:i64,write:bool)->i64 {
     if write { return x64_indexed(KEY_st,8,0,2,0); }
     return x64_indexed(KEY_ld,0,0,2,0);
 }
-fn owner_fetch(level:i64, site:i64, table:bool, zero:bool)->i64 {
+fn owner_fetch(level:i64, site:i64, table:bool)->i64 {
     _ = move_word(1,temp_place(level),false);
     _ = move_word(2,temp_place(level+1),false);
     if !table { return vector_access(site,false); }
-    if !zero { return service_invoke(20,site); }
-    _ = x64_lit(0,0);
-    _ = move_word(8,0,false);
-    return service_invoke(21,site);
+    return service_invoke(20,site);
 }
 fn owner_read(slot:i64, level:i64)->i64 {
     let site:i64 = here() + 1;
     let types:OwnerTypes = owner_types(slot);
     let status:i64 = owner_index(slot,level,types.key);
     if status < 0 { return status; }
-    _ = owner_fetch(level,site,types.table,false);
+    _ = owner_fetch(level,site,types.table);
     return capture_result(types.element,site);
 }
 
-// Vector += appends a single typed element. A map's indexed compound
-// update uses zero for an absent integer entry. Plain reads still trap.
 fn owner_update(slot:i64, name:i64)->i64 {
     let types:OwnerTypes = owner_types(slot);
     let site:i64 = here() + 1;
-    if tk(site) == 264 && !types.table {
-        _ = put(C_TOKEN_CURSOR,name + 2);
-        let actual:i64 = checked_operand(types.element,0,0);
-        if actual < 0 { return actual; }
-        if !terminator() { return missing(); }
-        _ = move_word(2,0,false);
-        _ = move_word(1,local_place(slot),true);
-        _ = service_invoke(16,site);
-        return 0;
-    }
     if tk(site) != 91 { return fail_at(334,name); }
     let status:i64 = owner_index(slot,0,types.key);
     if status < 0 { return status; }
     if kind() == 46 {
-        _ = owner_fetch(0,site,types.table,false);
+        _ = owner_fetch(0,site,types.table);
         return edit_field(types.element,2,site,types.table);
     }
-    let op:i64 = member_update(types.element);
-    if op < 0 { return op; }
-    if op != 0 { _ = owner_fetch(0,site,types.table,true); }
-    let value:i64 = store_operand(op,types.element,3);
+    let value:i64 = store_operand(types.element,2);
     if value < 0 { return value; }
     _ = move_word(8,0,false);
     _ = move_word(1,temp_place(0),false);
     _ = move_word(2,temp_place(1),false);
     if types.table {
         _ = service_invoke(23,site);
-    } else if scalar_type(types.element) {
-        _ = vector_access(site,true);
     } else {
-        _ = service_invoke(17,site);
+        if scalar_type(types.element) {
+            _ = vector_access(site,true);
+        } else {
+            _ = service_invoke(17,site);
+        }
     }
     return 0;
 }
@@ -245,28 +244,15 @@ fn argument_fits(want:i64,actual:i64)->bool {
     if want == K_READ_BYTES { return byte_slice(actual); }
     return want == actual;
 }
-// Match every component, including the separators. Short keys are the
-// same byte-exact ASCII names used by the machine and GIR readers.
 fn byte_builtin(name:i64)->i64 {
     if obj_key(name) == KEY_bytes { return K_BYTES_NEW; }
+    if word_is(name,K_WORD_BYTES_TEXT) { return K_BYTES_TEXT; }
+    let file:i64 = word_range(name,K_WORD_READ_BYTES,K_WORD_WRITE_BYTES);
+    if file >= 0 { return K_FILE_BYTES+file-K_WORD_READ_BYTES; }
     let start:i64 = pos(name);
     let end:i64 = token_end(name);
-    if end-start <= 8 { return 0; }
-    let head:i64 = ascii_key(start,start+4);
-    let tail:i64 = ascii_key(start+4,end);
-    if head == KEY_read && tail == KEY__bytes { return K_FILE_BYTES; }
-    if head == KEY_byte && tail == KEY__slice { return K_BYTES_SLICE; }
-    if end-start == 10 && ascii_key(start,start+5) == KEY_bytes &&
-       ascii_key(start+5,end) == KEY__text { return K_BYTES_TEXT; }
-    if end-start == 11 && ascii_key(start+5,end) == KEY__bytes {
-        let prefix:i64 = ascii_key(start,start+5);
-        if prefix == KEY_stdin { return K_STDIN_BYTES; }
-        if prefix == KEY_write { return K_WRITE_BYTES; }
-    }
-    if end-start == 15 && ascii_key(start,start+5) == KEY_write &&
-       ascii_key(start+5,end-4) == KEY__bytes && ascii_key(end-4,end) == KEY__new {
-        return K_FILE_BYTES_NEW;
-    }
+    if end-start == 10 && ascii_key(start,start+4) == KEY_byte &&
+       ascii_key(start+4,end) == KEY__slice { return K_BYTES_SLICE; }
     return 0;
 }
 
@@ -330,7 +316,7 @@ fn byte_store(slot:i64,name:i64)->i64 {
     if !take(61) { return missing(); }
     let ty:i64 = checked_operand(1,2,0);
     if ty < 0 { return ty; }
-    if !terminator() { return missing(); }
+    if !take(59) { return missing(); }
     _ = move_word(8,0,false);
     _ = move_word(1,temp_place(0),false);
     _ = move_word(2,temp_place(1),false);

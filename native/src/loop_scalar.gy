@@ -197,9 +197,11 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
 fn loop_compare(q:IRInst,out:i64)->i64 {
     let a:i64 = loop_operand(q.left,0);
     if q.op == IR_NOT { _ = x64_rr(133,a,a); }
-    else if ir_place(q.right) == IR_IMMEDIATE && x64_wide(ir_node(q.right).data) {
-        _ = x64_alu(7,a,ir_node(q.right).data);
-    } else { _ = x64_rr(57,a,loop_operand(q.right,10)); }
+    else {
+        if ir_place(q.right) == IR_IMMEDIATE && x64_wide(ir_node(q.right).data) {
+            _ = x64_alu(7,a,ir_node(q.right).data);
+        } else { _ = x64_rr(57,a,loop_operand(q.right,10)); }
+    }
     if out == LOOP_FLAGS { return 0; }
     _ = x64_boolean(q.op);
     return loop_move(out,0,0);
@@ -294,12 +296,18 @@ fn loop_step(i:i64,q:IRInst,h:LoopHeader)->i64 {
     if loop_edge(q.op) {
         _ = put(row+1,loop_jump_code(q,q.op == IR_BR));
         _ = put(row+2,q.data);
-    } else if q.op == IR_RETURN {
-        if q.left != 0 { _ = loop_move(0,ir_place(q.left),ir_node(q.left).data); }
-        _ = finish_return();
-    } else if q.op == IR_CALL { return loop_kernel(q,ir_info(i).site); }
-    else if byte_slice(q.ty) { _ = view_inst(i,q,h); }
-    else if loop_word(q.ty) && (loop_flags(i) & LOOP_PREHEADER) == 0 { _ = scalar_inst(i); }
+    } else {
+        if q.op == IR_RETURN {
+            if q.left != 0 { _ = loop_move(0,ir_place(q.left),ir_node(q.left).data); }
+            _ = finish_return();
+        } else {
+            if q.op == IR_CALL { return loop_kernel(q,ir_info(i).site); }
+            else {
+                if byte_slice(q.ty) { _ = view_inst(i,q,h); }
+                else { if loop_word(q.ty) && (loop_flags(i) & LOOP_PREHEADER) == 0 { _ = scalar_inst(i); }
+                }
+            }
+        } }
     return 0;
 }
 fn loop_body_code(h:LoopHeader)->i64 {
@@ -353,7 +361,7 @@ fn loop_body_code(h:LoopHeader)->i64 {
             if dest > 0 && ir_node(dest).op == IR_JMP { dest = ir_node(dest).data; }
             var target:i64 = latch;
             if dest == LOOP_BREAK { target = pc(); }
-            else if dest > 0 { target = get(ir_batch(dest)); }
+            else { if dest > 0 { target = get(ir_batch(dest)); } }
             _ = fix(get(row+1),target);
         }
         i = i+1;

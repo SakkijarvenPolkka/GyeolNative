@@ -1,14 +1,11 @@
-"""A/B against db9ebfc and adversarial name resolution / inference permutations."""
+"""Name resolution, declared result compatibility and diagnostic ordering."""
 from itertools import permutations
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import argparse,json,sys
+import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import root,cc,host,suffix,invoke
-ap=argparse.ArgumentParser()
-ap.add_argument('--baseline',type=Path)
-base=ap.parse_args().baseline
-if base: cc=base.resolve()
+
 n=0
 
 def call(*args,code=0,program=False):
@@ -48,34 +45,26 @@ def piece(src,d):
     return src.encode()[d['span']['start']:d['span']['end']].decode()
 
 decl='struct str_concat { a:str, b:str }\n'
-loop='''fn main() {
-    var s = ""
+loop='''fn main()->unit {
+    var s = "";
     for i in 0..3 {
-        s = str_concat(s, "x")
+        s = str_concat(s, "x");
     }
-    print(s)
+    print(s);
 }
 '''
 inert=loop.replace('s = str_concat','let unused=0; s = str_concat')
-intro='fn main(){let n:i64=ree(); n}\n'
-ref='fn ref()=42\n'
-bad=['fn one()->i64{return false;}\n','fn two()=bad\n','fn main()->i64{return missing;}\n']
+intro='fn main()->i64{let n:i64=ree(); return n;}\n'
+ref='fn ref()->i64 { return 42; }\n'
+bad=['fn one()->i64{return false;}\n','fn two()->i64 { return bad; }\n','fn main()->i64{return missing;}\n']
 with TemporaryDirectory(prefix='review-',dir=root/'build') as folder:
     work=Path(folder)
     assert compile_one(intro.replace('ree','ref')+ref)=='42\n'
     ordinary=compile_one(decl+inert,'S305')
     assert ordinary['expected']=='str' and ordinary['actual']=='str_concat'
-    if base:
-        assert compile_one(decl+loop)=='xxx\n'
-        assert check(intro+ref,True)[0]['suggestions'][0]['compatible'] is False
-        groups=[[d.get('symbol') for d in check(''.join(perm),True)]
-                for perm in [bad,[bad[1],bad[0],bad[2]]]]
-        assert groups==[['bad'],['bad','one']],groups
-        print(json.dumps(dict(host=host,passed=n,baseline='db9ebfc',missedTypeError=True,
-                              wrongCompatibility=True,omittedBodies=groups)))
-        raise SystemExit(0)
-    for body in [loop,inert,loop.replace('var s = ""','var s:str = "";'),
-                 loop.replace('fn main()', 'fn main()->unit').replace('"x")','"x");'),
+
+    for body in [loop,inert,loop.replace('var s = ""','var s:str = ""'),
+                 loop.replace('0..3','0..(1+2)'),
                  loop.replace('0..3','0..0'),loop.replace('str_concat(s, "x")','(str_concat(s,"x"))')]:
         src=decl+body
         diags=[check(src),*check(src,True),compile_one(src,'S305')]
@@ -88,18 +77,18 @@ with TemporaryDirectory(prefix='review-',dir=root/'build') as folder:
     assert compile_one(loop)=='xxx\n'
     assert compile_one('fn str_concat(a:str,b:str)->str{return b;}'+loop)=='x\n'
     assert compile_one([loop,'module other;fn str_concat(a:str,b:str)->str{return b;}'])=='xxx\n'
-    assert compile_one(decl+'fn main(){let v=str_concat("a","b");print(v.a);print(v.b);}')=='a\nb\n'
-    compile_one('struct str_slice{a:str,b:i64,c:i64}fn main(){byte_len(str_slice("abc",0,1))}','S305')
-    compile_one('struct print{x:i64}fn main(){print(1);}','S317')
-    compile_one('fn print(x:i64)=x\nfn main(){print(1);}','S317')
-    assert compile_one('struct print{x:i64}fn mk(){print(7)}fn main(){mk().x}')=='7\n'
-    assert compile_one('fn array_replace(a:[i64;2],i:i64,v:i64)=[4,5]\nfn main(){var xs=[1,2];xs=array_replace(xs,1,9);xs[0]*10+xs[1]}')=='45\n'
+    assert compile_one(decl+'fn main()->unit{let v=str_concat("a","b");print(v.a);print(v.b);}')=='a\nb\n'
+    compile_one('struct str_slice{a:str,b:i64,c:i64}fn main()->i64{return byte_len(str_slice("abc",0,1));}','S305')
+    compile_one('struct print{x:i64}fn main()->unit{print(1);}','S317')
+    compile_one('fn print(x:i64)->i64 { return x; }\nfn main()->unit{print(1);}','S317')
+    assert compile_one('struct print{x:i64}fn mk()->print{return print(7);}fn main()->i64{return mk().x;}')=='7\n'
+    assert compile_one('fn array_replace(a:[i64;2],i:i64,v:i64)->[i64;2] { return [4,5]; }\nfn main()->i64{var xs=[1,2];xs=array_replace(xs,1,9);return xs[0]*10+xs[1];}')=='45\n'
     for suffix_code,fit in [
-        (ref,True),('fn ref()=false\n',False),('fn ref()="bad"\n',False),
-        ('fn ref()=other()\nfn other()=42\n',True),
-        ('fn ref()=codepoint_count(str_concat("a","b"))\n',True),
-        ('fn ref()=bad\n',None),('fn ref()=ref()\n',None),
-        ('fn ref()=f()\nfn f()=missing\n',None),('fn ref()=42\nfn other()=broken\n',True)]:
+        (ref,True),('fn ref()->bool { return false; }\n',False),('fn ref()->str { return "bad"; }\n',False),
+        ('fn ref()->i64 { return other(); }\nfn other()->i64 { return 42; }\n',True),
+        ('fn ref()->i64 { return codepoint_count(str_concat("a","b")); }\n',True),
+        ('fn ref()->i64 { return bad; }\n',True),('fn ref()->i64 { return ref(); }\n',True),
+        ('fn ref()->i64 { return f(); }\nfn f()->i64 { return missing; }\n',True),('fn ref()->i64 { return 42; }\nfn other()->i64 { return broken; }\n',True)]:
         for src in [intro+suffix_code,suffix_code+intro]:
             for d in [check(src),check(src,True)[0],compile_one(src,'S306')]:
                 assert d['symbol']=='ree' and d['expected']=='i64' and piece(src,d)=='ree',d
@@ -109,16 +98,16 @@ with TemporaryDirectory(prefix='review-',dir=root/'build') as folder:
         ds=check(src,True)
         assert len(ds)==3 and sorted((d['code'],piece(src,d)) for d in ds)==[
             ('S303','bad'),('S303','missing'),('S305','false')],ds
-    for fn in ['fn ref()=42\n','fn ref()=false\n']:
-        d=check(['import lib;fn main(){let n:i64=lib.ree(); n}','module lib;'+fn],True)[0]
+    for fn in ['fn ref()->i64 { return 42; }\n','fn ref()->bool { return false; }\n']:
+        d=check(['import lib;fn main()->i64{let n:i64=lib.ree(); return n;}','module lib;'+fn],True)[0]
         assert d['symbol']=='ree' and d['suggestions'][0]['compatible']==('42' in fn),d
-    src='fn a()->i64{return false;}\nfn b(){let s:i64=bad;let t:bool=3;return 1;}\nfn main()->unit{assert(2);}'
+    src='fn a()->i64{return false;}\nfn b()->i64{let s:i64=bad;let t:bool=3;return 1;}\nfn main()->unit{assert(2);}'
     ds=check(src,True)
     assert sorted(piece(src,d) for d in ds)==['2','3','bad','false'],ds
-    src='fn one()->i64{return false;}\nfn main(){badfn()}\nfn badfn(){let x=unknown; x}'
+    src='fn one()->i64{return false;}\nfn main()->i64{return badfn();}\nfn badfn()->i64{let x=unknown; return x;}'
     ds=check(src,True)
     assert sorted(piece(src,d) for d in ds)==['false','unknown'],ds
-    many=''.join('fn f%d()=unbound%d\n'%(i,i) for i in range(400))+'fn main()->unit{}'
+    many=''.join('fn f%d()->i64{return unbound%d;}\n'%(i,i) for i in range(400))+'fn main()->unit{}'
     ds=check(many,True)
     assert len(ds)==16 and len({d['offset'] for d in ds})==16,ds
-    print(json.dumps(dict(host=host,passed=n,constructorRejected=True,orders=6,unresolvedFit=None)))
+    print(json.dumps(dict(host=host,passed=n,constructorRejected=True,orders=6,declaredFit=True)))

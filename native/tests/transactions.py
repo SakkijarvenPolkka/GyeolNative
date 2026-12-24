@@ -40,7 +40,9 @@ with TemporaryDirectory(prefix='transactions-',dir=root/'build') as folder:
     assert [v['name'] for v in q['callers']]==['main']
     assert len(command('test')['tests'])==4
     assert not state.exists()
-    good='= amount + -discount;'
+    good='{return amount + -discount;}'
+    invalid=replace(rev,'= amount - discount;','--dry-run',code=1)
+    assert 'function block' in invalid['reason'] and target.read_bytes()==original and not state.exists()
     trial=replace(rev,good,'--dry-run')
     assert not trial['applied'] and trial['baseline']['verified'] and trial['candidate']['verified']
     assert target.read_bytes()==original and not state.exists()
@@ -53,7 +55,7 @@ with TemporaryDirectory(prefix='transactions-',dir=root/'build') as folder:
     assert d['comparison']['bothBuilt'] and d['comparison']['regressed']
     assert d['comparison']['changed'] and d['comparison']['imageChanged']
     assert command('resume')['failures'][0]['status']=='rejected'
-    d=replace(rev,'{return amount-discount;}fn intruder()=42;','--apply',code=1)
+    d=replace(rev,'{return amount-discount;}fn intruder()->i64 { return 42; }','--apply',code=1)
     assert not d['candidate']['tests'] and 'interface' in d['candidate']['reason']
     assert target.read_bytes()==original
     changed=replace(rev,good,'--apply')
@@ -112,8 +114,7 @@ with TemporaryDirectory(prefix='transactions-',dir=root/'build') as folder:
     assert source.read_bytes()==field.replace(b'.ree',b'.red')
     # Both missing names must be corrected together. Replacing the first
     # with a longer token must not invalidate the second UTF-8 byte range.
-    broken=('\ufeff// 작업 🌱\r\nfn main()->i64{let amount=40;let fee=2;'
-            'var x=0;x=amont;x+=feee;return x;}').encode()
+    broken=('\ufeff// 작업 🌱\r\nfn main()->i64{let amount=40;let fee=2;var x=0;x=amont;x=x+feee;return x;}').encode()
     source.write_bytes(broken)
     d=command('fix','--dry-run')
     assert [p['replacement'] for p in d['patches']]==['amount','fee'],d

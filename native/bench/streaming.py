@@ -19,34 +19,34 @@ env={'PATH':''}
 if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
 # All programs use ordinary language operations. No ownership annotations.
 # Every row includes LF. The header and final sentinel are outside row totals.
-status='''fn main(n:i64) {
-    let first=read_line()
-    let kept=str_slice(first,0,codepoint_count(first))
-    var errors=0
-    var total=0
+status='''fn main(n:i64)->i64 {
+    let first=read_line();
+    let kept=str_slice(first,0,codepoint_count(first));
+    var errors=0;
+    var total=0;
     for i in 0..n {
-        let row=read_line()
-        let size=byte_len(row)
-        assert(size>0)
-        if str_slice(row,15,18)=="500" {errors+=1}
-        total+=size
+        let row=read_line();
+        let size=byte_len(row);
+        assert(size>0);
+        if str_slice(row,15,18)=="500" {errors=errors+1;}
+        total=total+size;
     }
-    let final=read_line()
-    write(kept)
-    write(final)
-    print(errors)
-    total
+    let final=read_line();
+    write(kept);
+    write(final);
+    print(errors);
+    return total;
 }'''
-wide='''fn main() {
-    var total=0
+wide='''fn main()->i64 {
+    var total=0;
     while true {
-        let row=read_line()
-        if byte_len(row)==0 {break}
-        let word=str_slice(row,18,23)
-        assert(word=="abc결🌱")
-        total+=byte_len(word)
+        let row=read_line();
+        if byte_len(row)==0 {break;}
+        let word=str_slice(row,18,23);
+        assert(word=="abc결🌱");
+        total=total+byte_len(word);
     }
-    total
+    return total;
 }'''
 ascii_pair=b'2026-12-20,GET,200,10\n2026-12-20,GET,500,100\n'
 unicode_pair=('결'*18+'abc결🌱\n'+'🌱'*18+'abc결🌱\n').encode()

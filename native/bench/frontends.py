@@ -12,10 +12,10 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from tokens import cc, root, host, suffix, invoke, vocabulary, encode
 
 # Use the same names, algorithm, line breaks and statement delimiters.
-# Gyeol may use its own compound assignments and range loops. Each input
+# Gyeol uses counted loops when both bounds are evaluated once. Each input
 # has an expected integer that is independent of either executable.
 def examples():
-    yield 'gcd', """fn main(a:i64,b:i64) {
+    yield 'gcd', """fn main(a:i64,b:i64)->i64 {
     var x=a; var y=b;
     while y!=0 {
         let r=x%y;
@@ -32,14 +32,14 @@ def examples():
     return x;
 }
 """, [((0,0),0),((60,0),60),((0,49),49),((99,78),3),((414,662),2),((48,18),6)]
-    yield 'sieve', """fn main(n:i64) {
+    yield 'sieve', """fn main(n:i64)->i64 {
     let crossed=bytes(n+1);
     var count=0;
     for p in 2..n+1 {
         if crossed[p]==0 {
-            count+=1;
+            count=count+1;
             var j=p*p;
-            while j<=n { crossed[j]=1; j+=p; }
+            while j<=n { crossed[j]=1; j=j+p; }
         }
     }
     return count;
@@ -59,12 +59,12 @@ def examples():
     return count;
 }
 """, [((n,),k) for n,k in [(0,0),(1,0),(2,1),(10,4),(97,25),(1000,168),(10000,1229)]]
-    yield 'collatz', """fn main(n:i64) {
+    yield 'collatz', """fn main(n:i64)->i64 {
     var x=n; var steps=0;
     while x>1 {
-        if x%2==0 { x/=2; }
+        if x%2==0 { x=x/2; }
         else { x=3*x+1; }
-        steps+=1;
+        steps=steps+1;
     }
     return steps;
 }
@@ -78,13 +78,13 @@ def examples():
     return steps;
 }
 """, [((n,),k) for n,k in [(1,0),(2,1),(3,7),(6,8),(27,111),(97,118)]]
-    yield 'longest-run', """fn main(n:i64) {
+    yield 'longest-run', """fn main(n:i64)->i64 {
     var x=n; var run=0; var best=0;
     while x>0 {
-        if x%2==1 { run+=1; }
+        if x%2==1 { run=run+1; }
         else { run=0; }
         if run>best { best=run; }
-        x/=2;
+        x=x/2;
     }
     return best;
 }
@@ -99,7 +99,7 @@ def examples():
     return best;
 }
 """, [((n,),k) for n,k in [(0,0),(1,1),(5,1),(15,4),(29,3),(127,7),(2**63-1,63)]]
-    yield 'leap-year', """fn main(y:i64) {
+    yield 'leap-year', """fn main(y:i64)->i64 {
     if y%400==0 || y%4==0 && y%100!=0 { return 1; }
     return 0;
 }
@@ -118,7 +118,7 @@ fn distance(a:i64,b:i64)->i64 {
     return max(d,-d);
 }
 
-fn main(word:i64) {
+fn main(word:i64)->i64 {
     if word < 0 { return -1; }
     var rest = word;
     var best = 0;

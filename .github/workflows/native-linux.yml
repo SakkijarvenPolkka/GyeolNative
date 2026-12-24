@@ -1,7 +1,7 @@
 name: Gyeol native Linux x64
 on:
   push:
-    branches: [native-next, preview29-native]
+    branches: [native-next, preview30-native]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -48,21 +48,27 @@ jobs:
           ref: f420e85eed9223ae01ab482e6c97eb7309af7aec
           path: stable
           persist-credentials: false
-      - name: Bootstrap Preview 29 from both released Preview 28 binaries
+      - name: Get the pinned sources for historical syntax controls
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
+          path: controls
+          persist-credentials: false
+      - name: Bootstrap Preview 30 from both released Preview 29 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.28-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.29-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.28-dev/$rel.zip" -o "$t/prev.zip"
-          echo '79bdb4983bc0472433a4d0d76317d95e503c0b1fb2fcbd548b75e13d11131bfe  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/$rel.zip" -o "$t/prev.zip"
+          echo '7c9276a58770a58fd859b9607e96f9521a8c0f2d3ec2f0e18e0e486712868669  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '0f8c35dfc115fc18a75422845e9087bdfb92638e47d109174087e5e5245a8117  build/prev' | sha256sum --check
-          echo '4d2dad7e736da603e87e99fdd465da5a130504515120a30c6d1ae153697baa71  build/prev-seed' | sha256sum --check
+          echo '5eebea7494208934b1a3723a6a47105de48949f1f6367b07d05d08228aabd6eb  build/prev' | sha256sum --check
+          echo 'c8e796705f5488e0fcb645d489f22aa24d6cde3a9f9aec8a1b346150b7326044  build/prev-seed' | sha256sum --check
           # Each released issuer reaches its fixed point on its first build.
           env -i build/prev rebuild -o build/gyeol-linux-x64
           env -i build/gyeol-linux-x64 rebuild -o "$t/full2"
@@ -136,14 +142,18 @@ jobs:
           do
             python3 -I -B -S "../$tree/native/bootstrap/assemble.py" linux
           done
-      - name: Run regressions, defect replays, portable archives and rebuilds
+      - name: Replay historical syntax only in its original source tree
         run: |
-          python3 -I -B -S tests/run.py \
-            --pre-fix "$GITHUB_WORKSPACE/baseline/native/build/gyeol-linux-x64" \
-            --stable "$GITHUB_WORKSPACE/stable/native/build/gyeol-linux-x64" \
-            --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64" \
-            --review "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" \
-            --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
+          tools="$GITHUB_WORKSPACE/controls/native"
+          mkdir -p "$tools/build"
+          install -m 755 build/prev "$tools/build/gyeol-linux-x64"
+          cd "$tools"
+          python3 -I -B -S tests/targets.py --stable "$GITHUB_WORKSPACE/stable/native/build/gyeol-linux-x64"
+          python3 -I -B -S tests/targets.py --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64"
+          python3 -I -B -S tests/review.py --baseline "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64"
+          python3 -I -B -S bench/replay.py --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
+      - name: Run regressions, matched sources, portable archives and rebuilds
+        run: python3 -I -B -S tests/run.py --pre-fix "$GITHUB_WORKSPACE/baseline/native/build/gyeol-linux-x64" --peer build/prev
       - name: Compare checked IR, allocator, divisor, inline and builder controls
         run: python3 -I -B -S bench/backend.py --stable "$GITHUB_WORKSPACE/stable/native/build/gyeol-linux-x64" --repeat 21
       - name: Check stream retention, text reuse and the old R014 failure

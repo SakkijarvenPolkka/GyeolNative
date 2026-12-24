@@ -26,11 +26,16 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
     assert all(spec[k]==v for k,v in caps.items())
     lib=json.loads(invoke(cc,'stdlib','--json'))
     assert lib['intrinsics']==spec['intrinsics']
-    assert set(lib['files'])=={p.stem for p in (root/'stdlib').glob('*.gy')}
+    import re
+    expected={p.stem:re.findall(r'^fn ([^\n{]+)',p.read_text('utf8'),re.M) for p in (root/'stdlib').glob('*.gy')}
+    assert lib['files']==expected
     assert b'array_replace' in invoke(cc,'explain','array')
     guide=invoke(cc,'context','--budget','1000000')
     assert all(word in guide for word in (b'read_bytes',b'write_bytes_new',b'stdin_bytes()',b'write_bytes([]u8)',b'byte_slice',b'integerTable',
                                         b'mut vec[',b'bytes_text',b'eprint',b'exit(2)',b'max_instructions'))
+    assert 'compactExamples' not in spec
+    assert all(row.encode() in guide for row in spec['grammar']+spec['exportGrammar'])
+    assert all(item.encode() in guide for item in spec['intrinsics'])
     # Every topic must yield exactly one complete object and no trailing
     # padding, including message lengths that land on an alignment boundary.
     messages=(root/'host/program.gya').read_text('utf8')

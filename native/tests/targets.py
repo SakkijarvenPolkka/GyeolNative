@@ -7,10 +7,7 @@ root=Path(__file__).resolve().parents[1]
 build=root/'build'
 win=sys.platform=='win32'
 compiler=build/('gyeol.exe' if win else 'gyeol-linux-x64')
-previous=len(sys.argv)==3 and sys.argv[1]=='--previous'
-stable=len(sys.argv)==3 and sys.argv[1]=='--stable'
-if previous or stable: compiler=Path(sys.argv[2]).resolve()
-else: assert len(sys.argv)==1
+assert len(sys.argv)==1
 assert platform.machine().lower() in ('amd64','x86_64')
 assert win or sys.platform=='linux'
 TARGET='windows-x64' if win else 'linux-x64'
@@ -21,7 +18,7 @@ def check_elf(path,program=True):
     u=lambda at:struct.unpack_from('<H',b,at)[0]
     assert u(16)==3 and u(18)==62 and u(54)==56 and u(56)==(5 if program else 6)
     ph=[struct.unpack_from('<IIQQQQQQ',b,64+i*56) for i in range(u(56))]
-    flags=([4,5,4,6] if previous or stable else [4,5,6,4]) if program else [4,5,4,5,6]
+    flags=[4,5,6,4] if program else [4,5,4,5,6]
     assert [r[:2] for r in ph]==[(1,x) for x in flags]+[(0x6474e551,6)]
     end=0
     for _,flags,off,rva,_,filesz,memsz,align in ph[:-1]:
@@ -33,14 +30,11 @@ def check_elf(path,program=True):
         first,argc,text,unit,timed=struct.unpack_from('<5I',b,512)
         assert first%32==0 and argc<=4 and max(text,unit,timed)<=1
         assert b[32768+first:32768+first+9]==bytes.fromhex('535657415441554156')
-        if previous or stable:
-            assert ph[2][5]==24576 and ph[3][5]==0
-        else:
-            # Zero-fill workspace precedes the read-only literal suffix.
-            work,literals=ph[2:4]
-            assert work[5]==0 and work[6]>0 and work[2]==literals[2]
-            assert literals[5]==literals[6]>=4096 and literals[5]%4096==0
-            assert literals[2]+literals[5]==len(b)
+        # Zero-fill workspace precedes the read-only literal suffix.
+        work,literals=ph[2:4]
+        assert work[5]==0 and work[6]>0 and work[2]==literals[2]
+        assert literals[5]==literals[6]>=4096 and literals[5]%4096==0
+        assert literals[2]+literals[5]==len(b)
 def check_pe(path):
     b=path.read_bytes()
     assert b[:2]==b'MZ' and b[128:134]==b'PE\0\0d\x86' and b[152:154]==b'\x0b\x02'
@@ -151,15 +145,14 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
     work=Path(folder)
     check_elf(build/'gyeol-linux-x64',False)
     print('Host',TARGET,'compiler',digest(compiler),flush=True)
-    assert run(compiler,'--version').stdout.strip()==(b'0.2.0-preview.14' if previous else b'0.2.0-preview.15' if stable else b'0.2.0-preview.29-dev')
+    assert run(compiler,'--version').stdout.strip()==b'0.2.0-preview.30-dev'
     assert cc('explain','S305')['code']=='S305'
     assert cc('unknown',code=1)['code']=='S500'
     hashes={}
     for name,(libs,args,source,want) in cases.items():
         print('Example',name,flush=True)
         units=[root/'examples'/(name+'.gy')]+[root/'stdlib'/(n+'.gy') for n in libs]
-        if previous or stable:
-            units=[root/'tests'/'preview15-json.gy' if u.name=='json.gy' else u for u in units]
+
         cc('check-many' if libs else 'check',*units)
         for timed in (False,True):
             for system in ['linux-x64','windows-x64']:
@@ -177,9 +170,8 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
                     if timed:
                         assert data.startswith(lines) and re.fullmatch(rb'\d+ [1-9]\d*\n',data[len(lines):]),(name,data)
                     else: assert data==lines,(name,data,lines)
-                    if name=='expressions' and not (timed or previous or stable):
-                        # Coalescing a compound assignment must keep the rhs array
-                        # read and signed division semantics on both host ABIs.
+                    if name=='expressions' and not timed:
+                        # Preserve indexed reads and signed division on both host ABIs.
                         rows=[(i,i%31-17,1+i%33) for i in range(10000)]
                         inputs=''.join(f'{v}*({k})-(-8/{d})\n' for v,k,d in rows)
                         expected=[str(v*k+8//d).encode() for v,k,d in rows]
@@ -192,30 +184,11 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
         out=work/(name+'.exe'); cc('build',src,'-o',out)
         assert cc('build',src,'-o',out,code=1)['code']=='S503'
         return out
-    legacy=json.loads((root/'tests'/'preview14-hashes.json').read_bytes())
     reference=json.loads((root/'tests'/'target-hashes.json').read_bytes())
-    prior=json.loads((root/'tests'/'preview15-hashes.json').read_bytes())
-    assert legacy.keys()==prior.keys()==reference.keys() and len(legacy)==40
-    assert {n for n in prior if legacy[n]!=prior[n]}=={
-        stem+flag+ext for stem in ('ledger','total','select','expressions','linebytes')
-        for flag in ('','-time') for ext in ('.elf','.exe')}
-    if stable: reference=prior
-    if previous: reference=legacy
+    assert len(reference)==len(cases)*4
     assert hashes==reference,[(k,v,reference.get(k)) for k,v in hashes.items() if reference.get(k)!=v]
     print('Cross-host parity: all',len(hashes),'images match the reference bytes',flush=True)
-    if stable:
-        print(json.dumps(dict(previous='f420e85',host=TARGET,passed=tests,programs=len(hashes))))
-        sys.exit(0)
-    if previous:
-        # Older lookup preferred whichever equally close declaration was last.
-        choices=[]
-        for first,second in [('red','ref'),('ref','red')]:
-            code='fn main()->i64{let %s:i64=42;let %s:i64=7;return ree;}'%(first,second)
-            error=cc('check',source('ambiguous',code),'--json',code=1)
-            assert error['code']=='S303' and error['suggestions']==[second],error
-            choices.append(error['suggestions'])
-        print(json.dumps(dict(previous='24849fc',host=TARGET,passed=tests,programs=len(hashes),choices=choices)))
-        sys.exit(0)
+
     print('Contract tests',flush=True)
     wrong=source('wrong','fn main()->i64 {\n    return "str";\n}')
     wrong1=cc('check',wrong,code=1)

@@ -79,6 +79,50 @@ fn result_name() -> i64 {
     return type_name();
 }
 
+fn read_formals(base:i64,id:i64)->i64 {
+    _ = put(borrow_regions(base),0);
+    var count:i64 = 0;
+    if kind() == 41 { return 0; }
+    var more:bool = true;
+    while more {
+        let param:i64 = here();
+        if id == 0 && count == 4 { return fail_at(308, get(base)); }
+        if !take(1) || !take(58) { return missing(); }
+        let start:i64 = here();
+        var ty:i64 = 0;
+        if get(base+15) == 0 {
+            if word_is(start,K_WORD_MUT) && owner_kind(start+1) != 0 { _ = advance(); }
+            ty = owner_kind(here());
+            // Preserve ordinary record names that predate borrow types.
+            if start == here() && tk(start+1) != 91 && ty != 0 && nominal(start) != 0 { ty = 0; }
+        }
+        if ty == 0 {
+            ty = module_type(get(base+15));
+            if ty < 0 { return ty; }
+        } else {
+            let site:i64 = here();
+            _ = advance();
+            let status:i64 = owner_parameter(base,ty,site,start);
+            if status < 0 { return status; }
+        }
+        if id == 0 {
+            if ty != 1 && ty != 3 { return fail_at(308, get(base)); }
+            if count > 0 && ty != get(base + 5) { return fail_at(308, get(base)); }
+            if ty == 3 {
+                _ = put(C_TEXT_ENTRY, 1);
+                if count > 0 { _ = put(C_IMAGE_LAYOUT, 1); }
+            }
+        }
+        let pair:i64 = formal(base,count);
+        _ = put(pair,param);
+        _ = put(pair+1,ty);
+        if owner_type(ty) { _ = put(auxiliary(param),start); }
+        count = count + 1;
+        more = take(44);
+    }
+    return count;
+}
+
 fn collect() -> i64 {
     var next: i64 = 1;
     while another_function() {
@@ -134,19 +178,15 @@ fn collect() -> i64 {
         if count < 0 { return count; }
         _ = put(base + 1, count);
         if !take(41) { return missing(); }
-        var result_type:i64 = 8192;
-        if take(256) {
-            if contract != 0 { result_type = module_type(contract); }
-            else { result_type = result_name(); }
-            if result_type < 0 { return result_type; }
-        } else {
-            if kind() != 123 && kind() != 61 { return missing(); }
-            _ = put(C_INFER_RESULTS, 1);
-        }
+        if !take(256) { return fail_at(333,here()); }
+        var result_type:i64 = 0;
+        if contract != 0 { result_type = module_type(contract); }
+        else { result_type = result_name(); }
+        if result_type < 0 { return result_type; }
         if byte_slice(result_type) { return fail_at(334,name); }
         if id == 0 {
             if result_type == 0 { _ = put(C_UNIT_ENTRY, 1); }
-            if result_type != 8192 && result_type > 1 { return fail_at(308, name); }
+            if result_type > 1 { return fail_at(308, name); }
         }
         _ = put(base + 2, result_type);
         _ = put(base + 3, here());
@@ -154,35 +194,26 @@ fn collect() -> i64 {
             let accepted:i64 = tail_signature(id,tail_site,contract);
             if accepted < 0 { return accepted; }
         }
-        if kind() == 61 {
-            if contract != 0 { return fail_at(324, contract); }
-            let stop:i64 = equation_end(name);
-            if stop < 0 { return stop; }
-            _ = put(C_TOKEN_CURSOR, stop);
-            _ = put(metadata(id) + 3, 1);
+        if !take(123) { return missing(); }
+        if kernel_mode(here()) != 0 || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
+            let registered:i64 = module_kernel(id);
+            if registered < 0 { return registered; }
+            if result_type >= 4 && result_type != K_BYTE_STATUS {
+                _ = put(C_HAS_FRAME_STORAGE, 1);
+            }
         } else {
-            if !take(123) { return missing(); }
-            if kernel_mode(here()) != 0 || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
-                if result_type == 8192 { return fail_at(333, name); }
-                let registered:i64 = module_kernel(id);
-                if registered < 0 { return registered; }
-                if result_type >= 4 && result_type != K_BYTE_STATUS {
-                    _ = put(C_HAS_FRAME_STORAGE, 1);
-                }
-            } else {
-                if contract != 0 { return fail_at(324, contract); }
-            }
-            if contract != 0 && get(C_UNIT_COUNT) != 0 && source_index(pos(contract)) != source_index(pos(name)) {
-                return fail_at(316, contract);
-            }
-            var level: i64 = 1;
-            while level != 0 {
-                if kind() == 0 { return missing(); }
-                if kind() == 123 { level = level + 1; }
-                if kind() == 125 { level = level - 1; }
-                if level > 48 { return fail_at(402, here()); }
-                _ = advance();
-            }
+            if contract != 0 { return fail_at(324, contract); }
+        }
+        if contract != 0 && get(C_UNIT_COUNT) != 0 && source_index(pos(contract)) != source_index(pos(name)) {
+            return fail_at(316, contract);
+        }
+        var level: i64 = 1;
+        while level != 0 {
+            if kind() == 0 { return missing(); }
+            if kind() == 123 { level = level + 1; }
+            if kind() == 125 { level = level - 1; }
+            if level > 48 { return fail_at(402, here()); }
+            _ = advance();
         }
         _ = put(base + 23, here() - 1);
         if get(C_UNIT_COUNT) != 0 && source_index(pos(declaration_start)) != source_index(pos(here() - 1)) {

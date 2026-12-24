@@ -13,7 +13,7 @@ def check(ok,why):
 
 def commands():
     info=invoke([cc,'context','--budget','2000'],work).stdout
-    for word in (b'@spec { result:',b'@machine_contract',b'contractFailure',b'check --export',b'proof FILE'):
+    for word in (b'@spec { range0:',b'result: add(',b'@machine_contract',b'contractFailure',b'check --export',b'proof FILE'):
         check(word in info,info[:500])
     for name in ('pcm_double','premultiply_rgba8','premultiply_rgba8_asm','premul_expr'):
         path=root/'examples'/(name+'.gy')
@@ -37,8 +37,8 @@ def commands():
 def stable_order():
     # A shared expression must never inherit its scheduling from a dead use.
     def body(left,right,dead):
-        return f"""@machine_contract {{ target:x86_64 max_bytes:320 max_branches:8 require_simd:true }}
-@spec {{ layout:u8x4 each:min(255,add(x,52)) }}
+        return f"""@spec {{ layout:u8x4 each:min(255,add(x,52)) }}
+@machine_contract {{ target:x86_64 max_bytes:320 max_branches:8 require_simd:true }}
 fn lift(data:*mut u8,n:usize)->i32 {{
     kernel u8x4 {{
         let p=widen(data);
@@ -153,7 +153,7 @@ fn prepare(p:[]mut u8,x:i64)->unit {
 fn verify(p:[]u8,x:i64,k:i64)->unit {
     for i in 0..20 {
         var v=(x+i*47)%256;
-        if i%4 != 3 { v+=k; if v>255 { v=255; } }
+        if i%4 != 3 { v=v+k; if v>255 { v=255; } }
         assert(p[i]==v);
     }
 }

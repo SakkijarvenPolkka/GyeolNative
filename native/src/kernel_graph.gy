@@ -59,9 +59,11 @@ fn ir_pure(ins:IRInst,site:i64)->i64 {
         if ins.op == IR_INVERT { value = -1; op = IR_XOR; }
         let lhs:i64 = kg_value(IRInst(IR_CONST,0,0,value,IR_I64),site);
         id = kg_value(IRInst(op,lhs,ins.left,0,IR_I64),site);
-    } else if ins.ty == IR_I64 && (ins.op == IR_CONST || sc_operator(ins.op)) {
-        id = kg_value(ins,site);
-    } else { id = fail_at(350,site); }
+    } else {
+        if ins.ty == IR_I64 && (ins.op == IR_CONST || sc_operator(ins.op)) {
+            id = kg_value(ins,site);
+        } else { id = fail_at(350,site); }
+    }
     if id < 0 {
         _ = put(C_IR_TRUNCATED,id);
         id = 0;

@@ -18,16 +18,7 @@ fn conditional() -> i64 {
     var done: i64 = 0;
     if yes == 0 { done = x64_branch(-1); }
     _ = fix(otherwise, pc());
-    var no:i64 = 0;
-    if take(303) {
-        let nesting:i64 = get(C_BLOCK_DEPTH);
-        if nesting >= 48 { return fail_at(402,here()-1); }
-        _ = put(C_BLOCK_DEPTH,nesting+1);
-        no = conditional();
-        _ = put(C_BLOCK_DEPTH,nesting);
-    } else {
-        no = block();
-    }
+    let no:i64 = block();
     if no < 0 { return no; }
     _ = ir_join(0,yes_end,no);
     if yes == 0 { _ = fix(done, pc()); }
@@ -75,20 +66,16 @@ fn declaration(mutable: i64) -> i64 {
     if !take(61) { return missing(); }
     let first: i64 = here();
     _ = put(C_INITIALIZER, first);
-    _ = put(C_MULTILINE_MINUS,0);
     _ = expect_at(first, ty);
     _ = put(C_FRESH_STORAGE, 0);
     _ = put(C_FRESH_VIEW,0);
     let value: i64 = expression(1, 0);
     _ = put(C_INITIALIZER, 0);
     if value < 0 { return value; }
-    if get(C_MULTILINE_MINUS) != 0 && kind() == 125 && get(C_BLOCK_DEPTH) == 1 {
-        return fail_at(338,get(C_MULTILINE_MINUS));
-    }
     if ty == 0 { ty = value; }
     if mutable != 0 && word_table(ty) { return fail_at(304,name); }
     if !argument_fits(ty,value) { return mismatch(first, ty, value, 0); }
-    if !terminator() { return missing(); }
+    if !take(59) { return missing(); }
     let slot: i64 = bind_local(name,ty,mutable,true);
     if slot < 0 { return slot; }
     _ = ir_bind(slot,name,mutable);
@@ -114,7 +101,7 @@ fn assignment() -> i64 {
             if value == 0 { return fail_at(317,name+2); }
             if byte_slice(value) && get(C_FRESH_VIEW) != 0 { _ = view_rewind(0); }
             _ = put(C_FRESH_VIEW,0);
-            if !terminator() { return missing(); }
+            if !take(59) { return missing(); }
             return 0;
         }
         if lookup_constant(name) >= 0 { return fail_at(304, name); }
@@ -146,7 +133,6 @@ fn assignment() -> i64 {
     }
     if ty == IR_I64 && slot < 7 && replay_binary(name,slot,0) { return 0; }
     _ = advance();
-    if kind() >= 264 && kind() <= 268 { return compound(slot,name); }
     if !take(61) { return missing(); }
     let first: i64 = here();
     _ = record_destination(name, slot, first);
@@ -156,7 +142,7 @@ fn assignment() -> i64 {
     _ = put(C_REPLACE_SITE, 0);
     _ = put(C_VECTOR_ASSIGNMENT, 0);
     if value < 0 { return value; }
-    if !terminator() { return missing(); }
+    if !take(59) { return missing(); }
     _ = ir_store(slot,name);
     if get(C_STORED_DIRECT) == 1 {
         _ = put(C_STORED_DIRECT, 0);
@@ -168,6 +154,42 @@ fn assignment() -> i64 {
     return 0;
 }
 
+fn return_value()->i64 {
+    let first:i64 = here();
+    let want:i64 = get(signature(get(C_ACTIVE_FN))+2);
+    var ty:i64 = 0;
+    if get(C_TAIL_ENABLED) != 0 { _ = put(C_TAIL_PENDING,first); }
+    if kind() != 59 {
+        if kind() == 125 { return missing(); }
+        if want == 0 { return fail_at(317, first); }
+        _ = expect_at(first,want);
+        ty = expression(1,0);
+        if ty < 0 { return ty; }
+        if byte_slice(ty) || word_table(ty) { return fail_at(334,first); }
+    }
+    if ty != want {
+        if ty == 0 { return fail_at(317,first); }
+        return mismatch(first,want,ty,0);
+    }
+    if !take(59) { return missing(); }
+    _ = ir_return(first,ty);
+    if get(C_TAIL_ENABLED) != 0 {
+        _ = put(C_TAIL_PENDING,0);
+        if get(C_TAIL_CALL) != 0 { return tail_transfer(); }
+    }
+    return finish_return();
+}
+
+// All direct returns, including scheduled side exits, restore the same
+// function checkpoints and jump to the same ABI epilogue with RAX live.
+fn finish_return()->i64 {
+    if get(C_TAIL_ENABLED) != 0 { _ = put(C_TAIL_BASES,get(C_TAIL_BASES)+1); }
+    _ = function_text_end();
+    _ = owner_checkpoint(false);
+    _ = fix(x64_branch(-1), get(C_RETURN_TARGET));
+    return 1;
+}
+
 fn statement() -> i64 {
     if take(303) { return conditional(); }
     if take(305) { return loop_block(); }
@@ -176,7 +198,7 @@ fn statement() -> i64 {
     if kind() == 1 {
         let name: i64 = here();
         let next: i64 = tk(name + 1);
-        if next == 59 || next == 125 || (next != 40 && boundary(name + 1)) {
+        if next == 59 {
             if word_is(name, 18) { return loop_jump(C_BREAK_HEAD); }
             if word_is(name, 19) { return loop_jump(C_CONTINUE_HEAD); }
         }
@@ -188,14 +210,12 @@ fn statement() -> i64 {
             }
         }
         if next == 1 && word_is(name, 20) { return range_loop(); }
-        if tail_value(name) { return return_value(true); }
         if next == 40 || (next == 46 && tk(name+3) == 40) { _ = ir_effect(name); }
         if next == 46 && tk(name + 3) == 40 { return qualified(0, 1); }
         if next == 40 { return call_statement(name); }
         return assignment();
     }
-    if take(306) { return return_value(false); }
-    if tail_value(here()) { return return_value(true); }
+    if take(306) { return return_value(); }
     return fail_at(203, here());
 }
 
@@ -229,7 +249,6 @@ fn block_contents()->i64 {
             if returns != 1 {
                 _ = put(C_SAVED_LOCALS, get(C_ACTIVE_LOCALS));
                 _ = put(C_SAVED_WORDS, get(C_FRAME_WORDS_USED));
-                _ = put(C_SAVED_RESULT, get(C_CURRENT_RESULT));
                 _ = put(C_STATEMENT_START, first + 1);
             }
         }
@@ -261,7 +280,6 @@ fn lower(id: i64) -> i64 {
     _ = put(C_TOKEN_CURSOR, get(base + 3));
     _ = put(C_ACTIVE_FN, id);
     _ = life_function(id);
-    _ = put(C_CURRENT_RESULT, get(base + 2));
     _ = put(C_BLOCK_DEPTH, 0);
     _ = put(C_STATEMENT_START, 0);
     _ = local_names(base);
@@ -303,29 +321,12 @@ fn lower(id: i64) -> i64 {
         i = i + 1;
     }
     _ = tail_begin(id);
-    var result:i64 = 0;
-    if get(metadata(id) + 3) != 0 {
-        _ = advance();
-        result = return_value(true);
-    } else {
-        if get(obj_meta(id)+OBJ_START) != 0 { return link_section(id,base); }
-        result = block();
-    }
+    if get(obj_meta(id)+OBJ_START) != 0 { return link_section(id,base); }
+    let result:i64 = block();
     if result < 0 { return result; }
     if get(C_TAIL_ENABLED) != 0 {
         if get(C_TAIL_SITES) == 0 || get(C_TAIL_BASES) == 0 { return fail_at(340,get(base)); }
         _ = put(tail_info(id)+1,get(C_TAIL_SITES));
-    }
-    if pending(base) {
-        var inferred:i64 = get(C_CURRENT_RESULT);
-        if inferred == 8192 { inferred = 0; }
-        if inferred != 0 && result == 0 { return fail_at(309, get(base)); }
-        if id == 0 {
-            if inferred > 1 { return fail_at(308, get(base)); }
-            if inferred == 0 { _ = put(C_UNIT_ENTRY, 1); }
-        }
-        _ = put(base + 2, inferred);
-        return 0;
     }
     if get(base + 2) == 0 {
         // Ensure even an empty procedure has a body and a defined RAX.
@@ -441,7 +442,7 @@ fn gy_module()->i64 {
         if get(C_HOST_KIND) == 0 && get(C_HAS_FRAME_STORAGE) != 0 {
             _ = put(C_IMAGE_LAYOUT,2);
         }
-        status = generate_checked();
+        status = generate(0);
         if status < 0 { return status; }
     } else {
         if enable_leaf() { expand = mark_leaves(); }
@@ -451,7 +452,7 @@ fn gy_module()->i64 {
         if status < 0 && ((-status) % 1000 == 405 || (-status) % 1000 == 402) {
             // A speculative expansion exhausted code or expression depth. Rebuild from a fresh
             // image with the already validated, compact CALL instructions.
-            return generate_checked();
+            return generate(0);
         }
         return status;
     }

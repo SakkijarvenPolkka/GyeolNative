@@ -44,43 +44,42 @@ with TemporaryDirectory(dir=root/'build',prefix='language16-') as folder:
     # Exercise both an allocation at the current scope and one hidden
     # behind an allocating call. The arithmetic counts decimal digits.
     total=sum(9*10**(i-1)*i for i in range(1,7))+1+2000000*7
-    for call,helper in [('byte_len(int_text(i))',''),('digits(i)','fn digits(i:i64)=byte_len(int_text(i))')]:
-        g=case(helper+'\nfn main(){var n=0;for i in 0..3000000{n+='+call+'}n}',str(total)+'\n')
+    for call,helper in [('byte_len(int_text(i))',''),('digits(i)','fn digits(i:i64)->i64 { return byte_len(int_text(i)); }')]:
+        g=case(helper+'\nfn main()->i64{var n=0;for i in 0..3000000{n=n+'+call+';}return n;}',str(total)+'\n')
         check(g['functions'][0]['machine']['lifetimes']['textLoops']==1,g)
-    case('fn main(){var n=0;while byte_len(read_line())>0{n+=1}n}',
+    case('fn main()->i64{var n=0;while byte_len(read_line())>0{n=n+1;}return n;}',
          '400000\n',raw=b'01234567890123456789012345678\n'*400000)
-    case('fn size()->i64{let a=read_line();byte_len(a)} fn main(){var n=0;while size()>0{n+=1;continue}n}',
+    case('fn size()->i64{let a=read_line();return byte_len(a);} fn main()->i64{var n=0;while size()>0{n=n+1;continue;}return n;}',
          '400000\n',raw=b'01234567890123456789012345678\n'*400000)
-    case('fn main(){var n=0;while byte_len(int_text(n))<7{n+=1}n}','1000000\n')
-    case('fn main(){var n=0;for i in 0..1000000{n+=byte_len(stdin_text());n+=byte_len(int_text(i))}n}',
+    case('fn main()->i64{var n=0;while byte_len(int_text(n))<7{n=n+1;}return n;}','1000000\n')
+    case('fn main()->i64{var n=0;for i in 0..1000000{n=n+byte_len(stdin_text());n=n+byte_len(int_text(i));}return n;}',
          '8888890\n',raw='결'.encode())
     # Neither a returned record nor a first read of cached stdin may be
     # reclaimed at a function boundary or by a subsequent stream read.
-    case('struct Row{t:str} fn keep(n:i64)->Row{Row(int_text(n))} fn main(){let old=keep(42);'
-         'for i in 0..1000000{let fresh=keep(i);assert(byte_len(fresh.t)>0)}print(old.t)}','42\n')
-    case('fn main(){var x=0;for i in 0..1000000{let t=int_text(i);if i%2==0{continue} x+=1} x}','500000\n')
-    case('fn main(){let t=stdin_text();byte_len(t)}','1048577\n',raw=b'x'*1048577)
+    case('struct Row{t:str} fn keep(n:i64)->Row{return Row(int_text(n));} fn main()->unit{let old=keep(42);for i in 0..1000000{let fresh=keep(i);assert(byte_len(fresh.t)>0);}print(old.t);}','42\n')
+    case('fn main()->i64{var x=0;for i in 0..1000000{let t=int_text(i);if i%2==0{continue;} x=x+1;} return x;}','500000\n')
+    case('fn main()->i64{let t=stdin_text();return byte_len(t);}','1048577\n',raw=b'x'*1048577)
     for nl in ('\n','\r\n'):
-        case(('fn f()->[i64;2]{\nlet b=5\n[b,2]\n}\nfn main()=array_sum(f())').replace('\n',nl),'7\n')
-        case(('fn f(x:i64){let y=x\n(x+2)*3}\nfn main()=f(5)').replace('\n',nl),'21\n')
-        case(('fn main(){let a=[5]\na\n[0]}').replace('\n',nl),'5\n')
-        case(('fn main(){let a=1;\n-2}').replace('\n',nl),'-2\n')
-        case(('fn main(){let a=1 -\n2\na}').replace('\n',nl),'-1\n')
-        reject(('fn main(){let a=1\n-2}').replace('\n',nl),'S338','-','semicolon')
-    reject('fn main()=true','S308','main','Return i64')
-    reject('fn main(){let mut x=0; x=1; x}','S339','mut','var',True)
-    case('fn main(){let mut=7;mut}','7\n')
+        case(('fn f()->[i64;2]{\nlet b=5;\nreturn [b,2];\n}\nfn main()->i64 { return array_sum(f()); }').replace('\n',nl),'7\n')
+        case(('fn f(x:i64)->i64{let y=x;\nreturn (x+2)*3;}\nfn main()->i64 { return f(5); }').replace('\n',nl),'21\n')
+        case(('fn main()->i64{let a=[5];\nreturn a\n[0];}').replace('\n',nl),'5\n')
+        case(('fn main()->i64{let a=1;\nreturn -2;}').replace('\n',nl),'-2\n')
+        case(('fn main()->i64{let a=1 -\n2;\nreturn a;}').replace('\n',nl),'-1\n')
+        case(('fn main()->i64{let a=1\n-2;return a;}').replace('\n',nl),'-1\n')
+    reject('fn main()->bool { return true; }','S308','main','Return i64')
+    reject('fn main()->i64{let mut x=0; x=1; return x;}','S339','mut','var',True)
+    case('fn main()->i64{let mut=7;return mut;}','7\n')
     for x in range(1,5):
-        case('fn main(x:i64){if x==1{return 10}else if x==2{return 20}else if x==3{return 30}else{return 40}}',
+        case('fn main(x:i64)->i64{if x==1{return 10;}else { if x==2{return 20;}else { if x==3{return 30;}else{return 40;} } }}',
              str(x*10)+'\n',[x])
-    reject('fn main(){'+('if true{return 0}else '*55)+'{return 5}}','S402')
+    reject('fn main()->i64{'+('if true{return 0;}else {'*55)+'return 5;'+'}'*56,'S402')
     for c in ('A','결','🌱','ᄀ','\u10ff','\U0010ffff'):
-        case("const C='"+c+"';fn main(){let a=['"+c+"',C];a[1]}",str(ord(c))+'\n')
+        case("const C='"+c+"';fn main()->i64{let a=['"+c+"',C];return a[1];}",str(ord(c))+'\n')
     for c,v in [(r'\n',10),(r'\t',9),(r'\r',13),(r'\0',0),(r'\\',92),(r"\'",39),(r'\"',34)]:
-        case("fn main()='"+c+"'",str(v)+'\n')
+        case("fn main()->i64 { return '"+c+"'; }",str(v)+'\n')
     for bad in ["''","'ab'","'결'","'결"]:
-        reject('fn main()='+bad,'S109',bad,'scalar')
-    reject(r"fn main()='\q'",'S107',r'\q')
+        reject("fn main()->i64{return "+bad+(" ;}" if bad.endswith("'") else ""),"S109",bad,'scalar')
+    reject("fn main()->i64 { return '\\q'; }",'S107',r'\q')
     values=['','\0','a','a\0','a\0b','결','결','힣','🙂','a'*64,'a'*63+'b']
     rng=random.Random(16395)
     values+=[''.join(rng.choice(['a','b','Z','🍀','ᄀ','ᅧ','가','!']) for _ in range(1+rng.randrange(12)))
@@ -91,34 +90,29 @@ with TemporaryDirectory(dir=root/'build',prefix='language16-') as folder:
     for i in range(0,len(values),4):
         left=values[i:i+4]
         inputs=[(s,t) for s in left for t in values]
-        source='fn cmp(s,t:str){let a=str_concat("",s);let b=str_concat(t,"");print(a<b);print(a<=b);print(a>b);print(a>=b)}\nfn main(){'
+        source='fn cmp(s:str,t:str)->unit{let a=str_concat("",s);let b=str_concat(t,"");print(a<b);print(a<=b);print(a>b);print(a>=b);}\nfn main()->unit{'
         source+=''.join('cmp('+gy(s)+','+gy(t)+');' for s,t in inputs)+'}'
         expected=''.join(str(v).lower()+'\n' for s,t in inputs for v in (s<t,s<=t,s>t,s>=t))
         case(source,expected)
-    reject('fn main(){if "x"<42{return 1} 0}','S305','42')
+    reject('fn main()->i64{if "x"<42{return 1;} return 0;}','S305','42')
     # Direct, simultaneous, multi-argument, and guarded recursion.
-    simple='fn f(n,x:i64)->i64{if n<=0{return x}return f(n-1,x+1)} fn main()=f(1000000,0)'
+    simple='fn f(n:i64,x:i64)->i64{if n<=0{return x;}return f(n-1,x+1);} fn main()->i64 { return f(1000000,0); }'
     g=case('@tailrec '+simple,'1000000\n')
     callee=next(f for f in g['functions'] if f['name']=='f')
     check(callee['machine']['tailTransfers']==1 and callee['calls'][0]['target']==callee['index'],g)
     case(simple,'',err='R004')
-    case('@tailrec fn f(x,y,n:i64)->i64{if n==0{return x-y}return (f(y,x,n-1))} fn main()=f(1,3,999999)','2\n')
-    case('@tailrec fn rotate(n,a,b,c,d,e,f,g:i64)->i64{if n==0{return a*100+f*10+g}'
-         'return rotate(n-1,g,a,b,c,d,e,f)} fn main()=rotate(700001,1,2,3,4,5,6,7)','756\n')
-    case('@tailrec fn odd(n:i64,yes:bool)->bool{if n<=0{return yes}return odd(n-1,!yes)} '
-         'fn main(){if odd(1000001,false){return 42}0}','42\n')
-    case('fn mark(n:i64){print(n);n} @tailrec fn f(n,x:i64)->i64{if n==0{return x}return f(mark(n-1),mark(x+10))}'
-         'fn main()=f(2,0)','1\n10\n0\n20\n20\n')
-    case('@tailrec fn count(n,i:i64)->i64{if n<=0{return i}return count(n-1,i+byte_len(int_text(n)))} '
-         'fn main()=count(3000000,0)',str(total+6)+'\n')
-    case('@tailrec fn count(n,i:i64)->i64{if n==0{return i}vec a;a+=n;return count(n-1,i+a[0])} '
-         'fn main()=count(1000000,0)','500000500000\n')
+    case('@tailrec fn f(x:i64,y:i64,n:i64)->i64{if n==0{return x-y;}return (f(y,x,n-1));} fn main()->i64 { return f(1,3,999999); }','2\n')
+    case('@tailrec fn rotate(n:i64,a:i64,b:i64,c:i64,d:i64,e:i64,f:i64,g:i64)->i64{if n==0{return a*100+f*10+g;}return rotate(n-1,g,a,b,c,d,e,f);} fn main()->i64 { return rotate(700001,1,2,3,4,5,6,7); }','756\n')
+    case('@tailrec fn odd(n:i64,yes:bool)->bool{if n<=0{return yes;}return odd(n-1,!yes);} fn main()->i64{if odd(1000001,false){return 42;}return 0;}','42\n')
+    case('fn mark(n:i64)->i64{print(n);return n;} @tailrec fn f(n:i64,x:i64)->i64{if n==0{return x;}return f(mark(n-1),mark(x+10));}fn main()->i64 { return f(2,0); }','1\n10\n0\n20\n20\n')
+    case('@tailrec fn count(n:i64,i:i64)->i64{if n<=0{return i;}return count(n-1,i+byte_len(int_text(n)));} fn main()->i64 { return count(3000000,0); }',str(total+6)+'\n')
+    case('@tailrec fn count(n:i64,i:i64)->i64{if n==0{return i;}vec a:i64;vec_push(a,n);return count(n-1,i+a[0]);} fn main()->i64 { return count(1000000,0); }','500000500000\n')
     for expr in ('f(n-1)+1','1+f(n-1)','-f(n-1)','f(f(n-1))','(f(n-1))*2'):
-        reject('@tailrec fn f(n:i64)->i64{if n==0{return 0}return '+expr+'}fn main()=f(10)','S340')
-    for bad in ('@tailrec fn main()->i64{42}',
-                '@tailrec fn f(n:i64)->i64{return f(n)}fn main()=0',
-                '@tailrec fn f(n:i64)->i64{return 1}fn main()=0',
-                '@tailrec fn f(n:str)->i64{return 1}fn main()=0',
-                '@tailrec fn f(n:i64)->i64{let x=f(n);return x}fn main()=0'):
+        reject('@tailrec fn f(n:i64)->i64{if n==0{return 0;}return '+expr+';}fn main()->i64{return f(10);}','S340')
+    for bad in ('@tailrec fn main()->i64{return 42;}',
+                '@tailrec fn f(n:i64)->i64{return f(n);}fn main()->i64 { return 0; }',
+                '@tailrec fn f(n:i64)->i64{return 1;}fn main()->i64 { return 0; }',
+                '@tailrec fn f(n:str)->i64{return 1;}fn main()->i64 { return 0; }',
+                '@tailrec fn f(n:i64)->i64{let x=f(n);return x;}fn main()->i64 { return 0; }'):
         reject(bad,'S340')
 print(json.dumps(dict(passed=count,target=host,orderedPairs=len(values)**2)))

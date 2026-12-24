@@ -30,7 +30,7 @@ its declaration retains the same attribute.
   callers and transitive callers including the selected function. The
   compiler uses a bounded queue over resolved edges, including cycles.
 * `extract` emits the exact UTF-8 declaration, including its attributes and
-  any terminating semicolon. It excludes external comments, trailing
+  closing brace. It excludes external comments, trailing
   whitespace and the file BOM. Redirect stdout as bytes to preserve CRLF.
 
 ## Optional project driver
@@ -45,7 +45,7 @@ constraints and pending work. See [checkout.json](../examples/checkout.json).
 python3 -I -B -S project.py check examples/checkout.json --json
 python3 -I -B -S project.py verify examples/checkout.json --record
 python3 -I -B -S project.py query examples/checkout.json --function '@prices.net'
-printf '%s' '= amount + -discount;' | python3 -I -B -S project.py replace examples/checkout.json --function '@prices.net' --stdin --dry-run
+printf '%s' '{return amount + -discount;}' | python3 -I -B -S project.py replace examples/checkout.json --function '@prices.net' --stdin --dry-run
 python3 -I -B -S project.py resume examples/checkout.json
 ~~~
 
@@ -56,8 +56,8 @@ Tests compare exact UTF-8 stdout with CRLF normalized to LF, empty stderr
 and successful exit. Failure results include the input arguments, a bounded
 output sample and the reason. Timing includes harness costs.
 
-A dry run leaves the original source untouched. Replace takes only a block
-or an equation. It preserves the surrounding bytes and checks the signature
+A dry run leaves the original source untouched. Replace takes a braced
+function body. It preserves the surrounding bytes and checks the signature
 and replacement boundaries using the new native index. For a chosen fix,
 run `fix PROJECT --dry-run`, read every candidate, then pass `--choose N`
 and `--expect REVISION`. An ambiguous spelling is never selected implicitly.

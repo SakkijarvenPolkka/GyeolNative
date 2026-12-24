@@ -11,66 +11,66 @@ const HANGUL_V_COUNT=21;
 const HANGUL_T_COUNT=28;
 const HANGUL_S_COUNT=11172;
 
-fn is_syllable(c:i64) = HANGUL_S_BASE<=c && c<HANGUL_S_BASE+HANGUL_S_COUNT
-fn leading(c:i64) = HANGUL_L_BASE<=c && c<HANGUL_L_BASE+HANGUL_L_COUNT
-fn vowel(c:i64) = HANGUL_V_BASE<=c && c<HANGUL_V_BASE+HANGUL_V_COUNT
-fn trailing(c:i64) = HANGUL_T_FIRST<=c && c<HANGUL_T_FIRST+HANGUL_T_COUNT-1
+fn is_syllable(c:i64)->bool { return HANGUL_S_BASE<=c && c<HANGUL_S_BASE+HANGUL_S_COUNT; }
+fn leading(c:i64)->bool { return HANGUL_L_BASE<=c && c<HANGUL_L_BASE+HANGUL_L_COUNT; }
+fn vowel(c:i64)->bool { return HANGUL_V_BASE<=c && c<HANGUL_V_BASE+HANGUL_V_COUNT; }
+fn trailing(c:i64)->bool { return HANGUL_T_FIRST<=c && c<HANGUL_T_FIRST+HANGUL_T_COUNT-1; }
 
 fn compose(s:str)->str {
-    let n=codepoint_count(s)
-    var i=0
-    var start=0
-    builder output
+    let n=codepoint_count(s);
+    var i=0;
+    var start=0;
+    builder output;
     while i<n {
-        let first=i
-        var c=codepoint_at(s,i)
-        i+=1
+        let first=i;
+        var c=codepoint_at(s,i);
+        i=i+1;
         if leading(c) && i<n {
-            let v=codepoint_at(s,i)
+            let v=codepoint_at(s,i);
             if vowel(v) {
-                let index=(c-HANGUL_L_BASE)*HANGUL_V_COUNT+(v-HANGUL_V_BASE)
-                c=HANGUL_S_BASE+index*HANGUL_T_COUNT
-                i+=1
+                let index=(c-HANGUL_L_BASE)*HANGUL_V_COUNT+(v-HANGUL_V_BASE);
+                c=HANGUL_S_BASE+index*HANGUL_T_COUNT;
+                i=i+1;
             }
         }
         if is_syllable(c) && (c-HANGUL_S_BASE)%HANGUL_T_COUNT==0 && i<n {
-            let t=codepoint_at(s,i)
+            let t=codepoint_at(s,i);
             if trailing(t) {
-                c+=t-HANGUL_T_FIRST+1
-                i+=1
+                c=c+(t-HANGUL_T_FIRST+1);
+                i=i+1;
             }
         }
         if i>first+1 {
-            if first>start { append(output,str_slice(s,start,first)) }
-            append(output,char_text(c))
-            start=i
+            if first>start { append(output,str_slice(s,start,first)); }
+            append(output,char_text(c));
+            start=i;
         }
     }
-    if start==0 { return s }
-    if start<n { append(output,str_slice(s,start,n)) }
-    finish(output)
+    if start==0 { return s; }
+    if start<n { append(output,str_slice(s,start,n)); }
+    return finish(output);
 }
 
 fn decompose(s:str)->str {
-    let n=codepoint_count(s)
-    var start=0
-    builder output
+    let n=codepoint_count(s);
+    var start=0;
+    builder output;
     for i in 0..n {
-        let c=codepoint_at(s,i)
+        let c=codepoint_at(s,i);
         if is_syllable(c) {
-            if i>start { append(output,str_slice(s,start,i)) }
-            let index=c-HANGUL_S_BASE
-            let lv=index/HANGUL_T_COUNT
-            let t=index%HANGUL_T_COUNT
-            append(output,char_text(HANGUL_L_BASE+lv/HANGUL_V_COUNT))
-            append(output,char_text(HANGUL_V_BASE+lv%HANGUL_V_COUNT))
-            if t!=0 { append(output,char_text(HANGUL_T_FIRST+t-1)) }
-            start=i+1
+            if i>start { append(output,str_slice(s,start,i)); }
+            let index=c-HANGUL_S_BASE;
+            let lv=index/HANGUL_T_COUNT;
+            let t=index%HANGUL_T_COUNT;
+            append(output,char_text(HANGUL_L_BASE+lv/HANGUL_V_COUNT));
+            append(output,char_text(HANGUL_V_BASE+lv%HANGUL_V_COUNT));
+            if t!=0 { append(output,char_text(HANGUL_T_FIRST+t-1)); }
+            start=i+1;
         }
     }
-    if start==0 { return s }
-    if start<n { append(output,str_slice(s,start,n)) }
-    finish(output)
+    if start==0 { return s; }
+    if start<n { append(output,str_slice(s,start,n)); }
+    return finish(output);
 }
 
-fn equivalent(a,b:str) = compose(a)==compose(b)
+fn equivalent(a:str,b:str)->bool { return compose(a)==compose(b); }

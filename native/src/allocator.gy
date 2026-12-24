@@ -37,12 +37,14 @@ fn alloc_pick(bank:Region,mask:i64,span:LiveSpan)->i64 {
             let p:i64 = region_row(bank,r);
             let deadline:i64 = get(p);
             if deadline <= span.start { candidate = r; r = bank.rows; }
-            else if span.home != 0 && get(p+2) != 0 {
-                let cost:i64 = get(p+1);
-                if cost < weight || (cost == weight && deadline > last) {
-                    candidate = r;
-                    weight = cost;
-                    last = deadline;
+            else {
+                if span.home != 0 && get(p+2) != 0 {
+                    let cost:i64 = get(p+1);
+                    if cost < weight || (cost == weight && deadline > last) {
+                        candidate = r;
+                        weight = cost;
+                        last = deadline;
+                    }
                 }
             }
         }
@@ -304,13 +306,17 @@ fn scan_values(first:i64,last:i64,policy:RegisterPolicy)->i64 {
                         x = assign_strict(id,v,policy.input);
                         if x < 0 { return x; }
                     }
-                } else if pass == 0 { x = assign_value(id,v,policy.loop,policy.mask); }
-                else if v.place == 0 {
-                    let slot:i64 = alloc_spill(policy.slots,high,LiveSpan(v.born,v.last+1,0,0));
-                    if slot < 0 { return -1; }
-                    if slot == high { high = high+1; }
-                    x = ir_assign(id,-policy.base-slot*8);
-                    if !policy.loop { x = put(C_GIR_SPILLS,get(C_GIR_SPILLS)+1); }
+                } else {
+                    if pass == 0 { x = assign_value(id,v,policy.loop,policy.mask); }
+                    else {
+                        if v.place == 0 {
+                            let slot:i64 = alloc_spill(policy.slots,high,LiveSpan(v.born,v.last+1,0,0));
+                            if slot < 0 { return -1; }
+                            if slot == high { high = high+1; }
+                            x = ir_assign(id,-policy.base-slot*8);
+                            if !policy.loop { x = put(C_GIR_SPILLS,get(C_GIR_SPILLS)+1); }
+                        }
+                    }
                 }
                 id = get(ir_batch(id)+IR_BATCH_NEXT);
             }
@@ -363,14 +369,16 @@ fn allocate_loop(header:LoopHeader)->bool {
                 birth = i;
                 death = 2*end+1;
                 if use.uses == 1 && use.last > i && (loop_flags(use.last) & LOOP_PREHEADER) != 0 { death = use.last; }
-            } else if use.uses == 1 && use.last == i+1 && i < end {
-                let consumer:IRInst = ir_node(i+1);
-                // A sole, adjacent branch can consume the flags directly.
-                if (consumer.op == IR_TEST || consumer.op == IR_BR) && (ir_compare(q.op) || q.op == IR_NOT) {
-                    _ = ir_assign(i,LOOP_FLAGS);
-                }
-                if (consumer.op == IR_BIND || consumer.op == IR_STORE) && consumer.left == i {
-                    _ = ir_assign(i,slot_place(consumer.data));
+            } else {
+                if use.uses == 1 && use.last == i+1 && i < end {
+                    let consumer:IRInst = ir_node(i+1);
+                    // A sole, adjacent branch can consume the flags directly.
+                    if (consumer.op == IR_TEST || consumer.op == IR_BR) && (ir_compare(q.op) || q.op == IR_NOT) {
+                        _ = ir_assign(i,LOOP_FLAGS);
+                    }
+                    if (consumer.op == IR_BIND || consumer.op == IR_STORE) && consumer.left == i {
+                        _ = ir_assign(i,slot_place(consumer.data));
+                    }
                 }
             }
             _ = put(ir_value(i)+IR_VALUE_BORN,birth);

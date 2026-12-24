@@ -40,7 +40,7 @@ fn main()->i64 {
         for y in 0..32 {
             for z in 0..64 {
                 assert(affine(x,y,z)==x*y+z);
-                count+=1;
+                count=count+1;
             }
         }
     }
@@ -53,12 +53,12 @@ fn main()->i64 {
         check(e.stderr.startswith(b'R008 '),(e.stderr,args))
 
 def hexadecimal():
-    src="""@spec { result: add(add(x0,x1),0x2a) }
-@machine_contract { target:x86_64 max_bytes:0x20 range0:0 0xff range1:0 0Xff }
-fn plus(x,y:i64)->i64 { return x+y+0X2A; }
+    src="""@spec { range0:0 0xff range1:0 0xFF result: add(add(x0,x1),0x2a) }
+@machine_contract { target:x86_64 max_bytes:0x20 }
+fn plus(x:i64,y:i64)->i64 { return x+y+0x2A; }
 fn main()->i64 { return plus(0xa,0xB); }"""
-    decimal=src.replace('0x2a','42').replace('0X2A','42').replace('0x20','32')
-    decimal=decimal.replace('0xff','255').replace('0Xff','255').replace('0xa','10').replace('0xB','11')
+    decimal=src.replace('0x2a','42').replace('0x2A','42').replace('0x20','32')
+    decimal=decimal.replace('0xff','255').replace('0xFF','255').replace('0xa','10').replace('0xB','11')
     for verb in ('check','proof','object','header','build'):
         output=compile_one(src,verb)
         if verb=='build':
@@ -68,10 +68,10 @@ fn main()->i64 { return plus(0xa,0xB); }"""
             check(record['hex']==compile_one(decimal,verb)['exports'][0]['hex'],record)
         elif verb in ('object','header'):
             check(output==compile_one(decimal,verb),verb)
-        wrong=compile_one(src.replace('0X2A','0X2B'),verb,'S324')['contractFailure']
+        wrong=compile_one(src.replace('0x2A','0x2B'),verb,'S324')['contractFailure']
         check((wrong['reason'],wrong['inputs'],wrong['expected'],wrong['actual'])==
               ('spec_mismatch',[0,0],42,43),wrong)
-        high=compile_one(src.replace('0Xff','0x100'),verb,'S324')['contractFailure']
+        high=compile_one(src.replace('0xFF','0x100'),verb,'S324')['contractFailure']
         check((high['reason'],high['actual'],high['limit'])==('spec_budget',65792,65536),high)
 
 def signed():
@@ -137,7 +137,7 @@ def simple():
            ('x * 8 + 3','add(mul(x0,8),3)')]
     src=''
     for i,(expr,ref) in enumerate(pairs):
-        src+='@spec { result: '+ref+' }\n@machine_contract {target:x86_64 max_bytes:96 range0:7 11}\n'
+        src+='@spec {range0:7 11 result: '+ref+'}\n@machine_contract {target:x86_64 max_bytes:96}\n'
         src+=f'fn single{i}(x:i64)->i64 {{return {expr};}}\n'
     src+='fn main()->i64 { for i in 7..12 {\n'
     src+=''.join('print(single%d(i));\n'%i for i in range(len(pairs)))+'} return 0; }\n'
@@ -172,7 +172,7 @@ def differential():
             ref=f'{name}({ref},{other})'
             values=list(map(func,values,vs))
         want.append(values)
-        src+=f'@spec {{result:{ref}}}\n@machine_contract {{target:x86_64 max_bytes:160 range0:3 11 range1:17 24}}\n'
+        src+=f'@spec {{range0:3 11 range1:17 24 result:{ref}}}\n@machine_contract {{target:x86_64 max_bytes:160}}\n'
         src+=f'fn calc{i}(a:i64,b:i64)->i64 {{return {left};}}\n'
     src+='fn main()->i64 {for a in 3..12 {for b in 17..25 {'
     src+=''.join(f'print(calc{i}(a,b));' for i in range(len(want)))+'}} return 0;}\n'
@@ -215,8 +215,8 @@ def translated():
             check(not bad.stdout and bad.stderr.startswith(b'R008 '),bad)
 
 def placement():
-    score="""@spec {result:add(mul(add(x0,x1),add(x0,7)),sub(x0,x1))}
-@machine_contract {target:x86_64 max_bytes:32 range0:0 15 range1:0 15}
+    score="""@spec { range0:0 15 range1:0 15 result:add(mul(add(x0,x1),add(x0,7)),sub(x0,x1))}
+@machine_contract {target:x86_64 max_bytes:32 }
 fn score(x:i64,y:i64)->i64 {
     let total=x+y;
     return total*(x+8)-total+(x-y);
@@ -241,7 +241,7 @@ def register_failure():
     # Each temporary feeds both halves of the expression. All six must
     # remain live, in addition to the accumulator for the first half.
     vs=['v'+str(i) for i in range(6)]
-    src='@machine_contract {target:x86_64 max_bytes:512}\nfn f(x,y,z:i64)->i64 {\n'
+    src='@machine_contract {target:x86_64 max_bytes:512}\nfn f(x:i64,y:i64,z:i64)->i64 {\n'
     src+=''.join(f'let {v}=x*{7*i+2}+y;\n' for i,v in enumerate(vs))
     src+='return '+'+'.join(vs)+'-'+'*'.join(vs)+';}'
     diag=compile_one(src,'object','S325')['registerPressure']
@@ -252,8 +252,8 @@ def register_failure():
 
 def wide_spec():
     def fn(body,ref,limit=65535):
-        return ('@spec {result:'+ref+'}\n'
-                '@machine_contract {target:x86_64 max_bytes:96 range0:0 '+str(limit)+'}\n'
+        return (f'@spec {{range0:0 {limit} result:{ref}}}\n'
+                '@machine_contract {target:x86_64 max_bytes:96}\n'
                 'fn calc(x:i64)->i64{return '+body+';}\n'
                 'fn main(n:i64)->i64{return calc(n);}')
     src=fn('x*x','mul(x0,x0)')
@@ -295,8 +295,8 @@ def wide_spec():
 
 
 def independent_spec():
-    source="""@spec {range0: -7 7, range1: -5 5 result: sub(max(x0,x1),min(x0,x1))}
-fn distance(a,b:i64)->i64 { let d=a-b; return max(d,-d); }
+    source="""@spec {range0: -7 7 range1: -5 5 result: sub(max(x0,x1),min(x0,x1))}
+fn distance(a:i64,b:i64)->i64 { let d=a-b; return max(d,-d); }
 fn main(a:i64,b:i64)->i64 {return distance(a,b);}
 """
     proof=compile_one(source,'proof')
@@ -305,9 +305,12 @@ fn main(a:i64,b:i64)->i64 {return distance(a,b);}
     f,=proof['exports']
     check(not {'maxBytes','maxInstructions','maxBranches','requireSimd'}.intersection(f['proof']),f)
     limits='@machine_contract {target:x86_64 max_bytes:64 max_instructions:16}\n'
-    for combined in [limits+source,source.replace('fn distance',limits+'fn distance')]:
-        check(compile_one(combined,'object')==obj,'adding machine limits changed the symbol')
-        check(compile_one(combined,'proof')['exports'][0]['proof']['maxInstructions']==16,combined)
+    def constrained(header):
+        return source.replace('fn distance',header+'fn distance')
+    compile_one(limits+source,'object','S357')
+    combined=constrained(limits)
+    check(compile_one(combined,'object')==obj,'adding machine limits changed the symbol')
+    check(compile_one(combined,'proof')['exports'][0]['proof']['maxInstructions']==16,combined)
     header=compile_one(source,'header')
     check(b'distance' in header and b'GYEOL_DEBUG' in header,header)
     compile_one(source,'check')
@@ -322,18 +325,18 @@ fn main(a:i64,b:i64)->i64 {return distance(a,b);}
     for verb in ('check','build','object','proof','header'):
         for code,why in [(source.replace('d=a-b','d=a+b'),'spec_mismatch'),
                         (source.replace('-7 7','-4096 4096'),'spec_budget'),
-                        (limits.replace('instructions:16','instructions:1')+source,'max_instructions')]:
+                        (constrained(limits.replace('instructions:16','instructions:1')),'max_instructions')]:
             failure=compile_one(code,verb,'S324')['contractFailure']
             check(failure['reason']==why,failure)
             if why=='spec_mismatch':
                 a,b=failure['inputs']
                 check(failure['actual']==abs(a+b) and failure['expected']==abs(a-b),failure)
     for bad in [source.replace('range1: -5 5',''),source.replace('-7 7','7 -7'),
-                source.replace('range1','range0'),limits.replace('target:', 'range1: 0 1 target:')+source]:
+                source.replace('range1','range0'),constrained(limits.replace('target:', 'range1: 0 1 target:'))]:
         compile_one(bad,'proof','S353')
     # A second declaration must never inherit limits from the first.
     second='@spec { range0: -1 1 result: x0 }\nfn identity(x:i64)->i64 {return x;}\n'
-    rows=compile_one(limits+source+second,'proof')['exports']
+    rows=compile_one(combined+second,'proof')['exports']
     check('maxBytes' in rows[0]['proof'] and 'maxBytes' not in rows[1]['proof'],rows)
     # A standalone buffer reference still has to pass the independent
     # decoder, memory-boundary checks and exhaustive arithmetic proof.
@@ -371,7 +374,7 @@ def selections():
         compile_one(source.replace('max_instructions: 8',field),'proof','S323')
     # A shadowing declaration wins over the intrinsic, even when the
     # intrinsic would otherwise qualify for a contracted body.
-    compile_one('fn min(a,b:i64)->i64 { return a; }\n'+source,'proof','S350')
+    compile_one('fn min(a:i64,b:i64)->i64 { return a; }\n'+source,'proof','S350')
     for verb in ('check','build','proof','object','header'):
         compile_one(source,verb)
         bad=compile_one(source.replace('return min','return max'),verb,'S324')['contractFailure']
@@ -415,8 +418,9 @@ def selections():
 def signed_limits():
     low,high=-(1<<63),(1<<63)-1
     def make(lo,hi,ref,body):
-        claim=('@spec {result:'+ref+'}\n') if ref else ''
-        return (claim+f'@machine_contract {{target:x86_64 max_bytes:80 range0:{lo} {hi}}}\n'
+        domain=f'range0:{lo} {hi}'
+        claim=('@spec {'+domain+' result:'+ref+'}\n') if ref else ''
+        return (claim+'@machine_contract {target:x86_64 max_bytes:80'+('' if ref else ' '+domain)+'}\n'
                 'fn choose(x:i64)->i64{return '+body+';}\nfn main(y:i64)->i64{return choose(y);}')
     rng=Random(163)
     bounds=[low,low+1,-(1<<32),-(1<<31)-8,-32769,65536,1<<31,1<<32,high-8]
@@ -457,9 +461,9 @@ def signed_limits():
     for s in [f'add({high},1)',f'sub({low},1)',f'div({low},-1)']:
         err=compile_one(make(0,0,s,'x'),'proof','S324')['contractFailure']
         check(err['reason']=='spec_domain',err)
-    multiple=('@spec {result:max(x0,x1)}\n'
-              f'@machine_contract {{target:x86_64 max_bytes:48 range0:{low} {high} range1:0 3}}\n'
-              'fn highest(x,y:i64)->i64{return max(x,y);}')
+    multiple=(f'@spec {{range0:{low} {high} range1:0 3 result:max(x0,x1)}}\n'
+              '@machine_contract {target:x86_64 max_bytes:48}\n'
+              'fn highest(x:i64,y:i64)->i64{return max(x,y);}')
     compile_one(multiple,'proof','S324')
 
 def corrupt_selections():

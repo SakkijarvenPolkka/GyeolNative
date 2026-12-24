@@ -78,7 +78,7 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
                      'return [0,1][ree];', 'let v=[ree,1];return v[0];',
                      'let v=array_replace([3],0,ree);return v[0];',
                      'let v=array_replace([3],ree,4);return v[0];',
-                     'var a=1;a+=ree;return a;', 'var a=1;a=a+ree;return a;',
+                     'var a=1;a=ree+1;return a;', 'var a=1;a=a+ree;return a;',
                      'for i in ree..1{}return 0;', 'for i in 0..ree{}return 0;',
                      'return value_or(Ok(ree),0);', 'return value_or(Ok(3),ree);',
                      'return byte_len(arg_text(ree));'):
@@ -151,10 +151,10 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
     repeated=check('fn main()->unit{'+'assert(5);'*40+'}',True)
     assert len(repeated['diagnostics'])==16 and repeated['limitReached']
     assert [d['offset'] for d in repeated['diagnostics']]==sorted({d['offset'] for d in repeated['diagnostics']})
-    for s,code,selection in [('fn main(){🌱}','S101','🌱'),('fn main(){123abc}','S103','123abc'),
-        ('fn main(){'+'a'*129+'}','S102','a'*129),('fn main(){"\\q"}','S107','\\q'),
-        ('fn main(){"\\결"}','S107','\\결'),('fn main(){"bad','S106','"bad'),
-        ('fn main(ok:bool){}','S308','main')]:
+    for s,code,selection in [('fn main()->i64{return 🌱;}','S101','🌱'),('fn main()->i64{return 123abc;}','S103','123abc'),
+        ('fn main(){'+'a'*129+'}','S102','a'*129),('fn main()->i64{return "\\q";}','S107','\\q'),
+        ('fn main()->i64{return "\\결";}','S107','\\결'),('fn main(){"bad','S106','"bad'),
+        ('fn main(ok:bool)->unit{}','S308','main')]:
         d=check(s,True)['diagnostics'][0]
         assert d['code']==code and span(s,d)==selection,d
     bad=tmp/'badbytes.gy'

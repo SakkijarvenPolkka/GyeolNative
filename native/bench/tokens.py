@@ -1,7 +1,6 @@
-"""Fixed source-pair comparison. The optional tokenizer accepts ASCII source only."""
+"""Execute one canonical source per case. The optional tokenizer accepts ASCII source only."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
 from hashlib import sha256
 import argparse,base64,json,re,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'))
@@ -40,40 +39,33 @@ def encode(s,ranks):
         result.extend(ranks[t] for t in tokens)
     return result
 
-def measure(cases,ranks,work):
-    rows=[]; count=0
-    for i,item in enumerate(cases):
-        row={'id':item['id']}
-        for variant in ('explicit','compact','short'):
-            s=item[variant]
-            src=work/'case.gy'; src.write_bytes(s.encode())
-            exe=work/(str(i)+variant+suffix)
-            start=perf_counter_ns()
-            result=invoke([cc,'build',src,'-o',exe],work)
-            built=perf_counter_ns()
-            assert json.loads(result.stdout)=={'ok':True}
-            count+=1
-            for args,want in item['tests']:
-                output=invoke([exe,*map(str,args)],work)
-                actual=output.stdout.decode().replace('\r\n','\n')
-                assert actual==want+'\n',(item['id'],variant,args,actual,want)
-                count+=1
-            finish=perf_counter_ns()
-            row[variant]={'sourceBytes':len(src.read_bytes()),'checks':len(item['tests']),
-                          'buildNs':built-start,'allRunsNs':finish-built,
-                          'image':sha256(exe.read_bytes()).hexdigest()}
-            if ranks: row[variant]['tokens']=len(encode(s,ranks))
+def measure(cases,ranks,work,compiler):
+    rows=[]
+    passed=0
+    for index,case in enumerate(cases):
+        source=case['source']
+        src=work/'case.gy'
+        src.write_bytes(source.encode('ascii'))
+        exe=work/(str(index)+suffix)
+        assert json.loads(invoke([compiler,'build',src,'-o',exe],work).stdout)=={'ok':True}
+        passed+=1
+        for args,want in case['tests']:
+            run=invoke([exe,*map(str,args)],work)
+            assert run.stdout.decode().replace('\r\n','\n')==want+'\n',(case['id'],args,run.stdout,want)
+            passed+=1
+        row=dict(id=case['id'],sourceBytes=src.stat().st_size,sourceSHA256=sha256(src.read_bytes()).hexdigest(),
+                 checks=len(case['tests']),image=sha256(exe.read_bytes()).hexdigest())
+        if ranks: row['tokens']=len(encode(source,ranks))
         rows.append(row)
-    summary={'host':host,'passed':count,'pairs':len(rows),'firstBuildOfFixedSources':len(rows)*3,
-             'sameImages':sum(r['explicit']['image']==r['compact']['image'] for r in rows)}
+    summary=dict(host=host,passed=passed,cases=len(rows),reasoningTokens=None)
     if ranks:
-        x,y,z=[sum(r[k]['tokens'] for r in rows) for k in ('explicit','compact','short')]
-        summary.update(encoding='o200k_base',explicit=x,compact=y,short=z,compactSavedPercent=round(100*(1-y/x),3),savedPercent=round(100*(1-z/x),3))
+        summary.update(encoding='o200k_base',sourceTokens=sum(r['tokens'] for r in rows))
     return dict(summary=summary,rows=rows)
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--vocab',type=Path,help='optional local o200k_base.tiktoken file')
+    parser.add_argument('--peer',type=Path,help='also run these exact sources on the reference compiler')
     parser.add_argument('--save',type=Path)
     args=parser.parse_args()
     ranks=vocabulary(args.vocab) if args.vocab else None
@@ -81,13 +73,22 @@ def main():
         assert len(ranks)==199998
         assert encode('hello world',ranks)==[24912,2375]
         assert encode('2 + 2 = 4',ranks)==[17,659,220,17,314,220,19]
-    cases=json.loads((root/'bench/compact.json').read_bytes())
+    cases=json.loads((root/'bench/sources.json').read_bytes())
+    assert cases and len(set(c['id'] for c in cases))==len(cases)
     with TemporaryDirectory(dir=root/'build',prefix='tokens-') as folder:
-        result=measure(cases,ranks,Path(folder))
+        result=measure(cases,ranks,Path(folder),cc)
+    if args.peer:
+        with TemporaryDirectory(dir=root/'build',prefix='control-') as folder:
+            other=measure(cases,ranks,Path(folder),args.peer.resolve())
+        assert other['summary']==result['summary']
+        for a,b in zip(other['rows'],result['rows'],strict=True):
+            assert a['sourceSHA256']==b['sourceSHA256']
+        result['peer']=other
+        result['summary']['peerChecks']=other['summary']['passed']
     if args.save:
         with args.save.open('x',encoding='utf8',newline='\n') as f: f.write(json.dumps(result,indent=2)+'\n')
-    for r in result['rows']:
-        print(r['id'],*[r[k].get('tokens','unmeasured') for k in ('explicit','compact','short')])
+    for row in result['rows']:
+        print(row['id'],row.get('tokens','unmeasured'))
     print(json.dumps(result['summary']))
 
 if __name__=='__main__': main()

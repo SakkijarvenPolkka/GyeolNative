@@ -81,14 +81,14 @@ types are `vec[T]`, `map[K,T]` and `builder`. Add `mut` for permission to
 update. Pass the owner's name. No copying or ownership transfer occurs.
 
 ~~~gy
-fn record(names:mut vec[str], ids:mut map[str,i64], out:mut builder, name:str) {
+fn record(names:mut vec[str], ids:mut map[str,i64], out:mut builder, name:str)->unit {
     ids[name]=vec_len(names);
-    names+=name;
+    vec_push(names,name);
     append_join(out,",",name);
 }
-fn main() {
+fn main()->unit {
     vec names:str;
-    map ids:str;
+    map ids:str,i64;
     builder out;
     record(names,ids,out,"blue");
     record(names,ids,out,"green");
@@ -107,10 +107,10 @@ fn main() {
   another collection. Retrieved elements and `finish(out)` are snapshots.
   Byte views have their own alias rules and cannot be collection elements.
 * A mutation may grow storage or keep new text alive in the caller.
-  Reclamation follows the resolved owner through loops and calls. A
-  compound update reads its left side first. After evaluating the right
-  side it finds the destination again. A removed element can then trap
-  with R007 or R024. The index expression runs only once.
+  Reclamation follows the resolved owner through loops and calls.
+  Bind an index with effects to a local before updating a value.
+  In `let i=f(); v[i]=v[i]+g();` the read checks the index before `g()`
+  executes. The store checks it again in case the call removed the element.
 
 [Owner tests](../tests/owners.py) exercise growth, reborrowing, recursion,
 nested calls, writes inside loop conditions and rejected escapes.
@@ -218,10 +218,9 @@ Only the pure, straight-line integer subset is eligible for this
 profile. Never drop a call, a trap or a branch to make the body fit.
 
 ```gy
-@spec { result: add(mul(x0, x1), x2) }
+@spec { range0: 0 31 range1: 0 31 range2: 0 63 result: add(mul(x0, x1), x2) }
 @machine_contract {
     target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0
-    range0: 0 31 range1: 0 31 range2: 0 63
 }
 fn affine(value:i64, factor:i64, bias:i64)->i64 {
     let product = value * factor;
@@ -230,9 +229,9 @@ fn affine(value:i64, factor:i64, bias:i64)->i64 {
 ```
 
 The contract names arguments by position. Each range is inclusive.
-To request only the result check, move the ranges before `result` in
-`@spec` and omit `@machine_contract`. The same machine decoder runs in
-either case. A range repeated across the two annotations is an error.
+Put every scalar range before `result` in `@spec`. A following
+`@machine_contract` can supply explicit machine limits. Omitting it
+keeps the same decoder. A resource-only declaration can carry ranges.
 Both endpoints and scalar formula literals can use the signed i64 range. With
 `@spec`, all arguments require bounds and their Cartesian product must fit
 65,536 cases. Out-of-domain inputs are rejected at ordinary Gyeol call

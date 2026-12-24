@@ -90,8 +90,8 @@ def smoke(work):
     decl=run(work,host,'extract',*units,'--function','@prices.net')
     check(decl==(work/units[1]).read_bytes().split(b'\n',1)[1].rstrip())
     program=work/'build'/('tiny'+suffix)
-    check(json.loads(run(work,host,'build','examples/compact.gy','-o',program))=={'ok':True})
-    check(run(work,program,'100').strip()==b'4950')
+    check(json.loads(run(work,host,'build','examples/sum.gy','-o',program))=={'ok':True})
+    check(run(work,program,'99').strip()==b'4950')
     for n in (1,2):
         dest=work/'build'/('rebuilt'+str(n)+suffix)
         check(json.loads(run(work,host,'rebuild','-o',dest))=={'ok':True})

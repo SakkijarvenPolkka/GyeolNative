@@ -41,7 +41,7 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
             assert(codepoint_at(a,0)==codepoint_at(s,i));
             assert(codepoint_count(str_slice(s,i,i+1))==1);
             assert(byte_len(str_slice(s,i,i+1))==byte_len(a));
-            sum+=byte_len(a);
+            sum=sum+byte_len(a);
         }
         for j in 0..n {
             let k=n-j-1;
@@ -63,9 +63,9 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
             let pair=str_slice(s,i,i+2);
             assert(codepoint_at(pair,0)==codepoint_at(s,i));
             assert(codepoint_at(pair,1)==codepoint_at(s,i+1));
-            total+=byte_len(pair);
+            total=total+byte_len(pair);
         }
-        total
+        return total;
     }''')
     for txt in [sample*100, '결'*8000, 'a'*255, '', 'x']:
         test(windows,txt,want=(str(sum(len(txt[i:i+2].encode()) for i in range(len(txt)-1)))+'\n').encode())
@@ -156,8 +156,8 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
         var total=0;
         for i in 0..600 {
             let t=str_concat(int_text(i),s);
-            total+=byte_len(str_slice(t,0,23));
-            total+=byte_len(str_slice(t,0,17));
+            total=total+byte_len(str_slice(t,0,23));
+            total=total+byte_len(str_slice(t,0,17));
             print(str_slice(t,5,12));
         }
         return total;
@@ -192,6 +192,6 @@ with TemporaryDirectory(prefix='text-index-',dir=root/'build') as d:
         make('fn main()->i64{return '+fn+'(str_slice("A",0));}',err='S307')
         make('fn main()->i64{return '+fn+'(str_slice("A",0,1),2);}',err='S307')
     # Repeatedly measuring a proper substring would otherwise exhaust 32 MiB.
-    exe=make('fn main(s:str)->i64{var v=0;for i in 0..10000 {v+=byte_len(str_slice(s,1,4001));}return v;}')
+    exe=make('fn main(s:str)->i64{var v=0;for i in 0..10000 {v=v+byte_len(str_slice(s,1,4001));}return v;}')
     test(exe,'결'*4002,want=b'120000000\n')
     print(json.dumps(dict(host=host,passed=n,maxInputBytes=(2<<20)+7,slotsExercised=len(args))))

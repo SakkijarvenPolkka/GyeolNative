@@ -112,13 +112,6 @@ fn keyword_kind(first: i64, end: i64) -> i64 {
     return 1;
 }
 fn paired(a: i64, b: i64) -> i64 {
-    if b == 61 {
-        if a == 43 { return 264; } // +=
-        if a == 45 { return 265; } // -=
-        if a == 42 { return 266; } // *=
-        if a == 47 { return 267; } // /=
-        if a == 37 { return 268; } // %=
-    }
     if a == 60 && b == 60 { return 269; }
     if a == 62 && b == 62 { return 270; }
     if a == 46 && b == 46 { return 263; } // ..
@@ -199,7 +192,7 @@ fn hex_digit(c:i64)->i64 {
 // Both readers use the same boundaries and signed range. The leading
 // sign is consumed by the expression parser, never by the scanner.
 fn is_hex_start(p:i64)->bool {
-    return peek(p) == 48 && (peek(p+1) == 120 || peek(p+1) == 88);
+    return peek(p) == 48 && peek(p+1) == 120;
 }
 fn integer_end(start:i64)->i64 {
     var p:i64 = start;
@@ -409,15 +402,17 @@ fn read_constant(tables:bool)->i64 {
         if ty < 0 { return ty; }
         _ = put(C_PARSED_INTEGER,start);
         _ = put(C_TABLE_WORDS,get(C_ARRAY_POOL_TOP));
-    } else if kind() == 5 || (kind() == 4 && !negative) {
-        if kind() == 5 { ty = K_F64; }
-        _ = put(C_PARSED_INTEGER,get(auxiliary(here())));
-        if negative { _ = put(C_PARSED_INTEGER,get(C_PARSED_INTEGER) ^ (1 << 63)); }
-        _ = advance();
     } else {
-        if kind() != 2 { return fail_at(335, here()); }
-        let status:i64 = read_integer(negative);
-        if status < 0 { return status; }
+        if kind() == 5 || (kind() == 4 && !negative) {
+            if kind() == 5 { ty = K_F64; }
+            _ = put(C_PARSED_INTEGER,get(auxiliary(here())));
+            if negative { _ = put(C_PARSED_INTEGER,get(C_PARSED_INTEGER) ^ (1 << 63)); }
+            _ = advance();
+        } else {
+            if kind() != 2 { return fail_at(335, here()); }
+            let status:i64 = read_integer(negative);
+            if status < 0 { return status; }
+        }
     }
     if source_index(pos(keyword)) != source_index(pos(here())) { return fail_at(316, name); }
     if !take(59) { return missing(); }
@@ -536,18 +531,9 @@ fn read_struct()->i64 {
     _ = put(base + 4, token_end(name) - pos(name));
     var count:i64 = 0;
     while kind() != 125 {
-        // Share one scalar annotation across a comma-separated group.
-        // Successive name tokens are exactly two positions apart.
-        let first:i64 = here();
-        var width:i64 = 0;
-        var more:bool = true;
-        while more {
-            if count + width >= 16 { return fail_at(328, here()); }
-            if !take(1) { return missing(); }
-            width = width + 1;
-            more = take(44);
-        }
-        if !take(58) { return missing(); }
+        if count >= 16 { return fail_at(328, here()); }
+        let field:i64 = here();
+        if !take(1) || !take(58) { return missing(); }
         if kind() != 309 && kind() != 310 && !word_is(here(), 12) && !word_is(here(),K_WORD_F64) { return fail_at(328, here()); }
         let ty:i64 = type_name();
         if ty < 0 { return ty; }
@@ -563,21 +549,14 @@ fn read_struct()->i64 {
             slot = get(C_PARSED_INTEGER) / 8;
             if !take(41) { return missing(); }
         }
-        // An explicit offset places the first member only. Check every
-        // following word for overflow and overlap before registering it.
-        var i:i64 = 0;
-        while i < width {
-            let field:i64 = first + 2 * i;
-            let used:i64 = occupy(base, count, field, slot + i);
-            if used < 0 { return used; }
-            let dest:i64 = base + 8 + count * 3;
-            _ = put(dest, field);
-            _ = put(dest + 1, ty);
-            _ = put(dest + 2, used);
-            count = count + 1;
-            i = i + 1;
-        }
-        if !take(44) && kind() != 125 { return missing(); }
+        let used:i64 = occupy(base, count, field, slot);
+        if used < 0 { return used; }
+        let dest:i64 = base + 8 + count * 3;
+        _ = put(dest, field);
+        _ = put(dest + 1, ty);
+        _ = put(dest + 2, used);
+        count = count + 1;
+        if kind() != 125 && (!take(44) || kind() == 125) { return missing(); }
     }
     if source_index(pos(keyword)) != source_index(pos(here())) { return fail_at(316, name); }
     _ = put(base + 1, count);

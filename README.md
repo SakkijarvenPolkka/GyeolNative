@@ -1,14 +1,29 @@
 # 결 · Gyeol
 
-**0.2.0-preview.29-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.29-dev) · [MIT](LICENSE)
+**0.2.0-preview.30-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.30-dev) · [MIT](LICENSE)
 
 결은 독립적인 x86-64 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/Gyeol-0.2.0-preview.29-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/SHA256SUMS)
+
+## 결 본체의 표기
+
+30부터 함수의 매개변수마다 타입을 쓰고 반환 타입을 명시합니다. 값을 돌려주지 않는 함수는 `->unit`을 씁니다. 단순 문장은 세미콜론으로 끝내고 대입에는 `=`을 씁니다.
+
+~~~gy
+fn main()->i64 {
+    vec values:i64;
+    vec_push(values,21);
+    values[0]=values[0]*2;
+    return values[0];
+}
+~~~
+
+이 프로그램은 `42`를 출력합니다. 이전 결 소스는 [변환 안내](native/docs/changes.md#migrating-a-core-source)를 참고하세요. 아래 상위 언어의 문법은 그대로입니다.
 
 ## 상위 언어에서 함수의 결과 검증하기
 
@@ -45,7 +60,7 @@ fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
 
 상위 언어의 `if`와 `else` 안에서 변수를 바꾸고 반복문을 중첩할 수 있습니다. `&&`와 `||`는 필요한 피연산자만 평가합니다. 바이트 버퍼에 `300`을 쓰는 경로를 실행하면 원본 위치를 가리키는 `R007`로 멈춥니다.
 
-[같은 과제 여섯 개](native/bench/frontends.py)의 완성된 소스는 `o200k_base` 기준 결 443토큰, 상위 언어 426토큰이었습니다. 검증 예제를 뺀 다섯 과제는 각각 291토큰과 293토큰이었습니다. [측정 방법과 결과](native/docs/changes.md#what-the-token-counts-measure)에 과제별 수치를 공개했습니다. 모델의 추론 토큰과 재시도 횟수는 아직 측정하지 않았습니다.
+[같은 과제 여섯 개](native/bench/frontends.py)의 완성된 소스는 `o200k_base` 기준 결 462토큰, 상위 언어 426토큰이었습니다. 29보다 본체는 19토큰 늘었고 상위 언어는 같습니다. [측정 방법과 결과](native/docs/changes.md#what-the-token-counts-measure)에 과제별 수치를 공개했습니다. 모델의 추론 토큰과 재시도 횟수는 아직 측정하지 않았습니다.
 
 ## 파일과 파이프 사용하기
 
@@ -90,17 +105,16 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 28에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 29에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 
 [affine.gy](native/examples/affine.gy)는 세 정수를 받아 곱한 뒤 편향값을 더합니다. 아래는 파일의 첫 번째 함수입니다.
 
 ~~~gy
-@spec { result: add(mul(x0, x1), x2) }
+@spec { range0: 0 31 range1: 0 31 range2: 0 63 result: add(mul(x0, x1), x2) }
 @machine_contract {
     target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0
-    range0: 0 31 range1: 0 31 range2: 0 63
 }
 fn affine(value:i64, factor:i64, bias:i64)->i64 {
     let product = value * factor;

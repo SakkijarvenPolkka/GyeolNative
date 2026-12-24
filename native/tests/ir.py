@@ -56,10 +56,10 @@ with TemporaryDirectory(dir=root/'build',prefix='ir-') as tmp:
             text=str(d)
             const=f'const D{i}={d};'
             expr=[text,f'D{i}','k','(k^0)','((k<<0)+0)'][i%5]
-            fns.append(const+f'fn d{i}(x:i64){{let k=D{i};print(x/{expr});print(x%{expr})}}')
+            fns.append(const+f'fn d{i}(x:i64)->unit{{let k=D{i};print(x/{expr});print(x%{expr});}}')
             calls.append(f'd{i}(x);')
-        fns.append('fn all(x:i64){'+''.join(calls)+'}')
-        main='fn main(){'+''.join(f'all({x});' for x in values)+'}'
+        fns.append('fn all(x:i64)->unit{'+''.join(calls)+'}')
+        main='fn main()->unit{'+''.join(f'all({x});' for x in values)+'}'
         for x in values:
             for d in group:
                 want.extend(trunc(x,d))
@@ -79,41 +79,41 @@ with TemporaryDirectory(dir=root/'build',prefix='ir-') as tmp:
     for params in ('','x:i64'):
         args=[-1234567] if params else []
         init='x' if params else '-1234567'
-        source=f'''fn main({params}){{let d=3+4
-            var a={init}
-            var b=a
-            a/=d
-            b%=(d*2-7)
-            print(a)
-            print(b)}}'''
+        source=f'''fn main({params})->unit{{let d=3+4;
+            var a={init};
+            var b=a;
+            a=a/d;
+            b=b%(d*2-7);
+            print(a);
+            print(b);}}'''
         exe,functions=build(source)
         check(stats(functions[0])['constantDivisions']==2,functions)
         check(outcome(exe,0,*args)[0]==b'-176366\n-5\n')
-    proof='fn main(n:i64){let d=7; n/d}'
+    proof='fn main(n:i64)->i64{let d=7; return n/d;}'
     exe,data=build(proof)
     old,plain=build(proof,profiles['noDiv'])
     check(bytes.fromhex('49f7ea') in body(exe,data[0]),body(exe,data[0]).hex())
     check(bytes.fromhex('49f7fa') in body(old,plain[0]),body(old,plain[0]).hex())
     # Unknown, mutable, short circuit, traps and sibling bindings.
     cases=[
-      ('fn main(){var d=7;d=2;21/d}',b'10\n',None),
-      ('fn main(){if true{let t=7;assert(21/t==3)}let k=2;21/k}',b'10\n',None),
-      ('fn mark(d:i64){print(d);d} fn main()=21/(mark(7)*0+3)',b'7\n7\n',None),
-      ('fn main(){let d=7;let a=[3];21/(a[0]+d)}',b'2\n',None),
-      ('fn main(){let d=0;21/d}',b'','R001'),
-      ('fn main(){let d=7;21/(d/(d-d))}',b'','R001'),
-      ('fn main(){let a=[7];21/a[1]}',b'','R007'),
-      ('fn main(){let d=0;if true||21/d==7{return 42}0}',b'42\n',None),
-      ('fn mark(n:i64){print(n);n} fn f(x,y:i64)=x*x;fn main()=f(mark(3),mark(7))',b'3\n7\n9\n',None),
-      ('fn echo(n:i64){print(n);n} fn f(x:i64)=echo(x);fn main()=f(10)+1',b'10\n11\n',None),
-      ('fn f(x:i64){assert(false);x+1} fn main()=f(3)',b'','R008'),
-      ('fn f(x,y:i64)=x;fn main()=f(42,1/0)',b'','R001'),
-      ('fn f(x,y:i64)=x;fn main(){let a=[1];f(42,a[1])}',b'','R007'),
-      ('fn f(a,b,c,d,e,f,g,h:i64)=a+2*b+3*c+4*d+5*e+6*f+7*g+8*h;fn main()=f(1,2,3,4,5,6,7,8)',b'204\n',None),
-      ('fn f(a,b:bool)=a&&!b;fn main(){if f(true,false){return 1}0}',b'1\n',None),
-      ('fn f(a,b:i64)=a/(7-7)+b;fn main()=f(2,3)',b'','R001'),
-      ('fn f(a:i64)=a/7;fn main()=f(21+21)',b'6\n',None),
-      ('fn f(x:i64)=x*x;fn main()=f(f(2+1)+f(1+2))',b'324\n',None)]
+      ('fn main()->i64{var d=7;d=2;return 21/d;}',b'10\n',None),
+      ('fn main()->i64{if true{let t=7;assert(21/t==3);}let k=2;return 21/k;}',b'10\n',None),
+      ('fn mark(d:i64)->i64{print(d);return d;} fn main()->i64 { return 21/(mark(7)*0+3); }',b'7\n7\n',None),
+      ('fn main()->i64{let d=7;let a=[3];return 21/(a[0]+d);}',b'2\n',None),
+      ('fn main()->i64{let d=0;return 21/d;}',b'','R001'),
+      ('fn main()->i64{let d=7;return 21/(d/(d-d));}',b'','R001'),
+      ('fn main()->i64{let a=[7];return 21/a[1];}',b'','R007'),
+      ('fn main()->i64{let d=0;if true||21/d==7{return 42;}return 0;}',b'42\n',None),
+      ('fn mark(n:i64)->i64{print(n);return n;} fn f(x:i64,y:i64)->i64 { return x*x; }fn main()->i64 { return f(mark(3),mark(7)); }',b'3\n7\n9\n',None),
+      ('fn echo(n:i64)->i64{print(n);return n;} fn f(x:i64)->i64 { return echo(x); }fn main()->i64 { return f(10)+1; }',b'10\n11\n',None),
+      ('fn f(x:i64)->i64{assert(false);return x+1;} fn main()->i64 { return f(3); }',b'','R008'),
+      ('fn f(x:i64,y:i64)->i64 { return x; }fn main()->i64 { return f(42,1/0); }',b'','R001'),
+      ('fn f(x:i64,y:i64)->i64 { return x; }fn main()->i64{let a=[1];return f(42,a[1]);}',b'','R007'),
+      ('fn f(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64,g:i64,h:i64)->i64 { return a+2*b+3*c+4*d+5*e+6*f+7*g+8*h; }fn main()->i64 { return f(1,2,3,4,5,6,7,8); }',b'204\n',None),
+      ('fn f(a:bool,b:bool)->bool { return a&&!b; }fn main()->i64{if f(true,false){return 1;}return 0;}',b'1\n',None),
+      ('fn f(a:i64,b:i64)->i64 { return a/(7-7)+b; }fn main()->i64 { return f(2,3); }',b'','R001'),
+      ('fn f(a:i64)->i64 { return a/7; }fn main()->i64 { return f(21+21); }',b'6\n',None),
+      ('fn f(x:i64)->i64 { return x*x; }fn main()->i64 { return f(f(2+1)+f(1+2)); }',b'324\n',None)]
     for source,want,err in cases:
         observed=[]
         for compiler in [cc,profiles['noInline']]:
@@ -124,7 +124,7 @@ with TemporaryDirectory(dir=root/'build',prefix='ir-') as tmp:
             observed.append((out,stderr))
         check(observed[0]==observed[1],source)
 
-    source='fn change(x,y:i64)=x*y+x;fn main(n:i64)=change(n+1,10)'
+    source='fn change(x:i64,y:i64)->i64 { return x*y+x; }fn main(n:i64)->i64 { return change(n+1,10); }'
     fast,fdata=build(source)
     slow,sdata=build(source,profiles['noInline'])
     for exe,data,inline in [(fast,fdata,1),(slow,sdata,0)]:
@@ -134,7 +134,7 @@ with TemporaryDirectory(dir=root/'build',prefix='ir-') as tmp:
         check(stats(data[1])['instructions']>=6)
     # A large tree with no IR capacity left must still be checked and emitted.
     # The capacity limit must never change a result.
-    source='fn main(){var z=0;'+('z+=1;'*1250)+'z}'
+    source='fn main()->i64{var z=0;'+('z=z+1;'*1250)+'return z;}'
     exe,data=build(source)
     check(stats(data[0])['flags']&1,data)
     check(outcome(exe)[0]==b'1250\n')
@@ -154,7 +154,7 @@ with TemporaryDirectory(dir=root/'build',prefix='ir-') as tmp:
             mode=i%5
             rhs=[names[b],f'({k})',f'({names[b]}+({k}))',f'mark({names[b]})',f'(({k})*3)'][mode]
             lhs=names[a]
-            expr=f'{lhs}{op}={rhs}' if i%2 else f'{lhs}=(({lhs}){op}{rhs})'
+            expr=f'{lhs}={lhs}{op}{rhs}' if i%2 else f'{lhs}=(({lhs}){op}{rhs})'
             body.append(f'{expr};print({lhs});')
             changes.append((a,b,k,op,mode))
         exe,_=build(''.join(body)+'}')

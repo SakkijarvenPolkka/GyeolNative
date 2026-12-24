@@ -101,8 +101,8 @@ fn distance(a:i64,b:i64)->i64 {
 }
 ~~~
 
-Give each `rangeN` once, before `result` in `@spec` or in the optional
-`@machine_contract`. Both annotation orders work. Endpoints are inclusive
+Give each `rangeN` once before `result` in `@spec`. Put the optional
+`@machine_contract` after it. Endpoints are inclusive
 signed i64 values. Scalar result formulas allow signed i64 constants.
 The product of the range widths may be at most 65,536. The compiler
 evaluates that exact Cartesian product by decoding the final x86-64 bytes.
@@ -159,7 +159,7 @@ The store moves the low word back through EAX and writes AX only.
 
 ## Optional arithmetic contract
 
-A slice accepts `@spec` alone, before `@machine_contract` or after it.
+A slice accepts `@spec` alone or followed by `@machine_contract`.
 The [BMP filter](../examples/bmp.gy) specifies the weighted color
 formula and preservation of the fourth channel independently of the
 shuffle, multiply and packing operations in its implementation. When

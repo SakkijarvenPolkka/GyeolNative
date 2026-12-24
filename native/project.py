@@ -327,9 +327,9 @@ def main(args):
             info=query(base,paths,args.function)
             symbol=info['symbol']; r=symbol['body']
             key=list(units)[symbol['fileIndex']-1]
-            ensure(args.stdin,'replace requires --stdin with a block or equation')
+            ensure(args.stdin,'replace requires --stdin with a function block')
             body=sys.stdin.buffer.read(CAP+1).strip()
-            ensure(body.startswith((b'{',b'=')) and len(body)<=CAP,'expected a block or equation')
+            ensure(body.startswith(b'{') and len(body)<=CAP,'expected a function block')
             new=patched(units,key,r['start'],r['end'],body)
             common['impact']=info['impact']; event['impact']=info['impact']
         elif op=='fix':

@@ -65,10 +65,12 @@ fn gir_place(f:GirFn,first:i64,last:i64)->i64 {
         while i <= last {
             let info:IRInfo = ir_info(i);
             if attempt != 1 { _ = gir_lift(i,ir_node(i),info); }
-            else if loop_flags(i) != 0 {
-                _ = put(ir_batch(i)+IR_BATCH_LIFT,0);
-                _ = put(ir_value(info.dest)+IR_VALUE_BORN,i);
-                _ = put(ir_value(info.dest)+IR_VALUE_LAST,info.last);
+            else {
+                if loop_flags(i) != 0 {
+                    _ = put(ir_batch(i)+IR_BATCH_LIFT,0);
+                    _ = put(ir_value(info.dest)+IR_VALUE_BORN,i);
+                    _ = put(ir_value(info.dest)+IR_VALUE_LAST,info.last);
+                }
             }
             i = i+1;
         }
@@ -76,7 +78,7 @@ fn gir_place(f:GirFn,first:i64,last:i64)->i64 {
         if attempt == 0 {
             if high == 0 || get(C_GIR_HOISTS) == lifted { return high; }
             best = high;
-        } else if attempt == 2 || best < 0 || (high >= 0 && high < best) { return high; }
+        } else { if attempt == 2 || best < 0 || (high >= 0 && high < best) { return high; } }
         attempt = attempt+1;
     }
     return -1;
@@ -90,8 +92,10 @@ fn gir_allocate()->i64 {
         if q.op == IR_ALLOC || q.op == IR_LD || q.op == IR_ST {
             let status:i64 = gir_range_check(q,info.site);
             if status < 0 { return status; }
-        } else if ir_fold_value(info.dest,q) {
-            _ = put(C_GIR_FOLDS,get(C_GIR_FOLDS)+1);
+        } else {
+            if ir_fold_value(info.dest,q) {
+                _ = put(C_GIR_FOLDS,get(C_GIR_FOLDS)+1);
+            }
         }
         i = i+1;
     }

@@ -166,13 +166,15 @@ fn pass_arguments(count:i64,level:i64,top:i64)->i64 {
             var src:i64 = temp_place(level+i);
             if top != 0 { src = frame_home(top-i); }
             _ = move_word(word_arg(i),src,false);
-        } else if top == 0 {
-            _ = restore_temp(level+i);
-            _ = x64_address(KEY_st,0,4,(i-4)*8,true);
         } else {
-            _ = x64_mem(139,11,4,K_RECORD_AREA);
-            _ = x64_address(KEY_lea,11,11,8*(K_FRAME_WORDS-1-top+K_HOME_WORDS),true);
-            return x64_address(KEY_st,11,4,0,true);
+            if top == 0 {
+                _ = restore_temp(level+i);
+                _ = x64_address(KEY_st,0,4,(i-4)*8,true);
+            } else {
+                _ = x64_mem(139,11,4,K_RECORD_AREA);
+                _ = x64_address(KEY_lea,11,11,8*(K_FRAME_WORDS-1-top+K_HOME_WORDS),true);
+                return x64_address(KEY_st,11,4,0,true);
+            }
         }
         i = i+1;
     }
@@ -204,7 +206,7 @@ fn call_expression(level: i64) -> i64 {
         if word_is(name, 102) { return string_join(name, level); }
         let service: i64 = word_range(name, 89, 96);
         if service >= 0 { return service_call(name, level, service - 89); }
-        let owner_op:i64 = word_range(name,117,128);
+        let owner_op:i64 = word_range(name,K_WORD_VEC_LEN,K_WORD_MAP_CLEAR);
         if owner_op >= 0 {
             if collection_mutator(owner_op) { return fail_at(317,name); }
             return collection_call(name,level,owner_op);
@@ -212,10 +214,6 @@ fn call_expression(level: i64) -> i64 {
         return string_call(name, level);
     }
     let fn_data: i64 = signature(target);
-    if pending(fn_data) {
-        if get(C_DIAGNOSTIC_MODE) == 2 { return -592; }
-        return fail_at(333, name);
-    }
     let count: i64 = get(fn_data + 1);
     _ = record_call(target, name);
     _ = advance();
@@ -260,10 +258,12 @@ fn call_expression(level: i64) -> i64 {
                 if ty < 0 { return ty; }
                 if direct {
                     _ = move_word(word_arg(i),0,true);
-                } else if staged != 0 {
-                    _ = move_word(frame_home(staged-i),0,false);
                 } else {
-                    _ = save_temp(level+i);
+                    if staged != 0 {
+                        _ = move_word(frame_home(staged-i),0,false);
+                    } else {
+                        _ = save_temp(level+i);
+                    }
                 }
                 // The call borrows temporary views until it returns. Keep
                 // the first header across every later argument and call.
@@ -374,9 +374,6 @@ fn atom(level: i64) -> i64 {
         }
         if tk(token + 1) == 46 && tk(token + 3) == 40 { return qualified(level, 0); }
         if tk(token + 1) == 40 {
-            if newline_before(token+1) && find_local(token) >= 0 && !callable_name(token) {
-                return local_read(0);
-            }
             let result: i64 = call_expression(level);
             if result == 0 { return fail_at(317, token); }
             return result;
@@ -453,9 +450,6 @@ fn expression(minimum: i64, level: i64) -> i64 {
     _ = ir_result(start,ty);
     while priority(kind()) >= minimum {
         if get(C_TAIL_CALL) != 0 { return fail_at(340,get(C_TAIL_CALL)); }
-        if level == 0 && kind() == 45 && get(C_INITIALIZER) == start && newline_before(here()) {
-            _ = put(C_MULTILINE_MINUS,here());
-        }
         let left_ir:i64 = get(C_IR_LAST);
         let op_site:i64 = here();
         let op:i64 = ir_operator(kind());
@@ -487,16 +481,18 @@ fn expression(minimum: i64, level: i64) -> i64 {
             _ = fix(skip_other,pc());
             if edge != 0 { _ = ir_emit(IRInst(IR_JOIN,edge,get(C_IR_LAST),0,2),start,op_site); }
             else { _ = ir_opaque(start,2); }
-        } else if ty != IR_I64 || !replay_binary(op_site,-1,op) {
-            var rhs:i64 = 0;
-            if ir_capture() {
-                if !sc_operator(op) { return fail_at(350,op_site); }
-                rhs = expression(prio+1,level+1);
-            } else { rhs = right_value(prio,level); }
-            if rhs < 0 { return rhs; }
-            if rhs != ty { return mismatch(second,ty,rhs,0); }
-            _ = ir_binary(IRInst(op,left_ir,get(C_IR_LAST),0,ty),op_site,0,10,0);
-            ty = ir_result_type(op,ty,2);
+        } else {
+            if ty != IR_I64 || !replay_binary(op_site,-1,op) {
+                var rhs:i64 = 0;
+                if ir_capture() {
+                    if !sc_operator(op) { return fail_at(350,op_site); }
+                    rhs = expression(prio+1,level+1);
+                } else { rhs = right_value(prio,level); }
+                if rhs < 0 { return rhs; }
+                if rhs != ty { return mismatch(second,ty,rhs,0); }
+                _ = ir_binary(IRInst(op,left_ir,get(C_IR_LAST),0,ty),op_site,0,10,0);
+                ty = ir_result_type(op,ty,2);
+            }
         }
         if !ir_capture() && pc() < 0 { return fail_at(405, start); }
     }

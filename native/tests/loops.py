@@ -58,9 +58,9 @@ def generate(rng,name,size):
     init=''.join(f'var a{i}={x};' for i,x in enumerate(initial))
     body=''.join(expressions)
     show=''.join(f'print(a{i});' for i in range(size))+'print(it);'
-    if rng.randrange(2): loop='while (it<n){'+body+'it+=1;}'
-    else: loop='for i in 0..n{'+body+'it+=1;}'
-    return 'fn '+name+'(n:i64){'+init+'var it=0;'+loop+show+'}',reference
+    if rng.randrange(2): loop='while (it<n){'+body+'it=it+(1);}'
+    else: loop='for i in 0..n{'+body+'it=it+(1);}'
+    return 'fn '+name+'(n:i64)->unit{'+init+'var it=0;'+loop+show+'}',reference
 
 def extrema(plain):
     # Independent arguments include repeated and unrelated differences,
@@ -71,24 +71,24 @@ def extrema(plain):
         ('clipped','max(min(x-y,73),-27)',lambda x,y:max(min(x-y,73),-27)),
         ('mix','min(51-y,x-113)',lambda x,y:min(51-y,x-113)),
         ('bright','max(x,y)',max), ('dark','min(y,x)',min)]
-    src=''.join('fn '+name+'(a,b:[]u8,n,s:i64)->i64{var t=s;for i in 0..n{let x=a[i];let y=b[i];t+='+expr+';}return t;}\n'
+    src=''.join('fn '+name+'(a:[]u8,b:[]u8,n:i64,s:i64)->i64{var t=s;for i in 0..n{let x=a[i];let y=b[i];t=t+('+expr+');}return t;}\n'
                 for name,expr,_ in cases)
     src+="""
-    fn direct(a,b:[]u8,n:i64)->i64{
+    fn direct(a:[]u8,b:[]u8,n:i64)->i64{
         var t=0;
-        for i in 0..n{t-=max(a[i]-b[i],b[i]-a[i]);}
+        for i in 0..n{t=t-(max(a[i]-b[i],b[i]-a[i]));}
         return t;
     }
-    fn highest(a:[]u8,n,s:i64)->i64{
+    fn highest(a:[]u8,n:i64,s:i64)->i64{
         var t=s;for i in 0..n{t=max(a[i],t);}return t;
     }
-    fn low(a:[]u8,n,s:i64)->i64{
+    fn low(a:[]u8,n:i64,s:i64)->i64{
         var t=s;for i in 0..n{t=min(t,a[i]);}return t;
     }
-    fn bound(a:[]u8,n,s:i64)->i64{
-        var t=0;for i in 0..n{t+=min(a[i],s);}return t;
+    fn bound(a:[]u8,n:i64,s:i64)->i64{
+        var t=0;for i in 0..n{t=t+(min(a[i],s));}return t;
     }
-    fn main(n,s:i64){
+    fn main(n:i64,s:i64)->unit{
         let a=bytes(n);let b=bytes(n);
         for i in 0..n{a[i]=i&255;b[i]=(i>>8)&255;}
         print(highest(a,n,s));print(low(a,n,s));print(bound(a,n,s));print(direct(a,b,n));
@@ -107,11 +107,11 @@ def extrema(plain):
         expected+=[wrap(s+sum(fn(x,y) for x,y in pairs)) for _,_,fn in cases]
         check(run(out,n,s)==run(ref,n,s)==(dump(expected),b''),(n,s,expected,run(out,n,s)))
     src="""fn touch(b:[]mut u8,x:i64)->i64{b[0]=b[0]*10+x;return x;}
-    fn main(){let b=bytes(1);print(min(touch(b,1),touch(b,2)));print(b[0]);
+    fn main()->unit{let b=bytes(1);print(min(touch(b,1),touch(b,2)));print(b[0]);
     print(max(-9223372036854775808,9223372036854775807));}"""
     out,_=build(cc,src)
     check(run(out)==(dump([1,12,2**63-1]),b''))
-    src='fn main(n:i64){let b=bytes(n);print(min(b[n],b[-1]));}'
+    src='fn main(n:i64)->unit{let b=bytes(n);print(min(b[n],b[-1]));}'
     out,_=build(cc,src)
     ref,_=build(plain,src)
     trap=run(out,5,code=2)[1]
@@ -121,30 +121,30 @@ def packed_loops(plain):
     # Each function has one loop. A packed prefix must be present in the
     # actual function, and the residual scalar body must keep every tail.
     reducers=[
-        ('plus','z+=b[i];',lambda z,x:z+x),
-        ('repeat','z+=b[i];z+=b[i];',lambda z,x:z+x+x),
-        ('twice','z+=b[i]+b[i];',lambda z,x:z+x+x),
-        ('negative','z+=-b[i];',lambda z,x:z-x),
-        ('diff','z-=b[i]-(b[i]^19);',lambda z,x:z-x+(x^19)),
-        ('mixed','z-=b[i];z+=b[i]^19;',lambda z,x:z-x+(x^19)),
+        ('plus','z=z+(b[i]);',lambda z,x:z+x),
+        ('repeat','z=z+(b[i]);z=z+(b[i]);',lambda z,x:z+x+x),
+        ('twice','z=z+(b[i]+b[i]);',lambda z,x:z+x+x),
+        ('negative','z=z+(-b[i]);',lambda z,x:z-x),
+        ('diff','z=z-(b[i]-(b[i]^19));',lambda z,x:z-x+(x^19)),
+        ('mixed','z=z-(b[i]);z=z+(b[i]^19);',lambda z,x:z-x+(x^19)),
         ('minus','let v=b[i];z=z-v;',lambda z,x:z-x),
         ('swap','z=flip(b[i])+z;',lambda z,x:z+(x^83)),
         ('either','z=b[i]|z;',lambda z,x:z|x),
         ('parity','z=z^(b[i]&s);',lambda z,x:z^(x&s)),
         ('both','z=z&b[i];',lambda z,x:z&x)]
-    src='fn flip(x:i64)=(x^83)\n'
+    src='fn flip(x:i64)->i64 { return (x^83); }\n'
     for name,body,_ in reducers:
-        src+='fn '+name+'(b:[]u8,lo,hi,s:i64)->i64{var z=s;for i in lo..hi{'+body+'}return z;}\n'
+        src+='fn '+name+'(b:[]u8,lo:i64,hi:i64,s:i64)->i64{var z=s;for i in lo..hi{'+body+'}return z;}\n'
     src+="""
-    fn paint(b:[]mut u8){
+    fn paint(b:[]mut u8)->unit{
         for i in 0..array_len(b){ b[i]=(13*i+(i>>>7)+19)&255; }
     }
-    fn pair(b:[]u8,lo,hi,s:i64){
+    fn pair(b:[]u8,lo:i64,hi:i64,s:i64)->unit{
         var x=s;var y=0;
         for j in lo..hi{let a=b[j];x=x+a;y=y^a;}
         print(x);print(y);
     }
-    fn main(n,lo,hi,s:i64){
+    fn main(n:i64,lo:i64,hi:i64,s:i64)->unit{
         let b=bytes(n);paint(b);
         pair(b,lo,hi,s);
     """+''.join(f'print({name}(b,lo,hi,s));' for name,_,_ in reducers)+'}'
@@ -183,10 +183,10 @@ def packed_loops(plain):
     # if the views are identical. Check every outside byte too.
     source="""fn apply(dst:[]mut u8,src:[]u8,n:i64)->i64{
         var result=53;
-        for j in 3..n{dst[j]=src[j]^61;result+=src[j];}
+        for j in 3..n{dst[j]=src[j]^61;result=result+src[j];}
         return result;
     }
-    fn main(n,alias:i64){
+    fn main(n:i64,alias:i64)->unit{
         let a=bytes(n+5);let b=bytes(n+5);
         for j in 0..array_len(a){a[j]=(j*13+9)&255;b[j]=99;}
         if alias==1{print(apply(a,a,n));}else{print(apply(b,a,n));}
@@ -205,11 +205,11 @@ def packed_loops(plain):
 
     # Unsupported dependences or information loss must not set the vector
     # flag. Exercise real values beyond the first 16-bit induction wrap.
-    for body in ('z=z*3+b[i];','z=b[i]-z;','z+=b[i];b[i]=z&255;',
-                 'z+=b[i];z=z^b[i];','z+=b[i/2];','z+=b[i]+256;',
-                 'z+=b[i]^((i>>9)&255);','z+=((b[i]+i)>>4)&255;',
-                 'z+=b[i]^(i&255);b[i]=b[i-1];',
-                 'z+=b[i];if b[i]==7{return z;}', 'b[i]=0;if b[i]==7{return z;}z+=b[i];'):
+    for body in ('z=z*3+b[i];','z=b[i]-z;','z=z+(b[i]);b[i]=z&255;',
+                 'z=z+(b[i]);z=z^b[i];','z=z+(b[i/2]);','z=z+(b[i]+256);',
+                 'z=z+(b[i]^((i>>9)&255));','z=z+(((b[i]+i)>>4)&255);',
+                 'z=z+(b[i]^(i&255));b[i]=b[i-1];',
+                 'z=z+(b[i]);if b[i]==7{return z;}', 'b[i]=0;if b[i]==7{return z;}z=z+(b[i]);'):
         source='fn hold(b:[]mut u8)->i64{var z=7;for i in 1..array_len(b){'+body+'}return z;}'\
                'fn main(n:i64)->i64{let a=bytes(n);for i in 0..n{a[i]=i&255;}return hold(a);}'
         out,index=build(cc,source)
@@ -223,17 +223,17 @@ def conditional_loops(plain):
     # and the live counter after a while break. No timing assertions.
     from operator import eq,ne,lt,le,gt,ge
     ops=[('==',eq),('!=',ne),('<',lt),('<=',le),('>',gt),('>=',ge)]
-    src="""fn match(x,y:i64)=x==y
-    fn hold(b:[]mut u8)->i64{var z=7;for i in 1..array_len(b){if b[i]==7{return z;}z+=b[i];}return z;}
+    src="""fn match(x:i64,y:i64)->bool { return x==y; }
+    fn hold(b:[]mut u8)->i64{var z=7;for i in 1..array_len(b){if b[i]==7{return z;}z=z+b[i];}return z;}
     fn first(a:[]u8,t:i64)->i64{
         for k in 0..array_len(a){if match(a[k],t){return k;}}return -1;
     }
     fn score(a:[]u8,s:i64)->i64{
         var z=s;
-        for k in 0..array_len(a){let x=a[k];if x<112{z+=x+71;}else{z+=300-x;}}return z;
+        for k in 0..array_len(a){let x=a[k];if x<112{z=z+(x+71);}else{z=z+(300-x);}}return z;
     }
-    fn skip(a:[]u8,t,s:i64)->i64{
-        var z=s;for k in 0..array_len(a){if a[k]<=t{continue;}z+=a[k];}return z;
+    fn skip(a:[]u8,t:i64,s:i64)->i64{
+        var z=s;for k in 0..array_len(a){if a[k]<=t{continue;}z=z+a[k];}return z;
     }
     fn competing(a:[]u8,t:i64)->i64{
         for k in 0..array_len(a){
@@ -246,7 +246,7 @@ def conditional_loops(plain):
     # when the very first lane returns. Include a nonzero initial index.
     for j,op in enumerate('&|^'):
         src+=f"""
-        fn fold{j}(a:[]u8,t,s:i64)->i64{{
+        fn fold{j}(a:[]u8,t:i64,s:i64)->i64{{
             var z=s;
             for k in 2..array_len(a){{if a[k]==t{{break;}}z=z{op}a[k];}}
             return z;
@@ -255,24 +255,24 @@ def conditional_loops(plain):
         calls.append(f'fold{j}(a,t,s)')
     for j,(op,_) in enumerate(ops):
         src+=f"""
-        fn prefix{j}(a:[]u8,t,s:i64)->i64{{
+        fn prefix{j}(a:[]u8,t:i64,s:i64)->i64{{
             var z=s;
-            for k in 0..array_len(a){{let x=a[k]^91;if x{op}t{{return z+k;}}z+=x;}}
+            for k in 0..array_len(a){{let x=a[k]^91;if x{op}t{{return z+k;}}z=z+(x);}}
             return z;
         }}
-        fn update{j}(a:[]u8,t,s:i64)->i64{{
+        fn update{j}(a:[]u8,t:i64,s:i64)->i64{{
             var z=s;
-            for k in 0..array_len(a){{let x=a[k];if t{op}x{{z+=x;}}else{{z-=3;}}}}
+            for k in 0..array_len(a){{let x=a[k];if t{op}x{{z=z+(x);}}else{{z=z-(3);}}}}
             return z;
         }}
-        fn stop{j}(a:[]u8,t,s:i64)->i64{{
+        fn stop{j}(a:[]u8,t:i64,s:i64)->i64{{
             var k=0;var z=s;
-            while k<array_len(a){{if a[k]{op}t{{z=k*17;break;}}k+=1;}}
+            while k<array_len(a){{if a[k]{op}t{{z=k*17;break;}}k=k+(1);}}
             return z+k;
         }}
         """
         calls.extend(f'{mode}{j}(a,t,s)' for mode in ('prefix','update','stop'))
-    src+='fn main(n,t,s:i64){let a=bytes(n);for i in 0..n{a[i]=(i*41+(i>>2))&255;}'
+    src+='fn main(n:i64,t:i64,s:i64)->unit{let a=bytes(n);for i in 0..n{a[i]=(i*41+(i>>2))&255;}'
     src+=''.join('print('+c+');' for c in calls)+'}'
     out,info=build(cc,src)
     ref,_=build(plain,src)
@@ -322,30 +322,30 @@ def conditional_loops(plain):
 def control_edges(plain):
     # A branch can skip an invalid read, enter the other arm after a
     # pure call expanded or take a continue before the written increment.
-    src="""fn match(x,t:i64)=x==t
+    src="""fn match(x:i64,t:i64)->bool { return x==t; }
     fn windows(a:[]u8,t:i64)->i64{
         var z=3;let n=array_len(a);
         for i in 0..n{
             if i==0 || (i+1<n && match(a[i+1],t)) {continue;}
-            if !(a[i-1]>t || i<3) && a[i]!=t {z+=a[i];}
-            else if a[i]==t {if z>10{return z-i;}else{z+=2;}}
-            else {z-=3;}
+            if !(a[i-1]>t || i<3) && a[i]!=t {z=z+a[i];}
+            else { if a[i]==t {if z>10{return z-i;}else{z=z+2;}}
+            else {z=z-3;} }
         }return z;
     }
     fn advance(a:[]u8,t:i64)->i64{
         var i=0;var z=0;
         while i<array_len(a){
-            let v=a[i];if v==t {i+=2;continue;}
-            if i>57 {break;}z+=v;i+=1;
+            let v=a[i];if v==t {i=i+2;continue;}
+            if i>57 {break;}z=z+v;i=i+1;
         }return z+17*i;
     }
-    fn stores(a:[]mut u8,t:i64){
+    fn stores(a:[]mut u8,t:i64)->unit{
         for i in 0..array_len(a){
-            if a[i]>t {a[i]=t;}else if a[i]==t{break;}
+            if a[i]>t {a[i]=t;}else { if a[i]==t{break;} }
             if a[i]<t {a[i]=a[i]+1;}
         }
     }
-    fn main(n,t:i64){
+    fn main(n:i64,t:i64)->unit{
         let a=bytes(n);for i in 0..n{a[i]=(3*i+1)&15;}
         print(windows(a,t));print(advance(a,t));
         stores(a,t);for k in 0..array_len(a){print(a[k]);}
@@ -369,7 +369,7 @@ def control_edges(plain):
                 else: z-=3
             i=s=0
             while i<n:
-                if a[i]==t: i+=2; continue
+                if a[i]==t: i=i+(2); continue
                 if i>57: break
                 s+=a[i]
                 i+=1
@@ -381,17 +381,17 @@ def control_edges(plain):
 
     # No work from the matching group may leak into a side exit. Guard
     # failures must run the original scalar checks at the same source site.
-    src="""fn visit(a:[]u8,b:[]mut u8,lo,t:i64)->i64{
+    src="""fn visit(a:[]u8,b:[]mut u8,lo:i64,t:i64)->i64{
         var z=13;var i=lo;
         while i<array_len(a){
             if a[i]==t {return z+i;}
-            b[i]=a[i];z+=b[i];i+=1;
+            b[i]=a[i];z=z+b[i];i=i+1;
         }return z;
     }
-    fn main(n,m,lo,t:i64)->i64{
+    fn main(n:i64,m:i64,lo:i64,t:i64)->i64{
         let a=bytes(n);let b=bytes(m);for j in 0..n{a[j]=j&255;}
         let v=visit(a,b,lo,t);var z=0;
-        for k in 0..m{z+=b[k];}return v+z*97;
+        for k in 0..m{z=z+b[k];}return v+z*97;
     }"""
     out,info=build(cc,src)
     ref,_=build(plain,src)
@@ -407,7 +407,7 @@ def control_edges(plain):
         check(err.startswith(b'R007 ') and err==run(ref,*args,code=2)[1],(args,err))
 
     # The right operand must trap only when it is actually reached.
-    src="""fn main(n,t:i64)->i64{
+    src="""fn main(n:i64,t:i64)->i64{
         let a=bytes(n);for j in 0..array_len(a){
             if j==t || a[j+1]!=0 {return j;}
         }return -1;
@@ -425,32 +425,32 @@ def window_loops(plain):
     # and a dynamic bound smaller than the view. The last scalar iteration
     # distinguishes a skipped read from a real bounds failure.
     src="""fn back(a:[]u8)->i64{
-        var z=0;for k in 1..array_len(a){z+=a[k-1];}return z;
+        var z=0;for k in 1..array_len(a){z=z+a[k-1];}return z;
     }
     fn band(a:[]u8,t:i64)->i64{
         var z=0;for k in 0..array_len(a){
-            let v=a[k];if v>t && v<=241 {z+=v;}else{z-=5;}
+            let v=a[k];if v>t && v<=241 {z=z+v;}else{z=z-5;}
         }return z;
     }
     fn sides(a:[]u8,t:i64)->i64{
         var z=0;var k=3;while k<array_len(a){
-            if a[k-3]==t || a[k]<t{z+=1;}k=k+1;
+            if a[k-3]==t || a[k]<t{z=z+1;}k=k+1;
         }return z;
     }
     fn seek(a:[]u8,t:i64)->i64{
         for k in 0..array_len(a){if a[k]==t || a[k]>240{return k;}}return -1;
     }
-    fn ahead(a:[]u8,t,limit:i64)->i64{
+    fn ahead(a:[]u8,t:i64,limit:i64)->i64{
         var z=0;for k in 0..array_len(a){
-            if 5+k<limit && a[k]<t && a[k+5]>=t{z+=1;}
+            if 5+k<limit && a[k]<t && a[k+5]>=t{z=z+1;}
         }return z;
     }
     fn far(a:[]u8,t:i64)->i64{
         var z=0;for k in 0..array_len(a){
-            if array_len(a)>k+131 && a[131+k]!=t {z+=a[k];}
+            if array_len(a)>k+131 && a[131+k]!=t {z=z+a[k];}
         }return z;
     }
-    fn main(n,t,cap:i64){
+    fn main(n:i64,t:i64,cap:i64)->unit{
         let a=bytes(n);for i in 0..n{a[i]=(i*53+(i>>3))&255;}
         print(back(a));print(band(a,t));print(sides(a,t));print(seek(a,t));
         print(ahead(a,t,cap));print(far(a,t));
@@ -472,7 +472,7 @@ def window_loops(plain):
     src="""fn look(a:[]u8,t:i64)->i64{
         for k in 0..array_len(a){if a[k]==t || a[k+1]==t{return k;}}return -1;
     }
-    fn main(n,t:i64)=look(bytes(n),t)"""
+    fn main(n:i64,t:i64)->i64 { return look(bytes(n),t); }"""
     out,info=build(cc,src)
     ref,_=build(plain,src)
     check(info['look']['flags']&4,info)
@@ -484,23 +484,23 @@ def window_loops(plain):
 def masked_writes(plain):
     # Each arm reads the original value. Observe untouched bytes and both
     # views after a one-sided update, then after a two-sided word update.
-    src="""fn limit(a:[]u8,b:[]mut u8,t:i64){
+    src="""fn limit(a:[]u8,b:[]mut u8,t:i64)->unit{
         for j in 0..array_len(a){if a[j]<t{b[j]=t;}}
     }
-    fn split(a:[]u8,b:[]mut u8,t:i64){
+    fn split(a:[]u8,b:[]mut u8,t:i64)->unit{
         for j in 0..array_len(a){
             let v=a[j];if v>=t{b[j]=v>>1;}else{b[j]=v^17;}
         }
     }
     fn distance(a:[]u8,b:[]u8)->i64{
         var z=5;for j in 0..array_len(a){
-            let x=a[j];let y=b[j];if x>y{z+=x-y;}else{z+=y-x;}
+            let x=a[j];let y=b[j];if x>y{z=z+(x-y);}else{z=z+(y-x);}
         }return z;
     }
-    fn show(a:[]u8,b:[]u8){
+    fn show(a:[]u8,b:[]u8)->unit{
         print(distance(a,b));for j in 0..array_len(a){print(a[j]);print(b[j]);}
     }
-    fn main(n,t,same:i64){
+    fn main(n:i64,t:i64,same:i64)->unit{
         let a=bytes(n);let b=bytes(n);
         for j in 0..n{a[j]=(j*87+3)&255;b[j]=(13-j)&255;}
         if same==0{limit(a,b,t);}else{limit(a,a,t);}show(a,b);
@@ -531,18 +531,18 @@ def masked_writes(plain):
 def counted_loops(plain):
     # Vary the spelling independently of data flow. Every form updates the
     # same value and exposes the final counter, including on a zero trip.
-    src='fn mix(x,k:i64)=(x^k)&255\n'
+    src='fn mix(x:i64,k:i64)->i64 { return (x^k)&255; }\n'
     forms=[
         'for j in lo..hi{@}i=max(lo,hi);',
-        'while i<hi{@i+=1;}',
+        'while i<hi{@i=i+(1);}',
         'while hi>i{@i=1+i;}',
         'while i<array_len(a){@i=i+1;}',
-        'while array_len(b)>i{@i+=1+0;}']
-    main='fn main(n,lo,s:i64){let a=bytes(n);let b=bytes(n);for k in 0..n{a[k]=(k*37+11)&255;}'
+        'while array_len(b)>i{@i=i+(1+0);}']
+    main='fn main(n:i64,lo:i64,s:i64)->unit{let a=bytes(n);let b=bytes(n);for k in 0..n{a[k]=(k*37+11)&255;}'
     for j,loop in enumerate(forms):
         index='i' if j else 'j'
-        step=f'b[{index}]=mix(a[{index}],s);z+=b[{index}];'
-        src+=f'fn f{j}(a:[]u8,b:[]mut u8,lo,hi,s:i64){{var i=lo;var z=s;'
+        step=f'b[{index}]=mix(a[{index}],s);z=z+(b[{index}]);'
+        src+=f'fn f{j}(a:[]u8,b:[]mut u8,lo:i64,hi:i64,s:i64)->unit{{var i=lo;var z=s;'
         src+=loop.replace('@',step)+'print(i);print(z);}\n'
         main+=f'f{j}(a,b,lo,n,s);'
     src+=main+'}'
@@ -559,8 +559,8 @@ def counted_loops(plain):
             check(run(out,n,lo,s)==run(ref,n,lo,s)==(wanted,b''),(n,lo,s))
 
     # A counter or bound changed in the body is not an induction proof.
-    for body in ('z+=a[i];i+=2;', 'i+=1;z+=a[i-1];',
-                 'z+=a[i];i+=1;i+=1;', 'z+=a[i];stop-=1;i+=1;'):
+    for body in ('z=z+(a[i]);i=i+(2);', 'i=i+(1);z=z+(a[i-1]);',
+                 'z=z+(a[i]);i=i+(1);i=i+(1);', 'z=z+(a[i]);stop=stop-(1);i=i+(1);'):
         src='fn count(a:[]u8)->i64{var stop=array_len(a);var i=0;var z=0;while i<stop{'+body+'}return z+i;}'
         src+='fn main(n:i64)->i64{let a=bytes(n);for j in 0..n{a[j]=j&255;}return count(a);}'
         out,info=build(cc,src)
@@ -571,9 +571,9 @@ def counted_loops(plain):
     # Traps must still point to the failing access, including when the
     # unproven view is short or the original index is negative.
     src="""fn visit(a:[]u8,b:[]mut u8,lo:i64)->i64{
-        var i=lo;while i<array_len(a){b[i]=a[i];i+=1;}return i;
+        var i=lo;while i<array_len(a){b[i]=a[i];i=i+1;}return i;
     }
-    fn main(n,m,k:i64)=visit(bytes(n),bytes(m),k)"""
+    fn main(n:i64,m:i64,k:i64)->i64 { return visit(bytes(n),bytes(m),k); }"""
     out,info=build(cc,src)
     ref,_=build(plain,src)
     check(info['visit']['flags']&4,info)
@@ -582,10 +582,10 @@ def counted_loops(plain):
         check(trap.startswith(b'R007 ') and trap==run(ref,*args,code=2)[1],(args,trap))
     # Intervening stores can alias the last store's payload, and scalar
     # writes can invalidate a saved index or value.
-    for body in ('a[i]=75;b[i]=31;z+=a[i];','a[i]=v;v+=1;z+=a[i];',
-                 'a[k]=43;k=i;z+=a[k];', 'a[i]=i&255;z+=a[0];'):
+    for body in ('a[i]=75;b[i]=31;z=z+(a[i]);','a[i]=v;v=v+(1);z=z+(a[i]);',
+                 'a[k]=43;k=i;z=z+(a[k]);', 'a[i]=i&255;z=z+(a[0]);'):
         src='fn adjust(a:[]mut u8,b:[]mut u8)->i64{var z=0;var k=0;var v=1;for i in 0..array_len(a){'+body+'}return z;}'
-        src+='fn main(n:i64){let a=bytes(n);let b=bytes(n);print(adjust(a,a));print(adjust(a,b));}'
+        src+='fn main(n:i64)->unit{let a=bytes(n);let b=bytes(n);print(adjust(a,a));print(adjust(a,b));}'
         out,_=build(cc,src)
         ref,_=build(plain,src)
         check(run(out,115)==run(ref,115),body)
@@ -598,7 +598,7 @@ def byte_loops(plain):
         for i in 0..array_len(src) {
             let before=src[i];
             dst[i]=(before*17+i+off)&255;
-            sum+=src[i]+dst[i];
+            sum=sum+(src[i]+dst[i]);
         }
         for j in 0..n {
             let t=src[(n-j-1)];
@@ -661,11 +661,11 @@ def byte_loops(plain):
     for n in range(3): check(run(out,n)[0]==dump([n]),n)
     check(run(out,3,code=2)[1].startswith(b'R007 '))
     # Make spill/reload contend with the extended-frame address register.
-    args=','.join('v'+str(i) for i in range(40))
+    args=','.join(f'v{i}:i64' for i in range(40))
     terms='+'.join('v'+str(i) for i in range(40))
     vals=','.join(map(str,range(40)))
-    source='fn wide('+args+':i64,a:[]mut u8)->i64{var x=0;for i in 0..array_len(a){'+\
-           'a[i]=('+terms+'+i)&255;x+=a[i];}return x;}fn main(n:i64)=wide('+vals+',bytes(n))'
+    source='fn wide('+args+',a:[]mut u8)->i64{var x=0;for i in 0..array_len(a){'+\
+           'a[i]=('+terms+'+i)&255;x=x+(a[i]);}return x;}fn main(n:i64)->i64{return wide('+vals+',bytes(n));}'
     out,index=build(cc,source)
     check(index['wide']['scheduledLoops']==1,index)
     check(run(out,101)[0]==dump([sum((sum(range(40))+i)&255 for i in range(101))]),index)
@@ -686,7 +686,7 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     for batch in range(4):
         cases=[generate(rng,f'f{i}',rng.randint(3,19)) for i in range(14)]
         sizes=[-1,0,1,2,5,13]
-        source='\n'.join(p[0] for p in cases)+'\nfn main(){'
+        source='\n'.join(p[0] for p in cases)+'\nfn main()->unit{'
         expected=[]
         for n in sizes:
             for i,(_,model) in enumerate(cases):
@@ -713,17 +713,17 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     inputs=[-1,0,1,3,5003,1000000]
     expected={n:int(run(original,n)[0]) for n in inputs}
     check(expected[1000000]==7739537090569611174)
-    for body in ['x = step(x, delta, shield);cnt+=1;',
+    for body in ['x = step(x, delta, shield);cnt=cnt+(1);',
                  'cnt=cnt+1;x=(step((x),delta,(shield)));',
                  'let q=i+1;x=step(x,delta,shield);cnt=q;',
-                 'cnt+=1;x=step(x, delta, shield);']:
+                 'cnt=cnt+(1);x=step(x, delta, shield);']:
         text=fb.replace(needle,'var cnt=0; for i in 0..n{'+body+'} assert(cnt==max(0,n));')
         out,index=build(cc,text)
         info=inspect_loop(out,bytes.fromhex('660ffdc1660fd9c2'))
         check(index['main']['scheduledLoops']==1 and index['main']['flags']&4,index)
         check(info['calls']==0 and info['loopBytes']<=45,info)
         for n in inputs: check(int(run(out,n)[0])==expected[n])
-    other=fb.replace(needle,'var a=0; var k=0;while n>a {k+=3; x=step(x,delta,shield);a+=2;} assert(k==3*((max(n,0)+1)/2));')
+    other=fb.replace(needle,'var a=0; var k=0;while n>a {k=k+(3); x=step(x,delta,shield);a=a+(2);} assert(k==3*((max(n,0)+1)/2));')
     app,index=build(cc,other)
     check(index['main']['flags']&4,index)
     for n in (0,1,3,100): check(run(app,n)==run(original,(n+1)//2))
@@ -731,7 +731,7 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     # must never be pinned or unpacked as arrays of SIMD lanes.
     mixed=fb.replace(needle,'''let buf=bytes(n);var sum=0;
         for i in 0..n {buf[i]=i&255;}
-        for i in 0..n {x=step(x,delta,shield);sum+=buf[i];}
+        for i in 0..n {x=step(x,delta,shield);sum=sum+(buf[i]);}
         print(sum);''')
     app,index=build(cc,mixed)
     check(index['main']['inlinedCalls']==1,index)
@@ -740,11 +740,11 @@ with TemporaryDirectory(dir=root/'build',prefix='loops-') as name:
     # Two independent verified register leaves, four immutable operands and
     # two accumulators. Different physical XMM assignments, all outputs live.
     source=fb[:fb.index('fn main')]+'''
-fn main(n:i64){
-    var x=[70000;8];var y=[-9;8]
-    let a=[3;8];let b=[1;8];let c=[17;8];let d=[5;8]
-    for j in 0..n{x=step(x,a,b);y=step(y,c,d)}
-    print(x[3]);print(y[0])
+fn main(n:i64)->unit{
+    var x=[70000;8];var y=[-9;8];
+    let a=[3;8];let b=[1;8];let c=[17;8];let d=[5;8];
+    for j in 0..n{x=step(x,a,b);y=step(y,c,d);}
+    print(x[3]);print(y[0]);
 }'''
     out,index=build(cc,source)
     check(index['main']['flags']&4,index)
@@ -762,23 +762,23 @@ fn main(n:i64){
         if 'x[i]' in change: check(run(out,10,code=2)[1].startswith(b'R007 '))
     # Compose small pure functions by value ID. Independent inline/no-inline
     # and unscheduled controls all have identical observable results.
-    leafs="""fn step_a(x,y:i64)=(x*37-y)^(x>>>21)
-fn step_b(a,b,c,d,e,f,g,h:i64)=a-b+c-d+e-f+g-h
-fn step_c(x:i64)=(x/-37)+(x%7)
-fn id(x:i64)=x
-fn zero()=0
+    leafs="""fn step_a(x:i64,y:i64)->i64 { return (x*37-y)^(x>>>21); }
+fn step_b(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64,g:i64,h:i64)->i64 { return a-b+c-d+e-f+g-h; }
+fn step_c(x:i64)->i64 { return (x/-37)+(x%7); }
+fn id(x:i64)->i64 { return x; }
+fn zero()->i64 { return 0; }
 """
-    body="""fn run(n,initial:i64) {
-        var s=initial
-        var t=0
+    body="""fn run(n:i64,initial:i64)->unit {
+        var s=initial;
+        var t=0;
         for i in 0..n {
-            s=step_a(s+1,10)
-            t+=step_b(i,s,s+2,i+3,8,t,i,4)
-            s=step_a(step_c(t),id(s+zero()))
+            s=step_a(s+1,10);
+            t=t+step_b(i,s,s+2,i+3,8,t,i,4);
+            s=step_a(step_c(t),id(s+zero()));
         }
-        print(s);print(t)
+        print(s);print(t);
     }
-    fn main(n,x:i64){run(n,x)}
+    fn main(n:i64,x:i64)->unit{run(n,x);}
     """
     def model(n,x):
         t=0
@@ -799,33 +799,33 @@ fn zero()=0
                 check(run(out,n,x)[0]==model(n,x),(compiler,n,x,info))
     # Expansion is bounded by the schedule capacity. The ordinary checked
     # lowering remains valid even if a legal pre-expansion body outgrows it.
-    repeated='fn wide(x:i64)='+('+'.join(['x']*12))+'\nfn main(n:i64){var v=n;for i in 0..n{'+'v=wide(v);'*48+'}v}'
+    repeated='fn wide(x:i64)->i64{return '+('+'.join(['x']*12))+';}\nfn main(n:i64)->i64{var v=n;for i in 0..n{'+'v=wide(v);'*48+'}return v;}'
     out,index=build(cc,repeated)
     check(index['main']['scheduledLoops']==0,index)
     check(int(run(out,1)[0])==wrap(12**48))
     for source,want,status in [
-        ('fn tick(x:i64){print(x);x+1} fn main(){var x=1;for i in 0..3{x=tick(x)}x}',b'1\n2\n3\n4\n',0),
-        ('fn tick(x:i64)=1/x\nfn main(){var x=1;for i in 0..3{x=tick(x-1)}x}',b'',2),
-        ('fn tick(a,b:i64)=b+a\nfn mark(x:i64){print(x);x}fn main(){var x=0;for i in 0..2{x=tick(mark(i),mark(i+3))}x}',b'0\n3\n1\n4\n5\n',0)]:
+        ('fn tick(x:i64)->i64{print(x);return x+1;} fn main()->i64{var x=1;for i in 0..3{x=tick(x);}return x;}',b'1\n2\n3\n4\n',0),
+        ('fn tick(x:i64)->i64 { return 1/x; }\nfn main()->i64{var x=1;for i in 0..3{x=tick(x-1);}return x;}',b'',2),
+        ('fn tick(a:i64,b:i64)->i64 { return b+a; }\nfn mark(x:i64)->i64{print(x);return x;}fn main()->i64{var x=0;for i in 0..2{x=tick(mark(i),mark(i+3));}return x;}',b'0\n3\n1\n4\n5\n',0)]:
         out,index=build(cc,source)
         check(index['main']['scheduledLoops']==0,index)
         result,err=run(out,code=status)
         check(result==want and (not status or err.startswith(b'R001 ')),(result,err))
     combo=fb.replace(needle,'var k=0;for i in 0..n {x=step(x,delta,shield);k=bump(k,1);}assert(k==max(0,n));')
-    out,index=build(cc,combo+'\nfn bump(x,y:i64)=x+y\n')
+    out,index=build(cc,combo+'\nfn bump(x:i64,y:i64)->i64 { return x+y; }\n')
     check(index['main']['flags']&4 and index['main']['inlinedCalls']==2,index)
     for n in inputs: check(int(run(out,n)[0])==expected[n])
     # Invariant prefix, unrelated statements, conditions and a later write.
-    text='''fn main(n:i64){
-        var s="시작"
-        let old=s
-        var k=0
+    text='''fn main(n:i64)->unit{
+        var s="시작";
+        let old=s;
+        var k=0;
         for i in 0..n{
-            if i%3==0{continue}
-            if i%2==0{s=(str_concat((s),"a"))}else{s=str_concat(s,"🙂")}
-            k+=1
+            if i%3==0{continue;}
+            if i%2==0{s=(str_concat((s),"a"));}else{s=str_concat(s,"🙂");}
+            k=k+1;
         }
-        print(old);print(k);print(codepoint_count(s));print(byte_len(s))
+        print(old);print(k);print(codepoint_count(s));print(byte_len(s));
     }'''
     out,index=build(cc,text)
     check(index['main']['flags']&2,index)
@@ -840,9 +840,9 @@ fn zero()=0
     # exceeds the old arena and remains small enough for routine runs.
     check(run(plain,5500)==run(out,5500))
     for test in ['let old=s;','if s=="a"{break;}','print(s);','let k=byte_len(s);',
-                 'if i==2{s="earlier"}','let saved=box(s);','let d=str_concat(s,s);',
-                 'if true{let t=s;}','if i==1{return s}']:
-        fn='struct Box{v:str} fn box(x:str)=Box(x);fn build(n:i64)->str{var s="a";for i in 0..n{'+test+'s=str_concat(s,"b");}s}fn main(){print(build(4))}'
+                 'if i==2{s="earlier";}','let saved=box(s);','let d=str_concat(s,s);',
+                 'if true{let t=s;}','if i==1{return s;}']:
+        fn='struct Box{v:str} fn box(x:str)->Box{return Box(x);}fn build(n:i64)->str{var s="a";for i in 0..n{'+test+'s=str_concat(s,"b");}return s;}fn main()->unit{print(build(4));}'
         out,index=build(cc,fn)
         ref,_=build(prof['immutable'],fn)
         check(not index['build']['flags']&2,(test,index))

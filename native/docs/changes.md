@@ -1,4 +1,59 @@
-# Preview 29 · A checked function in one source file
+# Preview 30 · One spelling in the Gyeol core
+
+The core and the [language above it](#writing-a-program) serve different
+readers. A tool generating .gy can determine a function's inputs and
+result from its header and find the end of a statement without examining
+indentation. Existing high-level programs keep their syntax.
+
+## Migrating a core source
+
+Use one form for a function, including one-line helpers.
+
+~~~gy
+fn add(a:i64,b:i64)->i64 {
+    return a+b;
+}
+
+fn main()->i64 {
+    vec values:i64;
+    vec_push(values,add(17,25));
+    map counts:str,i64;
+    let k="total";
+    counts[k]=map_get_or(counts,k,0)+values[0];
+    return counts[k];
+}
+~~~
+
+* Give each field and parameter its own type. Declare every result,
+  including `->unit`. Use braces for the body and `return value;` for a
+  value path. A unit function may fall through. Forward calls use the
+  declared signature. Omission is diagnosed as S333.
+* Terminate simple statements and assembly instructions with semicolons.
+  Newlines are whitespace. Use commas between list elements. Put a nested
+  condition inside an else block. Use the `0x` prefix for hexadecimal.
+* Use `=` for assignment. To update an indexed value, bind a key with
+  effects first. In `let k=f(); a[k]=a[k]+g();`, the call to `f` happens
+  once. If the read fails, `g` never runs. If `g` shrinks the vector, the
+  store checks the index again. Keep parentheses around a compound
+  right operand when expanding subtraction, division or multiplication.
+* Declare both map types and the vector element type. Append with
+  `vec_push`. Read and replace with brackets. A missing map entry raises
+  R024 unless a fallback was supplied with `map_get_or`. Its fallback is
+  eager. Local type annotations remain useful for checking a type or
+  borrowing a mutable view as read-only.
+* Write `kernel` for an expression kernel. Declare scalar ranges before
+  the result in `@spec`. Follow it with a space-separated
+  `@machine_contract` only when needed. A resource-only declaration
+  can carry its own ranges. See [the example](../examples/affine.gy).
+
+The [syntax tests](../tests/syntax.py) check rejected inputs, missing
+artifacts on failure, evaluation order, traps and array snapshots.
+The compiler no longer schedules an inference pass across function bodies.
+The [catalog generator](../bootstrap/catalog.py) derives the embedded
+help and examples from [the catalog](language.json). Both the checked-in
+Gyeol assembly and the source archive are ready for a native rebuild.
+
+## The upper language
 
 [contrast.txt](../examples/contrast.txt) finds the largest absolute
 difference between adjacent bytes of a nonnegative integer. Its
@@ -100,8 +155,8 @@ Both arms still undergo name, type and static memory checks.
 ## Independent references
 
 In Gyeol itself, `@spec` works alone for a supported scalar or buffer
-function. Declare each scalar range once before `result` or in a separate
-`@machine_contract`. An explicit machine contract can still limit bytes,
+function. Declare each scalar range once before `result` in `@spec`.
+A following `@machine_contract` can still limit bytes,
 branches and instructions. A standalone proof reports actual instruction
 counts without inventing user limits. [Supported signatures and arithmetic](kernel-abi.md)
 still apply. A scalar formula has at most 32 terms in postfix form and
@@ -122,29 +177,34 @@ The checked pair also has identical proved bytes, ranges and case count.
 We count complete source with `o200k_base`, including the declarations
 and both implementations of the checked function. The example's opening
 comment is omitted. The generated GIR and build commands are excluded.
-
 | Task | Direct Gyeol | Translated language |
 | --- | ---: | ---: |
-| Greatest common divisor | 46 | 42 |
-| Prime sieve | 76 | 82 |
-| Collatz steps | 59 | 60 |
-| Longest run of one bits | 72 | 73 |
-| Leap year | 38 | 36 |
-| Checked adjacent distance | 152 | 133 |
-| **Total** | **443** | **426** |
+| Greatest common divisor | 48 | 42 |
+| Prime sieve | 79 | 82 |
+| Collatz steps | 64 | 60 |
+| Longest run of one bits | 77 | 73 |
+| Leap year | 40 | 36 |
+| Checked adjacent distance | 154 | 133 |
+| **Total** | **462** | **426** |
 
-The checked example accounts for a 19-token reduction. The other five
-programs use 291 and 293 tokens respectively. These totals describe the
-selected source files. There were no model generation trials. Reasoning
+Explicit signatures and updates cost 19 additional direct-source tokens
+across these six programs compared with Preview 29. The high-level sources
+are unchanged. These measurements cover 78 execution results and the
+size of finished sources. No model participated in these trials. Reasoning
 tokens, retries and model success rates remain unknown.
 
-With the optional tools installed, run the command below. Supply a local
-vocabulary file or omit `--vocab PATH` to run just the correctness checks.
-The tool verifies the vocabulary digest and records the source hashes.
+The [ten core cases](../bench/sources.json) also run under the previous
+release using the same source bytes. All 39 inputs match on both compilers.
+The previous parser stays out of the current executables. The historical
+syntax comparisons in CI run from their pinned Preview 29 tree.
 
 ~~~sh
 python3 -I -B -S bench/frontends.py --vocab PATH --save build/pairs.json
+python3 -I -B -S bench/tokens.py --peer PATH_TO_PREVIOUS_COMPILER --vocab PATH
 ~~~
 
-[Bootstrap from Preview 28](selfhost.md#release-transition-policy) ·
-[Preview 28 changes](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.28-dev/native/docs/changes.md)
+Omit `--vocab PATH` to run the correctness checks without counting source
+tokens. Both tests check the digest of the supplied vocabulary.
+
+[Bootstrap from Preview 29](selfhost.md#release-transition-policy) ·
+[Preview 29 changes](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.29-dev/native/docs/changes.md)

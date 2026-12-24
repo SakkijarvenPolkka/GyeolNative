@@ -7,8 +7,7 @@ WIN=sys.platform=='win32'
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
-    for opt,helptext in [('stable','f420e85 host compiler'),('previous','24849fc host compiler'),('pre-fix','e3df2bb host compiler'),
-                         ('review','db9ebfc host compiler'),('peer','d94f2d6 host compiler'),
+    for opt,helptext in [('pre-fix','e3df2bb host compiler'),('peer','previous release for canonical source comparisons'),
                          ('vocab','local o200k_base vocabulary')]:
         cli.add_argument('--'+opt,type=Path,help=helptext)
     args=cli.parse_args()
@@ -45,7 +44,7 @@ def main():
                                cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
     tests=['targets','runtime_deps','isolated' if WIN else 'isolated_linux','spec','diagnostics','assist','review',
            'kernels','kernel_expr','pcm','contracts','exports','unified','contract_flow','scalar_contract','arithmetic','spec_mutations','services','binary','reproduction','builders','textindex','residency','scale','pages',
-           'records','record_values','language16','scalar_arrays','floats','practical','ir','loops','state_layout','gir','frontend','origins','selfhost','bits','owners','lifetimes','modules','compact','query','transactions','packages']
+           'records','record_values','language16','scalar_arrays','floats','practical','ir','loops','state_layout','gir','frontend','origins','selfhost','bits','owners','lifetimes','modules','syntax','query','transactions','packages']
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')
     execute('comparison-core','bootstrap/seed.py')
@@ -53,13 +52,9 @@ def main():
     if not vocab: skipped.append('sourceTokenCounts')
     execute('tokens','bench/tokens.py',*vocab)
     execute('frontends','bench/frontends.py',*vocab)
-    for name,path,script,opts in [('previous',args.previous,'tests/targets.py',['--previous']),
-                                  ('stable',args.stable,'tests/targets.py',['--stable']),
-                                  ('preFix',args.pre_fix,'tests/reproduction.py',[]),
-                                  ('reviewBaseline',args.review,'tests/review.py',['--baseline'])]:
-        if path: execute(name,script,*opts,path.resolve(),category='baseline')
-        else: skipped.append(name)
-    if args.peer: execute('replay','bench/replay.py','--peer',args.peer.resolve(),*vocab,category='replay')
+    if args.pre_fix: execute('preFix','tests/reproduction.py',args.pre_fix.resolve(),category='baseline')
+    else: skipped.append('preFix')
+    if args.peer: execute('replay','bench/tokens.py','--peer',args.peer.resolve(),*vocab,category='replay')
     else: skipped.append('replay')
     print(json.dumps(dict(ok=not failed,host=sys.platform,checks=sum(counted.values()),suites=counted,
                           separate=verified,failed=failed,optionalSkipped=skipped,elapsedNs=perf_counter_ns()-start)))

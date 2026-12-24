@@ -1,17 +1,18 @@
 // A fixed-width ASCII request prefix followed by a three-scalar status.
-fn main() {
-    map counts:str
-    var rows = 0
-    var bytes = 0
+fn main()->i64 {
+    map counts:str,i64;
+    var rows = 0;
+    var bytes = 0;
     while true {
-        let row = read_line()
-        if byte_len(row) == 0 { break }
-        rows += 1
-        bytes += byte_len(row)
-        if codepoint_count(row) < 18 { continue }
-        counts[str_slice(row,15,18)] += 1
+        let row = read_line();
+        if byte_len(row) == 0 { break; }
+        rows = rows + 1;
+        bytes = bytes + byte_len(row);
+        if codepoint_count(row) < 18 { continue; }
+        let index = str_slice(row,15,18);
+        counts[index] = map_get_or(counts,index,0) + 1;
     }
-    print(rows)
-    print(map_get_or(counts,"500",0))
-    bytes
+    print(rows);
+    print(map_get_or(counts,"500",0));
+    return bytes;
 }

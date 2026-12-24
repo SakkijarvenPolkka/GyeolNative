@@ -13,7 +13,7 @@ fn word_range(token:i64, first:i64, last:i64)->i64 {
 
 fn kernel_mode(at:i64)->i64 {
     if tk(at + 1) != 1 { return 0; }
-    if word_is(at, 35) || word_is(at, 88) { return 1; }
+    if word_is(at, 88) { return 1; }
     if word_is(at, 36) { return 2; }
     if word_is(at, 37) { return 3; }
     return 0;
@@ -46,14 +46,15 @@ fn contract_defaults()->i64 {
     _ = put(C_ALLOW_SPILL,0);
     return 0;
 }
-fn read_contract()->i64 {
+fn read_contract(row:i64)->i64 {
     let start:i64 = here();
     if !word_is(start, 67) { return fail_at(323, start); }
     _ = advance();
     if !take(123) { return fail_at(323, here()); }
     if kind() == 125 { return fail_at(323, here()); }
     while !take(125) {
-        if get(C_KERNEL_INPUT) != 0 && obj_range_index(here()) >= 0 {
+        if obj_range_index(here()) >= 0 {
+            if get(row+SP_STYLE) == SP_RESULT { return fail_at(353,here()); }
             let range_status:i64 = obj_input_range();
             if range_status < 0 { return range_status; }
         } else {
@@ -66,27 +67,28 @@ fn read_contract()->i64 {
             if key == 0 {
                 if !word_is(here(),39) { return fail_at(324,here()); }
                 _ = advance();
-            } else if key <= 3 || key == CONTRACT_INSTRUCTIONS {
-                if kind() != 2 { return fail_at(323,here()); }
-                let status:i64 = read_integer(false);
-                if status < 0 { return status; }
-                let value:i64 = get(C_PARSED_INTEGER);
-                if key == 1 { _ = put(C_CONTRACT_BYTES,value); }
-                if key == 2 { _ = put(C_LIMIT_STACK,value); }
-                if key == 3 { _ = put(C_LIMIT_BRANCHES,value); }
-                if key == CONTRACT_INSTRUCTIONS { _ = put(C_LIMIT_INSTRUCTIONS,value); }
             } else {
-                if kind() != 307 && kind() != 308 { return fail_at(323,here()); }
-                if kind() == 307 {
-                    if key == 4 { _ = put(C_ALLOW_HEAP,1); }
-                    if key == 5 { _ = put(C_ALLOW_CALLS,1); }
-                    if key == 6 { _ = put(C_ALLOW_SPILL,1); }
-                    if key == 7 { _ = put(C_CONTRACT_SIMD,1); }
+                if key <= 3 || key == CONTRACT_INSTRUCTIONS {
+                    if kind() != 2 { return fail_at(323,here()); }
+                    let status:i64 = read_integer(false);
+                    if status < 0 { return status; }
+                    let value:i64 = get(C_PARSED_INTEGER);
+                    if key == 1 { _ = put(C_CONTRACT_BYTES,value); }
+                    if key == 2 { _ = put(C_LIMIT_STACK,value); }
+                    if key == 3 { _ = put(C_LIMIT_BRANCHES,value); }
+                    if key == CONTRACT_INSTRUCTIONS { _ = put(C_LIMIT_INSTRUCTIONS,value); }
+                } else {
+                    if kind() != 307 && kind() != 308 { return fail_at(323,here()); }
+                    if kind() == 307 {
+                        if key == 4 { _ = put(C_ALLOW_HEAP,1); }
+                        if key == 5 { _ = put(C_ALLOW_CALLS,1); }
+                        if key == 6 { _ = put(C_ALLOW_SPILL,1); }
+                        if key == 7 { _ = put(C_CONTRACT_SIMD,1); }
+                    }
+                    _ = advance();
                 }
-                _ = advance();
             }
         }
-        _ = take(44);
     }
     return 0;
 }
@@ -157,8 +159,10 @@ fn link_section(id:i64,base:i64)->i64 {
     let ty:i64 = get(base+2);
     var x:i64 = 0;
     if get(row+SP_STYLE) == SP_RESULT { x = sc_wrapper(id); }
-    else if ty == K_BYTE_STATUS { x = slice_wrapper(id); }
-    else { x = kernel_wrapper(id,base,ty); }
+    else {
+        if ty == K_BYTE_STATUS { x = slice_wrapper(id); }
+        else { x = kernel_wrapper(id,base,ty); }
+    }
     if x < 0 { return x; }
     let first:i64 = pc();
     let off:i64 = get(row+OBJ_START);
@@ -251,7 +255,6 @@ fn module_type(contract:i64)->i64 {
 fn module_contract(id:i64)->i64 {
     let row:i64 = obj_meta(id);
     _ = put(C_ACTIVE_FN,id);
-    _ = put(C_KERNEL_INPUT,1);
     _ = contract_defaults();
     var contract:i64 = here()+1;
     if spec_name(contract) {
@@ -266,19 +269,15 @@ fn module_contract(id:i64)->i64 {
     } else {
         if !take(64) { return fail_at(323,here()); }
         contract = here();
-        let c:i64 = read_contract();
+        let c:i64 = read_contract(row);
         if c < 0 { return c; }
     }
-    _ = put(C_KERNEL_INPUT,0);
     _ = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
     _ = put(row+OBJ_OP_LIMIT,get(C_LIMIT_INSTRUCTIONS));
     _ = put(row+OBJ_JUMPS,get(C_LIMIT_BRANCHES));
     _ = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
     _ = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
-    if kind() == 64 {
-        let after:i64 = sp_clause(row);
-        if after < 0 { return after; }
-    }
+    if kind() == 64 { return fail_at(357,here()); }
     return contract;
 }
 fn module_kernel(id:i64)->i64 {
@@ -370,8 +369,10 @@ fn lower_section(id:i64)->i64 {
     _ = put(row+OBJ_START,first);
     var status:i64 = 0;
     if get(row+SP_STYLE) == SP_RESULT { status = sc_body(id); }
-    else if get(base+2) == K_BYTE_STATUS { status = obj_buffer(id); }
-    else { status = obj_register_body(id); }
+    else {
+        if get(base+2) == K_BYTE_STATUS { status = obj_buffer(id); }
+        else { status = obj_register_body(id); }
+    }
     if status < 0 { return status; }
     if !take(125) || here() != get(base+23)+1 { return fail_at(350,here()); }
     if first < OBJ_TEXT || obj_at() <= first || obj_at()-first > 65536 { return fail_at(405,get(base)); }

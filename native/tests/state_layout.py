@@ -71,7 +71,7 @@ for old in ('lea r8 r14 8520136','st rax r14 8520224','cmpi r13 524288','lea rcx
     else: raise AssertionError(('accepted corrupted host buffer access',old))
 src=(root/'src/arena.gy').read_text('ascii')
 check(all(x[1]<=y[0] for x,y in zip(ranges,ranges[1:])))
-check(state.A_INFERENCE>=state.A_REVERSE_EDGES+state.W_REVERSE_EDGES*state.N_REVERSE_EDGES)
+check(state.W_METADATA==3 and state.N_METADATA==state.N_FUNCTIONS)
 check(state.A_LIFETIMES+state.W_LIFETIMES*state.N_LIFETIMES<=state.A_TOKENS)
 check(state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW<=state.A_IR_SPILLS)
 check(state.N_SOURCE_LINES+state.N_LINE_OVERFLOW==4*1024*1024+1)
@@ -81,13 +81,13 @@ check(state.N_UNITS==state.N_SOURCE_LINES+state.N_LINE_OVERFLOW)
 check(state.A_UNITS>=EXTRA_FIRST and state.A_FUNCTIONS>=EXTRA_FIRST)
 for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_IR_SPILLS',state.A_LINE_OVERFLOW+state.N_LINE_OVERFLOW-1),('N_GLOBAL_NAMES',205000),
             ('A_FUNCTIONS',state.A_LOCAL_BINDINGS),('A_SELECTOR',state.A_QUERY_OUTPUT),
-            ('A_INFERENCE',state.A_REVERSE_EDGES),('C_TOKEN_CURSOR',state.C_ACTIVE_FN),
+            ('A_METADATA',state.A_REVERSE_EDGES),('C_TOKEN_CURSOR',state.C_ACTIVE_FN),
             ('C_LIMIT_INSTRUCTIONS',state.C_EXCESS_INSTRUCTION),('C_SELECTOR_BYTES',state.C_IMAGE_LAYOUT-1),
             ('A_OWNER_TYPES',LAST-1),('A_IR_BLOCKS',EXTRA_FIRST-1),
             ('K_REGION_VALUES',511),('K_REGION_VALUES',2048),('W_IR_SPANS',3),('N_IR_XMM',7),('K_LEAF_XMM',7),
             ('W_KERNEL_NAMES',1),('W_KERNEL_STATE',9),
             ('N_SPEC_TEMP',64),('N_SPEC_OUTPUTS',39),('N_SPEC_NODES',4095),('N_DECODED',32767),('W_DECODED',6),('W_BUFFER_OPS',6),('N_TOKENS',0),('W_MACHINE_RANGES',1000000),
-            ('W_STRUCTS',55),('W_FUNCTIONS',23),('W_FORMALS',1),('N_FORMALS',524287),('N_LOCAL_BINDINGS',4511),('W_INFERENCE',2),('W_REVERSE_EDGES',3),
+            ('W_STRUCTS',55),('W_FUNCTIONS',23),('W_FORMALS',1),('N_FORMALS',524287),('N_LOCAL_BINDINGS',4511),('W_METADATA',2),('W_REVERSE_EDGES',3),
             ('N_LIFETIME_FNS',2047),('N_MODULES',128),('N_LOCAL_ARRAYS',31),
             ('W_TOKEN_OVERFLOW',2),('N_IR_LOOPS',511),('N_IR_SPANS',4095),('W_IR_BLOCKS',15),
             ('K_PAGE_VALUES',state.K_PAGE_BLOCKS),('K_PAGE_BLOCKS',256),('C_PAGE_ROOT',49),('N_FLOW_FUNCTIONS',32),('W_FLOW_FUNCTIONS',9),('W_OWNER_TYPES',3),('C_ARTIFACT_BASE',123),('C_SOURCE_CAPACITY',124),('N_H_UNWIND',256),('K_STACK_HEADROOM',0),
@@ -145,31 +145,31 @@ with TemporaryDirectory(dir=root/'build') as d:
         exe=w/(str(count)+suffix)
         invoke([cc,'build',path,'-o',exe],w)
         check(invoke([exe],w).stdout.splitlines()==[str(expected).encode()])
-    run('const A=12; fn main(){let A=7; A*B} const B=6;',42)
-    run('const LOW=-9223372036854775808; fn main()=LOW',-2**63)
+    run('const A=12; fn main()->i64{let A=7; return A*B;} const B=6;',42)
+    run('const LOW=-9223372036854775808; fn main()->i64 { return LOW; }',-2**63)
     constants=''.join(f'const K{i}={i};\n' for i in range(1024))
-    run(constants+'fn main()=K1023+K0',1023)
-    run(constants+'const KX=0x2a; fn main()=K1+KX',43)
+    run(constants+'fn main()->i64 { return K1023+K0; }',1023)
+    run(constants+'const KX=0x2a; fn main()->i64 { return K1+KX; }',43)
     # Insert minus signs to put the name or '=' across a token page.
     many=''.join(f'const k{i}={i};\n' for i in range(52428))
     for pad in (0,2,3):
         mixed=many.replace('=','=-',pad)
-        run(mixed+'const z=42;fn main(){k52427+z}',52469)
-    reject(many+'const k52427=8;fn main()=1','S335')
+        run(mixed+'const z=42;fn main()->i64{return k52427+z;}',52469)
+    reject(many+'const k52427=8;fn main()->i64 { return 1; }','S335')
     # These spellings hash to the same slot in the current index. Exercise
     # both orders, lookup across entry kinds and a collision with a duplicate.
-    run('const sym1620=40; fn sym4006()=2\nfn main()=sym4006()+sym1620',42)
-    run('fn sym4006()=2\nconst sym1620=40; fn main()=sym1620+sym4006()',42)
-    run('const sym4006=0x2; const sym1620=0x28;fn main()=sym1620+sym4006',42)
-    reject('const sym1620=4;const sym4006=2;const sym4006=6;fn main()=0','S335')
-    run('const U=0x2a;fn r(x:i64)=x+U\nfn main()=r(0)',42)
-    reject('const V=42;fn main()=V()','S306')
-    reject('const X=7; const X=8; fn main()=X','S335')
-    reject('const X=7; fn X()=7; fn main()=X','S335')
-    reject('const X=7; fn main(){X=8;X}','S304')
-    reject('const X=true; fn main()=X','S335')
-    reject('const X=7+1; fn main()=X','S201')
-    source='fn main()=f1()\n'+''.join(f'fn f{i}()=f{i+1}()\n' for i in range(1,2047))+'fn f2047()=1\n'
+    run('const sym1620=40; fn sym4006()->i64 { return 2; }\nfn main()->i64 { return sym4006()+sym1620; }',42)
+    run('fn sym4006()->i64 { return 2; }\nconst sym1620=40; fn main()->i64 { return sym1620+sym4006(); }',42)
+    run('const sym4006=0x2; const sym1620=0x28;fn main()->i64 { return sym1620+sym4006; }',42)
+    reject('const sym1620=4;const sym4006=2;const sym4006=6;fn main()->i64 { return 0; }','S335')
+    run('const U=0x2a;fn r(x:i64)->i64 { return x+U; }\nfn main()->i64 { return r(0); }',42)
+    reject('const V=42;fn main()->i64 { return V(); }','S306')
+    reject('const X=7; const X=8; fn main()->i64 { return X; }','S335')
+    reject('const X=7; fn X()->i64 { return 7; } fn main()->i64 { return X; }','S335')
+    reject('const X=7; fn main()->i64{X=8;return X;}','S304')
+    reject('const X=true; fn main()->i64 { return X; }','S335')
+    reject('const X=7+1; fn main()->i64 { return X; }','S201')
+    source='fn main()->i64 { return f1(); }\n'+''.join(f'fn f{i}()->i64{{return f{i+1}();}}\n' for i in range(1,2047))+'fn f2047()->i64 { return 1; }\n'
     save(source)
     graph=json.loads(invoke([cc,'query',path,'--function','f2047'],w).stdout)
     check(len(graph['impact'])==2048 and graph['callers'][0]['name']=='f2046')

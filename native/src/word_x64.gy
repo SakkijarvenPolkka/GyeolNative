@@ -220,9 +220,13 @@ fn x64_mod(mode:i64,r:i64,b:i64)->i64 {
 fn x64_rip(k:i64,r:i64)->i64 {
     _ = x64_rex(r,0,true);
     if k == KEY_addr { _ = x64_byte(141); }
-    else if k == KEY_getrip { _ = x64_byte(139); }
-    else if k == KEY_putrip { _ = x64_byte(137); }
-    else { return x64_byte(-1); }
+    else {
+        if k == KEY_getrip { _ = x64_byte(139); }
+        else {
+            if k == KEY_putrip { _ = x64_byte(137); }
+            else { return x64_byte(-1); }
+        }
+    }
     return x64_mod(0,r,5);
 }
 fn x64_lit(reg:i64,v:i64)->i64 {
@@ -279,7 +283,7 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     if mode == 1 && !x64_small(d) { return x64_byte(-1); }
     let packed:bool = k >= X64_ST_Q && k <= X64_LD_128;
     if k == KEY_st16 || k == X64_ST_Q { _ = x64_byte(102); }
-    else if packed { _ = x64_byte(243); }
+    else { if packed { _ = x64_byte(243); } }
     var rex:i64 = 64 | ((r >> 3) << 2) | (b >> 3);
     if index >= 8 { rex = rex | 2; }
     if k == KEY_ld || k == KEY_st || k == KEY_lea || k == KEY_cmp { rex = rex | 8; }

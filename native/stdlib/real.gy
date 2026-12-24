@@ -5,156 +5,160 @@ module real;
 // change the last digit. 89 base-10^9 limbs hold up to 801 digits.
 // The largest required odd numerator uses 55 bits and at most 1076
 // factors of 5. Word zero stores the count of occupied limbs.
-fn coefficient(m,e:i64)->[i64;90] {
-    var a = [0;90]
-    var n = 0
-    var v = m
+fn coefficient(m:i64,e:i64)->[i64;90] {
+    var a = [0;90];
+    var n = 0;
+    var v = m;
     while v > 0 {
-        n += 1
-        a[n] = v % 1000000000
-        v /= 1000000000
+        n = n + 1;
+        a[n] = v % 1000000000;
+        v = v / 1000000000;
     }
-    var step = 2
-    var batch = 536870912
-    var width = 29
-    var shift = e
+    var step = 2;
+    var batch = 536870912;
+    var width = 29;
+    var shift = e;
     if e < 0 {
-        shift = -e
-        step = 5
-        batch = 244140625
-        width = 12
+        shift = -e;
+        step = 5;
+        batch = 244140625;
+        width = 12;
     }
     while shift > 0 {
-        var factor = batch
+        var factor = batch;
         if shift < width {
-            factor = 1
-            for j in 0..shift { factor *= step }
+            factor = 1;
+            for j in 0..shift { factor = factor * step; }
         }
-        shift -= width
-        var carry = 0
+        shift = shift - width;
+        var carry = 0;
         for i in 1..n+1 {
-            let product = a[i]*factor + carry
-            a[i] = product % 1000000000
-            carry = product / 1000000000
+            let product = a[i]*factor + carry;
+            a[i] = product % 1000000000;
+            carry = product / 1000000000;
         }
         if carry != 0 {
-            n += 1
-            a[n] = carry
+            n = n + 1;
+            a[n] = carry;
         }
     }
-    a[0] = n
-    return a
+    a[0] = n;
+    return a;
 }
 
-fn digits(a:[i64;90]) {
-    var n = (a[0]-1)*9
-    var high = a[a[0]]
-    while high > 0 { high /= 10; n += 1 }
-    n
+fn digits(a:[i64;90])->i64 {
+    var n = (a[0]-1)*9;
+    var high = a[a[0]];
+    while high > 0 { high = high / 10; n = n + 1; }
+    return n;
 }
-fn trailing(a:[i64;90]) {
-    var i = 1
-    while a[i] == 0 { i += 1 }
-    var zeros = (i-1)*9
-    var x = a[i]
-    while x%10 == 0 { zeros += 1; x /= 10 }
-    zeros
+fn trailing(a:[i64;90])->i64 {
+    var i = 1;
+    while a[i] == 0 { i = i + 1; }
+    var zeros = (i-1)*9;
+    var x = a[i];
+    while x%10 == 0 { zeros = zeros + 1; x = x / 10; }
+    return zeros;
 }
-fn digit(a:[i64;90], place:i64) {
-    let i = 1 + place/9
-    if i > a[0] { return 0 }
-    let powers = [1,10,100,1000,10000,100000,1000000,10000000,100000000]
-    a[i] / powers[place%9] % 10
+fn digit(a:[i64;90], place:i64)->i64 {
+    let i = 1 + place/9;
+    if i > a[0] { return 0; }
+    let powers = [1,10,100,1000,10000,100000,1000000,10000000,100000000];
+    return a[i] / powers[place%9] % 10;
 }
 
-fn render(negative:bool, v, power:i64)->str {
-    builder output
-    if negative { append(output,"-") }
-    var value = v
-    var scale = power
-    while value%10 == 0 && value != 0 { value /= 10; scale += 1 }
-    let s = int_text(value)
-    let size = byte_len(s)
-    let point = size + scale
+fn render(negative:bool, v:i64, power:i64)->str {
+    builder output;
+    if negative { append(output,"-"); }
+    var value = v;
+    var scale = power;
+    while value%10 == 0 && value != 0 { value = value / 10; scale = scale + 1; }
+    let s = int_text(value);
+    let size = byte_len(s);
+    let point = size + scale;
     if point <= -4 || point > 16 {
-        append(output,str_slice(s,0,1))
+        append(output,str_slice(s,0,1));
         if size > 1 {
-            append(output,".")
-            append(output,str_slice(s,1,size))
+            append(output,".");
+            append(output,str_slice(s,1,size));
         }
-        append(output,"e")
-        append(output,int_text(point-1))
-    } else if point <= 0 {
-        append(output,"0.")
-        for k in 0..-point { append(output,"0") }
-        append(output,s)
-    } else if point >= size {
-        append(output,s)
-        for k in size..point { append(output,"0") }
-        append(output,".0")
+        append(output,"e");
+        append(output,int_text(point-1));
     } else {
-        append(output,str_slice(s,0,point))
-        append(output,".")
-        append(output,str_slice(s,point,size))
+        if point <= 0 {
+            append(output,"0.");
+            for k in 0..-point { append(output,"0"); }
+            append(output,s);
+        } else {
+            if point >= size {
+                append(output,s);
+                for k in size..point { append(output,"0"); }
+                append(output,".0");
+            } else {
+                append(output,str_slice(s,0,point));
+                append(output,".");
+                append(output,str_slice(s,point,size));
+            }
+        }
     }
-    finish(output)
+    return finish(output);
 }
 
 fn text(value:f64)->str {
-    let raw = f64_bits(value)
-    let negative = raw < 0
-    let exp = (raw >>> 52) & 2047
-    let fraction = raw & 4503599627370495
+    let raw = f64_bits(value);
+    let negative = raw < 0;
+    let exp = (raw >>> 52) & 2047;
+    let fraction = raw & 4503599627370495;
     if exp == 2047 {
-        if fraction != 0 { return "nan" }
-        if negative { return "-inf" }
-        return "inf"
+        if fraction != 0 { return "nan"; }
+        if negative { return "-inf"; }
+        return "inf";
     }
     if exp == 0 && fraction == 0 {
-        if negative { return "-0.0" }
-        return "0.0"
+        if negative { return "-0.0"; }
+        return "0.0";
     }
-    var m = fraction
-    var e = -1076
-    if exp != 0 { m += 4503599627370496; e = exp-1077 }
+    var m = fraction;
+    var e = -1076;
+    if exp != 0 { m = m + 4503599627370496; e = exp-1077; }
     // Just above a normal power-of-two boundary the lower gap is half
     // the upper gap. The minimum normal and subnormals have equal gaps.
-    var gap = 2
-    if fraction == 0 && exp > 1 { gap = 1 }
-    let closed = (m & 1) == 0
-    let lo = coefficient(4*m-gap,e)
-    let x = coefficient(4*m,e)
-    let hi = coefficient(4*m+2,e)
-    let lower_zeros = trailing(lo)
-    let exact_zeros = trailing(x)
-    let upper_zeros = trailing(hi)
-    var cut = digits(x)
-    var lower = 0
-    var center = 0
-    var upper = digit(hi,cut)
-    var offset = min(e,0)
+    var gap = 2;
+    if fraction == 0 && exp > 1 { gap = 1; }
+    let closed = (m & 1) == 0;
+    let lo = coefficient(4*m-gap,e);
+    let x = coefficient(4*m,e);
+    let hi = coefficient(4*m+2,e);
+    let lower_zeros = trailing(lo);
+    let exact_zeros = trailing(x);
+    let upper_zeros = trailing(hi);
+    var cut = digits(x);
+    var lower = 0;
+    var center = 0;
+    var upper = digit(hi,cut);
+    var offset = min(e,0);
     // Try consecutive decimal prefixes. Choose the nearest candidate
     // inside the rounding interval, resolving an exact halfway to even.
     for k in 0..17 {
-        cut -= 1
-        lower = lower*10 + digit(lo,cut)
-        center = center*10 + digit(x,cut)
-        upper = upper*10 + digit(hi,cut)
-        let down = lower < center || (lower == center && closed && lower_zeros >= cut)
-        let up = upper > center+1 || (upper == center+1 && (closed || upper_zeros < cut))
+        cut = cut - 1;
+        lower = lower*10 + digit(lo,cut);
+        center = center*10 + digit(x,cut);
+        upper = upper*10 + digit(hi,cut);
+        let down = lower < center || (lower == center && closed && lower_zeros >= cut);
+        let up = upper > center+1 || (upper == center+1 && (closed || upper_zeros < cut));
         if down || up {
-            var last = center
-            if up && !down { last += 1 }
+            var last = center;
+            if up && !down { last = last + 1; }
             if up && down && cut > 0 {
-                let next = digit(x,cut-1)
+                let next = digit(x,cut-1);
                 if next > 5 || (next == 5 && (exact_zeros < cut-1 || center%2 != 0)) {
-                    last += 1
+                    last = last + 1;
                 }
             }
-            return render(negative,last,cut+offset)
+            return render(negative,last,cut+offset);
         }
     }
     // Seventeen significant decimal digits suffice for any binary64.
-    assert(false)
-    return ""
+    assert(false);
+    return "";
 }

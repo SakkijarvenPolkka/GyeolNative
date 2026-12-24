@@ -29,24 +29,24 @@ with TemporaryDirectory(prefix='records-',dir=root/'build') as tmp:
     work=Path(tmp)
     # The short field group uses exactly the layout of individually typed fields.
     body='fn main()->i64{let k=T(5,7,false,true,"a","b");return k.x*10+k.y;}'
-    group='struct T{x, y:i64, a,b:bool, left,right:str,}'
-    spelled='struct T{x:i64, y:i64, a:bool,b:bool, left:str,right:str,}'
+    group='struct T{x:i64, y:i64, a:bool,b:bool, left:str,right:str}'
+    spelled='struct T{x:i64, y:i64, a:bool,b:bool, left:str,right:str}'
     short=make(group+body); long=make(spelled+body)
     verify(short,[57]); verify(long,[57])
     assert short.read_bytes()==long.read_bytes()
     tail='fn main()->i64{let k=T(3,17);return k.y-k.x;}'
-    last=make('struct T{x, // name group\n y:i64 @offset(112)}'+tail)
+    last=make('struct T{x:i64 @offset(112), // name group\n y:i64 @offset(120)}'+tail)
     verify(last,[14])
     assert bytes.fromhex('488b8080000000') in last.read_bytes()
-    names=','.join('f'+str(i) for i in range(16))
-    verify(make('struct Many{'+names+':i64}fn main(){let t=Many('+','.join(map(str,range(16)))+');t.f15}'),[15])
-    for decl,code in [('x,y:i64 @offset(120)','S330'),('z:bool @offset(8),x,y:i64 @offset(0)','S330'),
-                      ('x,x:i64','S328'),('x,y:i64,y:str','S328'),(names+',last:i64','S328'),
-                      ('x,y:Result','S328'),('x,:i64','S201'),('x,y','S201'),('x,,y:i64','S201')]:
-        make('struct T{'+decl+'}fn main(){}',code)
+    names=','.join(f'f{i}:i64' for i in range(16))
+    verify(make('struct Many{'+names+'}fn main()->i64{let t=Many('+','.join(map(str,range(16)))+');return t.f15;}'),[15])
+    for decl,code in [('x:i64 @offset(120),y:i64 @offset(128)','S330'),('z:bool @offset(8),x:i64 @offset(0),y:i64 @offset(8)','S330'),
+                      ('x:i64,x:i64','S328'),('x:i64,y:i64,y:str','S328'),(names+',last:i64','S328'),
+                      ('x:Result,y:Result','S328'),('x,:i64','S201'),('x,y','S201'),('x,,y:i64','S201')]:
+        make('struct T{'+decl+'}fn main()->unit{}',code)
     demo=make((root/'examples/records.gy').read_text('utf8'))
     verify(demo,[21],3); verify(demo,['negative count'],-1)
-    decl='struct Triplet{x:i64 @offset(120), label:str @offset(0), ready:bool @offset(32),}'
+    decl='struct Triplet{x:i64 @offset(120), label:str @offset(0), ready:bool @offset(32)}'
     source='''fn make(n:i64)->Triplet{return Triplet(n,str_concat("결",int_text(n)),n>=0);}
 fn copy(t:Triplet)->Triplet{return t;}
 fn from_text(t:Triplet)->str{return t.label;}
@@ -90,7 +90,7 @@ fn main(n:i64)->unit{
     verify(make('''fn eager(x:i64)->i64{print(x);return x;}
 fn main()->unit{print(value_or(Ok(99),eager(42)));print(error_or(Err("x"),"y"));}'''),[42,99,'x'])
     verify(make('fn main()->i64{let x=Err("bad");return value_or(x,44);}'),[44])
-    verify(make('fn main()->i64{var x=0;for i in 0..10{x+=i;}return x;}'),[45])
+    verify(make('fn main()->i64{var x=0;for i in 0..10{x=x+i;}return x;}'),[45])
     verify(make('fn main()->unit{let a=[1,2];let t=true;print(a[1]);print(t);}'),[2,'true'])
     prefix='struct A{x:i64} struct B{x:i64} '
     for prog,expected,actual in [

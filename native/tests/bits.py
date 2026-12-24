@@ -14,7 +14,7 @@ with TemporaryDirectory(dir=root/'build',prefix='bits-') as folder:
     work=Path(folder)
     path=work/'bits.gy'
     def put(text): path.write_bytes(text.encode())
-    put('fn main(x,y:i64)->unit{print(x&y);print(x|y);print(x^y);print(x<<y);print(x>>y);print(x>>>y);print(~x);}')
+    put('fn main(x:i64,y:i64)->unit{print(x&y);print(x|y);print(x^y);print(x<<y);print(x>>y);print(x>>>y);print(~x);}')
     exe=work/('bits'+suffix)
     invoke([cc,'build',path,'-o',exe],work)
     info=json.loads(invoke([cc,'inspect',path,'--symbols'],work).stdout)['functions'][0]['machine']['body']
@@ -37,36 +37,36 @@ with TemporaryDirectory(dir=root/'build',prefix='bits-') as folder:
         ('-9 >> 1',-5), ('-1 >>> 1',(1<<63)-1), ('~0',-1), ('1 << -1',-(1<<63)),
         ('4 << 2 >> 3',2),('3 << 1 + 4 * 2',1536),('~2 * 2',-6),('~-1',0),
         ('(-9223372036854775808 >>> 63) | (1<<4)',17)]
-    programs=[('fn main()='+e,w) for e,w in expressions]
+    programs=[('fn main()->i64{return '+e+';}',w) for e,w in expressions]
     programs+=[
-        ('fn main(){var x=3;x=x+5 & 6;x}',0),
-        ('fn main(){var x=3;x+=5 & 6;x}',7),
-        ('fn main(){var x=3;x=x+5 << 1;x}',16),
-        ('fn main(){var x=3;x=x+5 >> 1;x}',4),
-        ('fn main(){let x=42'+chr(10)+'~x}',-43),
-        ('fn main(){if 3&1==1 && true || false {return 42} 0}',42),
-        ('fn a(n:i64)=n<<2'+chr(10)+'fn main()=a(2)^a(10)',32)]
+        ('fn main()->i64{var x=3;x=x+5 & 6;return x;}',0),
+        ('fn main()->i64{var x=3;x=x+(5 & 6);return x;}',7),
+        ('fn main()->i64{var x=3;x=x+5 << 1;return x;}',16),
+        ('fn main()->i64{var x=3;x=x+5 >> 1;return x;}',4),
+        ('fn main()->i64{let x=42;'+chr(10)+'return ~x;}',-43),
+        ('fn main()->i64{if 3&1==1 && true || false {return 42;} return 0;}',42),
+        ('fn a(n:i64)->i64 { return n<<2; }'+chr(10)+'fn main()->i64 { return a(2)^a(10); }',32)]
     for i,(src,want) in enumerate(programs):
         put(src)
         dst=work/(str(i)+suffix)
         invoke([cc,'build',path,'-o',dst],work)
         assert int(invoke([dst],work).stdout)==want,(src,want)
         count+=1
-    put('fn left()->i64{print(1);return 42;} fn right()->i64{print(2);return 1;} fn main()=left() >> right()')
+    put('fn left()->i64{print(1);return 42;} fn right()->i64{print(2);return 1;} fn main()->i64 { return left() >> right(); }')
     dst=work/('eval'+suffix)
     invoke([cc,'build',path,'-o',dst],work)
     assert invoke([dst],work).stdout.splitlines()==[b'1',b'2',b'21']
     count+=1
     for expr,bad in [('true & 1','true'),('false << 2','false'),('~true','true'),
                      ('1 | false','false'),('1 ^ "x"','"x"'),('2 >> true','true'),('1 >>> false','false')]:
-        src='fn main()='+expr
+        src='fn main()->i64{return '+expr+';}'
         put(src)
         d=json.loads(invoke([cc,'check',path,'--json'],work,1).stdout)
         assert d['code']=='S305' and d['expected']=='i64',d
         assert src[d['span']['start']:d['span']['end']]==bad,d
         count+=1
     for expr in ('alpa+1','alpa & 7','alpa<<2','alpa>>>2','~alpa','(1+alpa)<<3','alpa*4==0'):
-        src='fn main(){let alpha=10;let alp=false;return '+expr+';}'
+        src='fn main()->i64{let alpha=10;let alp=false;return '+expr+';}'
         put(src)
         d=json.loads(invoke([cc,'check',path,'--json','--fix-suggestions'],work,1).stdout)['diagnostics'][0]
         assert d['code']=='S303' and d['expected']=='i64' and d['ambiguous'] and not d['auto_fix'],d

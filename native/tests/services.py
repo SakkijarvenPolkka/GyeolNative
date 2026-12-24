@@ -26,25 +26,25 @@ def build(src,timed=False,err=None):
 with TemporaryDirectory(prefix='services-',dir=root/'build') as tmp:
     work=Path(tmp)
     def demo(name): return root/'examples'/(name+'.gy')
-    exitcode=build("""fn stop(n:i64)->i64{
-        if n==0 { exit(0) }
-        eprint(-9223372036854775808);eprint(n==1);eprint("error 🌱");exit(n)
+    exitcode=build("""fn stop(n:i64)->unit{
+        if n==0 { exit(0); }
+        eprint(-9223372036854775808);eprint(n==1);eprint("error 🌱");exit(n);
     }
-    fn main(n:i64)->i64{print("out");return stop(n);}""")
+    fn main(n:i64)->unit{print("out");stop(n);}""")
     for code in (0,1,2,42,127,128,255):
         expected=f'-9223372036854775808\n{str(code==1).lower()}\nerror 🌱\n'.encode() if code else b''
         assert invoke(exitcode,str(code),code=code,stderr=expected)==b'out\n'
-    invalid=build('fn main(n:i64) {exit(n)}')
+    invalid=build('fn main(n:i64)->unit {exit(n);}')
     for code in (-2**63,-1,256,2**63-1):
         assert not invoke(invalid,str(code),code=2,error='R026')
-    assert invoke(build('fn exit(x:i64)=x+1; fn eprint(x:i64)=x+2; fn main()=exit(eprint(39))'))==b'42\n'
-    assert not invoke(build('fn main(){eprint(false)}'),stderr=b'false\n')
-    timed_err=build('fn main(){eprint("once")}',True)
+    assert invoke(build('fn exit(x:i64)->i64 { return x+1; } fn eprint(x:i64)->i64 { return x+2; } fn main()->i64 { return exit(eprint(39)); }'))==b'42\n'
+    assert not invoke(build('fn main()->unit{eprint(false);}'),stderr=b'false\n')
+    timed_err=build('fn main()->unit{eprint("once");}',True)
     assert int(invoke(timed_err,stderr=b'once\n').split()[-1])>0
-    build('fn main(){exit(0);}',True,'S326')
+    build('fn main()->unit{exit(0);}',True,'S326')
     for bad,err in [('exit(true);','S305'),('exit("0");','S305'),('exit();','S307'),('eprint(1,2);','S307'),
                     ('exit(2);print(1);','S310'),('let x=exit(0);','S317'),('let x=eprint(true);','S317')]:
-        build('fn main(){'+bad+'}',err=err)
+        build('fn main()->unit{'+bad+'}',err=err)
     matches=build(demo('matches'))
     assert invoke(matches,'결결결','결결')==b'2\n'
     assert invoke(matches,'a🌱a🌱a','a🌱a')==b'2\n'
@@ -61,10 +61,10 @@ with TemporaryDirectory(prefix='services-',dir=root/'build') as tmp:
         # A normal process failure is distinct from a failure to launch.
         # Forward the complete language status range, including 1 and 255.
         status=work/'status.gy'
-        status.write_bytes(b'fn main(n:i64){eprint(n);exit(n);}')
+        status.write_bytes(b'fn main(n:i64)->unit{eprint(n);exit(n);}')
         for code in (0,1,2,42,128,255):
             assert not invoke(cc,'run',status,str(code),code=code,stderr=f'{code}\n'.encode())
-        status.write_bytes(b'fn main(s:str){eprint(s);exit(73);}')
+        status.write_bytes(b'fn main(s:str)->unit{eprint(s);exit(73);}')
         assert not invoke(cc,'run-text',status,'error',code=73,stderr=b'error\n')
         # Every invocation has a start record, then its completion record.
         # Compare the whole sequence to catch dropped or reordered tests.
@@ -73,7 +73,7 @@ with TemporaryDirectory(prefix='services-',dir=root/'build') as tmp:
             expected=[]
             for index,code in enumerate(codes,1):
                 path=work/f'case{index}.gy'
-                path.write_bytes(f'fn main(){{exit({code});}}'.encode())
+                path.write_bytes(f'fn main()->unit{{exit({code});}}'.encode())
                 paths.append(path)
                 expected.extend([dict(test=index),dict(test=index,exit=code)])
             failed=sum(code!=0 for code in codes)
@@ -128,7 +128,7 @@ with TemporaryDirectory(prefix='services-',dir=root/'build') as tmp:
     assert (work/'out').read_bytes()==original.read_bytes()
     # More bytes than the scratch record. Current-directory components
     # need no lookup. Validation still covers the entire path.
-    via_stdin=build('fn main(){let path=stdin_text();print(byte_len(read_file(path)));}')
+    via_stdin=build('fn main()->unit{let path=stdin_text();print(byte_len(read_file(path)));}')
     prefix=b'./'*524289
     assert int(invoke(via_stdin,data=prefix+first.encode()))==1048577
     invoke(via_stdin,data=prefix+b'../file',code=2,error='R018')

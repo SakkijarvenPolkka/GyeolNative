@@ -76,51 +76,51 @@ with TemporaryDirectory(dir=root/'build',prefix='float-') as tmp:
     decimals=[s+'.0' if s.isdigit() else s for s in decimals]
     for start in range(0,len(decimals),90):
         chunk=decimals[start:start+90]
-        source='fn main(){'+''.join('print(f64_bits('+v+'));' for v in chunk)+'}'
+        source='fn main()->unit{'+''.join('print(f64_bits('+v+'));' for v in chunk)+'}'
         compare(build(source),[str(bits(float(v))) for v in chunk],('decimal',start))
 
     for token in ['1e309','-1.7976931348623159e308','1e-','1.','1.2.3','.5','1.1e+bad']:
-        d=reject('// 한글\nfn main()=trunc_i64('+token+')','S110',token.lstrip('-'))
+        d=reject('// 한글\nfn main()->i64{return trunc_i64('+token+');}','S110',token.lstrip('-'))
         check('f64' in d.get('hint',''),d)
     for bad in ['1.0 % 2.0','1.0 & 1','1.0 << 2','1.0 ^ 3','~1.5','!1.5','1.0+1','true==2.0',
                 'to_f64(2.5)','trunc_i64(2)','sqrt_f64(false)','f64_bits(0)','f64_from_bits(0.0)']:
-        reject('fn main(){let x='+bad+';0}','S305')
-    for body in ['var a=1.0;a%=0.0','var a=1.0;a+=1','let b:i64=1.0','let b:f64=1',
-                 'vec v:f64; v+=1','map m:str,f64; m["x"]+=1']:
-        reject('fn main(){'+body+';0}','S305')
-    reject('fn main()=1.0','S308','main')
-    reject('fn main(){print(1.0)}','S341','1.0')
-    reject('fn main()=trunc_i64()','S307')
-    reject('fn main()=trunc_i64(1.0,2.0)','S307')
-    reject('struct f64{x:i64} fn main()=2','S328')
-    d=reject('fn main(){let price=1.0; let pricy=1; trunc_i64(pricx+1.0)}','S303','pricx')
+        reject('fn main()->i64{let x='+bad+';return 0;}','S305')
+    for body in ['var a=1.0;a=a%0.0','var a=1.0;a=a+1','let b:i64=1.0','let b:f64=1',
+                 'vec v:f64; vec_push(v,1)','map m:str,f64; m["x"]=m["x"]+1']:
+        reject('fn main()->i64{'+body+';return 0;}','S305')
+    reject('fn main()->f64 { return 1.0; }','S308','main')
+    reject('fn main()->unit{print(1.0);}','S341','1.0')
+    reject('fn main()->i64 { return trunc_i64(); }','S307')
+    reject('fn main()->i64 { return trunc_i64(1.0,2.0); }','S307')
+    reject('struct f64{x:i64} fn main()->i64 { return 2; }','S328')
+    d=reject('fn main()->i64{let price=1.0; let pricy=1; return trunc_i64(pricx+1.0);}','S303','pricx')
     check([(r['name'],r['compatible']) for r in d['suggestions']]==[('price',True),('pricy',False)],d)
 
     typed="""const RATE=-1.25;
-struct Vec2{x,y:f64}
-fn scale(a:f64)->f64 {return RATE*a}
-fn sum(a,b,c,d,e,f,g,h:f64)=a+b+c+d+e+f+g+h
-fn fold(n:i64,x:f64)->f64{if n==0{return x}return fold(n-1,x+0.5)}
-fn main(){
-    var a=[Vec2(1.0,2.0);2]
-    a[0].x*=scale(2.0)
-    a[1].y-=0.5
-    let old=a
-    a[0].x+=1.0
-    vec v:f64
-    v+=old[0].x
-    v[0]/=-2.0
-    map totals:str,f64
-    totals["결"]+=a[1].y
-    print(f64_bits(v[0]))
-    print(f64_bits(totals["결"]))
-    let z=sum(1.0,2.0,3.0,4.0,5.0,6.0,7.0,fold(16,0.0))
-    print(trunc_i64(z))
-    print(f64_bits(-(-0.0)))
-    print(f64_bits(-0.0))
-    var t=1.5
-    for i in 0..100 { t+=to_f64(i) }
-    print(f64_bits(t))
+struct Vec2{x:f64,y:f64}
+fn scale(a:f64)->f64 {return RATE*a;}
+fn sum(a:f64,b:f64,c:f64,d:f64,e:f64,f:f64,g:f64,h:f64)->f64 { return a+b+c+d+e+f+g+h; }
+fn fold(n:i64,x:f64)->f64{if n==0{return x;}return fold(n-1,x+0.5);}
+fn main()->unit{
+    var a=[Vec2(1.0,2.0);2];
+    a[0].x=a[0].x*scale(2.0);
+    a[1].y=a[1].y-0.5;
+    let old=a;
+    a[0].x=a[0].x+1.0;
+    vec v:f64;
+    vec_push(v,old[0].x);
+    v[0]=v[0]/-2.0;
+    map totals:str,f64;
+    let index = "결";totals[index]=map_get_or(totals,index,0.0)+a[1].y;
+    print(f64_bits(v[0]));
+    print(f64_bits(totals["결"]));
+    let z=sum(1.0,2.0,3.0,4.0,5.0,6.0,7.0,fold(16,0.0));
+    print(trunc_i64(z));
+    print(f64_bits(-(-0.0)));
+    print(f64_bits(-0.0));
+    var t=1.5;
+    for i in 0..100 { t=t+to_f64(i); }
+    print(f64_bits(t));
 }"""
     exe=build(typed)
     compare(exe,list(map(str,[bits(1.25),bits(1.5),36,0,-(1<<63),bits(4951.5)])),'ABI')
@@ -140,19 +140,19 @@ fn main(){
             bits(float(-(1<<63))),bits(float((1<<63)-1024)),bits(-42.875)]
     pairs=[(a,b) for a in values for b in values]
     pairs.extend((signed(rng.getrandbits(64)),signed(rng.getrandbits(64))) for _ in range(1400))
-    logic="""fn pair(a,b:i64){
-        let x=f64_from_bits(a)
-        let y=f64_from_bits(b)
-        print(f64_bits(x))
-        print(f64_bits(to_f64(a)))
-        print(trunc_i64(x))
-        print(x==y); print(x!=y); print(x<y); print(x<=y); print(x>y); print(x>=y)
-        print(f64_bits(x+y));print(f64_bits(x-y));print(f64_bits(x*y));print(f64_bits(x/y))
-        print(f64_bits(sqrt_f64(x)))
+    logic="""fn pair(a:i64,b:i64)->unit{
+        let x=f64_from_bits(a);
+        let y=f64_from_bits(b);
+        print(f64_bits(x));
+        print(f64_bits(to_f64(a)));
+        print(trunc_i64(x));
+        print(x==y); print(x!=y); print(x<y); print(x<=y); print(x>y); print(x>=y);
+        print(f64_bits(x+y));print(f64_bits(x-y));print(f64_bits(x*y));print(f64_bits(x/y));
+        print(f64_bits(sqrt_f64(x)));
     }"""
     for start in range(0,len(pairs),256):
         chunk=pairs[start:start+256]
-        exe=build(logic+'fn main(){'+''.join(f'pair({a},{b});' for a,b in chunk)+'}')
+        exe=build(logic+'fn main()->unit{'+''.join(f'pair({a},{b});' for a,b in chunk)+'}')
         got=actual(exe)
         check(len(got)==14*len(chunk),len(got))
         for i,(a,b) in enumerate(chunk):
@@ -181,7 +181,7 @@ fn main(){
     for start in range(0,len(sample),500):
         chunk=sample[start:start+500]
         data='['+','.join(map(str,chunk))+']'
-        src='import real; fn main(){let xs='+data+';for i in 0..array_len(xs){print(real.text(f64_from_bits(xs[i])))}}'
+        src='import real; fn main()->unit{let xs='+data+';for i in 0..array_len(xs){print(real.text(f64_from_bits(xs[i])));}}'
         compare(build(src,[lib]),[spell(value(k)) for k in chunk],('format',start))
 
 print(json.dumps(dict(host=host,passed=count,decimalLiterals=len(decimals),arithmeticPairs=len(pairs),

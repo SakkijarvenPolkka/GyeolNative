@@ -14,7 +14,7 @@ fn loop_jump(list: i64) -> i64 {
     if site < 0 { return fail_at(405, token); }
     _ = put(auxiliary(token), (site << 32) | get(list));
     _ = put(list, token);
-    _ = finish_at(token + 1);
+    _ = put(C_TOKEN_CURSOR,token+2);
     return 1;
 }
 
@@ -136,7 +136,7 @@ fn assertion() -> i64 {
     let test: i64 = checked_operand(2,0,(token << 32)+ 1);
     if test < 0 { return test; }
     if kind() == 44 { return arity_error(token, 1); }
-    if !take(41) || !terminator() { return missing(); }
+    if !take(41) || !take(59) { return missing(); }
     return assertion_guard(x64_test_branch(5),token);
 }
 fn assertion_guard(ok:i64,token:i64)->i64 {
@@ -147,66 +147,13 @@ fn assertion_guard(ok:i64,token:i64)->i64 {
     return 0;
 }
 
-fn compound_op(token:i64)->i64 {
-    // The compound tokens follow the contiguous ADD..REM order.
-    return IR_ADD+token-264;
-}
-
-// A composite store computes and checks its address once. The old word
-// (if any) remains live across arbitrary calls on the right-hand side.
-fn member_update(ty:i64)->i64 {
-    if take(61) { return 0; }
-    if kind() < 264 || kind() > 268 { return fail_at(312,here()); }
-    let op:i64 = compound_op(kind());
-    _ = advance();
-    if ty != IR_I64 && !(ty == K_F64 && f64_op(op)) { return mismatch(here()-1,IR_I64,ty,0); }
-    return op;
-}
-fn store_operand(op:i64,ty:i64,level:i64)->i64 {
-    let site:i64 = here()-1;
-    if op != 0 { _ = save_temp(level-1); }
+// Indexed and field assignment preserve the receiver and index across
+// operand calls. Only the assignment evaluates the destination.
+fn store_operand(ty:i64,level:i64)->i64 {
+    if !take(61) { return fail_at(312,here()); }
     let rhs:i64 = checked_operand(ty,level,0);
     if rhs < 0 { return rhs; }
-    if !terminator() { return missing(); }
-    if op != 0 {
-        _ = restore_temp(level-1);
-        _ = x64_select(IRInst(op,0,0,0,ty),0,10,0,site);
-    }
-    return 0;
-}
-
-// Compound assignment uses the same division checks and i64 wraparound
-// as a binary expression. Only mutable integer names reach the fast path.
-fn compound(slot: i64, name: i64) -> i64 {
-    let ty:i64 = get(binding(slot)+1);
-    if ty != 1 && !(ty == K_F64 && f64_op(compound_op(kind()))) { return mismatch(name,1,ty,0); }
-    let op:i64 = compound_op(kind());
-    _ = advance();
-    if ty == IR_I64 && replay_binary(name+1,slot,op) {
-        if !terminator() { return missing(); }
-        return 0;
-    }
-    let prior:i64 = ir_read(name,slot);
-    // A scalar local cannot be rebound by an expression. Consume the
-    // checked RHS directly when the destination is a saved register.
-    var dst:i64 = 0;
-    var src:i64 = 10;
-    var level:i64 = 1;
-    if ty == IR_I64 && slot < 7 && op <= IR_MUL {
-        dst = local_place(slot);
-        src = 0;
-        level = 0;
-    } else {
-        _ = move_word(0,local_place(slot),true);
-        _ = save_temp(0);
-    }
-    let rhs:i64 = checked_operand(ty,level,0);
-    if rhs < 0 { return rhs; }
-    if level != 0 { _ = restore_temp(0); }
-    _ = ir_binary(IRInst(op,prior,get(C_IR_LAST),0,ty),name+1,dst,src,0);
-    if !terminator() { return missing(); }
-    _ = ir_store(slot,name);
-    if dst == 0 { _ = move_word(local_place(slot),0,true); }
+    if !take(59) { return missing(); }
     return 0;
 }
 

@@ -46,7 +46,7 @@ fn lane_term(i:i64,carry:i64,value:i64,subtract:bool)->i64 {
     let op:i64 = ir_node(i).op;
     let root:i64 = lane_root(carry);
     if root == 0 { _ = put(alloc_slot(-carry-1)+LOOP_VECTOR,i); }
-    else if !lane_add(op) || !lane_add(ir_node(root).op) { return 0; }
+    else { if !lane_add(op) || !lane_add(ir_node(root).op) { return 0; } }
     let mask:i64 = lane_mask(i);
     if mask != 0 {
         if !lane_add(op) { return 0; }
@@ -155,8 +155,10 @@ fn lane_chain(i:i64,q:IRInst,mask:i64)->bool {
         if loop_control(t.op) {
             if q.op == IR_TEST {
                 if t.op != IR_TEST || t.data != q.data { return false; }
-            } else if !((t.op == IR_BR && q.data == t.data) ||
-                        (t.op == IR_TEST && q.data == next+1)) { return false; }
+            } else {
+                if !((t.op == IR_BR && q.data == t.data) ||
+                            (t.op == IR_TEST && q.data == next+1)) { return false; }
+            }
             if lane_mask(next) != 0 { return false; }
             var active:i64 = mask;
             if q.op == IR_BR { active = -active; }
@@ -297,7 +299,7 @@ fn lane_instruction(i:i64,q:IRInst,h:LoopHeader,committed:bool)->i64 {
         if q.data >= h.active {
             if a <= 0 { return 0; }
             _ = put(alloc_slot(q.data)+LOOP_VECTOR,a);
-        } else if q.op != IR_STORE || a != -q.data-1 || ir_node(q.left).op == IR_READ { return 0; }
+        } else { if q.op != IR_STORE || a != -q.data-1 || ir_node(q.left).op == IR_READ { return 0; } }
         return 16;
     }
     if ir_compare(q.op) && q.ty == IR_I64 {
@@ -361,7 +363,7 @@ fn lane_bound(i:i64,q:IRInst,h:LoopHeader)->i64 {
     let b:IRInst = ir_node(bound);
     if b.op == IR_READ {
         if b.data >= h.active || get(alloc_slot(b.data)+LOOP_WRITTEN) != 0 { return 0; }
-    } else if b.op != IR_LENGTH || ir_place(b.left) < 0 { return 0; }
+    } else { if b.op != IR_LENGTH || ir_place(b.left) < 0 { return 0; } }
     if ir_info(bound).uses != 1 || ir_info(index).uses != 1 { return 0; }
     let d:i64 = lane_offset(index,h);
     if d == K_INVALID_ROW { return 0; }
@@ -387,7 +389,7 @@ fn lane_window(h:LoopHeader)->LaneRange {
             if d == K_INVALID_ROW { return LaneRange(1,0); }
             if q.op == IR_ST { writes = true; }
             _ = put(lane_aux(i)+LANE_WORK,d);
-        } else if q.op == IR_TEST { d = lane_bound(i,q,h); }
+        } else { if q.op == IR_TEST { d = lane_bound(i,q,h); } }
         if d < low { low = d; }
         if d > high { high = d; }
         i = i+1;
@@ -452,11 +454,15 @@ fn lane_place(h:LoopHeader,n:i64,budget:i64)->LaneMap {
         let def:i64 = lane_def(i);
         var r:i64 = -1;
         if def == i && q.op == IR_READ && q.data == h.counter { r = index; }
-        else if def < 0 && q.op != IR_READ && lane_root(def) != i { r = lane_reg(lane_root(def)); }
-        else if (def < 0 && q.op != IR_READ) || (def == i && available > 0 && lane_fixed(q)) {
-            if def == i { available = available-1; pinned = i; }
-            r = lane_pick(mask,0,end);
-            if r < 0 { return failed; }
+        else {
+            if def < 0 && q.op != IR_READ && lane_root(def) != i { r = lane_reg(lane_root(def)); }
+            else {
+                if (def < 0 && q.op != IR_READ) || (def == i && available > 0 && lane_fixed(q)) {
+                    if def == i { available = available-1; pinned = i; }
+                    r = lane_pick(mask,0,end);
+                    if r < 0 { return failed; }
+                }
+            }
         }
         _ = put(ir_batch(i)+LANE_REG,r);
         i = i+1;
@@ -587,9 +593,11 @@ fn packed_prefix(h:LoopHeader)->i64 {
     if window.low < 0 {
         _ = x64_alu(7,counter,-window.low);
         negative = x64_branch(12);
-    } else if h.extent < 0 {
-        _ = x64_rr(133,counter,counter);
-        negative = x64_branch(8);
+    } else {
+        if h.extent < 0 {
+            _ = x64_rr(133,counter,counter);
+            negative = x64_branch(8);
+        }
     }
     var exits:bool = false;
     var folds:bool = false;
@@ -601,13 +609,15 @@ fn packed_prefix(h:LoopHeader)->i64 {
         if lane_guard(i,h) {
             var cc:i64 = 7;
             if q.op == IR_READ { _ = x64_alu(7,loop_operand(i,0),255); }
-            else if ir_compare(q.op) {
-                let bound:i64 = get(lane_aux(i)+LANE_WORK);
-                let b:IRInst = ir_node(bound);
-                if b.op == IR_LENGTH { _ = x64_address(KEY_cmp,limit,ir_place(b.left),0,true); }
-                else { _ = x64_rr(57,limit,loop_operand(bound,0)); }
-                cc = 15;
-            } else { _ = x64_address(KEY_cmp,limit,ir_place(q.left),0,true); }
+            else {
+                if ir_compare(q.op) {
+                    let bound:i64 = get(lane_aux(i)+LANE_WORK);
+                    let b:IRInst = ir_node(bound);
+                    if b.op == IR_LENGTH { _ = x64_address(KEY_cmp,limit,ir_place(b.left),0,true); }
+                    else { _ = x64_rr(57,limit,loop_operand(bound,0)); }
+                    cc = 15;
+                } else { _ = x64_address(KEY_cmp,limit,ir_place(q.left),0,true); }
+            }
             _ = put(lane_aux(i)+LANE_INPUT,x64_branch(cc));
         }
         i = i+1;

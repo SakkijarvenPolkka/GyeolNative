@@ -312,9 +312,13 @@ fn gx_instruction(i:i64,q:IRInst)->i64 {
             // Unsigned <= rejects negative words and large positive values.
             _ = x64_alu(7,0,255);
             _ = gx_trap_unless(6,GX_BYTE_FAULT,site);
-        } else if op == IR_LD { _ = gx_memory(q,site); }
-        else if op == IR_ALLOC { _ = gx_allocate(site); }
-        else { _ = x64_select(q,0,10,0,site); }
+        } else {
+            if op == IR_LD { _ = gx_memory(q,site); }
+            else {
+                if op == IR_ALLOC { _ = gx_allocate(site); }
+                else { _ = x64_select(q,0,10,0,site); }
+            }
+        }
     }
     return gx_save(info.dest);
 }

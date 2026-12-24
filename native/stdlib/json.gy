@@ -27,12 +27,12 @@ fn json_string(s: str, start: i64) -> [i64; 4] {
         let c: i64 = codepoint_at(s, pos);
         if c == '"' { return [0, pos + 1, 4, length]; }
         if c < 32 { return json_error(5, pos); }
-        pos += 1;
-        length += 1;
+        pos = pos + 1;
+        length = length + 1;
         if c != '\\' { continue; }
         let e: i64 = text_at(s, pos);
         if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
-            pos += 1;
+            pos = pos + 1;
             continue;
         }
         if e != 'u' { return json_error(6, pos); }
@@ -53,28 +53,28 @@ fn json_string(s: str, start: i64) -> [i64; 4] {
 
 fn json_digits(s: str, start: i64) -> i64 {
     var p: i64 = start;
-    while decimal_digit(text_at(s, p)) { p += 1; }
+    while decimal_digit(text_at(s, p)) { p = p + 1; }
     return p;
 }
 
 fn json_number(s: str, start: i64) -> [i64; 4] {
     var p: i64 = start;
-    if text_at(s, p) == '-' { p += 1; }
+    if text_at(s, p) == '-' { p = p + 1; }
     if !decimal_digit(text_at(s, p)) { return json_error(8, p); }
     if text_at(s, p) == '0' {
-        p += 1;
+        p = p + 1;
         if decimal_digit(text_at(s, p)) { return json_error(8, p); }
     } else {
         p = json_digits(s, p);
     }
     if text_at(s, p) == '.' {
-        p += 1;
+        p = p + 1;
         if !decimal_digit(text_at(s, p)) { return json_error(8, p); }
         p = json_digits(s, p);
     }
     if text_at(s, p) == 'e' || text_at(s, p) == 'E' {
-        p += 1;
-        if text_at(s, p) == '+' || text_at(s, p) == '-' { p += 1; }
+        p = p + 1;
+        if text_at(s, p) == '+' || text_at(s, p) == '-' { p = p + 1; }
         if !decimal_digit(text_at(s, p)) { return json_error(8, p); }
         p = json_digits(s, p);
     }
@@ -103,11 +103,11 @@ fn json_container(s: str, start: i64, depth: i64, object: bool) -> [i64; 4] {
             if key[0] != 0 { return key; }
             p = text_skip_space(s, key[1]);
             if text_at(s, p) != ':' { return json_error(3, p); }
-            p += 1;
+            p = p + 1;
         }
         let item: [i64; 4] = json_value(s, p, depth + 1);
         if item[0] != 0 { return item; }
-        count += 1;
+        count = count + 1;
         p = text_skip_space(s, item[1]);
         let c: i64 = text_at(s, p);
         if c == stop { return [0, p + 1, kind, count]; }

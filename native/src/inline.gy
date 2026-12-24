@@ -97,7 +97,7 @@ fn inline_tree(ctx:InlineSite,i:i64)->i64 {
     if q.op == IR_DIV || q.op == IR_REM {
         if q.data == 0 || !divide_policy() { return -1; }
         b = replay_value(IRInst(IR_CONST,0,0,q.data,IR_I64),ctx.site);
-    } else if q.right != 0 { b = inline_tree(ctx,q.right); }
+    } else { if q.right != 0 { b = inline_tree(ctx,q.right); } }
     return replay_value(IRInst(q.op,a,b,0,q.ty),ctx.site);
 }
 fn inline_value(id:i64,temp:i64)->i64 {
@@ -111,12 +111,14 @@ fn inline_value(id:i64,temp:i64)->i64 {
     if rhs.op == IR_CONST {
         if ins.op >= IR_ADD && ins.op <= IR_OR { return x64_select(ins,0,IR_IMMEDIATE,rhs.data,0); }
         _ = x64_movabs(10,rhs.data);
-    } else if rhs.op == IR_READ {
-        _ = move_word(10,temp_place(rhs.data),false);
     } else {
-        _ = save_temp(temp);
-        _ = inline_value(ins.right,temp+1);
-        _ = restore_temp(temp);
+        if rhs.op == IR_READ {
+            _ = move_word(10,temp_place(rhs.data),false);
+        } else {
+            _ = save_temp(temp);
+            _ = inline_value(ins.right,temp+1);
+            _ = restore_temp(temp);
+        }
     }
     return x64_select(ins,0,10,0,0);
 }

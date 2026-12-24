@@ -1,29 +1,27 @@
-fn generate_checked() -> i64 {
-    if get(C_INFER_RESULTS) != 0 {
-        let status:i64 = infer_results();
-        if status < 0 { return status; }
-    }
-    return generate(0);
-}
-
 // Every retry requests a service that the previous pass did not have.
 fn generate_layout()->i64 {
-    var result:i64 = generate_checked();
+    var result:i64 = generate(0);
     while result <= -590 && result >= -599 {
         var cell:i64 = C_HAS_FRAME_STORAGE;
         var value:i64 = 1;
         if result == -591 || result == -594 {
             cell = C_IMAGE_LAYOUT;
             if result == -591 { value = 2; }
-        } else if result == -595 { cell = C_EXTENDED_TEXT; }
-        else if result == -596 { cell = C_USE_OUTPUT; }
-        else if result == -598 { cell = C_CHECK_ASSERT; }
-        else if result != -590 && result != -599 { return result; }
+        } else {
+            if result == -595 { cell = C_EXTENDED_TEXT; }
+            else {
+                if result == -596 { cell = C_USE_OUTPUT; }
+                else {
+                    if result == -598 { cell = C_CHECK_ASSERT; }
+                    else { if result != -590 && result != -599 { return result; }
+                    }
+                }
+            } }
         if get(cell) >= value { return fault(501,0); }
         _ = put(cell,value);
         if cell == C_IMAGE_LAYOUT { _ = put(C_EXTENDED_TEXT,1); }
         if result == -591 { _ = put(C_HAS_FRAME_STORAGE,1); }
-        result = generate_checked();
+        result = generate(0);
     }
     return result;
 }

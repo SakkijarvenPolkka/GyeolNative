@@ -38,7 +38,7 @@ def wide_frames():
         locals_=[f'v{i}' for i in range(n)]
         args=','.join(locals_)
         decl=''.join(f'let v{i}=seed+{i};' for i in range(n))
-        fields=','.join(names)+':i64'
+        fields=','.join(x+':i64' for x in names)
         total='+'.join(f'{x}*{i+1}' for i,x in enumerate(names))
         prefix=f'fn weigh({fields})->i64{{return {total};}}'
         src=prefix+f'fn main(seed:i64)->i64{{{decl}return weigh({args});}}'
@@ -80,7 +80,7 @@ def wide_frames():
         assert frame['validationPeak']==frame['reservedWords']==0,frame
     # A local outside a loop must survive repeated iterations, even if
     # there is no later textual mention after the first declaration.
-    output(build('fn main(seed:i64)->i64{var t=0;let y=seed+3;for i in 0..8{let a=y+i;let b=a*2;t+=b;}return t;}'),5,expected=[184])
+    output(build('fn main(seed:i64)->i64{var t=0;let y=seed+3;for i in 0..8{let a=y+i;let b=a*2;t=t+b;}return t;}'),5,expected=[184])
     build('fn main()->i64{let x=1;let y=2;let x=x+y;return 3;}','S302')
     build('fn main()->i64{if true{let c=2;}let x=4;return c;}','S303')
     # Force a probe overflow. The binding stack still resolves exact names.
@@ -100,7 +100,7 @@ def wide_frames():
     # The validation ABI stages every wide call before the optimizer can
     # inline a pure callee. Report both numbers even at the exact limit.
     fields=','.join('p%d'%i for i in range(9))
-    tiny=f'fn sum9({fields}:i64)->i64{{return '+fields.replace(',','+')+';}'
+    tiny='fn sum9('+fields.replace(',',':i64,')+':i64)->i64{return '+fields.replace(',','+')+';}'
     arrays='var a=[0;1500];var b=[0;1500];var c=[0;1468];'
     src=tiny+'fn main(x:i64)->i64{'+arrays+'return sum9(x,1,2,3,4,5,6,7,8);}'
     output(build(src),60,expected=[96])
@@ -121,16 +121,16 @@ def wide_frames():
     output(build(first+side+'fn main()->i64{return sum9('+marks+');}'),expected=[*range(9),8])
     # The ninth argument is itself a wide call. Observe the full order.
     mark='fn mark(x:i64)->i64{print(x);return x;}'
-    ids=','.join(f'p{i}' for i in range(9))
+    ids=','.join(f'p{i}:i64' for i in range(9))
     total='+'.join(f'p{i}*{i+1}' for i in range(9))
-    fn=f'fn sum9({ids}:i64)->i64{{return {total};}}'
+    fn=f'fn sum9({ids})->i64{{return {total};}}'
     inner='sum9('+','.join(f'mark({i})' for i in range(9,18))+')'
     outer='sum9('+','.join(f'mark({i})' for i in range(1,9))+','+inner+')'
     out=build(mark+fn+'fn main()->i64{return '+outer+';}')
     output(out,expected=[*range(1,18),204+9*sum((9+i)*(1+i) for i in range(9))])
     # Distinct values 64 slots apart must never share a write or use bit.
     locals_=''.join(f'var v{i}=seed+{i};' for i in range(100))
-    loop='for i in 0..20 {v1+=i;v65+=v1*3;v99+=v65+v1;}'
+    loop='for i in 0..20 {v1=v1+i;v65=v65+v1*3;v99=v99+v65+v1;}'
     read='+'.join(f'v{i}' for i in range(100))
     exe=build(f'fn main(seed:i64)->i64{{{locals_}{loop}return {read};}}')
     vals=list(range(11,111))
@@ -140,15 +140,15 @@ def wide_frames():
         vals[99]+=vals[65]+vals[1]
     output(exe,11,expected=[sum(vals)])
     # Mixed aggregates stay disjoint from high slots before and after a call.
-    pair='fn probe(a,b,c,d,e,f,g,h:i64,flag:bool,t:str,p:[i64;2])->i64{if !flag{return 0;}return a+h+codepoint_count(t)+p[1];}'
+    pair='fn probe(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64,g:i64,h:i64,flag:bool,t:str,p:[i64;2])->i64{if !flag{return 0;}return a+h+codepoint_count(t)+p[1];}'
     call='probe(v0,2,3,4,5,6,7,v99,true,"abc",p)'
     exe=build(pair+f'fn main(seed:i64)->i64{{{locals_}var p=[v39,v98];let z={call};return z+p[0]+v99;}}')
     output(exe,1,expected=[1+100+3+99+40+100])
     # Private call frames and tail transfer both preserve simultaneous rebinding.
-    names=','.join(f'p{i}' for i in range(40))
+    names=','.join(f'p{i}:i64' for i in range(40))
     rotate=','.join(f'p{(i+1)%40}' for i in range(40))
     first=','.join(map(str,range(40)))
-    fn=f'fn roll(n,{names}:i64)->i64{{if n==0{{return p0*100+p39;}}return roll(n-1,{rotate});}}'
+    fn=f'fn roll(n:i64,{names})->i64{{if n==0{{return p0*100+p39;}}return roll(n-1,{rotate});}}'
     call=f'fn main(n:i64)->i64{{return roll(n,{first});}}'
     exe=build(fn+call)
     output(exe,43,expected=[302])
@@ -251,12 +251,12 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
     # its parent's array or either independent arena checkpoint.
     deep=build("""fn walk(n:i64, v:[i64;2])->i64 {
         let a=bytes(7);a[6]=n & 255;
-        let local=[v[0],v[1]+1]; vec t;t+=v[1];
+        let local=[v[0],v[1]+1]; vec t:i64;vec_push(t,v[1]);
         if n==0 {return local[1];}
         let child=walk(n-1,local);
         assert(t[0]+1==local[1] && a[6]==(n & 255));
         return child+local[1]+a[6];
-    }fn main(n:i64){for i in 0..3{print(walk(n,[17,i]));}}""")
+    }fn main(n:i64)->unit{for i in 0..3{print(walk(n,[17,i]));}}""")
     for n in (0,1,512,1024):
         output(deep,n,expected=[sum(range(i+1,i+n+2))+sum(j&255 for j in range(1,n+1)) for i in range(3)])
     if not win:
@@ -272,7 +272,7 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
     # The call-site link and jump lists occupy distinct token slots.
     nested=x.split('fn main')[0]+'''fn main()->i64{
  var s:i64=0;
- for i in 0..10 {if i==1 {continue;} if i==5 {break;} s+=weighted(1,2,3,4,5,6,7,8);}
+ for i in 0..10 {if i==1 {continue;} if i==5 {break;} s=s+weighted(1,2,3,4,5,6,7,8);}
  return s;}'''
     output(build(nested),expected=[816])
     print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=129,liveLocals=129,frameWords=4480,deepDag=1024,image8193=fingerprint,sourceFiles=len(names))))

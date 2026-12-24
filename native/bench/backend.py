@@ -44,35 +44,35 @@ def classes():
     data=(root/'bench/feedback.gy').read_text('ascii')
     loop='for i in 0..n { x = step(x, delta, shield); }'
     assert data.count(loop)==1
-    counted=data.replace(loop,'var cnt:i64=0; for i in 0..n { x=step(x,delta,shield); cnt+=1; }')
+    counted=data.replace(loop,'var cnt:i64=0; for i in 0..n { x=step(x,delta,shield); cnt=cnt+1; }')
     yield 'feedback',data,1000000,checksum,['new','stable']
     yield 'counter',counted,1000000,checksum,['new','noResident','stable']
     # The extra scalar is observable and depends on the loop's induction value.
-    live=counted.replace('cnt+=1;', 'cnt+=i;').replace('return lo + hi * 3;', 'return lo + hi * 3 + cnt;')
-    assert live.count('cnt+=i;')==1 and live.count('+ cnt;')==1
+    live=counted.replace('cnt=cnt+1;', 'cnt=cnt+i;').replace('return lo + hi * 3;', 'return lo + hi * 3 + cnt;')
+    assert live.count('cnt=cnt+i;')==1 and live.count('+ cnt;')==1
     yield 'live',live,1000000,lambda n:wrap(checksum(n)+n*(n-1)//2),['new','noResident','stable']
-    yield 'inline','''fn blend(a,b:i64) = a*37-b
-fn main(n:i64){var v=n;for i in 0..n {v=blend(v+1,10)}v}''',3000000,leaf,['new','noInline','stable']
-    yield 'divisor','''fn main(n:i64){let d=7;var q=0
-for i in 0..n {q+=(i*43-n)/d}
-q}''',4000000,divisions,['new','noLoop','noLoopDiv','stable']
-    yield 'late','''fn main(n:i64){
-let a=n+1;let b=n+2;let c=n+3;let d=n+4;let e=n+5;let f=n+6;let g=n+7
-var s=0
-for i in 0..n {s+=i*i}
-s+a+b+c+d+e+f+g}''',6000000,lambda n:wrap(n*(n-1)*(2*n-1)//6+n*7+28),['new','noPromote','stable']
-    yield 'invariant','''fn main(n:i64){
-var x=7
-for i in 0..n {x+=i*((n+3)*(n-7))}
-x}''',5000000,lambda n:wrap(7+n*(n-1)//2*(n+3)*(n-7)),['new','noHoist','stable']
-    yield 'scaled','''fn main(n:i64){
-var x=0
-for i in 0..n {x+=i*(((n+1)*(n-11)+3)/97)}
-x}''',4000000,lambda n:wrap(n*(n-1)//2*(((n+1)*(n-11)+3)//97)),['new','noHoist','stable']
-    yield 'conditional','''fn main(n:i64){
-var s="start";var k=0
-for i in 0..n {if i%2==0{s=str_concat(s,"x")}else{s=str_concat(s,"y")} k+=1}
-byte_len(s)+k}''',3000,lambda n:5+2*n,['new','noBuilder','stable']
+    yield 'inline','''fn blend(a:i64,b:i64)->i64 { return a*37-b; }
+fn main(n:i64)->i64{var v=n;for i in 0..n {v=blend(v+1,10);}return v;}''',3000000,leaf,['new','noInline','stable']
+    yield 'divisor','''fn main(n:i64)->i64{let d=7;var q=0;
+for i in 0..n {q=q+((i*43-n)/d);}
+return q;}''',4000000,divisions,['new','noLoop','noLoopDiv','stable']
+    yield 'late','''fn main(n:i64)->i64{
+let a=n+1;let b=n+2;let c=n+3;let d=n+4;let e=n+5;let f=n+6;let g=n+7;
+var s=0;
+for i in 0..n {s=s+(i*i);}
+return s+a+b+c+d+e+f+g;}''',6000000,lambda n:wrap(n*(n-1)*(2*n-1)//6+n*7+28),['new','noPromote','stable']
+    yield 'invariant','''fn main(n:i64)->i64{
+var x=7;
+for i in 0..n {x=x+(i*((n+3)*(n-7)));}
+return x;}''',5000000,lambda n:wrap(7+n*(n-1)//2*(n+3)*(n-7)),['new','noHoist','stable']
+    yield 'scaled','''fn main(n:i64)->i64{
+var x=0;
+for i in 0..n {x=x+(i*(((n+1)*(n-11)+3)/97));}
+return x;}''',4000000,lambda n:wrap(n*(n-1)//2*(((n+1)*(n-11)+3)//97)),['new','noHoist','stable']
+    yield 'conditional','''fn main(n:i64)->i64{
+var s="start";var k=0;
+for i in 0..n {if i%2==0{s=str_concat(s,"x");}else{s=str_concat(s,"y");} k=k+1;}
+return byte_len(s)+k;}''',3000,lambda n:5+2*n,['new','noBuilder','stable']
 
 def quartiles(a):
     xs=sorted(a)

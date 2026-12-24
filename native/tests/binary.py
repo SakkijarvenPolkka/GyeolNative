@@ -34,7 +34,7 @@ def run(program,*args,error=None):
     return p.stdout.splitlines()
 
 def files():
-    raw='fn main(a:str,b:str){print(write_bytes_new(b,read_bytes(a)));}'
+    raw='fn main(a:str,b:str)->unit{print(write_bytes_new(b,read_bytes(a)));}'
     copy=build(raw)
     source=work/'raw-data'
     dest=work/'result'
@@ -86,61 +86,61 @@ def files():
     for body,err in [('read_bytes(1)','S305'),('write_bytes_new("x","text")','S305'),
                      ('write_bytes_new("x")','S307'),('byte_slice(bytes(4),0)','S307'),
                      ('byte_slice("x",0,1)','S305'),('byte_slice(bytes(1),false,1)','S305')]:
-        build('fn main(){_='+body+';}',err)
-    src='fn main(){let a=bytes(10);let b:[]u8=a;let v=byte_slice(b,0,1);v[0]=0;}'
+        build('fn main()->unit{_='+body+';}',err)
+    src='fn main()->unit{let a=bytes(10);let b:[]u8=a;let v=byte_slice(b,0,1);v[0]=0;}'
     build(src,'S304')
-    build('fn escape(p:[]u8)->[]u8{return byte_slice(p,0,1);}fn main(){}','S334')
+    build('fn escape(p:[]u8)->[]u8{return byte_slice(p,0,1);}fn main()->unit{}','S334')
     # Exact identifier matches only. User functions win over all builtins.
-    src='fn read_bytes(x:i64)=x+1'+'\n'+'fn main()=read_bytes(41)'
+    src='fn read_bytes(x:i64)->i64 { return x+1; }'+'\n'+'fn main()->i64 { return read_bytes(41); }'
     check(run(build(src))==[b'42'],'shadow')
-    build('fn main(){_=write_bytes_newer("x",bytes(1));}','S306')
+    build('fn main()->unit{_=write_bytes_newer("x",bytes(1));}','S306')
 
 def streams():
-    raw='fn main(){write_bytes(stdin_bytes());assert(array_len(stdin_bytes())==0);}'
+    raw='fn main()->unit{write_bytes(stdin_bytes());assert(array_len(stdin_bytes())==0);}'
     exe=build(raw)
     # Include both sides of a complete chunk, a short final chunk, a
     # second chunk and input beyond the former combined arena boundary.
     for n in (0,1,255,65535,65536,1048567,1048568,1048569,2097136,(32<<20)+17):
         data=(bytes(range(256))*(1+n//256))[:n]
         check(invoke([exe],work,raw=data).stdout==data,('binary pipe',n))
-    exe=build('fn main(){let a=stdin_bytes();write_bytes(byte_slice(a,1,3));write_bytes(bytes(0));}')
+    exe=build('fn main()->unit{let a=stdin_bytes();write_bytes(byte_slice(a,1,3));write_bytes(bytes(0));}')
     check(invoke([exe],work,raw=bytes([0,255,13,10])).stdout==bytes([255,13]),'no transcoding')
     for reader in ['read_line','stdin_text']:
         for a,b in [('stdin_bytes',reader),(reader,'stdin_bytes')]:
-            bad=build('fn main(){_='+a+'();_='+b+'();}')
+            bad=build('fn main()->unit{_='+a+'();_='+b+'();}')
             error=invoke([bad],work,2,raw=b'x')
             check(error.stderr.startswith(b'R021 ') and error.stdout==b'',(a,b))
     for call in ['_=stdin_bytes();','write_bytes(bytes(1));']:
-        build('fn main(){'+call+'}','S326',timed=True)
+        build('fn main()->unit{'+call+'}','S326',timed=True)
     for call,code in [('_=stdin_bytes(1);','S307'),('write_bytes();','S307'),
                       ('write_bytes(1);','S305'),('let x=write_bytes(bytes(0));','S317')]:
-        build('fn main(){'+call+'}',code)
+        build('fn main()->unit{'+call+'}',code)
 
 def decoding():
     decoder=build("""fn own(input:[]u8)->str {return bytes_text(byte_slice(input,1,array_len(input)-1));}
-    fn main(){
+    fn main()->unit{
         let v=stdin_bytes();let s=own(v);v[1]=65;
         print(byte_len(s));print(codepoint_count(s));print(s);
     }""")
     for data in [b'X',b'a\x00b','🌱결!'.encode(),('🌱abc'*200000).encode()]:
         expect=str(len(data)).encode()+b'\n'+str(len(data.decode())).encode()+b'\n'+data+b'\n'
         check(invoke([decoder],work,raw=b'\xff'+data+b'\xfe').stdout.replace(b'\r\n',b'\n')==expect,'snapshot')
-    temporary=build("fn main(){print(bytes_text(stdin_bytes()));}")
+    temporary=build('fn main()->unit{print(bytes_text(stdin_bytes()));}')
     for stream in [b'',b'hi','🌱'.encode()]:
         check(invoke([temporary],work,raw=stream).stdout.rstrip(b'\r\n')==stream,'temporary')
     for stream in [b'\x80',b'\xc2',b'\xc0\x80',b'\xed\xa0\x80',b'\xf0\x9f',b'\xf4\x90\x80\x80']:
         p=invoke([temporary],work,2,raw=stream)
         check(not p.stdout and p.stderr.startswith(b'R013 '),stream)
-    check(run(build('const T:[]u8=[65,66];fn main(){print(bytes_text(T));}'))==[b'AB'],'table')
-    build('fn main(){print(bytes_text(1));}','S305')
-    build('fn main(){print(bytes_text());}','S307')
+    check(run(build('const T:[]u8=[65,66];fn main()->unit{print(bytes_text(T));}'))==[b'AB'],'table')
+    build('fn main()->unit{print(bytes_text(1));}','S305')
+    build('fn main()->unit{print(bytes_text());}','S307')
 
 def limits():
     caps=json.loads((root/'docs/language.json').read_bytes())['limits']
     for key in ('collectionArenaBytes','constantArrayPoolBytes','vectorElements','mapEntries'):
         check(caps[key] is None,key)
     path=work/'raw-data'
-    raw=build("""fn main(n:i64){
+    raw=build("""fn main(n:i64)->unit{
         let a=read_bytes("raw-data");
         let v=byte_slice(a,array_len(a)-1,array_len(a));
         let b=bytes(n);b[n-1]=42;
@@ -151,14 +151,14 @@ def limits():
             stream.seek(n-1)
             stream.write(bytes([255]))
         check(run(raw,n)==[str(n).encode(),b'297',b'0'],n)
-    overflow=build('fn main(n:i64){let a=bytes(n);print(array_len(a));}')
+    overflow=build('fn main(n:i64)->unit{let a=bytes(n);print(array_len(a));}')
     for n in (-1,-2**63,2**63-1,2**63-24,2**63-31,2**63-4096):
         run(overflow,n,error='R023')
     # Recover a frame across multiple allocations. Neither stale pointers
     # nor prior contents can survive the next zero-filled reservation.
     reset=build("""fn f(n:i64)->i64 {
         let x=bytes(n);let previous=x[n-1];x[n-1]=7;return previous;
-    }fn main(){let p=bytes(97);p[96]=42;
+    }fn main()->unit{let p=bytes(97);p[96]=42;
         for i in 1..130 {assert(f(i*1024)==0);assert(f(i*1024)==0);}
         print(p[96]);}""")
     check(run(reset)==[b'42'],'mapping reuse')
@@ -166,7 +166,7 @@ def limits():
     # Text and raw services can share a module without confusing the two
     # representations. Copy exactly the two bytes selected by the slice.
     path.write_bytes(b'a\0b')
-    mixed=build("""fn main(){
+    mixed=build("""fn main()->unit{
         let data=read_bytes("raw-data");
         assert(write_file_new("text","ok"));
         assert(write_bytes_new("raw",byte_slice(data,1,3)));
@@ -176,10 +176,10 @@ def limits():
     check(run(mixed)==[b'ok',b'2'] and (work/'raw').read_bytes()==b'\0b','mixed I/O')
 
 def slices():
-    src="""fn copy(d:[]mut u8,s:[]u8) {
+    src="""fn copy(d:[]mut u8,s:[]u8)->unit {
         for i in 0..array_len(d) { d[i]=s[i]; }
     }
-    fn main(a:i64,b:i64,n:i64){
+    fn main(a:i64,b:i64,n:i64)->unit{
         let x=read_bytes("raw-data");
         let left=byte_slice(x,0,array_len(x));
         copy(byte_slice(left,a,a+n),byte_slice(x,b,b+n));
@@ -199,7 +199,7 @@ def slices():
     for args in [(-1,0,1),(10,0,-1),(0,130,0),(129,0,1),(1,0,2**63-1),(0,0,-2**63)]:
         run(exe,*args,error='R007')
         check(not dest.exists(),args)
-    window=build("""fn main(a,b:i64){
+    window=build("""fn main(a:i64,b:i64)->unit{
         let p=read_bytes("raw-data");
         let v=byte_slice(p,a,b);
         print(array_len(v));
@@ -208,7 +208,7 @@ def slices():
     for a,b in [(0,0),(129,129),(1,128),(0,129)]:
         check(run(window,a,b)==[str(b-a).encode()] and dest.read_bytes()==data[a:b],(a,b))
         dest.unlink()
-    src="""fn main(n:i64){
+    src="""fn main(n:i64)->unit{
         let a=bytes(n);
         let v=byte_slice(a,1,3);
         let u=byte_slice(v,0,2);
@@ -220,7 +220,7 @@ def slices():
     exe=build(src)
     check(run(exe,100)==[b'99'],'retain parent')
     check(run(exe,20000000)==[b'99'],'large borrowed range survives growth')
-    src="""fn main(n:i64){
+    src="""fn main(n:i64)->unit{
         let x=byte_slice(byte_slice(bytes(n),2,9),1,4);
         print(array_len(x));
         print(byte_slice(bytes(n),1,9)[0]);
@@ -233,41 +233,41 @@ def slices():
     src="""fn step(t:[]mut u8,v:i64)->i64{
         t[0]=t[0]*10+v;return v;
     }
-    fn main(){
+    fn main()->unit{
         let t=bytes(8);
         let s=byte_slice(t,step(t,1),step(t,3));
         s[1]=42;
         print(t[0]);print(t[2]);
     }"""
     check(run(build(src))==[b'13',b'42'],'evaluate bounds exactly once')
-    run(build('fn main(){let a=bytes(9);let s=byte_slice(a,3,4);s[1]=0;}'),error='R007')
+    run(build('fn main()->unit{let a=bytes(9);let s=byte_slice(a,3,4);s[1]=0;}'),error='R007')
 
 def tables():
-    src="""fn at(i:i64)=LOOKUP[i]
+    src="""fn at(i:i64)->i64 { return LOOKUP[i]; }
     const LOOKUP=[0x2a,-17,'A',-9223372036854775808];
     const EMPTY=[];
-    fn main(){
+    fn main()->unit{
         var a=LOOKUP;a[0]=9;
         let x=[90,91];
         print(at(0));print(LOOKUP[2]);print(array_len(EMPTY));
         print(LOOKUP[3]);print(a[0]);print(x[1]);
     }"""
     check(run(build(src))==[b'42',b'65',b'0',b'-9223372036854775808',b'9',b'91'],'table snapshots')
-    build('const T=[1,2];fn main(){T[0]=9;}','S304')
-    build('const T=[true];fn main(){}','S335')
-    build('const T=[1,2];const T=[3];fn main(){}','S335')
-    run(build('const T=[1,2];fn main()=T[2]'),error='R007')
+    build('const T=[1,2];fn main()->unit{T[0]=9;}','S304')
+    build('const T=[true];fn main()->unit{}','S335')
+    build('const T=[1,2];const T=[3];fn main()->unit{}','S335')
+    run(build('const T=[1,2];fn main()->i64 { return T[2]; }'),error='R007')
     table='const T=['+','.join(['42']*1023)+'];'
-    check(run(build(table+'const U=[];fn main(){let a=[2];print(T[1022]+array_len(U)+a[0]);}'))==[b'44'],'shared literals')
+    check(run(build(table+'const U=[];fn main()->unit{let a=[2];print(T[1022]+array_len(U)+a[0]);}'))==[b'44'],'shared literals')
     for n in (2047,2048,2049,524200,524287,524288,524289):
         src='const T=['+'1,'*(n-1)+'42];const U:[]u8=[127,255];'
-        src+='fn main(){print(array_len(T));print(array_sum(T));print(array_find(T,42));print(T[array_len(T)-1]+U[1]);}'
+        src+='fn main()->unit{print(array_len(T));print(array_sum(T));print(array_find(T,42));print(T[array_len(T)-1]+U[1]);}'
         check(run(build(src))==[str(v).encode() for v in [n,n+41,n-1,297]],('large integer table',n))
     # The original inline bank, extension pages and a packed successor
     # all belong to a read-only suffix. Exercise the image grow path too.
     n=(1<<20)+16385
     src='const T=['+'5,'*(n-1)+'-42];const U:[]u8=[1,2,3,0,255];const LAST=[10,-3];'
-    src+='fn main(){print(T[524287]);print(T[array_len(T)-1]);print(U[4]);print(LAST[1]);}'
+    src+='fn main()->unit{print(T[524287]);print(T[array_len(T)-1]);print(U[4]);print(LAST[1]);}'
     native=build(src)
     check(run(native)==[b'5',b'-42',b'255',b'-3'],'extended literal references')
     other='windows-x64' if host=='linux-x64' else 'linux-x64'
@@ -297,22 +297,22 @@ def tables():
     for n in (0,1,7,8,9,15,16,17,65539):
         payload=bytes((i*193+255)%256 for i in range(n))
         src='const T:[]u8=['+','.join(map(str,payload))+'];const U=[1001,-2];'
-        src+='fn main(){assert(array_len(T)=='+str(n)+');assert(U[1]==-2);write_bytes(T);}'
+        src+='fn main()->unit{assert(array_len(T)=='+str(n)+');assert(U[1]==-2);write_bytes(T);}'
         exe=build(src)
         check(invoke([exe],work).stdout==payload,('packed table',n))
         image=struct.pack('<Q',n)+payload+bytes(-n%8)+struct.pack('<Qqq',2,1001,-2)
         check(exe.read_bytes().count(image)==1,('length, payload and aligned successor',n))
     for value in ('-1','256','true','0x100'):
-        build('const T:[]u8=['+value+'];fn main(){}','S335')
-    build('const T:[]u8=[2];fn main(){T[0]=1;}','S304')
-    build('const T:[]u8=[2];fn main(){let a:[]mut u8=T;a[0]=1;}','S305')
-    run(build('const T:[]u8=[];fn main()=T[0]'),error='R007')
+        build('const T:[]u8=['+value+'];fn main()->unit{}','S335')
+    build('const T:[]u8=[2];fn main()->unit{T[0]=1;}','S304')
+    build('const T:[]u8=[2];fn main()->unit{let a:[]mut u8=T;a[0]=1;}','S305')
+    run(build('const T:[]u8=[];fn main()->i64 { return T[0]; }'),error='R007')
     for use in ('var a=T;a[0]=7;', 'T[0]=1;'):
-        build('const T=['+'1,'*2048+'0];fn main(){'+use+'}','S304')
+        build('const T=['+'1,'*2048+'0];fn main()->unit{'+use+'}','S304')
     # Declaration order and file boundaries must not duplicate table storage.
     a=work/'a.gy'; b=work/'b.gy'; exe=work/('many'+suffix)
-    a.write_bytes(b'fn main()=T[1]+value(0)')
-    b.write_bytes(b'const T=[2,40];fn value(i:i64)=T[i]')
+    a.write_bytes(b'fn main()->i64 { return T[1]+value(0); }')
+    b.write_bytes(b'const T=[2,40];fn value(i:i64)->i64 { return T[i]; }')
     invoke([cc,'check-many',a,b,'--json'],work)
     invoke([cc,'build-many','-o',exe,a,b],work)
     check(run(exe)==[b'42'],'cross-unit table')
@@ -328,7 +328,7 @@ def literals():
         value='x'*pad+'결🙂é\0\\"\n\t\r'
         literal='"'+'x'*pad+r'결🙂é\0\\\"\n\t\r"'
         parts=[f'assert(codepoint_at(x,{i})=={ord(c)});' for i,c in enumerate(value)]
-        exe=build('fn main(){let x='+literal+';'+''.join(parts)+
+        exe=build('fn main()->unit{let x='+literal+';'+''.join(parts)+
                   'print(byte_len(x));print(codepoint_count(x));}')
         check(run(exe)==[str(n).encode() for n in (len(value.encode()),len(value))],pad)
         check(exe.read_bytes().count(record(value))==1,pad)
@@ -337,7 +337,7 @@ def literals():
     word='x'*((1<<20)+1)+'끝🙂'
     source='fn same(x:str)->bool{return x=="'+word+'";}\n'
     source+='const B:[]u8=[7,0,255];const I=[-42,1000];'
-    source+='fn main(){let t="'+word+'";assert(same(t));print(byte_len(t));print(codepoint_count(t));'
+    source+='fn main()->unit{let t="'+word+'";assert(same(t));print(byte_len(t));print(codepoint_count(t));'
     source+='print(codepoint_at(t,codepoint_count(t)-1));print(B[2]+I[0]);}'
     exe=build(source)
     check(run(exe)==[str(x).encode() for x in (len(word.encode()),len(word),ord(word[-1]),213)],'long literal')

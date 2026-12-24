@@ -17,6 +17,53 @@ def libraries(root=ROOT):
 def first_contract(s):
     return next(row['source'] for row in s['examples'] if row['source'].startswith('@spec'))
 
+def context(s):
+    yield 'Gyeol '+s['version']
+    yield 'Use check FILE --json before build FILE -o NEW. Inspect the first diagnostic and its UTF-8 byte range.'
+    yield 'Declare every parameter and result type. Use ->unit for procedures. Write blocks, explicit returns, semicolons and = updates.'
+    yield 'fn main(n:i64)->i64{var sum=0;for i in 0..n{sum=sum+i;}return sum;}'
+    yield 'fn add(out:mut vec[i64],x:i64)->unit{vec_push(out,x);}'
+    yield 'fn main()->unit{vec v:i64;add(v,42);print(v[0]);}'
+    yield 'Use map m:str,i64; m[k]=map_get_or(m,k,0)+1;'
+    yield 'Use read_bytes("src/data"), byte_slice(view,start,end) and write_bytes_new("build/out",view).'
+    yield 'fn main()->unit{write_bytes(stdin_bytes());}'
+    yield 'Report a failed command with eprint("error"); exit(2);'
+    yield 'Use check --export FILE --json or proof FILE -o NEW.json. Keep each @spec and its machine limits.'
+    yield from first_contract(s).splitlines()
+    yield 'For S324, read contractFailure inputs, expected, actual, instruction and origin. S325 reports register pressure.'
+    yield 'UTF-8 .gy | '+', '.join(s['types'])
+    yield ' | '.join(s['intrinsics'])
+    yield from s['semantics']
+    yield 'Unsupported: '+', '.join(s['unsupported'])
+    for key in ('limits','spans','machine'):
+        yield key+' '+compact(s[key])
+    yield from s['grammar']
+    yield from s['exportGrammar']
+
+def messages(root,s,lib):
+    # Only the CLI data prefix is generated. Assembly and diagnostics
+    # below the marker stay hand-written. The native rebuild reads the
+    # checked-in text and has no dependency on this optional tool.
+    def literal(line,newline=False):
+        while len(line)>148:
+            # Preserve spaces between chunks without leaving whitespace
+            # at line ends in the assembly source.
+            cut=len(line[:148].rstrip())
+            if not cut: raise ValueError('unrepresentable literal padding')
+            yield '>'+line[:cut]
+            line=line[cut:]
+        yield ('|' if newline else '>')+line
+    caps={k:s[k] for k in ('version','targets','types','cli','limits','unsupported','machine')}
+    rows=['# Shared CLI data from docs/language.json and public signatures. See bootstrap/catalog.py.']
+    for name,data in [('spec',s),('caps',caps),('stdlib',dict(intrinsics=s['intrinsics'],files=lib)),('examples',s['examples'])]:
+        rows.append(f'line {name}-json {name}-json-end')
+        rows.extend(literal(compact(data)))
+    rows.append('message guide guide-end')
+    for row in context(s):
+        rows.extend(literal(row,True))
+    source=(root/'host/program.gya').read_text('utf8')
+    return '\n'.join(rows)+'\n'+source[source.index('# Optional diagnostic fields.'):]
+
 def docs(root=ROOT):
     s=canonical(root)
     lib=libraries(root)
@@ -58,8 +105,12 @@ def docs(root=ROOT):
     locked+=['platform/inputs.txt']+(root/'platform/inputs.txt').read_text('ascii').splitlines()
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
-    digest={p:sha256((root/p).read_bytes()).hexdigest() for p in sorted(locked)}
-    return {'GPT.md':'\n'.join(lines),'docs/grammar.ebnf':'\n'.join(s['grammar']+s['exportGrammar'])+'\n',
+    data=messages(root,s,lib)
+    def digest_of(p):
+        raw=data.encode('utf8') if p=='host/program.gya' else (root/p).read_bytes()
+        return sha256(raw).hexdigest()
+    digest={p:digest_of(p) for p in sorted(locked)}
+    return {'host/program.gya':data,'GPT.md':'\n'.join(lines),'docs/grammar.ebnf':'\n'.join(s['grammar']+s['exportGrammar'])+'\n',
             'docs/spec-lock.json':json.dumps(digest,indent=2)+'\n'}
 
 def validate(root=ROOT,write=False):

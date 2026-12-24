@@ -78,12 +78,12 @@ with TemporaryDirectory(dir=root/'build',prefix='cli-') as tmp:
     check(output(demo,('결\n결\n'.encode())*100000,'결')==b'200000\n')
     src=work/'composition.gy'
     src.write_text('''import hangul;
-    fn main(){
-        let s=stdin_text()
-        print(hangul.compose(s))
-        print(hangul.decompose(s))
-        print(hangul.equivalent(s,hangul.compose(s)))
-        print(s==hangul.compose(s))
+    fn main()->unit{
+        let s=stdin_text();
+        print(hangul.compose(s));
+        print(hangul.decompose(s));
+        print(hangul.equivalent(s,hangul.compose(s)));
+        print(s==hangul.compose(s));
     }''',encoding='utf8')
     exe=build('composition',src,'hangul')
     syllables=''.join(chr(c) for c in range(0xac00,0xd7a4))

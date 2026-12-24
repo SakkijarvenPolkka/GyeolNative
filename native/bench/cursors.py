@@ -13,9 +13,9 @@ def source(kind):
     init='\n'.join(f'let s{i}:str=str_concat(base,"{chr(0xac00+i)}");' for i in range(9))
     choose='\n'.join(f'if slot=={i} {{s=s{i};}}' for i in range(1,9))
     if kind=='prefix':
-        stop='n'; action='total+=byte_len(str_slice(s,0,i+1));'
+        stop='n'; action='total=total+byte_len(str_slice(s,0,i+1));'
     else:
-        stop='n-1'; action='let piece:str=str_slice(s,i,i+2);total+=byte_len(piece);'
+        stop='n-1'; action='let piece:str=str_slice(s,i,i+2);total=total+byte_len(piece);'
     return f'''fn main(n:i64,width:i64)->i64{{
     let base:str=stdin_text();
     {init}
@@ -26,7 +26,7 @@ def source(kind):
             var s:str=s0;
             {choose}
             {action}
-            slot+=1;
+            slot=slot+1;
             if slot==width{{slot=0;}}
         }}
     }}
@@ -85,7 +85,7 @@ with TemporaryDirectory(prefix='cursors-',dir=root/'build') as folder:
         paths[kind].write_bytes(source(kind).encode())
     for version,tool in tools.items():
         ver=invoke([tool,'--version'])[0]
-        assert ver==[b'0.2.0-preview.15' if version=='old' else b'0.2.0-preview.29-dev'],ver
+        assert ver==[b'0.2.0-preview.15' if version=='old' else b'0.2.0-preview.30-dev'],ver
         digests[version]=sha256(tool.read_bytes()).hexdigest()
         for kind,path in paths.items():
             name=version+'-'+kind

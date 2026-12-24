@@ -51,7 +51,7 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     cc.write_bytes(seed.read_bytes())
     if not win: cc.chmod(0o755)
     version=run(cc,'--version')
-    check(version==b'0.2.0-preview.29-dev',version)
+    check(version==b'0.2.0-preview.30-dev',version)
     expected=digest(cc)
     for gen in (1,2,3):
         out=w/('native-'+str(gen)+suffix)
@@ -111,14 +111,14 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     raw=table.read_bytes()
     # Rebuild with a longer hint in the shared table. The driver's JSON
     # must still end at the intended byte without a separate size edit.
-    old_hint=b'Scalar @spec requires ordered signed i64 bounds.'
+    old_hint=b'Put each rangeN: LOW HIGH in @spec before result, using ordered signed i64 bounds.'
     new_hint=b'Check the ordering of every declared pair of signed i64 endpoints.'
     check(raw.count(old_hint)==1,'shared hint')
     table.write_bytes(raw.replace(old_hint,new_hint))
     custom=w/('diagnostic'+suffix)
     build(cc,custom)
     sample=w/'hint.gy'
-    sample.write_bytes(b'@spec {result:x0} @machine_contract {target:x86_64 range0:2 1} fn f(x:i64)->i64{return x;}')
+    sample.write_bytes(b'@spec { range0:2 1 result:x0} @machine_contract {target:x86_64 } fn f(x:i64)->i64{return x;}')
     problem=json.loads(run(custom,'check',sample,'--json',code=1))
     check(problem['code']=='S353' and new_hint.decode() in problem['hint'],problem)
     table.write_bytes(raw)

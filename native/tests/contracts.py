@@ -13,7 +13,7 @@ def check(ok,why):
 contract='@machine_contract { target:x86_64 max_bytes:6 max_stack:0 max_branches:0 allow_heap:false allow_calls:false allow_spill:false require_simd:true }\n'
 args=[0,1,2,17,32767,32768,65534,65535]
 def source(op,header=contract):
-    return header+'fn f(a:[i64;8])->[i64;8]{'+op+'}\nfn main(){let items=f('+str(args)+');for i in 0..8{print(items[i])}}'
+    return header+'fn f(a:[i64;8])->[i64;8]{'+op+'}\nfn main()->unit{let items=f('+str(args)+');for i in 0..8{print(items[i]);}}'
 
 with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
     w=Path(folder)
@@ -58,8 +58,8 @@ with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
                     ('66 0F 71 D1 01 C3','S321'),('66 0F 71 D0 C3','S322'),
                     ('66 0F 71 C0 00 C3','S322'),('66 0F 71 D0 01','S322')]:
         build(source('machine x86_64 { '+bad+' }'),err=err)
-    for bad,err in [('asm u16x8 { psllw xmm0,256;ret }','S322'),
-                    ('asm u16x8 { psraw xmm1,1;ret }','S321'),
+    for bad,err in [('asm u16x8 { psllw xmm0,256;ret; }','S322'),
+                    ('asm u16x8 { psraw xmm1,1;ret; }','S321'),
                     ('kernel u16x8 { return shr_words(a,-1); }','S322'),
                     ('kernel u16x8 { return shr_words(a,256); }','S322'),
                     ('machine x86_64 { C3 }','S324')]:
@@ -82,10 +82,10 @@ with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
         fact='LeafProof('+','.join(map(str,facts))+')'
         entries.append('assert(!meets_limits(strict,'+fact+'));')
         entries.append('assert(meets_limits(loose,'+fact+'));')
-    test=unit+'''fn main(){
-      let strict=LeafLimits(6,2,0,0,false,false,false,true)
-      let loose=LeafLimits(7,3,1,1,true,true,true,false)
-      '''+'\n'.join(entries)+'42}'
+    test=unit+'''fn main()->i64{
+      let strict=LeafLimits(6,2,0,0,false,false,false,true);
+      let loose=LeafLimits(7,3,1,1,true,true,true,false);
+      '''+'\n'.join(entries)+'return 42;}'
     out,_=build(test)
     check(invoke([out],w).stdout.strip()==b'42','limit predicate')
 
