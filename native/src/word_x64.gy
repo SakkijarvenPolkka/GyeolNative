@@ -327,9 +327,13 @@ fn x64_mem(op:i64,reg:i64,base:i64,d:i64)->i64 {
 }
 fn x64_indexed(k:i64,reg:i64,base:i64,index:i64,disp:i64)->i64 {
     if index < 0 || (k != KEY_ld && k != KEY_st && k != KEY_ld8 && k != KEY_st8) { return x64_byte(-1); }
-    var mode:i64 = 1;
-    if disp == 0 && (base & 7) != 5 { mode = 0; }
-    return x64_memory(k,reg,base,index,disp,mode);
+    return x64_memory(k,reg,base,index,disp,x64_index_mode(base,disp));
+}
+fn x64_index_mode(base:i64,disp:i64)->i64 {
+    // RBP and R13 require an encoded displacement even for offset zero.
+    if disp == 0 && (base & 7) != 5 { return 0; }
+    if x64_small(disp) { return 1; }
+    return 2;
 }
 fn x64_stack_test()->i64 {
     _ = x64_address(KEY_lea,11,4,-K_CALLER_HOME,false);

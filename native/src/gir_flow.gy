@@ -14,14 +14,26 @@ fn gir_arg()->i64 {
     if arg == 0 || arg > get(C_GIR_VALUES) { return gir_reject(344); }
     return arg;
 }
-// Named calls bind to a checked module symbol. Negative targets exist
-// only in this internal table. No source number may create one.
+// A negative binary length introduces a name in a linked stream.
+// Resolve it against this module, just as for a text call.
 fn gir_callee()->i64 {
-    if get(C_GIR_INPUT_END) == 0 { return gir_uint(get(C_GIR_BOUND)); }
+    let end:i64 = get(C_GIR_INPUT_END);
+    if end == 0 { return gir_uint(get(C_GIR_BOUND)); }
     let first:i64 = gir_next();
-    if first >= get(C_GIR_INPUT_END) { return gir_reject(343); }
-    if peek(first) >= 48 && peek(first) <= 57 { return gir_uint(get(C_GIR_BOUND)); }
-    let name:i64 = hs_word();
+    if first >= end { return gir_reject(343); }
+    var name:i64 = first;
+    if get(C_GIR_FORMAT) == 2 {
+        if first+8 > end { return gir_reject(343); }
+        let number:i64 = gir_bits(first,8);
+        if number >= 0 { return gir_uint(get(C_GIR_BOUND)); }
+        name = first+8;
+        if number < name-end { return gir_reject(343); }
+        _ = put(C_H_IN,name-number);
+    } else {
+        if peek(first) >= 48 && peek(first) <= 57 { return gir_uint(get(C_GIR_BOUND)); }
+        name = hs_word();
+    }
+    if name < 0 || get(C_H_IN) > end { return gir_reject(343); }
     let len:i64 = get(C_H_IN)-name;
     var i:i64 = 0;
     var found:i64 = 0;
@@ -40,6 +52,7 @@ fn gir_callee()->i64 {
         i = i+1;
     }
     if found == 0 { return gir_reject(349); }
+    _ = gir_symbol(name,len);
     return -found;
 }
 fn gir_get_edge(id:i64,call:bool)->i64 {
@@ -196,7 +209,7 @@ fn gir_decode(format:i64,first:i64)->i64 {
         if parsed < 0 { return parsed; }
     }
     if get(C_GIR_FUNCTIONS) == 0 || get(C_GIR_ERROR) != 0 || get(C_H_BAD) != 0 { return gir_problem(343); }
-    if get(C_ARTIFACT_MODE) == 2 { _ = hs_b(10); }
+    _ = gir_finish();
     if get(C_H_BAD) != 0 { return gir_problem(343); }
     if get(C_ARTIFACT_MODE) < 3 { _ = put(C_ARTIFACT_BYTES,get(C_H_OUT)); }
     return 0;

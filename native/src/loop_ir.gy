@@ -72,7 +72,7 @@ fn ir_relative(edge:i64,first:i64)->i64 {
 // can remap several independent recurrences. Overwriting a non-first
 // operand would change a loop-carried value, so it is never speculated.
 fn ir_vector_proof(index:i64, active:i64)->bool {
-    if kernel_policy() < 2 || get(C_STACK_GUARD) != 0 { return false; }
+    if kernel_policy() < 2 || !shallow_caller() { return false; }
     let ins:IRInst = ir_node(index);
     let use:IRInfo = ir_info(index);
     if (ins.ty != 6 && ins.ty != 12) || use.uses != 1 || use.last != index+1 { return false; }
@@ -94,6 +94,11 @@ fn ir_vector_proof(index:i64, active:i64)->bool {
     }
     return args == 0;
 }
+// Only read-only operations on stable descriptors enter a schedule.
+// Growth, writes to a collection and opaque calls are explicit barriers.
+fn loop_descriptor(ty:i64)->bool { return byte_slice(ty) || ty == K_VEC; }
+fn loop_scalar_type(ty:i64)->bool { return loop_word(ty) || ty == K_F64; }
+fn loop_slot_type(ty:i64)->bool { return loop_scalar_type(ty) || loop_descriptor(ty); }
 fn loop_word(ty:i64)->bool { return ty == IR_I64 || ty == 2; }
 fn loop_edge(op:i64)->bool { return op == IR_TEST || op == IR_BR || op == IR_JMP; }
 fn loop_control(op:i64)->bool { return loop_edge(op) || op == IR_JOIN || op == IR_RETURN; }
@@ -131,7 +136,7 @@ fn loop_extent(head:IRInst)->i64 {
     let upper:IRInst = ir_node(head.right);
     if upper.op != IR_LENGTH || upper.left == 0 { return -1; }
     let view:IRInst = ir_node(upper.left);
-    if view.op != IR_READ || !byte_slice(view.ty) { return -1; }
+    if view.op != IR_READ || !loop_descriptor(view.ty) { return -1; }
     return view.data;
 }
 fn loop_view(q:IRInst,use:IRInfo,begin:i64,active:i64)->bool {
@@ -200,7 +205,7 @@ fn ir_freeze(index:i64,begin:i64,key:i64)->i64 {
             _ = put(prev,0);
             return ir_write(at,IRInst(inv,input.left,input.right,0,input.ty));
         }
-        if (q.op == IR_ADD || q.op == IR_SUB) && q.right == index-1 && input.op == IR_NEG {
+        if q.ty == IR_I64 && (q.op == IR_ADD || q.op == IR_SUB) && q.right == index-1 && input.op == IR_NEG {
             _ = put(prev,0);
             return ir_write(at,IRInst(IR_ADD+IR_SUB-q.op,ir_relative(q.left,begin),input.left,0,IR_I64));
         }
@@ -224,7 +229,11 @@ fn ir_freeze(index:i64,begin:i64,key:i64)->i64 {
 }
 
 fn loop_scalar_step(i:i64,ins:IRInst,use:IRInfo)->bool {
-    if ins.op == IR_CALL { return inline_policy() && get(C_STACK_GUARD) == 0; }
+    if ins.ty == K_F64 {
+        return ins.op == IR_CONST || ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE ||
+               ins.op == IR_NEG || (ins.op >= IR_ADD && ins.op <= IR_DIV);
+    }
+    if ins.op == IR_CALL { return inline_policy() && shallow_caller(); }
     if ins.op != IR_ARG { return ir_scalar_proof(ins); }
     if use.uses != 1 || use.last <= i { return false; }
     let next:IRInst = ir_node(use.last);
@@ -265,6 +274,7 @@ fn ir_plan_loop(begin:i64)->i64 {
     let latch:IRBlock = ir_block_info(ir_info(end).block);
     if body.first != begin+1 || latch.yes != info.block || latch.first != end { return 0; }
     var branches:bool = false;
+    var floating:bool = false;
     let active:i64 = get(aux+3);
     let form:i64 = get(aux+2);
     var slots:i64 = active;
@@ -282,10 +292,11 @@ fn ir_plan_loop(begin:i64)->i64 {
             if ins.op == IR_RETURN && ins.ty != 0 && !loop_word(ins.ty) { return 0; }
             if (ins.op == IR_TEST || ins.op == IR_BR) && (ins.left == 0 || ir_value_info(ins.left).ty != 2) { return 0; }
         } else {
-            if byte_slice(ins.ty) {
+            if loop_descriptor(ins.ty) {
                 if !loop_view(ins,use,begin,active) { return 0; }
             } else {
-                if loop_word(ins.ty) {
+                if loop_scalar_type(ins.ty) {
+                    if ins.ty == K_F64 { floating = true; }
                     if !loop_scalar_step(i,ins,use) { return 0; }
                     if ins.op == IR_CALL { calls = calls+1; }
                     if ins.op == IR_BIND && ins.data >= slots { slots = ins.data+1; }
@@ -300,7 +311,7 @@ fn ir_plan_loop(begin:i64)->i64 {
     }
     if vectors == 0 && !loop_policy() { return 0; }
     // The ABI-only and inline-only profiles are real independent controls.
-    if vectors != 0 && (branches || kernel_policy() < 2 || outputs == 0) { return 0; }
+    if vectors != 0 && (branches || floating || kernel_policy() < 2 || outputs == 0) { return 0; }
     let plan:i64 = ir_lookup(info.site,PLAN_LOOP,true);
     if plan == 0 { return 0; }
     let at:i64 = frozen(key);
@@ -357,7 +368,7 @@ fn replay_loop(key:i64)->bool {
         if loop_word(q.ty) && q.op == IR_CALL {
             let base:i64 = get(signature(q.data)+12);
             if base != ir_inline_row(q.data) || get(base+2) != q.ty { return false; }
-            id = inline_tree(InlineSite(base,key,q.left,site),get(base));
+            id = inline_replay(InlineSite(base,key,q.left,site));
         } else {
             if q.op != 0 && (!loop_word(q.ty) || q.op != IR_ARG) {
                 var a:i64 = 0;
@@ -366,7 +377,7 @@ fn replay_loop(key:i64)->bool {
                 if q.right != 0 { b = get(frozen(key+q.right)+6); }
                 var data:i64 = q.data;
                 if q.op == IR_ST { data = get(frozen(key+data)+6); }
-                if q.op == IR_LD { id = stored_byte(store,a,b); }
+                if q.op == IR_LD && byte_slice(q.ty) { id = stored_byte(store,a,b); }
                 if q.op == IR_JOIN && q.ty == 2 { id = b; }
                 if id == 0 { id = replay_value(IRInst(q.op,a,b,data,q.ty),site); }
                 if q.op == IR_ST { store = id; }
@@ -409,7 +420,10 @@ fn emit_schedule(site:i64)->i64 {
     var memory:bool = false;
     var i:i64 = 1;
     while i <= header.count {
-        if loop_access(ir_node(i).op) { memory = true; }
+        if loop_access(ir_node(i).op) {
+            memory = true;
+            if header.vectors == 0 && hoist_policy() { _ = preload_payload(ir_node(i),header.active); }
+        }
         if (loop_flags(i) & LOOP_PREHEADER) != 0 { _ = scalar_inst(i); }
         i = i+1;
     }
@@ -634,7 +648,7 @@ fn buf_block(data:i64,stride:i64)->i64 {
         if op == BUF_LD || op == BUF_ST { r = buf_memory(data,stride,op,site); }
         else { r = buf_math(op,site,false); }
         if r < 0 { return r; }
-        if !take(59) { return missing(); }
+        if !take(59) { return syntax_help(201,here(),608); }
     }
     return 0;
 }

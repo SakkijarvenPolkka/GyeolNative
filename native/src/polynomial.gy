@@ -1,0 +1,110 @@
+// Prove a polynomial on a signed integer box by forward differences.
+// Over any commutative ring, the (d+1)st difference of a degree-d
+// polynomial is zero. Equality at d+1 consecutive integers propagates
+// by addition and subtraction, even modulo 2^64. Apply this separately
+// to each axis, using the entire interval if it is shorter. Reference
+// operations also need a signed interval proof at every intermediate.
+// Only the decoded machine path may wrap.
+const TXT_POLYNOMIAL = 105;
+const TXT_GRID = 106;
+fn polynomial(row:i64)->bool {
+    return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) != 0;
+}
+fn poly_cell(node:i64)->i64 {
+    let id:i64 = (node-sv_node(0))/W_SPEC_NODES;
+    return region_row(Region(A_POLYNOMIAL,N_POLYNOMIAL,W_POLYNOMIAL),id);
+}
+fn poly_limit(node:i64,side:i64)->i64 {
+    if node < 65536 { return node; }
+    if get(node+1) == SC_LITERAL { return get(node); }
+    return get(poly_cell(node)+side);
+}
+fn poly_degree(node:i64,axis:i64)->i64 {
+    if node < 65536 || get(node+1) == SC_LITERAL { return 0; }
+    return get(poly_cell(node)+2+axis);
+}
+fn poly_bounds(out:i64,op:i64,a:i64,b:i64)->bool {
+    var lo:i64 = 9223372036854775807;
+    var hi:i64 = 1 << 63;
+    var i:i64 = 0;
+    while i < 4 {
+        let left:i64 = poly_limit(a,i & 1);
+        let right:i64 = poly_limit(b,i >> 1);
+        let value:i64 = sv_reference(op,left,right);
+        if !sv_exact(op,left,right,value) { return false; }
+        if value < lo { lo = value; }
+        if value > hi { hi = value; }
+        i = i+1;
+    }
+    _ = put(out,lo);
+    _ = put(out+1,hi);
+    return true;
+}
+
+fn poly_node(node:i64)->bool {
+    let op:i64 = get(node+1);
+    let a:i64 = get(node+2);
+    let b:i64 = get(node+3);
+    let out:i64 = poly_cell(node);
+    if op < MD_WIDE {
+        if op != SP_ADD && op != SP_SUB && op != SP_MUL { return false; }
+        if !poly_bounds(out,op,a,b) { return false; }
+    } else {
+        if op != MD_WIDE+MD_ADD && op != MD_WIDE+MD_SUB && op != MD_WIDE+MD_MUL { return false; }
+    }
+    var axis:i64 = 0;
+    while axis < SV_INPUTS {
+        let x:i64 = poly_degree(a,axis);
+        let y:i64 = poly_degree(b,axis);
+        var degree:i64 = x;
+        if y > x { degree = y; }
+        if op == SP_MUL || op == MD_WIDE+MD_MUL {
+            degree = x+y;
+            // This sentinel asks for at least one more point than fits.
+            // Only a full sweep of a shorter interval can still succeed.
+            if degree > SC_CASES { degree = SC_CASES; }
+        }
+        _ = put(out+2+axis,degree);
+        axis = axis+1;
+    }
+    return true;
+}
+
+fn poly_grid(row:i64,first:i64)->i64 {
+    let at:i64 = get(row+OBJ_BODY);
+    var i:i64 = 0;
+    while i < SV_INPUTS {
+        let input:i64 = poly_cell(sv_node(i));
+        _ = put(input,get(row+OBJ_RANGE_LOW+i));
+        _ = put(input+1,get(row+OBJ_RANGE_HIGH+i));
+        var j:i64 = 0;
+        while j < SV_INPUTS {
+            var exponent:i64 = 0;
+            if i == j { exponent = 1; }
+            _ = put(input+2+j,exponent);
+            j = j+1;
+        }
+        i = i+1;
+    }
+    var node:i64 = first;
+    while node != 0 {
+        if !poly_node(node) { return sp_reject(SP_PATH,at,0,0); }
+        node = get(node+5);
+    }
+    let root:i64 = sv_output(0);
+    var cases:i64 = 1;
+    i = 0;
+    while i < SV_INPUTS {
+        var width:i64 = poly_degree(get(root),i)+1;
+        let reference:i64 = poly_degree(get(root+1),i)+1;
+        if width < reference { width = reference; }
+        let span:i64 = get(row+OBJ_RANGE_HIGH+i)-get(row+OBJ_RANGE_LOW+i);
+        if span >= 0 && span < width { width = span+1; }
+        cases = cases*width;
+        if cases > SC_CASES { return sp_reject(SP_BUDGET,at,cases,SC_CASES); }
+        _ = put(row+SP_MASKS+i,width);
+        i = i+1;
+    }
+    _ = put(row+SP_ELEMENT,cases);
+    return 0;
+}

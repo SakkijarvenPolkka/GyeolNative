@@ -160,6 +160,29 @@ fn here() -> i64 { return get(C_TOKEN_CURSOR); }
 fn kind() -> i64 { return tk(here()); }
 fn advance() -> i64 { return put(C_TOKEN_CURSOR, here() + 1); }
 fn missing() -> i64 { return fail_at(201, here()); }
+// Keep the parser's error code and attach a precise correction. An
+// obsolete compound assignment consists of two ordinary tokens.
+fn syntax_help(code:i64,at:i64,reason:i64)->i64 {
+    let err:i64 = fail_at(code,at);
+    _ = put(C_QUERY_HINT,reason);
+    return err;
+}
+fn compound_at(at:i64)->bool {
+    let k:i64 = tk(at);
+    return (k == 43 || k == 45 || k == 42 || k == 47 || k == 37) &&
+       tk(at+1) == 61 && token_end(at) == pos(at+1);
+}
+fn compound_help(code:i64,at:i64,reason:i64)->i64 {
+    let err:i64 = syntax_help(code,at,reason);
+    _ = put(C_SPAN_END,local_offset(token_end(at+1)));
+    return err;
+}
+fn typed_name()->i64 {
+    if !take(1) { return missing(); }
+    if kind() == 44 { return syntax_help(201,here(),605); }
+    if !take(58) { return missing(); }
+    return 0;
+}
 fn take(wanted: i64) -> bool {
     if kind() != wanted { return false; }
     _ = advance();
@@ -533,7 +556,8 @@ fn read_struct()->i64 {
     while kind() != 125 {
         if count >= 16 { return fail_at(328, here()); }
         let field:i64 = here();
-        if !take(1) || !take(58) { return missing(); }
+        let named:i64 = typed_name();
+        if named < 0 { return named; }
         if kind() != 309 && kind() != 310 && !word_is(here(), 12) && !word_is(here(),K_WORD_F64) { return fail_at(328, here()); }
         let ty:i64 = type_name();
         if ty < 0 { return ty; }

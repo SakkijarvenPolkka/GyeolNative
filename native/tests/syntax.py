@@ -52,7 +52,7 @@ with TemporaryDirectory(prefix='syntax-',dir=root/'build') as folder:
         ('fn main()->unit{vec v;}','S201'),
         ('fn main()->unit{map m;}','S201'),
         ('fn main()->unit{map m:str;}','S201'),
-        ('fn main()->unit{vec v:i64;v+=42;}','S334'),
+        ('fn main()->unit{vec v:i64;v+=42;}','S201'),
         ('fn main()->unit{var x=0;x+=1;}','S201'),
         ('fn main()->unit{var a=[1];a[0]*=3;}','S312'),
         ('fn main()->unit{map m:str,i64;m["a"]+=2;}','S312'),
@@ -92,11 +92,34 @@ with TemporaryDirectory(prefix='syntax-',dir=root/'build') as folder:
     ]
     for program,code in rejected:
         make(program,code)
+    # A migration hint must point at the entire operator in UTF-8 bytes.
+    for statement,old,code,example in [
+        ('vec v:i64;v+=1;','+=','S201','vec_push'),
+        ('var x=42;x-=1;','-=','S201','original operator'),
+        ('map m:str,i64;m["결"]+=1;','+=','S312','map_get_or'),
+        ('var xs=[1];xs[0]*=4;','*=','S312','index once'),
+        ('if true {} else if false {}','if','S201','else { if'),
+        ('map m:str;',';','S201','map m:str,i64'),
+        ('let x=1\nprint(x);','print','S201','semicolon')]:
+        raw='// 🌱\nfn main()->unit{'+statement+'}'
+        info=make(raw,code)
+        span=info['span']
+        assert raw.encode()[span['start']:span['end']]==old.encode() and example in info['hint'],info
     for op in '+-*/%':
         make(f'fn main()->unit{{var n=0;n{op}=2;}}','S201')
     for nl in ['\n','\r\n','\r',' ']:
         expect(make(nl.join(['fn main()->i64{','let n=40;','return n','+2;','}'])),[42])
         make(nl.join(['fn main()->i64{','let n=40','return n+2;','}']),'S201')
+    # Only links containing a single conditional may be collapsed.
+    for opcode in ('return ', 'v='):
+        prefix='fn main(x:i64)->i64{var v=0;'
+        chain=''.join(f'if x=={i} '+'{'+opcode+str(i+1)+';}else{' for i in range(110))
+        end=opcode+'-1;'+'}'*110+('return v;' if opcode=='v=' else '')+'}'
+        exe=make(prefix+chain+end)
+        for i in (-1,0,1,47,48,80,109,110):expect(exe,[i+1 if 0<=i<110 else -1],i)
+    exe=make('fn main(x:i64)->i64{var z=0; if x==0{z=1;}else{if x==1{z=2;}else{z=3;} z=z+10;}return z;}')
+    for i,want in enumerate((1,12,13)):expect(exe,[want],i)
+    make('fn main()->unit{'+'if true{'*49+'}'*50,'S402')
     # Removed library aliases remain ordinary user identifiers.
     for name in ['vec_get','vec_set','map_get','map_put']:
         expect(make(f'fn {name}(x:i64)->i64{{return x;}}fn main()->i64{{return {name}(42);}}'),[42])

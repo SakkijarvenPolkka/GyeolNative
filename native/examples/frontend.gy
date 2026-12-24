@@ -25,7 +25,7 @@ fn letter(c:i64)->bool {
 fn name(t:Token)->bool {
     let s=t.text;
     return s!="" && letter(codepoint_at(s,0)) && s!="fn" && s!="let" &&
-        s!="else" && s!="var" && s!="if" && s!="while" && s!="return" && s!="use" && s!="bytes";
+        s!="for" && s!="in" && s!="else" && s!="var" && s!="if" && s!="while" && s!="return" && s!="use" && s!="bytes";
 }
 
 fn tokenize(src:[]u8,tokens:mut vec[Token])->unit {
@@ -51,6 +51,10 @@ fn tokenize(src:[]u8,tokens:mut vec[Token])->unit {
             let next=src[p];
             if ((c=='<' || c=='>' || c=='=' || c=='!') && next=='=') ||
                ((c=='&' || c=='|' || c=='.') && c==next) {p=p+1;}
+            if (c=='<' || c=='>') && c==next {
+                p=p+1;
+                if c=='>' && p<n && src[p]=='>' {p=p+1;}
+            }
         }
         if c>=128 {fail(Token("",start,p),"expected ASCII outside a comment");}
         vec_push(tokens,Token(bytes_text(byte_slice(src,start,p)),start,p));
@@ -63,9 +67,13 @@ fn expect(t:Token,s:str)->unit {
 }
 
 fn rank(op:str)->i64 {
-    if op=="!" || op=="u-" {return 7;}
-    if op=="*" || op=="/" || op=="%" {return 6;}
-    if op=="+" || op=="-" {return 5;}
+    if op=="!" || op=="u-" || op=="~" {return 11;}
+    if op=="*" || op=="/" || op=="%" {return 10;}
+    if op=="+" || op=="-" {return 9;}
+    if op=="<<" || op==">>" || op==">>>" {return 8;}
+    if op=="&" {return 7;}
+    if op=="^" {return 6;}
+    if op=="|" {return 5;}
     if op=="<" || op==">" || op=="<=" || op==">=" {return 4;}
     if op=="==" || op=="!=" {return 3;}
     if op=="&&" {return 2;}
@@ -80,6 +88,12 @@ fn opcode(op:str)->str {
     if op=="*" {return "mul";}
     if op=="/" {return "div";}
     if op=="%" {return "rem";}
+    if op=="&" {return "and";}
+    if op=="|" {return "or";}
+    if op=="^" {return "xor";}
+    if op=="<<" {return "shl";}
+    if op==">>" {return "sar";}
+    if op==">>>" {return "shr";}
     if op=="==" {return "eq";}
     if op=="!=" {return "ne";}
     if op=="<" {return "lt";}
@@ -115,7 +129,7 @@ fn parse(src:[]u8,tokens:vec[Token],start:i64,steps:mut vec[Step])->i64 {
         let s=t.text;
         if operand {
             if s=="(" {vec_push(pending,Pending(p,"(",0));p=p+1;continue;}
-            if s=="!" {vec_push(pending,Pending(p,"!",1));p=p+1;continue;}
+            if s=="!" || s=="~" {vec_push(pending,Pending(p,s,1));p=p+1;continue;}
             if s=="-" && (tokens[p+1].text=="" || !digit(src[tokens[p+1].start])) {
                 vec_push(pending,Pending(p,"u-",1));p=p+1;continue;
             }
@@ -142,7 +156,7 @@ fn parse(src:[]u8,tokens:vec[Token],start:i64,steps:mut vec[Step])->i64 {
             _=vec_pop(pending);
             vec_push(steps,Step(top.index,top.op,top.count));
         }
-        if order>0 && s!="!" {
+        if order>0 && s!="!" && s!="~" {
             if s=="&&" || s=="||" {vec_push(steps,Step(p,"short",0));}
             vec_push(pending,Pending(p,s,2));operand=true;p=p+1;continue;
         }
@@ -200,7 +214,8 @@ fn scalar(src:[]u8,tokens:vec[Token],start:i64,values:map[str,str],
         if call {
             if (t.text!="min" && t.text!="max") || step.data!=2 {fail(t,"expected min or max with two operands");}
         } else {
-            if op!="u-" && op!="+" && op!="-" && op!="*" && !(reference && (op=="/" || op=="%")) {
+            if op!="u-" && op!="+" && op!="-" && op!="*" &&
+               op!="&" && op!="|" && op!="^" && !(reference && (op=="/" || op=="%")) {
                 fail(t,"unsupported checked operation");
             }
         }
@@ -212,6 +227,7 @@ fn scalar(src:[]u8,tokens:vec[Token],start:i64,values:map[str,str],
         if !call {
             action=opcode(symbol);
             if symbol=="%" {action="mod";}
+            if symbol=="&" || symbol=="|" || symbol=="^" {action=str_join("","b",action);}
         }
         if reference {
             vec_push(stack,Term(action,vec_len(args)));
@@ -432,6 +448,7 @@ fn emit_value(out:mut vec[str],t:Token,values:mut vec[i64],locals:map[str,Local]
         binary(out,t,"eq i64",top+1,vec_pop(values),top);
         return top+1;
     }
+    if op=="~" {unary(out,t,"not i64",top,vec_pop(values));return top;}
     if op=="u-" {unary(out,t,"neg i64",top,vec_pop(values));return top;}
     let rhs=vec_pop(values);
     binary(out,t,str_join("",opcode(op)," i64"),top,vec_pop(values),rhs);
@@ -541,24 +558,38 @@ fn merge(out:mut vec[str],vars:vec[str],locals:mut map[str,Local],saved:mut vec[
 
 // A loop carries every visible mutable word. If all paths return,
 // there is no back edge and the provisional header is an ordinary block.
-fn jump(out:mut vec[str],t:Token,target:i64,vars:vec[str],locals:map[str,Local])->unit {
+// A counted loop carries its read-only counter after the mutable
+// bindings. Zero means no counter because GIR values start at one.
+fn jump(out:mut vec[str],t:Token,target:i64,vars:vec[str],locals:map[str,Local],counter:i64)->unit {
     builder line;
-    append(line,str_join(" ",mark(t,"jmp"),int_text(target),int_text(vec_len(vars))));
+    var count=vec_len(vars);
+    if counter!=0 {count=count+1;}
+    append(line,str_join(" ",mark(t,"jmp"),int_text(target),int_text(count)));
     for i in 0..vec_len(vars) {append(line,str_join(""," ",int_text(locals[vars[i]].value)));}
+    if counter!=0 {append(line,str_join(""," ",int_text(counter)));}
     append(line,"\n");vec_push(out,finish(line));
 }
 fn bind_header(locals:mut map[str,Local],vars:vec[str],first:i64)->unit {
     for i in 0..vec_len(vars) {locals[vars[i]]=Local(first+i,true,false);}
 }
 fn end_loop(out:mut vec[str],t:Token,scope:Scope,locals:mut map[str,Local],
-            vars:vec[str],live:bool,dest:i64)->unit {
+            vars:vec[str],live:bool,dest:i64,at:i64)->i64 {
+    var top=at;
     if live {
-        jump(out,t,scope.header,vars,locals);
+        var next=0;
+        if scope.kind=="for" {
+            imm(out,t,top+1,1);
+            binary(out,t,"add i64",top+2,scope.first+scope.variables,top+1);
+            top=top+2;
+            next=top;
+        }
+        jump(out,t,scope.header,vars,locals,next);
         out[scope.part]=str_join("","loop ",int_text(scope.header)," ",int_text(dest)," ");
     } else {out[scope.part]=str_join("","bb ",int_text(scope.header)," ");}
     out[scope.edge]=str_join("",int_text(dest)," 0\n");
     block(out,dest);
     bind_header(locals,vars,scope.first);
+    return top;
 }
 
 fn release(out:mut vec[str],buffers:vec[i64],start:i64)->unit {
@@ -570,12 +601,16 @@ fn leave(scope:Scope,names:mut vec[str],vars:mut vec[str],buffers:mut vec[i64],
     while vec_len(names)>scope.names {locals[vec_pop(names)]=Local(0,false,false);}
     while vec_len(vars)>scope.variables {_=vec_pop(vars);}
 }
+fn new_local(id:Token,locals:map[str,Local])->unit {
+    if !name(id) {fail(id,"expected a binding name");}
+    if map_has(locals,id.text) && locals[id.text].value!=0 {fail(id,"duplicate binding");}
+}
 fn bind(src:[]u8,tokens:vec[Token],p:i64,at:Cursor,funcs:map[str,Function],
         locals:mut map[str,Local],names:mut vec[str],vars:mut vec[str],
         buffers:mut vec[i64],out:mut vec[str])->Expr {
     let id=tokens[p+1];
     if !name(id) || tokens[p+2].text!="=" {fail(tokens[p],"expected a binding");}
-    if map_has(locals,id.text) && locals[id.text].value!=0 {fail(id,"duplicate binding");}
+    new_local(id,locals);
     let mutable=tokens[p].text=="var";
     let buffer=tokens[p+3].text=="bytes";
     var start=p+3;
@@ -625,23 +660,48 @@ fn assignment(src:[]u8,tokens:vec[Token],start:i64,at:Cursor,funcs:map[str,Funct
 // The second close consumes no token and can repeat along a whole chain.
 struct State { p:i64,top:i64,block:i64, live:bool,chain:bool,close:bool }
 fn begin(src:[]u8,tokens:vec[Token],st:State,funcs:map[str,Function],out:mut vec[str],
-         locals:mut map[str,Local],vars:vec[str],names:i64,buffers:i64,
+         locals:mut map[str,Local],vars:vec[str],names:mut vec[str],buffers:i64,
          scopes:mut vec[Scope],saved:mut vec[i64])->State {
     let t=tokens[st.p];
+    let outer=vec_len(names);
     var pos=Cursor(st.top,st.block);
+    let counted=t.text=="for";
+    var initial=0;
+    var limit=Expr(0,0,0,0);
+    var count=vec_len(vars);
+    if counted {
+        // Evaluate the two limits in the outer scope, once, left to
+        // right. Both can produce new blocks through short-circuiting.
+        new_local(tokens[st.p+1],locals);
+        expect(tokens[st.p+2],"in");
+        let low=expression(src,tokens,st.p+3,pos,funcs,locals,out);
+        expect(tokens[low.end],"..");
+        limit=expression(src,tokens,low.end+1,Cursor(low.top,low.block),funcs,locals,out);
+        initial=low.value;
+        pos=Cursor(limit.top,limit.block);
+        count=count+1;
+    }
+    let first=pos.top+1;
     var part=0;
-    if t.text=="while" {
+    if counted || t.text=="while" {
         pos.block=pos.block+1;
-        jump(out,t,pos.block,vars,locals);
+        jump(out,t,pos.block,vars,locals,initial);
         part=slot(out);
-        parameters(out,pos.top+1,vec_len(vars));
-        bind_header(locals,vars,pos.top+1);
-        pos.top=pos.top+vec_len(vars);
+        parameters(out,first,count);
+        bind_header(locals,vars,first);
+        pos.top=pos.top+count;
     } else {snapshot(vars,locals,saved);}
-    let test=expression(src,tokens,st.p+1,pos,funcs,locals,out);
+    var test=Expr(0,0,0,0);
+    if counted {
+        let id=tokens[st.p+1].text;
+        locals[id]=Local(pos.top,false,false);
+        vec_push(names,id);
+        binary(out,t,"lt i64",pos.top+1,pos.top,limit.value);
+        test=Expr(limit.end,pos.top+1,pos.block,pos.top+1);
+    } else {test=expression(src,tokens,st.p+1,pos,funcs,locals,out);}
     expect(tokens[test.end],"{");
     let edge=test_edge(out,t,test);
-    vec_push(scopes,Scope(t.text,names,vec_len(vars),buffers,st.chain,edge,pos.block,part,st.top+1));
+    vec_push(scopes,Scope(t.text,outer,vec_len(vars),buffers,st.chain,edge,pos.block,part,first));
     return State(test.end+1,test.top,test.block+1,true,false,false);
 }
 fn close_region(tokens:vec[Token],st:State,scope:Scope,out:mut vec[str],locals:mut map[str,Local],
@@ -649,9 +709,9 @@ fn close_region(tokens:vec[Token],st:State,scope:Scope,out:mut vec[str],locals:m
     var p=st.p;
     if !st.close {p=p+1;}
     let t=tokens[p-1];
-    if scope.kind=="while" {
-        end_loop(out,t,scope,locals,vars,st.live,st.block+1);
-        return State(p,st.top,st.block+1,true,false,false);
+    if scope.kind=="while" || scope.kind=="for" {
+        let top=end_loop(out,t,scope,locals,vars,st.live,st.block+1,st.top);
+        return State(p,top,st.block+1,true,false,false);
     }
     var last=-1;
     if st.live {last=jump_slot(out,t);}
@@ -710,8 +770,8 @@ fn function(src:[]u8,tokens:vec[Token],start:i64,at:Cursor,funcs:map[str,Functio
             continue;
         }
         if !st.live {fail(t,"unreachable statement");}
-        if kind=="if" || kind=="while" {
-            st=begin(src,tokens,st,funcs,out,locals,vars,vec_len(names),vec_len(buffers),scopes,saved);
+        if kind=="if" || kind=="while" || kind=="for" {
+            st=begin(src,tokens,st,funcs,out,locals,vars,names,vec_len(buffers),scopes,saved);
             continue;
         }
         let pos=Cursor(st.top,st.block);

@@ -216,6 +216,10 @@ fn sp_clause(row:i64)->i64 {
         x = obj_input_range();
         if x < 0 { return x; }
     }
+    if domains && obj_take(KEY_proof) {
+        if !take(58) || !obj_take(KEY_poly) { return fail_at(357,here()); }
+        x = put(row+SP_LAYOUT,here()-1);
+    }
     if obj_take(KEY_result) {
         // A scalar result shares the reference expression parser.
         x = put(row+SP_STYLE,SP_RESULT);
@@ -338,8 +342,8 @@ fn sp_spelling(row:i64,lane:i64)->i64 {
     let info:i64 = get(row+SP_FIELDS+lane);
     return sp_formula(sp_first(info),sp_limit(info));
 }
-fn sp_report(row:i64)->i64 {
-    if get(row+SP_STYLE) == SP_RESULT { return sc_report(row); }
+fn sp_report(row:i64,inputs:i64)->i64 {
+    if get(row+SP_STYLE) == SP_RESULT { return sc_report(row,inputs); }
     let bits:i64 = get(row+SP_BITS);
     if bits > get(row+SP_MAX_BITS) || bits > 24 || get(row+SP_CHECKED) != (1 << bits) { return obj_abort(); }
     let style:i64 = get(row+SP_STYLE);

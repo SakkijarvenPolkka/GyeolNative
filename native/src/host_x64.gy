@@ -124,6 +124,15 @@ fn hs_plain(k:i64)->i64 {
 }
 // A source section selects its OS or storage model until the next
 // "on". All four variants are assembled and checked during rebuild.
+fn hs_enabled(part:i64,win:bool,owners:bool)->bool {
+    if part == KEY_windows { return win; }
+    if part == KEY_linux { return !win; }
+    if part == KEY_basic { return !owners; }
+    if part == KEY_owners { return owners; }
+    if part == KEY_all { return true; }
+    _ = hs_fail();
+    return false;
+}
 fn hs_op()->i64 {
     var k:i64 = hs_key();
     if get(C_H_ORIGIN) == 0 { return k; }
@@ -131,21 +140,8 @@ fn hs_op()->i64 {
     let owners:bool = get(C_H_OWNERS) != 0;
     while k == KEY_on {
         let part:i64 = hs_key();
-        var use:bool = false;
-        if part == KEY_windows { use = win; }
-        else {
-            if part == KEY_linux { use = !win; }
-            else {
-                if part == KEY_basic { use = !owners; }
-                else {
-                    if part == KEY_owners { use = owners; }
-                    else {
-                        if part == KEY_all { use = true; }
-                        else { return hs_fail(); }
-                    }
-                }
-            }
-        }
+        let use:bool = hs_enabled(part,win,owners);
+        if get(C_H_BAD) != 0 { return -1; }
         k = hs_key();
         if !use {
             while k != KEY_on {

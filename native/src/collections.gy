@@ -14,6 +14,7 @@ fn owner_type(ty:i64)->bool { return ty == K_BUILDER || collection_owner(ty); }
 
 fn owner_write(slot:i64,site:i64)->i64 {
     if get(owner_row(slot)+2) == 0 { return fail_at(304,site); }
+    if get(C_EDIT_SLOT) == slot+1 { _ = put(C_EDIT_SLOT,0); }
     return life_write(slot);
 }
 
@@ -136,14 +137,21 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     if !take(41) { return missing(); }
     _ = pass_arguments(count,level,0);
     if id == K_WORD_VEC_LEN || id == K_WORD_MAP_LEN {
+        if id == K_WORD_VEC_LEN {
+            _ = ir_read(start,local);
+            _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,K_VEC),name,name);
+        }
         _ = x64_address(KEY_ld,0,1,0,true);
         return 1;
     }
     let service:i64 = collection_service(id);
     if service == 0 { return fault(501,0); }
     _ = service_invoke(service,name);
+    if id == K_WORD_MAP_GET_OR && edit_matches(start,start+2,44) {
+        _ = remember_probe();
+    }
     if id == K_WORD_VEC_POP || id == K_WORD_MAP_GET_OR {
-        return capture_result(types.element, name);
+        return collection_result(types.element,name);
     }
     return builtin_result(id);
 }
@@ -175,57 +183,113 @@ fn owner_checkpoint(enter:bool)->i64 {
     return arena_checkpoint(enter,K_BYTE_CURSOR_OFFSET,K_CALL_BYTE_MARK);
 }
 
-// Materialize an index exactly once, preserving its descriptor across calls.
-fn owner_index(slot:i64, level:i64, expected:i64)->i64 {
+// Evaluate the index once. The local descriptor cannot be rebound.
+// A write needs its index again after the right-hand operand.
+const K_VEC_DATA = 16;
+fn owner_index(slot:i64, level:i64, expected:i64, retain:bool)->i64 {
     _ = put(C_TOKEN_CURSOR, here() + 2);
-    _ = move_word(0,local_place(slot),true);
-    _ = save_temp(level);
+    if retain {
+        _ = move_word(0,local_place(slot),true);
+        _ = save_temp(level);
+    }
     let ty:i64 = checked_operand(expected,level + 1,0);
     if ty < 0 { return ty; }
     if !take(93) { return missing(); }
-    _ = save_temp(level+1);
+    if retain { _ = save_temp(level+1); }
+    else {
+        _ = move_word(2,0,true);
+        _ = move_word(1,local_place(slot),true);
+    }
     return 0;
 }
 // The descriptor is stable across an argument call, the payload may have
 // moved. Aggregate writes still need the deep-copy service.
 fn vector_access(site:i64,write:bool)->i64 {
-    _ = checked_index(1,2,site);
-    _ = x64_address(KEY_ld,0,1,16,true);
+    if !write || !edit_checked() { _ = checked_index(1,2,site); }
+    _ = x64_address(KEY_ld,0,1,K_VEC_DATA,true);
     if write { return x64_indexed(KEY_st,8,0,2,0); }
     return x64_indexed(KEY_ld,0,0,2,0);
 }
 fn owner_fetch(level:i64, site:i64, table:bool)->i64 {
     _ = move_word(1,temp_place(level),false);
     _ = move_word(2,temp_place(level+1),false);
+    return owner_load(site,table);
+}
+fn owner_load(site:i64,table:bool)->i64 {
     if !table { return vector_access(site,false); }
     return service_invoke(20,site);
 }
+// An immediately selected field is read before any call can change
+// its owner. Keep snapshots for whole values and returned call frames.
+fn collection_result(ty:i64,site:i64)->i64 {
+    if kind() == 46 { return ty; }
+    return capture_result(ty,site);
+}
+// Table reads return the probe slot in RDX, also for a missing key.
+// A field edit has already resolved its row and needs the original
+// descriptor in temp 0 for the case where a later effect invalidates it.
+fn remember_probe()->i64 {
+    if get(C_EDIT_CHECK) == 2 { return 0; }
+    _ = move_word(temp_place(0),2,false);
+    return edit_mark();
+}
 fn owner_read(slot:i64, level:i64)->i64 {
-    let site:i64 = here() + 1;
+    let first:i64 = here();
+    let site:i64 = first+1;
     let types:OwnerTypes = owner_types(slot);
-    let status:i64 = owner_index(slot,level,types.key);
+    if !types.table { _ = ir_read(first,slot); }
+    let base:i64 = get(C_IR_LAST);
+    let status:i64 = owner_index(slot,level,types.key,false);
     if status < 0 { return status; }
-    _ = owner_fetch(level,site,types.table);
-    return capture_result(types.element,site);
+    let matched:bool = edit_matches(first,first+2,93);
+    if matched && get(C_EDIT_CHECK) == 2 {
+        _ = move_word(0,temp_place(2),false);
+    } else {
+        _ = owner_load(site,types.table);
+        if matched {
+            if types.table { _ = remember_probe(); }
+            else { _ = edit_mark(); }
+        }
+    }
+    if types.table { return collection_result(types.element,site); }
+    var element:i64 = types.element;
+    var field:i64 = 0;
+    if kind() == 46 {
+        let member_at:i64 = resolve_member(element);
+        if member_at < 0 { return member_at; }
+        field = field_info(member_at).word+1;
+        element = read_field(member_at);
+    }
+    if element == IR_I64 || element == K_F64 {
+        let id:i64 = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),field,K_VEC),first,site);
+        if id > 0 { _ = put(ir_value(id)+2,element); }
+    }
+    return capture_result(element,site);
 }
 
 fn owner_update(slot:i64, name:i64)->i64 {
     let types:OwnerTypes = owner_types(slot);
     let site:i64 = here() + 1;
     if tk(site) != 91 { return fail_at(334,name); }
-    let status:i64 = owner_index(slot,0,types.key);
+    let status:i64 = owner_index(slot,0,types.key,true);
     if status < 0 { return status; }
+    _ = edit_begin(slot,name);
     if kind() == 46 {
         _ = owner_fetch(0,site,types.table);
+        if get(C_EDIT_SLOT) != 0 { _ = put(C_EDIT_CHECK,2); }
         return edit_field(types.element,2,site,types.table);
     }
+    if types.table && compound_at(here()) { return compound_help(312,here(),603); }
     let value:i64 = store_operand(types.element,2);
     if value < 0 { return value; }
     _ = move_word(8,0,false);
-    _ = move_word(1,temp_place(0),false);
+    _ = move_word(1,local_place(slot),true);
     _ = move_word(2,temp_place(1),false);
     if types.table {
-        _ = service_invoke(23,site);
+        if edit_checked() {
+            _ = move_word(11,temp_place(0),false);
+            _ = service_invoke(19,site);
+        } else { _ = service_invoke(23,site); }
     } else {
         if scalar_type(types.element) {
             _ = vector_access(site,true);
@@ -310,18 +374,20 @@ fn byte_store(slot:i64,name:i64)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return -591; }
     let bracket:i64 = name+1;
     let base:i64 = ir_read(name,slot);
-    let status:i64 = owner_index(slot,0,1);
+    let status:i64 = owner_index(slot,0,1,true);
     let index:i64 = get(C_IR_LAST);
     if status < 0 { return status; }
+    _ = edit_begin(slot,name);
+    if compound_at(here()) { return compound_help(201,here(),602); }
     if !take(61) { return missing(); }
     let ty:i64 = checked_operand(1,2,0);
     if ty < 0 { return ty; }
-    if !take(59) { return missing(); }
+    if !take(59) { return syntax_help(201,here(),608); }
     _ = move_word(8,0,false);
     _ = move_word(1,temp_place(0),false);
     _ = move_word(2,temp_place(1),false);
     _ = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),K_MUT_BYTES),name,bracket);
-    _ = checked_index(1,2,bracket);
+    if !edit_checked() { _ = checked_index(1,2,bracket); }
     _ = checked_byte(8,bracket);
     _ = x64_address(KEY_ld,1,1,K_VIEW_DATA,true);
     _ = x64_indexed(KEY_st8,8,1,2,0);

@@ -1,14 +1,14 @@
 # 결 · Gyeol
 
-**0.2.0-preview.30-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.30-dev) · [MIT](LICENSE)
+**0.2.0-preview.31-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.31-dev) · [MIT](LICENSE)
 
 결은 독립적인 x86-64 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/Gyeol-0.2.0-preview.30-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/Gyeol-0.2.0-preview.31-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.31-dev/SHA256SUMS)
 
 ## 결 본체의 표기
 
@@ -23,7 +23,7 @@ fn main()->i64 {
 }
 ~~~
 
-이 프로그램은 `42`를 출력합니다. 이전 결 소스는 [변환 안내](native/docs/changes.md#migrating-a-core-source)를 참고하세요. 아래 상위 언어의 문법은 그대로입니다.
+이 프로그램은 `42`를 출력합니다. 이전 결 소스는 [변환 안내](native/docs/changes.md#migrating-a-core-source)를 참고하세요. 선택형 개발 도구의 [변환기](native/bootstrap/migrate.py)는 Preview 28·29 원본을 읽어 두 컴파일러로 검사하고 새 폴더에 저장합니다. 표준 라이브러리 등 함께 빌드하던 파일도 같은 순서로 넘겨 주세요.
 
 ## 상위 언어에서 함수의 결과 검증하기
 
@@ -58,9 +58,9 @@ fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
 
 `10752`는 16진수로 `0x2A00`입니다. 두 바이트의 차이는 `42`입니다. 예제 사본에서 `a - b`를 `a + b`로 바꾸고 다른 이름으로 다시 번역한 뒤 `proof` 또는 `build`를 실행하면 `S324`가 발생합니다. 첫 반례는 입력 `[1, 1]`, 기대값 `0`, 실제값 `2`입니다. 검증 범위는 `distance`이며 호출부의 반복문은 [실행 검사](native/tests/frontend.py)에서 확인합니다.
 
-상위 언어의 `if`와 `else` 안에서 변수를 바꾸고 반복문을 중첩할 수 있습니다. `&&`와 `||`는 필요한 피연산자만 평가합니다. 바이트 버퍼에 `300`을 쓰는 경로를 실행하면 원본 위치를 가리키는 `R007`로 멈춥니다.
+상위 언어는 `if`, `else if`, `while`, `for i in 0..n`과 비트 연산을 지원합니다. [연결된 GIR](native/docs/target-v1.md#embedded-declarations)을 GIB로 묶으면 함수 이름과 계약 선언이 보존됩니다. `&&`와 `||`는 필요한 피연산자만 평가합니다. 바이트 버퍼에 `300`을 쓰는 경로를 실행하면 원본 위치를 가리키는 `R007`로 멈춥니다.
 
-[같은 과제 여섯 개](native/bench/frontends.py)의 완성된 소스는 `o200k_base` 기준 결 462토큰, 상위 언어 426토큰이었습니다. 29보다 본체는 19토큰 늘었고 상위 언어는 같습니다. [측정 방법과 결과](native/docs/changes.md#what-the-token-counts-measure)에 과제별 수치를 공개했습니다. 모델의 추론 토큰과 재시도 횟수는 아직 측정하지 않았습니다.
+[같은 과제 여섯 개](native/bench/frontends.py)의 완성된 소스는 `o200k_base` 기준 결 462토큰, 상위 언어 426토큰이었습니다. 29보다 본체는 19토큰 늘었고 상위 언어는 같습니다. [측정 방법과 결과](native/docs/changes.md#what-the-token-counts-measure)에 과제별 수치를 공개했습니다. [별도 모델 실험](native/docs/changes.md#model-trial)에서 첫 시도와 재시도를 비교했습니다. GPT의 추론 토큰 절감 여부는 아직 알 수 없습니다.
 
 ## 파일과 파이프 사용하기
 
@@ -105,7 +105,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 29에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 30에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 
@@ -176,7 +176,7 @@ cc=./build/gyeol-linux-x64
 
 GIR1의 블록·연산·값 표와 내부 호출의 인자 목록은 입력에 맞춰 커집니다. 문자열 하나의 길이는 최대 4,294,967,295바이트이며 구분자를 포함한 컴파일 입력 합계는 2,147,483,646바이트까지입니다. 일반 결 함수의 코드 한도는 함수당 64 KiB, 코드 섹션 전체 4 MiB입니다. [입력과 실행 파일의 제약](native/docs/selfhost.md#source-and-image-storage)과 [GIR1의 호출 규약](native/docs/target-v1.md)을 참고하세요.
 
-일반 정수 함수의 전수 검사는 분기·호출이 없는 순수 연산과 최대 65,536개 입력 조합을 지원합니다. SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
+일반 정수 함수의 전수 검사는 분기·호출이 없는 순수 연산과 최대 65,536개 입력 조합을 지원합니다. 덧셈·뺄셈·곱셈만 쓰는 경우 [다항식 검증](native/examples/polynomial.gy)으로 더 넓은 범위를 증명할 수 있습니다. SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
 
 소스 전용 묶음에서 시작할 때는 신뢰할 수 있는 결 실행 파일 하나가 필요합니다. 선택적인 대조 컴파일과 테스트, 배포 파일 포장에는 Python을 씁니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64를 지원합니다.
 

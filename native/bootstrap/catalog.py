@@ -21,6 +21,7 @@ def context(s):
     yield 'Gyeol '+s['version']
     yield 'Use check FILE --json before build FILE -o NEW. Inspect the first diagnostic and its UTF-8 byte range.'
     yield 'Declare every parameter and result type. Use ->unit for procedures. Write blocks, explicit returns, semicolons and = updates.'
+    yield 'Precedence, low to high, ' + ' / '.join(s['precedenceLowToHigh'])+'. Parenthesize mixed bit tests.'
     yield 'fn main(n:i64)->i64{var sum=0;for i in 0..n{sum=sum+i;}return sum;}'
     yield 'fn add(out:mut vec[i64],x:i64)->unit{vec_push(out,x);}'
     yield 'fn main()->unit{vec v:i64;add(v,42);print(v[0]);}'

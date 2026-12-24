@@ -75,7 +75,7 @@ their executable bytes.
 
 Use `gyeol ir-pack input.gir -o output.gib` and
 `gyeol ir-dump output.gib -o roundtrip.gir`. Both paths validate the
-program before publication. Binary files start with ASCII GIB1, followed
+program before publication. Numeric binary programs start with ASCII GIB1, followed
 by little-endian 64-bit words with no alignment padding. Negative integers
 are represented in two's complement. Type positions use 1 for i64, 2 for
 f64, 3 for u8 and 4 for ptr. These are the opcode positions.
@@ -152,13 +152,16 @@ emits whole-program PE or ELF executables and has no public C ABI.
 
 A producer that supplies both the entry and checked functions may emit
 a single text file. The first word after `gir1` is `link`, followed by
-a positive decimal byte count and LF or CRLF. The next bytes contain the
-ordinary GIR records, including the final LF after `end`. The count covers
-only these bytes. Append a Gyeol source unit directly after them. This
-unit can start with a [source map](selfhost.md#source-locations). Its
-offsets are relative to its own translated body. The byte count must
-survive transport, so do not apply text line-ending conversions to
-a generated file.
+a positive decimal byte count and LF or CRLF. Count the UTF-8 bytes of
+the ordinary records between the header and the attached source, through
+the LF after the last `end`. Treat CRLF as one LF for this count. An
+embedded [source map](selfhost.md#source-locations) uses the same convention
+for offsets in the translated body of its own unit. The producer's original
+source intervals never change. The compiler translates normalized positions
+back to physical offsets when reading a converted file. A text editor can
+switch line endings without touching the length prefix. Count any other
+edit to the records, including whitespace. A map in a separate .gy file
+still uses physical bytes.
 
 The compiler checks all declarations, resolves named calls, then verifies
 the entry's types and control flow. Function zero supplies the entry. A
@@ -167,9 +170,18 @@ second `main` is an error. A separate `.gy` unit may still be passed via
 `object` or `header`. The last three export only the declared checked
 symbols. An invalid entry or failed proof prevents all five operations.
 
-GIB1 has numeric call targets only. `ir-pack` rejects a linked entry with
-S349 so the declarations cannot disappear. Ordinary numeric programs keep
-the existing wire values. See the [complete example](changes.md#try-the-complete-path).
+For a self-contained linked file, `ir-pack` writes ASCII `GIB1LINK`,
+two little-endian unsigned 32-bit sizes, a record stream of the first
+size and a Gyeol source suffix of the second size. Both must be nonempty
+and together cover the entire file after the 16-byte header. The records
+omit the initial GIB1 magic. A local callee remains a nonnegative word.
+For a declared symbol the call target is a negative signed 64-bit length
+followed by that many bytes of the original name, without padding. Resolve
+that name against the checked declarations on every read. Numeric-only
+GIB1 keeps its existing representation. The packed suffix and the output
+from `ir-dump` use LF. External files cannot be silently dropped when
+packing. See [the complete example](changes.md#try-the-complete-path)
+and [round-trip and corruption checks](../tests/frontend.py).
 
 ## Calling a Gyeol buffer function
 

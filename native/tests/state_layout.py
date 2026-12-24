@@ -26,13 +26,21 @@ keys={k for k,_ in hints}
 check(len(keys)==len(hints)>0)
 for key,fragment in hints:
     check(fragment.startswith(',') and '%' not in fragment and json.loads('{'+fragment[1:]+'}')['hint'],key)
+rows=program.split('message syntax-hints past-syntax-hints\n')[1].split('message hint-entry')[0].splitlines()
+codes=set()
+for row in rows:
+    key,fragment=row.split(' ',1)
+    check(re.fullmatch(r'\|\d{3}',key) and key not in codes,key)
+    codes.add(key)
+    check(fragment.startswith(',') and json.loads('{'+fragment[1:]+'}')['hint'],key)
+check({'|201','|350','|603'}<=codes,codes)
 for target in ('windows','linux'):
     host_text=(root/'host'/(target+'.gya')).read_text('ascii')
     # The host exposes one contiguous NUL-terminated message bank. A new
     # phrase outside these labels would invalidate every lookup at startup.
     span=re.search(r'label output-text\n  addr r10 phrase-([\w-]+)\n  addr r11 past-([\w-]+)\n',host_text)
     check(span and span.groups()==(messages[0],messages[-1]),target)
-    check(',"hint":' not in host_text)
+    check(',"hint":' not in host_text and host_text.count('addr rcx syntax-hints')==1)
     check(set(re.findall(r'^  addr rcx (hint-[\w-]+)$',host_text,re.M))==keys)
     if target=='linux':
         check(set(re.findall(r'^  addr rcx (hint-[\w-]+)\n  addr rdx past-\1\n  jmp report-hint$',host_text,re.M))==keys)

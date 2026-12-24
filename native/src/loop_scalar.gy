@@ -169,6 +169,28 @@ fn loop_index(id:i64,h:LoopHeader)->bool {
     let sub:IRInst = ir_node(id);
     return sub.op == IR_READ && sub.data == h.counter;
 }
+// After allocation choose only registers unused over the complete
+// schedule. A payload is stable because collection mutation is excluded.
+// Descriptor lengths and the original trap sites are still available.
+fn payload_offset(ty:i64)->i64 {
+    if ty == K_VEC { return K_VEC_DATA; }
+    return K_VIEW_DATA;
+}
+fn preload_payload(q:IRInst,active:i64)->i64 {
+    let cell:i64 = alloc_slot(ir_node(q.left).data)+LOOP_PAYLOAD;
+    if get(cell) != 0 { return 0; }
+    let r:i64 = alloc_pick(gpr_file(),loop_registers(active),LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0));
+    if r < 0 { return 0; }
+    _ = put(cell,r);
+    _ = put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
+    return x64_address(KEY_ld,r,loop_operand(q.left,1),payload_offset(q.ty),true);
+}
+fn payload_register(q:IRInst,base:i64)->i64 {
+    let r:i64 = get(alloc_slot(ir_node(q.left).data)+LOOP_PAYLOAD);
+    if r != 0 { return r; }
+    _ = x64_address(KEY_ld,11,base,payload_offset(q.ty),true);
+    return 11;
+}
 fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
     if q.op == IR_READ { return 0; }
     let base:i64 = loop_operand(q.left,1);
@@ -185,11 +207,13 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
         if q.op == IR_ST {
             let value:i64 = loop_operand(q.data,10);
             if !fits_byte(q.data) { _ = checked_byte(value,site); }
-            _ = x64_address(KEY_ld,11,base,K_VIEW_DATA,true);
-            return x64_indexed(KEY_st8,value,11,index,0);
+            return x64_indexed(KEY_st8,value,payload_register(q,base),index,0);
         }
-        _ = x64_address(KEY_ld,11,base,K_VIEW_DATA,true);
-        _ = x64_indexed(KEY_ld8,dst,11,index,0);
+        let data:i64 = payload_register(q,base);
+        if q.ty == K_VEC {
+            _ = x64_indexed(KEY_ld,dst,data,index,0);
+            if q.data > 0 { _ = x64_address(KEY_ld,dst,dst,q.data*8,true); }
+        } else { _ = x64_indexed(KEY_ld8,dst,data,index,0); }
     }
     return loop_move(out,dst,0);
 }
@@ -214,6 +238,14 @@ fn scalar_inst(id:i64)->i64 {
     let lhs:i64 = ir_place(ins.left);
     let data:i64 = get(ir_addr(ins.left)+3);
     if ins.op == IR_STORE || ins.op == IR_BIND { return loop_move(out,lhs,data); }
+    if ins.ty == K_F64 {
+        // Carry exact binary64 bits in the word homes between operations.
+        // The ordinary SSE2 selector retains the source evaluation order.
+        _ = loop_move(0,lhs,data);
+        if ins.right != 0 { _ = loop_move(10,ir_place(ins.right),ir_node(ins.right).data); }
+        _ = x64_select(ins,0,10,0,ir_info(id).site);
+        return loop_move(out,0,0);
+    }
     var dst:i64 = out;
     // x = y - x needs the original right operand up to the subtraction,
     // even if the allocator can expire it at this instruction.
@@ -303,8 +335,8 @@ fn loop_step(i:i64,q:IRInst,h:LoopHeader)->i64 {
         } else {
             if q.op == IR_CALL { return loop_kernel(q,ir_info(i).site); }
             else {
-                if byte_slice(q.ty) { _ = view_inst(i,q,h); }
-                else { if loop_word(q.ty) && (loop_flags(i) & LOOP_PREHEADER) == 0 { _ = scalar_inst(i); }
+                if loop_descriptor(q.ty) { _ = view_inst(i,q,h); }
+                else { if loop_scalar_type(q.ty) && (loop_flags(i) & LOOP_PREHEADER) == 0 { _ = scalar_inst(i); }
                 }
             }
         } }

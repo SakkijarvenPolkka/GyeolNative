@@ -104,6 +104,21 @@ fn gx_print(status:i64)->i64 {
     }
     return hs_b(204);
 }
+fn gx_fault_code(service:i64)->i64 {
+    if service == GX_STACK_FAULT { return TXT_CALL_DEPTH; }
+    if service == GX_RANGE_FAULT { return TXT_RANGE; }
+    if service == 8 { return TXT_DIVIDE; }
+    if service == 14 { return TXT_CAPACITY; }
+    return TXT_REGION;
+}
+fn gx_fault_reason(service:i64)->i64 {
+    if service == GX_STACK_FAULT { return TXT_STACK_TEXT; }
+    if service == GX_BYTE_FAULT { return TXT_BYTE_VALUE; }
+    if service == GX_RANGE_FAULT { return TXT_RANGE_TEXT; }
+    if service == 8 { return TXT_DIVIDE_TEXT; }
+    if service == 14 { return TXT_CAPACITY_TEXT; }
+    return TXT_REGION_TEXT;
+}
 fn gx_fault_text(service:i64,site:i64)->i64 {
     // The return address of this terminal call points at the literal.
     _ = hs_b(65); _ = hs_b(184);
@@ -112,37 +127,14 @@ fn gx_fault_text(service:i64,site:i64)->i64 {
     let first:i64 = x64_pc();
     if service == 0 { _ = image_text(TXT_ARGUMENTS); }
     else {
-        if service == GX_STACK_FAULT { _ = image_token(TXT_CALL_DEPTH); }
-        else {
-            if service == GX_RANGE_FAULT { _ = image_token(TXT_RANGE); }
-            else {
-                if service == 8 { _ = image_token(TXT_DIVIDE); }
-                else {
-                    if service == 14 { _ = image_token(TXT_CAPACITY); } else { _ = image_token(TXT_REGION); }
-                }
-            }
-        }
+        _ = image_token(gx_fault_code(service));
         let point:OriginalSpan = gx_position(site);
         _ = gir_digits(-point.file);
         _ = hs_b(58);
         _ = gir_digits(-point.start);
         _ = hs_b(58);
         _ = gir_digits(-point.end);
-        if service == GX_STACK_FAULT { _ = image_text(TXT_STACK_TEXT); }
-        else {
-            if service == GX_BYTE_FAULT { _ = image_text(TXT_BYTE_VALUE); }
-            else {
-                if service == GX_RANGE_FAULT {
-                    _ = image_text(TXT_RANGE_TEXT);
-                } else {
-                    if service == 8 { _ = image_text(TXT_DIVIDE_TEXT); }
-                    else {
-                        if service == 14 { _ = image_text(TXT_CAPACITY_TEXT); }
-                        else { _ = image_text(TXT_REGION_TEXT); }
-                    }
-                }
-            }
-        }
+        _ = image_text(gx_fault_reason(service));
     }
     _ = hs_b(10);
     return hs_dword(length,x64_pc()-first);

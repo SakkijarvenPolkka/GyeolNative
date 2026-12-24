@@ -60,8 +60,42 @@ fn sc_wrapper(id:i64)->i64 {
     _ = x64_rr(137,7,3);
     return finish_wrapper(id,x64_branch(-2));
 }
+// A constant, byte read or nonnegative AND operand can establish a
+// subset of a declared signed interval. Never use an estimate for this.
+fn sc_contains(row:i64,index:i64,id:i64)->bool {
+    if id <= 0 || get(C_IR_TRUNCATED) != 0 { return false; }
+    let lo:i64 = get(row+OBJ_RANGE_LOW+index);
+    let hi:i64 = get(row+OBJ_RANGE_HIGH+index);
+    let fact:IRConst = ir_known(id);
+    if fact.known != 0 { return fact.value >= lo && fact.value <= hi; }
+    if lo > 0 { return false; }
+    let q:IRInst = ir_node(id);
+    if q.op == IR_LD && byte_slice(q.ty) { return hi >= 255; }
+    if q.op != IR_AND { return false; }
+    let a:IRConst = ir_known(q.left);
+    let b:IRConst = ir_known(q.right);
+    return (a.known != 0 && a.value >= 0 && a.value <= hi) ||
+           (b.known != 0 && b.value >= 0 && b.value <= hi);
+}
 fn sc_argument(row:i64,index:i64,site:i64)->i64 {
     if (get(row+OBJ_RANGES) & (1 << index)) == 0 { return 0; }
+    // The delimiter following each scalar argument is private to
+    // this call. Both validation layouts still emit every guard.
+    let at:i64 = auxiliary(here());
+    if get(C_IR_MODE) == 1 {
+        let value:i64 = get(C_IR_LAST);
+        _ = put(at,0);
+        if sc_contains(row,index,value) {
+            _ = put(at,1);
+            _ = put(C_WANT_OPTIMIZE,1);
+        } else {
+            // Loop replay cannot skip a guard or move it past the next
+            // argument. Make this ordered trap visible in the IR.
+            _ = ir_effect(site);
+            _ = put(C_IR_LAST,value);
+        }
+    }
+    if get(C_IR_MODE) == 2 && get(at) == 1 { return 0; }
     if get(C_CHECK_ASSERT) == 0 { return -598; }
     _ = sc_test(row,index);
     _ = x64_byte(15);
@@ -209,7 +243,7 @@ fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
 }
 fn sc_verify(row:i64,at:i64)->i64 {
     let cases:i64 = get(row+SP_ELEMENT);
-    if cases > SC_CASES { return sp_reject(SP_BUDGET,at,cases,SC_CASES); }
+    if cases > SC_CASES && !polynomial(row) { return sp_reject(SP_BUDGET,at,cases,SC_CASES); }
     let actual:i64 = get(sc_slot(0));
     let expected:i64 = sv_formula(row,0,get(C_SPEC_BINDINGS));
     if expected < 0 || get(C_SPEC_FULL) != 0 { return sp_reject(SP_BUDGET,at,SV_NODES+1,SV_NODES); }
@@ -224,28 +258,99 @@ fn sc_verify(row:i64,at:i64)->i64 {
     _ = put(p+5,get(C_SPEC_BINDINGS));
     _ = put(C_SPEC_OUTPUTS,1);
     _ = put(row+OBJ_BODY,at);
-    return sv_check(row);
+    let result:i64 = sv_check(row);
+    if result < 0 { return result; }
+    return sc_inline(get(C_ACTIVE_FN),actual);
 }
+// A proof belongs to the exact exported symbol. Only replay the value
+// graph read back from that symbol. No resource bound is transferred to
+// caller instructions. Failure to fit this optional row retains the call.
+fn sc_replay_op(op:i64)->i64 {
+    if op == MD_ADD { return IR_ADD; }
+    if op == MD_SUB { return IR_SUB; }
+    if op == MD_MUL { return IR_MUL; }
+    if op == MD_XOR { return IR_XOR; }
+    if op == MD_OR { return IR_OR; }
+    if op == MD_AND { return IR_AND; }
+    if op == MD_CMOVL { return IR_MAX; }
+    if op == MD_CMOVG { return IR_MIN; }
+    return 0;
+}
+fn sc_node_value(base:i64,ref:i64)->i64 {
+    if ref < 65536 || get(ref+1) == SC_LITERAL {
+        let n:i64 = inline_save(base,get(base)+1,IRInst(IR_CONST,0,0,sv_get(ref),1));
+        if n != 0 { _ = put(base,n); }
+        return n;
+    }
+    return get(ref+6);
+}
+fn sc_inline(id:i64,root:i64)->i64 {
+    if !inline_policy() || !borrow_leaf() { return 0; }
+    let base:i64 = ir_inline_row(id);
+    let count:i64 = get(signature(id)+1);
+    _ = put(base,0);
+    var i:i64 = 0;
+    while i < count {
+        _ = put(sv_node(i)+6,inline_save(base,i+1,IRInst(IR_READ,0,0,i,1)));
+        i = i+1;
+    }
+    _ = put(base,count);
+    i = SV_INPUTS;
+    while i < get(C_SPEC_TOP) {
+        let node:i64 = sv_node(i);
+        let code:i64 = get(node+1);
+        if code >= MD_WIDE && get(node+4) != 0 {
+            let op:i64 = sc_replay_op(code-MD_WIDE);
+            let a:i64 = sc_node_value(base,get(node+2));
+            let b:i64 = sc_node_value(base,get(node+3));
+            if op == 0 || a <= 0 || b <= 0 { return put(base,0); }
+            let index:i64 = inline_save(base,get(base)+1,IRInst(op,a,b,0,1));
+            if index <= 0 { return put(base,0); }
+            _ = put(node+6,index);
+            _ = put(base,index);
+        }
+        i = i+1;
+    }
+    let result:i64 = sc_node_value(base,root);
+    if result <= 0 || result > get(base) { return put(base,0); }
+    _ = put(base+1,count);
+    _ = put(base+2,1);
+    _ = put(base+3,result);
+    return 0;
+}
+
 fn sc_inputs(row:i64,pair:i64)->i64 {
     var k:i64 = pair;
     var i:i64 = 0;
     while i < SV_INPUTS {
         let lo:i64 = get(row+OBJ_RANGE_LOW+i);
-        let width:i64 = get(row+OBJ_RANGE_HIGH+i)-lo+1;
+        var width:i64 = get(row+OBJ_RANGE_HIGH+i)-lo+1;
+        if polynomial(row) { width = get(row+SP_MASKS+i); }
         _ = put(sv_node(i),lo+k%width);
         k = k/width;
         i = i+1;
     }
     return 0;
 }
-fn sc_report(row:i64)->i64 {
+fn sc_report(row:i64,inputs:i64)->i64 {
     let cases:i64 = get(row+SP_CHECKED);
     if cases <= 0 || cases > SC_CASES || cases != get(row+SP_ELEMENT) { return obj_abort(); }
     var x:i64 = 0;
-    x = image_text(TXT_RESULT);
+    if polynomial(row) { x = image_text(TXT_POLYNOMIAL); }
+    else { x = image_text(TXT_RESULT); }
     x = sp_spelling(row,0);
     x = image_text(TXT_CASES);
     x = obj_num(cases);
+    if polynomial(row) {
+        x = image_text(TXT_GRID);
+        var i:i64 = 0;
+        while i < inputs {
+            if i != 0 { x = obj_b(44); }
+            x = obj_num(get(row+SP_MASKS+i));
+            i = i+1;
+        }
+        x = obj_b(93);
+    }
     x = image_text(TXT_X64_EVIDENCE);
     x = image_text(TXT_RESULT_END);
     return x;

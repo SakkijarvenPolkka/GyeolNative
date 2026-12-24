@@ -87,7 +87,8 @@ fn read_formals(base:i64,id:i64)->i64 {
     while more {
         let param:i64 = here();
         if id == 0 && count == 4 { return fail_at(308, get(base)); }
-        if !take(1) || !take(58) { return missing(); }
+        let named:i64 = typed_name();
+        if named < 0 { return named; }
         let start:i64 = here();
         var ty:i64 = 0;
         if get(base+15) == 0 {
@@ -194,6 +195,7 @@ fn collect() -> i64 {
             let accepted:i64 = tail_signature(id,tail_site,contract);
             if accepted < 0 { return accepted; }
         }
+        if kind() == 61 { return syntax_help(201,here(),606); }
         if !take(123) { return missing(); }
         if kernel_mode(here()) != 0 || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
             let registered:i64 = module_kernel(id);
@@ -207,12 +209,22 @@ fn collect() -> i64 {
         if contract != 0 && get(C_UNIT_COUNT) != 0 && source_index(pos(contract)) != source_index(pos(name)) {
             return fail_at(316, contract);
         }
-        var level: i64 = 1;
-        while level != 0 {
+        // Link matching braces without a recursive parser stack. Use
+        // the opening brace as the parent link until it is closed.
+        var open:i64 = here()-1;
+        _ = put(auxiliary(open),0);
+        while open != 0 {
             if kind() == 0 { return missing(); }
-            if kind() == 123 { level = level + 1; }
-            if kind() == 125 { level = level - 1; }
-            if level > 48 { return fail_at(402, here()); }
+            if kind() == 123 {
+                _ = put(auxiliary(here()),open);
+                open = here();
+            }
+            if kind() == 125 {
+                let parent:i64 = get(auxiliary(open));
+                _ = put(auxiliary(open),here());
+                _ = put(auxiliary(here()),open);
+                open = parent;
+            }
             _ = advance();
         }
         _ = put(base + 23, here() - 1);
@@ -234,9 +246,10 @@ fn collect() -> i64 {
 // one-based callee plus a link to the preceding call in the same body.
 // Recording an already validated site is idempotent across layout retries.
 fn record_call(target:i64, name:i64)->i64 {
-    // A user call can allocate text transitively. Argument checks also
-    // record any write through a borrowed descriptor.
-    _ = possible_text();
+    // The first layout is conservative. Later walks know the transitive
+    // effects of every body, including forward and mutually recursive calls.
+    // Argument evaluation and writes via borrowed owners have their own facts.
+    if get(C_GRAPH_READY) == 0 || get(signature(target)+FN_TEXT) != 0 { _ = possible_text(); }
     let at:i64 = auxiliary(name);
     if get(at) != 0 { return 0; }
     let caller:i64 = signature(get(C_ACTIVE_FN));
@@ -245,47 +258,107 @@ fn record_call(target:i64, name:i64)->i64 {
     return put(signature(target) + 17, 1);
 }
 
-// Iterative DFS consumes no native frames per graph level. Propagate a
-// height over the acyclic suffixes as well. Very deep DAGs need the same
-// checked RSP floor as cycles, even if no edge points back to an ancestor.
-fn needs_guard(root:i64)->bool {
-    var base:i64 = root;
-    while base != 0 {
-        if get(base + 18) == 0 {
-            _ = put(base + 18, 1);
-            _ = put(base + 19, get(base + 16));
-            _ = put(base + 21, 1);
-        }
-        let edge:i64 = get(base + 19);
-        if edge == 0 {
-            _ = put(base + 18, 2);
-            base = get(base + 20);
-        } else {
-            let link:i64 = get(auxiliary(edge)) - 1;
-            let child:i64 = signature(link % N_FUNCTIONS);
-            let color:i64 = get(child + 18);
-            if color == 1 && (base != child || get(tail_info(link % N_FUNCTIONS)) == 0) { return true; }
-            if color == 0 {
-                _ = put(child + 20, base);
-                base = child;
-            } else {
-                var height:i64 = 0;
-                if child != base { height = get(child + 21)+1; }
-                if height > 256 { return true; }
-                if height > get(base + 21) { _ = put(base + 21, height); }
-                _ = put(base + 19, link / N_FUNCTIONS);
+// The two queues reuse the scratch column of the reverse call index.
+// Propagate each effect once per edge. Frames include all callers because
+// activation walks a chain of links stored in the parent extension.
+const FN_INCOMING = 18;
+const FN_DEPTH = 19;
+const FN_TEXT = 20;
+const FN_FRAME = 21;
+const SHALLOW_FRAMES = 256;
+
+fn enqueue_call(id:i64,tail:i64)->i64 {
+    _ = put(reverse_entry(tail)+3,id);
+    return tail+1;
+}
+fn inherit_call_fact(column:i64)->i64 {
+    var first:i64 = 0;
+    var last:i64 = 0;
+    var id:i64 = 0;
+    while id < get(C_FUNCTION_COUNT) {
+        if get(signature(id)+column) != 0 { last = enqueue_call(id,last); }
+        id = id+1;
+    }
+    while first < last {
+        id = get(reverse_entry(first)+3);
+        first = first+1;
+        var site:i64 = get(reverse_entry(id));
+        while site != 0 {
+            let link:i64 = get(auxiliary(site+1))-1;
+            let caller:i64 = link % N_FUNCTIONS;
+            let fact:i64 = signature(caller)+column;
+            if get(fact) == 0 {
+                _ = put(fact,1);
+                last = enqueue_call(caller,last);
             }
+            site = link / N_FUNCTIONS;
         }
     }
-    return false;
+    return last;
 }
 
-fn guarded_graph() -> bool {
-    var id: i64 = 0;
-    while id < get(C_FUNCTION_COUNT) {
+// Remove zero-indegree vertices in order of increasing maximum depth.
+// A vertex left over is on a cycle or reachable from one. A checked
+// self tail transfer reuses the current activation and adds no edge.
+fn frame_edge(id:i64,dest:i64)->bool {
+    return id != dest || get(tail_info(id)) == 0;
+}
+fn call_graph()->i64 {
+    if reverse_calls(-1) < 0 { return fault(501,0); }
+    var id:i64 = 0;
+    let count:i64 = get(C_FUNCTION_COUNT);
+    while id < count {
         let base:i64 = signature(id);
-        if get(base + 18) == 0 && needs_guard(base) { return true; }
-        id = id + 1;
+        _ = put(base+FN_TEXT,get(life_stats(id)+3));
+        _ = put(base+FN_DEPTH,1);
+        var incoming:i64 = 0;
+        var site:i64 = get(reverse_entry(id));
+        while site != 0 {
+            let link:i64 = get(auxiliary(site+1))-1;
+            if frame_edge(id,link % N_FUNCTIONS) { incoming = incoming+1; }
+            site = link / N_FUNCTIONS;
+        }
+        _ = put(base+FN_INCOMING,incoming);
+        id = id+1;
     }
-    return false;
+    _ = inherit_call_fact(FN_TEXT);
+    var first:i64 = 0;
+    var last:i64 = 0;
+    id = 0;
+    while id < count {
+        if get(signature(id)+FN_INCOMING) == 0 { last = enqueue_call(id,last); }
+        id = id+1;
+    }
+    var state:i64 = 1;
+    while first < last {
+        id = get(reverse_entry(first)+3);
+        first = first+1;
+        let base:i64 = signature(id);
+        let depth:i64 = get(base+FN_DEPTH);
+        if depth > SHALLOW_FRAMES { state = 2; }
+        var site:i64 = get(base+16);
+        while site != 0 {
+            let link:i64 = get(auxiliary(site))-1;
+            let dest:i64 = link % N_FUNCTIONS;
+            if frame_edge(id,dest) {
+                let next:i64 = signature(dest);
+                if get(next+FN_DEPTH) <= depth { _ = put(next+FN_DEPTH,depth+1); }
+                let n:i64 = get(next+FN_INCOMING)-1;
+                _ = put(next+FN_INCOMING,n);
+                if n == 0 { last = enqueue_call(dest,last); }
+            }
+            site = link / N_FUNCTIONS;
+        }
+    }
+    if last != count { state = 2; }
+    _ = put(C_GRAPH_READY,state);
+    return 0;
+}
+
+// The whole module keeps its call-site stack checks. Restrict frame
+// substitution on paths that can approach the checked stack floor.
+fn shallow_caller()->bool {
+    if get(C_STACK_GUARD) == 0 { return true; }
+    let base:i64 = signature(get(C_ACTIVE_FN));
+    return get(C_HOST_KIND) == 0 && get(base+FN_INCOMING) == 0 && get(base+FN_DEPTH) < SHALLOW_FRAMES;
 }

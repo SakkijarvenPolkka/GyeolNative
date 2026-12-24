@@ -21,7 +21,7 @@ MIN_ROW={
     'IR_ANALYSIS':8,'IR_SPANS':4,'IR_DEBUG':16,'OWNER_TYPES':4,
     'LIFETIME_FNS':4,'TAIL_FUNCTIONS':2,'IR_BINDINGS':8,'IR_GPR':4,'IR_XMM':4,
     'KERNEL_NAMES':2,'KERNEL_STATE':10,'KERNEL_DECLS':128,'EXPORTS':1,'SECTION':1,
-    'SPEC_TEMP':8,'SPEC_NODES':8,'SPEC_OUTPUTS':10,'BUFFER_OPS':7,'DECODED':7
+    'INLINE_VALUES':1,'POLYNOMIAL':5,'SPEC_TEMP':8,'SPEC_NODES':8,'SPEC_OUTPUTS':10,'BUFFER_OPS':7,'DECODED':7
 }
 PER_FUNCTION=('METADATA','REVERSE_EDGES','MACHINE_RANGES','IR_INLINE',
               'IR_DEBUG','LIFETIME_FNS','KERNEL_METRICS','TAIL_FUNCTIONS','KERNEL_DECLS','EXPORTS')
@@ -62,7 +62,7 @@ def consumers(f):
     for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192).items():
         if f['N_'+name]!=rows: raise ValueError('image workspace '+name)
     if f['N_SECTION']<1048576: raise ValueError('kernel image too short')
-    if (f['N_SPEC_TEMP']<65 or f['N_SPEC_NODES']<4096 or f['N_SPEC_OUTPUTS']<40 or
+    if (f['N_POLYNOMIAL']<256 or f['N_INLINE_VALUES']<64 or f['N_SPEC_TEMP']<65 or f['N_SPEC_NODES']<4096 or f['N_SPEC_OUTPUTS']<40 or
         f['N_DECODED']<max(32768,3*f['N_BUFFER_OPS']+32)):
         raise ValueError('short arithmetic proof workspace')
     for group in ('NAME NAME_SIZE','MODULE MODULE_SIZE','ID ID_SIZE','INTENT INTENT_SIZE',

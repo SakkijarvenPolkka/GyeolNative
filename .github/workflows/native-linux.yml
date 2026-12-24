@@ -1,7 +1,7 @@
-name: Gyeol native Linux x64
+name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview30-native]
+    branches: [native-next, preview31-native]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,21 +54,21 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Bootstrap Preview 30 from both released Preview 29 binaries
+      - name: Bootstrap Preview 31 from both released Preview 30 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.29-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.30-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/$rel.zip" -o "$t/prev.zip"
-          echo '7c9276a58770a58fd859b9607e96f9521a8c0f2d3ec2f0e18e0e486712868669  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev/$rel.zip" -o "$t/prev.zip"
+          echo '74eb00a6b8d6b93a72524140fadf00e760ac74e56fdeb1f8c26cfe139b7bc516  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '5eebea7494208934b1a3723a6a47105de48949f1f6367b07d05d08228aabd6eb  build/prev' | sha256sum --check
-          echo 'c8e796705f5488e0fcb645d489f22aa24d6cde3a9f9aec8a1b346150b7326044  build/prev-seed' | sha256sum --check
+          echo '69fd3efd3cf183f2587182e26d452143804003762340e40e3fcc45c574c7dc7a  build/prev' | sha256sum --check
+          echo '3ca541c7c60e6c952837dbcdbc2ae369aa6709044142bc128f2609c11166a2cb  build/prev-seed' | sha256sum --check
           # Each released issuer reaches its fixed point on its first build.
           env -i build/prev rebuild -o build/gyeol-linux-x64
           env -i build/gyeol-linux-x64 rebuild -o "$t/full2"
@@ -83,6 +83,19 @@ jobs:
           env -i "$t/stack" rebuild -o "$t/optimized"
           cmp "$t/optimized" build/gyeol-linux-x64
           sha256sum build/prev build/prev-seed build/first "$t/stack" "$t/optimized" "$t/full2"
+      - name: Verify migration using the pinned historical compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          rel=Gyeol-0.2.0-preview.29-dev-linux-x64
+          t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.29-dev/$rel.zip" -o "$t/prev.zip"
+          echo '7c9276a58770a58fd859b9607e96f9521a8c0f2d3ec2f0e18e0e486712868669  '"$t/prev.zip" | sha256sum --check
+          unzip -q "$t/prev.zip" -d "$t"
+          install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/history-compiler
+          echo '5eebea7494208934b1a3723a6a47105de48949f1f6367b07d05d08228aabd6eb  build/history-compiler' | sha256sum --check
+          python3 -I -B -S tests/migration.py --previous build/history-compiler
       - name: Rebuild from the Gyeol seed using only text inputs and an empty environment
         shell: bash
         run: |
@@ -146,7 +159,7 @@ jobs:
         run: |
           tools="$GITHUB_WORKSPACE/controls/native"
           mkdir -p "$tools/build"
-          install -m 755 build/prev "$tools/build/gyeol-linux-x64"
+          install -m 755 build/history-compiler "$tools/build/gyeol-linux-x64"
           cd "$tools"
           python3 -I -B -S tests/targets.py --stable "$GITHUB_WORKSPACE/stable/native/build/gyeol-linux-x64"
           python3 -I -B -S tests/targets.py --previous "$GITHUB_WORKSPACE/previous/native/build/gyeol-linux-x64"
@@ -162,3 +175,49 @@ jobs:
         run: python3 -I -B -S bench/cursors.py --previous "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" --repeat 21
       - name: Measure native SIMD against a separate independent reference
         run: python3 -I -B -S bench/feedback.py --cpp --repeat 21
+
+  windows:
+    name: Native Windows x64 bootstrap and execution
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: native
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the previous Windows archive, seed and compiler
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $rel = 'Gyeol-0.2.0-preview.30-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.30-dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'prev.zip'
+          curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
+          function Confirm-FileHash($Path, $Expected) {
+            if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) { throw "Hash mismatch for $Path" }
+          }
+          Confirm-FileHash $archive 'cfdca28e4ce8ab82a3ffb1b8ff27c07f2c8eb801aaec874d5fdc4f84073658d5'
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $old = Join-Path $env:RUNNER_TEMP "$rel/native/build"
+          Confirm-FileHash "$old/gyeol.exe" '5b229321daa5959b26c4108cd7a41bea9d3db338163c3c58e1425296590d3b53'
+          Confirm-FileHash "$old/gyeol-seed.exe" '97bcd88d7bfe241ca368bd9b2c7d4584947d8ff7dead2eec44f09433ca7a0120'
+          New-Item -ItemType Directory -Path build | Out-Null
+          & "$old/gyeol.exe" rebuild -o build/gyeol.exe
+          & "$old/gyeol-seed.exe" rebuild-seed -o build/gyeol-seed.exe
+          & ./build/gyeol.exe rebuild -o build/repeat.exe
+          & ./build/gyeol-seed.exe rebuild-seed -o build/repeat-seed.exe
+          & ./build/gyeol-seed.exe rebuild -o build/stack.exe
+          & ./build/stack.exe rebuild -o build/optimized.exe
+          $compiler = (Get-FileHash build/gyeol.exe).Hash
+          Confirm-FileHash build/repeat.exe $compiler
+          Confirm-FileHash build/optimized.exe $compiler
+          Confirm-FileHash build/repeat-seed.exe (Get-FileHash build/gyeol-seed.exe).Hash
+          Copy-Item "$old/gyeol.exe" build/previous.exe
+      - name: Run the Windows suite and compare the ELF and PE outputs
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B -S tests/run.py --peer build/previous.exe
+          python -I -B -S bootstrap/portable.py

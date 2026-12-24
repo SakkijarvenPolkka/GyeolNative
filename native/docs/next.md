@@ -1,4 +1,4 @@
-# Work after Preview 30
+# Work after Preview 31
 
 Build the same small public program for a hosted process and for an
 environment with no OS services. Document who supplies the entry point,
@@ -16,6 +16,8 @@ stack, memory and exit. Test the bytes in an independent CPU implementation.
    both architectures. Report which targets support which operations.
 
 Keep the [bootstrap transition](selfhost.md#release-transition-policy)
-and the [proof boundary](memory.md) reproducible. In any model trial
-hold the prompt, model, accepted behavior and retry budget constant.
-Report token counts only for fields supplied by the measurement system.
+and the [proof boundary](memory.md) reproducible. Repeat
+[the paired trial](changes.md#model-trial) with a stronger model and
+unseen tasks. Match the prompt, acceptance tests and retry budget.
+Record reasoning usage only when the model service reports it. Separate
+the effects of the compiler, guide and prompt from the language change.

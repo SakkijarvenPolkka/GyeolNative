@@ -1,33 +1,76 @@
 // Statements and blocks return 1 if every path exits the block, 0 if control can
 // fall through, or a negative source diagnostic. The host validates all
 // code positions before patching a relative branch in the current slot.
-fn conditional() -> i64 {
-    let first: i64 = here();
-    let test: i64 = checked_operand(2,0,0);
-    if test < 0 { return test; }
-    let decision:i64 = ir_test(first);
-    let otherwise: i64 = x64_test_branch(4);
-    let yes: i64 = block();
-    if yes < 0 { return yes; }
-    if !take(304) {
-        _ = ir_join(decision,0,yes);
-        _ = fix(otherwise, pc());
-        return 0;
+// An else block containing exactly one conditional introduces no
+// names. Follow such arms iteratively. A sibling statement or local
+// declaration requires the ordinary lexical block with its own scope.
+fn chained_condition()->bool {
+    let wrapper:i64 = here();
+    if kind() != 123 || tk(wrapper+1) != 303 { return false; }
+    let stop:i64 = get(auxiliary(wrapper));
+    var p:i64 = wrapper+2;
+    while p < stop && tk(p) != 123 { p = p+1; }
+    if p >= stop { return false; }
+    p = get(auxiliary(p))+1;
+    if p < stop && tk(p) == 304 && tk(p+1) == 123 {
+        p = get(auxiliary(p+1))+1;
     }
-    let yes_end:i64 = ir_else(decision,yes);
-    var done: i64 = 0;
-    if yes == 0 { done = x64_branch(-1); }
-    _ = fix(otherwise, pc());
-    let no:i64 = block();
-    if no < 0 { return no; }
-    _ = ir_join(0,yes_end,no);
-    if yes == 0 { _ = fix(done, pc()); }
-    if yes == 1 && no == 1 { return 1; }
-    return 0;
+    return p == stop;
+}
+fn conditional()->i64 {
+    var pending:i64 = 0;
+    var returns:i64 = 0;
+    var more:bool = true;
+    while more {
+        let first:i64 = here();
+        let test:i64 = checked_operand(2,0,0);
+        if test < 0 { return test; }
+        let decision:i64 = ir_test(first);
+        let otherwise:i64 = x64_test_branch(4);
+        let yes:i64 = block();
+        if yes < 0 { return yes; }
+        more = false;
+        if take(304) {
+            let yes_end:i64 = ir_else(decision,yes);
+            var done:i64 = 0;
+            if yes == 0 { done = x64_branch(-1); }
+            _ = fix(otherwise,pc());
+            if kind() == 303 { return syntax_help(201,here(),604); }
+            if chained_condition() {
+                // The two keywords carry the same continuation that
+                // would otherwise be live across a recursive call.
+                _ = put(auxiliary(here()-1),done);
+                _ = put(auxiliary(here()+1),yes_end);
+                pending = pending+1;
+                _ = put(C_TOKEN_CURSOR,here()+2);
+                more = true;
+            } else {
+                let no:i64 = block();
+                if no < 0 { return no; }
+                _ = ir_join(0,yes_end,no);
+                if yes == 0 { _ = fix(done,pc()); }
+                if yes == 1 && no == 1 { returns = 1; }
+            }
+        } else {
+            _ = ir_join(decision,0,yes);
+            _ = fix(otherwise,pc());
+        }
+    }
+    while pending > 0 {
+        if kind() != 125 { return missing(); }
+        let wrapper:i64 = get(auxiliary(here()));
+        let done:i64 = get(auxiliary(wrapper-1));
+        _ = advance();
+        _ = ir_join(0,get(auxiliary(wrapper+1)),returns);
+        if done != 0 {
+            _ = fix(done,pc());
+            returns = 0;
+        }
+        pending = pending-1;
+    }
+    return returns;
 }
 
-// The ordinary path evaluates the complete condition. Only a previously
-// checked, effect-free predicate can be absorbed by a loop schedule.
 fn loop_block() -> i64 {
     let start:i64 = here();
     let result:i64 = emit_schedule(start);
@@ -75,7 +118,7 @@ fn declaration(mutable: i64) -> i64 {
     if ty == 0 { ty = value; }
     if mutable != 0 && word_table(ty) { return fail_at(304,name); }
     if !argument_fits(ty,value) { return mismatch(first, ty, value, 0); }
-    if !take(59) { return missing(); }
+    if !take(59) { return syntax_help(201,here(),608); }
     let slot: i64 = bind_local(name,ty,mutable,true);
     if slot < 0 { return slot; }
     _ = ir_bind(slot,name,mutable);
@@ -101,11 +144,17 @@ fn assignment() -> i64 {
             if value == 0 { return fail_at(317,name+2); }
             if byte_slice(value) && get(C_FRESH_VIEW) != 0 { _ = view_rewind(0); }
             _ = put(C_FRESH_VIEW,0);
-            if !take(59) { return missing(); }
+            if !take(59) { return syntax_help(201,here(),608); }
             return 0;
         }
         if lookup_constant(name) >= 0 { return fail_at(304, name); }
         return fail_at(303, name);
+    }
+    if compound_at(name+1) {
+        if get(binding(slot)+1) == K_VEC && tk(name+1) == 43 {
+            return compound_help(201,name+1,601);
+        }
+        return compound_help(201,name+1,600);
     }
     if collection_owner(get(binding(slot)+1)) {
         _ = ir_effect(name);
@@ -142,7 +191,7 @@ fn assignment() -> i64 {
     _ = put(C_REPLACE_SITE, 0);
     _ = put(C_VECTOR_ASSIGNMENT, 0);
     if value < 0 { return value; }
-    if !take(59) { return missing(); }
+    if !take(59) { return syntax_help(201,here(),608); }
     _ = ir_store(slot,name);
     if get(C_STORED_DIRECT) == 1 {
         _ = put(C_STORED_DIRECT, 0);
@@ -171,7 +220,7 @@ fn return_value()->i64 {
         if ty == 0 { return fail_at(317,first); }
         return mismatch(first,want,ty,0);
     }
-    if !take(59) { return missing(); }
+    if !take(59) { return syntax_help(201,here(),608); }
     _ = ir_return(first,ty);
     if get(C_TAIL_ENABLED) != 0 {
         _ = put(C_TAIL_PENDING,0);
@@ -213,13 +262,16 @@ fn statement() -> i64 {
         if next == 40 || (next == 46 && tk(name+3) == 40) { _ = ir_effect(name); }
         if next == 46 && tk(name + 3) == 40 { return qualified(0, 1); }
         if next == 40 { return call_statement(name); }
-        return assignment();
+        let status:i64 = assignment();
+        _ = put(C_EDIT_SLOT,0);
+        return status;
     }
     if take(306) { return return_value(); }
     return fail_at(203, here());
 }
 
 fn block() -> i64 {
+    if get(C_BLOCK_DEPTH) >= 48 { return fail_at(402,here()); }
     if !take(123) { return missing(); }
     let saved: i64 = get(C_ACTIVE_LOCALS);
     let old_floor:i64 = get(C_SCOPE_FLOOR);
@@ -269,9 +321,19 @@ fn block_contents()->i64 {
 // arguments are above this frame, outside the service's home area.
 fn app_workspace(name:i64)->i64 {
     if get(C_STACK_GUARD) == 0 || get(C_HOST_KIND) != 0 { return word_workspace(); }
+    if get(C_FRAMES_READY) != 0 && get(signature(get(C_ACTIVE_FN))+FN_FRAME) == 0 { return 0; }
+    // Every non-entry caller on this path owns a link. A sibling
+    // at the same depth can reuse its payload without a service call.
+    var ready:i64 = 0;
+    if get(C_ACTIVE_FN) != 0 {
+        _ = x64_mem(139,11,4,K_CALLER_HOME+K_RECORD_AREA);
+        _ = x64_address(KEY_ld,0,11,-8,true);
+        ready = x64_test_branch(5);
+    }
     _ = x64_address(KEY_lea,1,4,K_CALLER_HOME+K_RECORD_AREA,false);
     _ = x64_lit(2,(K_FRAME_WORDS+1)*8);
     _ = service_invoke(K_ACTIVATION,name);
+    if ready != 0 { _ = fix(ready,pc()); }
     return x64_mem(137,0,4,K_RECORD_AREA);
 }
 
@@ -344,6 +406,7 @@ fn generate_pass(expand:i64)->i64 {
     _ = ir_pass(expand);
     let result:i64 = generate_body(expand);
     _ = put(C_IR_MODE,0);
+    if result == 0 && expand == 0 && get(C_GRAPH_READY) == 0 { return call_graph(); }
     return result;
 }
 
@@ -375,6 +438,12 @@ fn generate_body(expand: i64) -> i64 {
         if expand == 0 && get(C_QUERY_MODE) != 0 {
             _ = put(ir_metrics(id)+IR_VALIDATION_PEAK,frame_used());
         }
+        if get(C_FRAMES_READY) == 0 {
+            _ = put(signature(id)+FN_FRAME,frame_used());
+        } else {
+            // A speculative rewrite must never use an omitted extension.
+            if frame_used() != 0 && get(signature(id)+FN_FRAME) == 0 { return fail_at(405,get(signature(id))); }
+        }
         _ = ir_end(id);
         id = id + 1;
     }
@@ -391,8 +460,8 @@ fn parse_program() -> i64 {
     if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
     let format:i64 = gir_format();
     var first:i64 = 4;
-    if format == 1 && get(C_HOST_KIND) == 0 {
-        first = gir_entry();
+    if format != 0 && get(C_HOST_KIND) == 0 {
+        first = gir_entry(format);
         if first < 0 { return first; }
         if get(C_GIR_INPUT_END) != 0 {
             let checked:i64 = gy_module();
@@ -432,21 +501,20 @@ fn gy_module()->i64 {
     if status < 0 { return status; }
     status = install_lifetimes();
     if status < 0 { return status; }
-    var expand: bool = false;
-    if guarded_graph() {
-        // The validation pass is never published for a cyclic or deep program.
-        // Guard every user call, even nonrecursive callees at the limit.
-        // Avoid inlining in this mode: the exact depth must not depend on
-        // the selected compiler profile. Never fall back to unguarded code.
-        _ = put(C_STACK_GUARD, 1);
+    if get(C_GRAPH_READY) == 2 {
+        // Validate the guarded image before any substitutions. Capacity
+        // fallback always regenerates with the very same stack checks.
+        _ = put(C_STACK_GUARD,1);
         if get(C_HOST_KIND) == 0 && get(C_HAS_FRAME_STORAGE) != 0 {
             _ = put(C_IMAGE_LAYOUT,2);
+            _ = inherit_call_fact(FN_FRAME);
+            _ = put(C_FRAMES_READY,1);
         }
         status = generate(0);
         if status < 0 { return status; }
-    } else {
-        if enable_leaf() { expand = mark_leaves(); }
     }
+    var expand:bool = false;
+    if enable_leaf() && (get(C_STACK_GUARD) == 0 || get(C_HOST_KIND) == 0) { expand = mark_leaves(); }
     if expand || get(C_WANT_OPTIMIZE) != 0 {
         status = generate(1);
         if status < 0 && ((-status) % 1000 == 405 || (-status) % 1000 == 402) {

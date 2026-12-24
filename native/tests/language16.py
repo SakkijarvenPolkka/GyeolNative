@@ -72,7 +72,11 @@ with TemporaryDirectory(dir=root/'build',prefix='language16-') as folder:
     for x in range(1,5):
         case('fn main(x:i64)->i64{if x==1{return 10;}else { if x==2{return 20;}else { if x==3{return 30;}else{return 40;} } }}',
              str(x*10)+'\n',[x])
-    reject('fn main()->i64{'+('if true{return 0;}else {'*55)+'return 5;'+'}'*56,'S402')
+    # A chain has no live enclosing scopes. One sibling statement in
+    # each outer else block turns this into actual lexical nesting.
+    chain='if true{return 0;}else {'
+    case('fn main()->i64{'+chain*55+'return 5;'+'}'*56,'0\n')
+    reject('fn main()->i64{var x=0;'+(chain+'x=x+1;')*55+'return x;'+'}'*56,'S402')
     for c in ('A','결','🌱','ᄀ','\u10ff','\U0010ffff'):
         case("const C='"+c+"';fn main()->i64{let a=['"+c+"',C];return a[1];}",str(ord(c))+'\n')
     for c,v in [(r'\n',10),(r'\t',9),(r'\r',13),(r'\0',0),(r'\\',92),(r"\'",39),(r'\"',34)]:
@@ -107,6 +111,26 @@ with TemporaryDirectory(dir=root/'build',prefix='language16-') as folder:
     case('fn mark(n:i64)->i64{print(n);return n;} @tailrec fn f(n:i64,x:i64)->i64{if n==0{return x;}return f(mark(n-1),mark(x+10));}fn main()->i64 { return f(2,0); }','1\n10\n0\n20\n20\n')
     case('@tailrec fn count(n:i64,i:i64)->i64{if n<=0{return i;}return count(n-1,i+byte_len(int_text(n)));} fn main()->i64 { return count(3000000,0); }',str(total+6)+'\n')
     case('@tailrec fn count(n:i64,i:i64)->i64{if n==0{return i;}vec a:i64;vec_push(a,n);return count(n-1,i+a[0]);} fn main()->i64 { return count(1000000,0); }','500000500000\n')
+    case("""@tailrec fn search(v:vec[i64],a:i64,h:i64,x:i64)->i64 {
+        if a>=h {return -1;} let m=(a+h)/2;
+        if v[m]==x {return m;}
+        if v[m]<x {return search(v,m+1,h,x);}
+        return search(v,a,m,x);
+    }
+    @tailrec fn relay(v:vec[i64],m:map[str,i64],s:str,b:[]u8,n:i64)->i64 {
+        if n==0 {return search(v,0,vec_len(v),m[s])+b[0];}
+        let t=str_slice(s,0,1);assert(t=="결");
+        return relay(v,m,s,b,n-1);
+    }
+    fn main()->i64 {
+        vec v:i64;for i in 0..100 {vec_push(v,i*3);}
+        map t:str,i64;t["결🌱"]=120;let b=bytes(1);b[0]=2;
+        return relay(v,t,"결🌱",b,100000);
+    }""","42\n")
+    for head,arg in [('v:vec[i64],w:vec[i64]','w,v'),('v:mut vec[i64]','v'),
+                     ('v:[]mut u8','v'),('v:[]u8','byte_slice(v,0,0)'),
+                     ('v:str','str_concat(v,"x")'),('v:str','"v"')]:
+        reject('@tailrec fn f('+head+',n:i64)->i64{if n==0{return 0;}return f('+arg+',n-1);}fn main()->unit{}','S340')
     for expr in ('f(n-1)+1','1+f(n-1)','-f(n-1)','f(f(n-1))','(f(n-1))*2'):
         reject('@tailrec fn f(n:i64)->i64{if n==0{return 0;}return '+expr+';}fn main()->i64{return f(10);}','S340')
     for bad in ('@tailrec fn main()->i64{return 42;}',

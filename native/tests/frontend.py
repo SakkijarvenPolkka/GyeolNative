@@ -29,7 +29,7 @@ def translate(text,linked=False):
     source=src.read_bytes()
     for a,b in re.findall(rb'^at 1 (\d+) (\d+)$',raw,re.M):
         token=source[int(a):int(b)]
-        if not re.fullmatch(rb'[A-Za-z_]\w*|[0-9]+|[<>!=]=|&&|\|\||[-+*/%<>!}]',token): raise AssertionError((a,b,token))
+        if not re.fullmatch(rb'[A-Za-z_]\w*|[0-9]+|[<>!=]=|&&|\|\||>>>|<<|>>|[-+*/%<>!}~&|^]',token): raise AssertionError((a,b,token))
     check(bool(source),len(source))
     again=invoke(cmd,work,2)
     check(not again.stdout and again.stderr.splitlines()==[b'destination exists'] and dest.read_bytes()==raw,'exclusive output')
@@ -159,6 +159,46 @@ fn main(x){
     exe=lower('fn main(x){var y=2;'+'if x{'*600+'y=7;'+'}'*600+'return y;}')
     for x in (0,1):result(exe,x,7 if x else 2)
 
+def ranges_and_bits():
+    # Mutating the upper-bound variable cannot change a counted loop.
+    # Reusing the name after a loop cannot refer to the old induction value.
+    exe=lower("""fn main(n) {var limit=n;var s=0;
+        for i in -1..limit {
+            limit=0;
+            for j in i..n {s=s+(i^j);}
+        }
+        for i in 9..4 {return 0/0;}
+        let i=5;
+        return s+i;
+    }""")
+    for n in (-2,-1,0,1,8,27):
+        result(exe,n,5+sum(i^j for i in range(-1,n) for j in range(i,n)))
+    exe=lower('fn main(n){for k in (n>1 && n<9)..(n>4 || 0/0){return k;}return -1;}')
+    result(exe,6,-1)
+    result(exe,10,0)
+    exe=lower('fn main(x){for i in 9223372036854775806..9223372036854775807{return i-x;}return 0;}')
+    result(exe,9223372036854775764,42)
+    exe=lower('fn main(x){return x | 1;}')
+    result(exe,42,43)
+    expr='~x & 255 | x << 1 + 2 ^ (x >>> -1) + (x >> 66)'
+    exe=lower('fn main(x){return '+expr+';}')
+    for x in (-2**63,-7,-1,0,1,41,2**63-1):
+        result(exe,x,bounded(~x&255 | x<<3 ^ ((x<0)+(x>>2))))
+    text='fn mix(a:0..31,b:0..31) @spec (a|b)^(a&b) {return a^b;}fn main(x){return mix(x,15);}'
+    src=translate(text,True)
+    exe=work/('bits'+suffix)
+    invoke([cc,'build',src,'-o',exe],work)
+    for x in (0,7,15,28,31):result(exe,x,x^15)
+    wrong=translate(text.replace('return a^b','return a|b'),True)
+    info=json.loads(invoke([cc,'check',wrong,'--json'],work,1).stdout)
+    check(info['code']=='S324' and info['contractFailure']['inputs']==[1,1],info)
+    reject('fn main(n){for i in 0..n {i=1;}return n;}','i')
+    reject('fn main(n){for i in 0..n {}return i;}','i')
+    reject('fn main(n){for n in 0..4 {}return n;}','n')
+    reject('fn main(n){for i in 0 {return i;}return n;}','{')
+    reject('fn main(n){return n>>>;}',';')
+    reject('fn main(n){return n~4;}','~')
+
 def linked_contract():
     source=(root/'examples/contrast.txt').read_text('ascii')
     entry=translate(source,True)
@@ -180,14 +220,61 @@ def linked_contract():
         out=work/('distance.'+mode)
         invoke([cc,mode,entry,'-o',out],work)
         check((body if mode=='object' else b'distance') in out.read_bytes(),mode)
-    # Numeric GIB1 cannot represent symbolic definitions. Never strip them.
-    out=work/'dropped.gib'
-    invoke([cc,'ir-pack',entry,'-o',out],work,1)
-    check(not out.exists(),out)
+    # Transport the entire entry through LF/CRLF conversion, including
+    # the multi-line source map payload. The names are in the binary
+    # stream and must resolve anew, even if declarations are reordered.
+    raw=entry.read_bytes()
+    packed=work/'linked.gib'
+    invoke([cc,'ir-pack',entry,'-o',packed],work)
+    bundle=packed.read_bytes()
+    records=int.from_bytes(bundle[8:12],'little')
+    source_size=int.from_bytes(bundle[12:16],'little')
+    check(bundle[:8]==b'GIB1LINK' and len(bundle)==16+records+source_size,bundle[:16])
+    check(bundle[16+records:].startswith(b'//%gy1 '),records)
+    key=(-8).to_bytes(8,'little',signed=True)+b'distance'
+    check(key in bundle[16:16+records],key)
+    for i,converted in enumerate([raw.replace(b'\n',b'\r\n'),
+                                   raw.replace(b'end\n',b'end\r\n'),
+                                   b''.join(line.replace(b'\n',b'\r\n') if k%2 else line
+                                            for k,line in enumerate(raw.splitlines(True)))]):
+        alt=work/f'alt{i}.gir'
+        alt.write_bytes(converted)
+        bits=alt.with_suffix('.gib')
+        invoke([cc,'ir-pack',alt,'-o',bits],work)
+        check(bits.read_bytes()==bundle,i)
+    dumped=work/'linked-dump.gir'
+    invoke([cc,'ir-dump',packed,'-o',dumped],work)
+    check(dumped.read_bytes()==raw,'canonical linked GIR')
+    for target in ('windows-x64','linux-x64'):
+        out=work/('binary-'+target+suffix)
+        invoke([cc,'build',packed,'-o',out,'--target',target],work)
+        check(out.read_bytes()==(work/('distance-'+target+suffix)).read_bytes(),target)
+    for mode in ('object','header','proof'):
+        out=work/('linked.'+mode)
+        invoke([cc,mode,packed,'-o',out],work)
+        check(out.read_bytes()==(proof if mode=='proof' else work/('distance.'+mode)).read_bytes(),mode)
+    invalid=work/'invalid.gib'
+    # Truncated and overflowed lengths, an unbound name, invalid text,
+    # an incorrect implementation and an invalid source boundary.
+    changes=[(bundle[:-1],'S343'),(bundle+b'\n','S343'),
+             (bundle[:8]+b'\xff'*4+bundle[12:],'S343'),
+             (bundle.replace(key,(-(1<<63)).to_bytes(8,'little',signed=True)+b'distance',1),'S343'),
+             (bundle.replace(key,key[:-1]+b'x',1),'S349'),
+             (bundle.replace(b'arg0 - arg1',b'arg0 + arg1',1),'S324'),
+             (bundle.replace(b'//% 0 8',b'//% 0 0',1),'S342'),
+             (bundle[:-1]+b'\xff','S105')]
+    for bad,code in changes:
+        check(bad!=bundle,code)
+        invalid.write_bytes(bad)
+        for mode in ('build','ir-dump','proof'):
+            out=work/('bad-binary-'+mode+suffix)
+            info=json.loads(invoke([cc,mode,invalid,'-o',out],work,1).stdout)
+            check(info['code']==code and not out.exists(),(mode,info))
     for before,after,why in [('a - b','a + b','spec_mismatch'),('a: 0..255','a: -1..255','spec_budget')]:
         text='// 검증 🌱\n'+source.replace(before,after)
         dest=translate(text,True)
-        for mode in ('check','build','object','header','proof'):
+        dest.write_bytes(dest.read_bytes().replace(b'\n',b'\r\n'))
+        for mode in ('check','build','object','header','proof','ir-pack'):
             out=work/('bad-'+mode+suffix)
             cmd=[cc,mode,dest]+(['--json'] if mode=='check' else ['-o',out])
             info=json.loads(invoke(cmd,work,1).stdout)
@@ -254,7 +341,7 @@ fn shift(x:-10..10) @spec x-1 {return x+(-1);}"""
     # All writers must verify the entry, even if the definitions are sound.
     broken=work/'unreachable.gir'
     broken.write_bytes(dest.read_bytes().replace(b'ret i64',b'bad i64',1))
-    for mode in ('build','proof','object','header'):
+    for mode in ('build','proof','object','header','ir-pack'):
         out=work/('invalid-'+mode+suffix)
         info=json.loads(invoke([cc,mode,broken,'-o',out],work,1).stdout)
         check(info['code']=='S343' and not out.exists(),info)
@@ -276,6 +363,7 @@ fn main(x) {
 }
 fn twice(x) { return x * 2; }
 """
+    ranges_and_bits()
     linked_contract()
     control_flow()
     # Symbolic calls must be resolved by the Gyeol contract checker.
@@ -469,7 +557,7 @@ fn odd(n){ if n<1 {return 0;} return even(n-1); }''')
         ('fn main(x){if x {return 1;}else{return 2;}return 0;}','return'),
         ('fn main(x){if x {return 1;}else return 2;}','return'),
         ('fn main(x){return x&&;}',';'),
-        ('fn main(x){return x | 1;}','|'),
+        ('fn main(x){return x | | 1;}','|'),
         ('fn f(x:0..1){return x;}fn main(){return f(0);}','{'),
         ('fn main(x:0..1) @spec x {return x;}','main'),
         ('fn f(x) @spec x {return x;}fn main(){return 0;}','f'),

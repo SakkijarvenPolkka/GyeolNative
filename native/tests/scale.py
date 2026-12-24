@@ -216,7 +216,11 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
     x=(root/'examples/eight.gy').read_text('utf8')
     exe=build(x)
     output(exe,expected=[204])
-    raw=exe.read_bytes()
+    # Keep a real eight-argument call in addition to the pure example.
+    # An ordered assertion prevents substitution into the caller.
+    abi=build(x.replace('return a +','assert(a==1); return a +'))
+    output(abi,expected=[204])
+    raw=abi.read_bytes()
     for i in range(4):
         assert bytes.fromhex('48894424')+bytes([8*i]) in raw
         assert bytes.fromhex('488b8424')+struct.pack('<I',1120+8*i) in raw

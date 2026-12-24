@@ -74,6 +74,28 @@ with TemporaryDirectory(dir=root/'build') as folder:
     }
     fn main()->i64{vec v:i64;builder b;let n=recurse(v,b,90);assert(vec_len(v)==180);
         assert(v[0]==90 && v[179]==90);print(finish(b));return n;}""",[''.join(map(str,range(90,0,-1))),90])
+    # Saturate, clear, pop and reuse slots across several growth steps.
+    # A saved element has independent value semantics for both owners.
+    run("""struct Row { key:i64, value:i64 }
+    fn cycle(v:mut vec[Row],t:mut map[i64,Row],m:i64)->i64 {
+        vec_clear(v);map_clear(t);
+        for i in 0..m {vec_push(v,Row(i,1));t[i]=Row(i,2);}
+        let x=v[0];let y=t[0];let z=vec_pop(v);
+        vec_push(v,Row(-1,-2));
+        for i in 0..m {v[i]=Row(-i,3);t[i]=Row(-i,4);}
+        return x.value+y.value+z.key+z.value+v[0].value+t[0].value;
+    }
+    fn main()->i64 {
+        var n=0;
+        for pass in 0..13 {
+            vec v:Row;map t:i64,Row;
+            for j in 1..13 {let m=1<<j;assert(cycle(v,t,m)==m+10);n=n+1;}
+            let a=v[0];let b=t[0];
+            for k in 0..9000 {v[0]=Row(k,k);t[0]=Row(k,0-k);}
+            assert(a.value==3 && b.value==4);
+        }
+        return n;
+    }""",[156])
     # Save descriptor and key once. The RHS can change the address,
     # replace the record or delete the slot before the final store.
     for table,owner in [(False,'vec[Row]'),(True,'map[i64,Row]')]:

@@ -104,7 +104,7 @@ fn distance(a:i64,b:i64)->i64 {
 Give each `rangeN` once before `result` in `@spec`. Put the optional
 `@machine_contract` after it. Endpoints are inclusive
 signed i64 values. Scalar result formulas allow signed i64 constants.
-The product of the range widths may be at most 65,536. The compiler
+By default the range widths can multiply to at most 65,536. The compiler
 evaluates that exact Cartesian product by decoding the final x86-64 bytes.
 Reference intermediates and results must fit signed 64 bits. Overflow and
 division by zero reject the proof. This includes the minimum signed integer
@@ -125,6 +125,35 @@ Each physical instruction counts, including both parts of an extremum,
 guard branches, loop control and RET. The proof field `maxInstructions`
 records a declared limit. In the checked-fields mask its bit is 8
 (counting from zero). The earlier bits keep their meanings.
+
+## Polynomial scalar proofs
+
+[Weighted interpolation](../examples/polynomial.gy) checks two different
+integer implementations of a weighted sum. Insert `proof: poly` between
+the input ranges and `result` to select this profile. Both the reference
+and the independently decoded calculation must use only integer constants,
+inputs, addition, subtraction and multiplication. The verifier propagates
+signed intervals over the reference and rejects any intermediate whose
+bounds could overflow, even if cancellation would produce a safe result.
+Physical word arithmetic retains its wraparound semantics.
+
+For each input, derive a degree bound from both graphs. Addition and
+subtraction take the larger bound and multiplication adds bounds. Check
+consecutive integers from the low endpoint through degree plus one
+points, or the entire interval when shorter. The grid must fit 65,536
+tuples. A polynomial of degree d has zero forward difference of order
+d+1, also over the ring of words modulo 2⁶⁴. Thus d+1 consecutive zeros
+force the difference of the two answers to stay zero along that axis.
+Apply this argument once per axis to cover the input box. No inversion
+or probabilistic sampling is involved. For the example the grid is
+2 × 2 × 2 and the box is 65,536 × 65,536 × 257.
+
+The proof report gives the grid and the number of evaluated points.
+Ranges remain unchanged at every external entry. A mismatch reports an
+actual input. An unsupported instruction, an unsafe interval or an
+oversized grid rejects the artifact. See [the negative cases](../tests/scalar_contract.py).
+The proof applies to the bytes of the exported function. A caller that
+expands its operations is outside this byte range, like any other caller.
 
 ## Expression maps
 

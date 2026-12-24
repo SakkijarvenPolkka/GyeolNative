@@ -7,6 +7,7 @@
 // ordinary packed loop, never both. The vector field is reset per loop.
 const LOOP_VECTOR = 5;
 const LOOP_WRITTEN = 6;
+const LOOP_PAYLOAD = 7;
 fn alloc_slot(slot:i64)->i64 {
     return region_row(Region(A_IR_BINDINGS,N_IR_BINDINGS,W_IR_BINDINGS),slot);
 }
@@ -123,6 +124,7 @@ fn reset_allocation(slots:i64)->i64 {
         _ = put(base+4,0);
         _ = put(base+LOOP_VECTOR,0);
         _ = put(base+LOOP_WRITTEN,0);
+        _ = put(base+LOOP_PAYLOAD,0);
         i = i+1;
     }
     _ = alloc_clear(xmm_file());
@@ -145,7 +147,7 @@ fn weight_bindings(header:LoopHeader)->i64 {
     while i <= header.count {
         let ins:IRInst = ir_node(i);
         if ins.op == IR_BIND || ins.op == IR_STORE { _ = put(alloc_slot(ins.data)+LOOP_WRITTEN,1); }
-        if loop_word(ins.ty) || byte_slice(ins.ty) {
+        if loop_slot_type(ins.ty) {
             if ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE {
                 _ = weight_use(ins.data,scale,i);
             }
@@ -228,7 +230,7 @@ fn assign_value(id:i64,v:IRValue,loop:bool,allow:i64)->i64 {
     if loop && v.last > v.born { end = v.last; }
     let span:LiveSpan = LiveSpan(v.born,end,v.weight,ir_value(id)+IR_VALUE_PLACE);
     var r:i64 = -1;
-    if v.ty == K_F64 {
+    if v.ty == K_F64 && !loop {
         // XMM2..5 are volatile across calls.
         if v.last > v.born && get(ir_batch(v.last-1)+IR_BATCH_CALLS) > get(ir_batch(v.born)+IR_BATCH_CALLS) { return 0; }
         r = alloc_pick(xmm_file(),15 << 2,span);
@@ -243,20 +245,24 @@ fn assign_value(id:i64,v:IRValue,loop:bool,allow:i64)->i64 {
 // Allocate in birth order, then place evicted intervals. Each physical
 // spill word has one calendar entry, never a row in the saved instruction
 // stream. A negative active count denotes an explicit block function.
+fn loop_registers(active:i64)->i64 {
+    var mask:i64 = saved_registers() | (3 << 8);
+    var fixed:i64 = 0;
+    while fixed < active && fixed < 7 {
+        mask = mask & ~(1 << reg_home(fixed));
+        fixed = fixed+1;
+    }
+    return mask;
+}
 fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
     let loop:bool = active >= 0;
     var mask:i64 = saved_registers();
     var base:i64 = 64;
     var slots:i64 = stop-start+1;
     if loop {
-        mask = mask | (3 << 8);
+        mask = loop_registers(active);
         base = K_FRAME_TEMP_BASE;
         slots = (K_SAVED_RESULT-base)/8;
-        var fixed:i64 = 0;
-        while fixed < active && fixed < 7 {
-            mask = mask & ~(1 << reg_home(fixed));
-            fixed = fixed+1;
-        }
     } else {
         _ = alloc_clear(gpr_file());
         _ = alloc_clear(xmm_file());
@@ -276,7 +282,7 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
     while i > start {
         i = i-1;
         let v:IRValue = ir_value_info(i);
-        if v.fixed == 0 && v.place == 0 && (!loop || (loop_word(v.ty) && scheduled_result(ir_node(i).op))) {
+        if v.fixed == 0 && v.place == 0 && (!loop || (loop_scalar_type(v.ty) && scheduled_result(ir_node(i).op))) {
             if v.born < first || v.born > last || v.last < v.born { return -1; }
             let head:i64 = ir_batch(v.born)+IR_BATCH_HEAD;
             _ = put(ir_batch(i)+IR_BATCH_NEXT,get(head));
@@ -343,7 +349,7 @@ fn allocate_loop(header:LoopHeader)->bool {
         let q:IRInst = ir_node(i);
         let flags:i64 = ir_batch(i)+IR_BATCH_LIFT;
         _ = put(flags,0);
-        if loop_word(q.ty) || byte_slice(q.ty) {
+        if loop_slot_type(q.ty) {
             if q.op == IR_CONST { _ = ir_assign(i,IR_IMMEDIATE); }
             if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { _ = ir_assign(i,slot_place(q.data)); }
             if hoist_policy() && loop_invariant(i) {
@@ -361,7 +367,7 @@ fn allocate_loop(header:LoopHeader)->bool {
     i = 1;
     while i <= end {
         let q:IRInst = ir_node(i);
-        if scheduled_result(q.op) && (loop_word(q.ty) || byte_slice(q.ty)) {
+        if scheduled_result(q.op) && loop_slot_type(q.ty) {
             let use:IRInfo = ir_info(i);
             var birth:i64 = i+end;
             var death:i64 = use.last+end;

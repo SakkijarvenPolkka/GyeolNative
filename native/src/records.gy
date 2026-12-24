@@ -62,6 +62,9 @@ fn field_info(at:i64)->FieldInfo { return FieldInfo(get(at),get(at+1),get(at+2))
 fn member(ty:i64)->i64 {
     let at:i64 = resolve_member(ty);
     if at < 0 { return at; }
+    return read_field(at);
+}
+fn read_field(at:i64)->i64 {
     let field:FieldInfo = field_info(at);
     _ = x64_address(KEY_ld,0,0,8+8*field.word,true);
     return field.kind_id;
@@ -77,7 +80,7 @@ fn edit_field(ty:i64, level:i64, owner_site:i64, table:bool)->i64 {
     let value:i64 = store_operand(field.kind_id,level+1);
     if value < 0 { return value; }
     let delta:i64 = (field.word+1)*8;
-    if owner_site >= 0 {
+    if owner_site >= 0 && !edit_checked() {
         // A call in the RHS can resize, clear or replace either collection.
         // Resolve the same saved index or key again without evaluating it twice.
         _ = save_temp(level);

@@ -75,6 +75,42 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     return ty;
 }
 
+// Within one assignment, an earlier unconditional load can establish
+// the outer guard. A live exclusive loan identifies a unique owner.
+// Invalidate on a write through any reborrow, or on a conditional path.
+// No address is retained between statements.
+fn edit_policy()->bool { return true; }
+fn edit_begin(slot:i64,name:i64)->i64 {
+    if !edit_policy() || !fast_pass() { return 0; }
+    _ = put(C_EDIT_SLOT,slot+1);
+    _ = put(C_EDIT_CHECK,0);
+    _ = put(C_EDIT_KEY,name+2);
+    return put(C_EDIT_END,here()-1);
+}
+fn edit_checked()->bool {
+    return get(C_EDIT_SLOT) != 0 && get(C_EDIT_CHECK) != 0;
+}
+fn edit_mark()->i64 {
+    if get(C_EDIT_SLOT) != 0 { _ = put(C_EDIT_CHECK,1); }
+    return 0;
+}
+// Match only repeatable scalar calculations on locals and literals.
+// The compiler still evaluates the expressions in their original order.
+fn edit_matches(name:i64,key:i64,delimiter:i64)->bool {
+    if get(C_EDIT_SLOT) == 0 { return false; }
+    var old:i64 = get(C_EDIT_KEY);
+    if !same(name,old-2) { return false; }
+    var next:i64 = key;
+    while old < get(C_EDIT_END) {
+        let k:i64 = tk(old);
+        if k == 91 || (k == 40 && tk(old-1) == 1) { return false; }
+        if tk(next) != k || !same(old,next) { return false; }
+        old = old+1;
+        next = next+1;
+    }
+    return tk(next) == delimiter;
+}
+
 // A var array owns its entire record. Evaluate the index once and then
 // the RHS once before the unsigned guard, just like array_replace. Never
 // write into a parameter, another binding, or a literal in a read-only pool.
@@ -90,6 +126,7 @@ fn store_element(name:i64, slot:i64)->i64 {
     let array:i64 = get(binding(slot)+1);
     let element:i64 = element_type(array);
     _ = save_temp(1);
+    _ = edit_begin(slot,name);
     let value:i64 = store_operand(element,2);
     if value < 0 { return value; }
     if array_words(array) == 0 { return replacement_error(bracket); }
@@ -97,9 +134,11 @@ fn store_element(name:i64, slot:i64)->i64 {
     _ = move_word(8,10,false);
     _ = move_word(9,0,false);
     _ = restore_temp(0);
-    let safe:i64 = index_guard(false);
-    _ = replacement_error(bracket);
-    _ = fix(safe, pc());
+    if !edit_checked() {
+        let safe:i64 = index_guard(false);
+        _ = replacement_error(bracket);
+        _ = fix(safe, pc());
+    }
     _ = x64_indexed(KEY_st,8,0,9,8);
     return 0;
 }

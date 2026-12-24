@@ -236,6 +236,13 @@ fn call_expression(level: i64) -> i64 {
             let first: i64 = here();
             let pair:i64 = formal(fn_data,i);
             let want:i64 = get(pair+1);
+            // Only the identical incoming read-only loan can outlive
+            // the transfer's rewind. Compare resolved slots, not spelling.
+            if recur && want != 1 && want != 2 {
+                if kind() != 1 || find_local(first) != i || (tk(first+1) != 44 && tk(first+1) != 41) {
+                    return fail_at(340,first);
+                }
+            }
             _ = expect_at(first,want);
             var ty: i64 = 0;
             if direct && kind() == 1 && !owner_type(want) {
@@ -291,8 +298,9 @@ fn call_expression(level: i64) -> i64 {
     _ = ir_call(name,target,args,result);
     if expanded != 0 {
         _ = put(C_IR_COUNT,0);
-        let root:i64 = inline_tree(InlineSite(expanded,0,level,name),get(expanded));
+        let root:i64 = inline_replay(InlineSite(expanded,0,level,name));
         if root <= 0 { return fail_at(501,name); }
+        _ = put(C_INLINE_TOP,(K_SAVED_RESULT-K_FRAME_TEMP_BASE)/8);
         _ = inline_value(root,level+count);
         _ = ir_note(5,1);
         return get(fn_data+2);
@@ -305,7 +313,7 @@ fn call_expression(level: i64) -> i64 {
         return get(fn_data+2);
     }
     if !direct { _ = pass_arguments(count,level,staged); }
-    if get(C_OPTIMIZE_PASS) == 1 && get(C_STACK_GUARD) == 0 && get(fn_data + 12) < 0 {
+    if get(C_OPTIMIZE_PASS) == 1 && shallow_caller() && get(fn_data + 12) < 0 {
         return inline_vector(target, name);
     }
     if get(C_STACK_GUARD) == 1 {
@@ -470,6 +478,7 @@ fn expression(minimum: i64, level: i64) -> i64 {
         let second: i64 = here();
         _ = expect_at(second, ty);
         if prio <= 2 {
+            _ = put(C_EDIT_SLOT,0);
             var edge:i64 = 0;
             if get(C_IR_MODE) == 1 && get(C_IR_LOOP) != 0 {
                 edge = ir_emit(IRInst(IR_BR,left_ir,0,prio,2),start,op_site);

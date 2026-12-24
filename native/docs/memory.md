@@ -195,6 +195,26 @@ The text cursor is independent of the frame extension.
 [Lifetime tests](../tests/lifetimes.py) and
 [call tests](../tests/scale.py) exercise the boundaries.
 
+The compiler propagates text allocation and frame requirements through
+the call graph. A function that cannot allocate text needs no rewind for
+its calls. A saved text cursor equal to the current cursor has no new
+allocation to invalidate. When storage is released, cached UTF-8 offsets
+for discarded strings must be evicted before addresses can be reused.
+A guarded call with no transitive need for frame extensions can skip that
+workspace service. Stack-limit checks remain independent. Functions
+reachable from a recursive cycle or a deep chain retain their call
+boundaries. On a checked `@tailrec` self call, forward each read-only
+borrow by name in its original position. Only the integer and boolean
+values can change. Mutable borrows cannot cross a tail transfer.
+
+Within one indexed update the compiler can reuse a validated element
+or map probe for the same stable key. It drops the saved location when
+control flow or a possible mutation intervenes. Growth that rehashes a
+map requires a fresh probe. Replacing a record can reuse storage while
+all previously retrieved values remain independent snapshots. The
+[regressions](../tests/call_effects.py) exercise resizes, key changes,
+traps, deep calls and cache invalidation.
+
 ## Gates
 
 1. Exercise the same source with check, build, object, header and proof.
@@ -232,9 +252,10 @@ The contract names arguments by position. Each range is inclusive.
 Put every scalar range before `result` in `@spec`. A following
 `@machine_contract` can supply explicit machine limits. Omitting it
 keeps the same decoder. A resource-only declaration can carry ranges.
-Both endpoints and scalar formula literals can use the signed i64 range. With
-`@spec`, all arguments require bounds and their Cartesian product must fit
-65,536 cases. Out-of-domain inputs are rejected at ordinary Gyeol call
+Both endpoints and scalar formula literals can use the signed i64 range. All arguments need
+bounds under `@spec`. The default exhaustive profile accepts 65,536
+tuples. The [polynomial profile](kernel-abi.md#polynomial-scalar-proofs)
+can cover a larger input box within a 65,536-point grid. Out-of-domain inputs are rejected at ordinary Gyeol call
 sites. External callers must satisfy the declaration. GYEOL_DEBUG enables
 the generated header's checks. The structural contract covers the exported
 body, including RET, and excludes both caller-side checks and ABI adapters.

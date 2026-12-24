@@ -185,14 +185,11 @@ fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
         return put(lane_aux(i)+LANE_WORK,x64_branch(5));
     }
     if loop_access(q.op) {
-        let base:i64 = 11;
-        _ = x64_address(KEY_ld,base,ir_place(q.left),K_VIEW_DATA,true);
+        let base:i64 = payload_register(q,ir_place(q.left));
         let index:i64 = slot_place(h.counter);
         if q.op == IR_LD {
             let disp:i64 = get(lane_aux(i)+LANE_WORK);
-            var mode:i64 = 2;
-            if x64_small(disp) { mode = 1; }
-            _ = x64_vector_memory(false,m.width,dst,base,index,disp,mode);
+            _ = x64_vector_memory(false,m.width,dst,base,index,disp,x64_index_mode(base,disp));
             if m.width == 8 { return lane_simd(BUF_PUNPCKLBW,dst,0,0); }
             return 0;
         }
@@ -201,7 +198,7 @@ fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
         if m.width == 8 || mask != 0 {
             let work:i64 = get(lane_aux(i)+LANE_WORK);
             if mask != 0 {
-                _ = x64_vector_memory(false,m.width,dst,base,index,0,0);
+                _ = x64_vector_memory(false,m.width,dst,base,index,0,x64_index_mode(base,0));
                 if m.width == 8 { _ = lane_simd(BUF_PUNPCKLBW,dst,0,0); }
                 _ = lane_select(dst,dst,-mask);
             }
@@ -210,7 +207,7 @@ fn lane_emit(i:i64,q:IRInst,h:LoopHeader,m:LaneMap)->i64 {
             if m.width == 8 { _ = lane_simd(BUF_PACKUSWB,work,work,0); }
             r = work;
         }
-        return x64_vector_memory(true,m.width,r,base,index,0,0);
+        return x64_vector_memory(true,m.width,r,base,index,0,x64_index_mode(base,0));
     }
     if def == 0 { return 0; }
     if q.op == IR_CONST || q.op == IR_READ {

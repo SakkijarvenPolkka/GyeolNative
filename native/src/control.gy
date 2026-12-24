@@ -150,10 +150,11 @@ fn assertion_guard(ok:i64,token:i64)->i64 {
 // Indexed and field assignment preserve the receiver and index across
 // operand calls. Only the assignment evaluates the destination.
 fn store_operand(ty:i64,level:i64)->i64 {
+    if compound_at(here()) { return compound_help(312,here(),602); }
     if !take(61) { return fail_at(312,here()); }
     let rhs:i64 = checked_operand(ty,level,0);
     if rhs < 0 { return rhs; }
-    if !take(59) { return missing(); }
+    if !take(59) { return syntax_help(201,here(),608); }
     return 0;
 }
 
@@ -170,7 +171,10 @@ fn tail_signature(id:i64, marker:i64, contract:i64)->i64 {
     var i:i64 = 0;
     while i < get(base+1) {
         let arg:i64 = get(formal(base,i)+1);
-        if arg != 1 && arg != 2 { return fail_at(340,marker-1); }
+        if arg != 1 && arg != 2 && arg != 3 && arg != K_READ_BYTES {
+            let name:i64 = get(formal(base,i));
+            if !owner_type(arg) || word_is(get(auxiliary(name)),K_WORD_MUT) { return fail_at(340,marker-1); }
+        }
         i = i+1;
     }
     _ = put(tail_info(id),marker);

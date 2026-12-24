@@ -113,7 +113,7 @@ fn origin_boundary(p:i64)->bool {
     let c:i64 = peek(p);
     return c < 128 || c >= 192;
 }
-fn origin_unit(first:i64,limit:i64)->i64 {
+fn origin_unit(first:i64,limit:i64,linked:bool)->i64 {
     var p:i64 = first;
     if peek(p) == 239 && peek(p+1) == 187 && peek(p+2) == 191 { p = p+3; }
     if !origin_marker(p) || peek(p+3) != 103 || peek(p+4) != 121 { return 0; }
@@ -133,6 +133,8 @@ fn origin_unit(first:i64,limit:i64)->i64 {
         body = body+1;
         lines = lines+1;
     }
+    var offset:i64 = 0;
+    var cursor:i64 = body;
     var i:i64 = 0;
     while i < count {
         p = get(C_ORIGIN_CURSOR);
@@ -142,9 +144,18 @@ fn origin_unit(first:i64,limit:i64)->i64 {
         let file:i64 = origin_number();
         let start:i64 = origin_number();
         let end:i64 = origin_number();
-        if a < 0 || b <= a || b > limit-body || peek(body+b-1) < 0 || origin_lf() < 0 ||
-           !origin_boundary(body+a) || !origin_boundary(body+b) ||
-           origin_add(body+a,body+b,OriginalSpan(file,start,end)) < 0 { return fault(342,p); }
+        if a < offset || b <= a || b > limit-body || origin_lf() < 0 { return fault(342,p); }
+        var lo:i64 = body+a;
+        var hi:i64 = body+b;
+        if linked {
+            lo = gir_advance(cursor,a-offset,limit);
+            hi = gir_advance(lo,b-a,limit);
+            if lo < 0 || hi < 0 { return fault(342,p); }
+        }
+        if !origin_boundary(lo) || !origin_boundary(hi) ||
+           origin_add(lo,hi,OriginalSpan(file,start,end)) < 0 { return fault(342,p); }
+        cursor = hi;
+        offset = b;
         i = i+1;
     }
     return 0;
@@ -163,7 +174,7 @@ fn origin_tables()->i64 {
         if i == 1 && get(C_GIR_INPUT_END) > 0 && get(C_GIR_INPUT_END) < limit {
             first = get(C_GIR_INPUT_END);
         }
-        let status:i64 = origin_unit(first,limit);
+        let status:i64 = origin_unit(first,limit,i == 1 && first > 0);
         if status < 0 { return status; }
         i = i+1;
     }

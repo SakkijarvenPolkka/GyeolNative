@@ -44,7 +44,7 @@ def main():
                                cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
     tests=['targets','runtime_deps','isolated' if WIN else 'isolated_linux','spec','diagnostics','assist','review',
            'kernels','kernel_expr','pcm','contracts','exports','unified','contract_flow','scalar_contract','arithmetic','spec_mutations','services','binary','reproduction','builders','textindex','residency','scale','pages',
-           'records','record_values','language16','scalar_arrays','floats','practical','ir','loops','state_layout','gir','frontend','origins','selfhost','bits','owners','lifetimes','modules','syntax','query','transactions','packages']
+           'records','record_values','language16','scalar_arrays','floats','practical','ir','loops','state_layout','gir','frontend','origins','selfhost','bits','owners','lifetimes','call_effects','modules','syntax','query','transactions','packages']
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')
     execute('comparison-core','bootstrap/seed.py')

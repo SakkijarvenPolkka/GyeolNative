@@ -23,7 +23,7 @@ fn ir_arithmetic(op:i64)->bool {
 // different width. GIR1 encodes tests as i64 and .gy uses bool.
 fn ir_result_type(op:i64,ty:i64,truth:i64)->i64 {
     if ir_compare(op) { return truth; }
-    if op == IR_LENGTH || (op == IR_LD && byte_slice(ty)) { return IR_I64; }
+    if op == IR_LENGTH || (op == IR_LD && loop_descriptor(ty)) { return IR_I64; }
     if op == IR_TO_I64 || op == IR_BITS { return IR_I64; }
     if op == IR_TO_F64 || op == IR_FROMBITS { return K_F64; }
     if op == IR_TO_U8 || op == IR_CHECK_U8 { return IR_U8; }
@@ -162,7 +162,8 @@ fn ir_begin(id:i64)->i64 {
         _ = put(metrics+i,0);
         i = i+1;
     }
-    _ = put(ir_inline_row(id),0);
+    // A verified scalar section already supplied its decoded row.
+    if get(obj_meta(id)+OBJ_START) == 0 { _ = put(ir_inline_row(id),0); }
     _ = put(C_IR_COUNT,0);
     _ = put(C_IR_BLOCKS,0);
     _ = put(C_IR_LOOP,0);

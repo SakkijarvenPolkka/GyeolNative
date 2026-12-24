@@ -13,6 +13,72 @@ def check(ok,why):
     if not ok: raise AssertionError(why)
     checks+=1
 
+def polynomial():
+    source=(root/'examples/polynomial.gy').read_text('ascii')
+    compile_one(source,'check')
+    proof=compile_one(source,'proof')
+    export,=proof['exports']
+    spec=export['spec']
+    check(export['arithmetic']=='polynomial' and spec['grid']==[2,2,2],export)
+    check(spec['cases']==8 and spec['domain']=='inputRanges' and spec['evidence']=='decoded-x86-64',spec)
+    body=bytes.fromhex(export['hex'])
+    obj=compile_one(source,'object')
+    check(obj[export['offset']:export['offset']+len(body)]==body,export)
+    check(b'blend_sum' in compile_one(source,'header'),export)
+    for target in ('linux-x64','windows-x64'):
+        exe=compile_one(source,target=target)
+        check(exe.read_bytes().count(body)==1,(export,target))
+        if target==host:
+            check(invoke([exe],work).stdout.strip()==b'32640',target)
+    for verb in ('check','proof','header','object','build'):
+        bad=source.replace('(b-a)','(b+a)')
+        fail=compile_one(bad,verb,'S324')['contractFailure']
+        check(fail['reason']=='spec_mismatch' and fail['inputs']==[1,0,1],fail)
+        compile_one(source.replace('max_bytes: 48','max_bytes: 5'),verb,'S324')
+    # A wrong implementation agrees on the first four input values.
+    # The proof must derive its degree from both independent graphs.
+    decl='@spec { range0:0 1000000 proof: poly result:x0 }\n'
+    test=decl+'fn f(x:i64)->i64{return x+x*(x-1)*(x-2)*(x-3);}\nfn main()->i64{return f(4);}'
+    error=compile_one(test,'proof','S324')['contractFailure']
+    check((error['inputs'],error['expected'],error['actual'])==([4],4,28),error)
+    full='@spec { range0:-9223372036854775808 9223372036854775807 proof:poly result:x0 }\n'
+    ident='fn ident(x:i64)->i64 {return x;}\n'
+    module=full+ident+source
+    report=compile_one(module,'proof')
+    check([f['spec']['grid'] for f in report['exports']]==[[2],[2,2,2]],report)
+    entry=full+ident+'fn main(n:i64)->i64{return ident(n);}'
+    exe=compile_one(entry)
+    for i in (-2**63,-10,0,2**63-1):
+        check(int(invoke([exe,str(i)],work).stdout)==i,i)
+    # A physical path can wrap. A mathematical reference may never
+    # overflow, even if all grid points happen to give equal words.
+    for ref,body in [('add(x0,1)','x+1'),('mul(x0,x0)','x*x'),('bxor(x0,1)','x^1')]:
+        bad=entry.replace('result:x0','result:'+ref).replace('return x;','return '+body+';')
+        fail=compile_one(bad,'proof','S324')['contractFailure']
+        check(fail['reason']=='spec_path',fail)
+    too='@spec {range0:0 128 range1:0 128 range2:0 128 proof:poly result:x0}\n'
+    too+='fn large(x:i64,y:i64,z:i64)->i64{let a0=x*y*z;'
+    too+=''.join(f'let a{i+1}=a{i}*a{i};' for i in range(6))
+    too+='return a6;}fn main()->i64{return large(0,1,2);}'
+    fail=compile_one(too,'build','S324')['contractFailure']
+    check((fail['reason'],fail['actual'],fail['limit'])==('spec_budget',65**3,65536),fail)
+    # Whole axes shorter than the degree use their entire range.
+    bounded=decl.replace('0 1000000','-1 0').replace('result:x0','result:mul(x0,x0)')
+    bounded+='fn short_box(x:i64)->i64{return 0-x;}fn main()->i64{return short_box(-1);}'
+    check(compile_one(bounded,'proof')['exports'][0]['spec']['grid']==[2],bounded)
+    equal='@spec {range0:-64 64 range1:-32 32 proof:poly result:mul(add(x0,x1),sub(x0,x1))}'
+    equal+='fn diff(a:i64,b:i64)->i64{return a*a-b*b;}fn main(a:i64,b:i64)->i64{return diff(a,b);}'
+    check(compile_one(equal,'proof')['exports'][0]['spec']['grid']==[3,3],equal)
+    exe=compile_one(equal)
+    rng=Random(310033)
+    for _ in range(30):
+        a=rng.randint(-64,64)
+        b=rng.randint(-32,32)
+        check(int(invoke([exe,str(a),str(b)],work).stdout)==(a+b)*(a-b),(a,b))
+    for x,y in ((65,0),(0,-33)):
+        check(invoke([exe,str(x),str(y)],work,2).stderr.startswith(b'R008 '),(x,y))
+    compile_one(equal.replace('proof:poly','proof:unknown'),'check','S357')
+
 def affine(source):
     # The same symbol is present in all outputs. A caller is not a new export.
     compile_one(source,'check')
@@ -523,6 +589,7 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     work=Path(d)
     compile_one=ModuleBuilder(work,check)
     src=(root/'examples/affine.gy').read_text('ascii')
+    polynomial()
     independent_spec()
     selections()
     signed_limits()

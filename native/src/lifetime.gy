@@ -282,7 +282,12 @@ fn allocate_text()->i64 {
 // checked slice-length forms. Otherwise no pointers can enter its cache.
 fn restore_text(site:i64)->i64 {
     if get(C_HAS_UTF8_CACHE) == 0 { return x64_mem(137,1,15,K_TEXT_CURSOR_OFFSET); }
-    return service_invoke(K_REWIND_SERVICE,site);
+    // Equal cursors discard no bytes. A changed cursor always goes
+    // through the full block and UTF-8 index invalidation service.
+    _ = x64_address(KEY_cmp,1,15,K_TEXT_CURSOR_OFFSET,false);
+    let unchanged:i64 = x64_branch(4);
+    _ = service_invoke(K_REWIND_SERVICE,site);
+    return fix(unchanged,pc());
 }
 
 fn text_checkpoint(displacement:i64)->i64 {
@@ -301,8 +306,7 @@ fn restore_preserving_value(displacement:i64, token:i64)->i64 {
 fn function_text_begin(id:i64, result:i64)->i64 {
     if get(C_REGION_MODE) == 0 || id == 0 || (result != 0 && carries_text(result)) { return 0; }
     if (get(borrow_regions(signature(id))) & REGION_TEXT) != 0 { return 0; }
-    // A direct allocation or a call may leave unobserved temporaries.
-    if get(life_stats(id)+3) == 0 && get(signature(id)+16) == 0 { return 0; }
+    if get(signature(id)+FN_TEXT) == 0 { return 0; }
     _ = put(C_RELEASE_RESULT,1);
     return text_checkpoint(K_CALL_TEXT_MARK);
 }
