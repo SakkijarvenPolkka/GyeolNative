@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>결 놀이터 · 결(Gyeol) 프로그래밍 언어</title>
+<meta name="description" content="결(Gyeol) 언어의 예제 코드를 바꿔 가며 컴파일러의 응답과 생성된 x86-64, ARM64, RISC-V 기계어를 나란히 볼 수 있습니다.">
+<link rel="canonical" href="https://sakkijarvenpolkka.github.io/GyeolNative/play/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="결 놀이터">
+<meta property="og:description" content="코드를 바꾸면 컴파일러의 응답과 기계어가 어떻게 달라지는지 보세요">
+<meta property="og:url" content="https://sakkijarvenpolkka.github.io/GyeolNative/play/">
+<meta property="og:image" content="https://sakkijarvenpolkka.github.io/GyeolNative/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#a11d15">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23a11d15'/%3E%3Cpath d='M0 8q8-6 16 0t16 0M0 16q8-6 16 0t16 0M0 24q8-6 16 0t16 0' fill='none' stroke='%23ffe3d8' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<style>
+:root { color-scheme: light; --red: #a11d15; --ink: #1d0b09; --pale: #ffe3d8; --hot: #ff6a4d; --line: #1d0b0926; --soft: #6c4a45;
+  --side: max(5vw, 18px, calc(50vw - 660px)); --mono: "IBM Plex Mono", "IBM Plex Sans KR", ui-monospace, Consolas, monospace; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: #fff; color: var(--ink); font: 1.0625rem/1.7 "IBM Plex Sans KR", system-ui, sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+a { color: inherit; text-underline-offset: .25em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--hot); outline-offset: 3px; }
+h1, h2 { font-family: Hahmlet, "IBM Plex Sans KR", serif; font-weight: 700; line-height: 1.22; letter-spacing: -.02em; margin: 0; }
+h1 { font-size: clamp(2rem, 4.2vw, 3rem); }
+h2 { font-size: clamp(1.7rem, 3vw, 2.3rem); }
+h3 { font-size: 1.0625rem; font-weight: 600; margin: 0; }
+p { margin: 0; max-width: 40em; }
+code, pre { font-family: var(--mono); font-size: .92em; }
+pre { margin: 0; white-space: pre-wrap; line-height: 1.75; }
+small { font-size: .875rem; line-height: 1.6; }
+button { font: inherit; color: inherit; cursor: pointer; }
+[hidden] { display: none !important; }
+
+header { background: var(--red); color: #fff; padding: 0 var(--side) 32px; }
+nav { display: flex; flex-wrap: wrap; gap: 0 24px; padding-block: 12px; }
+nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+nav a:first-child { font: 700 1.35rem Hahmlet, serif; margin-right: auto; }
+.intro { display: grid; gap: 12px; margin-top: 16px; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
+.pick button { min-height: 44px; padding: 0 16px; background: none; border: 1px solid #ffffff80; border-radius: 3px; }
+.pick button:hover { border-color: #fff; background: #ffffff1a; }
+.pick [aria-pressed=true], .pick [aria-pressed=true]:hover { background: #fff; border-color: #fff; color: var(--red); font-weight: 600; }
+
+.code, .result { padding: 32px var(--side) 48px; }
+.code { background: var(--ink); color: #fff; }
+.stack { display: grid; gap: 24px; align-content: start; }
+#src { font-size: 1rem; }
+.swap { display: inline; padding: .1em .3em; margin: 0; border: 0; border-radius: 2px; background: var(--hot); color: var(--ink); font: inherit; text-align: left; white-space: inherit; }
+.swap:hover { background: var(--pale); }
+.err { text-decoration: underline wavy 2px; text-underline-offset: .28em; text-decoration-color: var(--hot); }
+.swap .err { text-decoration-color: var(--ink); }
+.now { border-block: 1px solid #ffffff40; padding-block: 12px; min-height: 5.6rem; text-decoration: none; display: grid; align-content: center; }
+.now b { font-weight: 600; } .now.fail b { color: var(--hot); } .now span { text-decoration: underline; text-underline-offset: .25em; text-decoration-thickness: 1px; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { padding: 0; margin-bottom: 8px; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.opts button { min-height: 44px; padding: 6px 14px; font: 500 1rem var(--mono); background: none; border: 1px solid #ffffff66; border-radius: 3px; text-align: left; }
+.opts button:hover { border-color: #fff; }
+.opts [aria-pressed=true] { background: #fff; border-color: #fff; color: var(--ink); }
+.plain { min-height: 44px; padding: 0; background: none; border: 0; text-decoration: underline; text-underline-offset: .25em; text-decoration-thickness: 1px; justify-self: start; }
+
+.verdict { display: grid; gap: 8px; min-height: 6.4rem; align-content: start; }
+.fail h2 { color: var(--red); }
+.part { border-top: 1px solid var(--line); padding-top: 18px; display: grid; gap: 10px; }
+.bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; align-items: baseline; }
+.bar span, .note { color: var(--soft); }
+#reply, #out { font-size: .9rem; }
+#out { font-size: 1.05rem; font-weight: 500; }
+.asm { list-style: none; margin: 0; padding: 0; font-family: var(--mono); font-size: .9rem; line-height: 1.5; }
+.asm li { display: grid; grid-template: "at ins say" "at hex say" / 2.4em minmax(0, 1.25fr) minmax(0, 1fr); gap: 0 10px; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+.asm .at { grid-area: at; color: var(--soft); }
+.asm .hex { grid-area: hex; color: var(--red); }
+.asm .ins { grid-area: ins; font-weight: 500; }
+.asm .say { grid-area: say; font-family: "IBM Plex Sans KR", system-ui, sans-serif; }
+.asm .bad { background: var(--red); color: #fff; border-color: var(--red); }
+.asm .bad span { color: #fff; }
+
+footer { background: var(--pale); padding: 40px var(--side); display: grid; gap: 12px; }
+.links { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.links a { display: inline-flex; align-items: center; min-height: 44px; }
+
+@media (min-width: 860px) {
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 70vh; }
+  .code { padding-right: 40px; } .result { padding-left: 40px; }
+  .now { display: none; }
+  .code .stack { position: sticky; top: 32px; }
+}
+@media (min-width: 1180px) {
+  .asm li { grid-template: "at hex ins say" / 2.4em minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 1fr); }
+}
+@media (max-width: 480px) { nav { gap: 0 16px; font-size: .9375rem; } #src { font-size: .85rem; } }
+</style>
+</head>
+<body>
+<header>
+<nav aria-label="주요 메뉴"><a href="../">결</a><a href="../#start">시작하기</a><a href="https://github.com/SakkijarvenPolkka/GyeolNative">GitHub</a></nav>
+<div class="intro">
+<h1>결 놀이터</h1>
+<p>코드를 바꾸면 컴파일러의 응답과 기계어가 어떻게 달라지는지 보세요. 보기마다 실제 컴파일러를 미리 돌려 저장한 결과이며, 이 페이지에서 새로 컴파일하지는 않습니다.</p>
+</div>
+<div class="pick" id="pick" role="group" aria-label="예제"></div>
+</header>
+<main>
+<section class="code" aria-label="코드"><div class="stack">
+<p id="intro"></p>
+<pre><code id="src"></code></pre>
+<a class="now" id="now" href="#result"><b></b><span></span></a>
+<div class="stack" id="knobs"></div>
+<button class="plain" type="button" id="copy">이 코드 복사하기</button>
+</div></section>
+<section class="result" id="result" aria-label="결과"><div class="stack">
+<div class="verdict" id="verdict" aria-live="polite"><h2 id="title"></h2><p id="why"></p></div>
+<div class="part" id="runs"><div class="bar"><h3>실행 결과</h3><span><small id="how"></small></span></div><pre><code id="out"></code></pre></div>
+<div class="part"><div class="bar"><h3>컴파일러의 응답</h3><span><small><code id="cmd"></code></small></span></div><pre><code id="reply"></code></pre></div>
+<div class="part" id="made"><div class="bar"><h3 id="fn"></h3><span><small id="size"></small></span></div><p class="note"><small id="note"></small></p><ol class="asm" id="asm"></ol></div>
+</div></section>
+</main>
+<footer>
+<p><small>결과는 Linux x64용 <span id="ver"></span> 컴파일러로 만들었습니다. 명령어 이름은 llvm-objdump로 읽었고, 옆의 한국어 설명은 이 페이지에서 붙였습니다. 바이트 수와 명령어 수는 속도를 뜻하지 않습니다. <a href="https://github.com/SakkijarvenPolkka/GyeolNative/blob/native-next/docs/play/build.py">결과를 다시 만드는 스크립트</a></small></p>
+<div class="links"><a href="https://github.com/SakkijarvenPolkka/GyeolNative/releases">내 컴퓨터에서 직접 컴파일하기</a><a href="https://github.com/SakkijarvenPolkka/GyeolNative/tree/native-next/native/examples">예제 더 보기</a></div>
+</footer>
+<noscript><p style="padding:24px">놀이터를 쓰려면 JavaScript를 켜 주세요.</p></noscript>
+<script src="data.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const num = n => n.toLocaleString('ko-KR');
+
+// 명령어 풀이. 피연산자까지 봐야 뜻이 갈리는 것은 say()에서 나눈다.
+const words = {
+  imul: '곱하기', mul: '곱하기', add: '더하기', addi: '더하기', sub: '빼기', and: '비트 AND', cmp: '두 값 비교', test: '0인지 확인',
+  cmovl: '비교에서 작았으면 옮기기', cmovg: '비교에서 컸으면 옮기기', csel: '조건에 따라 둘 중 하나 고르기',
+  jl: '작으면 이동', jge: '크거나 같으면 이동', je: '0이면 이동', jb: '범위 안이면 이동', jae: '크거나 같으면 이동', bge: '크거나 같으면 이동',
+  setg: '컸으면 1, 아니면 0', setle: '작거나 같았으면 1, 아니면 0', movzx: '나머지 자리를 0으로 채우기', lea: '주소 계산',
+  sar: '부호를 지키며 오른쪽으로 밀기', shr: '오른쪽으로 밀기', ret: '호출한 곳으로 돌아가기', mv: '값 옮기기', movabs: '상수 넣기',
+  str: '메모리에 쓰기', sd: '메모리에 쓰기', ldr: '메모리에서 읽기', ld: '메모리에서 읽기',
+  psubusw: '여덟 칸 빼기, 0에서 멈춤', psubw: '여덟 칸 빼기, 넘치면 돌아감'
+};
+const say = (ins, note) => {
+  const [op, ...rest] = ins.split(' '), arg = rest.join(' ').split(', ');
+  if (op === 'call') return note + ' 갔다 오기';
+  if (op === 'jmp') return note ? note + ' 이동' : '이동';
+  if (op === 'xor' && arg[0] === arg[1]) return '0으로 만들기';
+  if (/^(sub|add|addi)$/.test(op) && /^r?sp$/.test(arg[0])) return op === 'sub' || arg[2]?.startsWith('-') ? '스택 자리 잡기' : '스택 자리 돌려주기';
+  if (op === 'mov') return arg[0][0] === '[' ? '메모리에 쓰기' : arg[1][0] === '[' ? '메모리에서 읽기' : /^#?(0x|\d)/.test(arg[1]) ? '상수 넣기' : '값 옮기기';
+  return words[op] || '';
+};
+
+const explain = (ex, row) => {
+  const reply = JSON.parse(row.reply);
+  if (reply.ok && row.exit) return ['실행 중에 멈춤', '빌드는 됐지만 네 번째 점수를 읽으려다 멈췄습니다. 앞의 세 값은 이미 출력된 뒤입니다. 오류 메시지의 4:21은 4번째 줄 21번째 칸입니다.'];
+  if (reply.ok) return ['빌드 성공', row.cases ? `기준식과 비교한 입력 ${num(row.cases)}개의 결과가 모두 같습니다.`
+    : (row.text.includes('@machine_contract') ? '크기와 SIMD 조건을 지켰습니다.' : '문법과 타입 검사를 통과했습니다.') + ' 기준식(@spec)이 없으니 계산이 의도에 맞는지는 검사하지 않았습니다.'];
+  const d = reply.diagnostics[0], f = d.contractFailure;
+  const why = f?.reason === 'spec_mismatch' ? `입력이 ${f.inputs.join(', ')}일 때 기준값은 ${f.expected}인데 본문의 결과는 ${f.actual}입니다.`
+    : f?.reason === 'max_bytes' ? `함수가 ${f.actual}바이트라서 상한 ${f.limit}바이트를 넘습니다.`
+    : { S201: '앞 문장 끝에 세미콜론이 없습니다. 밑줄은 다음 문장이 시작되는 곳에 그어집니다.',
+        S303: `${d.symbol}라는 이름이 없습니다. 비슷한 이름으로 ${d.suggestions?.[0]?.name}를 찾아 줍니다.`,
+        S304: 'let으로 만든 값에는 다시 대입할 수 없습니다. 바꿀 값은 var로 만듭니다.',
+        S305: '정수(i64)가 필요한 곳에 문자열(str)이 왔습니다.' }[d.code];
+  return ['빌드 실패', why];
+};
+
+let ex, picks;
+const slot = k => ex.targets.length > 1 ? k + 1 : k;     // 소스의 자리 번호를 선택지 번호로
+const press = (box, at) => [...box.querySelectorAll('button')].forEach((b, i) => b.setAttribute('aria-pressed', i === at));
+
+function drawSource(row) {
+  const src = $('src'), [e0, e1] = row.error || [-1, -1];
+  const focus = src.contains(document.activeElement) ? document.activeElement.dataset.knob : null;
+  src.replaceChildren();
+  const put = (box, a, b) => {
+    const s = Math.max(a, Math.min(b, e0)), t = Math.max(s, Math.min(b, e1));
+    if (e0 < 0 || s === t) { box.append(row.text.slice(a, b)); return; }
+    box.append(row.text.slice(a, s), el('span', 'err', row.text.slice(s, t)), row.text.slice(t, b));
+  };
+  let at = 0;
+  for (const [a, b, k] of row.spans) {
+    const i = slot(k), knob = ex.knobs[i];
+    if (knob.at === null) continue;
+    put(src, at, a);
+    const s = el('button', 'swap'); s.type = 'button'; s.dataset.knob = i;
+    s.setAttribute('aria-label', `${knob.name} ${row.text.slice(a, b)}, 눌러서 다음 보기로 바꾸기`);
+    put(s, a, b); src.append(s); at = b;
+  }
+  put(src, at, row.text.trimEnd().length);
+  if (focus != null) src.querySelector(`[data-knob="${focus}"]`)?.focus();
+}
+
+function draw() {
+  const row = ex.rows[picks.join('/')], [title, why] = explain(ex, row);
+  const target = ex.targets.length > 1 ? ex.targets[picks[0]] : ex.targets[0], bare = target !== 'linux-x64';
+  drawSource(row);
+  ex.knobs.forEach((_, i) => press($('knobs').children[i], picks[i]));
+  $('verdict').className = 'verdict' + (title === '빌드 성공' ? '' : ' fail');
+  $('title').textContent = title; $('why').textContent = why;
+  $('now').className = title === '빌드 성공' ? 'now' : 'now fail'; $('now').children[0].textContent = title; $('now').children[1].textContent = why;
+  $('cmd').textContent = `gyeol check ${ex.id}.gy --json --fix-suggestions` + (bare ? ` --target ${target}` : '');
+  $('reply').textContent = row.reply;
+  $('runs').hidden = row.run == null;
+  $('out').textContent = (row.run || '').trimEnd();
+  $('how').textContent = bare ? `main(${ex.args.join(', ')})을 에뮬레이터 Unicorn에서 실행` : 'Linux x64에서 실행';
+  $('made').hidden = !row.code;
+  if (row.code) {
+    const bytes = row.code.reduce((n, r) => n + r[0].split(' ').length, 0);
+    $('fn').textContent = `${ex.show} 함수의 기계어`;
+    $('size').textContent = `${bytes}바이트, 명령어 ${row.code.length}개`;
+    $('note').textContent = row.rejected ? '실패하면 출력 파일은 생기지 않습니다. 아래는 같은 본문을 조건만 풀고 따로 빌드한 기계어입니다. 붉은 줄이 응답에서 가리킨 명령어입니다.' : '';
+    $('note').parentElement.hidden = !row.rejected;
+    let at = 0;
+    $('asm').replaceChildren(...row.code.map(([hex, ins, note], i) => {
+      const li = el('li', i === row.bad ? 'bad' : '');
+      li.append(el('span', 'at', at.toString(16)), el('span', 'hex', hex), el('span', 'ins', ins), el('span', 'say', say(ins, note)));
+      at += hex.split(' ').length;
+      return li;
+    }));
+  }
+  history.replaceState(null, '', '#' + [ex.id, ...picks].join('/'));
+}
+
+function open(id, want = []) {
+  ex = DATA.examples.find(e => e.id === id) || DATA.examples[0];
+  picks = ex.knobs.map((k, i) => want[i] >= 0 && want[i] < k.options.length ? +want[i] : 0);
+  press($('pick'), DATA.examples.indexOf(ex));
+  $('intro').textContent = ex.intro;
+  $('src').style.display = 'block';
+  $('src').style.minHeight = Math.max(...Object.values(ex.rows).map(r => r.text.trimEnd().split('\n').length)) * 1.75 + 'em';
+  $('knobs').replaceChildren(...ex.knobs.map((k, i) => {
+    const f = el('fieldset'), o = el('div', 'opts');
+    f.append(el('legend', '', k.name), o);
+    k.options.forEach((t, j) => { const b = el('button', '', t); b.type = 'button'; b.onclick = () => { picks[i] = j; draw(); }; o.append(b); });
+    return f;
+  }));
+  draw();
+}
+
+for (const e of DATA.examples) { const b = el('button', '', e.name); b.type = 'button'; b.onclick = () => open(e.id); $('pick').append(b); }
+$('src').addEventListener('click', e => {
+  const b = e.target.closest('.swap'); if (!b) return;
+  const i = +b.dataset.knob; picks[i] = (picks[i] + 1) % ex.knobs[i].options.length; draw();
+});
+$('now').addEventListener('click', e => { e.preventDefault(); $('result').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(ex.rows[picks.join('/')].text); $('copy').textContent = '복사했습니다'; }
+  catch { getSelection().selectAllChildren($('src')); $('copy').textContent = '코드를 선택했습니다'; }
+  setTimeout(() => { $('copy').textContent = '이 코드 복사하기'; }, 1600);
+});
+const route = () => { const [id, ...rest] = location.hash.slice(1).split('/'); open(id, rest); };
+addEventListener('hashchange', route);
+$('ver').textContent = DATA.version.replace(/^0\.2\.0-preview\.(\d+)-dev$/, 'Preview $1');
+route();
+}
+</script>
+</body>
+</html>
