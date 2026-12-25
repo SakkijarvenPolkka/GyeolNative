@@ -1,8 +1,8 @@
 """Optional C and C++ consumers. Run from the native source tree.
 
-On Windows pass --zig PATH_TO_PORTABLE_ZIG_EXE. The ELF functions are
-included byte for byte in test-only COFF sections. Both the object bytes
-and the final linked code are checked. Linux links the original .o directly.
+On Windows pass --zig PATH_TO_PORTABLE_ZIG_EXE. Both native object
+formats are checked before linking. Check linked code, Windows adapter
+calls and unwind records in the consumers before running them.
 This harness, its compiler and the C runtimes never enter a Gyeol rebuild.
 """
 import argparse, json, os, platform, re, statistics, struct, subprocess, sys
@@ -10,6 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from exports import validate_elf
+from coff import windows_artifacts, validate_pe
 from variants import root, cc, win, invoke
 
 def check(ok,msg):
@@ -44,39 +45,7 @@ def verify_linux(file,records):
         check(symbols.get(f['symbol'])==bytes.fromhex(f['hex']),(file,f['symbol']))
     return len(records)
 
-def verify_win(file,records,pe):
-    data=file.read_bytes()
-    base=struct.unpack_from('<I',data,60)[0]+4 if pe else 0
-    if pe: check(data[base-4:base]==b'PE\0\0',file)
-    machine,n,_,_,_,opt,_=struct.unpack_from('<HHIIIHH',data,base)
-    check(machine==0x8664,file)
-    text=[]
-    for i in range(n):
-        s=struct.unpack_from('<8sIIIIIIHHI',data,base+20+opt+40*i)
-        if s[-1]&0x20000000 and not (s[-1]&0x80000000):
-            text.append(data[s[4]:s[4]+s[3]])
-    for f in records:
-        check(any(bytes.fromhex(f['hex']) in section for section in text),(file,f['symbol']))
-    return len(records)
-
-def linker_input(obj, report):
-    if not win:
-        return obj
-    # The assembly must change when its input changes. Some assemblers
-    # cache an unchanged .incbin directive across different object files.
-    data=obj.read_bytes()
-    lines=['.text']
-    for f in report['exports']:
-        name=f['symbol']
-        check(re.fullmatch('[a-zA-Z][a-zA-Z0-9_]*',name),name)
-        lines+=['.p2align 4','.globl '+name,name+':']
-        start=f['offset']
-        body=data[start:start+f['proof']['bytes']]
-        for pos in range(0,len(body),16):
-            lines.append('.byte '+','.join(map(str,body[pos:pos+16])))
-    asm = obj.with_suffix('.S')
-    asm.write_bytes(('\n'.join(lines)+'\n').encode('ascii'))
-    return asm
+windows_entries = {}
 
 def artifact(label,source,*,verified=(),signed=(),lanes=None,results=None):
     p=out/(label+'.gy')
@@ -87,9 +56,7 @@ def artifact(label,source,*,verified=(),signed=(),lanes=None,results=None):
     obj=out/(label+'.o')
     validate_elf(obj.read_bytes(),report,verified,pcm=signed,lanes=lanes,results=results)
     if win:
-        asm = linker_input(obj,report)
-        execute(cmd+['-target','x86_64-windows-gnu','-c',asm.name,'-o',label+'.obj'])
-        verify_win(out/(label+'.obj'),report['exports'],False)
+        _, windows_entries[label] = windows_artifacts(cc,p,out/'coff',report)
     return report['exports']
 
 def consume(name,source,inputs,debug=False,timeout=300):
@@ -109,10 +76,12 @@ def consume(name,source,inputs,debug=False,timeout=300):
         else:
             compiler=['c++' if is_cpp else 'cc']
             cpu=['-march=x86-64']
-        execute(compiler+flags+cpu+['-c',source,'-o',unit])
+        include=['-Icoff'] if windows else []
+        execute(compiler+include+flags+cpu+['-c',source,'-o',unit])
         libs=['-lpsapi'] if windows and name=='rgba' else []
-        execute(compiler+[unit]+[x+suffix for x in inputs]+libs+['-o',exe])
-        if windows: matched=verify_win(exe,groups,True)
+        objects=[('coff/' if windows else '')+x+suffix for x in inputs]
+        execute(compiler+[unit]+objects+libs+['-o',exe])
+        if windows: matched=validate_pe(exe,[entry for x in inputs for entry in windows_entries[x]])
         else: matched=verify_linux(exe,groups)
         meta=dict(codeMatches=matched,sha256=digest(exe),executed=windows==win)
         if windows==win:
@@ -141,7 +110,7 @@ def native_mutations():
             # function name and linked address may change between exports.
             code=bytes.fromhex(fn['hex'])
             check(fn['symbol']==tag and code==obj[64:64+len(code)],tag)
-        includes.append(f'#include "{key}.h"')
+        includes.append(f'#include <{key}.h>')
         inputs.append(key)
         pending.clear()
 
@@ -243,8 +212,10 @@ if __name__=='__main__':
         check(full['distinctPixels']==2**32 and full['comparisons']==7*2**32 and full['mismatches']==0,full)
         summary['allPixels']=full
     if opts.mutations: summary['mutations']=native_mutations()
+    if win:
+        summary['coffObjects']={n:digest(out/'coff'/(n+'.obj')) for n in windows_entries}
     (out/'measurements.json').write_bytes((json.dumps(summary,indent=2)+'\n').encode('ascii'))
     print(json.dumps(dict(ok=True,leafErrors=leaf['asmErrors'],mutant=leaf['mutantErrors'],
         scalar=plain,pcm16=signed,expressionErrors=leaf['exprErrors'],widthTests=widths['cWidthCases'],rgbaErrors=rgba['mismatches'],
-        debugTrap=leaf['debugTrap'],native=summary['host'],linuxMatched=rgba['linux']['codeMatches'],
+        debugTrap=leaf['debugTrap'],native=summary['host'],coffObjects=summary.get('coffObjects'),linuxMatched=rgba['linux']['codeMatches'],
         linuxRan=rgba['linux']['executed'],ratio=comparison['median'],timing=comparison,luma=summary.get('luma'),allPixels=summary.get('allPixels'),mutations=summary.get('mutations'))))

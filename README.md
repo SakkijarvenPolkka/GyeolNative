@@ -1,6 +1,6 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-preview.33-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.33-dev) · [MIT](LICENSE)
+**0.2.0-preview.34-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.34-dev) · [MIT](LICENSE)
 
 **결**(Gyeol)은 x86-64, ARM64, RISC-V 기계어를 직접 생성하는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. Windows와 Linux 실행 파일을 만들고, 운영체제 없이 동작하는 이미지도 만듭니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
@@ -8,9 +8,23 @@
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/Gyeol-0.2.0-preview.33-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/SHA256SUMS)
+
+## Windows 프로그램에서 결 함수 호출하기
+
+[세 정수로 곱셈과 덧셈을 하는 함수](native/examples/affine.gy)를 Windows x64 오브젝트로 내보낼 수 있습니다. `native`에서 다음 명령을 실행하세요.
+
+~~~powershell
+.\build\gyeol.exe object examples\affine.gy -o build\affine.obj --target windows-x64
+.\build\gyeol.exe header examples\affine.gy -o build\affine.h --target windows-x64
+.\build\gyeol.exe proof examples\affine.gy -o build\affine.json --target windows-x64
+~~~
+
+[호출 예제](native/docs/changes.md#call-a-gyeol-function-from-windows)에서 `affine(12, 3, 5)`의 결과는 `41`입니다. 커널 묶음의 `win64/`에 Windows용 오브젝트와 헤더, 검증 기록이 함께 들어 있습니다. 대상을 생략하면 어느 운영체제에서든 System V용 ELF가 생성됩니다.
+
+`@spec`과 `@machine_contract`가 검사하는 범위는 두 형식이 공유하는 함수 본문입니다. Windows 호출 규약에 맞춰 인자를 옮기고 레지스터를 복원하는 진입 코드는 [별도 검사](native/docs/kernel-abi.md#microsoft-x64-entry-and-unwind-records)를 거칩니다.
 
 ## 외부 라이브러리와 연결하기
 
@@ -139,7 +153,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 32에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 33에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 
@@ -187,7 +201,7 @@ fn affine(value:i64, factor:i64, bias:i64)->i64 {
 
 ## 한 파일에서 프로그램과 커널 만들기
 
-[byte_pipeline.gy](native/examples/byte_pipeline.gy)는 두 바이트 버퍼를 만들고 일반 함수로 채우기·복사·검색·합계를 수행합니다. 중간에 같은 파일의 SIMD 커널을 직접 호출해 첫째와 셋째 채널을 바꿉니다. 실행 결과는 `181`입니다. 같은 파일에서 검증한 함수만 ELF 오브젝트로 내보낼 수도 있습니다.
+[byte_pipeline.gy](native/examples/byte_pipeline.gy)는 두 바이트 버퍼를 만들고 일반 함수로 채우기·복사·검색·합계를 수행합니다. 중간에 같은 파일의 SIMD 커널을 직접 호출해 첫째와 셋째 채널을 바꿉니다. 실행 결과는 `181`입니다. 같은 파일에서 검증한 함수만 ELF 또는 COFF 오브젝트로 내보낼 수도 있습니다.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
@@ -212,7 +226,7 @@ GIR1의 블록·연산·값 표와 내부 호출의 인자 목록은 입력에 �
 
 일반 정수 함수의 전수 검사는 분기·호출이 없는 순수 연산과 최대 65,536개 입력 조합을 지원합니다. 덧셈·뺄셈·곱셈만 쓰는 경우 [다항식 검증](native/examples/polynomial.gy)으로 더 넓은 범위를 증명할 수 있습니다. SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
 
-소스 전용 묶음에서 시작할 때는 신뢰할 수 있는 결 실행 파일 하나가 필요합니다. 선택적인 대조 컴파일과 테스트, 배포 파일 포장에는 Python을 씁니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64를 지원합니다.
+소스 전용 묶음에서 시작할 때는 신뢰할 수 있는 결 실행 파일 하나가 필요합니다. 선택적인 대조 컴파일과 테스트, 배포 파일 포장에는 Python을 씁니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64와 Windows x64 COFF를 지원합니다.
 
 [개발 안내](native/README.md) · [AI용 언어 가이드](native/GPT.md) · [메모리와 모듈](native/docs/memory.md) · [기계어 계약과 ABI](native/docs/kernel-abi.md) · [코드 생성과 검증](native/docs/backend.md) · [재빌드](native/docs/selfhost.md) · [다음 작업](native/docs/next.md)
 

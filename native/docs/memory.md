@@ -2,7 +2,7 @@
 
 [This application](../examples/byte_pipeline.gy) allocates bytes, passes
 them through ordinary Gyeol functions and calls a verified kernel. The
-same source also exports the kernel as an ELF symbol.
+same source also exports the kernel in either ELF64 or Windows COFF.
 
 ## Raw access
 
@@ -38,8 +38,9 @@ if a requested property fails or cannot be checked.
 
 A kernel has one verified byte range. Executable calls adapt the internal
 argument registers to the kernel ABI. The adapter and the caller are outside
-the measured range. Report this scope explicitly. The ELF symbol contains
-the same bytes. Host-side comparisons inspect the actual PE and ELF code.
+the measured range. The same bytes are present in ELF and COFF objects.
+The Windows entry has [separate structural and unwind checks](kernel-abi.md#microsoft-x64-entry-and-unwind-records).
+Host-side comparisons inspect the actual PE and ELF code.
 
 ## Byte views
 
@@ -83,7 +84,7 @@ the same bytes. Host-side comparisons inspect the actual PE and ELF code.
   half-open UTF-8 byte spans, including generated code.
 * A kernel accepts an exclusive mutable byte range for one call. The Gyeol
   caller proves the requested prefix fits the view before exposing its
-  payload. The public System V entry accepts a pointer and a byte count.
+  payload. Each public entry accepts a pointer and a byte count.
   The external owner supplies valid storage. No ABI adapter can prove that
   an arbitrary external address is mapped. A zero-length call touches no
   memory. An invalid length must leave the buffer unchanged.
@@ -298,8 +299,10 @@ Unsupported instructions or domains cannot produce an exhaustive result.
 
 `inspect` locates the symbol and identifies the file in which to interpret
 its half-open byte interval. With `main`, use the executable for the same
-host. Without `main`, use the ELF object. The reported machine proof covers
-the symbol. The arithmetic evidence identifies the bounded input domain.
+host. Without `main`, use the default ELF object. For Windows exports,
+use `proof` with `--target windows-x64` to locate both the checked body
+and its public adapter in the COFF file. The machine proof covers the
+body. The arithmetic evidence identifies the bounded input domain.
 A loop proof covers each supported vector and tail path independently.
 Neither report measures elapsed time. A client that needs timing must
 measure a complete call with its own workload.

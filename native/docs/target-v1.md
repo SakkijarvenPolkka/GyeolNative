@@ -2,7 +2,7 @@
 
 GIR1 is an experimental input for executable programs. A text GIR1 entry
 can call named .gy scalar and buffer functions through the same checked symbol used
-for [ELF export](kernel-abi.md). The numeric record format remains unchanged.
+for [ELF and COFF export](kernel-abi.md). The numeric record format remains unchanged.
 The reader checks explicit block arguments, region handles and dominance.
 It passes the same [typed records](backend.md) to the shared allocator
 and scalar selector as an application. The GIR1 file and execution limits

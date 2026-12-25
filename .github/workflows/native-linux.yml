@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview33-native]
+    branches: [native-next, preview34-native]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,21 +54,21 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Bootstrap Preview 33 from both released Preview 32 binaries
+      - name: Bootstrap Preview 34 from both released Preview 33 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.32-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.33-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev/$rel.zip" -o "$t/prev.zip"
-          echo 'e2dc46cab67efa9b3c278d500b6ed9e98df114e5b6582a288b3f9e48c1106828  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev/$rel.zip" -o "$t/prev.zip"
+          echo 'bc27a48565be5ec336ccb72c1d637f7eb5ebba9763f75cf229f23d0d6579f3fb  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '1fca50dfc9c1bb8562ec120ff7a618c2d6f48191f8201cdab82cc9fe984ad798  build/prev' | sha256sum --check
-          echo '9c41737d4b2d0f14bb908af0a41d15b01b07b70c55eb0c7b4ba366f95471c05c  build/prev-seed' | sha256sum --check
+          echo 'a8d6141a7aa5c37ea0193f2dd01a5ef511d3344a614e6a2e794bb760ebaae1ac  build/prev' | sha256sum --check
+          echo '02b701084e90299b1688c405f54cbdf4add48c0fa75ad1b5dfeb0f5649e687a2  build/prev-seed' | sha256sum --check
           # Each released issuer reaches its fixed point on its first build.
           env -i build/prev rebuild -o build/gyeol-linux-x64
           env -i build/gyeol-linux-x64 rebuild -o "$t/full2"
@@ -193,18 +193,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $rel = 'Gyeol-0.2.0-preview.32-dev-win64'
-          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.32-dev'
+          $rel = 'Gyeol-0.2.0-preview.33-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.33-dev'
           $archive = Join-Path $env:RUNNER_TEMP 'prev.zip'
           curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
           function Confirm-FileHash($Path, $Expected) {
             if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) { throw "Hash mismatch for $Path" }
           }
-          Confirm-FileHash $archive '72da4d20e3a4fe732d808416247b5dadf797b0def0cace23f44fa5a94cb215be'
+          Confirm-FileHash $archive '87ad527502c15397b9e6455aedfc982d616ae6929ff334e3fe3100c670746813'
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           $old = Join-Path $env:RUNNER_TEMP "$rel/native/build"
-          Confirm-FileHash "$old/gyeol.exe" '8b0df5ea42b005499b393b5fdeb476dcad02e1398b365825844273c91af05f5a'
-          Confirm-FileHash "$old/gyeol-seed.exe" 'c57200de143e0ff3b2d6d55761218dd12aa080a481df6f048299f26fcba55524'
+          Confirm-FileHash "$old/gyeol.exe" 'ba4727d6d264144e64828259d377ef1e3128fa02a35fb15f91e303e55d5719b8'
+          Confirm-FileHash "$old/gyeol-seed.exe" '58102ef5c15f9d643bb83fc81ac2873ed332afa9b97da94579753c72893302b9'
           New-Item -ItemType Directory -Path build | Out-Null
           & "$old/gyeol.exe" rebuild -o build/gyeol.exe
           & "$old/gyeol-seed.exe" rebuild-seed -o build/gyeol-seed.exe
@@ -222,3 +222,14 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S tests/run.py --peer build/previous.exe
           python -I -B -S bootstrap/portable.py
+      - name: Link COFF with MSVC and check Windows unwind from C and C++
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $source = (Get-Location).Path
+          $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Missing MSVC x64 tools' }
+          & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          Set-Location -LiteralPath $source
+          python -I -B -S tests/coff.py --msvc

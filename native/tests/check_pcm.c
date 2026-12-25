@@ -11,7 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef int (__attribute__((sysv_abi)) *Transform)(uint8_t *,size_t);
+typedef int (*Transform)(uint8_t *,size_t);
 static const Transform programs[] = {pcm_double,pcm_negate,pcm_quarter,pcm_wrap};
 static unsigned comparisons,wrap_differences,boundaries,canaries;
 

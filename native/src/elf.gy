@@ -275,6 +275,28 @@ fn obj_layout(n:i64)->i64 {
     if sh < 0 || obj_header(sh) < 0 || obj_at() != sh+384 { return -1; }
     return symbols;
 }
+// All executable gaps between entries are minimal alignment padding.
+// Check the serialized section before the individual leaf decoders run.
+fn obj_padding(start:i64,end:i64)->bool {
+    if start < 0 || end < start || end-start >= 16 || end%16 != 0 { return false; }
+    var p:i64 = start;
+    while p < end {
+        if section_byte(p) != 0x90 { return false; }
+        p = p+1;
+    }
+    return true;
+}
+fn obj_check_bodies(n:i64,first:i64,end:i64)->bool {
+    var limit:i64 = first;
+    var i:i64 = 0;
+    while i < n {
+        let code:CodeRange = code_range(export_id(i));
+        if code.limit <= code.leaf || code.limit > end || !obj_padding(limit,code.leaf) { return false; }
+        limit = code.limit;
+        i = i+1;
+    }
+    return limit == end;
+}
 fn obj_check_symbol(id:i64,sym:i64,strings:i64)->bool {
     let info:FunctionInfo = function_info(id);
     let code:CodeRange = code_range(id);
@@ -282,7 +304,6 @@ fn obj_check_symbol(id:i64,sym:i64,strings:i64)->bool {
     if section_word(sym) != index || section_word(sym+4) != 65554 { return false; }
     if section_word(sym+8) != code.leaf-OBJ_TEXT || section_word(sym+12) != 0 { return false; }
     if section_word(sym+16) != code.limit-code.leaf || section_word(sym+20) != 0 { return false; }
-    if code.leaf < OBJ_TEXT || code.leaf % 16 != 0 || code.limit <= code.leaf || code.limit > strings { return false; }
     var p:i64 = pos(info.name);
     var k:i64 = strings+index;
     while p < token_end(info.name) {
@@ -324,7 +345,13 @@ fn obj_proof(id:i64)->i64 {
     var x:i64 = 0;
     x = image_text(TXT_SYMBOL);
     x = obj_name(id);
-    x = image_text(TXT_OFFSET);
+    if coff_output() {
+        x = image_text(TXT_ENTRY_OFFSET);
+        x = obj_num(coff_entry(id));
+        x = image_text(TXT_ADAPTER_BYTES);
+        x = obj_num(coff_length(id));
+        x = image_text(TXT_MS_OFFSET);
+    } else { x = image_text(TXT_OFFSET); }
     x = obj_num(code.leaf);
     x = image_text(TXT_HEX);
     var i:i64 = code.leaf;
@@ -405,10 +432,14 @@ fn obj_view(n:i64)->i64 {
     var i:i64 = 0;
     if header {
         _ = image_text(TXT_INCLUDES);
-        _ = image_text(TXT_PLATFORMS);
-        _ = image_text(TXT_LINKAGE);
+        if coff_output() { _ = image_text(TXT_MS_LINKAGE); }
+        else {
+            _ = image_text(TXT_PLATFORMS);
+            _ = image_text(TXT_LINKAGE);
+        }
     } else {
-        _ = image_text(TXT_FORMAT);
+        if coff_output() { _ = image_text(TXT_MS_FORMAT); }
+        else { _ = image_text(TXT_FORMAT); }
         _ = obj_num(base);
         _ = image_text(TXT_EXPORTS);
     }
@@ -421,7 +452,8 @@ fn obj_view(n:i64)->i64 {
         i = i+1;
     }
     if header {
-        _ = image_text(TXT_UNLINK);
+        if coff_output() { _ = image_text(TXT_MS_UNLINK); }
+        else { _ = image_text(TXT_UNLINK); }
     } else {
         _ = image_text(TXT_CLOSE);
     }
@@ -478,7 +510,7 @@ fn obj_declaration(id:i64)->i64 {
     let info:FunctionInfo = function_info(id);
     let row:i64 = obj_meta(id);
     var x:i64 = obj_c_type(id,info.result);
-    x = image_token(TXT_SYSV);
+    if !coff_output() { x = image_token(TXT_SYSV); }
     x = obj_name(id);
     x = obj_params(id,true);
     x = image_text(TXT_SEMICOLON);
@@ -500,8 +532,13 @@ fn obj_declaration(id:i64)->i64 {
                 }
                 x = image_text(TXT_ARGUMENT_NAME); x = obj_num(i);
             } else {
-                x = image_text(TXT_UNPACK); x = obj_num(i);
-                x = image_text(TXT_EACH);
+                if coff_output() {
+                    x = image_text(TXT_MS_UNPACK); x = obj_num(i);
+                    x = image_text(TXT_MS_EACH);
+                } else {
+                    x = image_text(TXT_UNPACK); x = obj_num(i);
+                    x = image_text(TXT_EACH);
+                }
             }
             // Compute (uint64_t)value - lower in unsigned arithmetic,
             // including the negative half of a signed domain.
@@ -527,13 +564,15 @@ fn obj_declaration(id:i64)->i64 {
     }
     x = image_token(TXT_WRAPPER);
     x = obj_c_type(id,info.result);
-    x = image_text(TXT_CHECKED);
+    if coff_output() { x = image_text(TXT_MS_CHECKED); }
+    else { x = image_text(TXT_CHECKED); }
     x = obj_name(id);
     x = obj_params(id,true);
     x = image_text(TXT_CHECK_VALID);
     x = obj_name(id);
     x = obj_params(id,false);
-    x = image_token(TXT_TRAP);
+    if coff_output() { x = image_token(TXT_MS_TRAP); }
+    else { x = image_token(TXT_TRAP); }
     x = obj_name(id);
     x = obj_params(id,false);
     x = image_token(TXT_FORWARD);

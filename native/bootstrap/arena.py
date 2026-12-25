@@ -184,6 +184,9 @@ def host_buffers(state,text):
     for cell in (state.C_ABI_START,state.C_ABI_SIZE):
         if '  imm rcx '+str(cell)+'\n  call fn:get\n' not in sealed:
             raise ValueError('invalid import directory state slot')
+    coff='  st rax r14 '+str(8519744+8*state.C_COFF_MODE)
+    if text.count(coff+'\n')!=1 or '  imm rax 1\n'+coff+'\n' not in text:
+        raise ValueError('invalid explicit COFF selector')
     selector='label store-arch\n'
     choice='  st rax r14 '+str(8519744+8*state.C_SYSTEM_TARGET)
     if text.count(selector)!=1 or text.count(choice+'\n')!=1 or choice not in text.split(selector,1)[1].split('label strip-target',1)[0]:

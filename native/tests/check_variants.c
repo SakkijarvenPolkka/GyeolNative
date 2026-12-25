@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef int (__attribute__((sysv_abi)) *Transform)(uint8_t*,size_t);
+typedef int (*Transform)(uint8_t*,size_t);
 typedef struct {
     Transform run;
     const char *name;

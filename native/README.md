@@ -1,8 +1,13 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.33-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.34-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
-Gyeol is an independent low-level language for x86-64, AArch64 and RV64IM. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF objects.
+Gyeol is an independent low-level language for x86-64, AArch64 and RV64IM. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF or Microsoft x64 COFF objects.
+
+[Call a verified function from Windows](docs/changes.md#call-a-gyeol-function-from-windows).
+Use `--target windows-x64` with `object`, `header` and `proof` on either
+host. The Windows entry has separate register and unwind checks. The
+resource and arithmetic evidence covers the common machine code body.
 
 [Call a native library](docs/foreign.md) on Windows or Linux x64.
 The [worker](examples/ffi/thread.gy) passes a Gyeol callback to an OS
@@ -169,7 +174,7 @@ c++ -std=c++17 -O3 -march=x86-64 -msse2 -mno-avx -Ibuild bench/rgba.cpp build/rg
 ./build/rgba
 ~~~
 
-The [driver](bench/rgba.cpp) compares a single call over a 3840 × 2160 image with a separate SSE2 implementation. Nine balanced blocks of sixteen pairs report order-sensitive timing differences and an interquartile interval. The object format is ELF64 even when generated on Windows. Native Win64 COFF export remains open.
+The [driver](bench/rgba.cpp) compares a single call over a 3840 × 2160 image with a separate SSE2 implementation. Nine balanced blocks of sixteen pairs report order-sensitive timing differences and an interquartile interval. This example uses the default ELF64 output on either host. See the [Windows link test](tests/coff.py) for the Microsoft ABI.
 
 ## Rebuild with Gyeol
 

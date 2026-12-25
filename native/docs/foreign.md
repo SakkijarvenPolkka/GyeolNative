@@ -1,5 +1,8 @@
 # External calls and callbacks
 
+To call a checked Gyeol function from an external application, use the
+[object export interface](kernel-abi.md#choose-the-caller-abi).
+
 The compiler and seed still run without a C runtime. An application that
 declares an external function acquires a dependency on its library. The
 compiler reads the prototype and emits loader metadata without opening

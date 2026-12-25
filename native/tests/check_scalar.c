@@ -1,4 +1,4 @@
-/* Independent System V caller for an ordinary contracted function.
+/* Independent native caller for an ordinary contracted function.
    A debug wrapper must check the original int64_t arguments before entry. */
 #include "affine.h"
 #include "offset.h"

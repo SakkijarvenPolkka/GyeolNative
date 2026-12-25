@@ -1,0 +1,191 @@
+const TXT_ENTRY_OFFSET = 107;
+const TXT_ADAPTER_BYTES = 108;
+const TXT_MS_LINKAGE = 109;
+const TXT_MS_FORMAT = 110;
+const TXT_MS_UNLINK = 111;
+const TXT_MS_CHECKED = 112;
+const TXT_MS_TRAP = 113;
+const TXT_MS_UNPACK = 114;
+const TXT_MS_EACH = 115;
+const TXT_MS_OFFSET = 116;
+
+// Build Microsoft x64 entry points after the checked System V bodies.
+// Section numbers are 1 (.text), 2 (.xdata), 3 (.pdata).
+// Two slots in each export row, immediately before the spec fields.
+const OBJ_ADAPTER = 36;
+const OBJ_ADAPTER_END = 37;
+const COFF_TEXT = 144;
+const COFF_PROLOG = 18;
+const COFF_UNWIND = 20;
+const COFF_READ = 0x40300040;
+const COFF_OVERFLOW = 0x01000000;
+
+fn coff_output()->bool {
+    return get(C_COFF_MODE) != 0 && (get(C_ARTIFACT_MODE) >= 3 || get(C_CHECK_ONLY) == 2);
+}
+fn coff_entry(id:i64)->i64 { return get(obj_meta(id)+OBJ_ADAPTER); }
+fn coff_by_ref(ty:i64)->bool { return ty != OBJ_REG && ty != K_BYTE_STATUS; }
+fn coff_length(id:i64)->i64 {
+    return get(obj_meta(id)+OBJ_ADAPTER_END)-coff_entry(id);
+}
+fn coff_adapter(id:i64)->i64 {
+    let f:FunctionInfo = function_info(id);
+    let start:i64 = obj_pad(16,0x90);
+    if start < 0 || f.arity > 4 { return obj_abort(); }
+    _ = put(obj_meta(id)+OBJ_ADAPTER,start);
+    // Protect the four nonvolatile registers the leaf may change.
+    // Reserve 32 home bytes, 32 bytes for XMM6/7 and eight for alignment.
+    _ = x64_byte(0x57);
+    _ = x64_byte(0x56);
+    _ = x64_alu(5,4,72);
+    _ = x64_displaced(X64_ST_128,6,4,32,1);
+    _ = x64_displaced(X64_ST_128,7,4,48,1);
+    if obj_at() != start+COFF_PROLOG { return obj_abort(); }
+    var i:i64 = 0;
+    while i < f.arity {
+        let reg:i64 = word_arg(i);
+        if coff_by_ref(f.result) {
+            // The standard Windows ABI passes each __m128i by address.
+            _ = x64_displaced(X64_LD_128,i,reg,0,0);
+        } else { _ = x64_rr(137,sysv_arg(i),reg); }
+        i = i+1;
+    }
+    _ = x64_byte(0xe8);
+    _ = obj_word(code_range(id).leaf-obj_at()-4);
+    _ = x64_displaced(X64_LD_128,7,4,48,1);
+    _ = x64_displaced(X64_LD_128,6,4,32,1);
+    _ = x64_alu(0,4,72);
+    _ = x64_byte(0x5e);
+    _ = x64_byte(0x5f);
+    if x64_byte(0xc3) < 0 { return -1; }
+    return put(obj_meta(id)+OBJ_ADAPTER_END,obj_at());
+}
+
+// One version-1 UNWIND_INFO describes every prologue. The unwind
+// operations follow decreasing code offsets. XMM offsets use 16-byte units.
+fn coff_unwind()->i64 {
+    let at:i64 = obj_pad(4,0);
+    _ = obj_b(1);
+    _ = obj_b(COFF_PROLOG);
+    _ = x64_le(7,2);
+    _ = obj_word(0x00037812);
+    _ = obj_word(0x0002680c);
+    _ = x64_le(0x8206,2);
+    _ = x64_le(0x6002,2);
+    _ = x64_le(0x7001,2);
+    _ = x64_le(0,2);
+    return at;
+}
+fn coff_functions(n:i64)->i64 {
+    let at:i64 = obj_at();
+    var i:i64 = 0;
+    while i < n {
+        let id:i64 = export_id(i);
+        let offset:i64 = coff_entry(id)-COFF_TEXT;
+        _ = obj_word(offset);
+        _ = obj_word(offset+coff_length(id));
+        _ = obj_word(0);
+        i = i+1;
+    }
+    return at;
+}
+fn coff_relocations(count:i64)->i64 {
+    let at:i64 = obj_at();
+    if count >= 65535 {
+        _ = obj_word(count+1);
+        _ = obj_zero(6);
+    }
+    var i:i64 = 0;
+    while i < count {
+        _ = obj_word(i*4);
+        // ADDR32NB for the two text offsets and the unwind address.
+        if i%3 == 2 { _ = obj_word(1); } else { _ = obj_word(0); }
+        _ = x64_le(3,2);
+        i = i+1;
+    }
+    return at;
+}
+fn coff_section_name(at:i64,number:i64)->i64 {
+    if number == 1 {
+        _ = obj_put(at,0x7865742e);
+        return obj_put(at+4,0x74);
+    }
+    if number == 2 { _ = obj_put(at,0x6164782e); }
+    else { _ = obj_put(at,0x6164702e); }
+    return obj_put(at+4,0x6174);
+}
+fn coff_section(number:i64,first:i64,size:i64,flags:i64)->i64 {
+    let p:i64 = 20+(number-1)*40;
+    _ = coff_section_name(p,number);
+    _ = obj_put(p+16,size);
+    _ = obj_put(p+20,first);
+    return obj_put(p+36,flags);
+}
+// COFF symbols are packed at 18-byte intervals.
+fn coff_patch(at:i64,mask:i64,value:i64)->i64 {
+    if (value & mask) != value { return obj_abort(); }
+    return obj_put(at,(section_word(at) & ~mask) | value);
+}
+fn coff_symbols(n:i64)->i64 {
+    let at:i64 = obj_at();
+    let strings:i64 = obj_zero(18*(n+2));
+    if strings < 0 { return -1; }
+    var i:i64 = 0;
+    while i < 2 {
+        let p:i64 = at+i*18;
+        _ = coff_section_name(p,i+1);
+        _ = obj_put(p+12,i+1);
+        _ = coff_patch(p+16,65535,3);
+        i = i+1;
+    }
+    _ = obj_word(0);
+    i = 0;
+    while i < n {
+        let id:i64 = export_id(i);
+        let p:i64 = at+(i+2)*18;
+        let token:i64 = get(signature(id));
+        let first:i64 = pos(token);
+        let len:i64 = token_end(token)-first;
+        if len > 8 {
+            _ = obj_put(p+4,obj_at()-strings);
+            _ = obj_name(id);
+            _ = obj_b(0);
+        } else {
+            var j:i64 = 0;
+            while j < len {
+                _ = coff_patch(p+j,255,peek(first+j));
+                j = j+1;
+            }
+        }
+        _ = obj_put(p+8,coff_entry(id)-COFF_TEXT);
+        _ = obj_put(p+12,0x200001);
+        _ = coff_patch(p+16,65535,2);
+        i = i+1;
+    }
+    _ = obj_put(strings,obj_at()-strings);
+    return at;
+}
+fn coff_layout(n:i64)->i64 {
+    var i:i64 = 0;
+    while i < n {
+        if coff_adapter(export_id(i)) < 0 { return -1; }
+        i = i+1;
+    }
+    let unwind:i64 = coff_unwind();
+    let functions:i64 = coff_functions(n);
+    let reloc:i64 = coff_relocations(n*3);
+    let symbols:i64 = coff_symbols(n);
+    if obj_at() < 0 || symbols < 0 { return -1; }
+    _ = obj_put(0,0x38664);
+    _ = obj_put(8,symbols);
+    _ = obj_put(12,n+2);
+    _ = coff_section(1,COFF_TEXT,unwind-COFF_TEXT,0x60500020);
+    _ = coff_section(2,unwind,COFF_UNWIND,COFF_READ);
+    var count:i64 = n*3;
+    var flags:i64 = COFF_READ;
+    if count >= 65535 { flags = flags | COFF_OVERFLOW; count = 65535; }
+    _ = coff_section(3,functions,n*12,flags);
+    _ = obj_put(124,reloc);
+    _ = obj_put(132,count);
+    return symbols;
+}

@@ -412,7 +412,10 @@ fn module_sections()->i64 {
     }
     var x:i64 = put(C_KERNEL_PASS,1);
     x = put(C_ARTIFACT_BYTES,0);
-    x = obj_zero(OBJ_TEXT);
+    let coff:bool = coff_output();
+    var first:i64 = OBJ_TEXT;
+    if coff { first = COFF_TEXT; }
+    x = obj_zero(first);
     x = put(C_BUFFER_COUNT,0);
     x = put(C_SPEC_WORK,0);
     var i:i64 = 0;
@@ -429,14 +432,20 @@ fn module_sections()->i64 {
     let strings:i64 = obj_at();
     var table:i64 = 0;
     if object_output() {
-        let symbols:i64 = obj_layout(n);
-        if symbols < 0 || !obj_check_layout(n,strings,symbols) { return fail_at(352,here()); }
-        table = symbols;
+        if coff {
+            table = coff_layout(n);
+            if table < 0 || !coff_check(n,strings,table) { return fail_at(352,here()); }
+        } else {
+            let symbols:i64 = obj_layout(n);
+            if symbols < 0 || !obj_check_layout(n,strings,symbols) { return fail_at(352,here()); }
+            table = symbols;
+        }
+        if !obj_check_bodies(n,first,strings) { return fail_at(352,here()); }
     }
     i = 0;
     while i < n {
         let id:i64 = export_id(i);
-        if object_output() && !obj_check_symbol(id,table+(i+1)*24,strings) { return fail_at(352,get(signature(id))); }
+        if object_output() && !coff && !obj_check_symbol(id,table+(i+1)*24,strings) { return fail_at(352,get(signature(id))); }
         let proof:i64 = obj_verify(id);
         if proof < 0 { return proof; }
         i = i+1;

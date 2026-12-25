@@ -1,15 +1,31 @@
 # Freestanding x86-64 contracts
 
-This profile compiles a complete, explicitly contracted kernel into an
-ELF64 relocatable object for System V AMD64. The Gyeol seed emits the
-object, declaration and report itself. C and C++ are optional consumers.
+A single Gyeol compiler writes either System V AMD64 ELF64 or Microsoft
+x64 COFF. Both objects contain the same verified leaf instructions.
+The compiler also generates a matching C/C++ header and a JSON proof.
+Compiling or consuming Gyeol source requires no external compiler.
+
+## Choose the caller ABI
+
+| Caller | Option on any host | Object | Public entry |
+| --- | --- | --- | --- |
+| System V AMD64 | omit the option or use `--target linux-x64` | ELF64 `.o` | Verified leaf |
+| Microsoft x64 | `--target windows-x64` | COFF `.obj` | Windows adapter calling that leaf |
+
+Use the same option for `check --export`, `object`, `header` and `proof`.
+The output filename has no effect on the ABI. [Build and link a Windows
+example](changes.md#call-a-gyeol-function-from-windows). Keep each object
+with the header from the same target. An ordinary `build` still produces
+a program for the selected host. [Importing a library](foreign.md) uses
+a separate foreign function interface.
 
 ## Memory contract
 
 The image entry point is `int premultiply_rgba8(uint8_t *data,
 size_t byte_len)`. Gyeol spells this `(data:*mut u8,byte_len:usize)->i32`.
-The address and its byte count form one borrowed mutable slice. On this
-ABI the arguments arrive in RDI and RSI, the status leaves in EAX.
+The address and its byte count form one borrowed mutable slice. System V
+passes them in RDI and RSI. Windows passes them in RCX and RDX. Both
+return the status in EAX.
 [AMD64 ABI](https://uclibc.org/docs/psABI-x86_64.pdf#page=18)
 
 The caller owns the region for the whole call. For a positive length it
@@ -37,7 +53,7 @@ enter this profile.
   coverage, read order and the overflow guard. Inputs to register kernels
   may have inclusive lane ranges. Generated debug headers check those
   caller preconditions. Register arithmetic follows the named instruction.
-* The output checker re-reads the final symbol range, including guards,
+* The output checker re-reads the final leaf range, including guards,
   updates, branches and returns. Unexpected operands, gaps, an unknown
   instruction or a branch outside the prescribed boundaries fail the
   build. Static counts include each encoded instruction once. RET has
@@ -63,7 +79,7 @@ Use nonreserved ASCII C names for exports. The gyeol_ prefix is reserved
 for header helpers. An explicit `@machine_contract` for export must
 include `target: x86_64` and `max_bytes`. Its stack and branch limits
 default to zero. With `@spec` alone the compiler still decodes the
-symbol and checks the selected scalar or slice profile. The proof
+leaf and checks the selected scalar or slice profile. The proof
 reports measured resources and omits undeclared machine limits.
 Operations outside the profile are always rejected.
 A [linked GIR entry](target-v1.md#embedded-declarations) can supply
@@ -72,8 +88,11 @@ the checked definitions in the same input.
 Register functions use one to four matching u16x8 arguments and a u16x8
 result, mapped to __m128i in the generated header. Legacy [i64;8] and
 [i64;2] vector signatures also map to one XMM register per argument.
-They never pass array pointers across this ABI. The u32 profile takes
-exactly two u32 arguments and returns u32. Use asm, kernel or checked
+The System V caller passes these values in XMM registers. The standard
+Windows ABI supplies addresses of 16-byte vector argument copies in
+RCX, RDX, R8 and R9. The adapter loads XMM0 through XMM3 as needed.
+Both targets return the vector in XMM0. The u32 profile takes exactly
+two u32 arguments and returns u32. Use asm, kernel or checked
 machine bytes. Only volatile XMM0 through XMM5 are available in this form.
 Use range0 through range3 for inclusive unsigned bounds on the corresponding
 input. Each bound has two integer literals. The header provides validation
@@ -83,7 +102,8 @@ another binding bypasses those header checks.
 ## Ordinary integer expressions
 
 See [affine](../examples/affine.gy) and [signed offset](../examples/signed_offset.gy).
-One to three i64 arguments use RDI, RSI and RDX. Return an i64 in RAX.
+One to three i64 arguments use RDI, RSI and RDX on System V or RCX,
+RDX and R8 on Windows. Both return an i64 in RAX.
 Use ordinary immutable let bindings and a final return. The supported
 operators are addition, subtraction, multiplication, bitwise AND/OR/XOR,
 unary minus, complement, signed `min` and `max`. A user call, branch, division or unsafe
@@ -287,18 +307,48 @@ initialize a register. A module has a shared budget of
 
 ## Artifact contract
 
-The compiler verifies the section and symbol records of a fully written
-object. It checks every instruction of every exported function, including
-the guard, iteration, success and failure paths. A symbol has a nonzero
-size and no inter-function alignment padding. The only executable section
-is .text. This closed profile has no imports or unresolved relocations.
-The object, header and proof commands each require a fresh destination.
-The hex field is an exact slice of the object. The offset is a byte
-position in the ELF file. The report excludes inter-function padding.
+The compiler verifies the complete section and symbol records before
+publishing an object, header or proof. Each command requires a fresh
+destination. The only executable section is `.text`. Entries start on
+16-byte boundaries. Unused bytes between entries must be the exact
+number of single-byte NOPs required for alignment. Neither object needs
+a Gyeol runtime or imports. The only COFF relocations are internal.
+
+For each export, `offset` is the absolute byte position of the leaf
+in the object. `hex` and `proof.bytes` cover the leaf alone, including
+any guard, iteration, success and failure paths. On System V the ELF
+symbol points there directly.
+
+### Microsoft x64 entry and unwind records
+
+COFF reports `format` as `COFF`, `abi` as `ms-x64` and `scope` as
+`verified-leaf`. Each external symbol points to an adapter at file
+position `entryOffset` with length `adapterBytes`. It saves RDI and RSI,
+reserves 72 bytes including 32 bytes of home space, saves XMM6 and XMM7,
+and maps arguments into the leaf registers. Its direct relative call
+targets the first verified instruction. It restores the nonvolatile
+registers and stack before returning. Each adapter uses 88 bytes before
+the call, plus the return address pushed by that call. A leaf with
+`max_stack: 0` can therefore have a Windows entry that uses stack space.
+
+The COFF checker reads back every transfer, call destination, save and
+restore from the completed object. It also checks each symbol name and
+value, the shared `.xdata` unwind recipe, the `.pdata` records and all
+three image-relative relocations per entry. The table switches to the
+extended count at 65,535 relocations. A structural failure stops
+publication. The arithmetic proof and resource limits apply to the
+leaf. Callers, adapters and external linkers are outside that proof.
+
+[Independent tests](../tests/coff.py) compare both object formats, inject
+corruption before publication and follow the exception directory in the
+linked Windows executable. The [C and C++ caller](../tests/check_coff.c)
+asks Windows to unwind at every prologue instruction boundary. See the
+[Microsoft ABI](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
+and [unwind format](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64).
 
 S324 denotes a machine failure, including an insufficient budget. The
 diagnostic contains the source span, reason, object offset and a short
-window of bytes when available. S350 to S356 cover profile, name, ELF,
+window of bytes when available. S350 to S356 cover profile, name, object layout,
 range, memory, loop and instruction errors. S357 to S359 cover invalid
 arithmetic formulas, invalid maps and exhaustion of expression storage.
 The decoder counts loop body bytes and instructions in proof.loopBodies.

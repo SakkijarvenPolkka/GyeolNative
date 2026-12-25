@@ -7,7 +7,8 @@ import argparse
 import json
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from link_kernels import linker_input, validate_elf, verify_linux, verify_win
+from link_kernels import validate_elf, verify_linux
+from coff import windows_artifacts, validate_pe
 
 root = Path(__file__).resolve().parents[1]
 win = sys.platform == 'win32'
@@ -66,6 +67,10 @@ def main():
         validate_elf(obj.read_bytes(), report, lanes={'residual_magnitudes': ('u8',8)})
         exports = report['exports']
         assert [x['symbol'] for x in exports] == ['residual_magnitudes']
+        if win:
+            source = work / 'residual.gy'
+            source.write_bytes(score.read_bytes())
+            obj, entries = windows_artifacts(compiler, source, work/'coff', report)
         def build(label, header, objects=()):
             d = work / label
             d.mkdir()
@@ -73,8 +78,8 @@ def main():
             exe = d / ('writer' + suffix)
             flags = ['-DGYEOL_SCORE'] if label != 'reference' else []
             if objects:
-                flags.append('-DGYEOL_NATIVE')
-            run([*cc, '-std=c11', '-O2', *flags, '-I', d, '-I', work,
+                flags.extend(['-DGYEOL_NATIVE','-I',work/'coff' if win else work])
+            run([*cc, '-std=c11', '-O2', *flags, '-I', d,
                  root / 'tests/stb_png.c', *objects, '-o', exe, '-lm'], check=True, timeout=90)
             return exe
         ref = build('reference', text)
@@ -82,9 +87,9 @@ def main():
         patched = text.replace(original, hook).replace('best_filter_val = 0x7fffffff, est, i;',
                                                         'best_filter_val = 0x7fffffff, est;')
         writer = build('candidate', patched)
-        direct = build('direct', patched, [linker_input(obj, report)])
+        direct = build('direct', patched, [obj])
         if win:
-            verify_win(direct, exports, True)
+            validate_pe(direct, entries)
         else:
             verify_linux(direct, exports)
         run([direct], cwd=direct.parent, check=True, timeout=20)
@@ -118,7 +123,7 @@ def main():
                                         linkedScores=calls, linkedKernel=exports[0]['symbol'],
                                         linkedBytes=exports[0]['proof']['bytes'],
                                         objectSHA256=sha256(obj.read_bytes()).hexdigest(),
-                                        linkedAs='test COFF' if win else 'ELF64')}))
+                                        linkedAs='COFF' if win else 'ELF64')}))
 
 if __name__ == '__main__':
     main()
