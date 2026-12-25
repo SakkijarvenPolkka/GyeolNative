@@ -26,6 +26,22 @@ Windows에서는 첫 줄을 `@extern("KERNEL32.dll","GetCurrentProcessId") fn pr
 
 [스레드 예제](native/examples/ffi/thread.gy)는 `@callback` 함수에서 세 수를 더하고, 호출한 쪽에서 작업이 끝날 때까지 기다립니다. [UDP 예제](native/examples/ffi/udp.gy)는 운영체제가 고른 로컬 포트로 바이트 세 개를 보내고 확인합니다. 두 예제 모두 `42`를 출력합니다. [운영체제별 실행 명령과 호출 규약](native/docs/foreign.md#run-the-examples)을 참고하세요.
 
+## 터미널에서 테트리스 하기
+
+[테트리스](native/examples/tetris/tetris.gy)는 게임 규칙과 화면을 일반 결 함수로 작성하고, 키 입력과 시계만 `@extern`으로 운영체제에서 받습니다. 80×24 이상의 터미널에서 `native` 디렉터리를 열고 실행하세요.
+
+~~~sh
+./build/gyeol-linux-x64 build-many -o build/tetris examples/tetris/tetris.gy examples/tetris/tetris-linux.gy
+./build/tetris
+~~~
+
+~~~powershell
+.\build\gyeol.exe build-many -o build\tetris.exe examples\tetris\tetris.gy examples\tetris\tetris-windows.gy
+.\build\tetris.exe
+~~~
+
+방향키로 옮기고 돌리며 `Space`로 떨어뜨립니다. `C`는 보관, `P`는 일시정지, `Q`는 종료입니다.
+
 ## 운영체제 없이 실행하기
 
 [센서 예제](native/examples/device/samples.gy)는 16비트 측정값을 앞선 값과의 차이로 바꿉니다. 같은 함수를 Windows·Linux 프로그램에서 호출하거나 ARM64·RISC-V 가상 보드에 올릴 수 있습니다. `native`에서 다음 명령으로 실행 파일과 보드 이미지를 만듭니다.

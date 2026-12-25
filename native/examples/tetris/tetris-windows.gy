@@ -1,0 +1,61 @@
+@extern("KERNEL32.dll","GetStdHandle") fn std_handle(id:i32)->i64;
+@extern("KERNEL32.dll","GetConsoleMode") fn get_mode(handle:i64,mode:*mut u32)->i32;
+@extern("KERNEL32.dll","SetConsoleMode") fn set_mode(handle:i64,mode:u32)->i32;
+@extern("KERNEL32.dll","GetConsoleOutputCP") fn get_page()->u32;
+@extern("KERNEL32.dll","SetConsoleOutputCP") fn set_page(page:u32)->i32;
+@extern("KERNEL32.dll","GetTickCount64") fn tick_count()->i64;
+@extern("KERNEL32.dll","WaitForSingleObject") fn wait_for(handle:i64,timeout:u32)->u32;
+@extern("KERNEL32.dll","ReadConsoleInputW") fn read_input(handle:i64,record:*mut u16,size:u32,count:*mut u32)->i32;
+
+@unsafe fn clock_ms()->i64 { return tick_count(); }
+
+// Virtual key codes name the letter keys by their capital letters.
+@unsafe fn read_key(wait:i64)->i64 {
+    let input = std_handle(-10);
+    let end = clock_ms()+wait;
+    let storage = bytes(24);
+    let record = ptr(*mut u16,addr(storage));
+    let count = ptr(*mut u32,addr(storage)+20);
+    while wait_for(input,max(end-clock_ms(),0)) == 0 {
+        if read_input(input,record,1,count) == 0 { return KEY_QUIT; }
+        // Skip mouse, focus and key release events.
+        if record[0] == 1 && record[2] != 0 {
+            let code = record[5];
+            if record[7] == 3 { return KEY_QUIT; }
+            if code == 37 { return KEY_LEFT; }
+            if code == 38 { return KEY_UP; }
+            if code == 39 { return KEY_RIGHT; }
+            if code == 40 { return KEY_DOWN; }
+            if code == 27 { return KEY_PAUSE; }
+            if code == 32 { return code; }
+            if code >= 'A' && code <= 'Z' { return code+32; }
+        }
+    }
+    return KEY_NONE;
+}
+
+@unsafe fn main()->unit {
+    let input = std_handle(-10);
+    let output = std_handle(-11);
+    let modes = bytes(8);
+    let mode = ptr(*mut u32,addr(modes));
+    let output_mode = ptr(*mut u32,addr(modes)+4);
+    if get_mode(input,mode) == 0 || get_mode(output,output_mode) == 0 {
+        eprint("run this game in a console");
+        exit(2);
+    }
+    let page = get_page();
+    // Clear ENABLE_PROCESSED_INPUT so that Ctrl+C reaches read_key.
+    // Bits 1 and 4 of the output mode enable control sequences.
+    if set_mode(output,output_mode[0] | 5) == 0 {
+        eprint("this console does not support control sequences");
+        exit(2);
+    }
+    assert(set_mode(input,mode[0] & ~1) != 0 && set_page(65001) != 0);
+    write(open_screen());
+    let score = play(clock_ms());
+    write(close_screen());
+    farewell(score);
+    assert(set_page(page) != 0);
+    assert(set_mode(input,mode[0]) != 0 && set_mode(output,output_mode[0]) != 0);
+}

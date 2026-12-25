@@ -1,0 +1,64 @@
+@extern("libc.so.6","tcgetattr") fn get_mode(fd:i32,mode:*mut u8)->i32;
+@extern("libc.so.6","tcsetattr") fn set_mode(fd:i32,when:i32,mode:*mut u8)->i32;
+@extern("libc.so.6","poll") fn wait_input(set:*mut u8,count:i64,timeout:i32)->i32;
+@extern("libc.so.6","read") fn read_input(fd:i32,data:*mut u8,size:i64)->i64;
+@extern("libc.so.6","clock_gettime") fn get_time(clock:i32,time:*mut i64)->i32;
+
+@unsafe fn clock_ms()->i64 {
+    let time = bytes(16);
+    let t = ptr(*mut i64,addr(time));
+    assert(get_time(1,t) == 0);
+    return t[0]*1000+t[1]/1000000;
+}
+
+// One input byte, -1 after the timeout, or -2 once the terminal is gone.
+@unsafe fn next_byte(wait:i64)->i64 {
+    let set = bytes(8);
+    set[4] = 1;
+    let ready = wait_input(ptr(*mut u8,addr(set)),1,wait);
+    if ready <= 0 { return -1; }
+    let one = bytes(1);
+    if read_input(0,ptr(*mut u8,addr(one)),1) != 1 { return -2; }
+    return one[0];
+}
+
+// Arrow keys arrive as ESC [ A or ESC O A. Consume a whole sequence so
+// that its tail is never taken for letters. ESC alone pauses.
+@unsafe fn read_key(wait:i64)->i64 {
+    let first = next_byte(wait);
+    if first == -1 { return KEY_NONE; }
+    if first == -2 || first == 3 { return KEY_QUIT; }
+    if first >= 'A' && first <= 'Z' { return first+32; }
+    if first >= 32 { return first; }
+    if first != 27 { return KEY_NONE; }
+    let kind = next_byte(20);
+    if kind < 0 { return KEY_PAUSE; }
+    if kind != '[' && kind != 'O' { return KEY_NONE; }
+    var last = next_byte(20);
+    while last >= 0 && last < 64 { last = next_byte(20); }
+    if last == 'A' { return KEY_UP; }
+    if last == 'B' { return KEY_DOWN; }
+    if last == 'C' { return KEY_RIGHT; }
+    if last == 'D' { return KEY_LEFT; }
+    return KEY_NONE;
+}
+
+@unsafe fn main()->unit {
+    // struct termios is 60 bytes. Its fourth u32 holds the local flags.
+    let saved = bytes(64);
+    let raw = bytes(64);
+    if get_mode(0,ptr(*mut u8,addr(saved))) != 0 {
+        eprint("run this game in a terminal");
+        exit(2);
+    }
+    for i in 0..64 { raw[i] = saved[i]; }
+    // Clear ISIG, ICANON and ECHO. Ctrl+C then reaches read_key and
+    // the terminal is always restored.
+    raw[12] = raw[12] & ~11;
+    assert(set_mode(0,0,ptr(*mut u8,addr(raw))) == 0);
+    write(open_screen());
+    let score = play(clock_ms());
+    write(close_screen());
+    assert(set_mode(0,0,ptr(*mut u8,addr(saved))) == 0);
+    farewell(score);
+}

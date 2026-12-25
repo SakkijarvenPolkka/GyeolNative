@@ -1,0 +1,431 @@
+// Falling blocks for a terminal. The rules and the drawing are ordinary
+// checked functions. Only play() touches the platform, through two calls
+// supplied by tetris-linux.gy or tetris-windows.gy:
+//   clock_ms()      milliseconds from a monotonic clock
+//   read_key(wait)  one key below, or KEY_NONE after wait milliseconds
+const KEY_NONE = 0;
+const KEY_LEFT = 1;
+const KEY_RIGHT = 2;
+const KEY_UP = 3;
+const KEY_DOWN = 4;
+const KEY_QUIT = 'q';
+const KEY_PAUSE = 'p';
+
+// Two hidden rows above the 20 visible ones hold a new piece.
+const WIDTH = 10;
+const ROWS = 22;
+const HIDDEN = 2;
+const NO_PIECE = 7;
+
+// Four rotations each of I O T S Z J L. Bit y*4+x marks a filled cell.
+const SHAPES = [
+    0x00f0,0x4444,0x0f00,0x2222,
+    0x0066,0x0066,0x0066,0x0066,
+    0x0072,0x0262,0x0270,0x0232,
+    0x0036,0x0462,0x0360,0x0231,
+    0x0063,0x0264,0x0630,0x0132,
+    0x0071,0x0226,0x0470,0x0322,
+    0x0074,0x0622,0x0170,0x0223
+];
+
+// Five x,y offsets for each rotation, y pointing up. The difference of
+// two rows gives the standard wall kicks. The second half is for I.
+const KICKS = [
+    0,0, 0,0, 0,0, 0,0, 0,0,
+    0,0, 1,0, 1,-1, 0,2, 1,2,
+    0,0, 0,0, 0,0, 0,0, 0,0,
+    0,0, -1,0, -1,-1, 0,2, -1,2,
+    0,0, -1,0, 2,0, -1,0, 2,0,
+    0,0, 1,0, 1,0, 1,1, 1,-2,
+    0,0, 2,0, -1,0, 2,-1, -1,-1,
+    0,0, 0,0, 0,0, 0,-2, 0,1
+];
+
+const COLORS = [51,226,129,46,196,33,208];
+const LINE_POINTS = [0,100,300,500,800];
+const FALL_MS = [800,717,633,550,467,383,300,217,133,100,83,67,50,33,17];
+const LOCK_MS = 500;
+const LOCK_MOVES = 15;
+
+struct Game {
+    kind:i64, turn:i64, x:i64, y:i64,
+    hold:i64, held:bool,
+    next1:i64, next2:i64, next3:i64,
+    bag:i64, seed:i64,
+    score:i64, lines:i64, over:bool
+}
+
+// The compiler compares this mask with the remainder in the formula
+// for all twelve inputs. A step of 3 turns counterclockwise.
+@spec { range0: 0 3 range1: 1 3 result: mod(add(x0,x1),4) }
+fn turned(turn:i64, step:i64)->i64 {
+    return (turn+step) & 3;
+}
+
+fn filled(kind:i64, turn:i64, x:i64, y:i64)->bool {
+    return ((SHAPES[kind*4+turn] >> (y*4+x)) & 1) == 1;
+}
+
+fn fits(board:[]u8, g:Game)->bool {
+    for i in 0..16 {
+        if filled(g.kind,g.turn,i&3,i>>2) {
+            let x = g.x+(i&3);
+            let y = g.y+(i>>2);
+            if x < 0 || x >= WIDTH || y < 0 || y >= ROWS { return false; }
+            if board[y*WIDTH+x] != 0 { return false; }
+        }
+    }
+    return true;
+}
+
+fn shifted(board:[]u8, g:Game, dx:i64, dy:i64)->Game {
+    var moved = g;
+    moved.x = g.x+dx;
+    moved.y = g.y+dy;
+    if fits(board,moved) { return moved; }
+    return g;
+}
+
+fn rotated(board:[]u8, g:Game, step:i64)->Game {
+    var table = 0;
+    if g.kind == 0 { table = 40; }
+    let from = table+g.turn*10;
+    let to = table+turned(g.turn,step)*10;
+    for i in 0..5 {
+        var moved = g;
+        moved.turn = turned(g.turn,step);
+        moved.x = g.x+KICKS[from+i*2]-KICKS[to+i*2];
+        moved.y = g.y-KICKS[from+i*2+1]+KICKS[to+i*2+1];
+        if fits(board,moved) { return moved; }
+    }
+    return g;
+}
+
+fn landed(board:[]u8, g:Game)->Game {
+    var low = g;
+    while true {
+        let next = shifted(board,low,0,1);
+        if next.y == low.y { return low; }
+        low = next;
+    }
+    return low;
+}
+
+fn grounded(board:[]u8, g:Game)->bool {
+    return shifted(board,g,0,1).y == g.y;
+}
+
+// Each bag deals all seven pieces once before the next bag starts.
+fn drawn(g:Game)->Game {
+    var out = g;
+    if out.bag == 0 { out.bag = 127; }
+    out.seed = out.seed*6364136223846793005+1442695040888963407;
+    var left = 0;
+    for k in 0..7 { left = left+((out.bag >> k) & 1); }
+    var pick = (out.seed >>> 33)%left;
+    out.next1 = g.next2;
+    out.next2 = g.next3;
+    for k in 0..7 {
+        if ((out.bag >> k) & 1) == 1 {
+            if pick == 0 {
+                out.next3 = k;
+                out.bag = out.bag ^ (1 << k);
+                return out;
+            }
+            pick = pick-1;
+        }
+    }
+    return out;
+}
+
+// A piece that has no room at the top ends the game.
+fn entered(board:[]u8, g:Game, kind:i64)->Game {
+    var out = g;
+    out.kind = kind;
+    out.turn = 0;
+    out.x = 3;
+    out.y = 0;
+    if !fits(board,out) {
+        out.over = true;
+        return out;
+    }
+    return shifted(board,out,0,1);
+}
+
+fn started(board:[]mut u8, seed:i64)->Game {
+    for i in 0..array_len(board) { board[i] = 0; }
+    var g = Game(0,0,0,0,NO_PIECE,false,0,0,0,0,seed,0,0,false);
+    for i in 0..3 { g = drawn(g); }
+    return entered(board,drawn(g),g.next1);
+}
+
+fn swapped(board:[]u8, g:Game)->Game {
+    if g.held { return g; }
+    var out = g;
+    out.hold = g.kind;
+    var kind = g.hold;
+    if kind == NO_PIECE {
+        kind = g.next1;
+        out = drawn(out);
+    }
+    out = entered(board,out,kind);
+    out.held = true;
+    return out;
+}
+
+fn level(g:Game)->i64 {
+    return g.lines/10+1;
+}
+
+fn fall_ms(g:Game)->i64 {
+    return FALL_MS[min(level(g),array_len(FALL_MS))-1];
+}
+
+// Copy the surviving rows down over the full ones.
+fn sweep(board:[]mut u8)->i64 {
+    var to = ROWS-1;
+    for up in 0..ROWS {
+        let from = ROWS-1-up;
+        var count = 0;
+        for x in 0..WIDTH {
+            let cell = board[from*WIDTH+x];
+            board[to*WIDTH+x] = cell;
+            if cell != 0 { count = count+1; }
+        }
+        if count < WIDTH { to = to-1; }
+    }
+    let cleared = to+1;
+    for i in 0..cleared*WIDTH { board[i] = 0; }
+    return cleared;
+}
+
+fn locked(board:[]mut u8, g:Game)->Game {
+    for i in 0..16 {
+        if filled(g.kind,g.turn,i&3,i>>2) {
+            board[(g.y+(i>>2))*WIDTH+g.x+(i&3)] = g.kind+1;
+        }
+    }
+    let cleared = sweep(board);
+    var out = g;
+    out.score = g.score+LINE_POINTS[cleared]*level(g);
+    out.lines = g.lines+cleared;
+    out.held = false;
+    return entered(board,drawn(out),g.next1);
+}
+
+// Terminal output. ESC [ starts every control sequence.
+fn control(out:mut builder, code:str)->unit {
+    append(out,char_text(27));
+    append(out,"[");
+    append(out,code);
+}
+
+fn at(out:mut builder, row:i64, column:i64)->unit {
+    control(out,int_text(row));
+    append(out,";");
+    append(out,int_text(column));
+    append(out,"H");
+}
+
+fn block(out:mut builder, kind:i64)->unit {
+    control(out,"48;5;");
+    append(out,int_text(COLORS[kind]));
+    append(out,"m  ");
+    control(out,"0m");
+}
+
+fn shadow(out:mut builder, kind:i64)->unit {
+    control(out,"38;5;");
+    append(out,int_text(COLORS[kind]));
+    append(out,"m[]");
+    control(out,"0m");
+}
+
+fn label(out:mut builder, row:i64, column:i64, text:str)->unit {
+    at(out,row,column);
+    append(out,text);
+}
+
+fn preview(out:mut builder, row:i64, column:i64, kind:i64)->unit {
+    for y in 0..2 {
+        at(out,row+y,column);
+        for x in 0..4 {
+            if kind != NO_PIECE && filled(kind,0,x,y) { block(out,kind); }
+            else { append(out,"  "); }
+        }
+    }
+}
+
+fn open_screen()->str {
+    builder out;
+    control(out,"?1049h");
+    control(out,"?25l");
+    return finish(out);
+}
+
+fn close_screen()->str {
+    builder out;
+    control(out,"0m");
+    control(out,"?25h");
+    control(out,"?1049l");
+    return finish(out);
+}
+
+// The parts that stay the same while a game runs.
+fn frame()->str {
+    builder out;
+    control(out,"2J");
+    label(out,1,16,"╭────────────────────╮");
+    for y in 0..ROWS-HIDDEN {
+        label(out,y+2,16,"│");
+        label(out,y+2,37,"│");
+    }
+    label(out,22,16,"╰────────────────────╯");
+    label(out,2,3,"보관");
+    label(out,8,3,"점수");
+    label(out,11,3,"레벨");
+    label(out,14,3,"줄");
+    label(out,2,41,"다음");
+    label(out,13,41,"←→    이동");
+    label(out,14,41,"↑ X   회전");
+    label(out,15,41,"Z     반대로 회전");
+    label(out,16,41,"↓     내리기");
+    label(out,17,41,"Space 떨어뜨리기");
+    label(out,18,41,"C     보관");
+    label(out,19,41,"P     일시정지");
+    label(out,20,41,"R     다시 시작");
+    label(out,21,41,"Q     종료");
+    return finish(out);
+}
+
+fn picture(board:[]u8, g:Game, paused:bool)->str {
+    builder out;
+    let low = landed(board,g);
+    for y in HIDDEN..ROWS {
+        at(out,y,17);
+        for x in 0..WIDTH {
+            let px = x-g.x;
+            let inside = px >= 0 && px < 4;
+            let cell = board[y*WIDTH+x];
+            // Hide the stack during a pause.
+            if paused { append(out,"  "); }
+            else {
+                if inside && y >= g.y && y < g.y+4 && filled(g.kind,g.turn,px,y-g.y) { block(out,g.kind); }
+                else {
+                    if cell != 0 { block(out,cell-1); }
+                    else {
+                        if inside && y >= low.y && y < low.y+4 && filled(g.kind,g.turn,px,y-low.y) { shadow(out,g.kind); }
+                        else { append(out," ."); }
+                    }
+                }
+            }
+        }
+    }
+    preview(out,4,3,g.hold);
+    preview(out,4,41,g.next1);
+    preview(out,7,41,g.next2);
+    preview(out,10,41,g.next3);
+    label(out,9,3,int_text(g.score));
+    label(out,12,3,int_text(level(g)));
+    label(out,15,3,int_text(g.lines));
+    if paused {
+        label(out,11,23,"일시정지");
+        label(out,12,20,"P 를 눌러 계속");
+    }
+    if g.over {
+        label(out,10,19,"                  ");
+        label(out,11,19,"     게임 끝      ");
+        label(out,12,19," R 다시   Q 종료  ");
+        label(out,13,19,"                  ");
+    }
+    return finish(out);
+}
+
+// Every key and every fall goes through one loop. Returns the score.
+@unsafe fn play(seed:i64)->i64 {
+    let board = bytes(ROWS*WIDTH);
+    var g = started(board,seed);
+    var due = clock_ms()+fall_ms(g);
+    var moves = 0;
+    var paused = false;
+    var dirty = true;
+    write(frame());
+    while true {
+        if dirty { write(picture(board,g,paused)); }
+        dirty = false;
+        var wait = 1000;
+        let idle = paused || g.over;
+        if !idle { wait = max(due-clock_ms(),0); }
+        let key = read_key(wait);
+        let now = clock_ms();
+        if key == KEY_QUIT { return g.score; }
+        if key == 'r' {
+            g = started(board,g.seed ^ now);
+            due = now+fall_ms(g);
+            moves = 0;
+            paused = false;
+            dirty = true;
+            write(frame());
+            continue;
+        }
+        if key == KEY_PAUSE && !g.over {
+            paused = !paused;
+            due = now+fall_ms(g);
+            dirty = true;
+            continue;
+        }
+        if idle { continue; }
+
+        let before = g;
+        if key == KEY_LEFT { g = shifted(board,g,-1,0); }
+        if key == KEY_RIGHT { g = shifted(board,g,1,0); }
+        if key == KEY_UP || key == 'x' { g = rotated(board,g,1); }
+        if key == 'z' { g = rotated(board,g,3); }
+        if g.x != before.x || g.turn != before.turn {
+            // Moving a resting piece delays its lock a limited number of times.
+            if grounded(board,g) {
+                if moves < LOCK_MOVES { due = now+LOCK_MS; }
+                moves = moves+1;
+            } else {
+                if grounded(board,before) { due = now+fall_ms(g); }
+            }
+            dirty = true;
+        }
+        if key == 'c' && !g.held {
+            g = swapped(board,g);
+            due = now+fall_ms(g);
+            moves = 0;
+            dirty = true;
+        }
+        if key == ' ' {
+            let low = landed(board,g);
+            g.score = g.score+(low.y-g.y)*2;
+            g.y = low.y;
+            due = now;
+        }
+        if key == KEY_DOWN && !grounded(board,g) {
+            g.score = g.score+1;
+            due = now;
+        }
+        if now >= due && !g.over {
+            if grounded(board,g) {
+                g = locked(board,g);
+                due = now+fall_ms(g);
+                moves = 0;
+            } else {
+                g = shifted(board,g,0,1);
+                due = now+fall_ms(g);
+                if grounded(board,g) {
+                    due = now+LOCK_MS;
+                    if moves >= LOCK_MOVES { due = now; }
+                }
+            }
+            dirty = true;
+        }
+    }
+    return g.score;
+}
+
+fn farewell(score:i64)->unit {
+    print(str_concat("점수 ",int_text(score)));
+}

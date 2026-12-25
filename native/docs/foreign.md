@@ -89,6 +89,28 @@ asks the OS which port it received, sends three bytes to itself and
 validates the reply. It closes the socket on success and on transfer
 failure. It needs permission to use local UDP.
 
+## Play a game
+
+[Tetris](../examples/tetris/tetris.gy) runs in a terminal of at least
+80 columns and 24 rows. The rules and the drawing are ordinary checked
+functions. The binding files for [Linux](../examples/tetris/tetris-linux.gy)
+and [Windows](../examples/tetris/tetris-windows.gy) switch the terminal
+mode, read keys and supply a clock. They restore the terminal when you
+quit with `Q` or Ctrl+C.
+
+~~~sh
+./build/gyeol-linux-x64 build-many -o build/tetris examples/tetris/tetris.gy examples/tetris/tetris-linux.gy
+./build/tetris
+~~~
+
+~~~powershell
+.\build\gyeol.exe build-many -o build\tetris.exe examples\tetris\tetris.gy examples\tetris\tetris-windows.gy
+.\build\tetris.exe
+~~~
+
+[The game checks](../tests/tetris.py) assert the rules from inside Gyeol.
+On Linux they also play through a pseudoterminal.
+
 ## Callbacks and lifetimes
 
 An `@unsafe` function can pass `addr(worker)` to an imported API.
