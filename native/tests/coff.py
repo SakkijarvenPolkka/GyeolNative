@@ -298,15 +298,18 @@ def native_caller(work, zig):
     records = {}
     for language in ('c','c++'):
         exe = work/('check-'+language+'.exe')
+        unit = exe.with_suffix('.obj')
         if zig:
-            unit = exe.with_suffix('.obj')
-            subprocess.run([zig.resolve(),'cc','-x',language,'-O2','-I.','-c',caller,'-o',unit],
-                           cwd=work,check=True,timeout=300)
-            cmd = [zig.resolve(),'cc',unit,obj,'-o',exe]
+            compile_args = [zig.resolve(),'cc','-x',language,'-O2','-I.','-c',caller,'-o',unit]
+            link_args = [zig.resolve(),'cc',unit,obj,'-o',exe]
         else:
             flags = ['/TC','/std:c11'] if language=='c' else ['/TP','/std:c++17']
-            cmd = ['cl.exe','/nologo','/O2','/I.',*flags,caller,obj,'/Fe'+str(exe),'/link','/INCREMENTAL:NO']
-        subprocess.run(cmd,cwd=work,check=True,timeout=300,stdout=subprocess.DEVNULL)
+            compile_args = ['cl.exe','/nologo','/O2','/I.',*flags,'/c',caller,'/Fo'+str(unit)]
+            link_args = ['cl.exe','/nologo',unit,obj,'/Fe'+str(exe),'/link','/INCREMENTAL:NO']
+        # MSVC sends diagnostics to stdout. Keep the test report on its
+        # own stream and identify the exact stage that failed.
+        for command in (compile_args,link_args):
+            subprocess.run(command,cwd=work,check=True,timeout=300,stdout=sys.stderr)
         assert validate_pe(exe,entries) == len(entries)
         records[language] = json.loads(invoke([exe],work).stdout)
         assert records[language] == dict(unwound=len(entries),positions=6,

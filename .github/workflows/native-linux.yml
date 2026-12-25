@@ -217,11 +217,6 @@ jobs:
           Confirm-FileHash build/optimized.exe $compiler
           Confirm-FileHash build/repeat-seed.exe (Get-FileHash build/gyeol-seed.exe).Hash
           Copy-Item "$old/gyeol.exe" build/previous.exe
-      - name: Run the Windows suite and compare the ELF and PE outputs
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          python -I -B -S tests/run.py --peer build/previous.exe
-          python -I -B -S bootstrap/portable.py
       - name: Link COFF with MSVC and check Windows unwind from C and C++
         run: |
           $ErrorActionPreference = 'Stop'
@@ -233,3 +228,8 @@ jobs:
           & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           Set-Location -LiteralPath $source
           python -I -B -S tests/coff.py --msvc
+      - name: Run the Windows suite and compare the ELF and PE outputs
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B -S tests/run.py --peer build/previous.exe
+          python -I -B -S bootstrap/portable.py
