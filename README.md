@@ -1,8 +1,10 @@
-# 결 · Gyeol
+# 결(Gyeol) 프로그래밍 언어
 
 **0.2.0-preview.33-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.33-dev) · [MIT](LICENSE)
 
-결은 x86-64, ARM64, RISC-V 코드를 생성하는 저수준 언어입니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
+**결**(Gyeol)은 x86-64, ARM64, RISC-V 기계어를 직접 생성하는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. Windows와 Linux 실행 파일을 만들고, 운영체제 없이 동작하는 이미지도 만듭니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
+
+*Gyeol (결) is a low-level programming language with a self-hosted native compiler for x86-64, ARM64 and RISC-V. [Read this in English](native/README.md).*
 
 ## 다운로드
 
