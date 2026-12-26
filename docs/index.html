@@ -95,6 +95,23 @@ input[type=range] { width: 100%; height: 44px; margin: 0; accent-color: var(--ho
 .quote { border-top: 1px solid var(--line); margin-top: 36px; padding-top: 36px; }
 .quote pre { font-size: clamp(1.1rem, 3vw, 1.9rem); font-weight: 500; color: var(--red); }
 
+/* 속도 */
+.race { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.race li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline; }
+.race .bar { grid-row: 2; grid-column: 1 / -1; position: relative; height: 14px; background: #ffffff14; }
+.race .bar::after { content: ""; position: absolute; inset-block: -3px; left: var(--one); width: 2px; background: #fff; }
+.race i { display: block; height: 100%; background: #c98d7e; }
+.race .win i { background: var(--hot); }
+.race b { font: 500 1rem var(--mono); }
+.race .win b { color: var(--hot); }
+.notes { display: grid; gap: 28px; }
+summary { min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; text-decoration: underline; text-underline-offset: .25em; }
+summary::before { content: "+"; font-family: var(--mono); } [open] > summary::before { content: "−"; }
+.scroll { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
+th, td { padding: 8px 0 8px 12px; border-bottom: 1px solid #ffffff33; text-align: right; font-variant-numeric: tabular-nums; }
+th:first-child { text-align: left; padding-left: 0; font-weight: 400; }
+
 /* 실행 환경과 재빌드 */
 dl { margin: 0; }
 dl div { border-top: 1px solid var(--line); padding-block: 16px; display: grid; gap: 2px 24px; }
@@ -191,7 +208,48 @@ inputs [1,1]  expected 0  actual 2</code></pre><p id="why">빌드 실패. 처음
 <div class="cols quote">
 <pre><code>"performance":
 "unmeasured"</code></pre>
-<p>결이 만드는 검증 보고서에 실제로 들어 있는 항목입니다. 바이트 수와 명령어 수는 확인하지만, 그것이 곧 속도는 아닙니다. 실제 장비에서 얼마나 빠른지는 따로 재야 합니다.</p>
+<p>결이 만드는 검증 보고서에 실제로 들어 있는 항목입니다. 바이트 수와 명령어 수는 확인하지만, 그것이 곧 속도는 아닙니다. 실제 장비에서 얼마나 빠른지는 따로 재야 합니다. 그래서 아래에 재 본 결과를 실었습니다.</p>
+</div>
+</section>
+
+<section class="dark" id="speed">
+<div class="head">
+<h2>C++보다 빠른 일도 있고, 여섯 배 느린 일도 있습니다</h2>
+<p>같은 알고리즘으로 짠 과제 11개를 Preview 37과 C++로 돌렸습니다. 막대는 결이 걸린 시간이고, 흰 선이 C++ <code>-O2</code>의 시간(1)입니다. 짧을수록 빠릅니다. 11개 중 8개에서 결이 더 느렸습니다.</p>
+</div>
+<div class="cols">
+<ul class="race" style="--one:15.8%">
+<li class="win"><span>바이트 합산</span><span class="bar"><i style="width:2.4%"></i></span><b>0.15</b></li>
+<li class="win"><span>이미지 알파 곱하기</span><span class="bar"><i style="width:9.4%"></i></span><b>0.59</b></li>
+<li class="win"><span>FNV 해시</span><span class="bar"><i style="width:14.4%"></i></span><b>0.91</b></li>
+<li><span>만델브로(실수)</span><span class="bar"><i style="width:20.8%"></i></span><b>1.32</b></li>
+<li><span>해시맵</span><span class="bar"><i style="width:25.4%"></i></span><b>1.61</b></li>
+<li><span>소수 체</span><span class="bar"><i style="width:25.7%"></i></span><b>1.62</b></li>
+<li><span>정렬</span><span class="bar"><i style="width:26.8%"></i></span><b>1.69</b></li>
+<li><span>콜라츠 수열</span><span class="bar"><i style="width:28.0%"></i></span><b>1.77</b></li>
+<li><span>단어 세기</span><span class="bar"><i style="width:29.5%"></i></span><b>1.86</b></li>
+<li><span>행렬 곱(실수)</span><span class="bar"><i style="width:91.9%"></i></span><b>5.80</b></li>
+<li><span>재귀 함수 호출</span><span class="bar"><i style="width:98.0%"></i></span><b>6.19</b></li>
+</ul>
+<div class="notes">
+<div><h3>빨랐던 과제도 조건을 탑니다</h3><p>C++을 <code>-O3 -march=native</code>로 빌드하면 이미지 알파 곱하기는 C++이 더 빨라집니다. FNV 해시의 차이는 10% 안팎이라 비슷하다고 보는 편이 맞습니다.</p></div>
+<div><h3>실수 계산은 일부만 빨라졌습니다</h3><p>Preview 37은 일부 실수 반복문의 값을 레지스터에 둡니다. 만델브로는 C++에 가까워졌지만, <code>vec</code>에 실수를 쓰는 행렬 곱은 여전히 느립니다.</p></div>
+<details><summary>측정값과 조건</summary>
+<div class="scroll"><table><thead><tr><th scope="col">과제(ms)</th><th scope="col">결</th><th scope="col">-O2</th><th scope="col">-O3</th></tr></thead><tbody>
+<tr><th scope="row">바이트 합산</th><td>44</td><td>292</td><td>208</td></tr>
+<tr><th scope="row">이미지 알파 곱하기</th><td>332</td><td>560</td><td>228</td></tr>
+<tr><th scope="row">FNV 해시</th><td>294</td><td>322</td><td>320</td></tr>
+<tr><th scope="row">만델브로(실수)</th><td>132</td><td>101</td><td>120</td></tr>
+<tr><th scope="row">해시맵</th><td>894</td><td>556</td><td>553</td></tr>
+<tr><th scope="row">소수 체</th><td>355</td><td>218</td><td>219</td></tr>
+<tr><th scope="row">정렬</th><td>516</td><td>305</td><td>309</td></tr>
+<tr><th scope="row">콜라츠 수열</th><td>503</td><td>284</td><td>298</td></tr>
+<tr><th scope="row">단어 세기</th><td>469</td><td>251</td><td>277</td></tr>
+<tr><th scope="row">행렬 곱(실수)</th><td>725</td><td>125</td><td>80</td></tr>
+<tr><th scope="row">재귀 함수 호출</th><td>1031</td><td>167</td><td>173</td></tr>
+</tbody></table></div>
+<p><small>2026년 12월 26일, 클라우드 Linux x64 서버(Xeon 2.10GHz) 한 대에서 프로그램 전체 실행 시간을 7번씩 잰 중앙값입니다. g++ 13.3을 썼고 -O3에는 <code>-march=native -ffp-contract=off</code>를 더했습니다. 세 프로그램의 답은 모두 같았습니다. 작은 과제라 실제 프로그램의 속도를 대신하지 못합니다. Windows 노트북에서 잰 값은 <a href="https://github.com/SakkijarvenPolkka/GyeolNative/blob/native-next/native/docs/changes.md#paired-measurements">변경 내역</a>에 있습니다.</small></p></details>
+</div>
 </div>
 </section>
 
@@ -258,6 +316,8 @@ cmp optimized build/gyeol-linux-x64</code></pre>
 <li><h3>기준식이 맞는지는 모릅니다</h3>검사는 적어 둔 식과 비교할 뿐입니다. 그 식이 의도에 맞는지는 사람이 확인해야 합니다.</li>
 <li><h3>@unsafe는 작성자 책임입니다</h3>원시 포인터, 인라인 어셈블리, 외부 함수 선언의 정확성은 검증하지 않습니다.</li>
 <li><h3>문법이 바뀔 수 있습니다</h3>Preview 30에서도 표기가 바뀌었습니다. 이전 소스는 <a href="https://github.com/SakkijarvenPolkka/GyeolNative/blob/native-next/native/docs/frontend.md#migrating-a-core-source">변환 안내</a>를 참고하세요.</li>
+<li><h3>큰 프로그램에는 한도가 있습니다</h3>일반 결 함수의 기계어는 함수당 64 KiB, 전체 4 MiB까지입니다. 한 줄만 고쳐도 전체를 다시 빌드합니다.</li>
+<li><h3>C 헤더와 이름이 겹칠 수 있습니다</h3><code>windows.h</code>의 <code>RGB</code> 같은 매크로와 같은 이름을 내보내면 엉뚱한 값이 나올 수 있습니다. <code>image_</code>처럼 접두사를 붙이세요.</li>
 </ul>
 </section>
 </main>
