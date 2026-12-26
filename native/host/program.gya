@@ -1,6 +1,6 @@
 # Shared CLI data from docs/language.json and public signatures. See bootstrap/catalog.py.
 line spec-json spec-json-end
->{"name":"Gyeol","version":"0.2.0-preview.36-dev","schema":1,"targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"ty
+>{"name":"Gyeol","version":"0.2.0-preview.37-dev","schema":1,"targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"ty
 >pes":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only
 >)","vec (local owner of T)","map (local owner of K to T)","[]u8 (read-only byte view)","[]mut u8 (mutable byte view)","vec[T], map[K,T], builder (bo
 >rrow parameters, optional mut)","*T (raw read)","*mut T (raw read and write)"],"grammar":["program = sourceUnit, {sourceUnit} ;","function = [identi
@@ -155,8 +155,8 @@ line spec-json spec-json-end
 >ilds. See docs/foreign.md."],"spans":{"offset":"zero-based physical UTF-8 byte offset","line":"one-based","column":"one-based UTF-8 byte column, ini
 >tial BOM excluded","span":"[start,end) physical UTF-8 bytes","origin":"Mapped file IDs are positive. Original [start,end) byte offsets use independe
 >nt nonnegative i64 values. Runtime locations print file+1000:start:end.","fileIndex":"one-based for multiple files","argIndex":"one-based, null outs
->ide arguments","types":"S305 expected and actual are type strings","arity":"S307 expected and actual are counts","message":"Source errors include th
->e message from explain. An optional hint suggests a correction. Sources stay unchanged.","missingReturn":"S309 includes the function name in symbol
+>ide arguments","types":"S305 expected and actual are type strings","arity":"S307 expected and actual are counts","message":"Source errors include a
+> contextual message or the one from explain. Hints are optional. Sources stay unchanged.","missingReturn":"S309 includes the function name in symbol
 > and span. expected is the result type. insertAt is the UTF-8 byte offset of the closing brace in the same file.","suggestions":"S303/S306 and unkno
 >wn named fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expec
 >ted result type then ASCII. Function suggestions use the declared result type even when a body has an error. Compatibility is null for unresolved or
@@ -220,7 +220,8 @@ line spec-json spec-json-end
 >ies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. T
 >he compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object, header and proof default to ELF
 >64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signature, contrac
->t and leaf bytes. Regenerate headers and objects together and recompile every caller. Use portable C identifiers outside the names of the included s
+>t and leaf bytes. Regenerate headers and objects together and recompile every caller. Generated headers bind C and C++ function names without macros
+>. Native MSVC and range-checked debug calls use inline wrappers per translation unit. Use portable C identifiers outside the names of the included s
 >tandard headers. Windows exports also reject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset. The adapt
 >er at entryOffset has its own structural checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)-
 >>i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.","scope":"proof covers the entire exported symbol through RET,
@@ -284,7 +285,7 @@ line spec-json spec-json-end
 >formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound | (\"add\" | \"
 >sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"]}
 line caps-json caps-json-end
->{"version":"0.2.0-preview.36-dev","targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"types":["i64","f64","bool","
+>{"version":"0.2.0-preview.37-dev","targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"types":["i64","f64","bool","
 >str","[i64;N]","[f64;N]","[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)
 >","map (local owner of K to T)","[]u8 (read-only byte view)","[]mut u8 (mutable byte view)","vec[T], map[K,T], builder (borrow parameters, optional
 > mut)","*T (raw read)","*mut T (raw read and write)"],"cli":{"both":["--version","--help","spec --json","capabilities --json","context --budget N","
@@ -331,7 +332,8 @@ line caps-json caps-json-end
 >tput are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts
 > remain supported.","freestanding":"object, header and proof default to ELF64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 en
 >try points. C uses symbol. The linkSymbol binds the ABI, signature, contract and leaf bytes. Regenerate headers and objects together and recompile e
->very caller. Use portable C identifiers outside the names of the included standard headers. Windows exports also reject min and max because SDK macr
+>very caller. Generated headers bind C and C++ function names without macros. Native MSVC and range-checked debug calls use inline wrappers per trans
+>lation unit. Use portable C identifiers outside the names of the included standard headers. Windows exports also reject min and max because SDK macr
 >os can replace calls. The proof covers the shared leaf at offset. The adapter at entryOffset has its own structural checks. Other functions in the m
 >odule are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/ke
 >rnel-abi.md.","scope":"proof covers the entire exported symbol through RET, including in-place guards, body and tails. Implicit return-address acces
@@ -409,7 +411,7 @@ line examples-json examples-json-end
 >n\nfn main()->i64 {\n    return affine(12, 3, 5);\n}","output":"41"},{"source":"@unsafe fn main()->i64{let b=bytes(8);let p=ptr(*mut u16,addr(b));p[
 >1]=42;return p[1];}","output":"42"}]
 message guide guide-end
-|Gyeol 0.2.0-preview.36-dev
+|Gyeol 0.2.0-preview.37-dev
 |Use check FILE --json before build FILE -o NEW. Inspect the first diagnostic and its UTF-8 byte range.
 |Declare every parameter and result type. Use ->unit for procedures. Write blocks, explicit returns, semicolons and = updates.
 |Precedence, low to high, || / && / == != / < <= > >= / | / ^ / & / << >> >>> / + - / * / % / unary ! - ~ / index. Parenthesize mixed bit tests.
@@ -597,8 +599,8 @@ message guide guide-end
 >spans {"offset":"zero-based physical UTF-8 byte offset","line":"one-based","column":"one-based UTF-8 byte column, initial BOM excluded","span":"[sta
 >rt,end) physical UTF-8 bytes","origin":"Mapped file IDs are positive. Original [start,end) byte offsets use independent nonnegative i64 values. Runt
 >ime locations print file+1000:start:end.","fileIndex":"one-based for multiple files","argIndex":"one-based, null outside arguments","types":"S305 ex
->pected and actual are type strings","arity":"S307 expected and actual are counts","message":"Source errors include the message from explain. An opti
->onal hint suggests a correction. Sources stay unchanged.","missingReturn":"S309 includes the function name in symbol and span. expected is the resul
+>pected and actual are type strings","arity":"S307 expected and actual are counts","message":"Source errors include a contextual message or the one f
+>rom explain. Hints are optional. Sources stay unchanged.","missingReturn":"S309 includes the function name in symbol and span. expected is the resul
 >t type. insertAt is the UTF-8 byte offset of the closing brace in the same file.","suggestions":"S303/S306 and unknown named fields on a known struc
 >t (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Func
 >tion suggestions use the declared result type even when a body has an error. Compatibility is null for unresolved or unknown types. Multiple candida
@@ -626,7 +628,8 @@ message guide guide-end
 >tput are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts
 > remain supported.","freestanding":"object, header and proof default to ELF64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 en
 >try points. C uses symbol. The linkSymbol binds the ABI, signature, contract and leaf bytes. Regenerate headers and objects together and recompile e
->very caller. Use portable C identifiers outside the names of the included standard headers. Windows exports also reject min and max because SDK macr
+>very caller. Generated headers bind C and C++ function names without macros. Native MSVC and range-checked debug calls use inline wrappers per trans
+>lation unit. Use portable C identifiers outside the names of the included standard headers. Windows exports also reject min and max because SDK macr
 >os can replace calls. The proof covers the shared leaf at offset. The adapter at entryOffset has its own structural checks. Other functions in the m
 >odule are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/ke
 >rnel-abi.md.","scope":"proof covers the entire exported symbol through RET, including in-place guards, body and tails. Implicit return-address acces
@@ -775,7 +778,15 @@ message diagnostic-message-field past-diagnostic-message
 >,"message":
 message return-insertion past-return-insertion
 >,"insertAt":
+# Contextual syntax rows supply both JSON fields. Keys below 100 are
+# scalar IR operations or IR_VECTOR + the packed operation number.
 message syntax-hints past-syntax-hints
+|013 ,"message":"Scalar @spec formulas and bodies reject left shifts (<<, shl).","hint":"For x << 1 pair mul(x0,2) with x * 2 only if doubling fits i64 on the full range."
+|014 ,"message":"A signed right shift (>>, sar) is not a scalar formula operation.","hint":"For x >> 1 use div(sub(x0,band(x0,1)),2) to round down. Scalar bodies cannot use / or shifts."
+|015 ,"message":"A zero-fill right shift (>>>, shr) is not a scalar formula operation.","hint":"For nonnegative x >>> 1 use div(x0,2). This fails for negatives. Scalar bodies cannot use / or shifts."
+|094 ,"message":"The lane formula cannot use a zero-fill right shift.","hint":"For u8 lane halving use each: div(x,2) with pack_sat(shr_words(widen(data),1)) in the kernel."
+|095 ,"message":"The lane formula cannot use a signed right shift.","hint":"For i16 lane halving use each: div(sub(x,band(x,1)),2) with sar_words(load(data),1) in the kernel."
+|096 ,"message":"The lane formula cannot use a left shift.","hint":"For saturating u8 lane doubling use each: min(mul(x,2),255) with pack_sat(shl_words(widen(data),1)) in the kernel."
 |101 ,"hint":"Use ASCII names in code. Put Unicode text in a quoted literal or a comment."
 |103 ,"hint":"Separate the number from the following name. For hexadecimal integers write 0x followed by digits such as 0x2a."
 |104 ,"hint":"Use a signed i64 literal in range. Check the sign and the number of digits."
@@ -832,21 +843,24 @@ message syntax-hints past-syntax-hints
 |619 ,"hint":"Use var for a local you intend to update. For an immutable parameter, initialize a separate var from the parameter."
 |620 ,"hint":"This call produces no value. Move it to a separate statement and use a value expression here."
 |621 ,"hint":"This call produces a value. Bind it with let, use it in an expression, or discard it explicitly with _ = call();"
-|622 ,"hint":"Place the field after its predecessor at a multiple of its width. The padded size must fit a positive i64."
+|622 ,"message":"An @layout offset is not aligned to the field width.","hint":"Use a multiple of the field width in bytes (u8: 1, u16: 2, u32: 4, i64: 8) or omit @offset for natural placement."
 |623 ,"hint":"The declared size must include all fields, holes and trailing padding. Omit the pair and inspect payloadBytes."
 |624 ,"hint":"The declared alignment must equal the widest field in bytes. Omit the pair and inspect alignmentBytes."
 |625 ,"hint":"A function or constructor hides this built-in. Rename that declaration to use the built-in in a scalar contract."
 |626 ,"hint":"A Windows SDK macro can replace calls to this export. Choose a project-prefixed C symbol."
-|680 ,"hint":"@spec rejects scalar left shifts (<<, shl) in formulas and bodies. For x << 1 pair mul(x0,2) with x * 2 only if doubling fits i64 on the full range."
-|681 ,"hint":"@spec formulas reject signed >> (sar). For x >> 1 use div(sub(x0,band(x0,1)),2) to round down. Scalar bodies still cannot use / or shifts."
-|682 ,"hint":"@spec formulas reject zero-fill >>> (shr). For nonnegative x >>> 1 use div(x0,2). This fails for negatives. Scalar bodies cannot use / or shifts."
-|683 ,"hint":"@spec scalar bodies reject >>, >>> and /. Use + - * & | ^ min max only if equivalent over the full range. Otherwise this proof is unavailable."
-|684 ,"hint":"@spec proof: poly rejects right shifts. Both sides must use only inputs, integer constants, addition, subtraction and multiplication."
-|685 ,"hint":"@spec lane formulas reject left shifts. For saturating u8 doubling use each: min(mul(x,2),255) with pack_sat(shl_words(widen(data),1)) in the kernel."
-|686 ,"hint":"@spec lane formulas reject signed >>. For i16 halving use each: div(sub(x,band(x,1)),2) with sar_words(load(data),1) in the kernel."
-|687 ,"hint":"@spec lane formulas reject zero-fill >>>. For u8 halving use each: div(x,2) with pack_sat(shr_words(widen(data),1)) in the kernel."
-|688 ,"hint":"@spec scalar formulas cannot call 16-bit kernel shifts. Use shl_words, sar_words or shr_words only in a word kernel with a matching lane formula."
-|689 ,"hint":"@spec range bounds and budgets require integer literals. Compute the shift first, e.g. write 8 for 1 << 3. Allowed budgets are 8, 16 and 24."
+|627 ,"message":"An @layout field overlaps a previous field or goes backwards.","hint":"Start at or after the previous field end, at a multiple of this field width. Omit @offset for natural placement."
+|628 ,"message":"The @layout field end or padded size exceeds the signed i64 limit.","hint":"Reduce the gap or offset. Leave room for the entire field and final alignment padding."
+|629 ,"message":"Malformed field offset annotation.","hint":"Write @offset(N) with a nonnegative integer byte offset or omit the annotation."
+|630 ,"message":"A reference formula requires named operations.","hint":"Use binary calls such as add(a,b), sub(a,b), mul(a,b), div(a,b), mod(a,b), band(a,b), bor(a,b) or bxor(a,b)."
+|631 ,"message":"A reference formula cannot group terms in parentheses.","hint":"Remove the grouping parentheses. Use nested calls such as add(mul(x0,2),1) for a scalar formula."
+|632 ,"message":"Unsupported operator in a contracted scalar body.","hint":"Scalar bodies allow + - * & | ^ min and max. Shifts (<<, >>, >>>), division (/) and remainder (%) are unavailable. Rewrite only if equivalent over the full range."
+|633 ,"message":"This operator is outside the polynomial proof language.","hint":"For proof: poly use only inputs, integer constants, addition, subtraction and multiplication on both sides. Write the formula with add, sub and mul. Division (/), remainder (%) and shifts are unavailable."
+|634 ,"message":"A kernel operation cannot be used as a reference function.","hint":"Use scalar operations in the formula. Put 16-bit word operations such as shl_words, sar_words or shr_words only in a kernel with a matching lane formula."
+|635 ,"message":"An @spec bound or budget requires an integer literal.","hint":"Use signed i64 integer literals for bounds. Precompute expressions such as the shift 1 << 3 as 8. Budgets must be 8, 16 or 24."
+|636 ,"message":"A reference operation needs two comma-separated arguments.","hint":"Write name(first,second) with both arguments and the closing parenthesis."
+|637 ,"message":"Invalid term in an @spec reference formula.","hint":"Use x0..x2 for declared scalar inputs, the appropriate lane name, an integer or a named binary operation such as add(a,b)."
+|638 ,"message":"Invalid or duplicate byte offset in a value record.","hint":"Use distinct multiples of eight from 0 to 120. Check implicit offsets too."
+|639 ,"message":"The reference formula does not support this operation.","hint":"Use an equivalent arithmetic or bitwise formula over the declared range. Comparisons and logical operators are unavailable."
 message hint-entry past-hint-entry
 >,"hint":"Return i64 for decimal output or unit for explicit output. Use homogeneous i64 or str arguments, or main() with arg_count() and arg_text(i)."
 message hint-types past-hint-types
@@ -965,7 +979,7 @@ message explain-table past-explain-table
 |S401 "Check available storage and the combined source size, including separators. UTF-8 byte positions use at most 2147483646 input bytes."
 |S402 "Nesting is too deep. Split the expression or nested blocks into smaller pieces."
 |S403 "Legacy local-count limit. Current programs share checked frame storage. See S410."
-|S404 "Legacy parameter-count limit. Ordinary calls use frame storage. Entry points and kernels keep their ABI limits."
+|S404 "Bootstrap seed nesting limit exceeded. Reduce nested blocks or split a deeply nested expression."
 |S405 "Function code exceeds 65536 bytes or the 4 MiB code section is full. Split or reduce generated code."
 |S406 "No ordinary function slot is available. Check the current function limit and entry slot."
 |S407 "A string literal would put the read-only section beyond signed x86-64 displacement reach."
@@ -1100,20 +1114,15 @@ message phrase-includes past-includes
 |#include <stddef.h>
 |#include <stdint.h>
 |#include <emmintrin.h>
-|#if defined(_MSC_VER) && !defined(__clang__)
-|#define gyeol_link(name)
-|#else
-|#define gyeol_link(name) __asm__(#name)
-|#endif
-message phrase-platforms past-platforms
+message phrase-sysv-linkage past-sysv-linkage
 |#if defined(_WIN32) && !defined(__clang__) && !defined(__GNUC__)
 |#error System V AMD64 ABI required
 |#endif
-message phrase-linkage past-linkage
-|#define GYEOL_SYSV __attribute__((sysv_abi))
 |#ifdef __cplusplus
 |extern "C" {
 |#endif
+message phrase-ms-debug-bind past-ms-debug-bind
+|#if defined(GYEOL_DEBUG) || (defined(_MSC_VER) && !defined(__clang__))
 message phrase-format past-format
 >{"format":"ELF64","abi":"sysv-amd64","objectBytes":
 message phrase-exports past-exports
@@ -1122,8 +1131,6 @@ message phrase-unlink past-unlink
 |#ifdef __cplusplus
 |}
 |#endif
-|#undef GYEOL_SYSV
-|#undef gyeol_link
 message phrase-close past-close
 |]}
 message phrase-i64 past-i64
@@ -1135,11 +1142,11 @@ message phrase-u32 past-u32
 message phrase-xmm past-xmm
 >__m128i
 message phrase-view past-view
->uint8_t *data, size_t byte_len
+>uint8_t *gyeol_a0, size_t gyeol_a1
 message phrase-argument-name past-argument-name
 >gyeol_a
 message phrase-sysv past-sysv
->GYEOL_SYSV
+>__attribute__((sysv_abi))
 message phrase-semicolon past-semicolon
 |;
 message phrase-validator past-validator
@@ -1151,10 +1158,10 @@ message phrase-check64 past-check64
 message phrase-check32 past-check32
 >  if ((uint32_t)
 message phrase-unpack past-unpack
->  { uint16_t v[8]; __builtin_memcpy(v,&gyeol_a
+>  { uint16_t gyeol_v[8]; __builtin_memcpy(gyeol_v,&gyeol_a
 message phrase-each past-each
 |,16);
->    for (unsigned j=0;j<8;++j) if ((uint32_t)v[j]
+>    for (unsigned gyeol_j=0;gyeol_j<8;++gyeol_j) if ((uint32_t)gyeol_v[gyeol_j]
 message phrase-above past-above
 >u >
 message phrase-valid-end past-valid-end
@@ -1163,27 +1170,21 @@ message phrase-brace past-brace
 > }
 message phrase-unused past-unused
 >  (void)gyeol_a
-message phrase-wrapper past-wrapper
+message phrase-validator-end past-validator-end
 |  return 1;
 |}
-|#ifdef GYEOL_DEBUG
->static inline
 message phrase-checked past-checked
->GYEOL_SYSV gyeol_checked_
+>gyeol_checked_
 message phrase-check-valid past-check-valid
-| {
 >  if (!gyeol_valid_
 message phrase-trap past-trap
 |) __builtin_trap();
->  return
 message phrase-forward past-forward
 |;
 |}
->#undef
-message phrase-macro past-macro
-> gyeol_checked_
+message phrase-return past-return
+>  return
 message phrase-endif past-endif
-|
 |#endif
 message phrase-arguments past-arguments
 >R002 arguments
@@ -1256,33 +1257,31 @@ message phrase-ms-linkage past-ms-linkage
 |#if !defined(_WIN64) || (!defined(_M_X64) && !defined(__x86_64__))
 |#error Microsoft x64 ABI required
 |#endif
-|#if defined(_MSC_VER)
+|#if defined(_MSC_VER) && defined(GYEOL_DEBUG)
 |#include <intrin.h>
-|#define gyeol_trap() __fastfail(5)
-|#else
-|#define gyeol_trap() __builtin_trap()
 |#endif
 |#ifdef __cplusplus
 |extern "C" {
 |#endif
 message phrase-ms-format past-ms-format
 >{"format":"COFF","abi":"ms-x64","scope":"verified-leaf","objectBytes":
-message phrase-ms-unlink past-ms-unlink
-|#ifdef __cplusplus
-|}
-|#endif
-|#undef gyeol_trap
-|#undef gyeol_link
-message phrase-ms-checked past-ms-checked
->gyeol_checked_
+message phrase-inline past-inline
+>static inline
+message phrase-if-debug past-if-debug
+|#ifdef GYEOL_DEBUG
 message phrase-ms-trap past-ms-trap
-|) gyeol_trap();
->  return
+|) {
+|#if defined(_MSC_VER)
+|    __fastfail(5);
+|#else
+|    __builtin_trap();
+|#endif
+|  }
 message phrase-ms-unpack past-ms-unpack
->  { uint16_t v[8]; _mm_storeu_si128((__m128i *)(void *)v,gyeol_a
+>  { uint16_t gyeol_v[8]; _mm_storeu_si128((__m128i *)(void *)gyeol_v,gyeol_a
 message phrase-ms-each past-ms-each
 |);
->    for (unsigned j=0;j<8;++j) if ((uint32_t)v[j]
+>    for (unsigned gyeol_j=0;gyeol_j<8;++gyeol_j) if ((uint32_t)gyeol_v[gyeol_j]
 message phrase-ms-offset past-ms-offset
 >,"offset":
 message phrase-link-symbol past-link-symbol
@@ -1291,12 +1290,10 @@ message phrase-link-prefix past-link-prefix
 >gyeol_v1_
 message phrase-ms-bind past-ms-bind
 |#if defined(_MSC_VER) && !defined(__clang__)
->#define
 message phrase-link-decl past-link-decl
-> gyeol_link(
-message phrase-link-define past-link-define
-|
->#define
+> __asm__("
+message phrase-else past-else
+|#else
 message phrase-command past-command
 >GetCommandLineW
 message phrase-std-handle past-std-handle

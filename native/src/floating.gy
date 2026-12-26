@@ -4,19 +4,20 @@
 fn f64_op(op:i64)->bool {
     return op >= IR_ADD && op <= IR_DIV;
 }
-fn f64_registers()->i64 {
-    _ = x64_ext(102,72,110,192);
-    return x64_ext(102,73,110,202);
-}
 fn f64_result()->i64 {
     return x64_ext(102,72,126,192);
 }
-fn f64_compare(op:i64)->i64 {
+fn f64_condition(op:i64)->i64 {
+    if op == IR_LE || op == IR_GE { return 3; }
+    return 7;
+}
+fn f64_compare(op:i64,left:i64,right:i64,out:i64)->i64 {
     // Unordered sets ZF, PF and CF. Swapping the operands for < and <=
     // lets both directions use the ordered above / above-or-equal test.
-    var order:i64 = 193;
-    if op == IR_LT || op == IR_LE { order = 200; }
+    var order:i64 = 192+(left << 3)+right;
+    if op == IR_LT || op == IR_LE { order = 192+(right << 3)+left; }
     _ = x64_ext(102,0,46,order);
+    if out == LOOP_FLAGS { return x64_pc(); }
     if op == IR_EQ || op == IR_NE {
         if op == IR_EQ {
             _ = x64_ext(0,0,148,192);
@@ -29,18 +30,17 @@ fn f64_compare(op:i64)->i64 {
         }
         _ = x64_byte(200);
     } else {
-        var condition:i64 = 151;
-        if op == IR_LE || op == IR_GE { condition = 147; }
-        _ = x64_ext(0,0,condition,192);
+        _ = x64_ext(0,0,144+f64_condition(op),192);
     }
-    return x64_ext(0,0,182,192);
+    _ = x64_ext(0,0,182,192);
+    return move_word(out,0,true);
 }
 
-fn f64_binary(op:i64)->i64 {
-    _ = f64_registers();
-    if ir_compare(op) { return f64_compare(op); }
-    _ = f64_arithmetic(op,0,1);
-    return f64_result();
+fn f64_relative(prefix:i64,op:i64,dst:i64,place:i64)->i64 {
+    let offset:i64 = place-IR_LITERAL_BASE;
+    if offset < 0 || offset+8 > x64_pc() { return x64_byte(-1); }
+    _ = x64_ext(prefix,0,op,5+(dst << 3));
+    return x64_le(offset-x64_pc()-4,4);
 }
 fn f64_arithmetic(op:i64,dst:i64,src:i64)->i64 {
     var byte:i64 = 88;
@@ -48,21 +48,73 @@ fn f64_arithmetic(op:i64,dst:i64,src:i64)->i64 {
     if op == IR_MUL { byte = 89; }
     if op == IR_DIV { byte = 94; }
     if !f64_op(op) { return x64_byte(-1); }
+    if src >= IR_LITERAL_BASE { return f64_relative(242,byte,dst,src); }
     return x64_ext(242,0,byte,192+(dst << 3)+src);
 }
 // CVTTSD2SI returns INT64_MIN for out-of-range operands. Keep that value
 // below -2^63. Above or equal to +2^63 select INT64_MAX. NaN selects 0.
 // MOVABS between the two CMOVs preserves the unordered condition.
-fn f64_truncate()->i64 {
+fn f64_truncate(src:i64)->i64 {
     let threshold:i64 = 1086 << 52;
     _ = x64_movabs(10,threshold);
-    _ = f64_registers();
-    _ = x64_ext(242,72,44,192);
-    _ = x64_ext(102,0,46,193);
+    _ = x64_ext(102,73,110,202);
+    _ = x64_ext(242,72,44,192+src);
+    _ = x64_ext(102,0,46,193+(src << 3));
     _ = x64_movabs(10,9223372036854775807);
     _ = x64_ext(0,73,67,194);
     _ = x64_movabs(10,0);
     return x64_ext(0,73,74,194);
+}
+
+// Both readers supply physical operands. Loop constants use the resolved
+// instruction's data word. GIR constants already carry their exact bits.
+struct RealSource { place:i64, bits:i64 }
+fn loop_real(id:i64)->RealSource {
+    if id == 0 { return RealSource(0,0); }
+    let p:i64 = ir_place(id);
+    if p == IR_IMMEDIATE { return RealSource(p,ir_node(id).data); }
+    return RealSource(p,0);
+}
+fn real_operand(value:RealSource,scratch:i64)->i64 {
+    if xmm_place(value.place) { return value.place-IR_XMM; }
+    _ = f64_read(scratch,value.place,value.bits,false);
+    return scratch;
+}
+
+// Use an assigned XMM destination directly unless it still contains the
+// right operand. Neither noncommutative operations nor NaNs permit swapping.
+fn x64_real(op:i64,out:i64,left:RealSource,right:RealSource)->i64 {
+    if op == IR_BIND || op == IR_STORE || op == IR_BITS || op == IR_FROMBITS {
+        return loop_move(out,left.place,left.bits);
+    }
+    if op == IR_TO_I64 {
+        _ = f64_truncate(real_operand(left,0));
+        return move_word(out,0,true);
+    }
+    // A forwarded right operand can already occupy XMM0.
+    var dst:i64 = 0;
+    if right.place == IR_XMM && left.place != IR_XMM { dst = 1; }
+    if ir_compare(op) {
+        let a:i64 = real_operand(left,dst);
+        return f64_compare(op,a,real_operand(right,1),out);
+    }
+    if xmm_place(out) && (out != right.place || out == left.place) { dst = out-IR_XMM; }
+    if op == IR_SQRT {
+        _ = x64_ext(242,0,81,192+(dst << 3)+real_operand(left,dst));
+    } else {
+        _ = f64_read(dst,left.place,left.bits,op == IR_TO_F64);
+        if op == IR_NEG {
+            _ = f64_read(1,IR_IMMEDIATE,1 << 63,false);
+            _ = x64_ext(102,0,87,193+(dst << 3));
+        } else {
+            if op != IR_TO_F64 {
+                var src:i64 = right.place;
+                if src < IR_LITERAL_BASE { src = real_operand(right,1); }
+                _ = f64_arithmetic(op,dst,src);
+            }
+        }
+    }
+    return f64_write(out,dst);
 }
 
 fn f64_call(name:i64, level:i64, id:i64)->i64 {
@@ -117,7 +169,7 @@ fn f64_plan(start:i64,base:i64,ty:i64)->i64 {
     if last <= base+1 || last != get(C_IR_COUNT) || get(C_IR_TRUNCATED) != 0 ||
        get(C_SYSTEM_TARGET) != 0 || ir_capture() { return 0; }
     let root:IRInst = ir_node(last);
-    if root.ty != K_F64 || (!f64_op(root.op) && !ir_compare(root.op) && root.op != IR_SQRT) { return 0; }
+    if root.ty != K_F64 || (!f64_op(root.op) && !ir_compare(root.op) && root.op != IR_SQRT && root.op != IR_TO_I64) { return 0; }
     let result:IRInfo = ir_info(last);
     if result.first != start || result.end != here() || ir_result_type(root.op,K_F64,2) != ty { return 0; }
     var head:i64 = 0;
@@ -160,7 +212,7 @@ fn f64_plan(start:i64,base:i64,ty:i64)->i64 {
                     if op == IR_TO_F64 || op == IR_FROMBITS {
                         if q.ty != IR_I64 { return 0; }
                     } else {
-                        if q.ty != K_F64 || (op != IR_SQRT && op != IR_NEG) { return 0; }
+                        if q.ty != K_F64 || (op != IR_SQRT && op != IR_NEG && (op != IR_TO_I64 || i != last)) { return 0; }
                     }
                     below = get(prev+6);
                 }
@@ -213,6 +265,13 @@ fn f64_leaf(id:i64,base:i64,arity:i64,count:i64)->i64 {
         if ty != K_F64 && ty != IR_I64 { return 0; }
         i = i+1;
     }
+    // Share the validated definitions with the ordinary loop replay.
+    // The return is the last definition. Standalone calls use the plan.
+    i = 1;
+    while i < count {
+        if inline_save(base,i,ir_node(i)) == 0 { return 0; }
+        i = i+1;
+    }
     _ = put(base+1,arity);
     _ = put(base+2,K_F64);
     _ = put(base+3,plan);
@@ -245,6 +304,7 @@ fn f64_ready(plan:i64,level:i64)->bool {
 }
 // MOVAPD between registers copies the scalar bits without conversion.
 fn f64_copy(dst:i64,src:i64)->i64 {
+    if dst == src { return x64_pc(); }
     return x64_ext(102,0,40,192+(dst << 3)+src);
 }
 fn f64_load(dst:i64,op:i64,data:i64,convert:bool,homes:i64)->i64 {
@@ -256,15 +316,26 @@ fn f64_load(dst:i64,op:i64,data:i64,convert:bool,homes:i64)->i64 {
             if homes == F64_ARG_REGS { src = word_arg(data); }
             else { src = temp_place(homes+data); }
         }
-        if src < 0 {
-            if !convert { return frame_op(X64_LD_Q,dst,src,true); }
-            _ = move_word(0,src,true);
-            src = 0;
-        }
-    } else {
+    } else { src = IR_IMMEDIATE; }
+    return f64_read(dst,src,data,convert);
+}
+
+fn xmm_place(place:i64)->bool { return place >= IR_XMM && place < IR_XMM+K_LEAF_XMM; }
+fn f64_read(dst:i64,place:i64,data:i64,convert:bool)->i64 {
+    var src:i64 = place;
+    if xmm_place(src) { return f64_copy(dst,src-IR_XMM); }
+    if src >= IR_LITERAL_BASE && !convert { return f64_relative(243,126,dst,src); }
+    if src < 0 {
+        if !convert { return frame_op(X64_LD_Q,dst,src,true); }
+        _ = move_word(0,src,true);
+        src = 0;
+    }
+    if src == IR_IMMEDIATE {
         if data == 0 { return x64_ext(102,0,239,192+dst*9); }
         _ = x64_lit(0,data);
+        src = 0;
     }
+    if src > 15 { return x64_byte(-1); }
     let modrm:i64 = 192+(dst << 3)+(src & 7);
     if convert { return x64_ext(242,72+(src >> 3),42,modrm); }
     return x64_ext(102,72+(src >> 3),110,modrm);
@@ -273,10 +344,14 @@ fn f64_load(dst:i64,op:i64,data:i64,convert:bool,homes:i64)->i64 {
 // All operands have been read before the destination becomes writable.
 fn f64_finish(start:i64)->i64 {
     if get(C_VECTOR_ASSIGNMENT) != start || kind() != 59 { return f64_result(); }
-    let dst:i64 = local_place(get(C_VECTOR_DESTINATION));
     _ = put(C_STORED_DIRECT,1);
-    if dst < 0 { return frame_op(X64_ST_Q,0,dst,true); }
-    return x64_ext(102,72+(dst >> 3),126,192+(dst & 7));
+    return f64_write(local_place(get(C_VECTOR_DESTINATION)),0);
+}
+fn f64_write(dst:i64,src:i64)->i64 {
+    if xmm_place(dst) { return f64_copy(dst-IR_XMM,src); }
+    if dst < 0 { return frame_op(X64_ST_Q,src,dst,true); }
+    if dst > 15 { return x64_byte(-1); }
+    return x64_ext(102,72+(dst >> 3),126,192+(src << 3)+(dst & 7));
 }
 fn f64_emit(plan:i64,homes:i64,base:i64)->i64 {
     var remaining:i64 = get(plan+6);
@@ -314,7 +389,10 @@ fn f64_emit(plan:i64,homes:i64,base:i64)->i64 {
                 _ = f64_arithmetic(op,top-1,top);
                 top = top-1;
             }
-            if ir_compare(op) { _ = f64_compare(op); }
+            if ir_compare(op) { _ = f64_compare(op,0,1,0); }
+            // A terminal conversion consumes the single remaining value in
+            // XMM0. Only the result word crosses the expression boundary.
+            if op == IR_TO_I64 { _ = f64_truncate(0); }
             if op == IR_SQRT { _ = x64_ext(242,0,81,192+top*9); }
             if op == IR_NEG {
                 _ = f64_load(top+1,IR_CONST,1 << 63,false,homes);

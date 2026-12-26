@@ -20,7 +20,12 @@ with TemporaryDirectory(prefix='p0-',dir=root/'build') as folder:
         if code=='S410':
             assert all(term in help_text for term in ('4480','locals','arguments','array')),help_text
         else:
-            assert 'Legacy' in help_text and 'eight parameters' not in help_text and '32 slots' not in help_text,help_text
+            assert 'eight parameters' not in help_text and '32 slots' not in help_text,help_text
+            if code=='S403':
+                assert 'Legacy' in help_text and 'S410' in help_text,help_text
+            else:
+                assert code=='S404' and 'legacy' not in help_text.lower(),help_text
+                assert all(term in help_text.lower() for term in ('seed','nesting','blocks','expression')),help_text
     def write(body,file='main.gy'):
         p=tmp/file
         p.write_bytes(body.encode())

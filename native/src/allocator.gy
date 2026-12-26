@@ -1,5 +1,6 @@
 // Internal locations. Negative locations are frame homes, 0..15 are
-// architectural GPRs and IR_IMMEDIATE is a rematerializable value.
+// architectural GPRs, IR_XMM+r denotes XMMr and IR_IMMEDIATE is a
+// rematerializable value. Both readers share the volatile XMM bank.
 // Keep RSP, R15 and the encoder's scratch registers out of both pools.
 // Live-through loop bindings span the backedge. Select their seven homes
 // by weighted use, then linear-scan single-definition intermediates.
@@ -140,8 +141,10 @@ fn weight_use(slot:i64, count:i64, at:i64)->i64 {
 
 fn weight_bindings(header:LoopHeader)->i64 {
     let scale:i64 = 1+header.depth*header.depth;
-    _ = weight_use(header.counter,scale*4,0);
-    _ = weight_use(header.limit,scale*3,0);
+    if header.counter >= 0 {
+        _ = weight_use(header.counter,scale*4,0);
+        _ = weight_use(header.limit,scale*3,0);
+    }
     if header.advance { _ = put(alloc_slot(header.counter)+LOOP_WRITTEN,1); }
     var i:i64 = 1;
     while i <= header.count {
@@ -150,11 +153,52 @@ fn weight_bindings(header:LoopHeader)->i64 {
         if loop_slot_type(ins.ty) {
             if ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE {
                 _ = weight_use(ins.data,scale,i);
+                // Lexical retirement may reuse a slot with another type.
+                // Keep mixed homes in the bit-preserving word bank.
+                let tag:i64 = alloc_slot(ins.data)+4;
+                if ins.ty != K_F64 { _ = put(tag,-1); }
+                else { if get(tag) == 0 { _ = put(tag,-2); } }
             }
         }
         i = i+1;
     }
     return 0;
+}
+
+// Negative tags are unselected. A mixed slot is never a float home.
+fn best_binding(count:i64,real:bool,minimum:i64)->i64 {
+    var best:i64 = -1;
+    var score:i64 = minimum;
+    var i:i64 = 0;
+    while i < count {
+        let at:i64 = alloc_slot(i);
+        let tag:i64 = get(at+4);
+        if get(at) > score && tag <= 0 && (!real || tag == -2) {
+            best = i;
+            score = get(at);
+        }
+        i = i+1;
+    }
+    return best;
+}
+
+// XMM0 and XMM1 are scratch for two-address conflicts, reloads and
+// conversions. Repeated bindings span every backedge. Single uses leave
+// room for live SSA results before competing for the ordinary word homes.
+fn scalar_xmm_mask()->i64 { return ((1 << K_LEAF_XMM)-1) & ~3; }
+fn pin_reals(header:LoopHeader)->i64 {
+    if !promote_policy() { return 0; }
+    var n:i64 = 0;
+    while n < K_LEAF_XMM-2 {
+        let slot:i64 = best_binding(header.slots,true,1+header.depth*header.depth);
+        if slot < 0 { return n; }
+        let r:i64 = alloc_pick(xmm_file(),scalar_xmm_mask(),LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0));
+        if r < 0 { return n; }
+        _ = put(alloc_slot(slot)+1,IR_XMM+r);
+        _ = put(alloc_slot(slot)+4,2);
+        n = n+1;
+    }
+    return n;
 }
 
 // Pin an already suitable home before allocating any displaced value.
@@ -165,17 +209,7 @@ fn choose_bindings(slots:i64)->i64 {
     var count:i64 = slots;
     if !promote_policy() && count > 7 { count = 7; }
     while n < 7 {
-        var best:i64 = -1;
-        var score:i64 = 0;
-        i = 0;
-        while i < count {
-            let row_index:i64 = alloc_slot(i);
-            if get(row_index) > score && get(row_index+4) == 0 {
-                best = i;
-                score = get(row_index);
-            }
-            i = i+1;
-        }
+        let best:i64 = best_binding(count,false,0);
         if best < 0 { n = 7; } else {
             _ = put(alloc_slot(best)+4,1);
             if best < 7 {
@@ -230,11 +264,12 @@ fn assign_value(id:i64,v:IRValue,loop:bool,allow:i64)->i64 {
     if loop && v.last > v.born { end = v.last; }
     let span:LiveSpan = LiveSpan(v.born,end,v.weight,ir_value(id)+IR_VALUE_PLACE);
     var r:i64 = -1;
-    if v.ty == K_F64 && !loop {
-        // XMM2..5 are volatile across calls.
+    if v.ty == K_F64 {
+        // Crossing any real call requires a frame home on both hosts.
         if v.last > v.born && get(ir_batch(v.last-1)+IR_BATCH_CALLS) > get(ir_batch(v.born)+IR_BATCH_CALLS) { return 0; }
-        r = alloc_pick(xmm_file(),15 << 2,span);
-        if r >= 0 { r = r+16; }
+        r = alloc_pick(xmm_file(),scalar_xmm_mask(),span);
+        if r >= 0 { r = r+IR_XMM; }
+        else { if loop && v.weight == 0 { r = IR_XMM; } }
     } else {
         r = alloc_pick(gpr_file(),allow,span);
     }
@@ -261,7 +296,7 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
     var slots:i64 = stop-start+1;
     if loop {
         mask = loop_registers(active);
-        base = K_FRAME_TEMP_BASE;
+        base = K_FRAME_TEMP_BASE+8*get(C_IR_XMM_TOTAL);
         slots = (K_SAVED_RESULT-base)/8;
     } else {
         _ = alloc_clear(gpr_file());
@@ -270,6 +305,9 @@ fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
     var calls:i64 = 0;
     var i:i64 = first;
     while i <= last {
+        // Loop bodies follow the preheader in the second half of the
+        // schedule. Explicit block instructions already use global IDs.
+        if loop && i > last/2 && ir_node(i-last/2).op == IR_CALL { calls = calls+1; }
         if !loop && i > first {
             let op:i64 = ir_node(i).op;
             if op == IR_CALL || op == IR_ALLOC || op == IR_FREE { calls = calls+1; }
@@ -335,14 +373,54 @@ fn scan_values(first:i64,last:i64,policy:RegisterPolicy)->i64 {
 }
 
 fn scheduled_result(op:i64)->bool {
-    return ir_arithmetic(op) || ir_compare(op) || op == IR_NOT || op == IR_LD || op == IR_LENGTH;
+    return ir_arithmetic(op) || ir_compare(op) || op == IR_NOT || op == IR_LD || op == IR_LENGTH ||
+           op == IR_CALL || op == IR_SQRT || op == IR_TO_F64 || op == IR_TO_I64 || op == IR_BITS || op == IR_FROMBITS;
+}
+
+// XMM0 can carry a computed operand straight to its next instruction.
+// Only unmaterialized reads and literals may lie in between. No branch,
+// join, call, conversion, reload or other emitter is allowed to intervene.
+fn immediate_real(id:i64,last:i64)->bool {
+    if last <= id || ir_node(last).ty != K_F64 { return false; }
+    var i:i64 = id+1;
+    while i < last {
+        let op:i64 = ir_node(i).op;
+        if op != IR_READ && op != IR_CONST { return false; }
+        i = i+1;
+    }
+    return true;
+}
+
+// A two-address chain can use its final pinned home from the first
+// private left operand. Stop before any later use of the original home,
+// including a read shared by several nodes after inline substitution.
+fn coalesce_real(last:i64,dst:i64)->i64 {
+    var i:i64 = last;
+    while i > 1 {
+        let q:IRInst = ir_node(i);
+        if q.ty != K_F64 || (!f64_op(q.op) && q.op != IR_NEG && q.op != IR_SQRT) { return 0; }
+        if q.right != 0 && ir_place(q.right) == dst { return 0; }
+        let left:i64 = q.left;
+        if left <= 0 || ir_place(left) != 0 || ir_info(left).uses != 1 || !immediate_real(left,i) { return 0; }
+        _ = ir_assign(left,dst);
+        i = left;
+    }
+    return 0;
 }
 
 fn allocate_loop(header:LoopHeader)->bool {
     if header.slots > K_HOME_WORDS && reserve_high(header.slots-K_HOME_WORDS,header.resume) < 0 { return false; }
     _ = reset_allocation(header.slots);
     _ = weight_bindings(header);
+    let pinned:i64 = pin_reals(header);
     if choose_bindings(header.slots) != 0 { return false; }
+    if header.calls != 0 {
+        // R8/R9 carry outgoing words. The first spill cells belong to
+        // live-through XMM homes, the remaining cells to SSA intervals.
+        _ = put(C_IR_XMM_TOTAL,pinned);
+        if alloc_pick(gpr_file(),1 << 8,LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0)) < 0 { return false; }
+        if alloc_pick(gpr_file(),1 << 9,LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0)) < 0 { return false; }
+    }
     let end:i64 = header.count;
     var i:i64 = 1;
     while i <= end {
@@ -379,22 +457,33 @@ fn allocate_loop(header:LoopHeader)->bool {
                 if use.uses == 1 && use.last == i+1 && i < end {
                     let consumer:IRInst = ir_node(i+1);
                     // A sole, adjacent branch can consume the flags directly.
-                    if (consumer.op == IR_TEST || consumer.op == IR_BR) && (ir_compare(q.op) || q.op == IR_NOT) {
+                    if (consumer.op == IR_TEST || consumer.op == IR_BR) && (ir_compare(q.op) || q.op == IR_NOT) &&
+                       (q.ty != K_F64 || q.op >= IR_LT) {
                         _ = ir_assign(i,LOOP_FLAGS);
                     }
                     if (consumer.op == IR_BIND || consumer.op == IR_STORE) && consumer.left == i {
-                        _ = ir_assign(i,slot_place(consumer.data));
+                        let dst:i64 = slot_place(consumer.data);
+                        _ = ir_assign(i,dst);
+                        if xmm_place(dst) { _ = coalesce_real(i,dst); }
                     }
                 }
             }
+            var weight:i64 = use.uses;
+            if ir_place(i) == 0 && use.uses == 1 && use.last <= end && ir_result_type(q.op,q.ty,2) == K_F64 &&
+               immediate_real(i,use.last) {
+                // Prefer the expiring left register on a chain. A right
+                // operand can use XMM0 without evicting another interval.
+                weight = 0;
+                if ir_node(use.last).right == i { _ = ir_assign(i,IR_XMM); }
+            }
             _ = put(ir_value(i)+IR_VALUE_BORN,birth);
             _ = put(ir_value(i)+IR_VALUE_LAST,death);
-            _ = put(ir_value(i)+IR_VALUE_WEIGHT,use.uses);
+            _ = put(ir_value(i)+IR_VALUE_WEIGHT,weight);
         }
         i = i+1;
     }
     let high:i64 = allocate_values(1,end+1,1,2*end,header.active);
     if high < 0 { return false; }
-    _ = put(C_IR_MAX_SPILL,high);
+    _ = put(C_IR_MAX_SPILL,high+get(C_IR_XMM_TOTAL));
     return true;
 }

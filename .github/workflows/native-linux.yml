@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview36-native-rc2]
+    branches: [native-next, preview37-main]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,21 +54,28 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Bootstrap Preview 36 from both released Preview 35 binaries
+      - name: Bootstrap Preview 37 from both released Preview 36 binaries
         shell: bash
         run: |
           set -euo pipefail
-          rel=Gyeol-0.2.0-preview.35-dev-linux-x64
+          rel=Gyeol-0.2.0-preview.36-dev-linux-x64
           t=$(mktemp -d "$RUNNER_TEMP/gyeol-transition.XXXXXXXX")
           curl --fail --location --silent --show-error --retry 3 \
-            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/$rel.zip" -o "$t/prev.zip"
-          echo 'cd8fc9656c7208d8c9f3191644c91e901877ce80ecfd839d0ff892c3f15c2497  '"$t/prev.zip" | sha256sum --check
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/$rel.zip" -o "$t/prev.zip"
+          echo '7a9cec8e89e9b9a0a72dc150298354f6015fb6e92ac5a6cc12c42cdd61babcdd  '"$t/prev.zip" | sha256sum --check
           unzip -q "$t/prev.zip" -d "$t"
           mkdir -p build
           install -m 755 "$t/$rel/native/build/gyeol-linux-x64" build/prev
           install -m 755 "$t/$rel/native/build/gyeol-seed-linux-x64" build/prev-seed
-          echo '9812f2a0c22d02fb10b6689dca9c8547ef3c09a6c6d85f15d13248e97f993a2c  build/prev' | sha256sum --check
-          echo 'f847e89c0cadf75a428ba3946028a77a8073588dedd9f252f07653d5a03d2130  build/prev-seed' | sha256sum --check
+          echo '47a07fecbd77a93cebd15cf794b4a03c5021ef3f4a2025a8755a2b208dbeb635  build/prev' | sha256sum --check
+          echo '07fe1ddad6d1e9ca51a624db7a5d5961e5f1a33e10b7cdf04e8c6dd15689c58d  build/prev-seed' | sha256sum --check
+          legacy=Gyeol-0.2.0-preview.35-dev-linux-x64
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/$legacy.zip" -o "$t/legacy.zip"
+          echo 'cd8fc9656c7208d8c9f3191644c91e901877ce80ecfd839d0ff892c3f15c2497  '"$t/legacy.zip" | sha256sum --check
+          unzip -q "$t/legacy.zip" -d "$t"
+          install -m 755 "$t/$legacy/native/build/gyeol-linux-x64" build/legacy
+          echo '9812f2a0c22d02fb10b6689dca9c8547ef3c09a6c6d85f15d13248e97f993a2c  build/legacy' | sha256sum --check
           # Each released issuer reaches its fixed point on its first build.
           env -i build/prev rebuild -o build/gyeol-linux-x64
           env -i build/gyeol-linux-x64 rebuild -o "$t/full2"
@@ -76,6 +83,10 @@ jobs:
           env -i build/prev-seed rebuild-seed -o build/first
           env -i build/first rebuild-seed -o "$t/seed2"
           cmp "$t/seed2" build/first
+          env -i "$t/full2" rebuild -o "$t/full3"
+          env -i "$t/seed2" rebuild-seed -o "$t/seed3"
+          cmp "$t/full3" build/gyeol-linux-x64
+          cmp "$t/seed3" build/first
           env -i build/prev rebuild-seed -o "$t/from-full"
           env -i "$t/from-full" rebuild-seed -o "$t/from-full2"
           cmp "$t/from-full2" build/first
@@ -83,6 +94,8 @@ jobs:
           env -i "$t/stack" rebuild -o "$t/optimized"
           cmp "$t/optimized" build/gyeol-linux-x64
           sha256sum build/prev build/prev-seed build/first "$t/stack" "$t/optimized" "$t/full2"
+      - name: Exercise conditionals in the bootstrapped Linux seed
+        run: python3 -I -B -S tests/branch_seed_probe.py --seed build/first
       - name: Verify migration using the pinned historical compiler
         shell: bash
         run: |
@@ -126,11 +139,21 @@ jobs:
       - name: Link and run the exported System V kernels with C and C++
         run: |
           python3 -I -B -S tests/link_abi.py
-          python3 -I -B -S tests/link_header_pairs.py --peer build/prev --out build/binding
+          python3 -I -B -S tests/link_header_pairs.py --peer build/legacy --out build/binding
+          python3 -I -B -S tests/link_export_generations.py --legacy build/legacy --p36 build/prev --candidate build/gyeol-linux-x64 --out build/generations
+          python3 -I -B -S tests/export_header_names.py --cc
+          python3 -I -B -S tests/export_import_scope.py --out build/import-scope
+          python3 -I -B -S tests/export_cli_matrix.py --out build/export-matrix
           python3 -I -B -S tests/os_layout.py --cc cc
           python3 -I -B -S tests/link_kernels.py --out build/linked-linux --luma --mutations --all-pixels
           sha256sum build/portable/gyeol-linux-x64 build/portable/gyeol.exe build/linked-linux/{rgba8,affine,offset,luma}.o
           cat build/linked-linux/measurements.json
+      - name: Compare exact floating-point words, call boundaries and target isolation
+        run: |
+          python3 -I -B -S tests/f64_rounding_oracle.py --cc gcc --counterexamples --sweep-exponents
+          python3 -I -B -S tests/fp_call_liveness.py
+          python3 -I -B -S tests/fp_loop_audit.py --compiler build/prev --candidate build/gyeol-linux-x64 --out build/loop-audit
+          python3 -I -B -S tests/fp_target_isolation.py --reference build/prev
       - name: Run an independent PNG reader and compare against Cairo
         shell: bash
         run: |
@@ -195,18 +218,26 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $rel = 'Gyeol-0.2.0-preview.35-dev-win64'
-          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev'
+          $rel = 'Gyeol-0.2.0-preview.36-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev'
           $archive = Join-Path $env:RUNNER_TEMP 'prev.zip'
           curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
           function Confirm-FileHash($Path, $Expected) {
             if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Expected) { throw "Hash mismatch for $Path" }
           }
-          Confirm-FileHash $archive 'a0467c0f7905d6ebb15f5e3f7367afbd7eecd421a359dbb60b7fd89eaa3aa7a7'
+          Confirm-FileHash $archive 'e5ed78ef47170eb499c4b3013bb4150eb69422aaa2e471e3d71be4c95b3b00cf'
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           $old = Join-Path $env:RUNNER_TEMP "$rel/native/build"
-          Confirm-FileHash "$old/gyeol.exe" 'dc6bf66c981e9ae6e2f839d42579c97dc622e6aba9828b670804c5ea6147a503'
-          Confirm-FileHash "$old/gyeol-seed.exe" '0b8ab7802a8f0b7c5f983bcfe813aaa75846c46ceb10cb06174a506f09742f96'
+          Confirm-FileHash "$old/gyeol.exe" '8400c737e132dd8e98ee4943f887850035637266bbde5d234d01fa59836c251a'
+          Confirm-FileHash "$old/gyeol-seed.exe" '43ab8e5656627557739b6a95734a03d59b2d4fa98bdaaf552b49273d3609a42a'
+          $rel = 'Gyeol-0.2.0-preview.35-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'legacy.zip'
+          curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
+          Confirm-FileHash $archive 'a0467c0f7905d6ebb15f5e3f7367afbd7eecd421a359dbb60b7fd89eaa3aa7a7'
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $legacy = Join-Path $env:RUNNER_TEMP "$rel/native/build"
+          Confirm-FileHash "$legacy/gyeol.exe" 'dc6bf66c981e9ae6e2f839d42579c97dc622e6aba9828b670804c5ea6147a503'
           New-Item -ItemType Directory -Path build | Out-Null
           & "$old/gyeol.exe" rebuild -o build/gyeol.exe
           & "$old/gyeol-seed.exe" rebuild-seed -o build/gyeol-seed.exe
@@ -219,6 +250,13 @@ jobs:
           Confirm-FileHash build/optimized.exe $compiler
           Confirm-FileHash build/repeat-seed.exe (Get-FileHash build/gyeol-seed.exe).Hash
           Copy-Item "$old/gyeol.exe" build/previous.exe
+          Copy-Item "$legacy/gyeol.exe" build/legacy.exe
+          & ./build/repeat.exe rebuild -o build/third.exe
+          & ./build/repeat-seed.exe rebuild-seed -o build/third-seed.exe
+          Confirm-FileHash build/third.exe $compiler
+          Confirm-FileHash build/third-seed.exe (Get-FileHash build/gyeol-seed.exe).Hash
+      - name: Exercise conditionals in the bootstrapped Windows seed
+        run: python -I -B -S tests/branch_seed_probe.py --seed build/gyeol-seed.exe
       - name: Check COFF, unwind, external calls and callbacks with MSVC
         run: |
           $ErrorActionPreference = 'Stop'
@@ -232,7 +270,13 @@ jobs:
           python -I -B -S tests/coff.py --msvc
           python -I -B -S tests/msvc_fastfail.py
           python -I -B -S tests/link_abi.py --msvc
-          python -I -B -S tests/link_header_pairs.py --msvc --peer build/previous.exe --out build/binding
+          python -I -B -S tests/link_header_pairs.py --msvc --peer build/legacy.exe --out build/binding
+          python -I -B -S tests/msvc_export_ltcg.py --legacy build/legacy.exe --p36 build/previous.exe --out build/ltcg
+          python -I -B -S tests/msvc_export_callbacks.py --out build/callbacks
+          python -I -B -S tests/export_header_names.py --msvc
+          python -I -B -S tests/export_import_scope.py --out build/import-scope
+          python -I -B -S tests/export_cli_matrix.py --out build/export-matrix
+          python -I -B -S tests/fp_target_isolation.py --reference build/previous.exe
           python -I -B -S tests/os_layout.py --msvc
       - name: Run the Windows suite and compare the ELF and PE outputs
         run: |

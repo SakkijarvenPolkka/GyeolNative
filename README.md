@@ -1,6 +1,6 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-preview.36-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.36-dev) · [MIT](LICENSE)
+**0.2.0-preview.37-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.37-dev) · [MIT](LICENSE)
 
 **결**(Gyeol)은 Windows와 Linux의 x86-64 환경에서 실행되는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. 두 환경에서 모두 x86-64 실행 파일과 오브젝트, x86-64·AArch64·RV64IM용 보드 이미지, x64 UEFI 응용 프로그램을 만들 수 있습니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
@@ -8,9 +8,9 @@
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/Gyeol-0.2.0-preview.36-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/Gyeol-0.2.0-preview.36-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/Gyeol-0.2.0-preview.36-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/Gyeol-0.2.0-preview.36-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/Gyeol-0.2.0-preview.37-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/Gyeol-0.2.0-preview.37-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/Gyeol-0.2.0-preview.37-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/Gyeol-0.2.0-preview.37-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/Gyeol-0.2.0-preview.36-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/Gyeol-0.2.0-preview.36-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/Gyeol-0.2.0-preview.36-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/Gyeol-0.2.0-preview.37-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/Gyeol-0.2.0-preview.37-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/Gyeol-0.2.0-preview.37-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/SHA256SUMS)
 
 ## 대상 선택하기
 
@@ -26,6 +26,8 @@
 | `uefi-x64` | PE32+ EFI 응용 프로그램 | 지원하지 않음 |
 
 `build`의 기본 대상은 컴파일러를 실행하는 운영체제입니다. **내보내기의 기본 대상은 Windows에서도 `linux-x64`입니다.** 파일 이름을 `.obj`로 끝내도 대상은 바뀌지 않습니다. `check`·`check-many`에서는 빌드할 대상을, `check --export`·`object`·`header`·`proof`에서는 호출할 프로그램에 맞는 동일한 대상을 지정하세요. Preview 35에서는 헤더와 오브젝트의 호출 규약이 달라도 링크가 되어 인자가 잘못 전달될 수 있습니다. 새 버전으로 옮길 때는 [헤더·오브젝트·검증 보고서를 함께 다시 만들고](native/docs/kernel-abi.md#match-a-header-to-an-object) 호출자도 새 헤더로 다시 컴파일하세요. C 호출 문법과 기계 호출 규약은 그대로입니다. 공개 링크 심벌은 보고서의 `exports[].linkSymbol`에서 확인하세요.
+
+Preview 37에서는 헤더를 포함해도 같은 이름의 구조체 멤버나 메서드가 바뀌지 않습니다. Preview 36과 `linkSymbol`이 같으면 기존 오브젝트를 계속 쓸 수 있습니다. 기존 매크로를 없애려면 새 헤더로 호출자를 다시 컴파일하세요. 여러 파일에서 같은 함수를 콜백으로 쓸 때는 등록한 포인터를 보관했다가 그 값으로 해제하세요. [호출 규약과 주소의 범위](native/docs/kernel-abi.md#match-a-header-to-an-object)를 참고하세요.
 
 ## Windows 프로그램에서 결 함수 호출하기
 
@@ -162,7 +164,7 @@ fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
 
 Windows·Linux용 ZIP에는 본 컴파일러와 [시드](native/src/seed.gy), 재빌드에 필요한 결 소스와 결 어셈블리가 들어 있습니다. **일반 프로그램은 본 컴파일러로 빌드하세요.** 시드는 컴파일러를 다시 만드는 용도입니다. 시드로 일반 프로그램을 검사하거나 빌드하면 `S507`이 발생할 수 있습니다.
 
-소스 ZIP과 저장소에는 실행 파일이 없습니다. [같은 버전의 플랫폼 ZIP에서 가져온 실행 파일 하나로 시작](native/docs/selfhost.md#from-source-only)하거나 [Preview 35에서 전환](native/docs/selfhost.md#release-transition-policy)할 수 있습니다. 재빌드에는 Python, 외부 어셈블러, 링커가 필요하지 않습니다.
+소스 ZIP과 저장소에는 실행 파일이 없습니다. [같은 버전의 플랫폼 ZIP에서 가져온 실행 파일 하나로 시작](native/docs/selfhost.md#from-source-only)하거나 [Preview 36에서 전환](native/docs/selfhost.md#release-transition-policy)할 수 있습니다. 재빌드에는 Python, 외부 어셈블러, 링커가 필요하지 않습니다.
 
 아래 명령은 플랫폼 ZIP의 `native`에서 실행하세요. 시드가 만든 `stage`는 본 컴파일러의 기능을 갖추고 있습니다. `stage`가 최적화기를 사용해 본 컴파일러를 다시 빌드하면 같은 버전의 배포본과 바이트 단위로 비교할 수 있습니다. 출력에는 새 파일 이름을 사용하세요.
 
@@ -179,7 +181,7 @@ chmod +x build/gyeol-seed-linux-x64 build/gyeol-linux-x64
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 35에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 36에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 

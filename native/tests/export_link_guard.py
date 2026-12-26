@@ -73,7 +73,9 @@ def generate(work, target):
         row, = report['exports']
         link = row['linkSymbol']
         assert row['symbol'] == 'affine'
-        assert f'gyeol_link({link});' in header.read_text('ascii')
+        declaration = header.read_text('ascii')
+        assert f'__asm__("{link}");' in declaration
+        assert '#define' not in declaration and '#undef' not in declaration
         assert link.split('_')[4] == fnv(bytes.fromhex(row['hex'])), row
         if windows:
             validate_coff(obj.read_bytes(), report, header.read_text('ascii'))

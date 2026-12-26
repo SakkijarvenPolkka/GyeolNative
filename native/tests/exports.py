@@ -126,7 +126,8 @@ if __name__=='__main__':
     check(obj==artifact(combined),'deterministic ELF')
     hdr=artifact(combined,'header').decode()
     link=report['exports'][2]['linkSymbol']
-    check('int GYEOL_SYSV premultiply_rgba8(uint8_t *data, size_t byte_len) gyeol_link('+link+');' in hdr,hdr)
+    check('int __attribute__((sysv_abi)) premultiply_rgba8(uint8_t *gyeol_a0, size_t gyeol_a1) __asm__("'+link+'");' in hdr,hdr)
+    check('#define' not in hdr and '#undef' not in hdr,hdr)
     check('gyeol_valid_premul' in hdr and 'gyeol_checked_a' in hdr and '#ifdef GYEOL_DEBUG' in hdr,hdr)
     leaf1,bad,buffer,number=report['exports']
     check(leaf1['proof']==bad['proof'] and leaf1['proof']['bytes']==27 and leaf1['proof']['instructions']==7,leaf1)

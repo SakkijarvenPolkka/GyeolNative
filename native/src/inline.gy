@@ -165,8 +165,8 @@ fn inline_argument(ctx:InlineSite,q:IRInst)->i64 {
     var index:i64 = ctx.args;
     while index > 0 {
         let arg:IRInst = ir_at(frozen(ctx.key+index));
-        if arg.op != IR_ARG || !loop_word(arg.ty) || arg.left >= index { return -1; }
-        if arg.data == q.data { return get(frozen(ctx.key+arg.right)+6); }
+        if arg.op != IR_ARG || !loop_scalar_type(arg.ty) || arg.left >= index { return -1; }
+        if arg.data == q.data && arg.ty == q.ty { return get(frozen(ctx.key+arg.right)+6); }
         index = arg.left;
     }
     return -1;
@@ -175,7 +175,6 @@ fn inline_map(i:i64)->i64 {
     return region_row(Region(A_INLINE_VALUES,N_INLINE_VALUES,W_INLINE_VALUES),i);
 }
 fn inline_replay(ctx:InlineSite)->i64 {
-    if get(ctx.base+2) == K_F64 { return -1; }
     let count:i64 = get(ctx.base);
     if count <= 0 || count >= N_INLINE_VALUES { return -1; }
     _ = put(inline_map(0),0);
@@ -187,7 +186,7 @@ fn inline_replay(ctx:InlineSite)->i64 {
         else {
             let a:i64 = get(inline_map(q.left));
             var b:i64 = get(inline_map(q.right));
-            if q.op == IR_DIV || q.op == IR_REM {
+            if q.ty == IR_I64 && (q.op == IR_DIV || q.op == IR_REM) {
                 if q.data == 0 || !divide_policy() { return -1; }
                 b = replay_value(IRInst(IR_CONST,0,0,q.data,IR_I64),ctx.site);
             }
@@ -197,6 +196,7 @@ fn inline_replay(ctx:InlineSite)->i64 {
         _ = put(inline_map(i),value);
         i = i+1;
     }
+    if get(ctx.base+2) == K_F64 { return get(inline_map(count)); }
     return get(inline_map(get(ctx.base+3)));
 }
 

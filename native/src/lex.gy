@@ -2,11 +2,16 @@
 // triples (kind, start, exclusive end). The first 262144 tokens and
 // first 1048577 line starts keep the small-program layout. Higher cells
 // grow on demand, including the EOF token and last empty line.
+// The scanner owns raw-byte errors. The parser already has a full token
+// span, even for an integer that fails the signed range check.
+fn diagnostic_status(code:i64,offset:i64)->i64 {
+    return -(offset*1000+code);
+}
 fn fault(code: i64, pos: i64) -> i64 {
     if code >= 101 && code <= 110 {
         _ = lexical_span(code,pos);
     }
-    return -(pos * 1000 + code);
+    return diagnostic_status(code,pos);
 }
 
 // Lazily index line starts. Locations may be requested out of order during
@@ -156,5 +161,5 @@ fn fail_at(code: i64, i: i64) -> i64 {
         _ = put(C_ERROR_FORM, 5);
         _ = put(C_QUERY_HINT,code);
     }
-    return fault(code, pos(i));
+    return diagnostic_status(code,pos(i));
 }

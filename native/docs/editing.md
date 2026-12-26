@@ -51,6 +51,29 @@ apply this procedure to mapped sources with multi-byte comments and CRLF.
 A `message` explains the error code. The optional `hint` gives context for
 the specific use.
 
+## Locate a contract error
+
+Read the half-open UTF-8 byte interval in `span` on the original input.
+When you request `--json --fix-suggestions`, check the entries in
+`diagnostics`. Use the first failing term and its hint.
+
+* In a result formula use named operations, for example `mod(x0,3)`.
+  A shift can produce `S357` there and `S350` in the scalar body.
+  Replacing `x << 1` with `x * 2` and `mul(x0,2)` is valid only when
+  doubling fits the declared domain. For negative values, a right
+  shift can round differently from division.
+* For an overflowing literal, `S104` covers the numeric token. Check
+  the sign and radix. For `S324`, read `contractFailure.reason` when
+  available. A counterexample, an out-of-domain operation and a proof
+  budget failure need different repairs.
+* For `S330`, check whether the declaration uses `@layout`. A byte
+  offset must respect the field alignment and the previous field end.
+  The final padded size must fit a signed word. An ordinary value record
+  instead uses eight-byte slots.
+
+See [error locations](../tests/contract_error_sites.py) and
+[layout diagnostics](../tests/layout_error_context.py).
+
 ## Inspect an object or a program
 
 Use `inspect FILE ... [--symbols] [--json] [--target linux-x64|windows-x64]`.

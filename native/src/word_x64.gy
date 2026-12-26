@@ -295,6 +295,13 @@ fn x64_scale(k:i64)->i64 {
     return -1;
 }
 fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
+    var scale:i64 = x64_scale(k);
+    // Existing packed operations have byte indices. A scalar array
+    // supplies its word scale explicitly to the common memory encoder.
+    if k >= X64_ST_Q && k <= X64_LD_128 { scale = 0; }
+    return x64_scaled(k,r,b,index,d,mode,scale);
+}
+fn x64_scaled(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64,shift:i64)->i64 {
     if index < -1 || index == 4 || index > 15 { return x64_byte(-1); }
     if r < 0 || r > 15 || b < 0 || b > 15 || !x64_wide(d) || mode < 0 || mode > 2 { return x64_byte(-1); }
     if mode == 0 && (d != 0 || (b & 7) == 5) { return x64_byte(-1); }
@@ -326,10 +333,8 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     _ = x64_byte(op);
     var status:i64 = 0;
     if index >= 0 {
-        var scale:i64 = x64_scale(k);
-        if packed { scale = 0; }
-        if scale < 0 { return x64_byte(-1); }
-        scale = scale << 6;
+        if shift < 0 || shift > 3 { return x64_byte(-1); }
+        let scale:i64 = shift << 6;
         status = x64_mod(mode,r,4);
         status = x64_byte(scale | ((index & 7) << 3) | (b & 7));
     } else {

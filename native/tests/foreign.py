@@ -225,6 +225,54 @@ def stack_limit(target):
     reject(program(limit+1), target=target, token=f'x{limit}')
 
 
+def export_abi():
+    # Imports are private but the entire module is still type and ABI checked.
+    kernel = '''@spec {range0:0 7 result:add(x0,2)}
+@machine_contract {target:x86_64 max_bytes:32}
+fn addtwo(x:i64)->i64 {return x+2;}
+'''
+    collision = ('// 결\n@extern("libA.so","foo") fn a(x:i64)->i64;\n'
+                 '@extern("libB.so","foo") fn b(x:i64)->i64;\n')
+    module, main = work/'foreign-export.gy', work/'foreign-entry.gy'
+    main.write_bytes(b'@unsafe fn main()->i64{return a(1)+b(2);}\n')
+
+    def probe(args, token, output=None):
+        p = invoke([cc, *args, *flags], work, int(token is not None))
+        data = json.loads(p.stdout)
+        if token is None:
+            check(data['ok'] and (output is None or output.stat().st_size > 0), (args, flags, data))
+        else:
+            start = module.read_bytes().rindex(token)
+            check(not data['ok'] and data['code'] == 'S363' and data.get('fileIndex', 1) == 1
+                  and data['offset'] == start and data['span'] == dict(start=start, end=start+len(token))
+                  and (output is None or not output.exists()), (args, flags, data))
+        return data
+
+    for target in [None, 'linux-x64', 'windows-x64']:
+        flags = ['--target', target] if target else []
+        abi = target or 'linux-x64'
+        module.write_bytes((collision+kernel).encode())
+        # A main in a later input selects an application with a host default.
+        for files, selected in [([module], abi), ([module, main], target or host)]:
+            token = b'"foo"' if selected == 'linux-x64' else None
+            probe(['check' if len(files) == 1 else 'check-many', *files, '--json'], token)
+            desc = probe(['inspect', *files, '--json'], token)
+            if token is None:
+                check(desc['target'] == selected, desc)
+
+        limit = integer_capacity(abi)
+        for label, decls, token in [
+            ('scope', collision, b'"foo"' if abi == 'linux-x64' else None),
+            ('limit', wide_declaration(limit, 'wide.so'), None),
+            ('excess', wide_declaration(limit+1, 'wide.so'), f'x{limit}'.encode()),
+        ]:
+            module.write_bytes((decls+kernel).encode())
+            probe(['check', '--export', module, '--json'], token)
+            for verb in ('object', 'header', 'proof'):
+                output = work/f'foreign-{target}-{label}.{verb}'
+                probe([verb, module, '-o', output], token, output)
+
+
 def run():
     for target in ['linux-x64','windows-x64']:
         osname = target.split('-')[0]
@@ -239,6 +287,7 @@ def run():
                                for i in range(600))
         image(target,declarations+'@unsafe fn main()->i64{return f510();}','pages',0)
     negatives()
+    export_abi()
 
 
 if __name__ == '__main__':

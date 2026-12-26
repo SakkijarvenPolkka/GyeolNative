@@ -1,0 +1,186 @@
+// Exercise ordinary hosted code separately from the native callback ABI.
+// The driver binds these declarations to its private DLL or ELF library.
+@extern("g5fp.dll","g5_blast") fn blast(x:i64)->i64;
+@extern("g5fp.dll","g5_pair") fn pair(a:i64,b:f64,c:i64,d:f64)->f64;
+@extern("g5fp.dll","g5_mix") fn mix(a:f64,b:i64,c:f64,d:i64,e:f64,f:i64,
+    g:f64,h:i64,i:f64,j:i64,k:f64,l:i64,m:f64,n:i64,o:f64,p:f64,q:i64)->f64;
+@extern("g5fp.dll","g5_watch") fn watch(entry:i64,x:i64,expected:i64)->i64;
+
+@callback fn back(x:i64)->i64 {
+    let keep=x*19-3;
+    let result=blast(x);
+    return keep+result;
+}
+
+fn join(x:f64,y:f64,k:i64)->f64 {
+    var a=x;
+    var b=y;
+    if (k&1)==0 {
+        a=x-y*0.625;
+    } else {
+        b=x+0.25;
+        a=y/b;
+    }
+    if a>b { b=b-a*0.125; } else { a=a+b*0.375; }
+    return (a+b)*x-b;
+}
+
+fn nested(x:f64,y:f64,n:i64)->f64 {
+    var acc=x;
+    var delta=y;
+    for i in 0..n {
+        let carry=acc-delta*0.5;
+        var j=0;
+        while j<=i {
+            j=j+1;
+            if j%3==0 {
+                delta=delta+carry*0.125;
+                continue;
+            }
+            if j>5 { break; }
+            acc=acc*0.75+delta;
+            delta=delta-acc*0.0625;
+        }
+        acc=acc+carry;
+    }
+    return acc-delta;
+}
+
+fn caller(x:f64,y:f64,n:i64)->f64 {
+    let a=x+y*0.5;
+    let b=join(y,x,n);
+    let c=nested(x-b,a,n);
+    return a*c+(b-y);
+}
+
+// Simultaneous loop-carried values exceed the x86-64 XMM register file.
+// Each circular update reads the previous iteration's predecessor.
+fn pressure(x:f64,y:f64,n:i64,slot:i64)->f64 {
+    var v0=x;
+    var v1=y;
+    var v2=v1*0.625+v0*0.375+0.125;
+    var v3=v2*0.625+v1*0.375+0.1875;
+    var v4=v3*0.625+v2*0.375+0.25;
+    var v5=v4*0.625+v3*0.375+0.3125;
+    var v6=v5*0.625+v4*0.375+0.375;
+    var v7=v6*0.625+v5*0.375+0.4375;
+    var v8=v7*0.625+v6*0.375+0.5;
+    var v9=v8*0.625+v7*0.375+0.5625;
+    var v10=v9*0.625+v8*0.375+0.625;
+    var v11=v10*0.625+v9*0.375+0.6875;
+    var v12=v11*0.625+v10*0.375+0.75;
+    var v13=v12*0.625+v11*0.375+0.8125;
+    var v14=v13*0.625+v12*0.375+0.875;
+    var v15=v14*0.625+v13*0.375+0.9375;
+    var v16=v15*0.625+v14*0.375+1.0;
+    var v17=v16*0.625+v15*0.375+1.0625;
+    for i in 0..n {
+        let last=v17;
+        v17=v17*0.875-v16*0.25;
+        v16=v16*0.875-v15*0.25;
+        v15=v15*0.875-v14*0.25;
+        v14=v14*0.875-v13*0.25;
+        v13=v13*0.875-v12*0.25;
+        v12=v12*0.875-v11*0.25;
+        v11=v11*0.875-v10*0.25;
+        v10=v10*0.875-v9*0.25;
+        v9=v9*0.875-v8*0.25;
+        v8=v8*0.875-v7*0.25;
+        v7=v7*0.875-v6*0.25;
+        v6=v6*0.875-v5*0.25;
+        v5=v5*0.875-v4*0.25;
+        v4=v4*0.875-v3*0.25;
+        v3=v3*0.875-v2*0.25;
+        v2=v2*0.875-v1*0.25;
+        v1=v1*0.875-v0*0.25;
+        v0=v0*0.875-last*0.25;
+    }
+    // Expose every live value without a reduction that could cancel errors.
+    if slot==0 { return v0; }
+    if slot==1 { return v1; }
+    if slot==2 { return v2; }
+    if slot==3 { return v3; }
+    if slot==4 { return v4; }
+    if slot==5 { return v5; }
+    if slot==6 { return v6; }
+    if slot==7 { return v7; }
+    if slot==8 { return v8; }
+    if slot==9 { return v9; }
+    if slot==10 { return v10; }
+    if slot==11 { return v11; }
+    if slot==12 { return v12; }
+    if slot==13 { return v13; }
+    if slot==14 { return v14; }
+    if slot==15 { return v15; }
+    if slot==16 { return v16; }
+    return v17;
+}
+
+// Eight live values span repeated native calls and the loop backedge.
+// Win64 permits only six volatile XMM registers. SysV can lose all sixteen.
+@unsafe fn pulse(x:f64,y:f64,k:i64,n:i64,slot:i64)->f64 {
+    var a=x;
+    var b=y;
+    var c=x-y;
+    var d=x+y;
+    var e=x*0.5;
+    var f=y*0.25;
+    var g=x+1.25;
+    var h=y-0.625;
+    for i in 0..n {
+        let token=blast(k+i);
+        let old=a;
+        a=a*0.75+b;
+        b=b*0.75+c;
+        c=c*0.75+d;
+        d=d*0.75+e;
+        e=e*0.75+f;
+        f=f*0.75+g;
+        g=g*0.75+h;
+        h=h*0.75+old+to_f64(token);
+    }
+    if slot==0 { return a; }
+    if slot==1 { return b; }
+    if slot==2 { return c; }
+    if slot==3 { return d; }
+    if slot==4 { return e; }
+    if slot==5 { return f; }
+    if slot==6 { return g; }
+    return h;
+}
+
+@unsafe fn across(x:f64,y:f64,k:i64,n:i64)->f64 {
+    let before=x-y*0.875;
+    let a=pair(k,x,n,y);
+    let b=blast(k);
+    let c=pair(b,y,k,x);
+    return (before+c)*a+to_f64(b);
+}
+
+@unsafe fn mixed(x:f64,y:f64,k:i64,n:i64)->f64 {
+    // A nested call during argument staging may overwrite every volatile XMM.
+    return mix(x,k,y,n,x+y,k+1,x-y,n-2,x*0.5,k+3,y*0.25,n+4,
+               x+2.5,blast(k),y-0.75,x*y,n-7);
+}
+
+@unsafe fn bits(raw:i64,k:i64)->i64 {
+    var saved=f64_from_bits(raw);
+    if k<0 { saved=f64_from_bits(raw ^ (1<<63)); }
+    let code=blast(k);
+    return f64_bits(saved)^code;
+}
+
+@unsafe fn main(k:i64,n:i64,raw:i64)->unit {
+    let x=to_f64(k)/7.0+0.375;
+    let y=to_f64(n*3-5)/11.0;
+    print(f64_bits(join(x,y,k)));
+    print(f64_bits(nested(x,y,n)));
+    print(f64_bits(caller(x,y,n)));
+    for slot in 0..18 { print(f64_bits(pressure(x,y,n,slot))); }
+    print(f64_bits(across(x,y,k,n)));
+    print(f64_bits(mixed(x,y,k,n)));
+    print(bits(raw,k));
+    for slot in 0..8 { print(f64_bits(pulse(x,y,k,n,slot))); }
+    print(watch(addr(back),k,k*24+14));
+    print(watch(0,k,-1));
+}

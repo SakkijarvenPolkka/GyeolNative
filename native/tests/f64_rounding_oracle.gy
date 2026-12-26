@@ -1,0 +1,97 @@
+// A countdown loop expresses the same recurrence as the for loop below.
+fn countdown(x:f64,y:f64,z:f64,n:i64)->f64 {
+    var left=n;
+    var current=x;
+    var offset=z;
+    while left>0 {
+        let old=current;
+        current=current*y+offset;
+        offset=offset-old;
+        left=left-1;
+    }
+    return current;
+}
+
+fn evaluate(a:i64,b:i64,c:i64,integer:i64,n:i64)->unit {
+    let x=f64_from_bits(a);
+    let y=f64_from_bits(b);
+    let z=f64_from_bits(c);
+    let converted=to_f64(integer);
+    print(f64_bits(x));
+    print(f64_bits(converted));
+    print(trunc_i64(x));
+    print(trunc_i64(converted));
+    print(f64_bits(to_f64(trunc_i64(x))));
+    print(f64_bits(x+y));
+    print(f64_bits(x-y));
+    print(f64_bits(x*y));
+    print(f64_bits(x/y));
+    print(f64_bits(sqrt_f64(x)));
+    var flags=0;
+    if x==y { flags=flags+1; }
+    if x!=y { flags=flags+2; }
+    if x<y { flags=flags+4; }
+    if x<=y { flags=flags+8; }
+    if x>y { flags=flags+16; }
+    if x>=y { flags=flags+32; }
+    print(flags);
+
+    // Spilling an intermediate must preserve the specified rounding points.
+    print(f64_bits(x*y+z));
+    let product=x*y;
+    print(f64_bits(product+z));
+    print(f64_bits((x+y)-z));
+    print(f64_bits(x+(y-z)));
+    print(f64_bits(x-(x/y)*y));
+    print(f64_bits(sqrt_f64((x*x+y*y)/z)));
+
+    var u=x;
+    var v=z;
+    for j in 0..n {
+        let next=u*y+v;
+        v=v-u;
+        u=next;
+    }
+    print(f64_bits(u));
+    print(f64_bits(v));
+    print(f64_bits(countdown(x,y,z,n)));
+    var state=x;
+    var steps=0;
+    while steps<n {
+        if state<z { state=state+y; } else { state=(state-z)/y; }
+        steps=steps+1;
+        if state!=state { break; }
+    }
+    print(f64_bits(state));
+    print(steps);
+
+    let items=[x,y,z,-x,-y,-z,converted,1.0,-1.0];
+    let key=x+y;
+    var sum=0.0;
+    var first=-1;
+    for j in 0..array_len(items) {
+        sum=sum+items[j];
+        if first<0 && items[j]==key { first=j; }
+    }
+    print(f64_bits(array_sum(items)));
+    print(f64_bits(sum));
+    print(array_find(items,key));
+    print(first);
+    if array_contains(items,key) { print(1); } else { print(0); }
+}
+
+// Every record has three binary64 bit patterns, a signed integer and a trip count.
+fn main()->unit {
+    let data=stdin_bytes();
+    assert(array_len(data)%40==0);
+    for row in 0..(array_len(data)/40) {
+        var words=[0;5];
+        for k in 0..5 {
+            var word=0;
+            for j in 0..8 { word=(word<<8) | data[row*40+k*8+7-j]; }
+            words[k]=word;
+        }
+        assert(words[4]>=0 && words[4]<=64);
+        evaluate(words[0],words[1],words[2],words[3],words[4]);
+    }
+}

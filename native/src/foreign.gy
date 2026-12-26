@@ -51,6 +51,13 @@ fn abi_header()->i64 {
     return 0;
 }
 
+// Export validation follows the object writer on either host. Only
+// executable images use the driver's image and timing mode.
+fn abi_linux()->bool {
+    if object_output() { return !coff_output(); }
+    return get(C_ELF_MODE) != 0;
+}
+
 // ELF resolves names in a common search scope. PE symbols are scoped to
 // a case-insensitive DLL. Never accept two declarations of the same import.
 fn abi_fold(c:i64,fold:bool)->i64 {
@@ -71,7 +78,7 @@ fn abi_equal(a:i64,b:i64,fold:bool)->bool {
 }
 fn abi_bucket(name:i64,group:i64)->i64 {
     let size:i64 = get(C_END_TOKEN)/3+1;
-    let fold:bool = group == 0 && get(C_ELF_MODE) == 0;
+    let fold:bool = group == 0 && !abi_linux();
     var index:i64 = group+1;
     var p:i64 = pos(name);
     let end:i64 = token_end(name);
@@ -108,7 +115,7 @@ fn abi_import(id:i64)->i64 {
     _ = put(abi_row(head)+ABI_GROUP_TAIL,id);
     _ = put(abi_row(head)+ABI_SIZE,get(abi_row(head)+ABI_SIZE)+1);
     var scope:i64 = head;
-    if get(C_ELF_MODE) != 0 { scope = -1; }
+    if abi_linux() { scope = -1; }
     let symbol:i64 = abi_bucket(abi_symbol(id),scope);
     if get(symbol) != 0 { return fail_at(363,abi_symbol(id)); }
     _ = put(symbol,id);
@@ -129,7 +136,6 @@ fn abi_type(ty:i64,flavor:i64)->bool {
 
 // Outbound thunks use the same unwindable frame as other functions.
 // The private ABI has already evaluated and staged all actuals.
-fn abi_linux()->bool { return get(C_ELF_MODE) != 0; }
 fn abi_result(id:i64)->i64 {
     let width:i64 = get(abi_row(id)+ABI_WIDTH);
     if width < 0 { return x64_rr(99,0,0); }

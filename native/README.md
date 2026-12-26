@@ -1,6 +1,6 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.36-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.37-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
@@ -26,7 +26,12 @@ even on Windows.** Use the same target for `check --export`, `object`,
 In Preview 35, a mismatched pair could link and pass incorrect arguments.
 When upgrading, [regenerate the header, object and proof together](docs/kernel-abi.md#match-a-header-to-an-object)
 and recompile callers. C calls and machine calling conventions stay
-the same. The linker now checks for a matching external name.
+the same. The linker checks for a matching external name.
+Preview 36 and 37 can share an object with the same `linkSymbol`.
+Regenerate headers and recompile callers to remove the former macros.
+For callbacks, keep the pointer you registered. Two translation units
+can have different addresses for the same inline wrapper. Use C11
+or C++17 explicitly for [dialect-sensitive names](docs/kernel-abi.md#accepted-source).
 [Export a System V object](docs/kernel-abi.md#export-a-system-v-object) or
 [call a Windows export](docs/kernel-abi.md#call-a-gyeol-function-from-windows).
 The Windows entry has separate register and unwind checks. The resource

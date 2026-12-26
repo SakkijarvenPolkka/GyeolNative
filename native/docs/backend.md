@@ -187,6 +187,37 @@ motion if moving definitions caused spills.
 It restores the original intervals before retrying and reports the
 selected schedule's counters.
 
+### Binary64 loops on x86-64
+
+The [loop reader](../src/loop_ir.gy) follows scalar operations across
+eligible counted loops and loop predicates. Repeated `f64` bindings can
+stay in XMM2–XMM5. XMM0 and XMM1 handle reloads and instructions that
+overwrite one of their operands. A slot reused for another type keeps
+a word-sized home. Live values across an eligible call have stack space.
+The emitter saves and restores the pinned registers at the call and
+commits modified bindings when the loop exits.
+
+For `x = x * gain + bias;`, preserve multiplication followed by addition
+and the operand order of both. Rounding still occurs twice. Constant
+operands may reside next to the instructions. The verifier for
+[`@machine_contract`](kernel-abi.md) covers its own leaf range. Ordinary
+loops rely on the implementation and independent numerical checks.
+
+When a checked expression ends in `trunc_i64`, the compiler can convert
+its last floating-point value directly from XMM0. The result crosses
+the integer boundary once. Conversion still truncates toward zero,
+clamps values outside the signed 64-bit range and maps NaN to zero.
+Nested integer operations and expressions with unverified call effects
+stay on their usual paths. The [conversion checks](../tests/f64_scalar_codegen.py)
+include both signed limits, subnormal inputs, infinities and NaNs.
+
+To verify placement, locate the loop in `inspect FILE --symbols --json`
+and disassemble the matching executable through the branch back to its
+header. A scheduled loop or zero reported spills can still include
+register transfers. [The code audit](../tests/fp_loop_audit.py) compares
+the same loops in PE and ELF. [The liveness test](../tests/fp_call_liveness.py)
+forces register pressure and crosses real foreign call boundaries.
+
 ## Inspection and bounds
 
 Use `inspect FILE --symbols` or `query FILE --function NAME`. The

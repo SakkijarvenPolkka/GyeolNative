@@ -42,6 +42,23 @@ Calls require an unsafe context. A prototype ends in a semicolon.
 `inspect` marks a declaration with `"form":"extern"` and a native
 callback with `"form":"callback"`. Both carry `"unsafe":true`.
 
+## Which target checks an import
+
+An export can contain a foreign declaration even if no exported
+function uses it. The [four export commands](kernel-abi.md#choose-the-caller-abi)
+select the same scope for each declaration. Without an explicit target,
+all four select System V on both hosts. With `main`, ordinary `check` and
+`inspect` examine an application and default to the host. Without `main`,
+a module of contracted exports follows the object rules.
+
+For example, two libraries may both declare `foo` under separate Gyeol
+names. Microsoft x64 permits that combination for two different DLLs.
+The System V export rejects it with `S363` because both names resolve
+in one symbol table. If the Gyeol declaration name is also duplicated,
+the name error `S301` can occur first. Specify the same target when
+checking and producing a file. See the [command matrix](../tests/export_cli_matrix.py)
+for the implicit, explicit and multi-file cases.
+
 ## Signatures
 
 The declaration must match the actual library ABI. Verify the calling

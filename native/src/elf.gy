@@ -35,8 +35,8 @@ const TXT_MAX = 53;
 const TXT_DEBUG = 54;
 const TXT_UNCHECKED = 55;
 const TXT_INCLUDES = 56;
-const TXT_PLATFORMS = 57;
-const TXT_LINKAGE = 58;
+const TXT_SYSV_LINKAGE = 57;
+const TXT_MS_DEBUG_BIND = 58;
 const TXT_FORMAT = 59;
 const TXT_EXPORTS = 60;
 const TXT_UNLINK = 61;
@@ -59,14 +59,16 @@ const TXT_ABOVE = 77;
 const TXT_VALID_END = 78;
 const TXT_BRACE = 79;
 const TXT_UNUSED = 80;
-const TXT_WRAPPER = 81;
+const TXT_VALIDATOR_END = 81;
 const TXT_CHECKED = 82;
 const TXT_CHECK_VALID = 83;
 const TXT_TRAP = 84;
 const TXT_FORWARD = 85;
-const TXT_MACRO = 86;
+const TXT_RETURN = 86;
 const TXT_ENDIF = 87;
 const TXT_MAX_INSTRUCTIONS = 103;
+const TXT_INLINE = 111;
+const TXT_IF_DEBUG = 112;
 
 // Freestanding ELF64 ET_REL writer. It writes a fresh object without a program
 // runtime. All writes target an empty, bounded workspace. Negative length
@@ -430,10 +432,7 @@ fn obj_view(n:i64)->i64 {
     if header {
         _ = image_text(TXT_INCLUDES);
         if coff_output() { _ = image_text(TXT_MS_LINKAGE); }
-        else {
-            _ = image_text(TXT_PLATFORMS);
-            _ = image_text(TXT_LINKAGE);
-        }
+        else { _ = image_text(TXT_SYSV_LINKAGE); }
     } else {
         if coff_output() { _ = image_text(TXT_MS_FORMAT); }
         else { _ = image_text(TXT_FORMAT); }
@@ -449,8 +448,7 @@ fn obj_view(n:i64)->i64 {
         i = i+1;
     }
     if header {
-        if coff_output() { _ = image_text(TXT_MS_UNLINK); }
-        else { _ = image_text(TXT_UNLINK); }
+        _ = image_text(TXT_UNLINK);
     } else {
         _ = image_text(TXT_CLOSE);
     }
@@ -490,7 +488,7 @@ fn obj_c_type(id:i64,ty:i64)->i64 {
 fn obj_params(id:i64,decl:bool)->i64 {
     let info:FunctionInfo = function_info(id);
     _ = obj_b(40);
-    if info.result == K_BYTE_STATUS {
+    if decl && info.result == K_BYTE_STATUS {
         _ = image_text(TXT_VIEW);
     } else {
         var i:i64 = 0;
@@ -503,27 +501,10 @@ fn obj_params(id:i64,decl:bool)->i64 {
     }
     return obj_b(41);
 }
-fn obj_declaration(id:i64)->i64 {
+fn obj_validator(id:i64)->i64 {
     let info:FunctionInfo = function_info(id);
     let row:i64 = obj_meta(id);
-    // GNU and Clang can bind a declaration directly to its linker
-    // spelling. Native MSVC needs an alias before the same declaration.
-    if coff_output() {
-        _ = image_token(TXT_MS_BIND);
-        _ = obj_name(id);
-        _ = obj_b(32);
-        _ = link_reference(id);
-        _ = image_text(TXT_ENDIF);
-    }
-    var x:i64 = obj_c_type(id,info.result);
-    if !coff_output() { x = image_token(TXT_SYSV); }
-    x = obj_name(id);
-    x = obj_params(id,true);
-    x = image_text(TXT_LINK_DECL);
-    x = link_reference(id);
-    x = obj_b(41);
-    x = image_text(TXT_SEMICOLON);
-    if get(row+OBJ_RANGES) == 0 { return 0; }
+    var x:i64 = 0;
     x = image_text(TXT_VALIDATOR);
     x = obj_name(id);
     x = obj_params(id,true);
@@ -571,27 +552,79 @@ fn obj_declaration(id:i64)->i64 {
         }
         i = i+1;
     }
-    x = image_token(TXT_WRAPPER);
-    x = obj_c_type(id,info.result);
-    if coff_output() { x = image_text(TXT_MS_CHECKED); }
-    else { x = image_text(TXT_CHECKED); }
-    x = obj_name(id);
-    x = obj_params(id,true);
-    x = image_text(TXT_CHECK_VALID);
-    x = obj_name(id);
-    x = obj_params(id,false);
-    if coff_output() { x = image_token(TXT_MS_TRAP); }
-    else { x = image_token(TXT_TRAP); }
-    x = obj_name(id);
-    x = obj_params(id,false);
-    x = image_token(TXT_FORWARD);
-    x = obj_name(id);
-    x = image_token(TXT_LINK_DEFINE);
-    x = obj_name(id);
-    x = image_text(TXT_MACRO);
-    x = obj_name(id);
-    x = image_text(TXT_ENDIF);
-    return x;
+    return image_text(TXT_VALIDATOR_END);
+}
+// The public spelling and the versioned entry share exactly the same
+// prototype, including the System V ABI on a Windows Clang caller.
+const HEADER_SOURCE = 0;
+const HEADER_ENTRY = 1;
+const HEADER_CHECKED = 2;
+fn obj_signature(id:i64,kind_of_name:i64)->i64 {
+    let info:FunctionInfo = function_info(id);
+    _ = obj_c_type(id,info.result);
+    if !coff_output() { _ = image_token(TXT_SYSV); }
+    if kind_of_name == HEADER_ENTRY { _ = link_reference(id); }
+    else {
+        if kind_of_name == HEADER_CHECKED { _ = image_text(TXT_CHECKED); }
+        _ = obj_name(id);
+    }
+    return obj_params(id,true);
+}
+// Keep forwarding functions local to the translation unit. A public
+// unversioned definition or linker fallback could satisfy a stale caller.
+fn obj_header_wrapper(id:i64,ranged:bool)->i64 {
+    let ms:bool = coff_output();
+    if ms {
+        if ranged { _ = image_text(TXT_MS_DEBUG_BIND); }
+        else { _ = image_text(TXT_MS_BIND); }
+    } else { _ = image_text(TXT_IF_DEBUG); }
+    _ = obj_signature(id,HEADER_ENTRY);
+    _ = image_text(TXT_SEMICOLON);
+    _ = image_token(TXT_INLINE);
+    _ = obj_signature(id,HEADER_SOURCE);
+    _ = image_text(TXT_BEGIN);
+    if ranged {
+        if ms { _ = image_text(TXT_IF_DEBUG); }
+        _ = image_text(TXT_CHECK_VALID);
+        _ = obj_name(id);
+        _ = obj_params(id,false);
+        if ms {
+            _ = image_text(TXT_MS_TRAP);
+            _ = image_text(TXT_ENDIF);
+        } else { _ = image_text(TXT_TRAP); }
+    }
+    _ = image_token(TXT_RETURN);
+    _ = link_reference(id);
+    _ = obj_params(id,false);
+    _ = image_text(TXT_FORWARD);
+    // Retain the previous explicitly named debug helper as a function.
+    if ranged {
+        if ms { _ = image_text(TXT_IF_DEBUG); }
+        _ = image_token(TXT_INLINE);
+        _ = obj_signature(id,HEADER_CHECKED);
+        _ = image_text(TXT_BEGIN);
+        _ = image_token(TXT_RETURN);
+        _ = obj_name(id);
+        _ = obj_params(id,false);
+        _ = image_text(TXT_FORWARD);
+        if ms { _ = image_text(TXT_ENDIF); }
+    }
+    return image_text(TXT_ELSE);
+}
+fn obj_declaration(id:i64)->i64 {
+    let ranged:bool = get(obj_meta(id)+OBJ_RANGES) != 0;
+    let wrapper:bool = coff_output() || ranged;
+    if ranged { _ = obj_validator(id); }
+    if wrapper { _ = obj_header_wrapper(id,ranged); }
+    // GCC and Clang can retain the external function's address directly.
+    _ = obj_signature(id,HEADER_SOURCE);
+    _ = image_text(TXT_LINK_DECL);
+    _ = link_reference(id);
+    _ = obj_b(34);
+    _ = obj_b(41);
+    _ = image_text(TXT_SEMICOLON);
+    if wrapper { _ = image_text(TXT_ENDIF); }
+    return 0;
 }
 
 // Check the serialized section table itself before following the symbols.

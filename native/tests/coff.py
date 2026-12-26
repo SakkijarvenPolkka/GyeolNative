@@ -65,15 +65,29 @@ def validate_coff(raw, report, header, reference=None):
     cursor, previous = names+4, code[4]
     end = exports[-1]['offset']+exports[-1]['proof']['bytes']
     entries = []
-    signatures = {k: (args, link) for k, args, link in
-                  re.findall(r'(?m)^\w+ (\w+)\(([^)]*)\) gyeol_link\((\w+)\);$', header)}
-    assert len(signatures) == count
+    # Validate both declaration paths against the same object. The
+    # Windows inline function must reference the checked name directly.
+    assert not re.search(r'(?m)^\s*#\s*(?:define|undef)\b', header)
+    signatures = re.findall(r'(?m)^(\w+) (\w+)\(([^)]*)\) __asm__\("(\w+)"\);$', header)
+    declarations = re.findall(r'(?m)^(\w+) (gyeol_v1_\w+)\(([^)]*)\);$', header)
+    wrappers = {key: (ty, args, body) for ty, key, args, body in re.findall(
+        r'(?ms)^static inline (\w+) (\w+)\(([^)]*)\) \{\n(.*?)^}$', header)}
+    assert len(signatures) == len(declarations) == count
     for i, f in enumerate(exports):
         name, offset, section, ty, storage, extra = read('8sIHHBB', sym+18*(i+2))
         assert (section, ty, storage, extra) == (1, 32, 2, 0)
-        args, link = signatures[f['symbol']]
-        assert link == f['linkSymbol'] and link.startswith('gyeol_v1_w') and link.endswith('_'+f['symbol'])
-        assert '#define '+f['symbol']+' '+link+'\n' in header
+        result, source, args, link = signatures[i]
+        assert source == f['symbol']
+        assert link == f['linkSymbol'] and link.startswith('gyeol_v1_w') and link.endswith('_'+source)
+        assert declarations[i] == (result, link, args)
+        assert source in wrappers and wrappers[source][:2] == (result, args)
+        body = wrappers[source][2]
+        actuals = ','.join('gyeol_a'+str(j) for j in range(len(args.split(','))))
+        assert body.endswith(f'  return {link}({actuals});\n')
+        if f['inputRanges']:
+            assert f'if (!gyeol_valid_{source}({actuals}))' in body
+            assert '__fastfail(5)' in body and '__builtin_trap()' in body
+            assert wrappers['gyeol_checked_'+source] == (result, args, f'  return {source}({actuals});\n')
         key = link.encode('ascii')
         assert unpack_from('<II', name) == (0, cursor-names)
         assert raw[cursor:cursor+len(key)+1] == key+b'\0'
@@ -293,6 +307,15 @@ def regression(work):
                 objectSHA256=sha256(data).hexdigest())
 
 
+def write_adapter_addresses(proof):
+    """Look up the physical entry even if &name points to a local C function."""
+    exports = json.loads(proof.read_bytes())['exports']
+    names = [f['linkSymbol'] for f in exports]
+    assert len(names) == len(set(names)) and all(re.fullmatch(r'gyeol_v1_w\w+', n) for n in names)
+    proof.with_name('probe_entries.inc').write_bytes(
+        ''.join(f'    (DWORD64)(uintptr_t)&{n},\n' for n in names).encode('ascii'))
+
+
 def native_caller(work, zig):
     """Link on the host with a separate toolchain. No object rewriting."""
     assert sys.platform == 'win32', 'the native caller requires Windows x64'
@@ -300,6 +323,7 @@ def native_caller(work, zig):
     src.write_bytes(b'\n'.join((root/'examples'/(name+'.gy')).read_bytes().split(b'fn main(')[0]
                                for name in ('affine','premul','pcm_double'))+b'\n'+additional.encode())
     obj, entries = windows_artifacts(cc,src,work,None)
+    write_adapter_addresses(obj.with_suffix('.json'))
     caller = root/'tests/check_coff.c'
     records = {}
     for language in ('c','c++'):
@@ -318,7 +342,7 @@ def native_caller(work, zig):
             subprocess.run(command,cwd=work,check=True,timeout=300,stdout=sys.stderr)
         assert validate_pe(exe,entries) == len(entries)
         records[language] = json.loads(invoke([exe],work).stdout)
-        assert records[language] == dict(unwound=len(entries),positions=6,
+        assert records[language] == dict(unwound=len(entries),positions=6,functionPointers=len(entries),
                                          vectorComparisons=8192,scalar=41,u32=True,pcm=True)
     return dict(callers=records,objectSHA256=sha256(obj.read_bytes()).hexdigest())
 

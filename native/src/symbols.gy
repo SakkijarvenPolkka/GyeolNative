@@ -166,6 +166,7 @@ fn collect_body(id:i64,contract:i64,result_type:i64,name:i64)->i64 {
 }
 fn collect() -> i64 {
     var next: i64 = 1;
+    var import_id:i64 = 0;
     while another_function() {
         let declaration_start:i64 = here();
         var stable:i64 = 0;
@@ -274,8 +275,7 @@ fn collect() -> i64 {
         }
         if flavor == ABI_IMPORT {
             if !take(59) { return fail_at(363,here()); }
-            let status:i64 = abi_import(id);
-            if status < 0 { return status; }
+            if import_id == 0 { import_id = id; }
         } else {
             let status:i64 = collect_body(id,contract,result_type,name);
             if status < 0 { return status; }
@@ -289,6 +289,15 @@ fn collect() -> i64 {
     if get(signature(0)) == 0 && get(C_EXPORT_COUNT) != 0 {
         if get(C_CHECK_ONLY) == 1 || get(C_QUERY_MODE) != 0 { _ = put(C_CHECK_ONLY,2); }
         if get(C_QUERY_MODE) != 0 { _ = put(C_QUERY_FIRST,1); }
+    }
+    // A later main can change an implicit check or query from an export
+    // to an application. Register imports in source order once that is known.
+    while import_id != 0 && import_id < next {
+        if abi_kind(import_id) == ABI_IMPORT {
+            let status:i64 = abi_import(import_id);
+            if status < 0 { return status; }
+        }
+        import_id = import_id+1;
     }
     if !object_output() && get(signature(0)) == 0 { return fail_at(308, here()); }
     if object_output() && get(C_EXPORT_COUNT) == 0 { return fail_at(350,here()); }

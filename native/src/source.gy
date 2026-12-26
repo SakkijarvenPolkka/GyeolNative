@@ -167,6 +167,14 @@ fn syntax_help(code:i64,at:i64,reason:i64)->i64 {
     _ = put(C_QUERY_HINT,reason);
     return err;
 }
+// Form 9 shares the ordinary syntax span and hint lookup. Its table row
+// supplies both the contextual message and the correction, so the host
+// must not also emit the general explanation for the public error code.
+fn syntax_detail(code:i64,at:i64,reason:i64)->i64 {
+    let err:i64 = syntax_help(code,at,reason);
+    _ = put(C_ERROR_FORM,9);
+    return err;
+}
 fn compound_at(at:i64)->bool {
     let k:i64 = tk(at);
     return (k == 43 || k == 45 || k == 42 || k == 47 || k == 37) &&
@@ -550,20 +558,20 @@ fn layout_round(n:i64,align:i64)->i64 {
 fn occupy(base:i64, count:i64, name:i64, offset:i64, width:i64, site:i64)->i64 {
     var slot:i64 = offset;
     if width == 0 {
-        if offset > 120 || offset % 8 != 0 { return fail_at(330,site); }
+        if offset > 120 || offset % 8 != 0 { return syntax_detail(330,site,638); }
         slot = offset/8;
     } else {
         // Layout fields are monotone. Explicit holes are fine, but never
         // wrap the extent, overlap an earlier field or weaken alignment.
-        if offset < get(base+2) || offset % width != 0 || offset > 9223372036854775807-width {
-            return syntax_help(330,site,622);
-        }
+        if offset < 0 || offset > 9223372036854775807-width { return syntax_detail(330,site,628); }
+        if offset < get(base+2) { return syntax_detail(330,site,627); }
+        if offset % width != 0 { return syntax_detail(330,site,622); }
     }
     var i:i64 = 0;
     while i < count {
         let prev:i64 = base + 8 + i * 3;
         if same(name, get(prev)) { return fail_at(328, name); }
-        if slot == get(prev + 2) { return fail_at(330, name); }
+        if slot == get(prev + 2) { return syntax_detail(330,name,638); }
         i = i + 1;
     }
     if width != 0 {
@@ -597,9 +605,9 @@ fn read_struct_field(base:i64,count:i64,memory:bool)->i64 {
     }
     var at:i64 = field;
     if take(64) {
-        if !word_is(here(),110) { return fail_at(330,here()); }
+        if !word_is(here(),110) { return syntax_detail(330,here(),629); }
         _ = advance();
-        if !take(40) || kind() != 2 { return fail_at(330,here()); }
+        if !take(40) || kind() != 2 { return syntax_detail(330,here(),629); }
         at = here();
         let status:i64 = read_integer(false);
         if status < 0 { return status; }
@@ -665,7 +673,7 @@ fn read_struct()->i64 {
     if memory {
         let align:i64 = get(base+7);
         let bytes:i64 = layout_round(get(base+2),align);
-        if bytes < 0 { return syntax_help(330,name,622); }
+        if bytes < 0 { return syntax_detail(330,name,628); }
         if size_at >= 0 {
             if expected_size != bytes { return syntax_help(370,size_at,623); }
             if expected_align != align { return syntax_help(370,size_at+2,624); }

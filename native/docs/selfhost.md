@@ -101,6 +101,12 @@ Use a native first seed to build the other target's self-compiled seed.
   accept the compiler's explicit integer, boolean and value record subset.
   The seed supports trusted compiler sources with at most eight parameters
   and 127 stack slots in this subset. Use the full compiler for user programs.
+  For compiler inputs, an `else if` chain tests boolean conditions in
+  order and runs only the first matching block or the optional final
+  `else`. Each block has its own scope. A chain adds no nesting per arm.
+  [The bootstrap test](../tests/seed_else_if.py) exercises `rebuild-seed`
+  and `rebuild` with a modified scanner. The Preview 36 seed still needs
+  `else { if ... }` in any source it reads directly during a transition.
 * Both use the same [word encodings](../src/word_x64.gy),
   [assembler](../src/host_x64.gy), [image writers](../src/host_image.gy)
   and [linker](../src/link.gy). The five paths in `platform/inputs.txt`
@@ -174,12 +180,12 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
-For Preview 36, the released Preview 35 full compiler can run
-`rebuild` directly and the released Preview 35 seed can run
+For Preview 37, the released Preview 36 full compiler can run
+`rebuild` directly and the released Preview 36 seed can run
 `rebuild-seed` directly. Each of these first outputs reproduces itself.
-Compare each with one more generation, then compare the optimized result
+Compare each with two more generations, then compare the optimized result
 of the seed path with the full build. Set `old` to
-the absolute path of the extracted Preview 35 `native` directory
+the absolute path of the extracted Preview 36 `native` directory
 and run in the new `native` directory.
 
 ~~~sh
@@ -187,9 +193,13 @@ mkdir stages
 env -i "$old/build/gyeol-linux-x64" rebuild -o stages/full1
 env -i ./stages/full1 rebuild -o stages/full2
 cmp stages/full1 stages/full2
+env -i ./stages/full2 rebuild -o stages/full3
+cmp stages/full2 stages/full3
 env -i "$old/build/gyeol-seed-linux-x64" rebuild-seed -o stages/seed1
 env -i ./stages/seed1 rebuild-seed -o stages/seed2
 cmp stages/seed1 stages/seed2
+env -i ./stages/seed2 rebuild-seed -o stages/seed3
+cmp stages/seed2 stages/seed3
 env -i ./stages/seed1 rebuild -o stages/stack
 env -i ./stages/stack rebuild -o stages/optimized
 cmp stages/optimized stages/full1
@@ -201,12 +211,24 @@ it with `Get-FileHash`. The earlier
 [Preview 22 to 23 transition](https://github.com/SakkijarvenPolkka/GyeolNative/blob/1b73f447f4d29d5f5871a40c43310dfcf8f78ce2/native/docs/selfhost.md#release-transition-policy)
 is documented with its original sources.
 
-[The Preview 36 workflow](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.36-dev/.github/workflows/native-linux.yml)
+[The Preview 37 workflow](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.37-dev/.github/workflows/native-linux.yml)
 runs the native chain before optional Python checks. The [source
 sensitivity tests](../tests/selfhost.py) change host instructions, sources
 and manifest entries and require real changes or explicit failures.
 
 ### Verification records
+
+The [Preview 37 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.37-dev)
+and [verification report](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/verification.json)
+identify the published revision, checksums and matching CI runs.
+Check both compilers on their native hosts. For an independent
+[seed test](../tests/branch_seed_probe.py), use the new seed with
+`--seed build/first` on Linux or `--seed build/gyeol-seed.exe` on Windows.
+The test executes the rebuilt stages and deliberately changes the
+branch order and the last matching arm’s return value. The next rebuild
+must reject both damaged variants.
+
+#### Preview 36
 
 [The Preview 36 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.36-dev)
 lists the exact source revision and native CI runs. The attached
@@ -214,9 +236,23 @@ lists the exact source revision and native CI runs. The attached
 records each host separately. A host may skip link traversal cases if it
 cannot create symbolic links. Keep the local and CI counts separate.
 
+Both Preview 36 CI runs passed for commit
+[`f5eec19953d9933d72c523dbc8f7ae4dfad6aaa3`](https://github.com/SakkijarvenPolkka/GyeolNative/commit/f5eec19953d9933d72c523dbc8f7ae4dfad6aaa3).
+The table compares the regression totals from `tests/run.py`.
+
+| Record | Linux x64 | Windows x64 |
+| --- | ---: | ---: |
+| [Run 70 · 51891786251](https://github.com/SakkijarvenPolkka/GyeolNative/actions/runs/51891786251) on `preview36-native-rc2` | 18,305 | 18,399 |
+| [Run 71 · 51893326023](https://github.com/SakkijarvenPolkka/GyeolNative/actions/runs/51893326023) on `native-next` | 18,305 | 18,399 |
+| [Local release checks](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/verification.json) | 18,305 | 18,394 |
+
+The Windows release host recorded `WinError 1314` when creating a
+symbolic link. It skipped five checks in `binary` (632 locally, 637
+in CI). The other suite totals matched.
+
 #### Previous transition
 
-Both CI runs passed for commit
+Both Preview 35 CI runs passed for commit
 [`4b78fde9`](https://github.com/SakkijarvenPolkka/GyeolNative/commit/4b78fde9c973de0f4245a8c14fa0305a56d142eb).
 The table compares the regression totals from `tests/run.py`.
 

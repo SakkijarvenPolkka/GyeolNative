@@ -55,10 +55,19 @@ two-argument `affine` now leaves an unresolved external symbol. Inspect
 `exports[].linkSymbol` in each proof to identify the missing entry.
 
 * `symbol` is the source name. `linkSymbol` is the only external spelling
-  of that entry. GCC and Clang use an assembly label on the declaration.
-  Native MSVC uses a preprocessor alias. The reference survives optimized
-  calls and function pointers. `GYEOL_DEBUG` independently enables range
-  checks on the profiles that declare them.
+  of that entry. GCC and Clang bind the declaration with an assembly
+  label. Native MSVC uses a `static inline` function that forwards to
+  the versioned entry. For exports with input ranges, `GYEOL_DEBUG`
+  selects an inline function that checks the arguments before calling
+  that same entry on all three compilers. The header defines no macros
+  for source names, so `item.affine` is unaffected.
+* Calls through `&affine` follow the same rules as direct calls. Each
+  inline wrapper has a translation-unit-local address. Do not rely on
+  pointer equality across translation units or use that address to
+  inspect the adapter. Keep the original pointer to unregister a
+  callback. Calls through it use the debug settings of the translation
+  unit that supplied it. Use the proof's `linkSymbol` for the physical
+  entry. Direct use of that entry bypasses the header's debug checks.
 * The versioned spelling includes the caller ABI, return type, one type
   per argument in order, checksums of the checked contract and leaf
   bytes, and the source name. Each checksum is 64-bit FNV-1a. These
@@ -71,7 +80,9 @@ two-argument `affine` now leaves an unresolved external symbol. Inspect
   do not contribute. A different valid implementation can change the
   leaf bytes and require a new header.
 * The calling conventions, adapter instructions, leaf bytes and unwind
-  records are unchanged. The external names changed. Preview 35 and
+  records are unchanged. Headers and objects from Preview 36 remain
+  compatible for the same `linkSymbol`. Regenerate the header and
+  recompile callers to remove the old name macros. Preview 35 and
   earlier objects lack the new name, and new objects supply no unguarded
   alias. Mixing generations fails in either direction for referenced
   entries. A previously linked program keeps its old behavior. Direct
@@ -79,7 +90,10 @@ two-argument `affine` now leaves an unresolved external symbol. Inspect
   Longer names count toward the existing artifact workspace limit.
 
 [The export tests](../tests/export_link_guard.py) compare the generated
-declarations, symbol tables and proofs for both ABIs.
+declarations, symbol tables and proofs for both ABIs. The
+[header tests](../tests/export_header_names.py) exercise C11 and C++17
+callers with `--msvc`, `--cc` or `--zig PATH`, with and without
+`GYEOL_DEBUG`.
 
 ## Call a Gyeol function from Windows
 
@@ -101,7 +115,8 @@ Save this optional consumer as `build/caller.c`.
 
 int main(void) {
     if (!gyeol_valid_affine(12, 3, 5)) return 1;
-    printf("%lld\n", (long long)affine(12, 3, 5));
+    int64_t (*saved)(int64_t, int64_t, int64_t) = &affine;
+    printf("%lld\n", (long long)saved(12, 3, 5));
     return 0;
 }
 ~~~
@@ -112,6 +127,8 @@ cl.exe /nologo /O2 /std:c11 build\caller.c build\affine.obj /Fobuild\caller.obj 
 ~~~
 
 The program prints `41`. Only the caller needs a C toolchain.
+For a callback, register and unregister the same saved pointer. A
+second translation unit may supply a different inline wrapper.
 The report identifies `COFF` and `ms-x64`. The public Windows symbol
 starts at `exports[0].entryOffset`. Its adapter calls the verified body
 at `exports[0].offset`. The kernels archive pairs each Windows object
@@ -182,6 +199,17 @@ reject the exact names `min` and `max` with S351. A caller that includes
 the verified function. Use a project prefix such as `image_min`. Ordinary
 Gyeol functions and System V exports can still use either name.
 
+Export name checks target C11 and C++17. Choose names free of conflicts
+with the caller's headers and macros. For example, `defined` is a valid
+function name in both modes. The header never defines or undefines it.
+
+The export checker does not guarantee name compatibility with C23,
+GNU extensions or a compiler's default dialect. C23 reserves `typeof`
+and `typeof_unqual`. Both GNU C and GNU C++ can treat `typeof` as a
+keyword. Set `-std=c11` or `-std=c++17` explicitly when using these
+names with GCC, Clang or Zig's C driver. For callers using other modes,
+choose a project prefix such as `image_typeof`.
+
 An explicit `@machine_contract` for export must
 include `target: x86_64` and `max_bytes`. Its stack and branch limits
 default to zero. With `@spec` alone the compiler still decodes the
@@ -202,7 +230,7 @@ two u32 arguments and returns u32. Use asm, kernel or checked
 machine bytes. Only volatile XMM0 through XMM5 are available in this form.
 Use range0 through range3 for inclusive unsigned bounds on the corresponding
 input. Each bound has two integer literals. The header provides validation
-functions and a GYEOL_DEBUG wrapper. Calling the exported symbol from
+functions and a `GYEOL_DEBUG` wrapper. Calling the exported symbol from
 another binding bypasses those header checks.
 
 ## Ordinary integer expressions
@@ -448,7 +476,8 @@ leaf. Callers, adapters and external linkers are outside that proof.
 [Independent tests](../tests/coff.py) compare both object formats, inject
 corruption before publication and follow the exception directory in the
 linked Windows executable. The [C and C++ caller](../tests/check_coff.c)
-asks Windows to unwind at every prologue instruction boundary. See the
+tests calls through the public function pointers and asks Windows to
+unwind at every adapter prologue instruction boundary. See the
 [Microsoft ABI](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention)
 and [unwind format](https://learn.microsoft.com/en-us/cpp/build/exception-handling-x64).
 

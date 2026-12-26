@@ -101,90 +101,76 @@ fn sp_variable(row:i64,field:i64,key:i64)->i64 {
         if key == 115 { return SP_SELF; } // s
         return 0;
     }
-    if style == SP_RESULT {
-        if key >= KEY_x0 && key <= KEY_x2 { return KEY_x0-1-key; }
-        return 0;
-    }
+    // Recognize the implicit lane operand before checking its context.
+    // A scalar result must still use an indexed input.
     if key == 120 { return SP_SELF; } // x
+    var inputs:i64 = SV_INPUTS;
+    if style != SP_RESULT { inputs = km_lanes(get(row+SP_SHAPE)); }
     let index:i64 = key-KEY_x0;
-    if index >= 0 && index < km_lanes(get(row+SP_SHAPE)) { return -1-index; }
+    if index >= 0 && index < inputs { return -1-index; }
     return 0;
 }
-// Diagnostics only. Never lower a shift into a reference operation or
-// assume that an arithmetic rewrite preserves the declared input domain.
-// 680..689 select private syntax-hints in host/program.gya.
-fn sp_shift_error(row:i64,code:i64,t:i64,op:i64)->i64 {
-    if get(row+SP_TOKEN) == 0 { return fail_at(code,t); }
-    if get(row+SP_STYLE) != SP_RESULT {
-        if op == IR_SHL { return syntax_help(code,t,685); }
-        if op == IR_SAR { return syntax_help(code,t,686); }
-        return syntax_help(code,t,687);
+// The parser owns the failure site. No diagnostic reads ahead to find an
+// operation in another argument, field or body. Operator advice is keyed
+// by the same scalar or packed IR operation as the corresponding kernel.
+fn sp_unsupported(row:i64,code:i64,t:i64,op:i64)->i64 {
+    if get(row+SP_TOKEN) == 0 { return syntax_detail(code,t,632); }
+    if get(row+SP_STYLE) == SP_RESULT {
+        if op == IR_SHL { return syntax_detail(code,t,op); }
+        if get(row+SP_LAYOUT) != 0 { return syntax_detail(code,t,633); }
+        if code == 350 { return syntax_detail(code,t,632); }
+        if lane_shift(op) { return syntax_detail(code,t,op); }
+    } else {
+        if op == IR_SHL { return syntax_detail(code,t,IR_VECTOR+BUF_PSLLW); }
+        if op == IR_SAR { return syntax_detail(code,t,IR_VECTOR+BUF_PSRAW); }
+        if op == IR_SHR { return syntax_detail(code,t,IR_VECTOR+BUF_PSRLW); }
     }
-    if op == IR_SHL { return syntax_help(code,t,680); }
-    if get(row+SP_LAYOUT) != 0 { return syntax_help(code,t,684); }
-    if code == 350 { return syntax_help(code,t,683); }
-    if op == IR_SAR { return syntax_help(code,t,681); }
-    return syntax_help(code,t,682);
+    if op >= IR_ADD && op <= IR_XOR { return syntax_detail(code,t,630); }
+    return syntax_detail(code,t,639);
 }
 
-// Probe only an already invalid term. Look through redundant parentheses
-// and known formula calls, but never into an unknown call or another field.
-// A formula term consumes at most four tokens (name, '(', ',', ')').
-fn sp_shift_site(t:i64)->i64 {
-    var at:i64 = t;
-    var depth:i64 = 0;
-    while at-t < SP_TERMS*4 {
-        let k:i64 = tk(at);
-        if k == 1 && tk(at+1) == 40 && (depth == 0 || sp_operator(at) == 0) { return at; }
-        if k == 40 { depth = depth+1; }
-        if k == 41 {
-            if depth == 0 { return t; }
-            depth = depth-1;
-        }
-        if k == 45 && tk(at+1) == 2 { at = at+1; }
-        else {
-            if k != 1 && k != 2 && k != 40 && k != 41 && !(k == 44 && depth > 0) { return at; }
-        }
-        at = at+1;
-        if depth == 0 {
-            if lane_shift(ir_operator(tk(at))) { return at; }
-            return t;
-        }
-    }
-    return t;
-}
-fn sp_shift_op(t:i64)->i64 {
-    if tk(t) != 1 || tk(t+1) != 40 { return ir_operator(tk(t)); }
-    let key:i64 = obj_key(t);
-    let kernel:i64 = kg_opcode(t);
-    if key == KEY_shl || kernel == BUF_PSLLW { return IR_SHL; }
-    if key == KEY_sar || kernel == BUF_PSRAW { return IR_SAR; }
-    if key == KEY_shr || kernel == BUF_PSRLW { return IR_SHR; }
-    return IR_UNKNOWN;
-}
 fn sp_invalid_term(row:i64,t:i64)->i64 {
-    let at:i64 = sp_shift_site(t);
-    let op:i64 = sp_shift_op(at);
-    if !lane_shift(op) { return fail_at(357,t); }
-    if get(row+SP_STYLE) == SP_RESULT && word_range(at,K_WORD_SHIFT_EXPR,K_WORD_SHIFT_EXPR+2) >= 0 {
-        return syntax_help(357,at,688);
+    if kind() == 1 && tk(t+1) == 40 {
+        let kernel:i64 = kg_opcode(t);
+        if kernel >= 0 {
+            if get(row+SP_STYLE) != SP_RESULT && kernel >= BUF_PSRLW && kernel <= BUF_PSLLW {
+                return syntax_detail(357,t,IR_VECTOR+kernel);
+            }
+            return syntax_detail(357,t,634);
+        }
+        // Reuse the compiler's operation spellings for unknown calls.
+        // Matching a name never authorizes that operation in a formula.
+        let key:i64 = obj_key(t);
+        var op:i64 = IR_ADD;
+        while op <= IR_SHR {
+            if gir_spelling(G_KEY,op) == key { return sp_unsupported(row,357,t,op); }
+            op = op+1;
+        }
     }
-    return sp_shift_error(row,357,at,op);
+    if priority(kind()) > 0 { return sp_unsupported(row,357,t,ir_operator(kind())); }
+    if kind() == 44 || kind() == 41 { return syntax_detail(357,t,636); }
+    return syntax_detail(357,t,637);
 }
-// A missing literal may already have a span. Keep its location and error
-// code. Never override an earlier range or integer-overflow diagnostic.
-fn sp_literal_status(status:i64,code:i64)->i64 {
+
+// Only a rejected literal at this cursor or a trailing infix operator
+// needs this advice. Preserve overflow and range errors at earlier sites.
+fn sp_integer(status:i64,code:i64)->i64 {
     let t:i64 = here();
     if status < 0 {
-        if status != fault(code,pos(t)) || !lane_shift(sp_shift_op(sp_shift_site(t))) { return status; }
+        if status != diagnostic_status(code,pos(t)) { return status; }
+        if kind() != 40 && !(kind() == 1 && tk(t+1) == 40) && priority(kind()) == 0 { return status; }
     } else {
-        if !lane_shift(ir_operator(kind())) { return status; }
+        if priority(kind()) == 0 { return status; }
     }
-    return syntax_help(code,t,689);
+    return syntax_detail(code,t,635);
 }
 fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
+    let first:i64 = here();
+    if depth > 12 || n >= SP_TERMS { return fail_at(357,first); }
+    // Grouping is illegal. Parse the enclosed term once to diagnose its
+    // first invalid token, then reject the group before storing a result.
+    while kind() == 40 { _ = advance(); }
     let t:i64 = here();
-    if depth > 12 || n >= SP_TERMS { return fail_at(357,t); }
     var value:i64 = 0;
     var count:i64 = n;
     if kind() == 2 || (kind() == 45 && get(row+SP_STYLE) == SP_RESULT) {
@@ -202,19 +188,22 @@ fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
         else {
             let op:i64 = sp_operator(t);
             if op == 0 { return sp_invalid_term(row,t); }
-            if !take(1) || !take(40) { return fail_at(357,t); }
+            if !take(1) || !take(40) { return syntax_detail(357,t,636); }
             count = sp_expr(row,field,count,depth+1);
             if count < 0 { return count; }
-            if !take(44) { return fail_at(357,here()); }
+            if !take(44) { return syntax_detail(357,here(),636); }
             count = sp_expr(row,field,count,depth+1);
             if count < 0 { return count; }
-            if !take(41) || count >= SP_TERMS { return fail_at(357,t); }
+            if !take(41) { return syntax_detail(357,here(),636); }
+            if count >= SP_TERMS { return fail_at(357,t); }
             value = -op;
         }
     }
-    // Check before the caller consumes a separator or blames its outer operator.
-    let next:i64 = ir_operator(kind());
-    if lane_shift(next) { return sp_shift_error(row,357,here(),next); }
+    var groups:i64 = t-first;
+    while groups > 0 && take(41) { groups = groups-1; }
+    if priority(kind()) > 0 { return sp_unsupported(row,357,here(),ir_operator(kind())); }
+    if value == SP_SELF && get(row+SP_STYLE) == SP_RESULT { return syntax_detail(357,t,637); }
+    if first != t { return syntax_detail(357,first,631); }
     let slot:i64 = sp_program(row,field)+count/2;
     var packed:i64 = value & 4294967295;
     if (count & 1) != 0 { packed = get(slot) | (packed << 32); }
@@ -289,7 +278,7 @@ fn sp_clause(row:i64)->i64 {
     // cannot duplicate, extend or narrow it.
     let domains:bool = obj_range_index(here()) >= 0;
     while obj_range_index(here()) >= 0 {
-        x = sp_literal_status(obj_input_range(),353);
+        x = sp_integer(obj_input_range(),353);
         if x < 0 { return x; }
     }
     if domains && obj_take(KEY_proof) {
@@ -320,7 +309,7 @@ fn sp_clause(row:i64)->i64 {
     var budget:i64 = 16;
     if style == SP_EACH && obj_take(KEY_budget) {
         if !take(58) { return fail_at(357,here()); }
-        budget = sp_literal_status(obj_number(357),357);
+        budget = sp_integer(obj_number(357),357);
         if budget < 0 { return budget; }
         if budget != 8 && budget != 16 && budget != 24 { return fail_at(357,here()-1); }
     }

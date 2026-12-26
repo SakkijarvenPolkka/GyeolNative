@@ -1,6 +1,6 @@
-# Work after Preview 36
+# Work after Preview 37
 
-1. Check the new [layout declarations](memory.md#raw-access) against a
+1. Check the [layout declarations](memory.md#raw-access) against a
    consumer that passes several related buffers across a native call.
    Document who owns each allocation, what may alias and how long each
    view remains valid. Keep packed records and new calling conventions
@@ -10,7 +10,11 @@
    with the same caller and several code alignments before considering
    a different save set. Require independent unwind and preservation tests
    for any change.
-3. Repeat [the paired trial](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.31-dev/native/docs/changes.md#model-trial)
+3. Check whether the cost of short [floating-point loops](../bench/f64_loops.md)
+   follows instruction placement on more than one x64 CPU. Keep the
+   arithmetic order and compare the same inputs across varied callers.
+   Measure the pressure cases with spill traffic separately.
+4. Repeat [the paired trial](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.31-dev/native/docs/changes.md#model-trial)
    on unseen tasks. Hold the model, acceptance tests and retry budget fixed.
    Record success, repairs, and only the token counts the service reports.
 

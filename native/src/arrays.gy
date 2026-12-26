@@ -42,7 +42,7 @@ fn array_length(name: i64, level: i64) -> i64 {
     if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(first, -1, ty, (name << 32)+ 1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) { return missing(); }
-    if byte_slice(ty) { _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,ty),name,name); }
+    if byte_slice(ty) || loop_array(ty) { _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,ty),name,name); }
     if byte_slice(ty) && get(C_FRESH_VIEW) != 0 {
         _ = view_rewind(0);
         _ = put(C_FRESH_VIEW,0);
@@ -127,6 +127,7 @@ fn postfix(level: i64) -> i64 {
         if kind() == 46 { return member(record_type(ty)); }
         return record_type(ty);
     }
+    if loop_array(ty) { _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket); }
     // Unsigned comparison rejects negative indices and i >= N before
     // scaling, pointer addition or an element load. Empty arrays always fail.
     _ = checked_index(0,10,bracket);

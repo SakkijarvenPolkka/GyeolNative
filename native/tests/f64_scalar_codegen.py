@@ -91,6 +91,42 @@ fn main()->unit {"""+''.join('sample('+','.join(map(str,row))+');' for row in ro
     # A square reuses its load. Only the final value returns via RAX.
     check(bytes.fromhex('f2 0f 59 c0') in body and body.count(bytes.fromhex('66 48 0f 7e c0'))==1,body.hex())
 
+    # A final f64-to-i64 conversion should consume the result directly.
+    # Arithmetic may stay in XMM, but the same saturation and NaN rules
+    # must apply to isolated expressions and integer subexpressions.
+    limits=[bits(math.ldexp(float(sign),64)) for sign in (-1,1)]
+    cases=edge+[x+i for x in limits for i in range(-2,3)]
+    cases.extend(bits(x) for x in (-3.99,-2.01,1.999,2.0,3.99))
+    cases.extend(rng.randrange(-(1<<63),1<<63) for _ in range(64))
+    def trunc(x):
+        if math.isnan(x): return 0
+        if x >= 1<<63: return (1<<63)-1
+        if x <= -(1<<63): return -(1<<63)
+        return int(x)
+    exe=build('convert',"""fn half(x:f64)->i64 {return trunc_i64(x*0.5);}
+fn use_bits(a:i64)->unit {
+    let x=f64_from_bits(a);
+    print(half(x));
+    print(3^trunc_i64((x+x)*0.25));
+    print(trunc_i64(-x));
+    print(trunc_i64(to_f64(trunc_i64(x*0.5))));
+}
+fn main()->unit {"""+''.join('use_bits('+str(x)+');' for x in cases)+'}')
+    expected=[]
+    for a in cases:
+        x=real(a)
+        y=trunc(x*0.5)
+        expected.extend((y,3^trunc((x+x)*0.25),trunc(-x),trunc(float(y))))
+    got=list(map(int,invoke([exe],work).stdout.split()))
+    check(len(got)==len(expected),len(got))
+    for i,(a,e) in enumerate(zip(got,expected)):
+        check(a==e,(i,cases[i//4],a,e))
+    index=json.loads(invoke([cc,'inspect',app,'--symbols'],work).stdout)
+    span=next(t['machine']['body'] for t in index['functions'] if t['name']=='half')
+    code=exe.read_bytes()[span['start']:span['end']]
+    check(code.count(bytes.fromhex('f2 48 0f 2c c0'))==1,code.hex())
+    check(bytes.fromhex('66 48 0f 7e c0') not in code,code.hex())
+
     # These calls have observable effects, including an unused actual,
     # a user function shadowing a builtin and an untaken short circuit.
     helpers="""fn mark(n:i64)->f64 {print(n);return to_f64(n)+0.0;}

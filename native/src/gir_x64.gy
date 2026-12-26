@@ -1,22 +1,28 @@
-// GIR1 ABI and checked region operations. The shared instruction selector
-// consumes operands in RAX/R10. Block arguments move in parallel.
+// GIR1 ABI and checked region operations. Block arguments move in
+// parallel through the word ABI. Scalar computations use their homes.
 const GX_RET_PC = 8;
-fn gx_xmm(code:i64,xmm:i64,r:i64)->i64 {
-    if xmm < 2 || xmm > 5 || r < 0 || r > 15 { return x64_byte(-1); }
-    return x64_ext(102,72 | (r >> 3),code,192 | (xmm << 3) | (r & 7));
+fn gx_home(p:i64)->bool {
+    return p < 0 || gir_preserved(p) || (p >= IR_XMM+2 && xmm_place(p));
 }
 fn gx_load(id:i64,r:i64)->i64 {
     let v:IRValue = ir_value_info(id);
     if v.fixed != 0 { return x64_lit(r,v.bits); }
-    if v.place >= 18 { return gx_xmm(126,v.place-16,r); }
-    if v.place >= 0 && !gir_preserved(v.place) { return x64_byte(-1); }
+    if !gx_home(v.place) { return x64_byte(-1); }
+    if xmm_place(v.place) { return f64_write(r,v.place-IR_XMM); }
     return move_word(r,v.place,true);
 }
 fn gx_save(id:i64)->i64 {
-    let dest:i64 = ir_value_info(id).place;
-    if dest >= 18 { return gx_xmm(110,dest-16,0); }
-    if dest >= 0 && !gir_preserved(dest) { return x64_byte(-1); }
+    let dest:i64 = ir_place(id);
+    if !gx_home(dest) { return x64_byte(-1); }
+    if xmm_place(dest) { return f64_read(dest-IR_XMM,0,0,false); }
     return move_word(dest,0,true);
+}
+fn gx_real(id:i64)->RealSource {
+    if id == 0 { return RealSource(0,0); }
+    let v:IRValue = ir_value_info(id);
+    if v.fixed != 0 { return RealSource(IR_IMMEDIATE,v.bits); }
+    if !gx_home(v.place) { return RealSource(LOOP_UNKNOWN,0); }
+    return RealSource(v.place,0);
 }
 // A fault without a supplied source span uses a stable operation index.
 // Newlines in the binary representation carry no semantic information.
@@ -287,6 +293,13 @@ fn gx_instruction(i:i64,q:IRInst)->i64 {
         return gx_save(info.dest);
     }
     if op == IR_JMP { return gx_edge(i*2,false,ir_successor(info.block,0)); }
+    if op == IR_TO_F64 || op == IR_FROMBITS ||
+       (q.ty == K_F64 && (f64_op(op) || ir_compare(op) || op == IR_NEG ||
+                          op == IR_SQRT || op == IR_TO_I64 || op == IR_BITS)) {
+        let dest:i64 = ir_place(info.dest);
+        if !gx_home(dest) { return x64_byte(-1); }
+        return x64_real(op,dest,gx_real(q.left),gx_real(q.right));
+    }
     _ = gx_load(q.left,0);
     if op == IR_RETURN {
         let fn_slot:i64 = gir_function_row(ir_block_info(info.block).owner);

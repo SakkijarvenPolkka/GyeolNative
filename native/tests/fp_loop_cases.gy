@@ -1,0 +1,155 @@
+// Inputs and loop counts arrive from main. Include non-recurrent controls.
+fn recurrence(n:i64, seed:f64, gain:f64, bias:f64)->f64 {
+    var x=seed;
+    for i in 0..n { x=x*gain+bias; }
+    return x;
+}
+
+fn split_step(count:i64, start:f64, ratio:f64, offset:f64)->f64 {
+    var state=start;
+    for j in 0..count {
+        let scaled=state*ratio;
+        state=scaled+offset;
+    }
+    return state;
+}
+
+fn counted_while(n:i64, seed:f64, gain:f64, bias:f64)->f64 {
+    var x=seed;
+    var i=0;
+    while i<n {
+        x=x*gain+bias;
+        i=i+1;
+    }
+    return x;
+}
+
+fn coupled(n:i64, a:f64, b:f64, scale:f64)->f64 {
+    var x=a;
+    var y=b;
+    for i in 0..n {
+        x=x*scale+y;
+        y=y*scale-x;
+    }
+    return x-y;
+}
+
+fn alternating(n:i64, seed:f64, a:f64, b:f64)->f64 {
+    var x=seed;
+    for i in 0..n {
+        if (i&1)==0 { x=x*a+b; } else { x=x*b-a; }
+    }
+    return x;
+}
+
+fn bounded(n:i64, a:f64, b:f64, bound:f64)->f64 {
+    var u=a;
+    var v=b;
+    var i=0;
+    while i<n && u*u+v*v<bound {
+        let next=u*u-v*v+a;
+        v=(u+u)*v+b;
+        u=next;
+        i=i+1;
+    }
+    return u-v;
+}
+
+fn changing(n:i64, seed:f64, factor:f64)->f64 {
+    var x=seed;
+    for i in 0..n { x=(x+to_f64(i))*factor; }
+    return x;
+}
+
+fn adjust(x:f64, k:f64)->f64 {
+    if x<0.0 { return x+k; }
+    return x*k;
+}
+
+fn through_call(n:i64, seed:f64, a:f64, b:f64)->f64 {
+    var x=seed;
+    var y=b;
+    for i in 0..n {
+        x=adjust(x,a)+y;
+        y=y-b;
+    }
+    return x+y;
+}
+
+fn pressure(n:i64, a:f64, b:f64, c:f64)->f64 {
+    var p=a;
+    var q=b;
+    var r=c;
+    var s=a+b;
+    var t=b-c;
+    var u=a*c;
+    var v=a-b;
+    var w=c+a;
+    for i in 0..n {
+        p=p+q;
+        q=q-r;
+        r=r+s;
+        s=s-t;
+        t=t+u;
+        u=u-v;
+        v=v+w;
+        w=w-p;
+    }
+    return p+q+r+s+t+u+v+w;
+}
+
+// Intermediates overlap inside one evaluation, independent of local homes.
+fn deep_tree(n:i64,a:f64,b:f64,c:f64)->f64 {
+    var x=a;
+    for j in 0..n {
+        x=(x+b)-((x*c)-((x-b)-((x+c)-((x*b)-((x-c)-((x+a)-(x*b)))))));
+    }
+    return x;
+}
+
+fn explicit_sum(xs:[f64;23])->f64 {
+    var acc=0.0;
+    for j in 0..array_len(xs) { acc=acc+xs[j]; }
+    return acc;
+}
+
+fn builtin_sum(xs:[f64;23])->f64 { return array_sum(xs); }
+
+fn expression(a:f64,b:f64,c:f64)->f64 { return (a*b+c)*(b-c); }
+
+// Executing floating-point arithmetic alone does not imply a recurrence.
+fn overwrite(n:i64, seed:f64, gain:f64, bias:f64)->f64 {
+    var value=seed;
+    for i in 0..n { value=to_f64(i)*gain+bias; }
+    return value;
+}
+
+fn reset_or_step(n:i64, seed:f64, gain:f64, bias:f64)->f64 {
+    var value=seed;
+    for i in 0..n {
+        if (i&7)==0 { value=bias; } else { value=value/gain-bias; }
+    }
+    return value;
+}
+
+fn main(n:i64, x:i64, y:i64, z:i64)->unit {
+    let a=f64_from_bits(x);
+    let b=f64_from_bits(y);
+    let c=f64_from_bits(z);
+    let samples=[a;23];
+    print(f64_bits(recurrence(n,a,b,c)));
+    print(f64_bits(split_step(n,a,b,c)));
+    print(f64_bits(counted_while(n,a,b,c)));
+    print(f64_bits(coupled(n,a,b,c)));
+    print(f64_bits(alternating(n,a,b,c)));
+    print(f64_bits(bounded(n,a,b,c)));
+    print(f64_bits(changing(n,a,b)));
+    print(f64_bits(through_call(n,a,b,c)));
+    print(f64_bits(pressure(n,a,b,c)));
+    print(f64_bits(deep_tree(n,a,b,c)));
+    print(f64_bits(explicit_sum(samples)));
+    print(f64_bits(builtin_sum(samples)));
+    print(f64_bits(expression(a,b,c)));
+    print(f64_bits(overwrite(n,a,b,c)));
+    print(f64_bits(reset_or_step(n,a,b,c)));
+}

@@ -106,6 +106,7 @@ fn ir_join(test:i64, then_end:i64, returns:i64)->i64 {
 // complete, effect-free signed comparison can replace a while predicate.
 const LOOP_SLOT_LIMIT = 1;
 const LOOP_VIEW_LENGTH = 2;
+const LOOP_PREDICATE = 3;
 struct LoopBounds { left:i64, right:i64, form:i64 }
 fn ir_bounds(start:i64)->LoopBounds {
     let none:LoopBounds = LoopBounds(-1,-1,0);
@@ -150,9 +151,16 @@ fn ir_enter_loop(counter:i64, limit:i64, step:i64, key:i64, lower:i64)->i64 {
     var upper:i64 = 0;
     if step == 0 { upper = get(C_IR_LAST); }
     var start:i64 = lower;
-    if get(C_SYSTEM_TARGET) != 0 && step == 1 {
-        lhs = lower;
-        start = get(C_IR_LAST);
+    if step == 1 {
+        start = 0;
+        if get(C_SYSTEM_TARGET) != 0 {
+            lhs = lower;
+            start = get(C_IR_LAST);
+        } else {
+            // With no counted bound, keep the instruction boundary before
+            // the predicate and a real use of its checked boolean result.
+            if lhs < 0 { rhs = lower; upper = get(C_IR_LAST); form = LOOP_PREDICATE; }
+        }
     }
     let loop_id:i64 = ir_emit(IRInst(IR_LOOP,start,upper,lhs,1),site,key);
     if loop_id == 0 { return 0; }

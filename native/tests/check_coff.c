@@ -40,16 +40,46 @@ static int unwind_entry(DWORD64 entry) {
     return 1;
 }
 
+/* Test the public source addresses independently of the unwind table.
+   Volatile pointers keep indirect calls live under optimization. */
+static int check_public_pointers(void) {
+    int64_t (*volatile scalar)(int64_t, int64_t, int64_t) = &affine;
+    uint32_t (*volatile diff)(uint32_t, uint32_t) = &diff32;
+    int (*volatile bytes)(uint8_t *, size_t) = &pcm_double;
+    __m128i (*volatile one)(__m128i) = &twice16;
+    __m128i (*volatile two)(__m128i, __m128i) = &delta16;
+    __m128i (*volatile three)(__m128i, __m128i, __m128i) = &premul;
+    __m128i (*volatile four)(__m128i, __m128i, __m128i, __m128i) = &group16;
+    uint8_t sample[] = {3, 0};
+    const __m128i x = _mm_set1_epi16(10), y = _mm_set1_epi16(3);
+    const __m128i bias = _mm_set1_epi16(128);
+    return scalar(12, 3, 5) == 41 && diff(9, 2) == 7 &&
+        !bytes(sample, sizeof sample) && sample[0] == 6 && !sample[1] &&
+        _mm_extract_epi16(one(x), 0) == 20 && _mm_extract_epi16(two(x, y), 0) == 7 &&
+        _mm_extract_epi16(three(x, _mm_set1_epi16(255), bias), 0) == 10 &&
+        _mm_extract_epi16(four(x, y, bias, _mm_set1_epi16(64)), 0) == 71;
+}
+
 int main(void) {
     uint8_t pcm[] = {1, 0, 0xff, 0x7f, 0x01, 0x80};
     const uint8_t expected[] = {2, 0, 0xff, 0x7f, 0, 0x80};
-    if (!unwind_entry((DWORD64)(uintptr_t)&affine) ||
-        !unwind_entry((DWORD64)(uintptr_t)&premul) ||
-        !unwind_entry((DWORD64)(uintptr_t)&pcm_double) ||
-        !unwind_entry((DWORD64)(uintptr_t)&diff32) ||
-        !unwind_entry((DWORD64)(uintptr_t)&twice16) ||
-        !unwind_entry((DWORD64)(uintptr_t)&delta16) ||
-        !unwind_entry((DWORD64)(uintptr_t)&group16)) return 1;
+    /* RtlVirtualUnwind needs the actual adapter PC. Native MSVC takes
+       the address of a local public wrapper, so name the checked adapter
+       from the independently parsed proof in that branch. */
+    const DWORD64 adapters[] = {
+#if defined(_MSC_VER) && !defined(__clang__)
+#include "probe_entries.inc"
+#else
+        (DWORD64)(uintptr_t)&affine, (DWORD64)(uintptr_t)&premul,
+        (DWORD64)(uintptr_t)&pcm_double, (DWORD64)(uintptr_t)&diff32,
+        (DWORD64)(uintptr_t)&twice16, (DWORD64)(uintptr_t)&delta16,
+        (DWORD64)(uintptr_t)&group16
+#endif
+    };
+    if (sizeof adapters / sizeof adapters[0] != 7) return 1;
+    for (unsigned i = 0; i < sizeof adapters / sizeof adapters[0]; ++i)
+        if (!unwind_entry(adapters[i])) return 1;
+    if (!check_public_pointers()) return 7;
     if (diff32(UINT32_MAX, 1) != UINT32_MAX - 1 || diff32(0, UINT32_MAX)) return 6;
     if (affine(12, 3, 5) != 41 || gyeol_valid_affine(INT64_MAX, 0, 0)) return 2;
     if (pcm_double(pcm, sizeof pcm) || memcmp(pcm, expected, sizeof pcm) ||
@@ -72,6 +102,6 @@ int main(void) {
                 result[2][j] != delta || result[3][j] != combined) return 5;
         }
     }
-    puts("{\"unwound\":7,\"positions\":6,\"vectorComparisons\":8192,\"scalar\":41,\"u32\":true,\"pcm\":true}");
+    puts("{\"unwound\":7,\"positions\":6,\"functionPointers\":7,\"vectorComparisons\":8192,\"scalar\":41,\"u32\":true,\"pcm\":true}");
     return 0;
 }

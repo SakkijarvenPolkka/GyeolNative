@@ -117,18 +117,22 @@ fn edit_matches(name:i64,key:i64,delimiter:i64)->bool {
 fn store_element(name:i64, slot:i64)->i64 {
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
     let bracket:i64 = name + 1;
+    let array:i64 = get(binding(slot)+1);
+    var base:i64 = 0;
+    if loop_array(array) { base = ir_read(name,slot); }
     _ = put(C_TOKEN_CURSOR, name + 2);
     _ = move_word(0,local_place(slot),true);
     _ = save_temp(0);
     let it:i64 = checked_operand(1,1,0);
     if it < 0 { return it; }
     if !take(93) { return missing(); }
-    let array:i64 = get(binding(slot)+1);
+    let index:i64 = get(C_IR_LAST);
     let element:i64 = element_type(array);
     _ = save_temp(1);
     _ = edit_begin(slot,name);
     let value:i64 = store_operand(element,2);
     if value < 0 { return value; }
+    if loop_array(array) { _ = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),array),name,bracket); }
     if array_words(array) == 0 { return replacement_error(bracket); }
     _ = restore_temp(1);
     _ = move_word(8,10,false);

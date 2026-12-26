@@ -57,6 +57,8 @@ fn restore_temp(level:i64)->i64 {
     return move_word(0,temp_place(level),false);
 }
 fn loop_move(dst:i64,src:i64,constant:i64)->i64 {
+    if xmm_place(src) { return f64_write(dst,src-IR_XMM); }
+    if xmm_place(dst) { return f64_read(dst-IR_XMM,src,constant,false); }
     if src != IR_IMMEDIATE { return move_word(dst,src,false); }
     if dst >= 0 { return x64_literal(dst,constant); }
     _ = x64_literal(0,constant);
@@ -98,28 +100,15 @@ fn x64_checked_divide(op:i64,site:i64)->i64 {
 fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
     let op:i64 = ins.op;
     let ty:i64 = ins.ty;
-    if op == IR_BITS || op == IR_FROMBITS { return x64_pc(); }
-    if op == IR_TO_I64 {
-        if ty == K_F64 { return f64_truncate(); }
-        return x64_pc();
-    }
-    if op == IR_TO_F64 {
-        _ = x64_ext(242,72,42,192);
-        return f64_result();
-    }
-    if op == IR_TO_U8 { return integer_imm(IR_AND,0,255); }
-    if ty == K_F64 {
+    if ty == K_F64 || op == IR_FROMBITS || op == IR_TO_F64 {
         if op == IR_NEG {
             _ = x64_movabs(10,1 << 63);
             return integer_rr(IR_XOR,0,10);
         }
-        if op == IR_SQRT {
-            _ = x64_ext(102,72,110,192);
-            _ = x64_ext(242,0,81,192);
-            return f64_result();
-        }
-        return f64_binary(op);
+        return x64_real(op,0,RealSource(0,0),RealSource(10,0));
     }
+    if op == IR_TO_I64 { return x64_pc(); }
+    if op == IR_TO_U8 { return integer_imm(IR_AND,0,255); }
     if ty == 3 && (op >= IR_LT || get(C_TEXT_ENTRY) == 1 || get(C_EXTENDED_TEXT) == 1) { return text_comparison(op); }
     if ir_compare(op) || op == IR_NOT { return x64_compare(op); }
     if op == IR_DIV || op == IR_REM {
@@ -151,7 +140,7 @@ fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
 // reload may also need R11 to address the activation extension.
 fn loop_operand(id:i64,scratch:i64)->i64 {
     let place:i64 = ir_place(id);
-    if place > 0 && place < IR_IMMEDIATE { return place; }
+    if place > 0 && place < IR_XMM { return place; }
     _ = loop_move(scratch,place,ir_node(id).data);
     return scratch;
 }
@@ -197,13 +186,28 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
     let base:i64 = loop_operand(q.left,1);
     let out:i64 = ir_place(id);
     var dst:i64 = out;
-    if dst < 0 { dst = 0; }
+    // Descriptor and field addressing still use a word register when a
+    // following float assignment has coalesced this load with an XMM home.
+    if dst < 0 || xmm_place(dst) { dst = 0; }
     if q.op == IR_LENGTH { _ = x64_address(KEY_ld,dst,base,0,true); }
     else {
         let index:i64 = loop_operand(q.right,2);
         let site:i64 = ir_info(id).site;
         if ir_node(q.left).data != h.extent || !loop_index(q.right,h) {
             _ = checked_index(base,index,site);
+        }
+        // Fixed scalar arrays keep their words immediately after the
+        // length. Complete the checked subscript before touching a lane.
+        if loop_array(q.ty) {
+            let mode:i64 = x64_index_mode(base,8);
+            if q.op == IR_ST {
+                let value:i64 = real_operand(loop_real(q.data),0);
+                return x64_scaled(X64_ST_Q,value,base,index,8,mode,3);
+            }
+            var reg:i64 = 0;
+            if xmm_place(out) { reg = out-IR_XMM; }
+            _ = x64_scaled(X64_LD_Q,reg,base,index,8,mode,3);
+            return f64_write(out,reg);
         }
         if q.op == IR_ST {
             let value:i64 = loop_operand(q.data,10);
@@ -231,34 +235,69 @@ fn loop_compare(q:IRInst,out:i64)->i64 {
     _ = x64_boolean(q.op);
     return loop_move(out,0,0);
 }
+// Only untouched registers can keep an immutable input or literal.
+// A rematerializable value must never displace a computed interval.
+fn preload_real(i:i64,q:IRInst)->i64 {
+    if xmm_place(ir_place(i)) { return 0; }
+    if q.op == IR_READ {
+        if get(alloc_slot(q.data)+LOOP_WRITTEN) != 0 { return 0; }
+    } else { if q.op != IR_CONST { return 0; } }
+    let r:i64 = alloc_pick(xmm_file(),scalar_xmm_mask(),LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0));
+    if r < 0 { return 0; }
+    _ = loop_move(IR_XMM+r,ir_place(i),q.data);
+    _ = ir_assign(i,IR_XMM+r);
+    return put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
+}
+
+// A rematerialized literal has no live interval. If the XMM bank is
+// occupied, place its exact bits outside the backedge. Like source spans
+// these words are skipped by control flow and addressed relative to RIP.
+// Only arithmetic and comparison inputs use this optional memory form.
+fn real_literals(count:i64)->i64 {
+    var after:i64 = 0;
+    var i:i64 = 1;
+    while i <= count {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_CONST && q.ty == K_F64 && q.data != 0 && ir_place(i) == IR_IMMEDIATE {
+            let use:IRInfo = ir_info(i);
+            if use.uses == 1 && use.last > i {
+                let next:IRInst = ir_node(use.last);
+                if next.ty == K_F64 && (f64_op(next.op) || ir_compare(next.op)) {
+                    if after == 0 { after = x64_branch(-1); }
+                    _ = ir_assign(i,IR_LITERAL_BASE+pc());
+                    _ = x64_le(q.data,8);
+                }
+            }
+        }
+        i = i+1;
+    }
+    if after != 0 { return fix(after,pc()); }
+    return 0;
+}
+
 fn scalar_inst(id:i64)->i64 {
     let ins:IRInst = ir_node(id);
     if ins.op == IR_READ || ins.op == IR_CONST { return 0; }
     let out:i64 = ir_place(id);
+    if ins.ty == K_F64 || ins.op == IR_TO_F64 || ins.op == IR_FROMBITS {
+        return x64_real(ins.op,out,loop_real(ins.left),loop_real(ins.right));
+    }
     if ir_compare(ins.op) || ins.op == IR_NOT { return loop_compare(ins,out); }
     let lhs:i64 = ir_place(ins.left);
     // A register source can narrow directly into its assigned home.
     // Both operands have already been evaluated. Keep the normal move
     // path for spills, flags, and masks requiring an actual bitwise AND.
-    if ins.op == IR_AND && out >= 0 && out < IR_IMMEDIATE {
+    if ins.op == IR_AND && out >= 0 && out < IR_XMM {
         var reg:i64 = lhs;
         var mask:i64 = ins.right;
         if reg == IR_IMMEDIATE { reg = ir_place(ins.right); mask = ins.left; }
-        if reg >= 0 && reg < IR_IMMEDIATE && ir_place(mask) == IR_IMMEDIATE &&
+        if reg >= 0 && reg < IR_XMM && ir_place(mask) == IR_IMMEDIATE &&
            ir_node(mask).data == X64_U32_MAX {
             return x64_zero_extend32(out,reg);
         }
     }
     let data:i64 = get(ir_addr(ins.left)+3);
     if ins.op == IR_STORE || ins.op == IR_BIND { return loop_move(out,lhs,data); }
-    if ins.ty == K_F64 {
-        // Carry exact binary64 bits in the word homes between operations.
-        // The ordinary SSE2 selector retains the source evaluation order.
-        _ = loop_move(0,lhs,data);
-        if ins.right != 0 { _ = loop_move(10,ir_place(ins.right),ir_node(ins.right).data); }
-        _ = x64_select(ins,0,10,0,ir_info(id).site);
-        return loop_move(out,0,0);
-    }
     var dst:i64 = out;
     // x = y - x needs the original right operand up to the subtraction,
     // even if the allocator can expire it at this instruction.
@@ -276,10 +315,25 @@ fn scalar_inst(id:i64)->i64 {
     return loop_move(out,dst,0);
 }
 
+fn real_homes(header:LoopHeader,preload:bool)->i64 {
+    var i:i64 = 0;
+    while i < header.active {
+        let place:i64 = slot_place(i);
+        if xmm_place(place) {
+            if preload { _ = loop_move(place,local_place(i),0); }
+            else { if get(alloc_slot(i)+LOOP_WRITTEN) != 0 { _ = loop_move(local_place(i),place,0); } }
+        }
+        i = i+1;
+    }
+    return 0;
+}
 // Late hot locals may displace an early declaration. Its ordinary stack
 // home is unused while it lives in a register. Save and restore just the
 // displaced homes. Preserve every outside local across the parallel move.
 fn loop_homes(header:LoopHeader, preload:bool)->i64 {
+    // Read the original words before any displacement, and commit XMM
+    // results only after the parallel word move has restored those homes.
+    if preload { _ = real_homes(header,true); }
     var i:i64 = 0;
     while i < 7 {
         let reg:i64 = reg_home(i);
@@ -297,11 +351,16 @@ fn loop_homes(header:LoopHeader, preload:bool)->i64 {
         }
         i = i+1;
     }
+    if !preload { _ = real_homes(header,false); }
     return 0;
 }
 // Compare the original homes before promotion, then the assigned ones
 // at the latch. A byte view stores its immutable length in the header.
 fn loop_branch(header:LoopHeader,entry:i64)->i64 {
+    if header.counter < 0 {
+        if entry == 0 { return 0; }
+        return fix(x64_branch(-1),entry);
+    }
     var counter:i64 = slot_place(header.counter);
     var right:i64 = slot_place(header.limit);
     if entry == 0 {
@@ -324,13 +383,33 @@ fn loop_branch(header:LoopHeader,entry:i64)->i64 {
 fn loop_jump_code(q:IRInst,taken:bool)->i64 {
     if q.op == IR_JMP { return x64_branch(-1); }
     var cc:i64 = 5;
-    if ir_place(q.left) == LOOP_FLAGS { cc = x64_condition(ir_node(q.left).op); }
+    if ir_place(q.left) == LOOP_FLAGS {
+        let test:IRInst = ir_node(q.left);
+        if test.ty == K_F64 { cc = f64_condition(test.op); }
+        else { cc = x64_condition(test.op); }
+    }
     else {
         let r:i64 = loop_operand(q.left,0);
         _ = x64_rr(133,r,r);
     }
     if !taken { cc = cc ^ 1; }
     return x64_branch(cc);
+}
+
+fn loop_argument(q:IRInst)->i64 {
+    let src:i64 = ir_place(q.right);
+    let data:i64 = ir_node(q.right).data;
+    if q.data < G_ARG_REGISTERS { return loop_move(word_arg(q.data),src,data); }
+    _ = loop_move(0,src,data);
+    return x64_address(KEY_st,0,4,8*(q.data-G_ARG_REGISTERS),true);
+}
+fn call_reals(op:i64)->i64 {
+    var i:i64 = 0;
+    while i < get(C_IR_XMM_TOTAL) {
+        _ = frame_op(op,i+2,temp_place(i),true);
+        i = i+1;
+    }
+    return 0;
 }
 
 // After lane placement, the retired buckets hold a code position, patch
@@ -346,8 +425,15 @@ fn loop_step(i:i64,q:IRInst,h:LoopHeader)->i64 {
             if q.left != 0 { _ = loop_move(0,ir_place(q.left),ir_node(q.left).data); }
             _ = finish_return();
         } else {
-            if q.op == IR_CALL { return loop_kernel(q,ir_info(i).site); }
-            else {
+            if q.op == IR_ARG && loop_scalar_type(q.ty) { return loop_argument(q); }
+            if q.op == IR_CALL {
+                if q.ty != K_F64 { return loop_kernel(q,ir_info(i).site); }
+                _ = record_call(q.data,ir_info(i).site);
+                _ = call_reals(X64_ST_Q);
+                _ = checked_user_call(q.data);
+                _ = call_reals(X64_LD_Q);
+                return loop_move(ir_place(i),0,0);
+            } else {
                 if loop_descriptor(q.ty) { _ = view_inst(i,q,h); }
                 else { if loop_scalar_type(q.ty) && (loop_flags(i) & LOOP_PREHEADER) == 0 { _ = scalar_inst(i); }
                 }

@@ -88,6 +88,11 @@ lists, context guide and examples from [the catalog](language.json).
 Each [host supplies its own help text](selfhost.md#inputs-and-trust).
 The checked-in assembly and source archive are ready for a native rebuild.
 
+The full compiler and the current seed both accept `else if` in their
+shared subset. Keep the [previous seed's input restrictions](selfhost.md#inputs-and-trust)
+in mind when editing the compiler itself. Use the full compiler for
+applications.
+
 ## The upper language
 
 [contrast.txt](../examples/contrast.txt) finds the largest absolute

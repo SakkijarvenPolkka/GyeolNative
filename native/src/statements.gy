@@ -88,7 +88,8 @@ fn loop_block() -> i64 {
     if result != 0 { return 0; }
     _ = expect_at(start, 2);
     let top: i64 = pc();
-    var head:i64 = 0;
+    // The hosted scheduler can replay the complete checked predicate.
+    var head:i64 = get(C_IR_COUNT);
     if get(C_SYSTEM_TARGET) != 0 { head = ir_emit(IRInst(IR_HEAD,0,0,0,0),start,start); }
     _ = condition_begin(start-1);
     let test: i64 = expression(1, 0);
@@ -182,8 +183,8 @@ fn assignment() -> i64 {
         if get(binding(slot)+1) != K_MUT_BYTES || tk(name+1) != 91 { return syntax_help(304,name,616); }
         return byte_store(slot,name);
     }
-    if tk(name+1)==46 || tk(name+1)==91 { _ = ir_effect(name); }
     let ty:i64 = get(binding(slot)+1);
+    if tk(name+1)==46 || (tk(name+1)==91 && !loop_array(ty)) { _ = ir_effect(name); }
     if tk(name+1) == 91 && !array_kind(ty) && !record_array(ty) { return mismatch(name+1,-1,ty,0); }
     if get(binding(slot)+2) == 0 { return syntax_help(304,name,619); }
     if tk(name+1) == 46 {

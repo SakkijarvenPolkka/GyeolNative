@@ -1,168 +1,232 @@
-# Preview 36 · Checked layouts and matching native exports
+# Preview 37 · Native headers, bootstrap conditionals and floating-point loops
 
-If a project calls Gyeol from C or C++, **regenerate its header, object and
-proof together, then recompile every caller**. The source-level function
-names stay the same. The external names in ELF and COFF change in this
-release.
+## What to rebuild
 
-## What the linker can catch
+Regenerate headers and recompile their users to remove macro substitutions.
+Preview 37 keeps the [Preview 36 object naming scheme](kernel-abi.md#match-a-header-to-an-object).
+A referenced entry with the same `linkSymbol` can cross those two releases.
+Regenerate both sides and recompile callers when moving from Preview 35.
+Its unversioned exports could silently accept an incompatible declaration.
+The versioned name detects accidental mismatches. It cannot authenticate
+an object or prevent deliberate substitution.
 
-In Preview 35 a C caller compiled for one `affine` signature could link
-to an object with a different signature and read the wrong argument.
-The same error could survive optimization. For a referenced function,
-Preview 36 requires a matching ABI, ordered parameter and result types,
-checked contract and verified body. The proof now reports both the source
-`symbol` and the external `linkSymbol`. The latter carries two 64-bit
-FNV-1a checksums. They can collide. They provide no authentication against
-deliberate modification.
+* A generated header no longer defines a macro with the exported function
+  name. For example, an export called `defined` is usable in supported C
+  and C++ modes and including a header leaves a struct member named
+  `affine` alone. MSVC uses a translation-unit-local inline wrapper.
+  In release mode GCC and Clang bind the source name directly to the
+  external symbol. Debug wrappers check the contract before calling it.
+  Passing a callback between files works. **Do not assume two files take
+  the same address** of a wrapper. Identify the physical entry by
+  `linkSymbol` in the proof. [Callback example and limits](kernel-abi.md).
+* [Import resolution](foreign.md) now uses the requested export target
+  for `check --export`, `object`, `header` and `proof` on either host.
+  With no target, those commands choose System V. Two different DLLs
+  may supply the same name on Windows. ELF has one search scope, so
+  the same pair fails with `S363`. If both the local declaration name
+  and the import are duplicated, `S301` can appear first. An ordinary
+  executable build still defaults to its host.
 
-A new caller with an old object and an old caller with a new object both
-fail to resolve the referenced entry. Old callers linked against old objects
-remain exposed. Rebuild static libraries and any callers using a stored
-function pointer. A direct binding must use the exact `linkSymbol` in
-the matching proof. See [kernel ABI](kernel-abi.md#match-a-header-to-an-object).
+A [command matrix](../tests/export_cli_matrix.py) found 42 inconsistent
+outcomes in 234 Windows invocations and 48 in 234 Linux invocations on
+Preview 36. Repeating the same matrix with Preview 37 found zero on
+each host. The Linux comparison used a 1 GiB x64 virtual machine. In
+a separate 384 MiB guest both compilers exited with status 139 even on
+`--version`. These two observations do not establish the minimum RAM.
 
-* [Independent C and C++ callers](../tests/link_header_pairs.py) exercise
-  release and debug headers, calls and pointers. On Windows x64, both MSVC
-  and Zig's Clang driver ran 72 compatible pairs and rejected all 96
-  incompatible ones with the final compiler. Four absent-name controls
-  failed to link as expected per driver. With Preview 35 as compiler and
-  Preview 34 as peer, none of 88 incompatible pairs was rejected. In the
-  separate baseline probe, 24 of the 44 executed mismatches gave wrong
-  values on each driver. These counts describe the fixtures in this test.
-* [Export name checks](../tests/identifier_collisions.py) apply to the C
-  export surface. Ordinary Gyeol functions can use names such as `offsetof`,
-  `intptr_t` and `INT8_MIN`. A Windows export called `min` or `max` would
-  allow an SDK macro to replace a call. It now fails with `S351`.
-  In an optimized MSVC test, including a Preview 35 header before
-  `windows.h` silently changed 11 to 5 in both C and C++. On the tested
-  SDK, defining `NOMINMAX` restored the C++ result. The C library headers
-  could still introduce the macros in C. Using a project prefix gave 11
-  in all eight combinations of language, include order and macro setting.
-  The verification kit includes the reproducer in `sdk_macros.py`.
-* [Inspect the actual target](editing.md#inspect-an-object-or-a-program)
-  with `inspect module.gy --symbols --target windows-x64`. With a program
-  entry point, offsets describe the executable. For an exported module
-  without `main`, the report describes its object. COFF `entryOffset` and
-  `adapterBytes` identify the adapter independently of the verified leaf.
-  Export defaults to System V on both hosts. A file extension never selects
-  a calling convention.
-* The Windows adapter and its checker read each declared parameter type.
-  This keeps existing signature restrictions and the independent instruction
-  decoder. The [MSVC tests](../tests/msvc_fastfail.py) observe the actual
-  exception reason when debug callers violate a precondition.
+On Windows, [MSVC C11 and C++17](../tests/link_header_pairs.py) ran 72
+compatible pairs in release and debug configurations. All 96 mismatches
+and four missing-name controls failed at link time. [Whole-program
+optimization and disabled inlining](../tests/msvc_export_ltcg.py) added
+48 working and 48 rejected pairs. A [three-release comparison](../tests/link_export_generations.py)
+with Clang on COFF executed 294 compatible pairs and rejected 432
+mismatches. An invalid debug call still stopped with fast-fail reason 5.
 
-## Describe external memory once
+The public header modes are C11 and C++17. A broader dialect probe on
+Windows with GCC and Clang failed 26 of 84 combinations in C23, GNU or
+default modes. `typeof` and `typeof_unqual` can be keywords there.
+The [header probe](../tests/header_hygiene.py) deliberately reports those
+failures. A project prefix such as `image_` passed all 84 cases.
+Ordinary Gyeol identifiers keep their existing rules.
 
-~~~gy
-struct Packet @layout(16,8) { tag:u8, length:u32, next:i64 }
-const LENGTH = offsetof(Packet,length);
-fn main()->unit {
-    print(LENGTH);
-    print(alignof(Packet));
-    print(sizeof(Packet));
-}
-~~~
+## Building the compiler and reading errors
 
-This prints `4`, `8` and `16`. Omitting `(16,8)` lets the compiler compute the
-size and alignment without checking an expected pair. It aligns each field
-to its storage width, permits aligned holes via `@offset`, and checks for
-overlap and overflow. These declarations carry layout metadata only. They do
-not create by-value ABI types, nested or packed records, or memory access
-rights. The [firmware example](../examples/device/efi-pages.gy) uses them to
-locate fields in external memory. [Independent x64 C and UEFI
-measurements](../tests/os_layout.md) cover 13 records, 106 fields and padding.
+The small seed can now read direct `else if` chains in compiler sources.
+Each alternative uses the same enclosing depth. The [seed test](../tests/branch_seed_probe.py)
+runs actual rebuilt programs with 129 alternatives, observable conditions
+and two deliberate changes to branch order and result. Both bad programs
+failed the next rebuild. The [transition](selfhost.md#release-transition-policy)
+starts from both released Preview 36 binaries. Both chains reach their
+fixed point on the first build. The second and third images agree.
 
-## Branches and diagnostics
+The contract parsers now share the handling of unsupported operators.
+A formula using `%` points to the operator and suggests `mod` where
+applicable. Operators outside a proof profile still fail compilation.
+`S104` highlights the complete overflowing numeric token. `S330` now
+distinguishes a layout offset, padded size or alignment error from
+an ordinary record limit. [Reading byte ranges and hints](editing.md#locate-a-contract-error).
 
-~~~gy
-fn classify(x:i64)->i64 {
-    if x < 0 { return -1; }
-    else if x < 10 { return 0; }
-    else { return 1; }
-}
-fn main()->unit { print(classify(4)); }
-~~~
+In the [independent operator audit](../tests/spec_operator_audit.py), 450
+of 474 checks matched when comparing the combined change to Preview 36.
+The other 24 compared successful header bytes. Two separate builds isolated
+the effects. The parser change alone matched Preview 36 in 474 checks.
+The combined compiler matched a compiler with only the header change in
+474 checks. The verification archive records all three comparisons.
 
-This prints `0`. The compiler processes `else if` arms in order. A chain no longer consumes
-one nested source block per test. Each condition runs at most once and only
-until a branch is taken. Explicit blocks with their own statements keep their
-lexical scope. [Branch tests](../tests/branch_order.py) exercise effects,
-early returns, traps, loop control and mixed block forms.
+## What changed in the generated instructions
 
-[Diagnostics](editing.md) distinguish immutable assignments, missing values
-and unused return values. The structured `S309` information preserves
-half-open UTF-8 byte ranges. [Shift diagnostics](../tests/spec_shift_diagnostics.py)
-point to the rejected operation and describe an equivalent expression where
-the proof profile allows one. Unsupported proof operations still stop compilation.
+Eligible scalar `f64` values can stay in XMM registers between iterations.
+The [allocator](backend.md#binary64-loops-on-x86-64) preserves live values
+at call sites and falls back to stack storage when necessary. A multiply
+and an add keep their original order and separate rounding steps.
 
-## Binary64 execution
+For an eligible expression ending in `trunc_i64`, the final floating-point
+value goes straight into the conversion. The old sequence moved it into
+RAX and immediately back to XMM0. The [scalar tests](../tests/f64_scalar_codegen.py)
+check the instructions, both signed boundaries, non-finite inputs, nested
+calls and the evaluation order of operands with observable effects.
 
-Pure scalar expressions can keep intermediate values in volatile XMM
-registers and inline small single-return helpers. Calls with effects or
-excess register demand keep the ordinary path. Fixed-array `array_find`
-compares two lanes at a time and chooses the first match. It handles odd
-tails, unordered NaNs and signed zero. `array_sum` keeps the left-to-right
-order and shares loop control across additions. No reassociation or fused
-multiply-add is required. [Bit-level tests](../tests/f64_equivalence.py)
-check 43,192 observations per path using `build` and `build-many` on both
-hosts and `run` on Windows. The ordinary
-floating-point paths are outside the machine proof.
+The [disassembly audit](../tests/fp_loop_audit.py) measured 17 instructions
+in the recurrence loop on Preview 36, including four transfers to XMM
+registers and two back. Both the PE and ELF builds of Preview 37 used five
+instructions and no such transfers there. The high-pressure case still
+needed eight transfers in and four out. These are observations of specific
+loops. The independent machine decoder continues to verify the declared
+ranges of contracted functions.
 
-## Measurements on one Windows x64 laptop
+The [numerical comparison](../tests/f64_rounding_oracle.py) used 5,666
+inputs and 152,982 observations per execution path, plus a second input
+set with 42,444 observations per path. It checks direct execution, building
+one source and building several together against an independent integer
+and rational calculation and a C11 implementation. It rejected eight
+deliberate errors. Raw NaN transport checks the payload. Computed NaNs
+compare by class because arithmetic can produce different signs or
+payloads. [Call tests](../tests/fp_call_liveness.py) cover register
+pressure, spills, callbacks and preservation of the full 128 bits of
+Windows XMM6 through XMM15.
 
-Each row is a median in milliseconds. The workloads ran one at a time.
-GCC 16.2 used `-O2`. The 1080p scenes also disabled FP contraction in C.
-These are synthetic scenes. No original user image was available.
+The [four freestanding targets](../tests/fp_target_isolation.py) still
+reject floating point. The integer controls ran under emulation. Physical
+boards were not tested.
 
-| Workload | Preview 35 | Preview 36 | GCC |
+## Paired measurements
+
+The following medians are in milliseconds on one Windows x64 laptop
+with a Ryzen 7 7735HS and GCC 16.2 at `-O2`. The two Gyeol compilers used
+identical source and inputs within each row. Each comparison rotated
+execution order and checked the results. No original reviewer image was
+available. The workloads below are reproducible controls with their own
+parameters.
+
+| Image, iteration limit | Preview 36 | Preview 37 | GCC | What the timer covered |
+| --- | ---: | ---: | ---: | --- |
+| Mandelbrot 1920 × 1080, 160 | 547.96 | 238.60 | 215.88 | In-process, 18 samples |
+| Sphere 1920 × 1080, 160 | 22.44 | 22.19 | 7.00 | In-process, 18 samples |
+| Mandelbrot 768 × 512, 256 | 154.76 | 87.30 | 79.22 | Whole process, 16 samples |
+| Mandelbrot 3840 × 2160, 1024 | 10874.58 | 5139.40 | 4992.71 | Whole process, 3 samples |
+
+The [two 1080p scenes](../bench/f64_picture.py) use separate renders for
+pixel verification. The sphere remained about 3.2 times the GCC time.
+The 768 × 512 control also took 78.00 ms with a hand-written assembly
+loop. The large control compared all 8,294,400 output bytes on each of
+nine runs. Only three timings per compiler went into the last row.
+
+### Arrays and loops
+
+For 1,024 doubles the array scan fixture gave these medians over 16
+rotations. The [previous report](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.36-dev/native/docs/changes.md)
+recorded 67.23 to 69.88 ms for the explicit sum from Preview 35 to 36
+in a separate session.
+
+| Operation | Preview 36 | Preview 37 | GCC |
 | --- | ---: | ---: | ---: |
-| 3840 × 2160 Mandelbrot, 1024 iterations | 31533.20 | 10604.35 | 4892.81 |
-| 1920 × 1080 Mandelbrot, 160 iterations | 756.20 | 534.36 | 209.86 |
-| 1920 × 1080 sphere | 33.13 | 21.79 | 6.55 |
-| Mixed search, 1023 doubles | 16.02 | 5.40 | 8.35 |
-| Mixed search, 1024 doubles | 16.89 | 5.80 | 7.95 |
-| Hit in the first two positions, 7 doubles | 7.05 | 6.17 | 2.88 |
-| Built-in sum, 1024 doubles | 20.08 | 18.99 | 18.98 |
-| Explicit sum loop, 1024 doubles | 67.23 | 69.88 | 18.91 |
-| Sum of squares loop, 1024 doubles | 70.37 | 70.22 | 19.18 |
+| Explicit sum | 72.29 | 21.66 | 19.37 |
+| Sum of squares | 78.49 | 31.49 | 20.00 |
+| Built-in sum | 19.61 | 19.91 | 19.37 |
+| Mixed search | 5.46 | 5.45 | 8.48 |
+| Missing element | 8.76 | 8.31 | 11.88 |
+| Early match | 11.13 | 11.37 | 3.85 |
 
-The 4K run timed complete processes in three rotated orders. All nine
-outputs matched across 8,294,400 bytes. Preview 36 took 10.53–10.69 s
-versus 31.33–32.49 s for Preview 35. The [1080p test](../bench/f64_picture.md)
-checks both frames against a separate Python renderer before timing.
-It used all six orders three times, measuring just the in-process work.
+Mixed search has substantial variation. In the first 1,024-element
+comparison, paired times (Preview 37 divided by Preview 36) had a
+median of 0.996 and quartiles of 0.962 and 1.056. With **the same
+executable files** and more iterations, 24 rotations gave 53.95
+and 54.07 ms respectively, with a paired median of 1.010. Paired
+medians for 1,023 and 2,048 elements were 1.024 and 1.007.
 
-Array rows time batches, with the same initialization and round count
-within each row. The previous release and a separate Preview 36 build
-with only `scalar_arrays.gy` restored from Preview 35 served as controls.
-The latter produced identical explicit loop binaries to Preview 36.
-The 1024-element mixed search took 20.73 ms with that control, versus
-5.80 ms with the new scan. The same comparison for the built-in sum
-was 19.42 vs 18.99 ms. At 2048 elements the new sum took 20.22 ms vs
-19.84 ms for the control. The larger gain in search does not extend
-to all reductions. Timing changes close to the run-to-run spread should
-be treated cautiously. The verification kit includes 16 observations
-per configuration, answers, executable hashes and compilation flags.
+For the 1,023-element search the 138 bytes from the first pairwise
+load to the end of the function were identical. Across 17 placements
+the median ratio was 0.992 and the quartiles were 0.987 and 1.011.
+The measurements do not establish a general search speedup.
 
-For the [Windows adapter](../bench/coff_adapter_cost.md), the median
-paired difference between the public `affine` call and direct private
-leaf call was 1.13–1.15 ns across four placements, 24 pairs each.
-System utilization during the timed batches ranged from 8.9% to 13.3%.
-For a 4096-byte buffer, the difference ranged from −1.08 to +0.37 ns
-and changed sign. This experiment cannot assign a fixed cost to every
-call. The adapter uses 88 bytes of stack plus the 8-byte nested return
-address outside the verified leaf. Unwind checks and register preservation
-are separate tests.
+The [six-loop benchmark](../bench/f64_loops.md) varies length, changes an
+element or a scalar input each round and checks the final digest.
+The following table uses 1,024 elements and about 4.19 million operations
+of the inner loop. Sums have 20 measurements per executable and the
+other rows have 12. The full results include lengths 31 and 257.
 
-## Rebuild and repeat
+| Loop | Preview 36 | Preview 37 | GCC |
+| --- | ---: | ---: | ---: |
+| Explicit sum | 9.87 | 2.89 | 2.76 |
+| Built-in sum | 2.78 | 2.78 | 2.76 |
+| Dot product | 10.54 | 4.54 | 2.79 |
+| Polynomial | 10.87 | 3.13 | 2.87 |
+| Recurrence | 18.91 | 5.58 | 5.58 |
+| Oscillator | 47.44 | 14.41 | 14.06 |
 
-The [released Preview 35 compiler and seed](selfhost.md#release-transition-policy)
-both build this version directly. The verification archive includes the
-source manifest, reproducible transition, independent measurements and exact
-test reports. The corresponding [release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.36-dev)
-records the commit and CI runs. Hardware outside the tested hosts and
-emulators remains unverified. Source token counts alone cannot establish a
-change in model success or reasoning cost.
+### What happened on short inputs
 
-[Preview 35 changes](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.35-dev/native/docs/changes.md)
+A seven-element array scan exposed an avoidable conversion cost. In an
+early build the median of the 17 placement ratios was 1.022 relative
+to Preview 36. A second experiment held the addition address fixed
+between three development builds at each placement. Moving the threshold
+load changed the timings inconsistently. Converting directly from XMM0
+removed two transfers. Against Preview 36 the median ratios in that
+experiment were 1.005 for the early build, 0.992 after rescheduling
+and 0.903 with direct conversion. The early build and the rescheduling
+control are not release binaries. The verification kit keeps those
+records separate from the final measurements.
+
+In the final release comparison the seven-element built-in scan took
+8.13 and 7.49 ms over 16 rotations. Extending that workload gave 41.05
+and 37.11 ms over 24 rotations. All 24 pairs favored direct conversion,
+with a median ratio of 0.913. The median of 17 placement ratios was
+0.920. Searching for a value at the beginning of the same array produced
+a paired median ratio of 1.003 and still took about 2.4 times the GCC
+time in the longer run.
+
+The six-loop benchmark's 31-element built-in sum took 2.30 ms on
+Preview 36 and 2.41 ms on Preview 37. A longer run with the same binaries
+gave 17.41 and 18.38 ms over 36 rotations. The paired median ratio was
+1.053. Ratios at lengths 257 and 1,024 on that repeat were 1.002
+and 1.002.
+
+The first scalar addition through the end of that function occupies
+the same 123 bytes in both releases. A shorter initialization moved
+the loop by 117 bytes. A separate helper reached only two positions
+modulo 64, so we also varied a negative-rounds branch in the caller.
+We verified both paths and measured only positive rounds. Across 17
+placements the median of the paired medians was 1.020, with quartiles
+of 0.967 and 1.043. The original was slower by 4.6% in that series.
+
+A second experiment kept the unmodified reference and added 64 inputs
+covering every offset modulo 64 once. Across those 64 inputs the median
+paired ratio was 0.993 (quartiles 0.976 and 1.026). Comparing medians
+at matching offsets across different source files gave a ratio of 1.002
+(quartiles 0.988 and 1.013). These checks show sensitivity to placement.
+They do not remove the slowdown at the original position.
+
+## Reproduce the checks
+
+Use the [source and matching tools](../README.md) from the
+[release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.37-dev).
+The additional [verification kit](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/Gyeol-0.2.0-preview.37-dev-verification.zip)
+includes independent controls, raw measurements and a script that
+recomputes the statistics without running a benchmark. The [verification
+record](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/verification.json)
+lists the commit, native builds, regression results, CI runs and checksums.
+These timings describe the listed compiler inputs and one host. They
+cannot establish an improvement in general application performance or
+model reasoning costs.
+
+[Preview 36 changes](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.36-dev/native/docs/changes.md)
