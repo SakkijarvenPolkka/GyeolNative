@@ -32,6 +32,56 @@ with TemporaryDirectory(dir=root/'build',prefix='bits-') as folder:
         out=invoke([exe,str(x),str(y)],work).stdout
         assert list(map(int,out.splitlines()))==result(x,y),(x,y,out,result(x,y))
         count+=1
+    # A low-dword mask can share its source register or use a distinct
+    # destination. Check both operand orders and the adjacent mask values.
+    put("""fn main(n:i64,x:i64)->unit {
+    var a=x; var b=x; var c=x; var d=x;
+    for i in 0..n {
+        a=a&4294967295;
+        b=4294967295&(b+i);
+        c=c&4294967294;
+        d=d&4294967296;
+    }
+    print(a); print(b); print(c); print(d);
+}""")
+    dst=work/('mask'+suffix)
+    invoke([cc,'build',path,'-o',dst],work)
+    machine=json.loads(invoke([cc,'inspect',path,'--symbols'],work).stdout)['functions'][0]['machine']
+    assert machine['ir']['scheduledLoops']==1,machine
+    span=machine['body']
+    code=dst.read_bytes()[span['start']:span['end']]
+    low=(1<<32)-1
+    assert low.to_bytes(8,'little') not in code,code.hex()
+    for n in (0,1,7):
+        for x in values+[low,low+1,low+2]:
+            got=invoke([dst,str(n),str(x)],work).stdout
+            want=[x&low,(x+n*(n-1)//2)&low,x&(low-1),x&(low+1)] if n else [x]*4
+            assert list(map(int,got.splitlines()))==want,(n,x,got,want)
+            count+=1
+    # A scheduled recurrence emits the same register transfer for
+    # either order, independent of the host compiling the function.
+    bodies = []
+    for j, expr in enumerate(['(r+i)&0xffffffff','0xffffffff&(r+i)']):
+        put('fn main(n:i64,x:i64)->i64{var r=x;for i in 0..n {r='+expr+';}return r;}')
+        body = json.loads(invoke([cc,'inspect',path,'--symbols'],work).stdout)['functions'][0]['machine']
+        assert body['ir']['scheduledLoops']==1
+        region = body['body']
+        candidate = work/(f'order{j}'+suffix)
+        invoke([cc,'build',path,'-o',candidate],work)
+        data = candidate.read_bytes()[region['start']:region['end']]
+        assert low.to_bytes(8,'little') not in data
+        bodies.append(data)
+        cross = work/f'cross{j}.bin'
+        invoke([cc,'build',path,'-o',cross,'--target','linux-x64' if win else 'windows-x64'],work)
+        assert data in cross.read_bytes()
+        for n in (0,1,2,31):
+            for x in [-(1<<63),-1,low-1,(1<<63)-1]:
+                y = x
+                for i in range(n):
+                    y = (y+i)&low
+                assert int(invoke([candidate,str(n),str(x)],work).stdout)==y
+                count+=1
+    assert bodies[0]==bodies[1], [body.hex() for body in bodies]
     expressions=[
         ('1 | 2 ^ 3 & 1 << 1 + 1',3),
         ('-9 >> 1',-5), ('-1 >>> 1',(1<<63)-1), ('~0',-1), ('1 << -1',-(1<<63)),

@@ -153,9 +153,16 @@ images separately.
 
 The optional [ABI oracle](../tests/link_abi.py) compiles a small
 [test library](../tests/abi_oracle.c) inside a temporary directory.
-Run `python3 -I -B -S tests/link_abi.py` with a C compiler on PATH
-or pass `--zig` and the path to a local Zig executable. It checks
-an 18-argument mix of integers and doubles, word extension at 32-bit
-boundaries, pointer writes and a 10-argument callback that calls out
-again. The compiler never runs the test compiler or library during
-a native build.
+Run `python3 -I -B -S tests/link_abi.py` with a C compiler on PATH.
+You can also pass `--zig` and a local Zig executable or use `--msvc`
+in a Windows x64 developer shell.
+
+A generated prototype fills the outgoing stack area. The library
+weights each argument by its position. The driver checks 126 integer
+arguments on Windows and 132 on Linux. The [import tests](../tests/foreign.py)
+also require the first excess argument to fail without producing an
+executable. Other cases mix 18 integers and doubles, test pointer
+writes, and pass ten words to a callback twice. That callback calls
+back into the library to sign-extend and zero-extend 32-bit values
+on both sides of each target's register boundary.
+These checks run only in the optional development tools.

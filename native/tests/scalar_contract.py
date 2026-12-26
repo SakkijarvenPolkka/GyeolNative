@@ -532,6 +532,64 @@ def signed_limits():
               'fn highest(x:i64,y:i64)->i64{return max(x,y);}')
     compile_one(multiple,'proof','S324')
 
+def argument_order():
+    # Replay of a verified expression can hide an ABI error in the exported
+    # bytes. Keep a real call with @unsafe on the caller (no raw operations).
+    src="""@spec {range0:-2 2 range1:-2 2 result:sub(x0,x1)}
+@machine_contract {target:x86_64 max_bytes:7 max_instructions:3}
+fn diff(x:i64,y:i64)->i64{return x-y;}
+@unsafe fn main()->unit{for x in -2..3 {for y in -2..3 {print(diff(x,y));}}}"""
+    pairs=[(x,y) for x in range(-2,3) for y in range(-2,3)]
+    def replay(compiler):
+        def make(verb): return compile_one(src,verb,compiler=compiler)
+        make('check')
+        report=make('proof')
+        validate_elf(make('object'),report,results={'diff':len(pairs)})
+        check(b' diff(' in make('header'),report)
+        exe=make('build')
+        main,fn=json.loads(invoke([compiler,'inspect',work/'unit.gy','--symbols'],work).stdout)['functions']
+        check(main['machine']['ir']['inlinedCalls']==0 and main['calls'][0]['target']==fn['index'],main)
+        span=fn['machine']['leaf']
+        code=exe.read_bytes()[span['start']:span['end']]
+        check(code.hex()==report['exports'][0]['hex'],span)
+        # Non-commuting register subtraction, a move to RAX and RET.
+        # Both register operations take three bytes. Check tight bounds
+        # and one step below without using the reported cost as the oracle.
+        check(len(code)==7 and code[-1]==0xc3,code)
+        for key,cost in [('max_bytes',len(code)),('max_instructions',3)]:
+            short=src.replace(f'{key}:{cost}',f'{key}:{cost-1}')
+            d=compile_one(short,'object','S324',compiler=compiler)['contractFailure']
+            check((d['reason'],d['actual'],d['limit'])==(key,cost,cost-1),d)
+        values=list(map(int,invoke([exe],work).stdout.split()))
+        check(len(values)==len(pairs),values)
+        return [(x,y,x-y,v) for (x,y),v in zip(pairs,values) if x-y!=v]
+
+    errors=replay(cc)
+    check(not errors,errors)
+    tree=work/'abi'
+    copy_compiler(tree)
+    path=tree/'src/scalar_contract.gy'
+    text=path.read_bytes()
+    # Swap RDI and RSI first in the encoder alone, then in both sides.
+    swap=bytes.maketrans(b'67',b'76')
+    for label,sites in [
+        ('emit',(b'if r == 0 { return 7; }',b'if r == 1 { return 6; }')),
+        ('both',(b'put(sc_slot(7),sv_node(0))',b'put(sc_slot(6),sv_node(1))'))]:
+        for site in sites:
+            check(text.count(site)==1,site)
+            text=text.replace(site,site.translate(swap))
+        path.write_bytes(text)
+        variant=tree/(label+suffix)
+        invoke([cc,'rebuild','-o',variant],tree)
+        if label=='emit':
+            d=compile_one(src,'proof','S324',compiler=variant)['contractFailure']
+            x,y=d['inputs']
+            check((d['reason'],d['expected'],d['actual'])==('spec_mismatch',x-y,y-x),d)
+        else:
+            errors=replay(variant)
+            check(errors==[(x,y,x-y,y-x) for x,y in pairs if x!=y],errors)
+    return len(errors)
+
 def corrupt_selections():
     tree=work/'conditions'
     copy_compiler(tree)
@@ -593,6 +651,7 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     independent_spec()
     selections()
     signed_limits()
+    abi_mismatches=argument_order()
     corrupt_selections()
     affine(src)
     reject(src)
@@ -605,4 +664,5 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     wide_spec()
     register_failure()
     corrupt(src)
-    print(json.dumps(dict(passed=checks,host=host,nativeCases=65536,differential=comparisons,compilerMutants=6)))
+    print(json.dumps(dict(passed=checks,host=host,nativeCases=65536,differential=comparisons,
+                          compilerMutants=8,abiMutantMismatches=abi_mismatches)))

@@ -1,6 +1,6 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-preview.34-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.34-dev) · [MIT](LICENSE)
+**0.2.0-preview.35-dev** · [변경 내역](native/docs/changes.md) · [배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.35-dev) · [MIT](LICENSE)
 
 **결**(Gyeol)은 x86-64, ARM64, RISC-V 기계어를 직접 생성하는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. Windows와 Linux 실행 파일을 만들고, 운영체제 없이 동작하는 이미지도 만듭니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
@@ -8,9 +8,9 @@
 
 ## 다운로드
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/Gyeol-0.2.0-preview.35-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/Gyeol-0.2.0-preview.35-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/Gyeol-0.2.0-preview.35-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/Gyeol-0.2.0-preview.35-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/Gyeol-0.2.0-preview.34-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.34-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/Gyeol-0.2.0-preview.35-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/Gyeol-0.2.0-preview.35-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/Gyeol-0.2.0-preview.35-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/SHA256SUMS)
 
 ## Windows 프로그램에서 결 함수 호출하기
 
@@ -22,7 +22,7 @@
 .\build\gyeol.exe proof examples\affine.gy -o build\affine.json --target windows-x64
 ~~~
 
-[호출 예제](native/docs/changes.md#call-a-gyeol-function-from-windows)에서 `affine(12, 3, 5)`의 결과는 `41`입니다. 커널 묶음의 `win64/`에 Windows용 오브젝트와 헤더, 검증 기록이 함께 들어 있습니다. 대상을 생략하면 어느 운영체제에서든 System V용 ELF가 생성됩니다.
+[호출 예제](native/docs/kernel-abi.md#call-a-gyeol-function-from-windows)에서 `affine(12, 3, 5)`의 결과는 `41`입니다. 커널 묶음의 `win64/`에 Windows용 오브젝트와 헤더, 검증 기록이 함께 들어 있습니다. 대상을 생략하면 어느 운영체제에서든 System V용 ELF가 생성됩니다.
 
 `@spec`과 `@machine_contract`가 검사하는 범위는 두 형식이 공유하는 함수 본문입니다. Windows 호출 규약에 맞춰 인자를 옮기고 레지스터를 복원하는 진입 코드는 [별도 검사](native/docs/kernel-abi.md#microsoft-x64-entry-and-unwind-records)를 거칩니다.
 
@@ -55,6 +55,8 @@ Windows에서는 첫 줄을 `@extern("KERNEL32.dll","GetCurrentProcessId") fn pr
 Windows에서는 `build/gyeol.exe`로 같은 보드 이미지를 생성할 수 있습니다. 일반 프로그램은 `42`를 출력합니다. 가상 보드는 값이 42인 바이트 하나와 줄바꿈을 전송합니다. [기기별 빌드와 QEMU 실행](native/docs/systems.md)에 메모리 배치와 진입 조건을 설명했습니다.
 
 `bare-x64`, `bare-arm64`, `bare-rv64`는 정수와 포인터 연산을 지원하며, 호출자가 스택을 준비하거나 `@boot`로 스택의 시작 주소를 정합니다. `uefi-x64`는 [UEFI 응용 프로그램](native/examples/device/efi.gy)을 만듭니다. 문자열, 컬렉션과 파일 서비스는 Windows·Linux x64에서 사용합니다.
+
+[QEMU 전용 페이지 할당 예제](native/docs/systems.md#taking-pages-after-exitbootservices-in-qemu)는 펌웨어가 알려 준 크기로 메모리 지도를 읽고 `ExitBootServices` 성공 후 4KiB 페이지를 할당합니다. 이 예제는 펌웨어로 돌아가지 않으므로 가상 머신에서만 실행하세요.
 
 `@unsafe` 함수는 지정한 주소를 직접 읽고 쓰거나 인라인 어셈블리를 실행할 수 있습니다. 이 영역에서는 주소, 정렬, 수명과 레지스터 규약을 작성자가 책임집니다. `@spec`과 `@machine_contract`가 원시 포인터나 임의의 명령을 검증해 주지는 않습니다.
 
@@ -153,7 +155,7 @@ Get-FileHash .\optimized.exe,.\build\gyeol.exe
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 33에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 34에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 

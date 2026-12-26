@@ -196,12 +196,12 @@ def build(target, name, *units):
     return out
 
 
-def virtual_board(arch, options, expected=None):
+def virtual_board(arch, options, expected=None, *, work, share):
     cmd = ['qemu-system-'+arch, '-machine', 'q35' if arch=='x86_64' else 'virt',
            '-m', '128M', '-display', 'none', '-monitor', 'none', '-serial', 'stdio',
            '-net', 'none', '-no-reboot']
-    if args.share:
-        cmd += ['-L', args.share]
+    if share:
+        cmd += ['-L', share]
     p = subprocess.run([*cmd,*options], cwd=work, capture_output=True,
                        stdin=subprocess.DEVNULL, timeout=35)
     if expected is None:
@@ -217,15 +217,11 @@ def test_board(tag, arch, address, options):
             ('checks', [device_runner(program,'run()',target)], b'*\0\0')]:
         image=build(target,tag+'-'+fixture,*units)
         device=f'loader,file={image.name},addr={address},cpu-num=0,force-raw=on'
-        virtual_board(arch,[*options,'-device',device],expected)
+        virtual_board(arch,[*options,'-device',device],expected,work=work,share=args.share)
 
 
 def efi():
-    # Only the test harness writes to QEMU's debug-exit device.
-    # The public UEFI sample returns EFI_STATUS to its caller.
-    disk=work/'drive'
-    folder=disk/'EFI/BOOT'
-    folder.mkdir(parents=True)
+    # The table validation sample normally returns to firmware.
     header=(examples/'efi.gy').read_text('utf8').replace('fn main(', 'fn validate(')
     app=build('uefi-x64','efi-test',program,header,"""
     @unsafe fn main(image:i64,system:i64)->i64 {
@@ -235,15 +231,22 @@ def efi():
         return asm(x86_64,1,0){byte 0xe7;byte 0xf4;};
     }
     """)
+    boot_efi(app,work,args.ovmf,args.share)
+
+
+def boot_efi(app,work,ovmf,share,extra=()):
+    disk=work/'drive'
+    folder=disk/'EFI/BOOT'
+    folder.mkdir(parents=True)
     (folder/'BOOTX64.EFI').write_bytes(app.read_bytes())
     variables=work/'vars.fd'
-    variables.write_bytes((args.ovmf/'OVMF_VARS_4M.fd').read_bytes())
-    code=args.ovmf/'OVMF_CODE_4M.fd'
+    variables.write_bytes((ovmf/'OVMF_VARS_4M.fd').read_bytes())
+    code=ovmf/'OVMF_CODE_4M.fd'
     virtual_board('x86_64',[
         '-vga','none','-drive',f'if=pflash,format=raw,readonly=on,file={code.resolve()}',
         '-drive',f'if=pflash,format=raw,file={variables.name}',
         '-drive',f'format=raw,file=fat:rw:{disk.name}',
-        '-device','isa-debug-exit,iobase=0xf4,iosize=0x04'])
+        '-device','isa-debug-exit,iobase=0xf4,iosize=0x04',*extra],work=work,share=share)
 
 
 def sysv():

@@ -66,7 +66,8 @@ fn loop_move(dst:i64,src:i64,constant:i64)->i64 {
 
 
 fn integer_imm(op:i64, dst:i64, value:i64)->i64 {
-    if value < -2147483648 || value > 2147483647 {
+    if op == IR_AND && value == X64_U32_MAX { return x64_zero_extend32(dst,dst); }
+    if !x64_wide(value) {
         _ = x64_literal(10,value);
         return integer_rr(op,dst,10);
     }
@@ -236,6 +237,18 @@ fn scalar_inst(id:i64)->i64 {
     let out:i64 = ir_place(id);
     if ir_compare(ins.op) || ins.op == IR_NOT { return loop_compare(ins,out); }
     let lhs:i64 = ir_place(ins.left);
+    // A register source can narrow directly into its assigned home.
+    // Both operands have already been evaluated. Keep the normal move
+    // path for spills, flags, and masks requiring an actual bitwise AND.
+    if ins.op == IR_AND && out >= 0 && out < IR_IMMEDIATE {
+        var reg:i64 = lhs;
+        var mask:i64 = ins.right;
+        if reg == IR_IMMEDIATE { reg = ir_place(ins.right); mask = ins.left; }
+        if reg >= 0 && reg < IR_IMMEDIATE && ir_place(mask) == IR_IMMEDIATE &&
+           ir_node(mask).data == X64_U32_MAX {
+            return x64_zero_extend32(out,reg);
+        }
+    }
     let data:i64 = get(ir_addr(ins.left)+3);
     if ins.op == IR_STORE || ins.op == IR_BIND { return loop_move(out,lhs,data); }
     if ins.ty == K_F64 {

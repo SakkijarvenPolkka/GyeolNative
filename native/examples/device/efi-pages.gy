@@ -1,0 +1,132 @@
+// QEMU x86-64 only. This image takes over the machine. See docs/systems.md.
+// EFIAPI calls use an aligned stack, 32 bytes of home space and an
+// extra word for the output slot or fifth argument. Save rdx, r8, r9.
+// The compiler uses integer registers only for this freestanding ABI.
+@unsafe fn loader_buffer(allocate:i64,size:i64)->i64 {
+    // AllocatePool(EfiLoaderData, size, &buffer). Return address or error.
+    return asm(x86_64,allocate,size) {
+        byte 0x52; byte 0x41; byte 0x50; byte 0x41; byte 0x51;
+        byte 0x48; byte 0x83; byte 0xec; byte 40;
+        byte 0x48; byte 0x89; byte 0xca;                 // mov rdx,rcx
+        byte 0xb9; byte 2; byte 0; byte 0; byte 0;      // mov ecx,2
+        byte 0x4c; byte 0x8d; byte 0x44; byte 0x24; byte 32;
+        byte 0xff; byte 0xd0;                         // call rax
+        byte 0x48; byte 0x85; byte 0xc0; byte 0x75; byte 5;
+        byte 0x48; byte 0x8b; byte 0x44; byte 0x24; byte 32;
+        byte 0x48; byte 0x83; byte 0xc4; byte 40;
+        byte 0x41; byte 0x59; byte 0x41; byte 0x58; byte 0x5a;
+    };
+}
+
+// Invoke a word-only EFI service with up to five arguments.
+@unsafe fn service(entry:i64,args:i64)->i64 {
+    return asm(x86_64,entry,args) {
+        byte 0x52; byte 0x41; byte 0x50; byte 0x41; byte 0x51;
+        byte 0x48; byte 0x83; byte 0xec; byte 40;
+        byte 0x4c; byte 0x8b; byte 0x51; byte 32;     // mov r10,[rcx+32]
+        byte 0x4c; byte 0x89; byte 0x54; byte 0x24; byte 32;
+        byte 0x4c; byte 0x8b; byte 0x49; byte 24;     // mov r9,[rcx+24]
+        byte 0x4c; byte 0x8b; byte 0x41; byte 16;     // mov r8,[rcx+16]
+        byte 0x48; byte 0x8b; byte 0x51; byte 8;      // mov rdx,[rcx+8]
+        byte 0x48; byte 0x8b; byte 0x09;              // mov rcx,[rcx]
+        byte 0xff; byte 0xd0;                         // call rax
+        byte 0x48; byte 0x83; byte 0xc4; byte 40;
+        byte 0x41; byte 0x59; byte 0x41; byte 0x58; byte 0x5a;
+    };
+}
+
+// Send the two addresses, stride and unmodified map to QEMU debugcon.
+@unsafe fn trace_bytes(start:i64,length:i64)->unit {
+    let data=ptr(*u8,start);
+    for i in 0..length {
+        _=asm(x86_64,data[i],0) { byte 0xe6; byte 0xe9; };
+    }
+}
+
+@unsafe fn finish(code:i64)->i64 {
+    // isa-debug-exit. Without that device, disable interrupts and halt.
+    return asm(x86_64,code,0) {
+        byte 0xe7; byte 0xf4;
+        byte 0xfa; byte 0xf4; byte 0xeb; byte 0xfd;
+    };
+}
+
+@unsafe fn main(image:i64,system:i64)->i64 {
+    let table=ptr(*i64,system);
+    let header=ptr(*u32,system);
+    if image==0 || system==0 || table[0]!=0x5453595320494249 || header[3]<104 {
+        return finish(1);
+    }
+    let boot=ptr(*i64,table[12]);
+    let services=ptr(*u32,addr(boot));
+    if addr(boot)==0 || boot[0]!=0x56524553544f4f42 || services[3]<240 {
+        return finish(2);
+    }
+    let get_map=boot[7];
+    let allocate=boot[8];
+    let release=boot[9];
+    let leave=boot[29];
+    if get_map==0 || allocate==0 || release==0 || leave==0 { return finish(2); }
+
+    // Five call arguments, four outputs and the cursor. Keep the map
+    // in a separate loader pool sized by GetMemoryMap itself.
+    let base=loader_buffer(allocate,80);
+    if base<=0 { return finish(3); }
+    let words=ptr(*mut i64,base);
+    var map=0;
+    var capacity=0;
+    var retried=false;
+    while true {
+        words[0]=base+40;   // &MemoryMapSize
+        words[1]=map;
+        words[2]=base+48;   // &MapKey
+        words[3]=base+56;   // &DescriptorSize
+        words[4]=base+64;   // &DescriptorVersion
+        words[5]=capacity;
+        words[8]=0;
+        let read_status=service(get_map,base);
+        if read_status== -9223372036854775803 {
+            // EFI_BUFFER_TOO_SMALL. Allocation can add descriptors, so
+            // leave one spare page and query again if it still grows.
+            let needed=words[5];
+            if retried || needed<=capacity || needed+4096<=needed { return finish(4); }
+            if map!=0 {
+                words[0]=map;
+                if service(release,base)!=0 { return finish(4); }
+            }
+            capacity=needed+4096;
+            map=loader_buffer(allocate,capacity);
+            if map<=0 { return finish(3); }
+            continue;
+        }
+        if read_status!=0 { return finish(4); }
+        if map==0 || words[5]<=0 || words[5]>capacity || words[8]!=1 { return finish(5); }
+        if words[7]<40 || (words[7]&7)!=0 || words[5]%words[7]!=0 { return finish(5); }
+        words[0]=image;
+        words[1]=words[6];
+        let status=service(leave,base);
+        if status==0 {
+            _=asm(x86_64,0,0) { byte 0xfa; };
+            let cursor=ptr(*mut i64,base+72);
+            cursor[0]=0;
+            let a=take_page(map,words[5],words[7],cursor);
+            let b=take_page(map,words[5],words[7],cursor);
+            if a==0 || b<=a || ((a|b)&4095)!=0 { return finish(6); }
+            let first=ptr(*mut i64,a);
+            let second=ptr(*mut i64,b);
+            first[0]=a;
+            second[0]=b;
+            if first[0]!=a || second[0]!=b { return finish(7); }
+            words[0]=a;
+            words[1]=b;
+            words[2]=words[7];
+            trace_bytes(base,24);
+            trace_bytes(map,words[5]);
+            return finish(42);
+        }
+        // EFI_INVALID_PARAMETER: reacquire the map and retry a stale key.
+        if status!= -9223372036854775806 || retried { return finish(8); }
+        retried=true;
+    }
+    return finish(9);
+}

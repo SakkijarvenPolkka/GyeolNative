@@ -1,0 +1,47 @@
+// A single owner supplies a live, immutable x64 EFI memory map and a
+// separate aligned cursor word, initially zero. Keep both across calls.
+// Return the lowest available 4 KiB frame above the last one, or zero
+// on exhaustion or malformed input. No free list or firmware calls.
+@unsafe fn take_page(map:i64,length:i64,stride:i64,cursor:*mut i64)->i64 {
+    let limit=1<<52;
+    if map<=0 || (map&7)!=0 || stride<40 || (stride&7)!=0 { return 0; }
+    if length<=0 || length%stride!=0 || map+length<=map { return 0; }
+    let state=addr(cursor);
+    if state<=0 || (state&7)!=0 || (state>=map && state<map+length) { return 0; }
+    if cursor[0]<0 || cursor[0]>=limit || (cursor[0]&4095)!=0 { return 0; }
+    var low=cursor[0]+4096;
+    cursor[0]= -1;
+
+    // x64 physical addresses fit in 52 bits. Validate counts before
+    // multiplying, including records we cannot allocate from.
+    while low<limit {
+        var candidate=limit;
+        var skip=low;
+        var offset=0;
+        while offset<length {
+            let fields=ptr(*i64,map+offset);
+            let kind=ptr(*u32,map+offset);
+            let start=fields[1];
+            let count=fields[3];
+            if start<0 || start>=limit || (start&4095)!=0 { return 0; }
+            if count<=0 || count>((limit-start)>>12) { return 0; }
+            let end=start+(count<<12);
+            // EfiConventionalMemory, without EFI_MEMORY_RUNTIME (bit 63).
+            if kind[0]==7 && fields[4]>=0 {
+                if end>low { candidate=min(candidate,max(low,start)); }
+            } else {
+                if start<=low { skip=max(skip,end); }
+            }
+            offset=offset+stride;
+        }
+        if candidate==limit { return 0; }
+        // Recheck a jump over a gap. Even an overlapping reserved
+        // descriptor wins, regardless of the firmware's record order.
+        if candidate==low && skip==low {
+            cursor[0]=low;
+            return low;
+        }
+        low=max(candidate,skip);
+    }
+    return 0;
+}

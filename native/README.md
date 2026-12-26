@@ -1,10 +1,10 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.34-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.35-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language for x86-64, AArch64 and RV64IM. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF or Microsoft x64 COFF objects.
 
-[Call a verified function from Windows](docs/changes.md#call-a-gyeol-function-from-windows).
+[Call a verified function from Windows](docs/kernel-abi.md#call-a-gyeol-function-from-windows).
 Use `--target windows-x64` with `object`, `header` and `proof` on either
 host. The Windows entry has separate register and unwind checks. The
 resource and arithmetic evidence covers the common machine code body.
@@ -19,6 +19,8 @@ and the lifetime of every address crossing that boundary.
 [Run one program on a host and two boards](docs/systems.md).
 The flat targets support integer functions and raw pointers. A separate
 x64 EFI target accepts the firmware's image handle and system table.
+The [page allocation example](docs/systems.md#taking-pages-after-exitbootservices-in-qemu)
+takes control after `ExitBootServices`. Run it only in QEMU.
 The full hosted language runs on Windows and Linux x86-64. Use
 `@unsafe` explicitly for raw memory access and inline assembly.
 The programmer owns the validity and lifetime of those addresses.

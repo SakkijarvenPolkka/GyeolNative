@@ -216,6 +216,10 @@ fn x64_rex(r:i64,b:i64,wide:bool)->i64 {
 fn x64_mod(mode:i64,r:i64,b:i64)->i64 {
     return x64_byte((mode << 6) | ((r & 7) << 3) | (b & 7));
 }
+fn x64_word_pair(op:i64,dst:i64,src:i64)->i64 {
+    _ = x64_byte(op);
+    return x64_mod(3,src,dst);
+}
 // RIP-relative memory operand. The caller supplies the displacement.
 fn x64_rip(k:i64,r:i64)->i64 {
     _ = x64_rex(r,0,true);
@@ -229,6 +233,14 @@ fn x64_rip(k:i64,r:i64)->i64 {
     }
     return x64_mod(0,r,5);
 }
+// A dword write also clears bits 32..63 when source and destination
+// are the same register. A normal 64-bit self-copy would disappear.
+const X64_U32_MAX = 4294967295;
+fn x64_zero_extend32(dst:i64,src:i64)->i64 {
+    if dst < 0 || dst >= 16 || src < 0 || src >= 16 { return x64_byte(-1); }
+    _ = x64_rex(src,dst,false);
+    return x64_word_pair(137,dst,src);
+}
 fn x64_lit(reg:i64,v:i64)->i64 {
     if reg < 0 || reg > 15 { return x64_byte(-1); }
     if v == 0 {
@@ -236,7 +248,7 @@ fn x64_lit(reg:i64,v:i64)->i64 {
         _ = x64_byte(49);
         return x64_mod(3,reg,reg);
     }
-    if v < 0 || v > 4294967295 { return x64_movabs(reg,v); }
+    if v < 0 || v > X64_U32_MAX { return x64_movabs(reg,v); }
     _ = x64_rex(0,reg,false);
     _ = x64_byte(184+(reg & 7));
     return x64_le(v,4);

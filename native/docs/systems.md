@@ -68,6 +68,47 @@ u16 elements and returns the sum. A pointer carries no length. The
 caller has to supply a valid extent. Use the same two source files with
 `bare-arm64` or `bare-rv64` for the corresponding calling convention.
 
+### Taking pages after ExitBootServices in QEMU
+
+The [x64 QEMU image](../examples/device/efi-pages.gy) takes over the
+virtual machine and never returns. Use it only in the emulator. It
+asks `GetMemoryMap` for the required space. It allocates a loader pool
+with one extra page for new descriptors and repeats the query if the
+map grows again. Only version 1 descriptors are accepted. After a
+successful read it calls `ExitBootServices` with that map's key. If the
+key is stale, it refreshes the map in place and retries once. At this
+stage a larger map stops the guest before any page is taken.
+Calls through the firmware table use explicit x64 instruction
+bytes, including the stack argument for `GetMemoryMap`.
+
+After success, the [allocator](../examples/device/pages.gy) needs only
+the immutable map, its byte length, the firmware stride and a separate
+zero-initialized cursor word. Keep one cursor per map on a single CPU.
+It scans for the next nonzero 4 KiB frame in ascending physical order,
+using only `EfiConventionalMemory` without the runtime flag. Reserved
+ranges win even on overlap. Zero signals exhaustion or malformed input.
+The example does not free pages, replace page tables or reclaim loader
+and boot services memory. It assumes the firmware's identity mappings.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+d=examples/device
+"$cc" check-many "$d/pages.gy" "$d/efi-pages.gy" --json --target uefi-x64
+"$cc" build-many -o build/pages.efi "$d/pages.gy" "$d/efi-pages.gy" --target uefi-x64
+python3 -I -B -S tests/efi_pages.py
+python3 -I -B -S tests/efi_pages.py --ovmf /usr/share/OVMF
+~~~
+
+The [test](../tests/efi_pages.py) compares the hosted build of the same
+allocator against sets of eligible frames on synthetic maps. With
+`--ovmf`, it also boots the EFI image on a single q35 CPU with 128 MiB.
+Put `qemu-system-x86_64` on PATH and use `--share DIR` if QEMU needs its
+data directory. The guest writes and reads two frames, sends their
+addresses, descriptor stride and map to debugcon, then exits via
+isa-debug-exit. A second boot deliberately invalidates the first key.
+Each boot must return exit code 85 and both addresses must match the
+independent calculation for that boot's final map.
+
 ### Booting the two QEMU virt examples
 
 Use a single CPU with 128 MiB. In these examples the addresses are board

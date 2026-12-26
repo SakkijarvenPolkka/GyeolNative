@@ -202,6 +202,29 @@ mixed = {
 }
 
 
+def integer_capacity(target):
+    # The published 1,008-byte outgoing area includes four Windows
+    # home slots. SysV passes its first six words outside the area.
+    return 1008//8 + (6 if target == 'linux-x64' else 0)
+
+
+def wide_declaration(n, library):
+    args = ','.join(f'x{i}:i64' for i in range(n))
+    return f'@extern("{library}","wide") fn wide({args})->i64;\n'
+
+
+def stack_limit(target):
+    limit = integer_capacity(target)
+
+    def program(n):
+        values = ','.join(map(str, range(n)))
+        return (wide_declaration(n, 'demo.dll') +
+                f'@unsafe fn main()->i64 {{return wide({values});}}')
+
+    image(target, program(limit), 'stack-limit', repeat=0)
+    reject(program(limit+1), target=target, token=f'x{limit}')
+
+
 def run():
     for target in ['linux-x64','windows-x64']:
         osname = target.split('-')[0]
@@ -209,6 +232,7 @@ def run():
             path = root/'examples/ffi'/f'{name}-{osname}.gy'
             image(target,[root/'examples/ffi'/f'{name}.gy',path],name,3)
         image(target,mixed[target],'interleaved')
+        stack_limit(target)
         # Many entries force table and slot arrays to cross page boundaries.
         # No nonexistent library is loaded while compiling or inspecting.
         declarations = ''.join(f'@extern("demo{i%4}.dll","entry_{i}") fn f{i}()->i64;\n'
