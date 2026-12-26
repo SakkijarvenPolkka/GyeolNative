@@ -5,7 +5,7 @@ from hashlib import sha256
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import copy_compiler,cc,root,suffix,invoke
-from exports import validate_elf
+from exports import changed_contract, validate_elf
 
 count=0
 serial=0
@@ -57,13 +57,13 @@ def positive():
     item=proof['exports'][0]
     obj=compile_one(source,'object')
     validate_elf(obj,proof,{'premultiply_rgba8'})
-    check(obj==compile_one(plain,'object'))
-    check(compile_one(plain,'header')==compile_one(source,'header'))
+    check(changed_contract(obj,compile_one(plain,'object')))
+    check(changed_contract(compile_one(plain,'header'),compile_one(source,'header')))
     check(item['proof']==control['proof'] and item['hex']==control['hex'])
     check(item['spec']['rgb']==rgb and item['spec']['alpha']=='a')
     for width in [16,4]:
         check(item['spec']['inputMasks'][str(width)]==[(1<<i)|(1<<(i|3)) for i in range(width)])
-    check(sha256(obj).hexdigest()=='b43c42a0e25d1faa18ce7ac24d1be312ea7af20d7220dd46f8be116e99efea0a')
+    check(sha256(obj).hexdigest()=='1347d01609c671bb8c39bd57d3beed8b105246cb8dcdd10ac029e18814b2a7b0')
     check(compile_one(source.replace('fn premultiply_rgba8','fn another_name'))['exports'][0]['spec']==item['spec'])
     # Alternate formulas and alternative register assignments prevent
     # recognizing this one function or accepting a particular sample hash.

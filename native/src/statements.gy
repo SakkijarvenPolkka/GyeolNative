@@ -1,21 +1,25 @@
 // Statements and blocks return 1 if every path exits the block, 0 if control can
 // fall through, or a negative source diagnostic. The host validates all
 // code positions before patching a relative branch in the current slot.
-// An else block containing exactly one conditional introduces no
-// names. Follow such arms iteratively. A sibling statement or local
-// declaration requires the ordinary lexical block with its own scope.
-fn chained_condition()->bool {
+// After else, return the next if token. An explicit wrapper may be
+// skipped only when the entire block is one conditional, including
+// any flat else-if arms. Sibling statements need their lexical scope.
+fn chained_condition()->i64 {
     let wrapper:i64 = here();
-    if kind() != 123 || tk(wrapper+1) != 303 { return false; }
+    if kind() == 303 { return wrapper; }
+    if kind() != 123 || tk(wrapper+1) != 303 { return 0; }
     let stop:i64 = get(auxiliary(wrapper));
-    var p:i64 = wrapper+2;
-    while p < stop && tk(p) != 123 { p = p+1; }
-    if p >= stop { return false; }
-    p = get(auxiliary(p))+1;
-    if p < stop && tk(p) == 304 && tk(p+1) == 123 {
-        p = get(auxiliary(p+1))+1;
+    var p:i64 = wrapper+1;
+    while p < stop && tk(p) == 303 {
+        while p < stop && tk(p) != 123 { p = p+1; }
+        if p >= stop { return 0; }
+        p = get(auxiliary(p))+1;
+        if p == stop { return wrapper+1; }
+        if tk(p) != 304 { return 0; }
+        p = p+1;
+        if tk(p) == 123 && get(auxiliary(p))+1 == stop { return wrapper+1; }
     }
-    return p == stop;
+    return 0;
 }
 fn conditional()->i64 {
     var pending:i64 = 0;
@@ -35,16 +39,17 @@ fn conditional()->i64 {
             var done:i64 = 0;
             if yes == 0 { done = x64_branch(-1); }
             _ = fix(otherwise,pc());
-            if kind() == 303 { return syntax_help(201,here(),604); }
-            if chained_condition() {
-                // The two keywords carry the same continuation that
-                // would otherwise be live across a recursive call.
+            let next:i64 = chained_condition();
+            if next != 0 {
+                // Link pending joins through the two keyword cells. Both
+                // the IR block id and previous if token fit in 32 bits.
                 _ = put(auxiliary(here()-1),done);
-                _ = put(auxiliary(here()+1),yes_end);
-                pending = pending+1;
-                _ = put(C_TOKEN_CURSOR,here()+2);
+                _ = put(auxiliary(next),(yes_end << 32) | pending);
+                pending = next;
+                _ = put(C_TOKEN_CURSOR,next+1);
                 more = true;
             } else {
+                if kind() != 123 { return syntax_help(201,here(),604); }
                 let no:i64 = block();
                 if no < 0 { return no; }
                 _ = ir_join(0,yes_end,no);
@@ -56,17 +61,22 @@ fn conditional()->i64 {
             _ = fix(otherwise,pc());
         }
     }
+    // The final arm has opened the common join. Target it directly
+    // from each fall-through arm, just as the native branches do.
     while pending > 0 {
-        if kind() != 125 { return missing(); }
-        let wrapper:i64 = get(auxiliary(here()));
-        let done:i64 = get(auxiliary(wrapper-1));
-        _ = advance();
-        _ = ir_join(0,get(auxiliary(wrapper+1)),returns);
+        var arm:i64 = pending-1;
+        if tk(arm) == 123 {
+            if !take(125) { return missing(); }
+            arm = arm-1;
+        }
+        let done:i64 = get(auxiliary(arm));
+        let link:i64 = get(auxiliary(pending));
+        if get(C_IR_TRUNCATED) == 0 { _ = ir_edge(link >>> 32,0,get(C_IR_BLOCK)); }
         if done != 0 {
             _ = fix(done,pc());
             returns = 0;
         }
-        pending = pending-1;
+        pending = link & 4294967295;
     }
     return returns;
 }
@@ -118,7 +128,7 @@ fn declaration(mutable: i64) -> i64 {
     _ = put(C_INITIALIZER, 0);
     if value < 0 { return value; }
     if ty == 0 { ty = value; }
-    if mutable != 0 && word_table(ty) { return fail_at(304,name); }
+    if mutable != 0 && word_table(ty) { return syntax_help(304,name,614); }
     if !argument_fits(ty,value) { return mismatch(first, ty, value, 0); }
     if !take(59) { return syntax_help(201,here(),608); }
     let slot: i64 = bind_local(name,ty,mutable,true);
@@ -149,7 +159,7 @@ fn assignment() -> i64 {
             if !take(59) { return syntax_help(201,here(),608); }
             return 0;
         }
-        if lookup_constant(name) >= 0 { return fail_at(304, name); }
+        if lookup_constant(name) >= 0 { return syntax_help(304,name,615); }
         return fail_at(303, name);
     }
     if compound_at(name+1) {
@@ -169,13 +179,13 @@ fn assignment() -> i64 {
         return raw_store(slot,name,get(binding(slot)+1));
     }
     if byte_slice(get(binding(slot)+1)) {
-        if get(binding(slot)+1) != K_MUT_BYTES || tk(name+1) != 91 { return fail_at(304,name); }
+        if get(binding(slot)+1) != K_MUT_BYTES || tk(name+1) != 91 { return syntax_help(304,name,616); }
         return byte_store(slot,name);
     }
     if tk(name+1)==46 || tk(name+1)==91 { _ = ir_effect(name); }
     let ty:i64 = get(binding(slot)+1);
     if tk(name+1) == 91 && !array_kind(ty) && !record_array(ty) { return mismatch(name+1,-1,ty,0); }
-    if get(binding(slot)+2) == 0 { return fail_at(304,name); }
+    if get(binding(slot)+2) == 0 { return syntax_help(304,name,619); }
     if tk(name+1) == 46 {
         _ = advance();
         _ = move_word(0,local_place(slot),true);
@@ -215,14 +225,14 @@ fn return_value()->i64 {
     if get(C_TAIL_ENABLED) != 0 { _ = put(C_TAIL_PENDING,first); }
     if kind() != 59 {
         if kind() == 125 { return missing(); }
-        if want == 0 { return fail_at(317, first); }
+        if want == 0 { return syntax_help(317,first,617); }
         _ = expect_at(first,want);
         ty = expression(1,0);
         if ty < 0 { return ty; }
         if byte_slice(ty) || word_table(ty) { return fail_at(334,first); }
     }
     if ty != want {
-        if ty == 0 { return fail_at(317,first); }
+        if ty == 0 { return syntax_help(317,first,618); }
         return mismatch(first,want,ty,0);
     }
     if !take(59) { return syntax_help(201,here(),608); }
@@ -431,7 +441,7 @@ fn lower(id: i64) -> i64 {
         _ = owner_checkpoint(false);
         _ = x64_lit(0,0);
     } else {
-        if result == 0 { return fail_at(309, get(base)); }
+        if result == 0 { return missing_return(base); }
     }
     if get(C_CALLBACK) != 0 { return callback_body(id); }
     return end_function(id);

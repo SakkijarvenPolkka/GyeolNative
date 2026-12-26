@@ -7,11 +7,14 @@ fn coff_save(at:i64,store:bool,reg:i64)->bool {
            section_byte(at+4) == 36 && section_byte(at+5) == (reg-4)*16;
 }
 fn coff_args(at:i64,id:i64)->i64 {
-    let f:FunctionInfo = function_info(id);
+    let base:i64 = signature(id);
+    let arity:i64 = get(base+1);
+    if arity < 1 || arity > 4 { return -1; }
     var p:i64 = at;
     var i:i64 = 0;
-    while i < f.arity {
-        if f.result == OBJ_REG || f.result == K_BYTE_STATUS {
+    while i < arity {
+        let ty:i64 = get(formal(base,i)+1);
+        if ty == OBJ_REG || ty == K_MUT_BYTES || ty == K_BYTE_COUNT {
             var move:i64 = 0xcf8948;
             if i == 1 { move = 0xd68948; }
             if i == 2 { move = 0xc2894c; }
@@ -19,6 +22,7 @@ fn coff_args(at:i64,id:i64)->i64 {
             if (section_word(p) & 0xffffff) != move { return -1; }
             p = p+3;
         } else {
+            if ty != OBJ_VEC && ty != OBJ_PACKED_VEC { return -1; }
             if i < 2 {
                 if (section_word(p) & 0xffffff) != 0x6f0ff3 || section_byte(p+3) != 1+i*9 { return -1; }
                 p = p+4;
@@ -43,21 +47,10 @@ fn coff_checked_end(id:i64,start:i64,limit:i64)->i64 {
     return call+24;
 }
 fn coff_checked_name(id:i64,sym:i64,strings:i64,cursor:i64)->i64 {
-    let name:i64 = get(signature(id));
-    let len:i64 = token_end(name)-pos(name);
-    var at:i64 = sym;
-    var next:i64 = cursor;
-    if len > 8 {
-        if section_word(sym) != 0 || section_word(sym+4) != cursor-strings { return -1; }
-        at = cursor;
-        next = at+len+1;
-        if next > obj_at() || section_byte(next-1) != 0 { return -1; }
-    } else { if !obj_clear(sym+len,8-len) { return -1; } }
-    var i:i64 = 0;
-    while i < len {
-        if section_byte(at+i) != peek(pos(name)+i) { return -1; }
-        i = i+1;
-    }
+    if section_word(sym) != 0 || section_word(sym+4) != cursor-strings { return -1; }
+    if cursor != get(obj_meta(id)+OBJ_SYMBOL) { return -1; }
+    let next:i64 = cursor+link_size(id)+1;
+    if next > obj_at() || section_byte(next-1) != 0 { return -1; }
     return next;
 }
 fn coff_checked_section(p:i64,first:i64,size:i64,flags:i64)->bool {

@@ -130,29 +130,34 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
     return 0;
 }
 
-// Reserve the finite C/C++ keyword and header namespace on both paths.
-// The C header and its C++ consumers reserve complete names. A name
-// sharing a hash or a partial prefix with a keyword remains valid.
+// Match complete C/C++ keywords and names from the generated header's
+// includes. A colon starts the COFF-only SDK macro names. Including
+// windows.h after the generated header can silently replace a call.
 const TXT_C_RESERVED = 102;
-fn obj_identifier(t:i64)->bool {
+fn check_export_name(t:i64)->i64 {
     let first:i64 = pos(t);
     let end:i64 = token_end(t);
-    if peek(first) == 95 || (end-first >= 6 && ascii_key(first,first+6) == KEY_gyeol_) { return false; }
+    if peek(first) == 95 || (end-first >= 6 && ascii_key(first,first+6) == KEY_gyeol_) { return fail_at(351,t); }
     var i:i64 = first;
     while i < end {
         let c:i64 = peek(i);
-        if c > 127 || (c == 95 && peek(i+1) == 95) { return false; }
+        if c > 127 || (c == 95 && peek(i+1) == 95) { return fail_at(351,t); }
         i = i+1;
     }
     var p:i64 = image_start(TXT_C_RESERVED);
-    if p < 0 { return false; }
+    if p < 0 { return fail_at(351,t); }
+    var hint:i64 = 351;
     i = first;
     while true {
         let ch:i64 = pattern(K_MESSAGE_TABLE,p);
-        if ch < 0 { return false; }
-        if ch <= 32 {
-            if i == end { return false; }
-            if ch == 0 { return true; }
+        if ch < 0 { return fail_at(351,t); }
+        if ch == 58 {
+            if !coff_output() { return 0; }
+            hint = 626;
+        }
+        if ch <= 32 || ch == 58 {
+            if i == end { return syntax_help(351,t,hint); }
+            if ch == 0 { return 0; }
             i = first;
         } else {
             if i >= first && i < end && peek(i) == ch { i = i+1; }
@@ -160,7 +165,7 @@ fn obj_identifier(t:i64)->bool {
         }
         p = p+1;
     }
-    return false;
+    return fail_at(351,t);
 }
 fn obj_failure(reason:i64,site:i64,at:i64,actual:i64)->i64 {
     _ = put(C_ARG_NUMBER,reason);

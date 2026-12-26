@@ -24,14 +24,14 @@ fn coff_output()->bool {
     return get(C_COFF_MODE) != 0 && (get(C_ARTIFACT_MODE) >= 3 || get(C_CHECK_ONLY) == 2);
 }
 fn coff_entry(id:i64)->i64 { return get(obj_meta(id)+OBJ_ADAPTER); }
-fn coff_by_ref(ty:i64)->bool { return ty != OBJ_REG && ty != K_BYTE_STATUS; }
 fn coff_length(id:i64)->i64 {
     return get(obj_meta(id)+OBJ_ADAPTER_END)-coff_entry(id);
 }
 fn coff_adapter(id:i64)->i64 {
-    let f:FunctionInfo = function_info(id);
+    let base:i64 = signature(id);
+    let arity:i64 = get(base+1);
     let start:i64 = obj_pad(16,0x90);
-    if start < 0 || f.arity > 4 { return obj_abort(); }
+    if start < 0 || arity < 1 || arity > 4 { return obj_abort(); }
     _ = put(obj_meta(id)+OBJ_ADAPTER,start);
     // Protect the four nonvolatile registers the leaf may change.
     // Reserve 32 home bytes, 32 bytes for XMM6/7 and eight for alignment.
@@ -42,12 +42,17 @@ fn coff_adapter(id:i64)->i64 {
     _ = x64_displaced(X64_ST_128,7,4,48,1);
     if obj_at() != start+COFF_PROLOG { return obj_abort(); }
     var i:i64 = 0;
-    while i < f.arity {
+    // module_kernel admits matching register types or a byte pointer/count pair.
+    while i < arity {
+        let ty:i64 = get(formal(base,i)+1);
         let reg:i64 = word_arg(i);
-        if coff_by_ref(f.result) {
+        if ty == OBJ_VEC || ty == OBJ_PACKED_VEC {
             // The standard Windows ABI passes each __m128i by address.
             _ = x64_displaced(X64_LD_128,i,reg,0,0);
-        } else { _ = x64_rr(137,sysv_arg(i),reg); }
+        } else {
+            if ty != OBJ_REG && ty != K_MUT_BYTES && ty != K_BYTE_COUNT { return obj_abort(); }
+            _ = x64_rr(137,sysv_arg(i),reg);
+        }
         i = i+1;
     }
     _ = x64_byte(0xe8);
@@ -143,20 +148,9 @@ fn coff_symbols(n:i64)->i64 {
     while i < n {
         let id:i64 = export_id(i);
         let p:i64 = at+(i+2)*18;
-        let token:i64 = get(signature(id));
-        let first:i64 = pos(token);
-        let len:i64 = token_end(token)-first;
-        if len > 8 {
-            _ = obj_put(p+4,obj_at()-strings);
-            _ = obj_name(id);
-            _ = obj_b(0);
-        } else {
-            var j:i64 = 0;
-            while j < len {
-                _ = coff_patch(p+j,255,peek(first+j));
-                j = j+1;
-            }
-        }
+        // All versioned link names exceed the eight-byte inline field.
+        _ = obj_put(p+4,obj_at()-strings);
+        _ = link_name(id);
         _ = obj_put(p+8,coff_entry(id)-COFF_TEXT);
         _ = obj_put(p+12,0x200001);
         _ = coff_patch(p+16,65535,2);

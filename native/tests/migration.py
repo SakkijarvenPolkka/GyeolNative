@@ -51,8 +51,9 @@ fn add(a,b:i64)->i64 { return a+b; }
     text = translated[0].read_text('utf8')
     assert text.startswith('// 결. Leave v += 3 and else if in this comment.')
     assert 'vec_push(' in text and 'map_get_or(' in text
+    assert 'else if n == 6' in text
     assert '@spec' in translated[1].read_text('utf8')
-    checks += 4
+    checks += 5
     for compiler, paths, name in [(old, units, 'old'), (cc, translated, 'new')]:
         exe = work/(name+suffix)
         subprocess.run([compiler, 'build-many', '-o', exe, *paths], cwd=work, check=True,

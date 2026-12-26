@@ -23,8 +23,9 @@ its declaration retains the same attribute.
   call remains a dependency. Intrinsics do not become user functions.
 * `machine.body` covers emitted body instructions, excluding the fixed
   prologue and epilogue. `machine.leaf` is a separate kernel interval or
-  null. Use the same source order and an ordinary host build to read these
-  file offsets. `reservedWords` counts aggregate work slots. It does not
+  null in a program. Keep the source order fixed and read each interval
+  in the [selected file](#inspect-an-object-or-a-program).
+  `reservedWords` counts aggregate work slots. It does not
   measure register spills, elapsed cycles, or resident memory.
 * `query` returns the selected function, direct dependencies, direct
   callers and transitive callers including the selected function. The
@@ -32,6 +33,58 @@ its declaration retains the same attribute.
 * `extract` emits the exact UTF-8 declaration, including its attributes and
   closing brace. It excludes external comments, trailing
   whitespace and the file BOM. Redirect stdout as bytes to preserve CRLF.
+
+## Locate a missing return
+
+When a path through a function reaches its closing brace without returning
+a required value, `S309` identifies the function in `symbol` and its
+half-open UTF-8 byte interval in `span`. Read `expected` for the declared
+type. The zero-based `insertAt` points to the closing brace in the physical
+input file selected by `fileIndex`. Include the original BOM and line
+endings when counting bytes. An `origin` mapping can refer to another file
+and uses a separate coordinate system.
+
+Choose a value that satisfies the function's intended behavior, edit the
+original bytes, then check the complete set of files again. The compiler
+leaves the input unchanged. [Diagnostic tests](../tests/diagnostic_guidance.py)
+apply this procedure to mapped sources with multi-byte comments and CRLF.
+A `message` explains the error code. The optional `hint` gives context for
+the specific use.
+
+## Inspect an object or a program
+
+Use `inspect FILE ... [--symbols] [--json] [--target linux-x64|windows-x64]`.
+Put `--target` last. The option applies to `inspect`. The `query` and
+`extract` commands still take a function selector.
+
+With `main`, inspect the executable for the selected target. The default
+is the host. For example, use `inspect examples/affine.gy --json --target
+linux-x64` to locate the function in a Linux executable built from the
+same file. There are no COFF adapter fields in a program report.
+
+Without `main`, inspect a relocatable object. [The PCM example](../examples/pcm_double.gy)
+exports a single kernel. Run these commands from `native` on Linux
+or use `.\build\gyeol.exe` with the same arguments on Windows.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" inspect examples/pcm_double.gy --symbols --json
+"$cc" inspect examples/pcm_double.gy --symbols --json --target windows-x64
+"$cc" object examples/pcm_double.gy -o build/pcm-win64.obj --target windows-x64
+"$cc" proof examples/pcm_double.gy -o build/pcm-win64.json --target windows-x64
+~~~
+
+The first report describes ELF64 on both hosts. Use the second report
+with `pcm-win64.obj`. Match the top-level `format` and `abi` to the
+proof. Match the source name to `exports[].symbol` and the external name
+to `exports[].linkSymbol`. In the COFF file,
+`machine.entryOffset` locates the public entry and `machine.adapterBytes`
+gives its length. The [verified interval](memory.md#what-to-inspect)
+starts at `machine.leaf.start` and ends just before `machine.leaf.end`.
+
+The released Preview 35 CLI lacks `inspect --target`. On that release,
+use `proof --target windows-x64` with the input and output arguments
+shown above for COFF offsets.
 
 ## Optional project driver
 

@@ -1,0 +1,50 @@
+// The driver selects raw bytes or a timed digest. Both use this renderer.
+// One byte per pixel. The escape limit is in 1..255, so no count is lost.
+fn escape_count(cx:f64,cy:f64,limit:i64)->i64 {
+    var x=0.0;
+    var y=0.0;
+    var xx=0.0;
+    var yy=0.0;
+    var k=0;
+    while k<limit && xx+yy<=4.0 {
+        y=(x+x)*y+cy;
+        x=xx-yy+cx;
+        xx=x*x;
+        yy=y*y;
+        k=k+1;
+    }
+    return k;
+}
+
+fn shade(x:f64,y:f64)->i64 {
+    let depth=1.0-x*x-y*y;
+    if depth<=0.0 { return 0; }
+    let light=x*0.36-y*0.48+sqrt_f64(depth)*0.8;
+    if light<=0.0 { return 16; }
+    return 16+trunc_i64(239.0*light);
+}
+
+fn paint(dst:[]mut u8,w:i64,h:i64,limit:i64,scene:i64)->unit {
+    let width=to_f64(w);
+    let height=to_f64(h);
+    let scale=3.2/width;
+    for row in 0..h {
+        let dy=to_f64(row)+0.5-height*0.5;
+        for col in 0..w {
+            let px=to_f64(col)+0.5;
+            if scene==0 {
+                dst[row*w+col]=escape_count(px*scale-2.2,dy*scale,limit);
+            } else {
+                dst[row*w+col]=shade((2.0*px-width)/height,2.0*dy/height);
+            }
+        }
+    }
+}
+
+fn fingerprint(pixels:[]u8)->i64 {
+    var hash=2166136261;
+    for i in 0..array_len(pixels) {
+        hash=((hash ^ pixels[i])*16777619) & 4294967295;
+    }
+    return hash;
+}

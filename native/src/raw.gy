@@ -22,11 +22,10 @@ fn raw_pointee()->i64 {
     if get(C_UNSAFE) == 0 { return fail_at(360,here()-1); }
     var kind_id:i64 = RAW_READ;
     if take_word(K_WORD_MUT) { kind_id = RAW_WRITE; }
-    if obj_take(KEY_u8) { return kind_id; }
-    if obj_take(KEY_u16) { return kind_id+1; }
-    if take_word(76) { return kind_id+2; }
-    if take(309) { return kind_id+3; }
-    return fail_at(202,here());
+    let lane:i64 = storage_lane();
+    if lane < 0 { return fail_at(202,here()); }
+    _ = advance();
+    return kind_id+lane;
 }
 fn raw_memory(ty:i64,store:bool,base:i64,index:i64)->i64 {
     let size:i64 = ty & 3;

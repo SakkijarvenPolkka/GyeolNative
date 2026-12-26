@@ -1,6 +1,7 @@
 // A row stores a closed, acyclic word computation. Each packed node
 // has one byte each for opcode, left, right and type, and a full data
 // word. The header is [node count, arity, result type, result node].
+// A binary64 result instead points to its already validated scalar plan.
 const INLINE_HEADER = 4;
 const INLINE_WIDTH = 2;
 fn inline_policy()->bool { return true; }
@@ -57,6 +58,7 @@ fn ir_scalar_leaf(id:i64)->i64 {
     let base:i64 = ir_inline_row(id);
     let arity:i64 = get(signature(id)+1);
     let ty:i64 = get(signature(id)+2);
+    if ty == K_F64 { return f64_leaf(id,base,arity,count); }
     if !loop_word(ty) { return 0; }
     var k:i64 = 0;
     while k < arity {
@@ -173,6 +175,7 @@ fn inline_map(i:i64)->i64 {
     return region_row(Region(A_INLINE_VALUES,N_INLINE_VALUES,W_INLINE_VALUES),i);
 }
 fn inline_replay(ctx:InlineSite)->i64 {
+    if get(ctx.base+2) == K_F64 { return -1; }
     let count:i64 = get(ctx.base);
     if count <= 0 || count >= N_INLINE_VALUES { return -1; }
     _ = put(inline_map(0),0);

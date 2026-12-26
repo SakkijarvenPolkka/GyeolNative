@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import json, re, sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import cc,root,invoke
+from exports import changed_contract
 
 OPS='movdqa pxor pcmpeqw paddw psubw paddusw psubusw pmullw pmulhuw por pand packuswb punpcklbw punpckhbw paddusb psubusb pavgb'.split()
 SHIFTS='psrlw psraw psllw psrlq psllq'.split()
@@ -123,7 +124,7 @@ def check(work,record=None):
                         assert kind in ('spec_mismatch','spec_dependency'),failure
                         inspect_failure(checked,kind)
                     else:
-                        assert obj==data
+                        assert changed_contract(obj,data)
                         kind='accepted'
                     if record is not None:
                         record(tag,control,obj,kind,failure)

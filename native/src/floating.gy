@@ -1,5 +1,5 @@
 // Scalar binary64 uses the ordinary bit-preserving word ABI for locals,
-// calls and returns on both hosts. XMM0 and XMM1 are volatile on Win64.
+// calls and returns on both hosts. XMM0 through XMM5 are volatile on Win64.
 // Keep these instructions out of integer constant folding and reassociation.
 fn f64_op(op:i64)->bool {
     return op >= IR_ADD && op <= IR_DIV;
@@ -39,13 +39,16 @@ fn f64_compare(op:i64)->i64 {
 fn f64_binary(op:i64)->i64 {
     _ = f64_registers();
     if ir_compare(op) { return f64_compare(op); }
+    _ = f64_arithmetic(op,0,1);
+    return f64_result();
+}
+fn f64_arithmetic(op:i64,dst:i64,src:i64)->i64 {
     var byte:i64 = 88;
     if op == IR_SUB { byte = 92; }
     if op == IR_MUL { byte = 89; }
     if op == IR_DIV { byte = 94; }
-    if op < IR_ADD || op > IR_DIV { return x64_byte(-1); }
-    _ = x64_ext(242,0,byte,193);
-    return f64_result();
+    if !f64_op(op) { return x64_byte(-1); }
+    return x64_ext(242,0,byte,192+(dst << 3)+src);
 }
 // CVTTSD2SI returns INT64_MIN for out-of-range operands. Keep that value
 // below -2^63. Above or equal to +2^63 select INT64_MAX. NaN selects 0.
@@ -79,4 +82,257 @@ fn f64_call(name:i64, level:i64, id:i64)->i64 {
     if id == K_WORD_BITS { op = IR_BITS; }
     _ = ir_unary(op,name,input);
     return ir_result_type(op,input,2);
+}
+
+// A checked expression is a postfix stream. Keep its live
+// results in the volatile XMM bank until the word ABI needs them again.
+// The expression table uses the same bounded site cache as integer
+// replay. No rows of the loop schedule or register allocator are used.
+// Nonnegative homes are staged argument slots. Negative values select
+// locals, direct ABI arguments or XMM arguments starting at -3-homes.
+const F64_LOCALS = -1;
+const F64_ARG_REGS = -2;
+const F64_XMM_ARGS = -3;
+
+// Each argument marker points to its value and its predecessor. Walk
+// this checked chain back to the stack definition below the first value.
+fn f64_args_before(last:i64,arity:i64,base:i64)->i64 {
+    var arg:i64 = last;
+    var n:i64 = arity;
+    while n > 0 && arg > base+1 {
+        let a:IRInst = ir_node(arg);
+        if a.op != IR_ARG || a.data != n-1 || a.right != arg-1 || a.ty != K_F64 { return -1; }
+        let value:i64 = ir_lookup(ir_info(a.right).site,PLAN_F64_STEP,false);
+        if value == 0 { return -1; }
+        if n == 1 && a.left == 0 { return get(value+6); }
+        if a.left != get(value+6) { return -1; }
+        arg = a.left;
+        n = n-1;
+    }
+    return -1;
+}
+
+fn f64_plan(start:i64,base:i64,ty:i64)->i64 {
+    let last:i64 = get(C_IR_LAST);
+    if last <= base+1 || last != get(C_IR_COUNT) || get(C_IR_TRUNCATED) != 0 ||
+       get(C_SYSTEM_TARGET) != 0 || ir_capture() { return 0; }
+    let root:IRInst = ir_node(last);
+    if root.ty != K_F64 || (!f64_op(root.op) && !ir_compare(root.op) && root.op != IR_SQRT) { return 0; }
+    let result:IRInfo = ir_info(last);
+    if result.first != start || result.end != here() || ir_result_type(root.op,K_F64,2) != ty { return 0; }
+    var head:i64 = 0;
+    var prev:i64 = 0;
+    var depth:i64 = 0;
+    var peak:i64 = 0;
+    var steps:i64 = 0;
+    var i:i64 = base+1;
+    while i <= last {
+        let q:IRInst = ir_node(i);
+        let info:IRInfo = ir_info(i);
+        if info.site < start || info.site >= result.end || info.block != result.block { return 0; }
+        if i < last && (info.uses != 1 || info.last > last) { return 0; }
+        let op:i64 = q.op;
+        if op != IR_ARG {
+            var below:i64 = i-1;
+            if op == IR_CALL {
+                let arity:i64 = get(signature(q.data)+1);
+                if q.ty != K_F64 || q.left != i-1 || arity < 1 || arity > depth { return 0; }
+                below = f64_args_before(q.left,arity,base);
+                if below < base { return 0; }
+                depth = depth-arity+1;
+            } else { if op == IR_READ || op == IR_CONST {
+                if q.ty != K_F64 {
+                    if q.ty != IR_I64 || i >= last { return 0; }
+                    let next:i64 = get(ir_addr(i+1));
+                    if next != IR_TO_F64 && next != IR_FROMBITS { return 0; }
+                }
+                depth = depth+1;
+            } else {
+                if q.left <= base || prev == 0 { return 0; }
+                if f64_op(op) || (i == last && ir_compare(op)) {
+                    if q.ty != K_F64 || depth < 2 || q.right != i-1 || q.left != get(prev+6) { return 0; }
+                    let left:i64 = ir_lookup(ir_info(q.left).site,PLAN_F64_STEP,false);
+                    if left == 0 { return 0; }
+                    below = get(left+6);
+                    depth = depth-1;
+                } else {
+                    if q.left != i-1 || q.right != 0 { return 0; }
+                    if op == IR_TO_F64 || op == IR_FROMBITS {
+                        if q.ty != IR_I64 { return 0; }
+                    } else {
+                        if q.ty != K_F64 || (op != IR_SQRT && op != IR_NEG) { return 0; }
+                    }
+                    below = get(prev+6);
+                }
+            } }
+            if depth > peak { peak = depth; }
+            if op == IR_NEG && depth+1 > peak { peak = depth+1; }
+            if peak > K_LEAF_XMM { return 0; }
+            steps = steps+1;
+            // Record the previous stack definition for the validation above.
+            // Inner plans share these steps. Their lengths stay fixed even
+            // when an outer expression links successors to their last step.
+            let p:i64 = ir_lookup(info.site,PLAN_F64_STEP,true);
+            if p == 0 { return 0; }
+            if get(p+4) != 0 && (get(p+4) != op || get(p+5) != q.data || get(p+6) != below) { return 0; }
+            _ = put(p+4,op);
+            _ = put(p+5,q.data);
+            _ = put(p+6,below);
+            if prev == 0 { head = p; } else { _ = put(prev+7,p); }
+            prev = p;
+        }
+        i = i+1;
+    }
+    if depth != 1 { return 0; }
+    let plan:i64 = ir_lookup(start,PLAN_F64_ROOT,true);
+    if plan == 0 { return 0; }
+    _ = put(plan+4,here());
+    _ = put(plan+5,head);
+    // A negative length requires the call checks below. Such a plan
+    // can never become a leaf itself, including for recursive calls.
+    if steps != last-base { steps = -steps; }
+    _ = put(plan+6,steps);
+    _ = put(plan+7,ty);
+    let metric:i64 = ir_metrics(get(C_ACTIVE_FN))+IR_F64_PEAK;
+    if peak > get(metric) { _ = put(metric,peak); }
+    return put(C_WANT_OPTIMIZE,1);
+}
+
+// A single return must cover the entire body. This excludes even an
+// unused effect or checked access. The caller still evaluates each
+// actual once, in order, before we read its register or temporary.
+fn f64_leaf(id:i64,base:i64,arity:i64,count:i64)->i64 {
+    if get(C_IR_BLOCKS) != 1 || count < 3 || count-1 > inline_capacity() { return 0; }
+    let ret:IRInst = ir_node(count);
+    if ret.op != IR_RETURN || ret.left != count-1 || ret.ty != K_F64 { return 0; }
+    let plan:i64 = ir_lookup(ir_info(count).site,PLAN_F64_ROOT,false);
+    if plan == 0 || get(plan+6) != count-1 || get(plan+7) != K_F64 { return 0; }
+    var i:i64 = 0;
+    while i < arity {
+        let ty:i64 = get(formal(signature(id),i)+1);
+        if ty != K_F64 && ty != IR_I64 { return 0; }
+        i = i+1;
+    }
+    _ = put(base+1,arity);
+    _ = put(base+2,K_F64);
+    _ = put(base+3,plan);
+    return put(base,count-1);
+}
+
+// Resolve forward references only after all leaf summaries are known.
+// Every call and its maximum live register count must fit before emitting
+// the first byte. Rejecting the plan leaves ordinary evaluation intact.
+fn f64_ready(plan:i64,level:i64)->bool {
+    var n:i64 = -get(plan+6);
+    var p:i64 = get(plan+5);
+    var depth:i64 = 0;
+    while n > 0 {
+        let op:i64 = get(p+4);
+        if op == IR_READ || op == IR_CONST { depth = depth+1; }
+        if f64_op(op) { depth = depth-1; }
+        if op == IR_CALL {
+            let id:i64 = get(p+5);
+            let leaf:i64 = inline_target(signature(id),level);
+            if leaf == 0 || get(leaf+2) != K_F64 { return false; }
+            let peak:i64 = get(ir_metrics(id)+IR_F64_PEAK);
+            if peak < 1 || depth+peak > K_LEAF_XMM { return false; }
+            depth = depth-get(leaf+1)+1;
+        }
+        p = get(p+7);
+        n = n-1;
+    }
+    return true;
+}
+// MOVAPD between registers copies the scalar bits without conversion.
+fn f64_copy(dst:i64,src:i64)->i64 {
+    return x64_ext(102,0,40,192+(dst << 3)+src);
+}
+fn f64_load(dst:i64,op:i64,data:i64,convert:bool,homes:i64)->i64 {
+    var src:i64 = 0;
+    if op == IR_READ {
+        if homes <= F64_XMM_ARGS { return f64_copy(dst,F64_XMM_ARGS-homes+data); }
+        if homes == F64_LOCALS { src = local_place(data); }
+        else {
+            if homes == F64_ARG_REGS { src = word_arg(data); }
+            else { src = temp_place(homes+data); }
+        }
+        if src < 0 {
+            if !convert { return frame_op(X64_LD_Q,dst,src,true); }
+            _ = move_word(0,src,true);
+            src = 0;
+        }
+    } else {
+        if data == 0 { return x64_ext(102,0,239,192+dst*9); }
+        _ = x64_lit(0,data);
+    }
+    let modrm:i64 = 192+(dst << 3)+(src & 7);
+    if convert { return x64_ext(242,72+(src >> 3),42,modrm); }
+    return x64_ext(102,72+(src >> 3),110,modrm);
+}
+// Only the whole RHS of a plain assignment can bypass the result word.
+// All operands have been read before the destination becomes writable.
+fn f64_finish(start:i64)->i64 {
+    if get(C_VECTOR_ASSIGNMENT) != start || kind() != 59 { return f64_result(); }
+    let dst:i64 = local_place(get(C_VECTOR_DESTINATION));
+    _ = put(C_STORED_DIRECT,1);
+    if dst < 0 { return frame_op(X64_ST_Q,0,dst,true); }
+    return x64_ext(102,72+(dst >> 3),126,192+(dst & 7));
+}
+fn f64_emit(plan:i64,homes:i64,base:i64)->i64 {
+    var remaining:i64 = get(plan+6);
+    if remaining < 0 { remaining = -remaining; }
+    var p:i64 = get(plan+5);
+    var top:i64 = base-1;
+    while remaining > 0 {
+        let op:i64 = get(p+4);
+        if op == IR_READ || op == IR_CONST {
+            top = top+1;
+            let next:i64 = get(p+7);
+            _ = f64_load(top,op,get(p+5),get(next+4) == IR_TO_F64,homes);
+            // Identical pure leaves immediately consumed together need
+            // only one load. Still execute the original IEEE operation.
+            if remaining >= 3 && get(next+4) == op && get(next+5) == get(p+5) &&
+               f64_op(get(get(next+7)+4)) {
+                p = get(next+7);
+                _ = f64_arithmetic(get(p+4),top,top);
+                remaining = remaining-2;
+            }
+        } else {
+            if op == IR_CALL {
+                // Compute above all live actuals. Only after the last read
+                // may the result replace the first argument.
+                let target:i64 = get(p+5);
+                let leaf:i64 = get(signature(target)+12);
+                let first:i64 = top+1-get(leaf+1);
+                _ = record_call(target,get(p+1));
+                _ = f64_emit(get(leaf+3),F64_XMM_ARGS-first,top+1);
+                _ = f64_copy(first,top+1);
+                _ = ir_note(5,1);
+                top = first;
+            }
+            if f64_op(op) {
+                _ = f64_arithmetic(op,top-1,top);
+                top = top-1;
+            }
+            if ir_compare(op) { _ = f64_compare(op); }
+            if op == IR_SQRT { _ = x64_ext(242,0,81,192+top*9); }
+            if op == IR_NEG {
+                _ = f64_load(top+1,IR_CONST,1 << 63,false,homes);
+                _ = x64_ext(102,0,87,193+top*9);
+            }
+        }
+        remaining = remaining-1;
+        p = get(p+7);
+    }
+    return pc();
+}
+fn f64_replay(start:i64,level:i64)->i64 {
+    let plan:i64 = ir_lookup(start,PLAN_F64_ROOT,false);
+    if plan == 0 || get(plan+4) <= start { return 0; }
+    if get(plan+6) < 0 && !f64_ready(plan,level) { return 0; }
+    _ = f64_emit(plan,F64_LOCALS,0);
+    _ = put(C_TOKEN_CURSOR,get(plan+4));
+    let ty:i64 = get(plan+7);
+    if ty == K_F64 { _ = f64_finish(start); }
+    return ty;
 }

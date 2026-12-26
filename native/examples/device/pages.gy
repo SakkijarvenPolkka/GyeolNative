@@ -1,10 +1,19 @@
+// Firmware may pad each descriptor beyond the version 1 prefix.
+// Step by its reported stride even when sizeof(EfiMemoryDescriptor) is smaller.
+struct EfiMemoryDescriptor @layout(40,8) {
+    kind:u32, physicalStart:i64, virtualStart:i64, pages:i64, attributes:i64
+}
+
+const descriptorAlignment=alignof(EfiMemoryDescriptor);
+
 // A single owner supplies a live, immutable x64 EFI memory map and a
 // separate aligned cursor word, initially zero. Keep both across calls.
 // Return the lowest available 4 KiB frame above the last one, or zero
 // on exhaustion or malformed input. No free list or firmware calls.
 @unsafe fn take_page(map:i64,length:i64,stride:i64,cursor:*mut i64)->i64 {
     let limit=1<<52;
-    if map<=0 || (map&7)!=0 || stride<40 || (stride&7)!=0 { return 0; }
+    if map<=0 || map%descriptorAlignment!=0 { return 0; }
+    if stride<sizeof(EfiMemoryDescriptor) || stride%descriptorAlignment!=0 { return 0; }
     if length<=0 || length%stride!=0 || map+length<=map { return 0; }
     let state=addr(cursor);
     if state<=0 || (state&7)!=0 || (state>=map && state<map+length) { return 0; }
@@ -19,15 +28,16 @@
         var skip=low;
         var offset=0;
         while offset<length {
-            let fields=ptr(*i64,map+offset);
-            let kind=ptr(*u32,map+offset);
-            let start=fields[1];
-            let count=fields[3];
+            let entry=map+offset;
+            let start=ptr(*i64,entry+offsetof(EfiMemoryDescriptor,physicalStart))[0];
+            let count=ptr(*i64,entry+offsetof(EfiMemoryDescriptor,pages))[0];
             if start<0 || start>=limit || (start&4095)!=0 { return 0; }
             if count<=0 || count>((limit-start)>>12) { return 0; }
             let end=start+(count<<12);
             // EfiConventionalMemory, without EFI_MEMORY_RUNTIME (bit 63).
-            if kind[0]==7 && fields[4]>=0 {
+            let kind=ptr(*u32,entry+offsetof(EfiMemoryDescriptor,kind))[0];
+            let flags=ptr(*i64,entry+offsetof(EfiMemoryDescriptor,attributes))[0];
+            if kind==7 && flags>=0 {
                 if end>low { candidate=min(candidate,max(low,start)); }
             } else {
                 if start<=low { skip=max(skip,end); }

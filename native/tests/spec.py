@@ -42,6 +42,9 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
     # Every topic must yield exactly one complete object and no trailing
     # padding, including message lengths that land on an alignment boundary.
     messages=(root/'host/program.gya').read_text('utf8')
+    hints=messages.split('message syntax-hints past-syntax-hints\n',1)[1].split('\nmessage ',1)[0]
+    ids=[line[1:].split(' ',1)[0] for line in hints.splitlines() if line.startswith('|')]
+    assert ids and all(code.isdecimal() for code in ids) and len(ids)==len(set(ids)),'ambiguous hint ID'
     catalog=messages.split('message explain-table past-explain-table\n',1)[1]
     seen=set()
     for line in catalog.splitlines():

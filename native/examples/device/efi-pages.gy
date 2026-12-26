@@ -51,21 +51,37 @@
     };
 }
 
+// Only the table prefixes used below. The omitted block before
+// ExitBootServices contains event, protocol and image services.
+struct SystemPrefix @layout(104,8) {
+    signature:i64, revision:u32, headerSize:u32, crc:u32, reserved:u32,
+    vendor:i64, firmwareRevision:u32, inHandle:i64, conIn:i64,
+    outHandle:i64, conOut:i64, errorHandle:i64, stdErr:i64,
+    runtimeServices:i64, bootServices:i64
+}
+struct BootPrefix @layout(240,8) {
+    signature:i64, revision:u32, headerSize:u32, crc:u32, reserved:u32,
+    raiseTpl:i64, restoreTpl:i64, allocatePages:i64, freePages:i64,
+    getMemoryMap:i64, allocatePool:i64, freePool:i64,
+    exitBootServices:i64 @offset(232)
+}
+
 @unsafe fn main(image:i64,system:i64)->i64 {
-    let table=ptr(*i64,system);
-    let header=ptr(*u32,system);
-    if image==0 || system==0 || table[0]!=0x5453595320494249 || header[3]<104 {
+    if image==0 || system==0 || system%alignof(SystemPrefix)!=0 { return finish(1); }
+    if ptr(*i64,system+offsetof(SystemPrefix,signature))[0]!=0x5453595320494249 ||
+       ptr(*u32,system+offsetof(SystemPrefix,headerSize))[0]<sizeof(SystemPrefix) {
         return finish(1);
     }
-    let boot=ptr(*i64,table[12]);
-    let services=ptr(*u32,addr(boot));
-    if addr(boot)==0 || boot[0]!=0x56524553544f4f42 || services[3]<240 {
+    let boot=ptr(*i64,system+offsetof(SystemPrefix,bootServices))[0];
+    if boot==0 || boot%alignof(BootPrefix)!=0 { return finish(2); }
+    if ptr(*i64,boot+offsetof(BootPrefix,signature))[0]!=0x56524553544f4f42 ||
+       ptr(*u32,boot+offsetof(BootPrefix,headerSize))[0]<sizeof(BootPrefix) {
         return finish(2);
     }
-    let get_map=boot[7];
-    let allocate=boot[8];
-    let release=boot[9];
-    let leave=boot[29];
+    let get_map=ptr(*i64,boot+offsetof(BootPrefix,getMemoryMap))[0];
+    let allocate=ptr(*i64,boot+offsetof(BootPrefix,allocatePool))[0];
+    let release=ptr(*i64,boot+offsetof(BootPrefix,freePool))[0];
+    let leave=ptr(*i64,boot+offsetof(BootPrefix,exitBootServices))[0];
     if get_map==0 || allocate==0 || release==0 || leave==0 { return finish(2); }
 
     // Five call arguments, four outputs and the cursor. Keep the map
@@ -101,7 +117,8 @@
         }
         if read_status!=0 { return finish(4); }
         if map==0 || words[5]<=0 || words[5]>capacity || words[8]!=1 { return finish(5); }
-        if words[7]<40 || (words[7]&7)!=0 || words[5]%words[7]!=0 { return finish(5); }
+        if words[7]<sizeof(EfiMemoryDescriptor) || words[7]%descriptorAlignment!=0 ||
+           words[5]%words[7]!=0 { return finish(5); }
         words[0]=image;
         words[1]=words[6];
         let status=service(leave,base);

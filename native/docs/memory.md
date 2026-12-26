@@ -297,12 +297,20 @@ Unsupported instructions or domains cannot produce an exhaustive result.
 
 ## What to inspect
 
-`inspect` locates the symbol and identifies the file in which to interpret
-its half-open byte interval. With `main`, use the executable for the same
-host. Without `main`, use the default ELF object. For Windows exports,
-use `proof` with `--target windows-x64` to locate both the checked body
-and its public adapter in the COFF file. The machine proof covers the
-body. The arithmetic evidence identifies the bounded input domain.
+With `main`, [inspect](editing.md#inspect-an-object-or-a-program) reports
+half-open byte intervals in the chosen executable, defaulting to the host.
+Without `main`, the default is `linux-x64` (ELF64, `sysv-amd64`) on both
+hosts. Select `windows-x64` for COFF (`ms-x64`).
+
+In an object, `machine.offsetBasis` is `"object"`. For an exported
+function, `machine.body` and `machine.leaf` cover the same bytes, starting
+at the proof report’s `offset`. The ELF symbol starts there. A COFF
+symbol starts at `machine.entryOffset`, and its entry adapter occupies
+`machine.adapterBytes` bytes. Private functions have null `body`, `leaf`
+and `proof` and no adapter fields. Only exported COFF functions carry
+the adapter fields.
+
+The machine proof covers the body and excludes the adapter. The arithmetic evidence identifies the bounded input domain.
 A loop proof covers each supported vector and tail path independently.
 Neither report measures elapsed time. A client that needs timing must
 measure a complete call with its own workload.

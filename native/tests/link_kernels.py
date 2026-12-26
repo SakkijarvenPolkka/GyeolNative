@@ -42,7 +42,7 @@ def verify_linux(file,records):
                     start=addr-dst[3]
                     symbols[name]=raw(dst)[start:start+size]
     for f in records:
-        check(symbols.get(f['symbol'])==bytes.fromhex(f['hex']),(file,f['symbol']))
+        check(symbols.get(f['linkSymbol'])==bytes.fromhex(f['hex']),(file,f['linkSymbol']))
     return len(records)
 
 windows_entries = {}

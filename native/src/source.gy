@@ -437,12 +437,16 @@ fn read_constant(tables:bool)->i64 {
             if status < 0 { return status; }
         }
     }
+    return finish_constant(keyword,name,ty,get(C_PARSED_INTEGER));
+}
+
+fn finish_constant(keyword:i64,name:i64,ty:i64,value:i64)->i64 {
     if source_index(pos(keyword)) != source_index(pos(here())) { return fail_at(316, name); }
     if !take(59) { return missing(); }
     let slot:i64 = name_slot(name,0);
     if get(slot) != 0 { return fail_at(335, name); }
     _ = put(slot,-name);
-    _ = put(auxiliary(name),get(C_PARSED_INTEGER));
+    _ = put(auxiliary(name),value);
     _ = put(auxiliary(name+1),ty);
     _ = put(C_CONSTANT_COUNT, get(C_CONSTANT_COUNT) + 1);
     _ = put(auxiliary(keyword),here());
@@ -523,8 +527,38 @@ fn nominal(name:i64)->i64 {
     }
     return 0;
 }
-fn occupy(base:i64, count:i64, name:i64, slot:i64)->i64 {
-    if slot < 0 || slot >= 16 { return fail_at(330, name); }
+// Return log2 of the storage width for both raw pointers and layout fields.
+// These spellings describe memory, not new arithmetic or ABI value types.
+fn storage_lane()->i64 {
+    if kind() == 309 { return 3; }
+    if kind() != 1 { return -1; }
+    if word_is(here(),76) { return 2; }
+    let key:i64 = ascii_key(pos(here()),token_end(here()));
+    if key == KEY_u8 { return 0; }
+    if key == KEY_u16 { return 1; }
+    return -1;
+}
+
+// A layout is metadata only. Row +7 holds its natural byte alignment.
+// For a value record +7 stays zero and sizes and slots remain in words.
+const LAYOUT_U8 = 4120;
+fn layout_round(n:i64,align:i64)->i64 {
+    if n > 9223372036854775807-(align-1) { return -1; }
+    return (n+(align-1)) & (-align);
+}
+
+fn occupy(base:i64, count:i64, name:i64, offset:i64, width:i64, site:i64)->i64 {
+    var slot:i64 = offset;
+    if width == 0 {
+        if offset > 120 || offset % 8 != 0 { return fail_at(330,site); }
+        slot = offset/8;
+    } else {
+        // Layout fields are monotone. Explicit holes are fine, but never
+        // wrap the extent, overlap an earlier field or weaken alignment.
+        if offset < get(base+2) || offset % width != 0 || offset > 9223372036854775807-width {
+            return syntax_help(330,site,622);
+        }
+    }
     var i:i64 = 0;
     while i < count {
         let prev:i64 = base + 8 + i * 3;
@@ -532,16 +566,81 @@ fn occupy(base:i64, count:i64, name:i64, slot:i64)->i64 {
         if slot == get(prev + 2) { return fail_at(330, name); }
         i = i + 1;
     }
-    if slot + 1 > get(base + 2) {
-        _ = put(base + 2, slot + 1);
+    if width != 0 {
+        _ = put(base+2,offset+width);
+        if width > get(base+7) { _ = put(base+7,width); }
+    } else {
+        if slot + 1 > get(base + 2) { _ = put(base + 2, slot + 1); }
     }
     return slot;
 }
+
+fn read_struct_field(base:i64,count:i64,memory:bool)->i64 {
+    let field:i64 = here();
+    let named:i64 = typed_name();
+    if named < 0 { return named; }
+    var ty:i64 = 0;
+    var width:i64 = 0;
+    var offset:i64 = count*8;
+    if memory {
+        let lane:i64 = storage_lane();
+        if lane < 0 { return fail_at(370,here()); }
+        _ = advance();
+        ty = LAYOUT_U8+lane;
+        if lane == 3 { ty = 1; }
+        width = 1 << lane;
+        offset = layout_round(get(base+2),width);
+    } else {
+        if kind() != 309 && kind() != 310 && !word_is(here(),12) && !word_is(here(),K_WORD_F64) { return fail_at(328,here()); }
+        ty = type_name();
+        if ty < 0 { return ty; }
+    }
+    var at:i64 = field;
+    if take(64) {
+        if !word_is(here(),110) { return fail_at(330,here()); }
+        _ = advance();
+        if !take(40) || kind() != 2 { return fail_at(330,here()); }
+        at = here();
+        let status:i64 = read_integer(false);
+        if status < 0 { return status; }
+        offset = get(C_PARSED_INTEGER);
+        if !take(41) { return missing(); }
+    }
+    let used:i64 = occupy(base,count,field,offset,width,at);
+    if used < 0 { return used; }
+    let dest:i64 = base + 8 + count * 3;
+    _ = put(dest,field);
+    _ = put(dest+1,ty);
+    _ = put(dest+2,used);
+    return 0;
+}
+
 fn read_struct()->i64 {
     let keyword:i64 = here();
     _ = advance();
     let name:i64 = here();
-    if !take(1) || !take(123) { return missing(); }
+    if !take(1) { return missing(); }
+    let memory:bool = take(64);
+    var size_at:i64 = -1;
+    var expected_size:i64 = 0;
+    var expected_align:i64 = 0;
+    if memory {
+        if kind() != 1 || ascii_key(pos(here()),token_end(here())) != KEY_layout { return fail_at(370,here()); }
+        _ = advance();
+        if take(40) {
+            size_at = here();
+            if kind() != 2 { return fail_at(370,here()); }
+            let first:i64 = read_integer(false);
+            if first < 0 { return first; }
+            expected_size = get(C_PARSED_INTEGER);
+            if !take(44) || kind() != 2 { return fail_at(370,here()); }
+            let second:i64 = read_integer(false);
+            if second < 0 { return second; }
+            expected_align = get(C_PARSED_INTEGER);
+            if !take(41) { return missing(); }
+        }
+    }
+    if !take(123) { return missing(); }
     if nominal(name) != 0 || word_is(name, 12) || word_is(name, 29) || word_is(name, 22) ||
        word_is(name,K_WORD_F64) || word_is(name, 104) || word_is(name, 105) || word_is(name, 106) || word_is(name, 97) {
         return fail_at(328, name);
@@ -550,44 +649,33 @@ fn read_struct()->i64 {
     if index >= N_STRUCTS || kind() == 125 { return fail_at(328, name); }
     let base:i64 = row(K_NOMINAL_BASE + index);
     _ = put(base, name);
+    _ = put(base + 2,0);
     _ = put(base + 3, pos(name));
     _ = put(base + 4, token_end(name) - pos(name));
+    _ = put(base + 7,0);
     var count:i64 = 0;
     while kind() != 125 {
         if count >= 16 { return fail_at(328, here()); }
-        let field:i64 = here();
-        let named:i64 = typed_name();
-        if named < 0 { return named; }
-        if kind() != 309 && kind() != 310 && !word_is(here(), 12) && !word_is(here(),K_WORD_F64) { return fail_at(328, here()); }
-        let ty:i64 = type_name();
-        if ty < 0 { return ty; }
-        var slot:i64 = count;
-        if take(64) {
-            if !word_is(here(), 110) { return fail_at(330, here()); }
-            _ = advance();
-            if !take(40) || kind() != 2 { return fail_at(330, here()); }
-            let at:i64 = here();
-            let status:i64 = read_integer(false);
-            if status < 0 { return status; }
-            if get(C_PARSED_INTEGER) > 120 || get(C_PARSED_INTEGER) % 8 != 0 { return fail_at(330, at); }
-            slot = get(C_PARSED_INTEGER) / 8;
-            if !take(41) { return missing(); }
-        }
-        let used:i64 = occupy(base, count, field, slot);
-        if used < 0 { return used; }
-        let dest:i64 = base + 8 + count * 3;
-        _ = put(dest, field);
-        _ = put(dest + 1, ty);
-        _ = put(dest + 2, used);
+        let status:i64 = read_struct_field(base,count,memory);
+        if status < 0 { return status; }
         count = count + 1;
         if kind() != 125 && (!take(44) || kind() == 125) { return missing(); }
     }
     if source_index(pos(keyword)) != source_index(pos(here())) { return fail_at(316, name); }
+    if memory {
+        let align:i64 = get(base+7);
+        let bytes:i64 = layout_round(get(base+2),align);
+        if bytes < 0 { return syntax_help(330,name,622); }
+        if size_at >= 0 {
+            if expected_size != bytes { return syntax_help(370,size_at,623); }
+            if expected_align != align { return syntax_help(370,size_at+2,624); }
+        }
+        _ = put(base+2,bytes);
+    } else { _ = put(C_HAS_FRAME_STORAGE,1); }
     _ = put(base + 1, count);
     _ = put(base + 5, here());
     _ = advance();
     _ = put(auxiliary(keyword), here());
     _ = put(C_STRUCT_COUNT, index + 1);
-    _ = put(C_HAS_FRAME_STORAGE, 1);
     return 0;
 }

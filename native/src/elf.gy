@@ -89,6 +89,10 @@ const OBJ_OP_LIMIT = 18;
 const OBJ_RESULT = 19;
 const OBJ_BODY = 20;
 const OBJ_SIMD_LOOP = 21;
+// Keep the requested limits even when the export profile checks a
+// stricter zero-stack, no-effects subset during leaf verification.
+const OBJ_DECL_STACK = 22;
+const OBJ_DECL_EFFECTS = 23;
 const OBJ_BR_SITE = 25;
 // Logical element size for generated slice kernels only. The proof
 // decodes its stride again from the final function.
@@ -97,6 +101,7 @@ const OBJ_ELEMENT = 27;
 // stride (8 bits), decoded instruction count (16 bits) and body bytes.
 const OBJ_LOOP_BODY = 117;
 const OBJ_REG = 1;
+const OBJ_PACKED_VEC = 6; // [i64;2] also carries one __m128i.
 const OBJ_VEC = 12;
 const OBJ_START = 28;
 const OBJ_END = 29;
@@ -237,9 +242,7 @@ fn obj_layout(n:i64)->i64 {
     var i:i64 = 0;
     while i < n {
         let id:i64 = export_id(i);
-        _ = put(obj_meta(id)+OBJ_SYMBOL,obj_at()-strings);
-        _ = obj_name(id);
-        _ = obj_b(0);
+        _ = link_name(id);
         i = i+1;
     }
     let size:i64 = obj_at()-strings;
@@ -249,7 +252,7 @@ fn obj_layout(n:i64)->i64 {
     while i < n {
         let fn_id:i64 = export_id(i);
         let code:CodeRange = code_range(fn_id);
-        _ = obj_word(get(obj_meta(fn_id)+OBJ_SYMBOL));
+        _ = obj_word(get(obj_meta(fn_id)+OBJ_SYMBOL)-strings);
         _ = obj_word(65554);
         _ = obj_word(code.leaf-OBJ_TEXT);
         _ = obj_word(0);
@@ -298,20 +301,12 @@ fn obj_check_bodies(n:i64,first:i64,end:i64)->bool {
     return limit == end;
 }
 fn obj_check_symbol(id:i64,sym:i64,strings:i64)->bool {
-    let info:FunctionInfo = function_info(id);
     let code:CodeRange = code_range(id);
-    let index:i64 = get(obj_meta(id)+OBJ_SYMBOL);
+    let index:i64 = get(obj_meta(id)+OBJ_SYMBOL)-strings;
     if section_word(sym) != index || section_word(sym+4) != 65554 { return false; }
     if section_word(sym+8) != code.leaf-OBJ_TEXT || section_word(sym+12) != 0 { return false; }
     if section_word(sym+16) != code.limit-code.leaf || section_word(sym+20) != 0 { return false; }
-    var p:i64 = pos(info.name);
-    var k:i64 = strings+index;
-    while p < token_end(info.name) {
-        if section_byte(k) != peek(p) { return false; }
-        p = p+1;
-        k = k+1;
-    }
-    return section_byte(k) == 0;
+    return index > 0 && strings+index+link_size(id) < sym;
 }
 
 // Both report views are rendered only after the same object passes. Keep
@@ -345,6 +340,8 @@ fn obj_proof(id:i64)->i64 {
     var x:i64 = 0;
     x = image_text(TXT_SYMBOL);
     x = obj_name(id);
+    x = image_text(TXT_LINK_SYMBOL);
+    x = link_reference(id);
     if coff_output() {
         x = image_text(TXT_ENTRY_OFFSET);
         x = obj_num(coff_entry(id));
@@ -509,10 +506,22 @@ fn obj_params(id:i64,decl:bool)->i64 {
 fn obj_declaration(id:i64)->i64 {
     let info:FunctionInfo = function_info(id);
     let row:i64 = obj_meta(id);
+    // GNU and Clang can bind a declaration directly to its linker
+    // spelling. Native MSVC needs an alias before the same declaration.
+    if coff_output() {
+        _ = image_token(TXT_MS_BIND);
+        _ = obj_name(id);
+        _ = obj_b(32);
+        _ = link_reference(id);
+        _ = image_text(TXT_ENDIF);
+    }
     var x:i64 = obj_c_type(id,info.result);
     if !coff_output() { x = image_token(TXT_SYSV); }
     x = obj_name(id);
     x = obj_params(id,true);
+    x = image_text(TXT_LINK_DECL);
+    x = link_reference(id);
+    x = obj_b(41);
     x = image_text(TXT_SEMICOLON);
     if get(row+OBJ_RANGES) == 0 { return 0; }
     x = image_text(TXT_VALIDATOR);
@@ -577,6 +586,8 @@ fn obj_declaration(id:i64)->i64 {
     x = obj_params(id,false);
     x = image_token(TXT_FORWARD);
     x = obj_name(id);
+    x = image_token(TXT_LINK_DEFINE);
+    x = obj_name(id);
     x = image_text(TXT_MACRO);
     x = obj_name(id);
     x = image_text(TXT_ENDIF);
@@ -619,8 +630,8 @@ fn obj_check_layout(n:i64,strings:i64,symbols:i64)->bool {
     if section_word(40) != sh || !obj_clear(44,8) || section_word(52) != 64 { return false; }
     if section_word(56) != 4194304 || section_word(60) != 262150 { return false; }
     if !obj_clear(sh,64) || !obj_clear(symbols,24) || section_byte(strings) != 0 { return false; }
-    let last:i64 = get(signature(export_id(n-1)));
-    let size:i64 = get(obj_meta(export_id(n-1))+OBJ_SYMBOL)+token_end(last)-pos(last)+1;
+    let last:i64 = export_id(n-1);
+    let size:i64 = get(obj_meta(last)+OBJ_SYMBOL)-strings+link_size(last)+1;
     if strings+size > symbols || !obj_clear(strings+size,symbols-strings-size) { return false; }
     if !obj_section_check(sh+64,1,64,strings-64) { return false; }
     if !obj_section_check(sh+128,7,symbols,24*(n+1)) { return false; }

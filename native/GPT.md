@@ -1,4 +1,4 @@
-# 결 / Gyeol 0.2.0-preview.35-dev · GPT
+# 결 / Gyeol 0.2.0-preview.36-dev · GPT
 
 Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -34,7 +34,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Parameters and let bindings are immutable. Use var for assignment. An initializer determines the local type. A type annotation checks a required type or restricts a mutable view to read-only access. Conditions require bool. && and || short-circuit. Arguments evaluate once from left to right.
 - i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.
 - Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.
-- Ranges ascend and exclude the upper bound. Both bounds evaluate once. The induction variable is immutable. Each if and else body is a block. Nest an if inside the else block for another condition.
+- Ranges ascend and exclude the upper bound. Both bounds evaluate once. The induction variable is immutable. An if can have any number of else if arms and an optional final else. Test conditions once in order until the first true one. Each arm has its own braced scope.
 - UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream. bytes_text(view) copies the exact view into a UTF-8 str, preserving embedded zeroes and rejecting malformed input with R013.
 - Arrays hold N values of one scalar or nominal struct type and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
 - A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.
@@ -48,7 +48,9 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - The combined source limit is 2147483646 bytes including one separator per file boundary. Source, token and line storage grow on demand. Null limits still depend on representations, memory and OS argument size. Native .gy symbol tables have 174763 function slots including the entry slot, and 4194305 file slots. Final code and unwind storage may fill first.
 - By-value arrays hold up to 2048 elements. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literals and constant tables share a paged read-only image within signed x86-64 displacement reach. Identical decoded literals share their record.
 - Declare struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Read p.x and use var for field writes. A checked collection element or mutable fixed array element supports field writes. Nominal types never convert implicitly.
-- Each struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. Default offset is declaration index times eight. Padding is zeroed.
+- Each by-value struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. Default offset is declaration index times eight. Padding is zeroed.
+- Use struct Header @layout { tag:u8, length:u32, next:i64 } to describe external memory. Its fields share the raw pointer widths (u8, u16, u32, i64). Each starts at the next multiple of its width. @offset(N) may leave a larger aligned gap. Round the size up to the widest field. The optional @layout(16,8) checks the resulting size and alignment in bytes. The size must fit positive i64.
+- Layout declarations have no length word, constructors or value instances. They share the struct and field limits. sizeof(Header), alignof(Header) and offsetof(Header,length) give compile-time i64 byte counts (16, 8 and 4 here), also as const initializers. inspect reports payloadBytes, alignmentBytes and field offsetBytes. Raw pointer use still requires @unsafe.
 - Result holds either Ok(i64) or Err(str). Check is_ok(r) and read value_or(r,defaultNumber) or error_or(r,defaultText). Fallbacks evaluate eagerly. There is no unchecked payload access.
 - An optional @id("unique.name") before fn remains stable across renames and moves. Follow it with optional @intent("description"). IDs are 1..128 ASCII identifier, dot or hyphen bytes. Intents are one-line UTF-8, 1..2048 bytes without control characters, quotes or backslashes. Neither enters the executable string pool.
 - str_slice keeps 256 small cursor slots separate from eight random-access index pages. Short moves up to 16 scalars in either direction use the resident cursor. Larger jumps use checkpoints every eight scalars. Eviction can cause rescanning. A direct byte_len(str_slice(...)) or codepoint_count(str_slice(...)) checks the same range without materializing a temporary. Other slices are immutable values.
@@ -105,7 +107,7 @@ ir-pack|ir-dump FILE -o NEW
 rebuild -o NEW [--target OS]
 rebuild-seed -o NEW [--target OS]
 rebuild-history -o NEW.exe
-inspect FILE ... [--symbols] [--json]
+inspect FILE ... [--symbols] [--json] [--target linux-x64|windows-x64]
 query FILE ... --function NAME|@ID
 extract FILE ... --function NAME|@ID
 ~~~
@@ -121,7 +123,7 @@ test FILE ...
 Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Both hosts assemble their own platform sources.
 --timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.
 context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.
-inspect reports machine byte intervals after a successful check. The offsetBasis identifies the executable or relocatable object. A module without main reports object offsets for exported symbols and no body interval for unexported helpers. reservedWords and finalReserved count the emitted frame extension in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals frameLimit minus validationPeak.
+Put --target last on inspect. With main, offsets refer to the selected executable and default to the host. Without main, exports use ELF64 (linux-x64, default) or COFF (windows-x64). The top-level format and abi identify the object. For each export, machine.offsetBasis is object and machine.leaf covers the verified body. COFF adds machine.entryOffset and machine.adapterBytes for the public adapter. Private functions have null body, leaf and proof in an object. reservedWords and finalReserved count the emitted frame extension in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals frameLimit minus validationPeak.
 query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.
 Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.
 OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols.
@@ -137,9 +139,11 @@ OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-r
 - `argIndex` one-based, null outside arguments
 - `types` S305 expected and actual are type strings
 - `arity` S307 expected and actual are counts
+- `message` Source errors include the message from explain. An optional hint suggests a correction. Sources stay unchanged.
+- `missingReturn` S309 includes the function name in symbol and span. expected is the result type. insertAt is the UTF-8 byte offset of the closing brace in the same file.
 - `suggestions` S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Function suggestions use the declared result type even when a body has an error. Compatibility is null for unresolved or unknown types. Multiple candidates are ambiguous. auto_fix is always false.
 - `recovery` check and check-many with --json --fix-suggestions report up to 16 errors. Recover after an independent semicolon-delimited outer statement or move to another body. Lexing and header errors stop recovery. complete:false on failure. No writes.
-- `inspect` Function, body and call spans use physical UTF-8 byte offsets. The unsafe flag is true for each @unsafe declaration and absent otherwise. Functions have zero-based indices with main at 0. Names, module, optional id and intent, declared signatures, fields, resolved call sites and ordinary host image offsets come from a complete check.
+- `inspect` Function, body and call spans use physical UTF-8 byte offsets. The unsafe flag is true for each @unsafe declaration and absent otherwise. Functions have zero-based indices with main at 0. Names, module, optional id and intent, declared signatures, fields, resolved call sites and selected image or object offsets come from a complete check.
 - `lifetimes` machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime memory readings.
 - `ir` machine.ir reports per-function analysis and actual scheduling decisions. See docs/backend.md for counters, scope and flags. Unscheduled operations keep ordinary checks.
 
@@ -197,7 +201,7 @@ binding = ("let" | "var"),name,[":",type],"=",expr,terminator ;
 update = name,["[",expr,"]"],[".",name],"=",expr,terminator ;
 expr = operand, { binop, operand } ;
 operand = { "!" | "-" | "~" }, primary, [ ("[",expr,"]",[".",name]) | (".",name) ] ;
-primary = name | uint | decimal | character | string | "true" | "false" | pointerCast | inlineAssembly | invocation | array | "(",expr,")" ;
+primary = name | uint | decimal | character | string | "true" | "false" | pointerCast | inlineAssembly | layoutQuery | invocation | array | "(",expr,")" ;
 invocation = [moduleName,"."], name, "(", [expr,{",",expr}], ")" ;
 array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
@@ -213,9 +217,12 @@ uint = digits | "0x",hexDigit,{hexDigit} ;
 hexbyte = hexDigit,hexDigit ;
 string = doubleQuote,{utf8ScalarOrEscape},doubleQuote ;
 scalar = "i64" | "f64" | "bool" | "str" ;
-struct = "struct",structName,"{",member,{",",member},"}" ;
+struct = "struct",structName,("{",member,{",",member},"}" | "@layout",["(",uint,",",uint,")"],"{",storageField,{",",storageField},"}") ;
 structName = name ;
 member = name,":",scalar,["@offset","(",uint,")"] ;
+storageField = name,":",storageType,["@offset","(",uint,")"] ;
+storageType = "u8" | "u16" | "u32" | "i64" ;
+layoutQuery = ("sizeof" | "alignof"),"(",structName,")" | "offsetof","(",structName,",",name,")" ;
 sourceUnit = ["module",moduleName,";"], {"import",moduleName,";"}, {constant | struct | function} ;
 moduleName = name ;
 identity = "@id(", doubleQuote, stableName, doubleQuote, ")" ;
@@ -225,10 +232,10 @@ idCharacter = asciiLetterOrUnderscore | digit | "-" | "." ;
 intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;
 functionBody = block | "{",kernel,"}" ;
 terminator = ";" ;
-constant = "const",name,("=", (["-"],(uint | decimal) | character | integerTable) | ":", "[", "]", "u8", "=", integerTable),";" ;
+constant = "const",name,("=", (["-"],(uint | decimal) | character | integerTable | layoutQuery) | ":", "[", "]", "u8", "=", integerTable),";" ;
 integerTable = "[",[integerEntry,{",",integerEntry}],"]" ;
 integerEntry = ["-"],uint | character ;
-conditional = "if",expr,block,["else",block] ;
+conditional = "if",expr,block,{"else","if",expr,block},["else",block] ;
 character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;
 decimal = digits, (".",digits,[exponent] | exponent) ;
 exponent = ("e" | "E"), ["+" | "-"], digits ;
@@ -236,7 +243,7 @@ byteView = "[","]",["mut"],"u8" ;
 bound = ["-"],uint ;
 borrow = ["mut"], ("builder" | "vec","[",type,"]" | "map","[",("i64" | "str"),",",type,"]") ;
 boot = "@boot","(",uint,")" ;
-pointer = "*",["mut"],("u8" | "u16" | "u32" | "i64") ;
+pointer = "*",["mut"],storageType ;
 pointerCast = "ptr","(",pointer,",",expr,")" ;
 inlineAssembly = "asm","(",isa,",",expr,",",expr,")","{",operation,{operation},"}" ;
 isa = "x86_64" | "aarch64" | "riscv64" ;
@@ -327,6 +334,9 @@ byte_slice([]mut u8,i64,i64)->[]mut u8
 bytes_text([]u8)->str
 eprint(i64|bool|str)->unit
 exit(i64)->unit (terminal statement)
+sizeof(layoutName)->i64
+alignof(layoutName)->i64
+offsetof(layoutName,fieldName)->i64
 ptr(pointer,i64)->pointer
 addr(pointer|byteView|callback)->i64
 asm(isa,i64,i64){operations}->i64
@@ -425,7 +435,7 @@ text_count(s: str, part: str) -> i64
   "expressionKernels": "One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.",
   "mapOperations": "Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be resolved without spilling reports S325.",
   "arithmeticSpec": "Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.",
-  "freestanding": "object, header and proof default to ELF64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 entry points. The proof covers the shared leaf at offset. The adapter at entryOffset has its own structural checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.",
+  "freestanding": "object, header and proof default to ELF64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signature, contract and leaf bytes. Regenerate headers and objects together and recompile every caller. Use portable C identifiers outside the names of the included standard headers. Windows exports also reject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset. The adapter at entryOffset has its own structural checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.",
   "scope": "proof covers the entire exported symbol through RET, including in-place guards, body and tails. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover caller loops.",
   "sse2": "1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.",
   "u32": "Application leaves truncate two i64 parameters. Exports use two explicit u32 inputs. Both take EDI and ESI and return EAX. sub_sat(a,b) saturates to zero.",
@@ -471,7 +481,7 @@ text_count(s: str, part: str) -> i64
     "max_instructions"
   ],
   "lowering": "In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
-  "immediate": "Shift counts are literal unsigned bytes (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits.",
+  "immediate": "Word kernels use literal shift counts (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits. @spec formulas reject shifts (S357), including shl, sar, shr and kernel operations. Contracted scalar bodies reject <<, >> and >>> (S350). For x << 1 use mul(x0,2) with x * 2 only if doubling fits i64 across the full declared range. Division truncates toward zero and cannot generally replace a right shift.",
   "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first.",
   "wordMap": "kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero.",
   "systems": {
@@ -540,6 +550,11 @@ fn main()->unit{builder b;append(b,"a");append_join(b,",","b");write(finish(b));
 struct P{x:i64,y:i64} fn main()->i64{let p=P(3,4);return p.x+p.y;}
 ~~~
 {"output":"7"}
+
+~~~text
+struct Header @layout(16,8){tag:u8,length:u32,next:i64} const L=offsetof(Header,length); fn main()->i64{return L;}
+~~~
+{"output":"4"}
 
 ~~~text
 fn main()->i64{let r=Ok(42);return value_or(r,0);}

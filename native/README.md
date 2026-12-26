@@ -1,13 +1,36 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.35-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
+**0.2.0-preview.36-dev** · [Changes](docs/changes.md) · [Releases](https://github.com/SakkijarvenPolkka/GyeolNative/releases) · [MIT](LICENSE)
 
-Gyeol is an independent low-level language for x86-64, AArch64 and RV64IM. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code. The compiler produces Windows and Linux programs and exports verified functions as System V AMD64 ELF or Microsoft x64 COFF objects.
+Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
-[Call a verified function from Windows](docs/kernel-abi.md#call-a-gyeol-function-from-windows).
-Use `--target windows-x64` with `object`, `header` and `proof` on either
-host. The Windows entry has separate register and unwind checks. The
-resource and arithmetic evidence covers the common machine code body.
+## Choose a target
+
+From `native/`, run the full compiler with `.\build\gyeol.exe --help`
+on Windows or `./build/gyeol-linux-x64 --help` on Linux. Both hosts
+can generate every target below. Pass the same `--target` to `check`
+and `build`, or to `check-many` and `build-many`.
+
+| Target | Program or image | Verified function export |
+| --- | --- | --- |
+| `windows-x64` | PE32+ program | COFF, Microsoft x64 |
+| `linux-x64` | ELF64 program | ELF64, System V AMD64 |
+| `bare-x64` | Flat x86-64 code | Unavailable |
+| `bare-arm64` | Flat AArch64 code | Unavailable |
+| `bare-rv64` | Flat RISC-V RV64IM code | Unavailable |
+| `uefi-x64` | PE32+ EFI application | Unavailable |
+
+Program builds default to the host. **Exports default to `linux-x64`
+even on Windows.** Use the same target for `check --export`, `object`,
+`header` and `proof`. An extension such as `.obj` cannot select COFF.
+In Preview 35, a mismatched pair could link and pass incorrect arguments.
+When upgrading, [regenerate the header, object and proof together](docs/kernel-abi.md#match-a-header-to-an-object)
+and recompile callers. C calls and machine calling conventions stay
+the same. The linker now checks for a matching external name.
+[Export a System V object](docs/kernel-abi.md#export-a-system-v-object) or
+[call a Windows export](docs/kernel-abi.md#call-a-gyeol-function-from-windows).
+The Windows entry has separate register and unwind checks. The resource
+and arithmetic evidence covers the common machine code body.
 
 [Call a native library](docs/foreign.md) on Windows or Linux x64.
 The [worker](examples/ffi/thread.gy) passes a Gyeol callback to an OS
@@ -17,8 +40,10 @@ that declare imports depend on the requested libraries. Check the ABI
 and the lifetime of every address crossing that boundary.
 
 [Run one program on a host and two boards](docs/systems.md).
-The flat targets support integer functions and raw pointers. A separate
-x64 EFI target accepts the firmware's image handle and system table.
+Use `.gy` sources with integer operations and raw pointers for the flat
+images and x64 EFI application. These targets omit hosted services,
+floating point, GIR input and `--timed`. EFI firmware supplies an image
+handle, a system table and a stack.
 The [page allocation example](docs/systems.md#taking-pages-after-exitbootservices-in-qemu)
 takes control after `ExitBootServices`. Run it only in QEMU.
 The full hosted language runs on Windows and Linux x86-64. Use
@@ -47,13 +72,15 @@ Ordinary functions can pass more than eight arguments and keep more than 32 loca
 Every function declares its result, including `->unit`. Write each
 parameter type, use braces around the body and terminate simple
 statements with semicolons. Update with `=` and append with `vec_push`.
+Chain conditions with `else if`. Use [`@layout` and field queries](docs/systems.md#checking-an-external-memory-layout)
+when describing an external record.
 See [the migration guide](docs/frontend.md#migrating-a-core-source) for
 indexed updates, collections and contract ordering. The high-level example
 retains its own grammar.
 
 ## Run your first program
 
-Extract the Windows x64 or Linux x64 archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted seed](docs/selfhost.md) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the Windows x64 or Linux x64 archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted executable](docs/selfhost.md#from-source-only) first. The CLI creates new files only. Use fresh output names when repeating commands.
 
 **Windows x64 · PowerShell**
 
@@ -180,7 +207,7 @@ The [driver](bench/rgba.cpp) compares a single call over a 3840 × 2160 image wi
 
 ## Rebuild with Gyeol
 
-The full compiler can rebuild itself directly. The smaller seed can rebuild itself and produce the first stage of an optimizing compiler. [The rebuild guide](docs/selfhost.md) covers promotion, cross compilation, release transitions and trust.
+Run these commands in the platform archive’s `native` directory with fresh output names. The full compiler can rebuild itself directly or generate the other platform’s compiler. For a checkout or source archive, follow [the source-only instructions](docs/selfhost.md#from-source-only).
 
 ~~~powershell
 .\build\gyeol.exe rebuild -o build\next.exe
@@ -194,17 +221,26 @@ The full compiler can rebuild itself directly. The smaller seed can rebuild itse
 
 ## Start with the Gyeol seed
 
+The smaller seed only bootstraps the compiler. Use the full compiler for
+`check` and `build` on user programs. The first `rebuild` below produces
+a full compiler using the seed’s stack emitter. The second produces an
+optimized compiler. Compare that result with the matching release.
+
 ~~~powershell
 .\build\gyeol-seed.exe rebuild -o stage.exe
 .\stage.exe rebuild -o optimized.exe
-.\optimized.exe rebuild-history -o history.exe
+Get-FileHash .\build\gyeol.exe,.\optimized.exe
 ~~~
 
 ~~~sh
+chmod +x build/gyeol-seed-linux-x64 build/gyeol-linux-x64
 ./build/gyeol-seed-linux-x64 rebuild -o stage
 ./stage rebuild -o optimized
 cmp build/gyeol-linux-x64 optimized
 ~~~
+
+The [rebuild guide](docs/selfhost.md) also explains how to reproduce the
+smaller seed and build the separate Windows history tool.
 
 ## Optional development checks
 

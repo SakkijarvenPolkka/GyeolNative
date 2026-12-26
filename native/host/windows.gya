@@ -297,6 +297,11 @@ label not-explain
   call win:wide-different
   test rax
   je target-arg
+  ld rcx rbx 8
+  addr rdx W139
+  call win:wide-different
+  test rax
+  je target-arg
   cmpi rsi 6
   jb no-target
   ld rcx rbx 8
@@ -1839,6 +1844,15 @@ label diagnostic-report
   addr rcx @344
   call win:report
 label @339
+  ld rax rsp 120
+  addr rcx explain-table
+  call numbered-row
+  test rcx
+  je message-done
+  mov r8 rcx
+  addr rcx diagnostic-message
+  call win:report
+label message-done
   ld rax r14 8520216
   cmpi rax 8
   je pressure-begin
@@ -2614,39 +2628,13 @@ label @345
   call win:report
   addr rcx @344
   call win:report
-  ld r8 r14 8523464
+  ld rax r14 8523464
+label lookup-hint
   addr rcx syntax-hints
-label hint-row
-  ld8 rax rcx 0
-  test rax
+  call numbered-row
+  test rcx
   je @403
-  subi rax 48
-  muli rax 10
-  ld8 rdx rcx 1
-  subi rdx 48
-  add rax rdx
-  muli rax 10
-  ld8 rdx rcx 2
-  subi rdx 48
-  add rax rdx
-  addi rcx 4
-  mov rdx rcx
-label hint-tail
-  ld8 r9 rdx 0
-  test r9
-  je @403
-  cmpi r9 10
-  je hint-end
-  addi rdx 1
-  jmp hint-tail
-label hint-end
-  cmp rax r8
-  je hint-found
-  lea rcx rdx 1
-  jmp hint-row
-label hint-found
   mov r8 rdx
-  sub r8 rcx
   mov rdx rcx
   imm rcx 1
   call win:write
@@ -2856,6 +2844,17 @@ label @494
   addr rcx @489
   call win:report
 label @452
+  ld rax rsp 120
+  cmpi rax 309
+  jne report-actual
+  addr rcx return-insertion
+  call win:report
+  ld rdx r14 8520184
+  addr rcx @341
+  call win:report
+  ld rax rsp 120
+  jmp lookup-hint
+label report-actual
   addr rcx @401
   call win:report
   ld rax r14 8520184
@@ -4392,6 +4391,31 @@ label @756
 label @602
   addr rcx @766
   call win:report
+  # No main: object defaults to ELF on both hosts. An application
+  # instead follows the image target selected by the build driver.
+  ld rax r14 8521304
+  test rax
+  je inspect-image
+  ld rax r14 8523984
+  test rax
+  je inspect-elf-target
+  addr rcx inspect-coff
+  jmp inspect-target
+label inspect-elf-target
+  addr rcx inspect-elf
+  jmp inspect-target
+label inspect-image
+  ld rax r14 8520056
+  test rax
+  je inspect-pe-target
+  addr rcx inspect-linux
+  jmp inspect-target
+label inspect-pe-target
+  addr rcx inspect-windows
+label inspect-target
+  call win:report
+  addr rcx inspect-functions
+  call win:report
   ld rax r14 8521304
   st rax r14 8521200
 label @767
@@ -4853,6 +4877,21 @@ label @804
   je @831
   addr rcx @689
   call win:report
+  ld rax r14 8520752
+  test rax
+  je @831
+  addr rcx inspect-entry
+  call win:report
+  ld rdx r14 8520752
+  addr rcx @341
+  call win:report
+  addr rcx inspect-adapter
+  call win:report
+  ld rdx r14 8520760
+  addr rcx @341
+  call win:report
+  addr rcx @397
+  call win:report
 label @831
   addr rcx @690
   call win:report
@@ -5099,6 +5138,15 @@ label @850
   ld rdx r14 8520928
   addr rcx @341
   call win:report
+  ld rax r14 8520968
+  test rax
+  je struct-fields
+  addr rcx layout-align
+  call win:report
+  ld rdx r14 8520968
+  addr rcx @341
+  call win:report
+label struct-fields
   addr rcx @852
   call win:report
   imm rax 0
@@ -6926,43 +6974,61 @@ label safe-parameters
 end 1
 
 frame simple-type 0 0
-  mov r8 rax
   addr rcx simple-types
-label type-row
+  call numbered-row
+end 1
+
+# Input RAX is a number, RCX a NUL-terminated table of LF-delimited
+# rows. Accept decimal type/hint keys and S-prefixed compiler codes.
+# Other prefixes (including runtime R codes) never match. Return the
+# payload pointer and byte length in RCX and RDX, or a null pointer.
+frame numbered-row 0 0
+  mov r8 rax
+label numbered-start
   ld8 rax rcx 0
   test rax
-  je type-other
-  subi rax 48
-  imm r10 3
-label type-digit
-  muli rax 10
+  je numbered-missing
+  cmpi rax 83
+  jne numbered-key
   addi rcx 1
+label numbered-key
+  imm rax 0
+label numbered-digit
   ld8 rdx rcx 0
+  test rdx
+  je numbered-missing
+  addi rcx 1
+  cmpi rdx 32
+  je numbered-value
   subi rdx 48
+  cmpi rdx 9
+  ja numbered-skip
+  muli rax 10
   add rax rdx
-  subi r10 1
-  jne type-digit
-  addi rcx 2
+  jmp numbered-digit
+label numbered-skip
+  imm rax -1
+label numbered-value
   mov rdx rcx
-label type-tail
+label numbered-tail
   ld8 r9 rdx 0
   test r9
-  je type-other
+  je numbered-missing
   cmpi r9 10
-  je type-next
+  je numbered-next
   addi rdx 1
-  jmp type-tail
-label type-next
+  jmp numbered-tail
+label numbered-next
   cmp rax r8
-  je type-found
+  je numbered-found
   lea rcx rdx 1
-  jmp type-row
-label type-other
+  jmp numbered-start
+label numbered-missing
   imm rcx 0
-  jmp type-done
-label type-found
+  jmp numbered-done
+label numbered-found
   sub rdx rcx
-label type-done
+label numbered-done
 end 1
 
 # Shared Win32 services. The compiler assembles this suffix directly.
@@ -7279,6 +7345,7 @@ api CommandLineToArgvW iat:CommandLineToArgvW
 text @5 %s\0a\00
 text @13 Arrays\20hold\20N\20values\20of\20one\20scalar\20or\20nominal\20struct\20type\20and\20have\20value\20semantics.\20array_replace\20returns\20a\20new\20value.\20Negative\20or\20out-of-range\20indices\20stop\20with\20R007.\20A\20mutable\20local\20supports\20xs[i]=v\20with\20the\20same\20checks\20and\20private\20value\20semantics.\20fn\20main()->i64{let\20x:[i64;2]=[4,7];return\20array_replace(x,1,9)[1];}\00
 text @100 %b\0a\00
+text diagnostic-message ,"message":%b\00
 text explain-format {"ok":true,"code":"%b","message":%b}\0a\00
 text @332 {"test":%d}\0a\00
 text @336 {"ok":false,"diagnostics":[\00
@@ -7362,8 +7429,8 @@ text @582 {"ok":false,"code":"S505"}\0a\00
 text @583 {"ok":false,"code":"S401"}\0a\00
 text @584 {"ok":false,"code":"S507"}\0a\00
 text @585 {"ok":false,"code":"S508"}\0a\00
-text @586 0.2.0-preview.35-dev\0a\00
-text @587 Gyeol\200.2.0-preview.35-dev\20for\20Windows\20x64\0a\20\20gyeol\20--version\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20gyeol\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\20\20(ELF64\20System\20V\20AMD64)\0a\20\20gyeol\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20gyeol\20context\20--budget\202000\0a\20\20gyeol\20spec|capabilities|stdlib\20--json\0a\20\20gyeol\20examples\20--compact\0a\20\20gyeol\20rebuild-seed\20-o\20NEW\20[--target\20windows-x64|linux-x64]\0a\20\20gyeol\20rebuild-history\20-o\20NEW.exe\0a\20\20gyeol\20rebuild\20-o\20NEW\20[--target\20windows-x64|linux-x64]\20\20\20(from\20the\20compiler\20source\20root)\0a\20\20gyeol\20check\20--export\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20gyeol\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20build\20FILE\20-o\20NEW.exe\20[--timed]\20[--target\20TARGET]\0a\20\20gyeol\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20gyeol\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20gyeol\20extract|query\20FILE.gy\20[FILE.gy\20...]\20--function\20NAME|@ID\0a\20\20gyeol\20inspect\20FILE.gy\20[FILE.gy\20...]\20[--symbols]\20[--json]\0a\20\20gyeol\20check-many\20FILE.gy\20[FILE.gy\20...]\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20gyeol\20build-many\20[--timed]\20-o\20NEW.exe\20FILE.gy\20[FILE.gy\20...]\20[--target\20TARGET]\0a\20\20Many\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0a\20\20gyeol\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\20\20gyeol\20explain\20S305\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
+text @586 0.2.0-preview.36-dev\0a\00
+text @587 Gyeol\200.2.0-preview.36-dev\20for\20Windows\20x64\0agyeol\20COMMAND\0a\20\20--version|--help\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\0a\20\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\0a\20\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20images\20\20bare-x64,\20bare-arm64\20(AArch64),\20bare-rv64\20(RV64IM)\0a\20\20uefi-x64\20builds\20a\20PE32+\20EFI\20application.\0a\20\20Use\20.gy\20sources\20without\20--timed\20for\20bare\20and\20UEFI\20targets.\0a\20\20build\20and\20build-many\20default\20to\20the\20host.\20Use\20.exe\20for\20Windows\20programs.\0a\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF,\20Microsoft\20x64)\0a\20\20Match\20object,\20header\20and\20proof\20targets.\20The\20filename\20never\20selects\20the\20ABI.\0a\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20With\20main,\20inspect\20selects\20a\20program\20(host\20by\20default).\0a\20\20Without\20main,\20it\20selects\20an\20object\20(ELF64\20by\20default).\0a\20\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\0a\20\20rebuild|rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0aRun\20rebuild\20commands\20from\20native/.\20Choose\20a\20new\20output\20path\20for\20-o.\0aUse\20the\20seed\20for\20compiler\20rebuilds\20and\20the\20full\20compiler\20for\20user\20programs.\0aMany\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
 text @590 {"ok":true,"ir":{"version":1\00
 text @591 ,"functions":\00
 text @592 ,"blocks":\00
@@ -7436,7 +7503,14 @@ text @732 ,"dependencies":[\00
 text @743 ],"callers":[\00
 text @754 ],"impact":[\00
 text @765 ]}\0a\00
-text @766 {"ok":true,"schema":1,"target":"windows-x64","functions":[\00
+text @766 {"ok":true,"schema":1,"target":\00
+text inspect-elf "linux-x64","format":"ELF64","abi":"sysv-amd64"\00
+text inspect-coff "windows-x64","format":"COFF","abi":"ms-x64"\00
+text inspect-linux "linux-x64"\00
+text inspect-windows "windows-x64"\00
+text inspect-functions ,"functions":[\00
+text inspect-entry "entryOffset":\00
+text inspect-adapter ,"adapterBytes":\00
 text @845 ],"structs":[\00
 text @851 ,"payloadBytes":\00
 text @852 ,"fields":[\00

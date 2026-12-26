@@ -179,7 +179,7 @@ fn link_section(id:i64,base:i64)->i64 {
 // in application inlining. Finish publication under the same policy.
 fn record_leaf(base:i64,start:i64,end:i64,writes:i64)->i64 {
     let ty:i64 = get(base+2);
-    if (ty == OBJ_VEC || ty == 6) && end-start <= 129 && kernel_policy() > 0 && borrow_leaf() {
+    if (ty == OBJ_VEC || ty == OBJ_PACKED_VEC) && end-start <= 129 && kernel_policy() > 0 && borrow_leaf() {
         _ = put(base+12,-1-writes);
         _ = put(C_WANT_OPTIMIZE,1);
     }
@@ -277,6 +277,8 @@ fn module_contract(id:i64)->i64 {
     _ = put(row+OBJ_JUMPS,get(C_LIMIT_BRANCHES));
     _ = put(row+OBJ_SIMD,get(C_CONTRACT_SIMD));
     _ = put(row+OBJ_MASK,get(C_CONTRACT_FLAGS));
+    _ = put(row+OBJ_DECL_STACK,get(C_LIMIT_STACK));
+    _ = put(row+OBJ_DECL_EFFECTS,get(C_ALLOW_HEAP) | (get(C_ALLOW_CALLS) << 1) | (get(C_ALLOW_SPILL) << 2));
     if kind() == 64 { return fail_at(357,here()); }
     return contract;
 }
@@ -302,7 +304,7 @@ fn module_kernel(id:i64)->i64 {
         if !export_fields(row) { return fail_at(323,get(base+15)); }
         if ranges != 0 { return fail_at(353,at); }
     } else {
-        if ty != OBJ_VEC && ty != 6 && (ty != OBJ_REG || (count != 2 && get(row+SP_STYLE) != SP_RESULT)) { return fail_at(320,at); }
+        if ty != OBJ_VEC && ty != OBJ_PACKED_VEC && (ty != OBJ_REG || (count != 2 && get(row+SP_STYLE) != SP_RESULT)) { return fail_at(320,at); }
         var i:i64 = 0;
         while i < count {
             if get(formal(base,i)+1) != ty { return fail_at(320,get(formal(base,i))); }
@@ -422,7 +424,8 @@ fn module_sections()->i64 {
     while i < n {
         let id:i64 = export_id(i);
         if object_output() {
-            if !obj_identifier(get(signature(id))) { return fail_at(351,get(signature(id))); }
+            let named:i64 = check_export_name(get(signature(id)));
+            if named < 0 { return named; }
             if !export_fields(obj_meta(id)) { return fail_at(323,get(signature(id)+15)); }
         }
         let lowered:i64 = lower_section(id);
@@ -448,6 +451,7 @@ fn module_sections()->i64 {
         if object_output() && !coff && !obj_check_symbol(id,table+(i+1)*24,strings) { return fail_at(352,get(signature(id))); }
         let proof:i64 = obj_verify(id);
         if proof < 0 { return proof; }
+        if object_output() && !link_check(id) { return fail_at(352,get(signature(id))); }
         i = i+1;
     }
     let private_at:i64 = obj_at();
