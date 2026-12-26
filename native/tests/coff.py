@@ -65,17 +65,19 @@ def validate_coff(raw, report, header, reference=None):
     cursor, previous = names+4, code[4]
     end = exports[-1]['offset']+exports[-1]['proof']['bytes']
     entries = []
-    signatures = dict(re.findall(r'(?m)^\w+ (\w+)\(([^)]*)\);$', header))
+    signatures = {k: (args, link) for k, args, link in
+                  re.findall(r'(?m)^\w+ (\w+)\(([^)]*)\) gyeol_link\((\w+)\);$', header)}
+    assert len(signatures) == count
     for i, f in enumerate(exports):
         name, offset, section, ty, storage, extra = read('8sIHHBB', sym+18*(i+2))
         assert (section, ty, storage, extra) == (1, 32, 2, 0)
-        key = f['symbol'].encode('ascii')
-        if len(key) <= 8:
-            assert name == key.ljust(8, b'\0')
-        else:
-            assert unpack_from('<II', name) == (0, cursor-names)
-            assert raw[cursor:cursor+len(key)+1] == key+b'\0'
-            cursor += len(key)+1
+        args, link = signatures[f['symbol']]
+        assert link == f['linkSymbol'] and link.startswith('gyeol_v1_w') and link.endswith('_'+f['symbol'])
+        assert '#define '+f['symbol']+' '+link+'\n' in header
+        key = link.encode('ascii')
+        assert unpack_from('<II', name) == (0, cursor-names)
+        assert raw[cursor:cursor+len(key)+1] == key+b'\0'
+        cursor += len(key)+1
         leaf = bytes.fromhex(f['hex'])
         base, start = f['offset'], f['entryOffset']
         assert 0 <= base-previous < 16 and base < start and base%16 == 0
@@ -88,18 +90,20 @@ def validate_coff(raw, report, header, reference=None):
         end = start+f['adapterBytes']
         assert read('III', table[4]+12*i) == (offset, end-code[4], 0)
         adapter = raw[start:end]
-        args = signatures[f['symbol']].split(',')
-        if args[0].startswith('__m128i '):
-            setup = ['f30f6f01', 'f30f6f0a', 'f3410f6f10', 'f3410f6f19']
-        else:
-            setup = ['4889cf', '4889d6', '4c89c2', '4c89c9']
-        prefix = start_code+bytes.fromhex(''.join(setup[:len(args)]))+b'\xe8'
+        types = [arg.split()[0] for arg in args.split(',')]
+        assert 1 <= len(types) <= 4
+        assert set(types) <= {'int64_t','uint32_t','uint8_t','size_t','__m128i'}
+        loads = ('f30f6f01', 'f30f6f0a', 'f3410f6f10', 'f3410f6f19')
+        moves = ('4889cf', '4889d6', '4c89c2', '4c89c9')
+        setup = ''.join((loads if ty == '__m128i' else moves)[j] for j,ty in enumerate(types))
+        prefix = start_code+bytes.fromhex(setup)+b'\xe8'
         assert adapter.startswith(prefix) and adapter[len(prefix)+4:] == end_code
         call_end = start+len(prefix)+4
         assert call_end+read('i', call_end-4)[0] == base
         if reference:
             expected = reference['exports'][i]
             fields = {k:v for k,v in f.items() if k not in ('entryOffset','adapterBytes','offset')}
+            fields['linkSymbol'] = link.replace('gyeol_v1_w','gyeol_v1_s',1)
             assert dict(fields, offset=expected['offset']) == expected
         entries.append((adapter, leaf))
     assert cursor == len(raw) and 0 <= unwind[4]-end < 4
@@ -258,6 +262,8 @@ def regression(work):
     assert s.count(point) == 1
     faults = ['0','20','56','124','132','section_word(80)+4','section_word(120)+4',
               'section_word(124)+8','table+36','table+44','table+48',
+              # ABI, result, first formal, contract, leaf checksum and source name.
+              *['get(obj_meta(export_id(0))+OBJ_SYMBOL)+'+str(k) for k in (9,10,11,15,32,49)],
               'coff_entry(export_id(0))+2','coff_entry(export_id(0))+9',
               'coff_entry(export_id(0))+19','coff_entry(export_id(0))+28',
               'coff_entry(export_id(0))+48','code_range(export_id(0)).limit',

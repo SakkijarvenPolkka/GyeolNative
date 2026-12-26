@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import sys,json
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import root
-from exports import validate_elf
+from exports import changed_contract, validate_elf
 import kernel_expr as k
 
 double=(root/'examples/pcm_double.gy').read_text('ascii')
@@ -33,8 +33,8 @@ def cases():
     obj=build(module,'object')
     validate_elf(obj,report,pcm=verified)
     entry=report['exports'][0]
-    check(build(unverified(module),'object')==obj,report)
-    check(build(unverified(module),'header')==build(module,'header'),report)
+    check(changed_contract(build(unverified(module),'object'),obj),report)
+    check(changed_contract(build(unverified(module),'header'),build(module,'header')),report)
     check(entry['spec']['sample']==saturation,entry)
     check(entry['proof']['bytes']<=160 and entry['proof']['loops']==2,entry)
     check(entry['proof']==report['exports'][-1]['proof'],entry)

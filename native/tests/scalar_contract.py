@@ -5,7 +5,7 @@ from random import Random
 from tempfile import TemporaryDirectory
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import cc, root, host, invoke, suffix, copy_compiler, ModuleBuilder
-from exports import validate_elf
+from exports import changed_contract, validate_elf
 
 checks=0
 def check(ok,why):
@@ -90,7 +90,9 @@ def affine(source):
     body=bytes.fromhex(f['hex'])
     check(len(body)<=11 and body[-1]==195,f)
     bare=source.split('\n',1)[1]
-    check(compile_one(bare,'object')==obj,'spec changed emitted bytes')
+    check(changed_contract(compile_one(bare,'object'),obj),'spec changed more than the contract field')
+    poly=source.replace('result:', 'proof:poly result:')
+    check(changed_contract(compile_one(poly,'object'),obj),'proof mode must change only the contract field')
     check(compile_one(bare,'proof')['exports'][0]['arithmetic']=='unverified',bare)
     check(compile_one(source.replace('let product','let unused = bias + value; let product'),'object')==obj,'dead let')
     head=compile_one(source,'header')
@@ -375,7 +377,7 @@ fn main(a:i64,b:i64)->i64 {return distance(a,b);}
         return source.replace('fn distance',header+'fn distance')
     compile_one(limits+source,'object','S357')
     combined=constrained(limits)
-    check(compile_one(combined,'object')==obj,'adding machine limits changed the symbol')
+    check(changed_contract(compile_one(combined,'object'),obj),'machine limits must change only the contract field')
     check(compile_one(combined,'proof')['exports'][0]['proof']['maxInstructions']==16,combined)
     header=compile_one(source,'header')
     check(b'distance' in header and b'GYEOL_DEBUG' in header,header)
@@ -409,7 +411,7 @@ fn main(a:i64,b:i64)->i64 {return distance(a,b);}
     pcm=(root/'examples/pcm_double.gy').read_text('ascii')
     simple=pcm.split('@machine_contract')[0]+'fn pcm_double'+pcm.split('fn pcm_double')[1]
     plain=compile_one(simple,'object')
-    check(plain==compile_one(pcm,'object'),simple)
+    check(changed_contract(plain,compile_one(pcm,'object')),simple)
     validate_elf(plain,compile_one(simple,'proof'),pcm={'pcm_double'})
     failure=compile_one(simple.replace('mul(s,2)','mul(s,1)'),'proof','S324')['contractFailure']
     check(failure['reason']=='spec_mismatch',failure)
@@ -434,7 +436,7 @@ def selections():
         for x in (0,-1,4294967263,4294967360,8589934592):
             check(invoke([code,str(x)],work,2).stderr.startswith(b'R008 '),x)
     plain=source.replace('max_instructions: 8','')
-    check(compile_one(plain,'object')==compile_one(source,'object'),'budget changed bytes')
+    check(changed_contract(compile_one(plain,'object'),compile_one(source,'object')),'instruction budget changed code')
     for field in ['max_instructions: 8 max_instructions: 8','max_instructions: true',
                   'max_instructions: -1','max_instructions2: 7','max_instxuctions: 7']:
         compile_one(source.replace('max_instructions: 8',field),'proof','S323')

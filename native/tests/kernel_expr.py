@@ -5,7 +5,7 @@ from random import Random
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import root,cc,suffix,invoke
-from exports import validate_elf
+from exports import changed_contract, validate_elf
 
 serial=0
 checks=0
@@ -95,7 +95,7 @@ def maps():
     check(max(int(x).bit_length() for x in entry['spec']['inputMasks']['16'])==16,entry)
     check(entry['spec']['inputMasks']['16']==[(1<<i)|(1<<(i|3)) for i in range(16)],entry)
     plain='\n'.join(line for line in source.splitlines() if not line.startswith('@spec'))+'\n'
-    check(compile_one(plain,'object')==data,entry)
+    check(changed_contract(compile_one(plain,'object'),data),entry)
     check(compile_one(plain)['exports'][0]['arithmetic']=='unverified',entry)
     # Changed names, a dead definition, inlining and CSE must not change .text.
     for s in [source.replace('premultiply_rgba8','other_name').replace('data','raw'),

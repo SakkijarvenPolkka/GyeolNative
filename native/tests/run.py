@@ -42,9 +42,18 @@ def main():
             if not target.exists():
                 subprocess.run([ROOT/'build/gyeol.exe',command[0],'-o',target,*command[1:]],
                                cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
-    tests=['targets','runtime_deps','raw','freestanding','efi_pages','foreign','isolated' if WIN else 'isolated_linux','spec','diagnostics','assist','review',
-           'kernels','kernel_expr','pcm','contracts','exports','coff','unified','contract_flow','scalar_contract','arithmetic','spec_mutations','services','binary','reproduction','builders','textindex','residency','scale','pages',
-           'records','record_values','language16','scalar_arrays','floats','practical','ir','loops','state_layout','gir','frontend','origins','selfhost','bits','owners','lifetimes','call_effects','modules','syntax','query','transactions','packages']
+    tests=[
+        'targets','runtime_deps','raw','freestanding','efi_pages','foreign','isolated' if WIN else 'isolated_linux',
+        'spec','diagnostics','diagnostic_guidance','assist','review','kernels','kernel_expr',
+        'pcm','contracts','exports','identifier_collisions','export_link_guard','coff','coff_formals',
+        'unified','contract_flow','scalar_contract','arithmetic','spec_mutations','spec_shift_diagnostics','services',
+        'binary','reproduction','builders','textindex','residency','scale','pages',
+        'records','record_values','struct_layout','os_layout','language16','scalar_arrays','floats',
+        'f64_scalar_codegen','f64_equivalence','f64_scans','practical','ir','loops','state_layout',
+        'gir','frontend','origins','selfhost','bits','owners','lifetimes',
+        'call_effects','modules','syntax','else_if_chain','branch_order','query','inspect_targets',
+        'transactions','packages',
+    ]
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')
     execute('comparison-core','bootstrap/seed.py')

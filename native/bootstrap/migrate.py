@@ -157,25 +157,6 @@ def contracts(header):
     return header[:s.m[min(blocks.values())[0]].start()] + text + header[s.m[max(blocks.values())[1]].end():]
 
 
-def branch_blocks(text):
-    s = Tokens(text)
-    t = s.t
-    ends = {}
-    for i in reversed(range(len(t)-2)):
-        if t[i] != 'if':
-            continue
-        last = s.end[t.index('{', i+1)]
-        if t[last+1:last+2] == ['else']:
-            if t[last+2] == 'if':
-                s.after(last+1, ' {')
-                last = ends[last+2]
-                s.after(last, ' }')
-            else:
-                last = s.end[last+2]
-        ends[i] = last
-    return s.result()
-
-
 def body(source, result, owners, used):
     s = Tokens(source)
     t = s.t
@@ -261,7 +242,7 @@ def body(source, result, owners, used):
         statement(i, b, env, outer)
 
     walk(1, len(t)-1, owners, True)
-    return branch_blocks(s.result())
+    return s.result()
 
 
 def convert(source, index, meta, declared, used):

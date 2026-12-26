@@ -80,20 +80,63 @@ fn sum_words(n:i64,fast:bool)->i64 {
     return x64_pc();
 }
 
-// Sum in source order, beginning with +0.0. No reassociation, no reads
-// from empty arrays. RAX is the base of a checked immutable snapshot.
+// A single dependency chain preserves every rounding step, including
+// addition to +0.0. Only the pointer update and branch are shared.
+fn add_f64_terms(count:i64)->i64 {
+    var i:i64 = 0;
+    while i < count {
+        _ = x64_lane(242,88,0,0,8+8*i); // addsd xmm0,[rax+8+8*i]
+        i = i+1;
+    }
+    return pc();
+}
 fn sum_f64(n:i64)->i64 {
     _ = x64_ext(102,0,239,192);
-    if n > 0 {
-        _ = x64_movabs(10,n);
+    var width:i64 = 1;
+    if n >= 2 && fast_pass() { width = 4; }
+    var tail:i64 = n;
+    if n >= 2*width {
+        _ = x64_movabs(10,n/width);
         let top:i64 = pc();
-        _ = x64_ext(242,0,88,64);
-        _ = x64_byte(8);
-        _ = integer_imm(IR_ADD,0,8);
+        _ = add_f64_terms(width);
+        _ = integer_imm(IR_ADD,0,8*width);
         _ = integer_imm(IR_SUB,10,1);
         _ = fix(x64_branch(5),top);
+        tail = n % width;
     }
+    _ = add_f64_terms(tail);
     return f64_result();
+}
+
+// MOVUPD/CMPEQPD handle unaligned pairs. MOVSD from memory zeros the
+// high lane, so CMPEQSD on the odd tail leaves the second mask bit clear.
+// Ordered equality rejects NaNs and treats the two signed zeros equally.
+fn find_f64_mask(prefix:i64)->i64 {
+    _ = x64_lane(prefix,16,0,0,8);
+    _ = x64_ext(prefix,0,194,193);
+    _ = x64_byte(0);
+    return x64_ext(102,0,80,200); // movmskpd ecx,xmm0
+}
+fn find_f64(n:i64)->i64 {
+    _ = x64_ext(102,73,110,202); // movq xmm1,r10
+    _ = x64_ext(102,0,20,201);   // unpcklpd xmm1,xmm1
+    _ = x64_literal(11,0);
+    let top:i64 = pc();
+    _ = find_f64_mask(102);
+    _ = x64_rr(133,1,1);
+    let found:i64 = x64_branch(5);
+    _ = integer_imm(IR_ADD,0,16);
+    _ = integer_imm(IR_ADD,11,2);
+    _ = x64_alu(7,11,n-1);
+    _ = fix(x64_branch(12),top);
+    if n % 2 != 0 { _ = find_f64_mask(242); }
+    _ = x64_literal(0,-1);
+    _ = x64_rr(133,1,1);
+    let empty:i64 = x64_branch(4);
+    _ = fix(found,pc());
+    _ = x64_ext(0,0,188,193); // bsf eax,ecx, lowest matching lane
+    _ = x64_rr(1,0,11);
+    return fix(empty,pc());
 }
 
 // Search uses the same equality as a scalar expression. A byte comparison
@@ -103,6 +146,7 @@ fn sum_f64(n:i64)->i64 {
 fn find_scalar(ty:i64, level:i64)->i64 {
     let n:i64 = array_words(ty);
     if n == 0 { return x64_movabs(0,-1); }
+    if n >= 2 && element_type(ty) == K_F64 && fast_pass() { return find_f64(n); }
     let offset:i64 = K_FRAME_TEMP_BASE+8*level;
     _ = x64_mem(137,0,4,offset);
     _ = x64_literal(11,0);

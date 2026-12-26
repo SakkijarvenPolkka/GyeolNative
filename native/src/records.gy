@@ -1,8 +1,8 @@
-// Source-level, nominal, by-value records. 128 rows of 56 words start
-// at 1085000. The first eight cells are name token, field count, payload
-// words, absolute name offset, name length, end token, module and flags.
-// Each following triple holds a field token, its static type and word slot.
-// Payloads contain only integers, booleans and immutable string references.
+// Value records use word slots after a length header. Layout-only rows
+// share field names and spans but use byte offsets and a nonzero alignment.
+// The first eight cells hold name token, count, extent, name position,
+// name length, end token, a reserved cell and alignment. Each field triple
+// holds its token, type and slot. See read_struct in source.gy.
 
 fn aggregate_words(ty:i64)->i64 {
     if record_array(ty) { return record_count(ty) * record_stride(ty); }
@@ -12,20 +12,65 @@ fn aggregate_words(ty:i64)->i64 {
     return -1;
 }
 
+// sizeof, alignof and offsetof read the checked declaration. They never
+// evaluate an operand or dereference a pointer, even on bare targets.
+fn layout_op(key:i64)->bool {
+    return key == KEY_sizeof || key == KEY_alignof || key == KEY_offsetof;
+}
+fn layout_value(key:i64)->i64 {
+    _ = advance();
+    if !take(40) { return missing(); }
+    let name:i64 = here();
+    if !take(1) { return fail_at(370,name); }
+    let ty:i64 = nominal(name);
+    if ty == 0 || get(row(ty)+7) == 0 { return fail_at(370,name); }
+    let base:i64 = row(ty);
+    var n:i64 = get(base+2);
+    if key == KEY_alignof { n = get(base+7); }
+    if key == KEY_offsetof {
+        if !take(44) { return missing(); }
+        let at:i64 = named_member(base);
+        if at < 0 { return at; }
+        n = get(at+2);
+    }
+    if !take(41) { return missing(); }
+    return n;
+}
+
 // Predeclare layouts, including those in later explicitly supplied files.
+// A layout constant temporarily links the previous pending name. Resolve
+// just these initializers once all rows exist, without rescanning bodies.
 fn read_layouts()->i64 {
     if get(C_SCAN_DECLS) == 0 { return 0; }
     var depth:i64 = 0;
+    var pending:i64 = 0;
     while kind() != 0 {
         if depth == 0 && (word_is(here(),103) || word_is(here(),129)) && tk(here() + 1) == 1 {
             var status:i64 = 0;
-            if word_is(here(),129) { status = read_constant(true); } else { status = read_struct(); }
+            if word_is(here(),103) { status = read_struct(); }
+            else {
+                let keyword:i64 = here();
+                if tk(keyword+2) == 61 && layout_op(obj_key(keyword+3)) && tk(keyword+4) == 40 {
+                    while kind() != 59 && kind() != 0 { _ = advance(); }
+                    status = finish_constant(keyword,keyword+1,1,pending);
+                    pending = keyword+1;
+                } else { status = read_constant(true); }
+            }
             if status < 0 { return status; }
         } else {
             if kind() == 123 { depth = depth + 1; }
             if kind() == 125 { depth = depth - 1; }
             _ = advance();
         }
+    }
+    while pending != 0 {
+        let name:i64 = pending;
+        pending = constant_value(name);
+        _ = put(C_TOKEN_CURSOR,name+2);
+        let value:i64 = layout_value(obj_key(here()));
+        if value < 0 { return value; }
+        if !take(59) { return missing(); }
+        _ = put(auxiliary(name),value);
     }
     return put(C_TOKEN_CURSOR, 0);
 }
@@ -42,8 +87,11 @@ fn another_function()->bool {
 fn resolve_member(ty:i64)->i64 {
     let dot:i64 = here();
     if ty < K_NOMINAL_BASE || ty >= K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return fail_at(329, dot); }
-    let base:i64 = row(ty);
     _ = advance();
+    return named_member(row(ty));
+}
+
+fn named_member(base:i64)->i64 {
     let name:i64 = here();
     if !take(1) { return missing(); }
     var i:i64 = 0;
@@ -96,6 +144,7 @@ fn edit_field(ty:i64, level:i64, owner_site:i64, table:bool)->i64 {
 
 fn construct(name:i64, level:i64, ty:i64)->i64 {
     let base:i64 = row(ty);
+    if get(base+7) != 0 { return fail_at(370,name); }
     let size:i64 = get(base + 2);
     let count:i64 = get(base + 1);
     let out:i64 = reserve_array(size, name);

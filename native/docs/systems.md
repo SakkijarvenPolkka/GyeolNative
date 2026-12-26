@@ -5,6 +5,13 @@ when checking the source and again when building it. The build machine
 can run Windows x64 or Linux x64. There is no cross assembler or linker
 to install.
 
+For `build` and `build-many`, the host is the default target.
+`check --export`, `object`, `header` and `proof` select a
+[caller ABI](kernel-abi.md#choose-the-caller-abi) instead. They support
+only `linux-x64` (the ELF64 default) and `windows-x64` (COFF).
+AArch64 and RV64IM are flat-image targets. They have no hosted compiler,
+OS executable or relocatable object output here.
+
 [Library calls and native callbacks](foreign.md) use the two hosted
 x64 targets. Firmware and flat images do not use the hosted loader.
 
@@ -59,6 +66,7 @@ d=examples/device
 ./build/samples
 "$cc" check-many "$d/samples.gy" "$d/raw.gy" --json --target bare-x64
 "$cc" build-many -o build/samples.bin "$d/samples.gy" "$d/raw.gy" --target bare-x64
+"$cc" check "$d/efi.gy" --json --target uefi-x64
 "$cc" build "$d/efi.gy" -o build/BOOTX64.EFI --target uefi-x64
 ~~~
 
@@ -67,6 +75,37 @@ takes a writable pointer and a signed length, mutates that many aligned
 u16 elements and returns the sum. A pointer carries no length. The
 caller has to supply a valid extent. Use the same two source files with
 `bare-arm64` or `bare-rv64` for the corresponding calling convention.
+
+### Checking an external memory layout
+
+Use an `@layout` declaration for a fixed prefix supplied by a device or
+firmware. A layout describes bytes. It has no allocation or length header.
+Only the raw storage widths `u8`, `u16`, `u32` and `i64` are supported.
+
+~~~gy
+struct Header @layout(16,8) { tag:u8, flags:u16, length:u32, next:i64 }
+const lengthOffset=offsetof(Header,length);
+
+@unsafe fn read_length(base:i64,available:i64)->i64 {
+    if base==0 || base%alignof(Header)!=0 || available<sizeof(Header) { return -1; }
+    return ptr(*u32,base+lengthOffset)[0];
+}
+~~~
+
+Here the compiler places the fields at bytes 0, 2, 4 and 8. Every field
+starts at a multiple of its width. The largest width determines alignment
+and the final size includes tail padding. A field may use `@offset(N)` to
+skip unused space, with the same alignment and declaration order checks.
+The pair in `@layout(16,8)` asserts the calculated size and alignment.
+Omit it to infer both and run `inspect FILE --json` to see the byte counts
+under `structs`. The [layout tests](../tests/struct_layout.py) also
+exercise fields in a later source file and validate the generated code.
+
+All three queries produce integer constants. Ordinary value records keep
+their existing word slots and constructors. Layouts cannot be constructed
+or passed by value. The caller must still supply live, readable memory
+with a valid extent and the correct byte order. The compiler cannot check
+that a manually chosen pointer type matches a particular field.
 
 ### Taking pages after ExitBootServices in QEMU
 
@@ -83,7 +122,9 @@ bytes, including the stack argument for `GetMemoryMap`.
 
 After success, the [allocator](../examples/device/pages.gy) needs only
 the immutable map, its byte length, the firmware stride and a separate
-zero-initialized cursor word. Keep one cursor per map on a single CPU.
+zero-initialized cursor word. Its layout checks a 40-byte descriptor prefix.
+A firmware stride of 48 or 64 bytes still steps over the extra bytes.
+Keep one cursor per map on a single CPU.
 It scans for the next nonzero 4 KiB frame in ascending physical order,
 using only `EfiConventionalMemory` without the runtime flag. Reserved
 ranges win even on overlap. Zero signals exhaustion or malformed input.
@@ -111,20 +152,34 @@ independent calculation for that boot's final map.
 
 ### Booting the two QEMU virt examples
 
-Use a single CPU with 128 MiB. In these examples the addresses are board
-configuration in the entry files. Neither the program compiler nor
-the shared algorithm assumes a particular RAM base, UART or power device.
+From `native/` on Linux, use one CPU with 128 MiB. The entry files
+choose the RAM addresses, UART and shutdown mechanism for each board.
+Build the images on either host. Only the boot commands need the
+corresponding QEMU system emulator.
 
 ~~~sh
+cc=./build/gyeol-linux-x64
+d=examples/device
+"$cc" check-many "$d/samples.gy" "$d/virt-rv64.gy" --json --target bare-rv64
 "$cc" build-many -o build/rv.bin "$d/samples.gy" "$d/virt-rv64.gy" --target bare-rv64
 qemu-system-riscv64 -machine virt -m 128M -bios none -nographic \
   -monitor none -serial stdio -net none \
   -device loader,file=build/rv.bin,addr=0x80000000,cpu-num=0,force-raw=on
 
+"$cc" check-many "$d/samples.gy" "$d/virt-arm64.gy" --json --target bare-arm64
 "$cc" build-many -o build/arm.bin "$d/samples.gy" "$d/virt-arm64.gy" --target bare-arm64
 qemu-system-aarch64 -machine virt -cpu cortex-a57 -m 128M -nographic \
   -monitor none -serial stdio -net none \
   -device loader,file=build/arm.bin,addr=0x40200000,cpu-num=0,force-raw=on
+~~~
+
+On Windows, build the images from `native` in PowerShell.
+
+~~~powershell
+.\build\gyeol.exe check-many examples\device\samples.gy examples\device\virt-rv64.gy --json --target bare-rv64
+.\build\gyeol.exe build-many -o build\rv.bin examples\device\samples.gy examples\device\virt-rv64.gy --target bare-rv64
+.\build\gyeol.exe check-many examples\device\samples.gy examples\device\virt-arm64.gy --json --target bare-arm64
+.\build\gyeol.exe build-many -o build\arm.bin examples\device\samples.gy examples\device\virt-arm64.gy --target bare-arm64
 ~~~
 
 Each example transmits the single byte 42 (`*`) and a newline, then

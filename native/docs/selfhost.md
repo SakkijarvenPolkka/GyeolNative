@@ -1,9 +1,49 @@
 # Building Gyeol from a Gyeol seed
 
-Run from `native/` on x86-64 Windows or Linux. The portable archive
-contains a compiler, a smaller seed and the source texts. The source-only
-archive needs one trusted executable for its platform. Verify the release
-checksum before running it. Every output path must be new.
+Run from `native/` on Windows or Linux x86-64. The compiler reads its
+source inputs from the working directory. Verify the platform archive
+against the release checksum before running its binaries. Each output
+path must be new. If a Linux extractor drops execute permissions, run
+`chmod +x build/gyeol-linux-x64 build/gyeol-seed-linux-x64` in the
+extracted platform archive.
+
+* A **platform archive** includes the full compiler, a smaller seed and
+  the source texts. Use the full compiler for `check` and `build`.
+  The seed shares the host command menu but only compiles the compiler
+  subset. Using it on an application can produce `S507`.
+* A **checkout or source archive** supplies text inputs. Start with
+  one trusted full compiler or seed for the host. The optional tools
+  archive and Python cannot replace that first executable.
+
+## From source only
+
+For a fresh source tree, set `$trusted` to the absolute path of the
+matching platform archive’s `native` directory. Run the commands below
+in the **source tree’s** `native` directory. These examples start with
+one seed and create the full compiler at the path used by the guides.
+
+~~~powershell
+if (-not (Test-Path .\build)) { New-Item -ItemType Directory -Path .\build }
+& "$trusted\build\gyeol-seed.exe" rebuild -o build\stage.exe
+.\build\stage.exe rebuild -o build\gyeol.exe
+.\build\gyeol.exe --version
+~~~
+
+~~~sh
+mkdir -p build
+"$trusted/build/gyeol-seed-linux-x64" rebuild -o build/stage
+./build/stage rebuild -o build/gyeol-linux-x64
+./build/gyeol-linux-x64 --version
+~~~
+
+If your trusted executable is already the full compiler, a single
+`rebuild` from that same working directory writes the optimized compiler.
+Use `-o build\gyeol.exe` on Windows or `-o build/gyeol-linux-x64` on Linux.
+To compare against a released binary, use unmodified sources from the
+same release and the same target. For a different source version, see
+[the transition procedure](#release-transition-policy).
+
+The next two sections assume a platform archive with both executables.
 
 ## From the smaller seed
 
@@ -29,9 +69,11 @@ cmp optimized again
 ~~~
 
 The shell launches each program. Only the comparisons use shell utilities.
-The first comparison checks the seed fixed point. The middle stage executes
-the optimizing compiler built with the seed's simple stack code generator.
-The next two outputs use the optimizer and must match the release compiler.
+The first comparison checks that the seed reproduces itself. The new
+seed builds `stage` with a simple stack code generator. The resulting
+`stage` is a full compiler. It runs the optimizer to produce `optimized`,
+which then produces `again`. Compare those two with the release compiler.
+The intermediate `stage` can differ from all three.
 The Windows checkpoint tool has a separate source and retains its own
 version number. The full compiler on either host can produce the tool with `rebuild-history`. Only Windows runs that executable.
 
@@ -65,9 +107,14 @@ Use a native first seed to build the other target's self-compiled seed.
   document the other rebuild inputs. Edit the `.gya` texts directly.
   The host reads these inputs from fixed paths. It validates manifest
   entries before opening files.
-* [The program source](../host/program.gya) holds the shared CLI text and
-  startup instructions. [Services](../host/services.gya) declare imports,
-  strings, workspace symbols and entry points. The assembler constructs
+* [The program source](../host/program.gya) holds the shared JSON data,
+  context guide, diagnostic messages and startup instructions. The
+  [Linux](../host/linux.gya) and [Windows](../host/windows.gya) hosts
+  carry their own `--help` strings. After a banner or command change,
+  check the complete output on each host, including the final line.
+  Linux writes a byte count and Windows reads a terminated string.
+* [Services](../host/services.gya) declare imports, strings, workspace
+  symbols and entry points. The assembler constructs
   both application profiles for each OS during a rebuild. Operating system
   APIs remain platform dependencies. [History](../host/history.gya) is a
   separate Windows program.
@@ -127,11 +174,12 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
-Both released Preview 34 executables can build Preview 35 directly.
-The first full build and the first seed build already reproduce
-themselves. Compare each with one more generation, then compare the
-optimized result of the seed path with the full build. Set `old` to
-the absolute path of the extracted Preview 34 `native` directory
+For Preview 36, the released Preview 35 full compiler can run
+`rebuild` directly and the released Preview 35 seed can run
+`rebuild-seed` directly. Each of these first outputs reproduces itself.
+Compare each with one more generation, then compare the optimized result
+of the seed path with the full build. Set `old` to
+the absolute path of the extracted Preview 35 `native` directory
 and run in the new `native` directory.
 
 ~~~sh
@@ -153,7 +201,33 @@ it with `Get-FileHash`. The earlier
 [Preview 22 to 23 transition](https://github.com/SakkijarvenPolkka/GyeolNative/blob/1b73f447f4d29d5f5871a40c43310dfcf8f78ce2/native/docs/selfhost.md#release-transition-policy)
 is documented with its original sources.
 
-[The transition job](https://github.com/SakkijarvenPolkka/GyeolNative/blob/native-next/.github/workflows/native-linux.yml)
-runs the native chain before any optional Python checks. [The source
+[The Preview 36 workflow](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.36-dev/.github/workflows/native-linux.yml)
+runs the native chain before optional Python checks. The [source
 sensitivity tests](../tests/selfhost.py) change host instructions, sources
 and manifest entries and require real changes or explicit failures.
+
+### Verification records
+
+[The Preview 36 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.36-dev)
+lists the exact source revision and native CI runs. The attached
+[verification report](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.36-dev/verification.json)
+records each host separately. A host may skip link traversal cases if it
+cannot create symbolic links. Keep the local and CI counts separate.
+
+#### Previous transition
+
+Both CI runs passed for commit
+[`4b78fde9`](https://github.com/SakkijarvenPolkka/GyeolNative/commit/4b78fde9c973de0f4245a8c14fa0305a56d142eb).
+The table compares the regression totals from `tests/run.py`.
+
+| Record | Linux x64 | Windows x64 |
+| --- | ---: | ---: |
+| [Run 67 · 51870285896](https://github.com/SakkijarvenPolkka/GyeolNative/actions/runs/51870285896) on `preview35-native` | 16,387 | 16,472 |
+| [Run 68 · 51871191996](https://github.com/SakkijarvenPolkka/GyeolNative/actions/runs/51871191996) on `native-next` | 16,387 | 16,472 |
+| [Local release checks](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.35-dev/verification.json) | 16,387 | 16,467 |
+
+The Windows difference is confined to `binary` (637 checks in CI,
+632 locally). [The link tests](https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.35-dev/native/tests/binary.py#L66-L78)
+skip five checks when Windows denies symbolic-link creation with
+`WinError 1314`. That condition was reproduced locally. The original
+release log records the count but does not record the exception.

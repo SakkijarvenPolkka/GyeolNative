@@ -44,8 +44,9 @@ fn main()->i64 {
   value path. A unit function may fall through. Forward calls use the
   declared signature. Omission is diagnosed as S333.
 * Terminate simple statements and assembly instructions with semicolons.
-  Newlines are whitespace. Use commas between list elements. Put a nested
-  condition inside an else block. Use the `0x` prefix for hexadecimal.
+  Newlines are whitespace. Use commas between list elements and the `0x`
+  prefix for hexadecimal. Use `else if` for another condition and `else` for
+  the optional final block.
 * Use `=` for assignment. To update an indexed value, bind a key with
   effects first. In `let k=f(); a[k]=a[k]+g();`, the call to `f` happens
   once. If the read fails, `g` never runs. If `g` shrinks the vector, the
@@ -64,12 +65,28 @@ fn main()->i64 {
 The [syntax tests](../tests/syntax.py) check rejected inputs, missing
 artifacts on failure, evaluation order, traps and array snapshots.
 Diagnostics point to the old spelling and suggest the corresponding
-update, declaration or block. `else { if ... }` chains are lowered
-iteratively when there is no other statement in the enclosing else.
-Genuine nested scopes retain their depth checks.
-The [catalog generator](../bootstrap/catalog.py) derives the embedded
-help and examples from [the catalog](language.json). Both the checked-in
-Gyeol assembly and the source archive are ready for a native rebuild.
+update, declaration or block.
+
+~~~gy
+fn main(x:i64)->i64 {
+    if x < 0 { return -1; }
+    else if x == 0 { return 0; }
+    else { return 1; }
+}
+~~~
+
+Each condition must be `bool`. Conditions run once in order until one is true.
+Only its block runs. If none are true, the optional `else` block runs.
+Names declared in one arm are local to it. A flat chain does not add
+lexical depth per condition. The compiler also handles `else { if ... }`
+iteratively when the wrapper contains only that conditional. Blocks with
+sibling statements retain their own scope and depth checks. See the
+[conditional tests](../tests/else_if_chain.py).
+
+The [catalog generator](../bootstrap/catalog.py) derives the JSON command
+lists, context guide and examples from [the catalog](language.json).
+Each [host supplies its own help text](selfhost.md#inputs-and-trust).
+The checked-in assembly and source archive are ready for a native rebuild.
 
 ## The upper language
 

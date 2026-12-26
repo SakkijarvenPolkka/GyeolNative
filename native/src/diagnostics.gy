@@ -1,20 +1,33 @@
 // Extra data is written only on the terminal error path. The reported
 // interval is half-open in physical UTF-8 bytes. No source text is emitted
 // except an ASCII identifier already accepted by the lexer.
-fn mismatch(at:i64, expected:i64, actual:i64, context:i64)->i64 {
+fn result_error(code:i64, at:i64, end:i64, expected:i64, detail:i64, context:i64)->i64 {
     var name:i64 = get(signature(get(C_ACTIVE_FN)));
     if context != 0 { name = context >>> 32; }
-    var end:i64 = token_end(at);
-    if here() > at { end = token_end(here() - 1); }
     _ = put(C_ERROR_WIDTH, token_end(name) - pos(name));
     _ = put(C_ERROR_NAME, pos(name));
     _ = put(C_EXPECTED_TYPE, expected);
-    _ = put(C_ACTUAL_TYPE, actual);
+    _ = put(C_ACTUAL_TYPE, detail);
     _ = put(C_ARG_NUMBER, context & 4294967295);
     _ = put(C_SPAN_START, local_offset(pos(at)));
     _ = put(C_SPAN_END, local_offset(end));
     _ = put(C_ERROR_FORM, 0);
-    return fail_at(305, at);
+    return fail_at(code, at);
+}
+
+fn mismatch(at:i64, expected:i64, actual:i64, context:i64)->i64 {
+    var end:i64 = token_end(at);
+    if here() > at { end = token_end(here() - 1); }
+    return result_error(305,at,end,expected,actual,context);
+}
+
+// Keep the function name as the source-map anchor. No expression was
+// supplied, so the detail word carries the closing brace's file offset
+// instead of an actual type. The caller decides what value to return.
+fn missing_return(base:i64)->i64 {
+    let name:i64 = get(base);
+    let close:i64 = get(base+23);
+    return result_error(309,name,token_end(name),get(base+2),local_offset(pos(close)),0);
 }
 
 // Count the complete argument list, including unparsed arguments. Nested
@@ -280,6 +293,20 @@ fn builtin_result(id:i64)->i64 {
     return -1;
 }
 
+// Only reached after unqualified call dispatch has failed. A known
+// intrinsic in the wrong context needs a use-site correction, not a
+// spelling suggestion. Do not resolve or substitute a declaration here.
+fn call_context_error(name:i64, statement:bool)->i64 {
+    let id:i64 = word_range(name,13,K_WORD_SQRT);
+    if id >= 0 && callable_builtin(id) {
+        let procedure:bool = builtin_result(id) == 0;
+        if procedure && !statement { return syntax_help(317,name,620); }
+        if !procedure && statement { return syntax_help(317,name,621); }
+    }
+    if statement && byte_builtin(name) != 0 { return syntax_help(317,name,621); }
+    return fail_at(306,name);
+}
+
 fn describe_name(token:i64, category:i64)->i64 {
     _ = put(C_ERROR_WIDTH, token_end(token) - pos(token));
     _ = put(C_ERROR_NAME, pos(token));
@@ -349,7 +376,7 @@ fn name_help(code:i64, token:i64)->i64 {
     i = 0;
     while i < get(C_STRUCT_COUNT) {
         let r:i64 = row(K_NOMINAL_BASE + i);
-        _ = suggest(token, get(r + 3), get(r + 4), K_NOMINAL_BASE + i);
+        if get(r+7) == 0 { _ = suggest(token,get(r+3),get(r+4),K_NOMINAL_BASE+i); }
         i = i + 1;
     }
     i = 13;

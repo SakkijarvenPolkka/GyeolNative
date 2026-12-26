@@ -1,0 +1,175 @@
+// Versioned external names for matching the C header to its object.
+// Keep the ABI and the ordered signature explicit. The two FNV-1a
+// checksums detect stale artifacts, not deliberate forgery. They exclude
+// file names, comments, source coordinates, alignment and other exports.
+const TXT_LINK_SYMBOL = 117;
+const TXT_LINK_PREFIX = 118;
+const TXT_MS_BIND = 119;
+const TXT_LINK_DECL = 120;
+const TXT_LINK_DEFINE = 121;
+const LINK_BASIS = -3750763034362895579;
+const LINK_PRIME = 1099511628211;
+
+// Feed full little-endian words from checked metadata. A change in
+// formatting, field order, source offsets or numeric radix is immaterial.
+fn link_word(state:i64,value:i64)->i64 {
+    var h:i64 = state;
+    var shift:i64 = 0;
+    while shift < 64 {
+        h = (h ^ ((value >>> shift) & 255))*LINK_PRIME;
+        shift = shift+8;
+    }
+    return h;
+}
+fn link_contract(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    var h:i64 = link_word(LINK_BASIS,get(row+OBJ_MASK));
+    h = link_word(h,get(row+OBJ_LIMIT));
+    h = link_word(h,get(row+OBJ_OP_LIMIT));
+    h = link_word(h,get(row+OBJ_JUMPS));
+    h = link_word(h,get(row+OBJ_SIMD));
+    h = link_word(h,get(row+OBJ_DECL_STACK));
+    h = link_word(h,get(row+OBJ_DECL_EFFECTS));
+    h = link_word(h,get(row+OBJ_MAP));
+    let ranges:i64 = get(row+OBJ_RANGES);
+    h = link_word(h,ranges);
+    var i:i64 = 0;
+    while i < get(signature(id)+1) {
+        if (ranges & (1 << i)) != 0 {
+            h = link_word(h,get(row+OBJ_RANGE_LOW+i));
+            h = link_word(h,get(row+OBJ_RANGE_HIGH+i));
+        }
+        i = i+1;
+    }
+    if get(row+SP_TOKEN) == 0 { return link_word(h,0); }
+    h = link_word(h,get(row+SP_STYLE));
+    var lanes:i64 = 1;
+    if get(row+SP_STYLE) == SP_RESULT {
+        if polynomial(row) { h = link_word(h,1); }
+        else { h = link_word(h,0); }
+    } else {
+        h = link_word(h,get(row+SP_SHAPE));
+        h = link_word(h,get(row+SP_MAX_BITS));
+        lanes = km_lanes(get(row+SP_SHAPE));
+    }
+    var lane:i64 = 0;
+    while lane < lanes {
+        let count:i64 = sp_count(get(row+SP_FIELDS+lane));
+        h = link_word(h,count);
+        i = 0;
+        while i < count {
+            let term:i64 = sp_term(sp_program(row,lane),i);
+            h = link_word(h,term);
+            if term == SP_WIDE_LITERAL { h = link_word(h,get(sp_literal_cell(row,i))); }
+            i = i+1;
+        }
+        lane = lane+1;
+    }
+    return h;
+}
+fn link_leaf(id:i64)->i64 {
+    let code:CodeRange = code_range(id);
+    var h:i64 = LINK_BASIS;
+    var p:i64 = code.leaf;
+    while p < code.limit {
+        h = (h ^ section_byte(p))*LINK_PRIME;
+        p = p+1;
+    }
+    return h;
+}
+// One letter per result and formal. The scalar profile distinguishes
+// signed i64 from u32 even though both have the same internal type ID.
+fn link_type(id:i64,ty:i64)->i64 {
+    if ty == OBJ_REG {
+        if get(obj_meta(id)+SP_STYLE) == SP_RESULT { return 105; } // i64
+        return 117; // u32
+    }
+    if ty == OBJ_VEC { return 118; } // u16x8 or [i64;8]
+    if ty == OBJ_PACKED_VEC { return 100; } // [i64;2]
+    if ty == K_MUT_BYTES { return 112; } // pointer
+    if ty == K_BYTE_COUNT { return 110; } // count
+    if ty == K_BYTE_STATUS { return 98; } // buffer status
+    return -1;
+}
+fn link_hex(value:i64)->i64 {
+    var shift:i64 = 60;
+    while shift >= 0 {
+        _ = obj_hex_digit((value >>> shift) & 15);
+        shift = shift-4;
+    }
+    return obj_b(95);
+}
+fn link_name(id:i64)->i64 {
+    let base:i64 = signature(id);
+    let f:FunctionInfo = function_info(id);
+    _ = put(obj_meta(id)+OBJ_SYMBOL,obj_at());
+    _ = image_text(TXT_LINK_PREFIX);
+    if coff_output() { _ = obj_b(119); } else { _ = obj_b(115); }
+    _ = obj_b(link_type(id,f.result));
+    var i:i64 = 0;
+    while i < f.arity {
+        _ = obj_b(link_type(id,get(formal(base,i)+1)));
+        i = i+1;
+    }
+    _ = obj_b(95);
+    _ = link_hex(link_contract(id));
+    _ = link_hex(link_leaf(id));
+    _ = obj_name(id);
+    return obj_b(0);
+}
+// gyeol_v1_ + ABI + result + arguments + _ + two 16-hex fields
+// with separators + source name. The terminator is additional.
+fn link_size(id:i64)->i64 {
+    let f:FunctionInfo = function_info(id);
+    return 46+f.arity+token_end(f.name)-pos(f.name);
+}
+fn link_check_hex(at:i64,expected:i64)->bool {
+    var v:i64 = 0;
+    var i:i64 = 0;
+    while i < 16 {
+        let ch:i64 = section_byte(at+i);
+        var digit:i64 = ch-48;
+        if ch >= 97 && ch <= 102 { digit = ch-87; }
+        else { if digit < 0 || digit > 9 { return false; } }
+        v = (v << 4) | digit;
+        i = i+1;
+    }
+    return v == expected && section_byte(at+16) == 95;
+}
+// Check the serialized spelling after decoding the leaf, so a damaged
+// instruction still reports its precise machine or arithmetic failure.
+fn link_check(id:i64)->bool {
+    let at:i64 = get(obj_meta(id)+OBJ_SYMBOL);
+    let end:i64 = at+link_size(id);
+    if at < 0 || end >= obj_at() || section_byte(end) != 0 { return false; }
+    if section_word(at) != 0x6f657967 || section_word(at+4) != 0x31765f6c || section_byte(at+8) != 95 { return false; }
+    var abi:i64 = 115;
+    if coff_output() { abi = 119; }
+    let f:FunctionInfo = function_info(id);
+    if section_byte(at+9) != abi || section_byte(at+10) != link_type(id,f.result) { return false; }
+    var i:i64 = 0;
+    while i < f.arity {
+        if section_byte(at+11+i) != link_type(id,get(formal(signature(id),i)+1)) { return false; }
+        i = i+1;
+    }
+    let sep:i64 = at+11+f.arity;
+    if section_byte(sep) != 95 || !link_check_hex(sep+1,link_contract(id)) || !link_check_hex(sep+18,link_leaf(id)) { return false; }
+    var p:i64 = pos(f.name);
+    var k:i64 = sep+35;
+    while k < end {
+        if section_byte(k) != peek(p) { return false; }
+        k = k+1;
+        p = p+1;
+    }
+    return p == token_end(f.name);
+}
+// Both textual outputs quote the name that actually passed readback.
+fn link_reference(id:i64)->i64 {
+    var p:i64 = get(obj_meta(id)+OBJ_SYMBOL);
+    let end:i64 = p+link_size(id);
+    while p < end {
+        if obj_b(section_byte(p)) < 0 { return -1; }
+        p = p+1;
+    }
+    return 0;
+}

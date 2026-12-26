@@ -8,7 +8,10 @@ fn literal(negative: bool, destination: i64) -> i64 {
     if negative { origin = origin-1; }
     let status: i64 = read_integer(negative);
     if status < 0 { return status; }
-    let n: i64 = get(C_PARSED_INTEGER);
+    return integer_literal(origin,get(C_PARSED_INTEGER),destination);
+}
+
+fn integer_literal(origin:i64,n:i64,destination:i64)->i64 {
     _ = ir_constant(origin,n,1);
     if ir_capture() { return 1; }
     if destination == 0 && (n == 0 || n == 1) {
@@ -17,6 +20,12 @@ fn literal(negative: bool, destination: i64) -> i64 {
         _ = x64_movabs(10*destination,n);
     }
     return 1;
+}
+
+fn layout_literal(name:i64,key:i64)->i64 {
+    let value:i64 = layout_value(key);
+    if value < 0 { return value; }
+    return integer_literal(name,value,0);
 }
 
 fn local_read(destination: i64) -> i64 {
@@ -70,7 +79,7 @@ fn string_call(name: i64, level: i64) -> i64 {
     while id <= 15 && !keyword_at(pos(name), token_end(name), id) {
         id = id + 1;
     }
-    if id > 15 { return fail_at(306, name); }
+    if id > 15 { return call_context_error(name,false); }
     var arity:i64 = 1;
     if id == 15 { arity = 2; }
     _ = put(C_TOKEN_CURSOR, name + 2);
@@ -190,6 +199,7 @@ fn call_expression(level: i64) -> i64 {
         let nominal_type:i64 = nominal(name);
         if nominal_type != 0 { return construct(name, level, nominal_type); }
         let raw:i64 = obj_key(name);
+        if layout_op(raw) { return layout_literal(name,raw); }
         if raw == KEY_ptr || raw == KEY_addr || raw == KEY_asm { return raw_call(name,level,raw); }
         let utility:i64 = utility_id(name);
         if get(C_SYSTEM_TARGET) != 0 && utility != 23 && utility != 24 { return fail_at(362,name); }
@@ -236,7 +246,9 @@ fn call_expression(level: i64) -> i64 {
     var i: i64 = 0;
     let recur:bool = get(C_TAIL_ENABLED) != 0 && get(C_ACTIVE_FN) == target;
     let guarded:bool = get(fn_data+15) != 0 && get(obj_meta(target)+SP_STYLE) == SP_RESULT && get(obj_meta(target)+OBJ_RANGES) != 0;
-    let direct: bool = get(C_SYSTEM_TARGET) == 0 && !guarded && !recur && expanded == 0 && count <= 4 && simple_arguments(here());
+    let inline_real:bool = expanded != 0 && get(expanded+2) == K_F64;
+    let direct:bool = get(C_SYSTEM_TARGET) == 0 && !guarded && !recur &&
+                      (expanded == 0 || inline_real) && count <= 4 && simple_arguments(here());
     if kind() != 41 {
         var more: bool = true;
         while more {
@@ -304,6 +316,15 @@ fn call_expression(level: i64) -> i64 {
     var result:i64 = get(fn_data+2);
     if result == K_BYTE_STATUS { result = 1; }
     _ = ir_call(name,target,args,result);
+    if inline_real {
+        var homes:i64 = level;
+        if direct { homes = F64_ARG_REGS; }
+        _ = f64_emit(get(expanded+3),homes,0);
+        _ = f64_finish(name);
+        if pc() < 0 { return fail_at(405,name); }
+        _ = ir_note(5,1);
+        return result;
+    }
     if expanded != 0 {
         _ = put(C_IR_COUNT,0);
         let root:i64 = inline_replay(InlineSite(expanded,0,level,name));
@@ -351,9 +372,14 @@ fn atom(level: i64) -> i64 {
     if ir_capture() {
         if kind() == 1 {
             if tk(token+1) == 40 {
+                let key:i64 = obj_key(token);
+                if layout_op(key) && find_function(token) < 0 && nominal(token) == 0 {
+                    return layout_literal(token,key);
+                }
                 let id:i64 = utility_id(token);
-                if (id == 23 || id == 24) && builtin_call(token,id) {
-                    return utility_call(token,level,id);
+                if id == 23 || id == 24 {
+                    if builtin_call(token,id) { return utility_call(token,level,id); }
+                    return syntax_help(350,token,625);
                 }
                 return fail_at(350,token);
             }
@@ -461,6 +487,14 @@ fn right_value(prio: i64, level: i64) -> i64 {
 fn expression(minimum: i64, level: i64) -> i64 {
     if level > 64 { return fail_at(402, here()); }
     let start: i64 = here();
+    let base:i64 = get(C_IR_COUNT);
+    if get(C_IR_MODE) == 2 && get(ir_metrics(get(C_ACTIVE_FN))+IR_F64_PEAK) != 0 {
+        let real:i64 = f64_replay(start,level);
+        if real != 0 {
+            if pc() < 0 { return fail_at(405,start); }
+            return real;
+        }
+    }
     var ty: i64 = postfix(level);
     if ty < 0 { return ty; }
     _ = ir_result(start,ty);
@@ -502,7 +536,10 @@ fn expression(minimum: i64, level: i64) -> i64 {
             if ty != IR_I64 || !replay_binary(op_site,-1,op) {
                 var rhs:i64 = 0;
                 if ir_capture() {
-                    if !sc_operator(op) { return fail_at(350,op_site); }
+                    if !sc_operator(op) {
+                        if lane_shift(op) { return sp_shift_error(obj_meta(get(C_ACTIVE_FN)),350,op_site,op); }
+                        return fail_at(350,op_site);
+                    }
                     rhs = expression(prio+1,level+1);
                 } else { rhs = right_value(prio,level); }
                 if rhs < 0 { return rhs; }
@@ -513,5 +550,6 @@ fn expression(minimum: i64, level: i64) -> i64 {
         }
         if !ir_capture() && pc() < 0 { return fail_at(405, start); }
     }
+    if (ty == K_F64 || ty == 2) && get(C_IR_MODE) == 1 { _ = f64_plan(start,base,ty); }
     return ty;
 }

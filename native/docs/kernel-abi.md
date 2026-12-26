@@ -1,9 +1,9 @@
 # Freestanding x86-64 contracts
 
-A single Gyeol compiler writes either System V AMD64 ELF64 or Microsoft
-x64 COFF. Both objects contain the same verified leaf instructions.
-The compiler also generates a matching C/C++ header and a JSON proof.
-Compiling or consuming Gyeol source requires no external compiler.
+The Windows and Linux x64 compilers both write System V AMD64 ELF64
+and Microsoft x64 COFF objects. Both objects contain the same verified
+leaf instructions. Gyeol also generates a matching C/C++ header and
+JSON proof. Producing these files requires no external compiler.
 
 ## Choose the caller ABI
 
@@ -13,11 +13,73 @@ Compiling or consuming Gyeol source requires no external compiler.
 | Microsoft x64 | `--target windows-x64` | COFF `.obj` | Windows adapter calling that leaf |
 
 Use the same option for `check --export`, `object`, `header` and `proof`.
-The output filename has no effect on the ABI. [Build and link a Windows
-example](#call-a-gyeol-function-from-windows). Keep each object
-with the header from the same target. An ordinary `build` still produces
-a program for the selected host. [Importing a library](foreign.md) uses
-a separate foreign function interface.
+The output filename has no effect on the ABI. Keep each object with
+its own header and proof from the same source and compiler. On Preview 35,
+a linker can resolve a mismatched pair and pass arguments in the wrong
+registers. The new [link names](#match-a-header-to-an-object) detect
+that mismatch for calls through generated headers. Check `format` and
+`abi` in the JSON report before linking.
+
+An ordinary `build` defaults to an executable for the host.
+[Flat images and EFI](systems.md) use separate entry conventions.
+The three flat targets and `uefi-x64` do not support `object`, `header`
+or `proof`.
+[Importing a library](foreign.md) uses a separate foreign function interface.
+
+## Export a System V object
+
+Run these commands from `native` in a Linux platform archive. The same
+arguments work with `.\build\gyeol.exe` on Windows. Use fresh names.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" check --export examples/affine.gy --json --target linux-x64
+"$cc" object examples/affine.gy -o build/affine-sysv.o --target linux-x64
+"$cc" header examples/affine.gy -o build/affine-sysv.h --target linux-x64
+"$cc" proof examples/affine.gy -o build/affine-sysv.json --target linux-x64
+~~~
+
+The report identifies `ELF64` and `sysv-amd64`. Omitting `--target`
+from all four commands produces the same artifacts on either host.
+`exports[0].offset` points to the first byte of `affine` in the object.
+For a module without `main`, [inspect the matching object](editing.md#inspect-an-object-or-a-program)
+to compare its byte intervals with the proof.
+
+## Match a header to an object
+
+When upgrading from Preview 35, regenerate the header, object and proof
+from the same checked source and target. Recompile each C or C++ caller
+against the new header before relinking. The source call
+`affine(12, 3, 5)` still returns `41`. Linking that caller to a different
+two-argument `affine` now leaves an unresolved external symbol. Inspect
+`exports[].linkSymbol` in each proof to identify the missing entry.
+
+* `symbol` is the source name. `linkSymbol` is the only external spelling
+  of that entry. GCC and Clang use an assembly label on the declaration.
+  Native MSVC uses a preprocessor alias. The reference survives optimized
+  calls and function pointers. `GYEOL_DEBUG` independently enables range
+  checks on the profiles that declare them.
+* The versioned spelling includes the caller ABI, return type, one type
+  per argument in order, checksums of the checked contract and leaf
+  bytes, and the source name. Each checksum is 64-bit FNV-1a. These
+  detect accidental mismatches. They can collide and provide no
+  authentication of modified files. The compiler checks the spelling
+  in the serialized object before writing the header or proof.
+* Contract identity includes the declared machine fields, input ranges,
+  layout, proof mode and parsed formulas. Whitespace, comments, parameter
+  names, integer radix, field order and positions of unrelated exports
+  do not contribute. A different valid implementation can change the
+  leaf bytes and require a new header.
+* The calling conventions, adapter instructions, leaf bytes and unwind
+  records are unchanged. The external names changed. Preview 35 and
+  earlier objects lack the new name, and new objects supply no unguarded
+  alias. Mixing generations fails in either direction for referenced
+  entries. A previously linked program keeps its old behavior. Direct
+  bindings must use the exact `linkSymbol` and matching signature.
+  Longer names count toward the existing artifact workspace limit.
+
+[The export tests](../tests/export_link_guard.py) compare the generated
+declarations, symbol tables and proofs for both ABIs.
 
 ## Call a Gyeol function from Windows
 
@@ -50,10 +112,11 @@ cl.exe /nologo /O2 /std:c11 build\caller.c build\affine.obj /Fobuild\caller.obj 
 ~~~
 
 The program prints `41`. Only the caller needs a C toolchain.
-Use the same target option on all commands. The default and explicit
-`--target linux-x64` select System V ELF64, even for a name ending in
-`.obj`. The kernels archive pairs each Windows object with its own
-header and proof under `win64/`. The root contains the ELF equivalents.
+The report identifies `COFF` and `ms-x64`. The public Windows symbol
+starts at `exports[0].entryOffset`. Its adapter calls the verified body
+at `exports[0].offset`. The kernels archive pairs each Windows object
+with its header and proof under `win64/`. The root contains the ELF
+equivalents.
 
 ## Memory contract
 
@@ -111,8 +174,15 @@ Use one .gy module for the caller and contracted functions. The compiler
 checks the entire source before selecting exports. The application needs
 a main function. The object, header and proof commands require at least
 one contracted symbol and exclude ordinary helpers and the entry point.
-Use nonreserved ASCII C names for exports. The gyeol_ prefix is reserved
-for header helpers. An explicit `@machine_contract` for export must
+Use nonreserved ASCII C names for exports. The `gyeol_` prefix belongs
+to header helpers. Names supplied by `<stdint.h>` and `<stddef.h>` can
+conflict with declarations in the generated header. Windows exports also
+reject the exact names `min` and `max` with S351. A caller that includes
+`<windows.h>` after the header could otherwise invoke a macro instead of
+the verified function. Use a project prefix such as `image_min`. Ordinary
+Gyeol functions and System V exports can still use either name.
+
+An explicit `@machine_contract` for export must
 include `target: x86_64` and `max_bytes`. Its stack and branch limits
 default to zero. With `@spec` alone the compiler still decodes the
 leaf and checks the selected scalar or slice profile. The proof
@@ -248,8 +318,8 @@ A slice accepts `@spec` alone or followed by `@machine_contract`.
 The [BMP filter](../examples/bmp.gy) specifies the weighted color
 formula and preservation of the fourth channel independently of the
 shuffle, multiply and packing operations in its implementation. When
-a machine contract remains, removing the reference leaves the code
-and header of a successful export unchanged.
+a machine contract remains, removing the reference preserves the leaf
+instructions and changes the contract checksum in the link name.
 
 ~~~text
 @spec { layout: rgba8 rgb: div(add(mul(c,a),127),255) alpha: a }

@@ -1,7 +1,7 @@
 """Freestanding contract, ELF and decoder tests. No external compiler."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import json, struct, sys
+import json, re, struct, sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from variants import copy_compiler,root,cc,host,suffix,invoke
 
@@ -10,6 +10,11 @@ def check(ok,why):
     global count
     if not ok: raise AssertionError(why)
     count+=1
+
+def changed_contract(old,new):
+    """The contract field alone may change in a header or an entire ELF."""
+    tag=rb'(gyeol_v1_[ws][iuvdpnb]{2,5}_)[0-9a-f]{16}(?=_[0-9a-f]{16}_[a-zA-Z])'
+    return old!=new and re.sub(tag,rb'\1',old)==re.sub(tag,rb'\1',new)
 
 def validate_elf(data,report,verified=frozenset(),*,pcm=frozenset(),lanes=None,results=None):
     """Parse ELF independently and bind reports by symbol, offset and length."""
@@ -35,7 +40,9 @@ def validate_elf(data,report,verified=frozenset(),*,pcm=frozenset(),lanes=None,r
     prev=sh[1][4]
     for i,f in enumerate(exports,1):
         key,info,other,index,value,size=struct.unpack_from('<IBBHQQ',syms,i*24)
-        check((info,other,index)==(18,0,1) and name(strings,key)==f['symbol'],f)
+        link=f['linkSymbol']
+        check(link.startswith('gyeol_v1_s') and link.endswith('_'+f['symbol']),f)
+        check((info,other,index)==(18,0,1) and name(strings,key)==link,f)
         start=sh[1][4]+value
         check(start==f['offset'] and start%16==0 and prev<=start<start+size<=sh[1][4]+sh[1][5],f)
         check(data[prev:start]==b'\x90'*(start-prev) and data[start:start+size].hex()==f['hex'],f)
@@ -99,8 +106,8 @@ if __name__=='__main__':
     mutant=leaf.replace('fn premul(','fn altered(').replace('psrlw xmm4, 8','psrlw xmm4, 9')
     scalar='@machine_contract {target:x86_64 max_bytes:8 range0: 0 1024}\nfn a(x:u32,y:u32)->u32 {kernel u32 {return sub_sat(x,y);}}\n'
     # Each of the first four names shared a 31-bit lookup value with a
-    # reserved spelling. Keep accepted symbols unchanged through the ELF,
-    # C header and proof. Also exercise partial and proper prefixes.
+    # reserved spelling. Preserve source names in the header and proof,
+    # and as the suffix of each link symbol. Also exercise prefixes.
     legal=('filter_zrcfyk','pixel_uaiiwv','copy_qtefyk','set_jmgqll',
            'au','auto_filter','gyeol','gyeolx','uint64_tone','consteval1')
     named=''.join(leaf.replace('fn premul(', 'fn '+name+'(') for name in legal)
@@ -110,7 +117,7 @@ if __name__=='__main__':
     declarations=artifact(named,'header').decode()
     for name in legal: check(' '+name+'(' in declarations,name)
     for name in ('and_eq','auto','bitand','and','GYEOL_DEBUG','size_t',
-                 'INT64_MAX','UINT64_MAX','gyeol_','gyeol_ok','a__b','_hidden'):
+                 'INT64_MAX','UINT64_MAX','gyeol_','gyeol_ok','gyeol_link','gyeol_v1_affine','a__b','_hidden'):
         artifact(leaf.replace('fn premul(', 'fn '+name+'('),err='S351')
     combined=leaf+mutant+row+scalar
     report=json.loads(artifact(combined,'proof'))
@@ -118,7 +125,8 @@ if __name__=='__main__':
     validate_elf(obj,report,{"premultiply_rgba8"})
     check(obj==artifact(combined),'deterministic ELF')
     hdr=artifact(combined,'header').decode()
-    check('int GYEOL_SYSV premultiply_rgba8(uint8_t *data, size_t byte_len);' in hdr,hdr)
+    link=report['exports'][2]['linkSymbol']
+    check('int GYEOL_SYSV premultiply_rgba8(uint8_t *data, size_t byte_len) gyeol_link('+link+');' in hdr,hdr)
     check('gyeol_valid_premul' in hdr and 'gyeol_checked_a' in hdr and '#ifdef GYEOL_DEBUG' in hdr,hdr)
     leaf1,bad,buffer,number=report['exports']
     check(leaf1['proof']==bad['proof'] and leaf1['proof']['bytes']==27 and leaf1['proof']['instructions']==7,leaf1)
@@ -269,6 +277,9 @@ if __name__=='__main__':
     body+='    if budget == 413 { _ = obj_put(section_word(40)+96,1); }\n'
     body+='    if budget == 414 { _ = obj_put(16,4063234); }\n'
     body+='    if budget == 415 { _ = obj_put(symbols+48,1); }\n'
+    # Corrupt just the resolved spelling, leaving the symbol record intact.
+    for budget,offset in enumerate((9,10,11,14,31,48),416):
+        body+='    if budget == %d { let p:i64 = get(obj_meta(export_id(0))+OBJ_SYMBOL)+%d; _ = obj_put(p,section_word(p)^1); }\n'%(budget,offset)
     file.write_bytes(buf.replace(tag,body).encode('ascii'))
     # Hide the whole translation trace, summary and liveness while the
     # structural decoder runs. It must recover the facts on its own.
@@ -312,4 +323,7 @@ if __name__=='__main__':
     artifact(row.replace('max_bytes: 320','max_bytes: 411'),err='S352',compiler=variant)
     for v in range(412,416):
         artifact(row.replace('max_bytes: 320','max_bytes: '+str(v)),err='S352',compiler=variant)
-    print(json.dumps(dict(passed=count,target=host,damagedInstructions=len(changes),damagedSymbols=1,damagedLayouts=4)))
+    for v in range(416,422):
+        for verb in ('object','header','proof'):
+            artifact(row.replace('max_bytes: 320','max_bytes: '+str(v)),verb,'S352',variant)
+    print(json.dumps(dict(passed=count,target=host,damagedInstructions=len(changes),damagedSymbols=7,damagedLayouts=4)))

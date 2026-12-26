@@ -44,7 +44,7 @@ with TemporaryDirectory(prefix='syntax-',dir=root/'build') as folder:
         ('fn main()->unit{print(1)}','S201'),
         ('fn main()->unit{for i in 0..3{break}}','S303'),
         ('fn main()->unit{while true{continue}}','S303'),
-        ('fn main()->unit{if true{}else if false{}}','S201'),
+        ('fn main()->unit{if true{}else false{}}','S201'),
         ('fn main(x,y:i64)->unit{}','S201'),
         ('fn main(x:i64,)->unit{}','S201'),
         ('struct P{x,y:i64}fn main()->unit{}','S201'),
@@ -98,7 +98,7 @@ with TemporaryDirectory(prefix='syntax-',dir=root/'build') as folder:
         ('var x=42;x-=1;','-=','S201','original operator'),
         ('map m:str,i64;m["결"]+=1;','+=','S312','map_get_or'),
         ('var xs=[1];xs[0]*=4;','*=','S312','index once'),
-        ('if true {} else if false {}','if','S201','else { if'),
+        ('if true {} else false {}','false','S201','if condition'),
         ('map m:str;',';','S201','map m:str,i64'),
         ('let x=1\nprint(x);','print','S201','semicolon')]:
         raw='// 🌱\nfn main()->unit{'+statement+'}'
