@@ -80,7 +80,7 @@ fn gir_cr(p:i64,limit:i64)->bool {
 fn gir_advance(first:i64,count:i64,limit:i64)->i64 {
     var p:i64 = first;
     var remaining:i64 = count;
-    if p < 0 || remaining < 0 || remaining > limit-p { return -1; }
+    if p < 0 || p > limit || remaining < 0 || remaining > limit-p { return -1; }
     while remaining > 0 {
         if p >= limit { return -1; }
         if gir_cr(p,limit) { p = p+1; }
@@ -104,7 +104,15 @@ fn gir_bits(p:i64,width:i64)->i64 {
 // modules still begin with a normal function record.
 const G_LINK_MARK = 0x4b4e494c;
 const G_LINK_HEAD = 16;
-const G_TEXT_PREFIX = 20;
+// "gir1\nlink " followed by at most nineteen decimal digits and LF.
+// The temporary prefix is compacted before publishing.
+const G_TEXT_PREFIX = 30;
+fn gir_link_end(records:i64,declarations:i64,limit:i64)->i64 {
+    if records <= 0 || declarations <= 0 || !link_u32(records) || !link_u32(declarations) { return -1; }
+    let end:i64 = arena_end(G_LINK_HEAD,records,1,limit);
+    if end < 0 || declarations != limit-end { return -1; }
+    return end;
+}
 fn gir_entry(format:i64)->i64 {
     var limit:i64 = source_bytes();
     if get(C_UNIT_COUNT) > 1 {
@@ -120,15 +128,16 @@ fn gir_entry(format:i64)->i64 {
         if limit <= G_LINK_HEAD { return fault(343,4); }
         let records:i64 = gir_bits(8,4);
         let declarations:i64 = gir_bits(12,4);
-        if records == 0 || declarations == 0 || G_LINK_HEAD+records+declarations != limit {
-            return fault(343,8);
-        }
-        _ = put(C_GIR_INPUT_END,G_LINK_HEAD+records);
+        let split:i64 = gir_link_end(records,declarations,limit);
+        // The final function ends in a complete G_END word. Validate
+        // the split before any binary bytes reach the declaration lexer.
+        if split < 0 || records < 8 || gir_bits(split-8,8) != G_END { return fault(343,8); }
+        _ = put(C_GIR_INPUT_END,split);
         return G_LINK_HEAD;
     }
     _ = put(C_H_IN,4);
     let key:i64 = hs_skip();
-    if key+4 >= limit || ascii_key(key,key+4) != KEY_link || peek(key+4) > 32 { return 4; }
+    if key < 0 || key >= limit-4 || ascii_key(key,key+4) != KEY_link || peek(key+4) > 32 { return 4; }
     _ = put(C_H_IN,key+4);
     let count:i64 = hs_natural(limit);
     var at:i64 = get(C_H_IN);
@@ -181,7 +190,7 @@ fn gir_word(tag:i64)->i64 {
     var num:i64 = 0;
     if get(C_STREAM_FORMAT) == 2 {
         let p:i64 = get(C_H_IN);
-        if p+8 > get(C_GIR_BOUND) { return gir_reject(343); }
+        if !arena_fits(p,1,8,get(C_GIR_BOUND)) { return gir_reject(343); }
         num = gir_bits(p,8);
         _ = put(C_H_IN,p+8);
         if tag != G_NUMBER && gir_spelling(tag,num) == 0 { return gir_reject(343); }
@@ -263,9 +272,7 @@ fn gir_finish()->i64 {
     var p:i64 = get(C_GIR_INPUT_END);
     if p == 0 || (mode != 1 && mode != 2) { return 0; }
     let stop:i64 = get(C_H_OUT);
-    if mode == 1 {
-        _ = hs_dword(8,stop-G_LINK_HEAD);
-    } else {
+    if mode == 2 {
         // Fill the minimal decimal count then slide the record stream
         // left over any unused header space, preserving its initial LF.
         _ = hs_seek(4);
@@ -273,7 +280,8 @@ fn gir_finish()->i64 {
         _ = image_ascii(KEY_link);
         _ = hs_b(32);
         _ = gir_digits(G_TEXT_PREFIX+1-stop);
-        let end:i64 = get(C_H_OUT)+stop-G_TEXT_PREFIX;
+        let end:i64 = arena_end(get(C_H_OUT),stop-G_TEXT_PREFIX,1,stop);
+        if end < 0 { return hs_fail(); }
         var i:i64 = G_TEXT_PREFIX;
         while i < stop {
             if hs_i(output_at(i)) < 0 { return hs_fail(); }
@@ -287,7 +295,12 @@ fn gir_finish()->i64 {
         if hs_b(peek(p)) < 0 { return hs_fail(); }
         p = p+1;
     }
-    if mode == 1 { _ = hs_dword(12,get(C_H_OUT)-stop); }
+    if mode == 1 {
+        let size:i64 = get(C_H_OUT);
+        let records:i64 = stop-G_LINK_HEAD;
+        if gir_link_end(records,size-stop,size) != stop { return hs_fail(); }
+        if hs_dword(8,records) < 0 || hs_dword(12,size-stop) < 0 { return hs_fail(); }
+    }
     return 0;
 }
 

@@ -14,17 +14,27 @@ fn hs_push(reg:i64, pop:bool)->i64 {
     if pop { return hs_b(88+(reg & 7)); }
     return hs_b(80+(reg & 7));
 }
+// Stack displacements and SUB/ADD rsp,imm32 are signed, even though
+// the planner counts slots in i64. Check before multiplying or padding.
+fn x64_stack_end(first:i64,words:i64)->i64 {
+    if first%8 != 0 { return -1; }
+    return arena_end(first,words,8,2147483647);
+}
+fn x64_frame_size(bytes:i64,saved:i64)->i64 {
+    if saved < 0 || saved > 8 || x64_stack_end(bytes,0) < 0 { return -1; }
+    if bytes == 0 || (bytes+saved*8)%16 == 8 { return bytes; }
+    return x64_stack_end(bytes,1);
+}
 // The assembly reader supplies an ordered register list. Allocation supplies
 // a mask in register order. Both produce one frame row and one prologue.
 fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
     let id:i64 = get(C_H_FRAMES);
-    if get(C_H_OPEN) != 0 { return hs_fail(); }
-    // Only the compiler and runtime templates live in fixed sections.
-    // A GIR image emits one row per physical frame in its own section.
-    if get(C_STREAM_FORMAT) == 0 && id >= N_H_UNWIND-1 { return hs_fail(); }
+    if get(C_H_OPEN) != 0 || mask < 0 || mask > 65535 || ordered < 0 || ordered > 8 { return hs_fail(); }
+    // Frame metadata grows independently of the image. The writer checks
+    // the actual byte extent of each template and its unwind directory.
     if mask == 0 && bytes == 0 { return 0; }
     let slot:i64 = hs_frame_row(id);
-    _ = put(slot,hs_addr());
+    if slot < 0 || put(slot,hs_addr()) != hs_addr() { return hs_fail(); }
     var used:i64 = 0;
     var n:i64 = 0;
     var remaining:i64 = mask;
@@ -43,10 +53,9 @@ fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
         _ = hs_push(r,false);
         n = n+1;
     }
-    var size:i64 = bytes;
+    let size:i64 = x64_frame_size(bytes,n);
+    if size < 0 { return hs_fail(); }
     if size > 0 {
-        if (size+n*8)%16 != 8 { size = size+8; }
-        if size > 3968 && get(C_STREAM_FORMAT) == 0 { return hs_fail(); }
         if size >= 4096 {
             // A guard page cannot be skipped. Keep RSP and the register
             // arguments (including the incoming R10 vector) intact until
@@ -59,7 +68,10 @@ fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
             _ = x64_rr(137,0,4);
             _ = x64_rr(41,0,11);
             _ = x64_alu(7,0,size-4096);
-            _ = x64_patch(x64_branch(6),probe);
+            // The backward target is already known on both passes. Patch
+            // the active host/GIR image, including when built by the seed.
+            let branch:i64 = x64_branch(6);
+            if x64_image_patch(branch,probe,branch) < 0 { return hs_fail(); }
             _ = x64_address(KEY_ld,0,4,-size,true);
         }
         _ = x64_alu(5,4,size);
@@ -71,10 +83,11 @@ fn image_frame(mask:i64,bytes:i64,ordered:i64)->i64 {
 }
 fn hs_frame()->i64 {
     let name:i64 = hs_symbol();
-    let slots:i64 = hs_natural(492);
+    let slots:i64 = hs_natural(9223372036854775807);
     let n:i64 = hs_natural(8);
-    if hs_bind(name,hs_addr()) < 0 { return hs_fail(); }
-    return image_frame(0,32+slots*8,n);
+    let bytes:i64 = x64_stack_end(32,slots);
+    if bytes < 0 || hs_bind(name,hs_addr()) < 0 { return hs_fail(); }
+    return image_frame(0,bytes,n);
 }
 fn hs_close(returns:i64)->i64 {
     if get(C_H_OPEN) != 1 { return hs_fail(); }
@@ -95,6 +108,7 @@ fn hs_close(returns:i64)->i64 {
 }
 
 fn hs_unwind_item(row_id:i64)->i64 {
+    if row_id < 0 { return hs_fail(); }
     let size:i64 = get(row_id+3);
     let prolog:i64 = get(row_id+4);
     var count:i64 = get(row_id+2)+1;
@@ -145,6 +159,7 @@ fn hs_unwind(compiler:bool)->i64 {
     // The shared Gyeol word ABI pushes seven nonvolatile registers, then
     // reserves 1056 bytes. The following register moves do not affect unwind.
     let slot:i64 = hs_frame_row(id);
+    if slot < 0 { return hs_fail(); }
     _ = word_frame(slot);
     if hs_unwind_item(slot) < 0 { return hs_fail(); }
     return put(C_H_UW,get(slot+13));
@@ -167,6 +182,7 @@ fn word_frame(slot:i64)->i64 {
 // allocation used by the PE unwinder. No opaque instruction literals.
 fn hs_word_abi()->i64 {
     let row_id:i64 = hs_frame_row(get(C_H_FRAMES));
+    if row_id < 0 { return hs_fail(); }
     _ = word_frame(row_id);
     let start:i64 = hs_align(8);
     _ = hs_bind(hs_symbol(),hs_rdata(start));

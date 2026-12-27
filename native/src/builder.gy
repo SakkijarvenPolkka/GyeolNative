@@ -100,7 +100,7 @@ fn builder_call(name:i64, level:i64, op:i64)->i64 {
     if op == 10 { count = 3; }
     if kind() == 41 { return arity_error(name, count); }
     if op == 12 {
-        let text:i64 = checked_operand(3,level+1,(name << 32)+1);
+        let text:i64 = checked_argument(3,level+1,name,1);
         if text < 0 { return text; }
         _ = move_word(1,0,false);
     } else {
@@ -130,7 +130,7 @@ fn string_join(name:i64, level:i64)->i64 {
     _ = save_temp(level);
     _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, 1); }
-    let sep:i64 = checked_operand(3,level+1,(name << 32)+1);
+    let sep:i64 = checked_argument(3,level+1,name,1);
     if sep < 0 { return sep; }
     _ = save_temp(level+1);
     var count:i64 = 1;
@@ -141,9 +141,7 @@ fn string_join(name:i64, level:i64)->i64 {
         let item:i64 = expression(1, level + 3);
         if item < 0 { return item; }
         if item != 3 {
-            let bad:i64 = mismatch(start, 3, item, (name << 32)+ 1);
-            _ = put(C_ARG_NUMBER, count);
-            return bad;
+            return argument_mismatch(start,3,item,name,count);
         }
         _ = move_word(8,0,false);
         _ = move_word(1,temp_place(level),false);

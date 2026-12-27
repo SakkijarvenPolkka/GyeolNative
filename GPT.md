@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.37-dev · GPT
+# 결 / Gyeol 0.2.0-preview.38-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -47,7 +47,8 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. A helper may borrow the builder for the duration of a call. Copying, indexing or returning it is invalid. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.
 - The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Text storage grows in stable OS mappings. The two unsigned 32-bit lengths in a str allow up to 4294967295 UTF-8 bytes in a result (R012). Storage exhaustion raises R014.
 - Ordinary parameters and locals share the frame and code budgets. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the limit.
-- The combined source limit is 2147483646 bytes including one separator per file boundary. Source, token and line storage grow on demand. Null limits still depend on representations, memory and OS argument size. Native .gy symbol tables have 174763 function slots including the entry slot, and 4194305 file slots. Final code and unwind storage may fill first.
+- A signed 64-bit one-based EOF allows up to 9223372036854775806 input bytes, including physical BOMs and one separator per file boundary. Offsets, lines and byte columns are independent signed 64-bit values. A source needs contiguous address space. Token and line storage grow on demand. Null limits still depend on representations, memory and OS argument size. Native .gy symbol tables have 174763 function slots including the entry slot, and 4194305 file slots. Final code and unwind storage may fill first.
+- For ordinary .gy functions, limits.bodyBytes includes entry and return code and excludes alignment between functions. The Preview 37 layout covers up to 4 MiB of code with every function at most 64 KiB. Larger images grow on demand up to 1 GiB of code and 128 KiB per function. Code, data, constants and alignment share a 2 GiB address span. Verified kernel leaves retain a separate 64 KiB ceiling and all declared resource limits.
 - By-value arrays hold up to 2048 elements. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literals and constant tables share a paged read-only image within signed x86-64 displacement reach. Identical decoded literals share their record.
 - Declare struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Read p.x and use var for field writes. A checked collection element or mutable fixed array element supports field writes. Nominal types never convert implicitly.
 - Each by-value struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. Default offset is declaration index times eight. Padding is zeroed.
@@ -153,7 +154,7 @@ OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-r
 
 ~~~json
 {
-  "sourceBytes": 2147483646,
+  "sourceBytes": 9223372036854775806,
   "sourceFiles": 4194305,
   "tokensIncludingEOF": null,
   "functions": 174763,
@@ -166,8 +167,9 @@ OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-r
   "computedArrayWordsPerFrame": 4480,
   "expressionDepth": 64,
   "blockDepth": 48,
-  "bodyBytes": 65536,
-  "codeBytes": 4194304,
+  "bodyBytes": 131072,
+  "codeBytes": 1073741824,
+  "linkedImageBytes": 2147483648,
   "textBytes": 4294967295,
   "textArenaBytes": null,
   "commandLineArgs": 64,

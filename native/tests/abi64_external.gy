@@ -1,0 +1,39 @@
+// A byte layout, not a Gyeol value record. The first 64-bit slot carries unsigned bits.
+struct WirePair @layout {
+    tag:u8, first:i64, second:i64, flags:u32, index:u16, end:u8
+}
+
+// Metadata only. The two low words are equal. No storage is allocated for FarPair.
+struct FarPair @layout {
+    first:i64 @offset(2147483648), second:i64 @offset(6442450944),
+    fence:i64 @offset(9223372036854775792)
+}
+
+@machine_contract {target:x86_64 max_bytes:96}
+fn abi_sparse(a:i64,b:i64,c:i64)->i64 {
+    return (a & offsetof(FarPair,first)) ^ (b & offsetof(FarPair,second)) ^ (c & offsetof(FarPair,fence));
+}
+
+@spec {range0:0 10 result:add(x0,1)}
+fn app_labs(x:i64)->i64 { return x+1; }
+
+@machine_contract {target:x86_64 max_bytes:96}
+fn abi_mix(a:i64,b:i64,c:i64)->i64 { return (a & ~b) ^ c; }
+
+@unsafe fn main()->unit {
+    let data=stdin_bytes();
+    if array_len(data)!=3*sizeof(WirePair) || addr(data)%alignof(WirePair)!=0 { return; }
+    let base=addr(data)+sizeof(WirePair);
+    let first=ptr(*mut i64,base+offsetof(WirePair,first));
+    let second=ptr(*mut i64,base+offsetof(WirePair,second));
+    let flags=ptr(*mut u32,base+offsetof(WirePair,flags));
+    let tag=ptr(*mut u8,base+offsetof(WirePair,tag));
+    let a=first[0];
+    let b=second[0];
+    if tag[0]>10 { return; }
+    first[0]=b;
+    second[0]=abi_mix(a,b,abi_sparse(a,b,-1));
+    flags[0]=flags[0]^2147483649;
+    tag[0]=app_labs(tag[0]);
+    write_bytes(data);
+}

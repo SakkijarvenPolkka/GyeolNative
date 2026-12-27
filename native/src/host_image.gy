@@ -4,7 +4,9 @@ struct HostSection { name:i64, length:i64, address:i64, size:i64, offset:i64, fl
 fn hs_section(i:i64,s:HostSection)->i64 {
     let p:i64 = 392+i*40;
     if i < 0 || i > 6 || s.length <= 0 || s.address%4096 != 0 ||
-       s.size%512 != 0 || s.offset%512 != 0 || s.size < 0 { return hs_fail(); }
+       s.size%512 != 0 || s.offset%512 != 0 || !link_u32(s.offset) || !link_u32(s.size) ||
+       !arena_fits(s.address,s.length,1,K_LAYOUT_BYTES) || !arena_fits(s.address,s.size,1,K_LAYOUT_BYTES) ||
+       !link_u32(s.flags) { return hs_fail(); }
     _ = hs_dword(p,s.name);
     _ = hs_dword(p+4,s.name >>> 32);
     _ = hs_dword(p+8,s.length);
@@ -37,6 +39,10 @@ fn pe_relocations(index:i64,rva:i64,offset:i64)->i64 {
     return hs_section(index,HostSection(109330211107374,12,rva,512,offset,1107296320));
 }
 fn image_pe_fields(h:PeFields,firmware:bool)->i64 {
+    if h.sections <= 0 || h.sections > 7 || h.image > K_LAYOUT_BYTES || h.image < h.text ||
+       !link_u32(h.data) || !link_u32(h.bss) || !link_u32(h.entry) || !link_u32(h.pdata) ||
+       !link_u32(h.unwind) || !link_u32(h.reloc) || h.stack < 0 ||
+       link_status(h.text,h.image-h.text,0) != 0 { return hs_fail(); }
     var x:i64 = 0;
     x = hs_dword(0,23117);
     x = hs_dword(60,128);
@@ -64,7 +70,7 @@ fn image_pe_fields(h:PeFields,firmware:bool)->i64 {
         x = hs_dword(220,10);
     } else {
         x = hs_dword(220,3 | (33120 << 16));
-        x = hs_dword(224,h.stack);
+        x = hs_qword(224,h.stack);
         x = hs_dword(232,4096);
         x = hs_dword(240,1048576);
         x = hs_dword(248,4096);
@@ -96,7 +102,7 @@ fn core_work()->i64 {
             if rva < 4096+APP_TEXT_SIZE || rva%4096 != 0 ||
                rva != hs_round(object_at(at-28)+object_at(at-32),4096) ||
                object_at(at+8) < 16777216 || object_at(at+16) != 0 || object_at(at+36) != 3221225600 ||
-               H_CORE_RVA+rva-4096+16777216 > H_EXTRA_RVA { return hs_fail(); }
+               H_CORE_RVA+rva-4096+16777216 > H_EXTRA_RVA-4096 { return hs_fail(); }
             return H_CORE_RVA+rva-4096;
         }
         i = i+1;
@@ -116,8 +122,12 @@ fn image_pe(compiler:bool)->i64 {
     let d:i64 = get(C_H_DATA);
     let v:i64 = get(C_H_RVA);
     var init:i64 = get(C_H_OUT)-d;
-    var plen:i64 = get(C_H_FRAMES)*12;
-    if compiler { _ = hs_align(512); plen = plen+get(C_FUNCTION_COUNT)*12; }
+    var plen:i64 = arena_end(0,get(C_H_FRAMES),12,K_LAYOUT_BYTES);
+    if compiler {
+        _ = hs_align(512);
+        plen = arena_end(plen,get(C_FUNCTION_COUNT),12,K_LAYOUT_BYTES);
+    }
+    if plen < 0 { return hs_fail(); }
     let pdata:i64 = hs_reserve(plen);
     if pdata < 0 || hs_pdata(pdata) < 0 { return hs_fail(); }
     if compiler { _ = hs_align(512); }
@@ -179,32 +189,39 @@ fn image_pe(compiler:bool)->i64 {
     return raw;
 }
 struct HostSegment { address:i64, offset:i64, file:i64, memory:i64, flags:i64 }
+fn hs_qword(at:i64,v:i64)->i64 {
+    if v < 0 || !arena_fits(at,1,8,hs_limit()) ||
+       hs_dword(at,v) < 0 || hs_dword(at+4,v >>> 32) < 0 { return hs_fail(); }
+    return 0;
+}
 fn hs_segment(i:i64,s:HostSegment)->i64 {
     if i < 0 || i > 4 || s.file > s.memory || s.file < 0 ||
+       !arena_fits(s.address,s.memory,1,K_LAYOUT_BYTES) ||
+       !arena_fits(s.offset,s.file,1,9223372036854775807) ||
        s.address%4096 != s.offset%4096 || s.flags < 4 || s.flags > 6 { return hs_fail(); }
     let at:i64 = 64+56*i;
     _ = hs_dword(at,1);
     _ = hs_dword(at+4,s.flags);
-    _ = hs_dword(at+8,s.offset);
-    _ = hs_dword(at+16,s.address);
-    _ = hs_dword(at+24,s.address);
-    _ = hs_dword(at+32,s.file);
-    _ = hs_dword(at+40,s.memory);
-    return hs_dword(at+48,4096);
+    _ = hs_qword(at+8,s.offset);
+    _ = hs_qword(at+16,s.address);
+    _ = hs_qword(at+24,s.address);
+    _ = hs_qword(at+32,s.file);
+    _ = hs_qword(at+40,s.memory);
+    return hs_qword(at+48,4096);
 }
 fn image_elf_fields(entry:i64,loads:i64)->i64 {
     var x:i64 = hs_dword(0,1179403647);
     x = hs_dword(4,65794);
     x = hs_dword(16,3 | (62 << 16));
     x = hs_dword(20,1);
-    x = hs_dword(24,entry);
-    x = hs_dword(32,64);
+    x = hs_qword(24,entry);
+    x = hs_qword(32,64);
     x = hs_dword(52,64 | (56 << 16));
     x = hs_dword(56,loads+1);
     let stack:i64 = 64+56*loads;
     x = hs_dword(stack,1685382481);
     x = hs_dword(stack+4,6);
-    x = hs_dword(stack+48,16);
+    x = hs_qword(stack+48,16);
     return x;
 }
 fn image_elf(compiler:bool)->i64 {
@@ -220,6 +237,7 @@ fn image_elf(compiler:bool)->i64 {
     }
     _ = image_elf_fields(entry,loads);
     if !compiler {
+        if link_status(raw-entry,entry,0) != 0 { return hs_fail(); }
         _ = hs_segment(0,HostSegment(0,0,raw,raw,5));
         return raw;
     }
@@ -228,7 +246,9 @@ fn image_elf(compiler:bool)->i64 {
     _ = hs_segment(2,HostSegment(data,data,raw-data,raw-data,4));
     _ = hs_segment(3,HostSegment(H_CORE_RVA,raw,0,0,5));
     let work:i64 = core_work();
-    _ = hs_segment(4,HostSegment(work,0,0,H_EXTRA_RVA+K_EXTRA_WORDS*8-work,6));
+    // Only the fixed core and host control page belong to the loader.
+    // The CLI maps its working windows after processing simple requests.
+    _ = hs_segment(4,HostSegment(work,0,0,H_EXTRA_RVA-work,6));
     return raw;
 }
 
@@ -253,6 +273,7 @@ fn hs_reset(start:i64,target:i64)->i64 {
         _ = put(i,0);
         i = i+1;
     }
+    _ = put(C_H_SYMBOL_COUNT,0);
     _ = put(C_H_IN,start);
     _ = put(C_H_KIND,target);
     if target == 1 { _ = put(C_H_TEXT,1024); } else { _ = put(C_H_TEXT,4096); }

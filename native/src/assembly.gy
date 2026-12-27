@@ -104,8 +104,12 @@ fn asm_instruction(k:i64,emit:bool)->bool {
 fn asm_block(emit:bool)->i64 {
     if !take(123) { return missing(); }
     if kind() == 125 { return fail_at(361,here()); }
+    // One IR_ASM node can contain an entire device image. Stop at the
+    // first instruction outside its budget, including a one-word target.
+    let device:bool = emit && get(C_SYSTEM_TARGET) != 0 && get(C_CALLBACK) == 0;
     while !take(125) {
         let pos_op:i64 = here();
+        if device && get(C_H_OUT) >= get(C_GX_CODE_END) { return fail_at(405,pos_op); }
         let k:i64 = obj_key(pos_op);
         if !take(1) || !asm_instruction(k,emit) { return fail_at(361,pos_op); }
         if !take(59) { return missing(); }
@@ -119,12 +123,12 @@ fn asm_expression(name:i64,level:i64)->i64 {
     if arm_target() { target = KEY_aarch64; }
     if !obj_take(target) { return fail_at(361,here()); }
     if !take(44) { return missing(); }
-    let first:i64 = checked_operand(1,level+1,0);
+    let first:i64 = checked_operand(1,level+1);
     if first < 0 { return first; }
     let left:i64 = get(C_IR_LAST);
     _ = save_temp(level);
     if !take(44) { return missing(); }
-    let second:i64 = checked_operand(1,level+1,0);
+    let second:i64 = checked_operand(1,level+1);
     if second < 0 { return second; }
     if !take(41) { return missing(); }
     let right:i64 = get(C_IR_LAST);

@@ -23,18 +23,31 @@ fn arm_const(r:i64,n:i64)->i64 {
     }
     return 0;
 }
-fn arm_adjust(n:i64)->i64 {
+// Every SP change is a multiple of 16 and uses the original imm12
+// sequence. Account for its full cost before writing the first word.
+fn arm_adjust_bytes(n:i64)->i64 {
+    if (n & 15) != 0 || n < -9223372036854775807 { return -1; }
+    var amount:i64 = n;
+    if amount < 0 { amount = -amount; }
+    if amount == 0 { return 4; }
+    return (1+(amount-1)/4080)*4;
+}
+fn arm_adjust(n:i64,site:i64)->i64 {
+    let bytes:i64 = arm_adjust_bytes(n);
+    if bytes < 0 { return hs_fail(); }
+    if !arena_fits(get(C_H_OUT),bytes,1,get(C_GX_CODE_END)) { return fail_at(405,site); }
     var left:i64 = n;
     var op:i64 = 0x910003ff;
     if n < 0 { left = -n; op = 0xd10003ff; }
     // SP remains 16-byte aligned at every step.
     while left > 4080 {
-        _ = hs_i(op | (4080 << 10));
+        if hs_i(op | (4080 << 10)) < 0 { return -1; }
         left = left-4080;
     }
     return hs_i(op | (left << 10));
 }
 fn arm_slot(store:bool,reg:i64,offset:i64)->i64 {
+    if offset < 0 || (offset & 7) != 0 { return hs_fail(); }
     var op:i64 = 0xf9400000;
     if store { op = 0xf9000000; }
     if offset < 32768 { return hs_i(op | (offset << 7) | (31 << 5) | reg); }
@@ -42,12 +55,22 @@ fn arm_slot(store:bool,reg:i64,offset:i64)->i64 {
     _ = hs_i(0x8b2963e9);
     return hs_i(op | (9 << 5) | reg);
 }
-fn arm_jump(target:i64,call:bool)->i64 {
-    let d:i64 = target-get(C_H_OUT);
+fn arm_transfer(d:i64,call:bool)->i64 {
     if (d & 3) != 0 || d < -134217728 || d >= 134217728 { return hs_fail(); }
     var op:i64 = 0x14000000;
     if call { op = 0x94000000; }
     return hs_i(op | ((d >> 2) & 0x3ffffff));
+}
+fn arm_jump_at(site:i64,target:i64,call:bool,resolve:bool)->i64 {
+    if !native_word_sites(site,target) { return hs_fail(); }
+    // A forward reference can still have a zero placeholder in a sizing
+    // pass, even when both final addresses are far above the imm26 range.
+    if !resolve { return arm_transfer(0,call); }
+    return arm_transfer(target-site,call);
+}
+fn arm_jump(target:i64,call:bool)->i64 {
+    let resolve:bool = get(C_RESOLVE_PASS) != 0 && get(C_NATIVE_END) != 0;
+    return arm_jump_at(get(C_H_OUT),target,call,resolve);
 }
 fn arm_branch(target:i64,nonzero:bool)->i64 {
     // Skip one B on the opposite condition, avoiding CBZ range limits.

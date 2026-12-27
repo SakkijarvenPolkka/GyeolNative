@@ -1,4 +1,18 @@
-# Work after Preview 37
+# Compiler milestones
+
+[Preview 38](changes.md) covers full builds of large programs. Check the
+published compiler and the small seed against the same input. Preserve
+small outputs byte for byte and keep linked sizes separate from file
+sizes and peak memory.
+
+For Preview 39, verify dependency tracking and cache recovery against
+fresh builds before enabling parallel compilation. A missing or corrupt entry must fall back
+to a full build. Reuse of proof results requires identical machine code,
+contracts and verifier version. Only then compare parallel builds across
+worker counts and completion orders. Check Windows against the same
+criteria. Each step needs independent execution evidence.
+
+## Other work to revisit
 
 1. Check the [layout declarations](memory.md#raw-access) against a
    consumer that passes several related buffers across a native call.

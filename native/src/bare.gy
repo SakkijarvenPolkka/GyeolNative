@@ -13,7 +13,7 @@ fn native_plan(id:i64)->i64 {
             get(formal(base,0)+1) != 1 || get(formal(base,1)+1) != 1) { return fail_at(362,get(base)); }
     }
     if get(C_CALLBACK) != 0 { max_args = K_SAVED_RESULT/8; }
-    if !bare_type(get(base+2)) || arity > max_args || get(C_IR_TRUNCATED) != 0 {
+    if !bare_type(get(base+2)) || arity < 0 || arity > max_args || get(C_IR_TRUNCATED) != 0 {
         return fail_at(362,get(base));
     }
     var i:i64 = 0;
@@ -23,15 +23,20 @@ fn native_plan(id:i64)->i64 {
         i = i+1;
     }
     let n:i64 = get(C_IR_COUNT);
+    if n < 0 || ir_value(n) < 0 { return fail_at(362,get(base)); }
     var words:i64 = arity;
     i = 1;
     while i <= n {
         let q:IRInst = ir_node(i);
         if !bare_type(q.ty) { return fail_at(362,ir_info(i).site); }
-        if (q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND) && words <= q.data {
-            words = q.data+1;
+        var homes:i64 = 0;
+        if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { homes = 1; }
+        if q.op == IR_LOOP && q.right != 0 { homes = 2; }
+        if homes != 0 {
+            let need:i64 = arena_end(q.data,homes,1,9223372036854775807/8);
+            if need < 0 { return fail_at(362,ir_info(i).site); }
+            if need > words { words = need; }
         }
-        if q.op == IR_LOOP && q.right != 0 && words < q.data+2 { words = q.data+2; }
         if q.op == IR_CALL {
             if get(C_CALLBACK) != 0 {
                 let count:i64 = get(signature(q.data)+1);
@@ -67,7 +72,9 @@ fn native_plan(id:i64)->i64 {
         if depth > peak { peak = depth; }
         i = i+1;
     }
-    return put(C_NATIVE_FRAME,native_frame(words+peak));
+    let size:i64 = native_frame(arena_end(words,peak,1,9223372036854775807/8));
+    if size < 0 { return fail_at(362,get(base)); }
+    return put(C_NATIVE_FRAME,size);
 }
 
 fn native_pc(target:i64)->i64 {
@@ -130,7 +137,7 @@ fn native_control(i:i64,q:IRInst,a:i64,b:i64)->i64 {
     if q.op == IR_RETURN {
         if q.left > 0 { _ = native_load(q.left,a); }
         else { _ = native_constant(0); }
-        return native_leave();
+        return native_leave(point.site);
     }
     if q.op == IR_LOOP { return native_loop(i,q,a,b); }
     if q.op == IR_NEXT { return native_next(q.data,a); }
@@ -207,21 +214,34 @@ fn bare_node(i:i64)->i64 {
 }
 
 fn native_body(id:i64,resolve:bool)->i64 {
-    _ = native_enter(get(signature(id)+1));
+    let site:i64 = get(signature(id));
+    let entered:i64 = native_enter(get(signature(id)+1),site);
+    if get(C_H_BAD) != 0 { return fail_at(362,site); }
+    if entered < 0 { return entered; }
+    if get(C_CALLBACK) == 0 && get(C_H_OUT) > get(C_GX_CODE_END) { return fail_at(405,site); }
     var i:i64 = 1;
     while i <= get(C_IR_COUNT) {
         let row_id:i64 = ir_value(i);
-        if resolve && get(row_id) != get(C_H_OUT) { return hs_fail(); }
+        if resolve && get(row_id) != get(C_H_OUT) { return fail_at(362,ir_info(i).site); }
         _ = put(row_id,get(C_H_OUT));
         let status:i64 = bare_node(i);
+        if get(C_H_BAD) != 0 { return fail_at(362,ir_info(i).site); }
         if status < 0 { return status; }
+        if get(C_CALLBACK) == 0 && get(C_H_OUT) > get(C_GX_CODE_END) {
+            return fail_at(405,ir_info(i).site);
+        }
         i = i+1;
     }
-    if resolve && get(C_NATIVE_END) != get(C_H_OUT) { return hs_fail(); }
+    if resolve && get(C_NATIVE_END) != get(C_H_OUT) { return fail_at(362,get(signature(id))); }
     _ = put(C_NATIVE_END,get(C_H_OUT));
     if get(signature(id)+2) == 0 {
         _ = native_constant(0);
-        if get(C_CALLBACK) == 0 { _ = native_leave(); }
+        if get(C_CALLBACK) == 0 {
+            let left:i64 = native_leave(site);
+            if get(C_H_BAD) != 0 { return fail_at(362,site); }
+            if left < 0 { return left; }
+            if get(C_H_OUT) > get(C_GX_CODE_END) { return fail_at(405,site); }
+        }
     }
     return 0;
 }
@@ -229,8 +249,12 @@ fn bare_function(id:i64)->i64 {
     let status:i64 = native_plan(id);
     if status < 0 { return status; }
     let at:i64 = get(C_H_OUT);
-    if get(C_RESOLVE_PASS) != 0 && get(code_entry(id)) != at { return fail_at(362,get(signature(id))); }
-    _ = put(code_entry(id),at);
+    let ceiling:i64 = bare_function_end(get(C_H_TEXT),at);
+    if ceiling < 0 { return fail_at(405,get(signature(id))); }
+    _ = put(C_GX_CODE_END,ceiling);
+    let entry:i64 = code_entry(id);
+    if entry < 0 || (get(C_RESOLVE_PASS) != 0 && get(entry) != at) { return fail_at(362,get(signature(id))); }
+    _ = put(entry,at);
     _ = put(C_NATIVE_END,0);
     let cursor:i64 = here();
     _ = put(C_STREAM_FORMAT,STREAM_NATIVE);
@@ -242,6 +266,7 @@ fn bare_function(id:i64)->i64 {
     }
     _ = put(C_STREAM_FORMAT,0);
     _ = put(C_TOKEN_CURSOR,cursor);
+    if result < 0 { return result; }
     if get(C_H_BAD) != 0 || get(C_H_OUT) != stop { return fail_at(362,get(signature(id))); }
     return result;
 }

@@ -5,7 +5,11 @@
 // sentinel byte. A logical record consumes at least one input byte.
 fn source_bytes()->i64 {
     var high:i64 = 1;
-    while peek(high) >= 0 { high = high*2; }
+    while high < 9223372036854775807 && peek(high) >= 0 {
+        if high > 9223372036854775807-high {
+            high = 9223372036854775807;
+        } else { high = high+high; }
+    }
     var low:i64 = 0;
     while low < high {
         let mid:i64 = low+(high-low)/2;
@@ -32,13 +36,27 @@ fn local_offset(offset: i64) -> i64 {
     let cell: i64 = file_cell(f);
     return offset - get(cell) + get(cell + 1);
 }
-fn local_location(offset: i64) -> i64 {
-    // One-based coordinates are independent lanes, including after a BOM.
-    let absolute: i64 = locate(offset, 4294967296);
-    let f: i64 = source_index(offset);
+// Keep both one-based coordinates, including the EOF column, at i64 width.
+struct SourceLocation { line:i64, column:i64 }
+fn local_location(offset:i64)->SourceLocation {
+    let absolute:SourceLocation = locate(offset);
+    let f:i64 = source_index(offset);
     if f <= 1 { return absolute; }
-    let first: i64 = locate(get(file_cell(f)), 4294967296);
-    return absolute - (((first >>> 32) - 1) << 32);
+    let first:SourceLocation = locate(get(file_cell(f)));
+    return SourceLocation(absolute.line-first.line+1,absolute.column);
+}
+
+// Unlocated errors have no offset. The status tag distinguishes those
+// errors from lexical and parser errors without encoding any source bits.
+const LOCATED_ERROR = 1000;
+fn diagnostic_status(code:i64,offset:i64)->i64 {
+    _ = put(C_DIAGNOSTIC_OFFSET,offset);
+    return -LOCATED_ERROR-code;
+}
+fn diagnostic_coordinates(offset:i64)->i64 {
+    let point:SourceLocation = local_location(offset);
+    _ = put(C_DIAGNOSTIC_COLUMN,point.column);
+    return point.line;
 }
 
 fn digit(c: i64) -> bool {
@@ -66,7 +84,9 @@ fn skip(start: i64) -> i64 {
     }
     return p;
 }
-fn locate(offset: i64, scale: i64) -> i64 {
+// Scan line starts once. Forward calls, inlining and diagnostics can
+// request any previously seen byte, including the initial UTF-8 BOM.
+fn locate(offset:i64)->SourceLocation {
     var p: i64 = get(C_SCANNED_BYTES);
     var count: i64 = get(C_LINE_COUNT);
     if count == 0 {
@@ -88,12 +108,12 @@ fn locate(offset: i64, scale: i64) -> i64 {
     var lo: i64 = 0;
     var hi: i64 = count;
     while lo + 1 < hi {
-        let mid: i64 = (lo + hi) / 2;
+        let mid: i64 = lo + (hi - lo) / 2;
         if get(line_cell(mid)) <= offset { lo = mid; } else { hi = mid; }
     }
     let base: i64 = get(line_cell(lo));
-    if offset < base { return scale + 1; }
-    return (lo + 1) * scale + offset - base + 1;
+    if offset < base { return SourceLocation(1,1); }
+    return SourceLocation(lo+1,offset-base+1);
 }
 fn keyword_at(first: i64, end: i64, word: i64) -> bool {
     var j: i64 = 0;

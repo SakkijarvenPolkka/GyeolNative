@@ -1,7 +1,11 @@
-// Per-loop control-flow lists. Cells 20..22 hold nesting and the current
-// break/continue heads, 23..24 describe the body just compiled. A non-string
-// token never has a string offset. Reuse only the jump keyword's auxiliary
-// cell to hold a branch site and the previous token (0 terminates the list).
+// Each pending branch uses two non-literal tokens. These are the jump
+// keyword and its semicolon, or the else keyword and the following if.
+// Neither the branch site nor the previous token is a 32-bit field.
+fn jump_link(key:i64,link:i64,site:i64,previous:i64)->i64 {
+    _ = put(auxiliary(key),site);
+    return put(auxiliary(link),previous);
+}
+
 // A generated branch always targets its final destination directly.
 fn loop_jump(list: i64) -> i64 {
     let token: i64 = here();
@@ -14,7 +18,7 @@ fn loop_jump(list: i64) -> i64 {
     _ = life_leave(get(C_LOOP_DEPTH));
     let site: i64 = x64_branch(-1);
     if site < 0 { return fail_at(405, token); }
-    _ = put(auxiliary(token), (site << 32) | get(list));
+    _ = jump_link(token,token+1,site,get(list));
     _ = put(list, token);
     _ = put(C_TOKEN_CURSOR,token+2);
     return 1;
@@ -47,9 +51,8 @@ fn loop_body(counter:i64, limit:i64, step:i64, key:i64, lower:i64) -> i64 {
 fn patch_list(first: i64, target: i64) -> i64 {
     var token: i64 = first;
     while token > 0 {
-        let entry: i64 = get(auxiliary(token));
-        _ = fix(entry >>> 32, target);
-        token = entry & 4294967295;
+        _ = fix(get(auxiliary(token)),target);
+        token = get(auxiliary(token+1));
     }
     return 0;
 }
@@ -67,12 +70,12 @@ fn range_loop() -> i64 {
     let name: i64 = here();
     if !take(1) || !word_is(here(), 21) { return missing(); }
     _ = advance();
-    let lo: i64 = checked_operand(1,0,0);
+    let lo: i64 = checked_operand(1,0);
     if lo < 0 { return lo; }
     let lower:i64 = get(C_IR_LAST);
     if !take(263) { return missing(); }
     _ = save_temp(0);
-    let hi: i64 = checked_operand(1,1,0);
+    let hi: i64 = checked_operand(1,1);
     if hi < 0 { return hi; }
     let saved: i64 = get(C_ACTIVE_LOCALS);
     let i: i64 = declare(name, 1, 0);
@@ -135,7 +138,7 @@ fn assertion() -> i64 {
     _ = put(C_TOKEN_CURSOR, token + 2);
     _ = here();
     if kind() == 41 { return arity_error(token, 1); }
-    let test: i64 = checked_operand(2,0,(token << 32)+ 1);
+    let test: i64 = checked_argument(2,0,token,1);
     if test < 0 { return test; }
     if kind() == 44 { return arity_error(token, 1); }
     if !take(41) || !take(59) { return missing(); }
@@ -154,7 +157,7 @@ fn assertion_guard(ok:i64,token:i64)->i64 {
 fn store_operand(ty:i64,level:i64)->i64 {
     if compound_at(here()) { return compound_help(312,here(),602); }
     if !take(61) { return fail_at(312,here()); }
-    let rhs:i64 = checked_operand(ty,level,0);
+    let rhs:i64 = checked_operand(ty,level);
     if rhs < 0 { return rhs; }
     if !take(59) { return syntax_help(201,here(),608); }
     return 0;

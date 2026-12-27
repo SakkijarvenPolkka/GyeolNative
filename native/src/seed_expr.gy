@@ -84,6 +84,18 @@ fn seed_call(name:i64,depth:i64)->i64 {
     return result;
 }
 
+fn seed_integer(negative:bool)->i64 {
+    let status:i64 = read_integer(negative);
+    if status < 0 { return status; }
+    let value:i64 = get(C_PARSED_INTEGER);
+    // Keep the established literal + neg sequence for existing inputs.
+    // The minimum signed word has no representable positive magnitude.
+    if negative && value != (1 << 63) {
+        _ = x64_lit(0,-value);
+        _ = integer_rr(IR_NEG,0,0);
+    } else { _ = x64_lit(0,value); }
+    return 1;
+}
 fn seed_atom(depth:i64)->i64 {
     let token:i64 = here();
     if depth >= 90 { return fail_at(404,token); }
@@ -96,6 +108,11 @@ fn seed_atom(depth:i64)->i64 {
     if kind() == 45 || kind() == 33 || kind() == 126 {
         let op:i64 = kind();
         _ = advance();
+        // A signed literal can have a magnitude outside positive i64.
+        if op == 45 && kind() == 2 {
+            if depth+1 >= 90 { return fail_at(404,here()); }
+            return seed_integer(true);
+        }
         let value:i64 = seed_term(depth+1);
         if value < 0 { return value; }
         if op == 33 && value == 2 { _ = x64_compare(IR_NOT); return 2; }
@@ -106,12 +123,7 @@ fn seed_atom(depth:i64)->i64 {
     }
     if take(307) { _ = x64_lit(0,1); return 2; }
     if take(308) { _ = x64_lit(0,0); return 2; }
-    if kind() == 2 {
-        let status:i64 = read_integer(false);
-        if status < 0 { return status; }
-        _ = x64_lit(0,get(C_PARSED_INTEGER));
-        return 1;
-    }
+    if kind() == 2 { return seed_integer(false); }
     if !take(1) { return missing(); }
     if take(40) { return seed_call(token,depth); }
     let local:i64 = find_local(token);

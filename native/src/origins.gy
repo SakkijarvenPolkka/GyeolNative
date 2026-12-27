@@ -29,7 +29,7 @@ fn origin_find(offset:i64)->i64 {
     var lo:i64 = 0;
     var hi:i64 = get(C_ORIGIN_COUNT);
     while lo < hi {
-        let mid:i64 = (lo+hi)/2;
+        let mid:i64 = lo+(hi-lo)/2;
         if get(origin_row(mid)) <= offset { lo = mid+1; }
         else { hi = mid; }
     }
@@ -65,7 +65,7 @@ fn emit_span(reg:i64,span:OriginalSpan)->i64 {
     _ = x64_le(span.end,8);
     _ = fix(after,x64_pc());
     _ = x64_rip(KEY_addr,reg);
-    _ = x64_le(first-x64_pc()-4,4);
+    _ = x64_relative(first);
     return x64_rr(247,reg,3);
 }
 fn emit_location(reg:i64,offset:i64)->i64 {
@@ -73,11 +73,18 @@ fn emit_location(reg:i64,offset:i64)->i64 {
         let at:i64 = origin_find(offset);
         if at >= 0 { return emit_span(reg,tagged_span(at)); }
     }
-    if get(C_PACKED_IMAGE) == 0 { return x64_movabs(reg,locate(offset,100000)); }
+    if get(C_PACKED_IMAGE) == 0 {
+        let point:SourceLocation = locate(offset);
+        // Preserve the old compact format only while both fields fit.
+        if point.column < 100000 && point.line <= (9223372036854775807-point.column)/100000 {
+            return x64_movabs(reg,point.line*100000+point.column);
+        }
+        return emit_span(reg,OriginalSpan(0,point.line,point.column));
+    }
     let file:i64 = source_index(offset);
-    let local:i64 = local_location(offset);
-    let line:i64 = local >>> 32;
-    let column:i64 = local & 4294967295;
+    let local:SourceLocation = local_location(offset);
+    let line:i64 = local.line;
+    let column:i64 = local.column;
     // Never carry a large column into the line or a line into the file.
     if file >= ORIGIN_TAG || line >= 10000000 || column >= 10000000 {
         return emit_span(reg,OriginalSpan(file,line,column));

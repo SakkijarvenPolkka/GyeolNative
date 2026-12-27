@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview37-main]
+    branches: [native-next, preview38-main]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,7 +54,7 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Bootstrap Preview 37 from both released Preview 36 binaries
+      - name: Recheck Preview 37 and bootstrap Preview 38 from both Linux issuers
         shell: bash
         run: |
           set -euo pipefail
@@ -76,24 +76,55 @@ jobs:
           unzip -q "$t/legacy.zip" -d "$t"
           install -m 755 "$t/$legacy/native/build/gyeol-linux-x64" build/legacy
           echo '9812f2a0c22d02fb10b6689dca9c8547ef3c09a6c6d85f15d13248e97f993a2c  build/legacy' | sha256sum --check
-          # Each released issuer reaches its fixed point on its first build.
-          env -i build/prev rebuild -o build/gyeol-linux-x64
-          env -i build/gyeol-linux-x64 rebuild -o "$t/full2"
+          # Preserve the historical byte checks on the actual Preview 37 sources.
+          rel=Gyeol-0.2.0-preview.37-dev-linux-x64
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev/$rel.zip" -o "$t/issuer.zip"
+          echo '93b45dd97d0554bf48953ee9699b6f27aa3ca11a4cb1926b6ee5912177dc0d96  '"$t/issuer.zip" | sha256sum --check
+          unzip -q "$t/issuer.zip" -d "$t"
+          old="$t/$rel/native"
+          install -m 755 "$old/build/gyeol-linux-x64" build/issuer
+          install -m 755 "$old/build/gyeol-seed-linux-x64" build/issuer-seed
+          echo '124c4221049d55dbf29ffd471dd16fd45ef22f4a35379e2e85dea374e1eba96f  build/issuer' | sha256sum --check
+          echo '425fff583f12f46e97ca009954719391424f1c3c5e9b1ebdaf3108e60f4b29b3  build/issuer-seed' | sha256sum --check
+          chmod u+x "$old/build/gyeol-linux-x64" "$old/build/gyeol-seed-linux-x64"
+          # Issue the native chains before invoking any optional Python test.
+          rebuild_hosts() {
+            local full="$1" seed="$2" dest="$3"
+            env -i "$full" rebuild -o "$dest/full1"
+            env -i "$seed" rebuild-seed -o "$dest/seed1"
+            env -i "$dest/full1" rebuild -o "$dest/full2"
+            env -i "$dest/seed1" rebuild-seed -o "$dest/seed2"
+            env -i "$dest/full2" rebuild -o "$dest/full3"
+            env -i "$dest/seed2" rebuild-seed -o "$dest/seed3"
+            env -i "$dest/full3" rebuild -o "$dest/full4"
+            env -i "$dest/seed3" rebuild-seed -o "$dest/seed4"
+            cmp "$dest/full2" "$dest/full3"
+            cmp "$dest/full2" "$dest/full4"
+            cmp "$dest/seed2" "$dest/seed3"
+            cmp "$dest/seed2" "$dest/seed4"
+            env -i "$full" rebuild-seed -o "$dest/from-full"
+            env -i "$dest/from-full" rebuild-seed -o "$dest/from-full2"
+            cmp "$dest/from-full2" "$dest/seed2"
+            env -i "$dest/seed2" rebuild -o "$dest/stack"
+            env -i "$dest/stack" rebuild -o "$dest/optimized"
+            cmp "$dest/optimized" "$dest/full2"
+            sha256sum "$full" "$seed" "$dest"/{full,seed}{1,2,3,4} "$dest"/{from-full,from-full2,stack,optimized}
+          }
+          out="$PWD/build"
+          mkdir "$t/p37"
+          (cd "$old" && rebuild_hosts "$out/prev" "$out/prev-seed" "$t/p37")
+          cmp "$t/p37/full1" "$t/p37/full2"
+          cmp "$t/p37/seed1" "$t/p37/seed2"
+          cmp "$t/p37/full1" build/issuer
+          cmp "$t/p37/seed1" build/issuer-seed
+          # Only the P37-issued Linux host pair has a different reservation.
+          rebuild_hosts "$out/issuer" "$out/issuer-seed" "$t"
+          install -m 755 "$t/full2" build/gyeol-linux-x64
+          install -m 755 "$t/seed2" build/first
           cmp "$t/full2" build/gyeol-linux-x64
-          env -i build/prev-seed rebuild-seed -o build/first
-          env -i build/first rebuild-seed -o "$t/seed2"
           cmp "$t/seed2" build/first
-          env -i "$t/full2" rebuild -o "$t/full3"
-          env -i "$t/seed2" rebuild-seed -o "$t/seed3"
-          cmp "$t/full3" build/gyeol-linux-x64
-          cmp "$t/seed3" build/first
-          env -i build/prev rebuild-seed -o "$t/from-full"
-          env -i "$t/from-full" rebuild-seed -o "$t/from-full2"
-          cmp "$t/from-full2" build/first
-          env -i build/first rebuild -o "$t/stack"
-          env -i "$t/stack" rebuild -o "$t/optimized"
-          cmp "$t/optimized" build/gyeol-linux-x64
-          sha256sum build/prev build/prev-seed build/first "$t/stack" "$t/optimized" "$t/full2"
+          python3 -I -B -S tests/transition_37_38.py --issuer "$old/build" --stages "$t"
       - name: Exercise conditionals in the bootstrapped Linux seed
         run: python3 -I -B -S tests/branch_seed_probe.py --seed build/first
       - name: Verify migration using the pinned historical compiler
@@ -214,7 +245,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify the previous Windows archive, seed and compiler
+      - name: Verify the Windows issuers and compare all four generations
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -238,23 +269,42 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           $legacy = Join-Path $env:RUNNER_TEMP "$rel/native/build"
           Confirm-FileHash "$legacy/gyeol.exe" 'dc6bf66c981e9ae6e2f839d42579c97dc622e6aba9828b670804c5ea6147a503'
-          New-Item -ItemType Directory -Path build | Out-Null
-          & "$old/gyeol.exe" rebuild -o build/gyeol.exe
-          & "$old/gyeol-seed.exe" rebuild-seed -o build/gyeol-seed.exe
-          & ./build/gyeol.exe rebuild -o build/repeat.exe
-          & ./build/gyeol-seed.exe rebuild-seed -o build/repeat-seed.exe
-          & ./build/gyeol-seed.exe rebuild -o build/stack.exe
-          & ./build/stack.exe rebuild -o build/optimized.exe
-          $compiler = (Get-FileHash build/gyeol.exe).Hash
-          Confirm-FileHash build/repeat.exe $compiler
-          Confirm-FileHash build/optimized.exe $compiler
-          Confirm-FileHash build/repeat-seed.exe (Get-FileHash build/gyeol-seed.exe).Hash
+          $rel = 'Gyeol-0.2.0-preview.37-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.37-dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'issuer.zip'
+          curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
+          Confirm-FileHash $archive '6c5c395435a1b906f1a606cafa3fb0eef05d68296ed2e3190e2828243f941cce'
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $source37 = Join-Path $env:RUNNER_TEMP "$rel/native"
+          $issuer = Join-Path $source37 'build'
+          Confirm-FileHash "$issuer/gyeol.exe" '88652ca95ab2ebdf73d46bb3aa5a95ade80a70047cc70206fa85965f5abab654'
+          Confirm-FileHash "$issuer/gyeol-seed.exe" '9e4c4f4535b9d4be349ad73f06ee4d962b34c4e7086bc1df1cb64d1724da9b1d'
+          function Test-WindowsRebuild($From, $Dest) {
+            New-Item -ItemType Directory -Path $Dest | Out-Null
+            & "$From/gyeol.exe" rebuild -o "$Dest/gyeol.exe"
+            & "$From/gyeol-seed.exe" rebuild-seed -o "$Dest/gyeol-seed.exe"
+            $compiler = (Get-FileHash "$Dest/gyeol.exe").Hash
+            $seed = (Get-FileHash "$Dest/gyeol-seed.exe").Hash
+            $previous = 'gyeol'
+            foreach ($next in 'repeat','third','fourth') {
+              & "$Dest/$previous.exe" rebuild -o "$Dest/$next.exe"
+              & "$Dest/$previous-seed.exe" rebuild-seed -o "$Dest/$next-seed.exe"
+              Confirm-FileHash "$Dest/$next.exe" $compiler
+              Confirm-FileHash "$Dest/$next-seed.exe" $seed
+              $previous = $next
+            }
+            & "$Dest/gyeol-seed.exe" rebuild -o "$Dest/stack.exe"
+            & "$Dest/stack.exe" rebuild -o "$Dest/optimized.exe"
+            Confirm-FileHash "$Dest/optimized.exe" $compiler
+          }
+          $history37 = Join-Path $env:RUNNER_TEMP 'recheck37'
+          Push-Location -LiteralPath $source37
+          try { Test-WindowsRebuild $old $history37 } finally { Pop-Location }
+          Confirm-FileHash "$history37/gyeol.exe" (Get-FileHash "$issuer/gyeol.exe").Hash
+          Confirm-FileHash "$history37/gyeol-seed.exe" (Get-FileHash "$issuer/gyeol-seed.exe").Hash
+          Test-WindowsRebuild $issuer (Join-Path (Get-Location) 'build')
           Copy-Item "$old/gyeol.exe" build/previous.exe
           Copy-Item "$legacy/gyeol.exe" build/legacy.exe
-          & ./build/repeat.exe rebuild -o build/third.exe
-          & ./build/repeat-seed.exe rebuild-seed -o build/third-seed.exe
-          Confirm-FileHash build/third.exe $compiler
-          Confirm-FileHash build/third-seed.exe (Get-FileHash build/gyeol-seed.exe).Hash
       - name: Exercise conditionals in the bootstrapped Windows seed
         run: python -I -B -S tests/branch_seed_probe.py --seed build/gyeol-seed.exe
       - name: Check COFF, unwind, external calls and callbacks with MSVC

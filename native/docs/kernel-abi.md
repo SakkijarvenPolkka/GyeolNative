@@ -436,8 +436,10 @@ does not decide arbitrary algebraic identities.
 
 The slice form uses xmm0 through xmm7. Self-xor and self-compare can
 initialize a register. A module has a shared budget of
-4,096 buffer stream entries including loop delimiters and
-65,536 bytes per function, subject to the artifact workspace limit.
+4,096 buffer stream entries including loop delimiters. The independent
+decoder still limits each verified kernel leaf to 65,536 bytes. A
+declaration can impose a tighter bound. The [ordinary function
+limit](selfhost.md#source-and-image-storage) applies separately.
 
 ## Artifact contract
 

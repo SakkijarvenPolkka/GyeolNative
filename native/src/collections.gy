@@ -116,7 +116,7 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
         return fail_at(303, start);
     }
     let actual:i64 = get(binding(local) + 1);
-    if actual != expected { return mismatch(start, expected, actual, (name << 32)+ 1); }
+    if actual != expected { return argument_mismatch(start, expected, actual, name,1); }
     if get(C_IMAGE_LAYOUT) != 2 { return fault(501, 0); }
     let types:OwnerTypes = owner_types(local);
     // vec_pop is a write even though it returns a value.
@@ -192,7 +192,7 @@ fn owner_index(slot:i64, level:i64, expected:i64, retain:bool)->i64 {
         _ = move_word(0,local_place(slot),true);
         _ = save_temp(level);
     }
-    let ty:i64 = checked_operand(expected,level + 1,0);
+    let ty:i64 = checked_operand(expected,level + 1);
     if ty < 0 { return ty; }
     if !take(93) { return missing(); }
     if retain { _ = save_temp(level+1); }
@@ -339,7 +339,7 @@ fn byte_call(name:i64,level:i64,id:i64)->i64 {
     if id == K_BYTES_SLICE {
         count = 3;
         if kind() == 41 { return arity_error(name,count); }
-        result = checked_operand(K_READ_BYTES,level+1,(name << 32)+1);
+        result = checked_argument(K_READ_BYTES,level+1,name,1);
         if result < 0 { return result; }
         owned = get(C_FRESH_VIEW) != 0;
         _ = save_temp(level);
@@ -380,7 +380,7 @@ fn byte_store(slot:i64,name:i64)->i64 {
     _ = edit_begin(slot,name);
     if compound_at(here()) { return compound_help(201,here(),602); }
     if !take(61) { return missing(); }
-    let ty:i64 = checked_operand(1,2,0);
+    let ty:i64 = checked_operand(1,2);
     if ty < 0 { return ty; }
     if !take(59) { return syntax_help(201,here(),608); }
     _ = move_word(8,0,false);

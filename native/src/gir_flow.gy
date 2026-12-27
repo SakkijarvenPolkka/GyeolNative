@@ -23,7 +23,7 @@ fn gir_callee()->i64 {
     if first >= end { return gir_reject(343); }
     var name:i64 = first;
     if get(C_STREAM_FORMAT) == 2 {
-        if first+8 > end { return gir_reject(343); }
+        if !arena_fits(first,1,8,end) { return gir_reject(343); }
         let number:i64 = gir_bits(first,8);
         if number >= 0 { return gir_uint(get(C_GIR_BOUND)); }
         name = first+8;
@@ -209,8 +209,7 @@ fn gir_decode(format:i64,first:i64)->i64 {
         if parsed < 0 { return parsed; }
     }
     if get(C_GIR_FUNCTIONS) == 0 || get(C_GIR_ERROR) != 0 || get(C_H_BAD) != 0 { return gir_problem(343); }
-    _ = gir_finish();
-    if get(C_H_BAD) != 0 { return gir_problem(343); }
+    if gir_finish() < 0 || get(C_H_BAD) != 0 { return gir_problem(343); }
     if get(C_ARTIFACT_MODE) < 3 { _ = put(C_ARTIFACT_BYTES,get(C_H_OUT)); }
     return 0;
 }

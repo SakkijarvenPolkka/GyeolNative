@@ -41,7 +41,8 @@ fn coff_checked_end(id:i64,start:i64,limit:i64)->i64 {
     if !coff_save(start+6,true,6) || !coff_save(start+12,true,7) { return -1; }
     let call:i64 = coff_args(start+18,id);
     if call < 0 || call+24 > limit || section_byte(call) != 0xe8 { return -1; }
-    if section_word(call+1) != ((code_range(id).leaf-call-5)&0xffffffff) { return -1; }
+    let distance:i64 = code_range(id).leaf-call-5;
+    if distance < -2147483648 || distance > 2147483647 || section_word(call+1) != (distance & 0xffffffff) { return -1; }
     if !coff_save(call+5,false,7) || !coff_save(call+11,false,6) { return -1; }
     if section_word(call+17) != 0x48c48348 || (section_word(call+21)&0xffffff) != 0xc35f5e { return -1; }
     return call+24;
@@ -49,8 +50,9 @@ fn coff_checked_end(id:i64,start:i64,limit:i64)->i64 {
 fn coff_checked_name(id:i64,sym:i64,strings:i64,cursor:i64)->i64 {
     if section_word(sym) != 0 || section_word(sym+4) != cursor-strings { return -1; }
     if cursor != get(obj_meta(id)+OBJ_SYMBOL) { return -1; }
-    let next:i64 = cursor+link_size(id)+1;
-    if next > obj_at() || section_byte(next-1) != 0 { return -1; }
+    let tail:i64 = arena_end(cursor,link_size(id),1,obj_at());
+    if tail < 0 || tail >= obj_at() || section_byte(tail) != 0 { return -1; }
+    let next:i64 = tail+1;
     return next;
 }
 fn coff_checked_section(p:i64,first:i64,size:i64,flags:i64)->bool {
@@ -97,10 +99,12 @@ fn coff_checked_tables(n:i64,u:i64,sym:i64)->bool {
     return true;
 }
 fn coff_check(n:i64,bodies:i64,table:i64)->bool {
-    let strings:i64 = table+18*(n+2);
     let unwind:i64 = section_word(80);
-    if n <= 0 || bodies <= 144 || unwind < bodies || unwind%4 != 0 || unwind+20+42*n > table ||
-       strings+4 > obj_at() || section_word(strings) != obj_at()-strings { return false; }
+    if n <= 0 || bodies <= COFF_TEXT || unwind < bodies || unwind%4 != 0 ||
+       unwind-COFF_TEXT > K_CODE_BYTES || !link_u32(table) ||
+       !arena_fits(unwind+20,n,42,table) { return false; }
+    let strings:i64 = arena_end(table,n+2,18,obj_at());
+    if strings < 0 || obj_at()-strings < 4 || section_word(strings) != obj_at()-strings { return false; }
     if !coff_checked_tables(n,unwind,table) { return false; }
     var cursor:i64 = strings+4;
     var limit:i64 = bodies;

@@ -81,6 +81,11 @@ const K_SCALAR_ARRAY_MASK = 4095;
 const K_WORD_TABLE = 1048576;
 const K_EXTRA_WORDS = 86671360;
 const K_INVALID_ROW = 2147483648;
+// Physical x64 image budgets in bytes. These are exclusive ends,
+// independent of the capacity currently committed by the host.
+const K_BODY_BYTES = 131072;
+const K_CODE_BYTES = 1073741824;
+const K_LAYOUT_BYTES = 2147483648;
 
 const A_CONTROL = 0;
 const N_CONTROL = 1;
@@ -93,7 +98,7 @@ const N_SELECTOR = 1;
 const W_SELECTOR = 258;
 const A_OPT_STATE = 458;
 const N_OPT_STATE = 1;
-const W_OPT_STATE = 73;
+const W_OPT_STATE = 166;
 const A_INLINE_VALUES = 624;
 const N_INLINE_VALUES = 64;
 const W_INLINE_VALUES = 1;
@@ -189,7 +194,7 @@ const W_KERNEL_METRICS = 12;
 // One spill calendar for all functions. A slot holds its exclusive end.
 const A_IR_SPILLS = 8550656;
 const N_IR_SPILLS = 120;
-const W_IR_SPILLS = 1;
+const W_IR_SPILLS = 2;
 const A_IR_INSTRUCTIONS = 8556800;
 const N_IR_INSTRUCTIONS = 4096;
 const W_IR_INSTRUCTIONS = 12;
@@ -493,6 +498,17 @@ const C_BOOT_STACK = 527;
 const C_NATIVE_END = 528;
 const C_NATIVE_FRAME = 529;
 const C_COFF_MODE = 530;
+const C_DIAGNOSTIC_OFFSET = 540;
+const C_DIAGNOSTIC_COLUMN = 541;
+const C_CODE_BASE = 550;
+const C_CODE_CAPACITY = 551;
+const C_CODE_LARGE = 552;
+const C_DISCARD_MODE = 553;
+const C_LINK_DELTA = 560;
+const C_LINK_STATUS = 561;
+const C_MANIFEST_BASE = 580;
+const C_MANIFEST_BYTES = 581;
+const C_H_SYMBOL_COUNT = 582;
 const A_ORIGINS = 9131520;
 const N_ORIGINS = 8192;
 const W_ORIGINS = 5;
@@ -508,11 +524,37 @@ const A_SECTION = 9535488;
 const N_SECTION = 1048576;
 const W_SECTION = 1;
 
+// Check the exclusive end before forming either count*width or its
+// sum with first. A zero-length slice may start exactly at limit.
+fn arena_fits(first:i64,count:i64,width:i64,limit:i64)->bool {
+    if first < 0 || first > limit || count < 0 || width < 1 { return false; }
+    return count <= (limit-first)/width;
+}
+fn arena_end(first:i64,count:i64,width:i64,limit:i64)->i64 {
+    if !arena_fits(first,count,width,limit) { return -1; }
+    return first + count*width;
+}
+
+// Return a capacity, never an allocation. A missing buffer stays
+// empty until the first request. Test the remaining space before doubling.
+fn arena_grow(capacity:i64,need:i64,limit:i64)->i64 {
+    if capacity < 0 || capacity > limit || need < 0 || need > limit { return -1; }
+    if need <= capacity { return capacity; }
+    var size:i64 = capacity;
+    if size == 0 { size = 1; }
+    while size < need {
+        if size > limit-size { return limit; }
+        size = size+size;
+    }
+    return size;
+}
+
 // A failing dynamic lookup cannot become a valid cell by adding a small field offset.
 struct Region { base:i64, rows:i64, width:i64 }
-fn region_row(area:Region, index:i64)->i64 {
-    if index < 0 || index >= area.rows { return -K_INVALID_ROW; }
-    return area.base + area.width * index;
+// Bank zero has no continuation. Both address paths validate the
+// declared range before calculating even its first cell.
+fn region_row(area:Region,index:i64)->i64 {
+    return paged_row(area,index,0);
 }
 
 // Large inputs extend only the tables they use. A logical row keeps
@@ -538,10 +580,17 @@ const K_PAGE_LITERALS = 17;
 const K_PAGE_LOOPS = 18;
 const K_PAGE_ABI = 19;
 const K_PAGE_ABI_HASH = 20;
+const K_PAGE_SECTION = 88;
+const K_PAGE_H_SYMBOLS = 112;
+const K_PAGE_H_FIXUPS = 113;
 fn paged_row(area:Region,index:i64,bank:i64)->i64 {
-    if index < area.rows { return region_row(area,index); }
-    if bank < 1 || bank >= 256 || area.width < 1 ||
-       index-area.rows >= (1 << 37)/area.width { return -K_INVALID_ROW; }
+    if index < 0 || area.width < 1 { return -K_INVALID_ROW; }
+    // Three nonnegative 31-bit fields have a safe signed word extent.
+    // Otherwise check the full product and sum before either operation.
+    if ((area.base | area.rows | area.width) >>> 31) != 0 &&
+       !arena_fits(area.base,area.rows,area.width,9223372036854775807) { return -K_INVALID_ROW; }
+    if index < area.rows { return area.base+index*area.width; }
+    if bank < 1 || bank >= 256 || index-area.rows >= (1 << 37)/area.width { return -K_INVALID_ROW; }
     return (bank << 37) + (index-area.rows)*area.width;
 }
 

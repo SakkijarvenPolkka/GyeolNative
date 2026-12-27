@@ -80,14 +80,13 @@ fn x64_pc()->i64 {
 }
 fn x64_patch(site:i64,target:i64)->i64 {
     if kernel_pass() {
+        if !x64_rel32(site,target) { return obj_abort(); }
         if site < OBJ_TEXT+4 || site > obj_at() || target < OBJ_TEXT || target > obj_at() { return obj_abort(); }
         return obj_put(site-4,target-site);
     }
     if get(C_STREAM_FORMAT) == 0 { return fix(site,target); }
     if get(C_RESOLVE_PASS) == 0 { return x64_pc(); }
-    if site < get(C_H_TEXT)+4 || target < get(C_H_TEXT) || target > get(C_GX_CODE_END) ||
-       site > x64_pc() || hs_dword(site-4,target-site) < 0 { return hs_fail(); }
-    return x64_pc();
+    return x64_image_patch(site,target,get(C_GX_CODE_END));
 }
 
 fn buf_sse_code(k:i64)->i64 {

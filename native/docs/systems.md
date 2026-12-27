@@ -247,6 +247,60 @@ not decode these arbitrary instructions. Preserve all other registers,
 the ABI, stack, machine state and control flow on return. Raw operations
 and their effects are outside the independent machine proofs.
 
+## Image and instruction limits
+
+The final machine code may occupy up to 1 GiB (1,073,741,824 bytes).
+Each function can occupy at most 128 KiB (131,072 bytes), including
+its entry and return sequences. The optional boot stub counts toward
+the image size. The EFI header and relocations are outside the code.
+Images of at most 4 MiB with every function at most 64 KiB keep the
+complete Preview 37 layout. Flat and EFI images already use the actual
+code length, so larger images need no fixed slot or extra section.
+The output buffer grows on demand. The compiler checks sizes and offsets
+as signed 64-bit quantities before writing the existing instruction fields.
+A small program keeps its original encodings. A branch still has to reach
+its destination from the instruction that transfers control.
+
+| Device transfer | Displacement in bytes | Origin |
+| --- | --- | --- |
+| AArch64 B and BL | −134,217,728 through 134,217,724, in steps of four | Address of B or BL |
+| RV64 AUIPC and JALR | −2,147,483,648 through 2,147,481,596, in steps of four | Address of AUIPC |
+| Flat x64 and EFI x64 rel32 | −2,147,483,648 through 2,147,483,647 | End of the displacement field |
+
+The RV64 upper immediate must include the carry from the signed low
+12 bits. On AArch64 and RV64 an inverted condition skips the existing
+transfer sequence. A reference outside its range fails with S362.
+AArch64 images larger than the reach of B can still work when each
+individual edge fits. Stack frames keep their ABI alignment and x64
+frame offsets must fit the signed instruction fields. The board owner
+must still supply enough writable stack memory.
+
+A flat image consists only of code, including any boot stub. The EFI
+application counts the actual executable section before file padding.
+It has a 1,024-byte file header and 512-byte file alignment. The
+virtual image uses a 4 KiB header page, the code rounded up to pages
+and a final relocation page. The combined address span, including
+padding, data and constant tables when present, must fit within 2 GiB
+(2,147,483,648 bytes). S405 covers the code budget and S411 covers the
+link layout. The flat targets have no separate constant or data section.
+
+The [device boundary checks](../tests/device_bounds.py) run the compiler's
+size calculations and reconstruct signed displacements from the emitted
+words. Pass `--reference PATH` to compare against a previous compiler.
+The [function tests](../tests/device_functions.py) measure real entry
+and return code, then build functions below, at and above 64 and 128 KiB.
+With a local Unicorn 2 directory, the optional [image test](../tests/device_span.py)
+builds many reachable functions across the 4 and 64 MiB boundaries.
+It includes exactly 4 MiB. The nearest size on each side is four bytes
+away for AArch64 and RV64 and one byte away for x64. It executes calls
+from the front of each image to its end and back.
+Use one target and one boundary per invocation.
+
+~~~sh
+python3 -I -B -S tests/device_span.py --unicorn-dir "$UNICORN_DIR" --target bare-arm64 --mib 4 --reference "$P37"
+python3 -I -B -S tests/device_span.py --unicorn-dir "$UNICORN_DIR" --target bare-rv64 --mib 64
+~~~
+
 ## Language and verification boundary
 
 Freestanding code supports i64, bool, raw pointers and unit results,

@@ -23,11 +23,12 @@ fn chained_condition()->i64 {
 }
 fn conditional()->i64 {
     var pending:i64 = 0;
+    var joins:i64 = 0;
     var returns:i64 = 0;
     var more:bool = true;
     while more {
         let first:i64 = here();
-        let test:i64 = checked_operand(2,0,0);
+        let test:i64 = checked_operand(2,0);
         if test < 0 { return test; }
         let decision:i64 = ir_test(first);
         let otherwise:i64 = x64_test_branch(4);
@@ -41,10 +42,8 @@ fn conditional()->i64 {
             _ = fix(otherwise,pc());
             let next:i64 = chained_condition();
             if next != 0 {
-                // Link pending joins through the two keyword cells. Both
-                // the IR block id and previous if token fit in 32 bits.
-                _ = put(auxiliary(here()-1),done);
-                _ = put(auxiliary(next),(yes_end << 32) | pending);
+                _ = jump_link(here()-1,next,done,pending);
+                joins = ir_defer_join(yes_end,joins);
                 pending = next;
                 _ = put(C_TOKEN_CURSOR,next+1);
                 more = true;
@@ -70,14 +69,13 @@ fn conditional()->i64 {
             arm = arm-1;
         }
         let done:i64 = get(auxiliary(arm));
-        let link:i64 = get(auxiliary(pending));
-        if get(C_IR_TRUNCATED) == 0 { _ = ir_edge(link >>> 32,0,get(C_IR_BLOCK)); }
         if done != 0 {
             _ = fix(done,pc());
             returns = 0;
         }
-        pending = link & 4294967295;
+        pending = get(auxiliary(pending));
     }
+    if joins != 0 { _ = ir_finish_joins(joins,get(C_IR_BLOCK)); }
     return returns;
 }
 
@@ -94,7 +92,7 @@ fn loop_block() -> i64 {
     _ = condition_begin(start-1);
     let test: i64 = expression(1, 0);
     if test < 0 { return test; }
-    if test != 2 { return mismatch(start, 2, test, 0); }
+    if test != 2 { return mismatch(start, 2, test); }
     _ = condition_end(start-1);
     let out: i64 = x64_test_branch(4);
     let body: i64 = loop_body(-1,-1,1,start,head);
@@ -130,7 +128,7 @@ fn declaration(mutable: i64) -> i64 {
     if value < 0 { return value; }
     if ty == 0 { ty = value; }
     if mutable != 0 && word_table(ty) { return syntax_help(304,name,614); }
-    if !argument_fits(ty,value) { return mismatch(first, ty, value, 0); }
+    if !argument_fits(ty,value) { return mismatch(first, ty, value); }
     if !take(59) { return syntax_help(201,here(),608); }
     let slot: i64 = bind_local(name,ty,mutable,true);
     if slot < 0 { return slot; }
@@ -144,11 +142,36 @@ fn declaration(mutable: i64) -> i64 {
     return 0;
 }
 
+// A fully validated image that still exceeds its function budget gets
+// one size pass. Only discard closed expressions made of scalar literals
+// and total operators. Calls, reads, indexing, division and remainder keep
+// their original evaluation and trap locations.
+const DISCARD_SEEN = 1;
+const DISCARD_TRIM = 2;
+fn discard_total(first:i64)->bool {
+    var i:i64 = first;
+    while i < get(C_END_TOKEN) {
+        let op:i64 = tk(i);
+        if op == 59 {
+            _ = put(C_TOKEN_CURSOR,i+1);
+            return true;
+        }
+        if op != 2 && op != 4 && op != 5 && op != 307 && op != 308 &&
+           op != 40 && op != 41 && op != 33 && op != 126 &&
+           (priority(op) == 0 || op == 47 || op == 37) { return false; }
+        i = i+1;
+    }
+    return false;
+}
+
 fn assignment() -> i64 {
     let name: i64 = here();
     let slot: i64 = find_local(name);
     if slot < 0 {
         if tk(name+1) == 61 && discard_name(name) {
+            let mode:i64 = get(C_DISCARD_MODE);
+            if mode == DISCARD_TRIM && discard_total(name+2) { return 0; }
+            if mode == 0 { _ = put(C_DISCARD_MODE,DISCARD_SEEN); }
             _ = put(C_TOKEN_CURSOR,name+2);
             if get(C_SYSTEM_TARGET) == 0 { _ = ir_effect(name); }
             _ = put(C_FRESH_VIEW,0);
@@ -185,7 +208,7 @@ fn assignment() -> i64 {
     }
     let ty:i64 = get(binding(slot)+1);
     if tk(name+1)==46 || (tk(name+1)==91 && !loop_array(ty)) { _ = ir_effect(name); }
-    if tk(name+1) == 91 && !array_kind(ty) && !record_array(ty) { return mismatch(name+1,-1,ty,0); }
+    if tk(name+1) == 91 && !array_kind(ty) && !record_array(ty) { return mismatch(name+1,-1,ty); }
     if get(binding(slot)+2) == 0 { return syntax_help(304,name,619); }
     if tk(name+1) == 46 {
         _ = advance();
@@ -203,7 +226,7 @@ fn assignment() -> i64 {
     _ = record_destination(name, slot, first);
     _ = put(C_VECTOR_ASSIGNMENT, first);
     _ = put(C_VECTOR_DESTINATION, slot);
-    let value:i64 = checked_operand(ty,0,0);
+    let value:i64 = checked_operand(ty,0);
     _ = put(C_REPLACE_SITE, 0);
     _ = put(C_VECTOR_ASSIGNMENT, 0);
     if value < 0 { return value; }
@@ -234,7 +257,7 @@ fn return_value()->i64 {
     }
     if ty != want {
         if ty == 0 { return syntax_help(317,first,618); }
-        return mismatch(first,want,ty,0);
+        return mismatch(first,want,ty);
     }
     if !take(59) { return syntax_help(201,here(),608); }
     _ = ir_return(first,ty);
@@ -465,6 +488,7 @@ fn generate_body(expand: i64) -> i64 {
     }
     _ = put(C_ARRAY_POOL_TOP,get(C_TABLE_WORDS));
     // One word ABI for every program. Only owner storage is optional.
+    if get(C_RESOLVE_PASS) == 0 { _ = put(C_LINK_DELTA,0); }
     if open_image(148+get(C_IMAGE_LAYOUT)) != 0 { return fault(501, 0); }
     let first: i64 = packed_first();
     if first < 0 { return fault(501, 0); }
@@ -501,9 +525,17 @@ fn generate_body(expand: i64) -> i64 {
         id = id + 1;
     }
     if get(C_SYSTEM_TARGET) != 0 { return bare_finish(); }
+    let end:i64 = get(C_NEXT_ENTRY);
+    if app_text_bytes(end) < 0 { return fault(405,0); }
+    let slide:i64 = app_link_delta(end,get(C_FUNCTION_COUNT));
+    if slide < 0 || slide > K_LAYOUT_BYTES-APP_WORK_RVA-APP_STORAGE ||
+       (get(C_RESOLVE_PASS) != 0 && slide != get(C_LINK_DELTA)) { return fault(411,0); }
+    _ = put(C_LINK_DELTA,slide);
     let imports:i64 = abi_tables();
     if imports < 0 { return imports; }
-    if seal_arrays() != 0 { return fault(501, 0); }
+    let sealed:i64 = seal_arrays();
+    if sealed == -411 { return fault(411,0); }
+    if sealed != 0 { return fault(501, 0); }
     if get(C_RESOLVE_PASS) != 0 {
         if packed_seal(get(C_NEXT_ENTRY), get(C_FUNCTION_COUNT)) != 0 { return fault(501, 0); }
     }
@@ -535,7 +567,15 @@ fn parse_program() -> i64 {
     }
     return gy_module();
 }
+// Never attach the abandoned attempt's token to a later diagnostic.
+fn retry_compact()->i64 {
+    _ = put(C_ERROR_WIDTH,0);
+    _ = put(C_ERROR_FORM,0);
+    return generate(0);
+}
+
 fn gy_module()->i64 {
+    _ = put(C_DISCARD_MODE,0);
     var status:i64 = origin_tables();
     if status < 0 { return status; }
     status = lex();
@@ -553,8 +593,8 @@ fn gy_module()->i64 {
     _ = put(C_IMAGE_LAYOUT,1);
     _ = put(C_EXTENDED_TEXT,1);
     _ = put(C_PACKED_IMAGE,1);
-    // Keep original diagnostics and the original capacity check even when
-    // the optimized output would fit. Check all cycles before substitution.
+    // Check types and cycles before substitution. A validation body can
+    // be longer than the instructions ultimately selected for the file.
     status = generate_layout();
     if status < 0 { return status; }
     if get(C_SYSTEM_TARGET) != 0 { return put(C_STREAM_FORMAT,STREAM_NATIVE); }
@@ -578,12 +618,41 @@ fn gy_module()->i64 {
     if enable_leaf() && (get(C_STACK_GUARD) == 0 || get(C_HOST_KIND) == 0) { expand = mark_leaves(); }
     if expand || get(C_WANT_OPTIMIZE) != 0 {
         status = generate(1);
-        if status < 0 && ((-status) % 1000 == 405 || (-status) % 1000 == 402) {
+        if status < 0 && ((-status) % LOCATED_ERROR == 405 || (-status) % LOCATED_ERROR == 402) {
             // A speculative expansion exhausted code or expression depth. Rebuild from a fresh
             // image with the already validated, compact CALL instructions.
-            return generate(0);
-        }
+            status = retry_compact();
+        } else { return status; }
+    }
+    if status < 0 || get(C_CODE_LARGE) == 0 { return status; }
+    status = selected_functions();
+    if status >= 0 || (-status)%LOCATED_ERROR != 405 || get(C_DISCARD_MODE) != DISCARD_SEEN {
         return status;
+    }
+    // Both layout passes must see the same mode. All previously valid
+    // images already returned above, including the compact P37 layout.
+    _ = put(C_DISCARD_MODE,DISCARD_TRIM);
+    status = retry_compact();
+    _ = put(C_DISCARD_MODE,0);
+    if status < 0 { return status; }
+    return selected_functions();
+}
+
+// Optimized bodies have the host's write-time cap. Check the final
+// unoptimized image here, including a retry after speculative expansion.
+// The ranges exclude alignment padding and include both ABI fragments.
+fn selected_functions()->i64 {
+    var id:i64 = 0;
+    if get(signature(0)) == 0 { id = 1; }
+    while id < get(C_FUNCTION_COUNT) {
+        let row:i64 = signature(id);
+        let start:i64 = get(row+13);
+        let end:i64 = get(row+14);
+        if !arena_fits(start,29,1,end) || !arena_fits(end,18,1,get(C_NEXT_ENTRY)) {
+            return fault(501,0);
+        }
+        if end-start > K_BODY_BYTES-18 { return fail_at(405,get(row)); }
+        id = id+1;
     }
     return 0;
 }
