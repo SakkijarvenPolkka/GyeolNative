@@ -13,13 +13,13 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     let source: i64 = here();
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if !array_kind(ty) && !record_array(ty) { return mismatch(source, -1, ty, (name << 32)+ 1); }
+    if !array_kind(ty) && !record_array(ty) { return argument_mismatch(source, -1, ty, name,1); }
     if kind() == 41 { return arity_error(name, 3); }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, 3); }
     _ = save_temp(level);
 
-    let index_type: i64 = checked_operand(1,level + 2,(name << 32)+ 2);
+    let index_type: i64 = checked_argument(1,level + 2,name,2);
     if index_type < 0 { return index_type; }
     if kind() == 41 { return arity_error(name, 3); }
     if !take(44) { return missing(); }
@@ -28,7 +28,7 @@ fn replacement_call(name: i64, level: i64) -> i64 {
 
     _ = here();
     let element:i64 = element_type(ty);
-    let value_type: i64 = checked_operand(element,level + 3,(name << 32)+ 3);
+    let value_type: i64 = checked_argument(element,level + 3,name,3);
     if value_type < 0 { return value_type; }
     if kind() == 44 { return arity_error(name, 3); }
     if !take(41) { return missing(); }
@@ -123,7 +123,7 @@ fn store_element(name:i64, slot:i64)->i64 {
     _ = put(C_TOKEN_CURSOR, name + 2);
     _ = move_word(0,local_place(slot),true);
     _ = save_temp(0);
-    let it:i64 = checked_operand(1,1,0);
+    let it:i64 = checked_operand(1,1);
     if it < 0 { return it; }
     if !take(93) { return missing(); }
     let index:i64 = get(C_IR_LAST);

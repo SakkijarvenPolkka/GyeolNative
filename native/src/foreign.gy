@@ -148,7 +148,8 @@ fn abi_invoke(id:i64)->i64 {
     if abi_linux() { bias = APP_ELF_TEXT-1024; }
     _ = x64_byte(255);
     _ = x64_byte(21);
-    _ = x64_le(get(abi_row(id)+ABI_SLOT)-bias-x64_pc()-4,4);
+    if get(C_RESOLVE_PASS) == 0 { _ = x64_le(0,4); }
+    else { _ = x64_relative(get(abi_row(id)+ABI_SLOT)-bias); }
     return abi_result(id);
 }
 fn abi_load(i:i64,count:i64)->i64 {
@@ -163,6 +164,7 @@ fn abi_load(i:i64,count:i64)->i64 {
 fn abi_outgoing(id:i64)->i64 {
     let base:i64 = signature(id);
     let count:i64 = get(base+1);
+    if x64_stack_end(0,count) < 0 { return fail_at(363,get(base)); }
     // SysV RDI and RSI are destinations as well as private argument homes.
     if count > 1 { _ = x64_rr(137,13,6); }
     if count > 2 { _ = x64_rr(137,14,7); }
@@ -212,7 +214,7 @@ fn callback_address(site:i64,name:i64)->i64 {
     _ = put(C_TOKEN_CURSOR,site+1);
     if !take(41) { return missing(); }
     _ = x64_rip(KEY_addr,0);
-    _ = x64_le(user_address(id)-pc()-4,4);
+    _ = x64_relative(user_address(id));
     _ = ir_opaque(name,1);
     return 1;
 }
@@ -225,6 +227,7 @@ fn abi_stack(index:i64)->i64 {
     return index*8;
 }
 fn callback_enter(arity:i64)->i64 {
+    if x64_stack_end(K_CALLER_HOME,arity) < 0 { return hs_fail(); }
     var i:i64 = 0;
     while i < arity {
         // The prologue saved the original RDI and RSI. RDX, RCX, R8
@@ -246,6 +249,7 @@ fn callback_call(q:IRInst)->i64 {
     var p:i64 = q.left;
     while p != 0 {
         let arg:IRInst = ir_node(p);
+        if x64_stack_end(0,arg.data) < 0 { return hs_fail(); }
         if arg.data < abi_registers() { _ = native_load(arg.right,native_arg(arg.data)); }
         else {
             _ = native_load(arg.right,0);

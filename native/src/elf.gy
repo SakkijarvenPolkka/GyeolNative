@@ -74,7 +74,9 @@ const TXT_IF_DEBUG = 112;
 // runtime. All writes target an empty, bounded workspace. Negative length
 // is sticky so a failed output cannot be turned into a truncated artifact.
 const OBJ_TEXT = 64;
-const OBJ_CAP = 4194296;
+// File offsets are nonnegative i64. The sparse arena and the selected
+// format impose their own bounds, independently of executable code size.
+const OBJ_CAP = 9223372036854775807;
 const OBJ_SYMBOL = 0;
 const OBJ_LIMIT = 1;
 const OBJ_JUMPS = 2;
@@ -116,18 +118,30 @@ fn export_slot(i:i64)->i64 {
 }
 fn export_id(i:i64)->i64 { return get(export_slot(i)); }
 fn section_cell(i:i64)->i64 {
-    return region_row(Region(A_SECTION,N_SECTION,W_SECTION),i);
+    return paged_row(Region(A_SECTION,N_SECTION,W_SECTION),i,K_PAGE_SECTION);
 }
 // A module owns one stream of function bytes before either native writer
 // selects a container. Unaligned patches leave the neighboring bytes intact.
 fn section_word(at:i64)->i64 {
-    if at < 0 || at > OBJ_CAP+4 { return -1; }
-    let p:i64 = section_cell(at/4);
+    if at < 0 || at > OBJ_CAP-4 { return -1; }
+    let index:i64 = at/4;
+    let p:i64 = section_cell(index);
+    if p < 0 { return -1; }
     let shift:i64 = (at & 3)*8;
     if shift == 0 { return get(p); }
-    return ((get(p) >>> shift) | (get(p+1) << (32-shift))) & 4294967295;
+    // The direct prefix and the first sparse row need not be adjacent.
+    let q:i64 = section_cell(index+1);
+    if q < 0 { return -1; }
+    return ((get(p) >>> shift) | (get(q) << (32-shift))) & 4294967295;
 }
 fn section_byte(at:i64)->i64 { return section_word(at) & 255; }
+fn section_qword(at:i64)->i64 {
+    if at < 0 || at > OBJ_CAP-8 { return -1; }
+    let low:i64 = section_word(at);
+    let high:i64 = section_word(at+4);
+    if low < 0 || high < 0 { return -1; }
+    return low | (high << 32);
+}
 
 fn obj_meta(id:i64)->i64 {
     return region_row(Region(A_KERNEL_DECLS,N_KERNEL_DECLS,W_KERNEL_DECLS),id);
@@ -138,16 +152,30 @@ fn obj_abort()->i64 {
     return -1;
 }
 fn obj_put(at:i64,v:i64)->i64 {
-    if at < 0 || at > OBJ_CAP || obj_at() < 0 { return obj_abort(); }
-    let p:i64 = section_cell(at/4);
+    if at < 0 || at > OBJ_CAP-4 || obj_at() < 0 { return obj_abort(); }
+    let index:i64 = at/4;
+    let p:i64 = section_cell(index);
+    if p < 0 { return obj_abort(); }
     let shift:i64 = (at & 3)*8;
     let value:i64 = v & 4294967295;
-    if shift == 0 { _ = put(p,value); return 0; }
+    if shift == 0 {
+        if put(p,value) < 0 { return obj_abort(); }
+        return 0;
+    }
+    let q:i64 = section_cell(index+1);
+    if q < 0 { return obj_abort(); }
     let keep:i64 = (1 << shift)-1;
-    var x:i64 = put(p,(get(p) & keep) | ((value << shift) & 4294967295));
-    if x < 0 { return obj_abort(); }
-    x = put(p+1,(get(p+1) & ~keep) | (value >>> (32-shift)));
+    if put(p,(get(p) & keep) | ((value << shift) & 4294967295)) < 0 ||
+       put(q,(get(q) & ~keep) | (value >>> (32-shift))) < 0 { return obj_abort(); }
     return 0;
+}
+fn obj_put32(at:i64,value:i64)->i64 {
+    if !link_u32(value) { return obj_abort(); }
+    return obj_put(at,value);
+}
+fn obj_put64(at:i64,value:i64)->i64 {
+    if value < 0 || at < 0 || at > OBJ_CAP-8 || obj_put(at,value) < 0 { return obj_abort(); }
+    return obj_put(at+4,value >>> 32);
 }
 fn obj_b(v:i64)->i64 {
     let p:i64 = obj_at();
@@ -161,13 +189,21 @@ fn obj_word(v:i64)->i64 {
     _ = put(C_ARTIFACT_BYTES,p+4);
     return p;
 }
+fn obj_qword(v:i64)->i64 {
+    let p:i64 = obj_at();
+    if obj_put64(p,v) < 0 { return -1; }
+    _ = put(C_ARTIFACT_BYTES,p+8);
+    return p;
+}
 fn obj_pad(n:i64,b:i64)->i64 {
+    if n <= 0 { return obj_abort(); }
     while obj_at() >= 0 && obj_at() % n != 0 { _ = obj_b(b); }
     return obj_at();
 }
 fn obj_zero(n:i64)->i64 {
+    if !arena_fits(obj_at(),n,1,OBJ_CAP) { return obj_abort(); }
     var i:i64 = 0;
-    while i+4 <= n && obj_at() >= 0 { _ = obj_word(0); i = i+4; }
+    while i <= n-4 && obj_at() >= 0 { _ = obj_word(0); i = i+4; }
     while i < n && obj_at() >= 0 { _ = obj_b(0); i = i+1; }
     return obj_at();
 }
@@ -208,8 +244,8 @@ fn obj_section(name:i64,ty:i64,start:i64,size:i64)->i64 {
     _ = obj_zero(64);
     _ = obj_put(base,name);
     _ = obj_put(base+4,ty);
-    _ = obj_put(base+24,start);
-    _ = obj_put(base+32,size);
+    _ = obj_put64(base+24,start);
+    _ = obj_put64(base+32,size);
     _ = obj_put(base+48,1);
     return base;
 }
@@ -233,13 +269,15 @@ fn obj_header(sh:i64)->i64 {
     _ = obj_put(4,65794);
     _ = obj_put(16,4063233);
     _ = obj_put(20,1);
-    _ = obj_put(40,sh);
+    _ = obj_put64(40,sh);
     _ = obj_put(52,64);
     _ = obj_put(56,4194304);
     return obj_put(60,262150);
 }
 fn obj_layout(n:i64)->i64 {
     let strings:i64 = obj_at();
+    if n <= 0 || !arena_fits(OBJ_TEXT,strings-OBJ_TEXT,1,OBJ_TEXT+K_CODE_BYTES) ||
+       !arena_fits(24,n,24,OBJ_CAP) { return obj_abort(); }
     _ = obj_b(0);
     var i:i64 = 0;
     while i < n {
@@ -254,12 +292,12 @@ fn obj_layout(n:i64)->i64 {
     while i < n {
         let fn_id:i64 = export_id(i);
         let code:CodeRange = code_range(fn_id);
-        _ = obj_word(get(obj_meta(fn_id)+OBJ_SYMBOL)-strings);
+        let name:i64 = get(obj_meta(fn_id)+OBJ_SYMBOL)-strings;
+        if !link_u32(name) || name == 0 { return obj_abort(); }
+        _ = obj_word(name);
         _ = obj_word(65554);
-        _ = obj_word(code.leaf-OBJ_TEXT);
-        _ = obj_word(0);
-        _ = obj_word(code.limit-code.leaf);
-        _ = obj_word(0);
+        _ = obj_qword(code.leaf-OBJ_TEXT);
+        _ = obj_qword(code.limit-code.leaf);
         i = i+1;
     }
     let names:i64 = obj_section_names();
@@ -306,9 +344,9 @@ fn obj_check_symbol(id:i64,sym:i64,strings:i64)->bool {
     let code:CodeRange = code_range(id);
     let index:i64 = get(obj_meta(id)+OBJ_SYMBOL)-strings;
     if section_word(sym) != index || section_word(sym+4) != 65554 { return false; }
-    if section_word(sym+8) != code.leaf-OBJ_TEXT || section_word(sym+12) != 0 { return false; }
-    if section_word(sym+16) != code.limit-code.leaf || section_word(sym+20) != 0 { return false; }
-    return index > 0 && strings+index+link_size(id) < sym;
+    if section_qword(sym+8) != code.leaf-OBJ_TEXT || section_qword(sym+16) != code.limit-code.leaf { return false; }
+    if index <= 0 || !arena_fits(strings,index,1,sym) { return false; }
+    return link_size(id) < sym-strings-index;
 }
 
 // Both report views are rendered only after the same object passes. Keep
@@ -457,11 +495,11 @@ fn obj_view(n:i64)->i64 {
 // Only this writer can publish the section. Re-read each output word,
 // including the partial last one, before returning success to the host.
 fn publish_section(base:i64,len:i64)->i64 {
-    if base < 0 || len <= 0 || base+len > OBJ_CAP { return fail_at(352,here()); }
+    if len <= 0 || !arena_fits(base,len,1,OBJ_CAP-3) { return fail_at(352,here()); }
     var i:i64 = 0;
     while i < len {
         let value:i64 = section_word(base+i);
-        if write_word(i,value) < 0 || output_at(i) != value { return fail_at(352,here()); }
+        if value < 0 || write_word(i,value) < 0 || output_at(i) != value { return fail_at(352,here()); }
         i = i+4;
     }
     _ = put(C_ARTIFACT_BYTES,len);
@@ -630,6 +668,7 @@ fn obj_declaration(id:i64)->i64 {
 // Check the serialized section table itself before following the symbols.
 // This profile has no relocation, external symbol or writable section.
 fn obj_clear(start:i64,size:i64)->bool {
+    if !arena_fits(start,size,1,obj_at()) { return false; }
     var i:i64 = 0;
     while i < size {
         if section_byte(start+i) != 0 { return false; }
@@ -648,24 +687,25 @@ fn obj_section_check(at:i64,index:i64,start:i64,length:i64)->bool {
     if index == 7 { kind = 2; align = 8; link = 3; info = 1; width = 24; }
     if index == 15 || index == 23 { kind = 3; }
     if section_word(at) != index || section_word(at+4) != kind || section_word(at+8) != flags { return false; }
-    if !obj_clear(at+12,12) || section_word(at+24) != start || section_word(at+28) != 0 { return false; }
-    if section_word(at+32) != length || section_word(at+36) != 0 { return false; }
+    if !obj_clear(at+12,12) || section_qword(at+24) != start || section_qword(at+32) != length { return false; }
     if section_word(at+40) != link || section_word(at+44) != info { return false; }
     if section_word(at+48) != align || section_word(at+52) != 0 { return false; }
     return section_word(at+56) == width && section_word(at+60) == 0;
 }
 fn obj_check_layout(n:i64,strings:i64,symbols:i64)->bool {
     let sh:i64 = obj_at()-384;
+    if n <= 0 || strings < OBJ_TEXT || symbols < strings ||
+       !arena_fits(symbols,n,24,sh-73) || sh%8 != 0 || symbols%8 != 0 { return false; }
     let names:i64 = symbols+24*(n+1);
-    if sh < names+49 || sh % 8 != 0 || symbols % 8 != 0 { return false; }
     if section_word(0) != 1179403647 || section_word(4) != 65794 || !obj_clear(8,8) { return false; }
     if section_word(16) != 4063233 || section_word(20) != 1 || !obj_clear(24,16) { return false; }
-    if section_word(40) != sh || !obj_clear(44,8) || section_word(52) != 64 { return false; }
+    if section_qword(40) != sh || !obj_clear(48,4) || section_word(52) != 64 { return false; }
     if section_word(56) != 4194304 || section_word(60) != 262150 { return false; }
     if !obj_clear(sh,64) || !obj_clear(symbols,24) || section_byte(strings) != 0 { return false; }
     let last:i64 = export_id(n-1);
-    let size:i64 = get(obj_meta(last)+OBJ_SYMBOL)-strings+link_size(last)+1;
-    if strings+size > symbols || !obj_clear(strings+size,symbols-strings-size) { return false; }
+    let tail:i64 = arena_end(get(obj_meta(last)+OBJ_SYMBOL),link_size(last),1,symbols-1);
+    if tail < strings || !obj_clear(tail,symbols-tail) { return false; }
+    let size:i64 = tail+1-strings;
     if !obj_section_check(sh+64,1,64,strings-64) { return false; }
     if !obj_section_check(sh+128,7,symbols,24*(n+1)) { return false; }
     if !obj_section_check(sh+192,15,strings,size) { return false; }

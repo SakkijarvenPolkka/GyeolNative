@@ -17,21 +17,27 @@ fn rv_compute(op:i64,dst:i64,a:i64,b:i64)->i64 {
 // The immediate fields in I and S forms contain the low 12 bits.
 // Split larger offsets before encoding either form.
 fn rv_i(op:i64,r:i64,a:i64,n:i64)->i64 {
+    if !rv_small(n) { return hs_fail(); }
     return hs_i(op | (r << 7) | (a << 15) | ((n & 4095) << 20));
 }
 fn rv_s(size:i64,value:i64,base:i64,n:i64)->i64 {
+    if !rv_small(n) { return hs_fail(); }
     return hs_i(35 | (size << 12) | (value << 20) | (base << 15) |
                 ((n & 31) << 7) | ((n & 4064) << 20));
 }
 fn rv_small(n:i64)->bool { return n >= -2048 && n <= 2047; }
+fn rv_low(value:i64)->i64 { return (value << 52) >> 52; }
+fn rv_high(value:i64)->i64 {
+    let hi:i64 = value >> 12;
+    if rv_low(value) < 0 { return hi+1; }
+    return hi;
+}
 fn rv_const(r:i64,value:i64)->i64 {
     if rv_small(value) { return rv_i(19,r,0,value); }
     // Carry the sign of the low digit into the next digit. Extracting
     // the high part first also works at both signed word endpoints.
-    let lo:i64 = (value << 52) >> 52;
-    var hi:i64 = value >> 12;
-    if lo < 0 { hi = hi+1; }
-    _ = rv_const(r,hi);
+    let lo:i64 = rv_low(value);
+    _ = rv_const(r,rv_high(value));
     _ = rv_i(0x1013,r,r,12);
     if lo == 0 { return 0; }
     return rv_i(19,r,r,lo);
@@ -42,6 +48,7 @@ fn rv_adjust(n:i64)->i64 {
     return rv_compute(IR_ADD,2,2,5);
 }
 fn rv_slot(store:bool,r:i64,offset:i64)->i64 {
+    if offset < 0 || (offset & 7) != 0 { return hs_fail(); }
     var base:i64 = 2;
     var n:i64 = offset;
     if !rv_small(n) {
@@ -56,13 +63,20 @@ fn rv_slot(store:bool,r:i64,offset:i64)->i64 {
 
 // Use a fixed-size PC-relative pair for both calls and jumps. All
 // conditional branches skip exactly this pair, independent of distance.
-fn rv_jump(target:i64,call:bool)->i64 {
-    let d:i64 = target-get(C_H_OUT);
-    if d < -2147483648 || d > 2147481599 || (d & 3) != 0 { return hs_fail(); }
+fn rv_transfer(d:i64,call:bool)->i64 {
+    // AUIPC sign-extends a 20-bit upper digit and JALR adds a signed
+    // low digit. Check the carry before encoding either instruction.
+    let hi:i64 = rv_high(d);
+    if d < -2147483648 || hi > 524287 || (d & 3) != 0 { return hs_fail(); }
     var link:i64 = 0;
     if call { link = 1; }
-    _ = hs_i(((d+2048) & -4096) | (6 << 7) | 23);
-    return rv_i(103,link,6,d);
+    _ = hs_i(((hi & 1048575) << 12) | (6 << 7) | 23);
+    return rv_i(103,link,6,rv_low(d));
+}
+fn rv_jump(target:i64,call:bool)->i64 {
+    let site:i64 = get(C_H_OUT);
+    if !native_word_sites(site,target) { return hs_fail(); }
+    return rv_transfer(target-site,call);
 }
 fn rv_branch(target:i64,nonzero:bool)->i64 {
     // BEQ or BNE a0,zero,+12.

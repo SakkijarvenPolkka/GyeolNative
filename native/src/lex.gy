@@ -4,23 +4,16 @@
 // grow on demand, including the EOF token and last empty line.
 // The scanner owns raw-byte errors. The parser already has a full token
 // span, even for an integer that fails the signed range check.
-fn diagnostic_status(code:i64,offset:i64)->i64 {
-    return -(offset*1000+code);
-}
 fn fault(code: i64, pos: i64) -> i64 {
-    if code >= 101 && code <= 110 {
+    if (code >= 101 && code <= 110) || code == 332 {
         _ = lexical_span(code,pos);
     }
     return diagnostic_status(code,pos);
 }
 
-// Lazily index line starts. Locations may be requested out of order during
-// forward calls, retries, diagnostics and inlining. Each byte is scanned once.
-// Cell 29 is the first unseen byte. Cell 30 is the number of indexed lines.
-
 fn diagnostic_location(offset: i64) -> i64 {
     _ = origin_report(offset);
-    return local_location(offset);
+    return diagnostic_coordinates(offset);
 }
 
 fn lex() -> i64 {
@@ -137,6 +130,7 @@ fn lex() -> i64 {
         if kind == 1 && ((c == 115 && keyword_at(first,p,103)) || (c == 99 && keyword_at(first,p,129))) { _ = put(C_SCAN_DECLS, 1); }
         if kind == 91 { _ = put(C_NEEDS_SERVICES, 1); }
         let slot: i64 = token_cell(index);
+        if slot < 0 { return fault(501,first); }
         _ = put(slot, kind);
         _ = put(slot + 1, first);
         _ = put(slot + 2, p);

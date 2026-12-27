@@ -39,7 +39,7 @@ fn array_length(name: i64, level: i64) -> i64 {
     _ = put(C_FRESH_VIEW,0);
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(first, -1, ty, (name << 32)+ 1); }
+    if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return argument_mismatch(first, -1, ty, name,1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) { return missing(); }
     if byte_slice(ty) || loop_array(ty) { _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,ty),name,name); }
@@ -96,15 +96,15 @@ fn postfix(level: i64) -> i64 {
     // A scalar cannot be indexed. A new line can begin a returned array.
     // Keep multi-line subscripts valid for actual array values.
     if !take(91) { return ty; }
-    if !raw_type(ty) && !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty, 0); }
+    if !raw_type(ty) && !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty); }
     let temporary:bool = byte_slice(ty) && get(C_FRESH_VIEW) != 0;
     _ = put(C_FRESH_VIEW,0);
     let base:i64 = get(C_IR_LAST);
     _ = save_temp(level);
-    let result: i64 = checked_operand(1,level + 1,0);
+    let result: i64 = checked_operand(1,level + 1);
     if result < 0 { return result; }
     if !take(93) { return missing(); }
-    if kind() == 91 { return mismatch(here(), -1, element_type(ty), 0); }
+    if kind() == 91 { return mismatch(here(), -1, element_type(ty)); }
     _ = restore_temp(level);
     if raw_type(ty) {
         if get(C_UNSAFE) == 0 { return fail_at(360,bracket); }

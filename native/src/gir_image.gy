@@ -212,11 +212,14 @@ fn gx_ticks()->i64 {
 // R15 holds the floor directly. No extra allocation is needed for calls.
 const GX_STACK_FAULT = 9;
 const GX_STACK_SLOT = 24;
-fn gx_extra(id:i64)->i64 { return gir_function(id).spills*8+gir_outgoing(id); }
+fn gx_extra(id:i64)->i64 {
+    return x64_stack_end(gir_outgoing(id),gir_function(id).spills);
+}
 // A large entry frame needs the same protection as an internal call.
 // The fixed prologue and emergency diagnostic fit in K_STACK_HEADROOM.
 fn gx_guard(id:i64,site:i64)->i64 {
     let extra:i64 = gx_extra(id);
+    if extra < 0 { return hs_fail(); }
     _ = x64_address(KEY_lea,10,4,-extra,true);
     if get(C_GX_HEAP) != 0 {
         _ = x64_address(KEY_ld,11,15,GX_STACK_SLOT,true);
@@ -254,6 +257,8 @@ fn gx_stack_floor()->i64 {
 }
 fn gx_start()->i64 {
     let n:i64 = ir_block_info(0).count;
+    let argv_bytes:i64 = x64_stack_end(0,n);
+    if argv_bytes < 0 { return hs_fail(); }
     let timed:bool = get(C_GIR_TIMED) != 0;
     if gx_linux() { _ = x64_alu(5,4,8); }
     // The buffer [144,224) also fits three signed decimal fields.
@@ -281,7 +286,7 @@ fn gx_start()->i64 {
         _ = x64_alu(0,12,8);
         _ = x64_alu(5,8,1);
         _ = gx_go(5,parse);
-        _ = x64_alu(5,12,n*8);
+        _ = x64_alu(5,12,argv_bytes);
     }
     if get(C_GX_HEAP) != 0 {
         _ = x64_lit(0,GX_CELL+8*(GX_GENERATION >>> GX_PAGE_SHIFT));

@@ -43,16 +43,17 @@ def main():
                 subprocess.run([ROOT/'build/gyeol.exe',command[0],'-o',target,*command[1:]],
                                cwd=ROOT,check=True,stdout=subprocess.PIPE,timeout=60)
     tests=[
-        'targets','runtime_deps','raw','freestanding','efi_pages','foreign','isolated' if WIN else 'isolated_linux',
+        'targets','runtime_deps','raw','freestanding','device_bounds','device_functions','efi_pages','foreign','isolated' if WIN else 'isolated_linux',
         'spec','diagnostics','diagnostic_guidance','assist','review','kernels','kernel_expr',
         'pcm','contracts','exports','identifier_collisions','export_header_names','export_link_guard','coff','coff_formals',
         'unified','contract_flow','contract_error_sites','scalar_contract','arithmetic','spec_mutations','spec_shift_diagnostics','spec_operator_audit','services',
         'binary','reproduction','builders','textindex','residency','scale','pages',
         'records','record_values','struct_layout','layout_error_context','os_layout','language16','scalar_arrays','floats',
-        'f64_scalar_codegen','f64_equivalence','f64_rounding_oracle','xmm_loop_residency','f64_scans','practical','ir','loops','state_layout',
+        'f64_scalar_codegen','f64_equivalence','f64_rounding_oracle','xmm_loop_residency','f64_scans','practical','ir','loops','state_layout','arena_capacity_g03','branch_links_g03',
         'gir','frontend','origins','selfhost','bits','owners','lifetimes',
-        'call_effects','modules','syntax','else_if_chain','branch_order','seed_else_if','query','inspect_targets',
+        'call_effects','modules','syntax','else_if_chain','branch_order','seed_else_if','seed_host_bounds_g11','template_relocations','host_cursor','workspace_startup','query','inspect_targets',
         'transactions','packages',
+        'x64_code_growth','size_replay',
     ]
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')

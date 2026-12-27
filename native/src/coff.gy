@@ -54,7 +54,9 @@ fn coff_adapter(id:i64)->i64 {
         i = i+1;
     }
     _ = x64_byte(0xe8);
-    _ = obj_word(code_range(id).leaf-obj_at()-4);
+    let delta:i64 = code_range(id).leaf-obj_at()-4;
+    if !x64_wide(delta) { return obj_abort(); }
+    _ = obj_word(delta);
     _ = x64_displaced(X64_LD_128,7,4,48,1);
     _ = x64_displaced(X64_LD_128,6,4,32,1);
     _ = x64_alu(0,4,72);
@@ -81,12 +83,15 @@ fn coff_unwind()->i64 {
 }
 fn coff_functions(n:i64)->i64 {
     let at:i64 = obj_at();
+    if !arena_fits(at,n,12,4294967295) { return obj_abort(); }
     var i:i64 = 0;
     while i < n {
         let id:i64 = export_id(i);
         let offset:i64 = coff_entry(id)-COFF_TEXT;
+        let limit:i64 = arena_end(offset,coff_length(id),1,4294967295);
+        if offset < 0 || limit <= offset { return obj_abort(); }
         _ = obj_word(offset);
-        _ = obj_word(offset+coff_length(id));
+        _ = obj_word(limit);
         _ = obj_word(0);
         i = i+1;
     }
@@ -94,7 +99,10 @@ fn coff_functions(n:i64)->i64 {
 }
 fn coff_relocations(count:i64)->i64 {
     let at:i64 = obj_at();
+    // The extended count includes the sentinel relocation itself.
+    if count < 0 || count >= 4294967295 || !arena_fits(at,count,10,4294967295) { return obj_abort(); }
     if count >= 65535 {
+        if !arena_fits(at,count+1,10,4294967295) { return obj_abort(); }
         _ = obj_word(count+1);
         _ = obj_zero(6);
     }
@@ -120,8 +128,8 @@ fn coff_section_name(at:i64,number:i64)->i64 {
 fn coff_section(number:i64,first:i64,size:i64,flags:i64)->i64 {
     let p:i64 = 20+(number-1)*40;
     _ = coff_section_name(p,number);
-    _ = obj_put(p+16,size);
-    _ = obj_put(p+20,first);
+    _ = obj_put32(p+16,size);
+    _ = obj_put32(p+20,first);
     return obj_put(p+36,flags);
 }
 // COFF symbols are packed at 18-byte intervals.
@@ -131,6 +139,7 @@ fn coff_patch(at:i64,mask:i64,value:i64)->i64 {
 }
 fn coff_symbols(n:i64)->i64 {
     let at:i64 = obj_at();
+    if !link_u32(at) || n < 1 || n > 4294967293 || !arena_fits(at,n+2,18,OBJ_CAP-4) { return obj_abort(); }
     let strings:i64 = obj_zero(18*(n+2));
     if strings < 0 { return -1; }
     var i:i64 = 0;
@@ -147,37 +156,39 @@ fn coff_symbols(n:i64)->i64 {
         let id:i64 = export_id(i);
         let p:i64 = at+(i+2)*18;
         // All versioned link names exceed the eight-byte inline field.
-        _ = obj_put(p+4,obj_at()-strings);
+        _ = obj_put32(p+4,obj_at()-strings);
         _ = link_name(id);
-        _ = obj_put(p+8,coff_entry(id)-COFF_TEXT);
+        _ = obj_put32(p+8,coff_entry(id)-COFF_TEXT);
         _ = obj_put(p+12,0x200001);
         _ = coff_patch(p+16,65535,2);
         i = i+1;
     }
-    _ = obj_put(strings,obj_at()-strings);
+    _ = obj_put32(strings,obj_at()-strings);
     return at;
 }
 fn coff_layout(n:i64)->i64 {
+    if n <= 0 || !arena_fits(0,n,12,4294967295) { return obj_abort(); }
     var i:i64 = 0;
     while i < n {
         if coff_adapter(export_id(i)) < 0 { return -1; }
         i = i+1;
     }
     let unwind:i64 = coff_unwind();
+    if unwind < COFF_TEXT || unwind-COFF_TEXT > K_CODE_BYTES { return obj_abort(); }
     let functions:i64 = coff_functions(n);
     let reloc:i64 = coff_relocations(n*3);
     let symbols:i64 = coff_symbols(n);
     if obj_at() < 0 || symbols < 0 { return -1; }
     _ = obj_put(0,0x38664);
-    _ = obj_put(8,symbols);
-    _ = obj_put(12,n+2);
+    _ = obj_put32(8,symbols);
+    _ = obj_put32(12,n+2);
     _ = coff_section(1,COFF_TEXT,unwind-COFF_TEXT,0x60500020);
     _ = coff_section(2,unwind,COFF_UNWIND,COFF_READ);
     var count:i64 = n*3;
     var flags:i64 = COFF_READ;
     if count >= 65535 { flags = flags | COFF_OVERFLOW; count = 65535; }
     _ = coff_section(3,functions,n*12,flags);
-    _ = obj_put(124,reloc);
+    _ = obj_put32(124,reloc);
     _ = obj_put(132,count);
     return symbols;
 }

@@ -1048,7 +1048,15 @@ label unit
   test rax
   je ordinary-unit
   cmpi rsi 5
-  je ordinary-unit
+  jne compiler-units
+  # Read the list directly into the otherwise idle text scratch area.
+  # source-space grows it normally. Never reuse it for the joined input.
+  lea r10 r14 64
+  st r10 r14 8520136
+  imm r10 4194304
+  st r10 r14 8520144
+  jmp ordinary-unit
+label compiler-units
   ld rax rsp 136
   subi rax 4
   ld r10 r14 8520024
@@ -1077,14 +1085,19 @@ label compiler-unit-path
   muli rcx 2
   addi rcx 17739454
   call fn:get
-  cmpi rax 4194304
+  ld rdx r14 8524392
+  cmp rax rdx
   jae abi-error
-  lea r9 r14 64
+  sub rdx rax
+  ld r9 r14 8524384
   add r9 rax
   lea rcx r14 26324800
   mov r8 rcx
   imm r10 4096
 label compiler-path-char
+  test rdx
+  je compiler-path-end
+  subi rdx 1
   ld8 rax r9 0
   cmpi rax 13
   jbe compiler-path-end
@@ -1129,12 +1142,11 @@ label open-unit
   test rax
   je io
   ld r13 rsp 96
-  cmpi r13 2147483646
-  ja too-large
-  ld rax rsp 560
-  add rax r13
-  cmpi rax 2147483646
-  ja too-large
+  ld rcx rsp 560
+  mov rdx r13
+  call source-extent
+  test rax
+  jl too-large
   st rax rsp 560
   lea rcx rax 1
   ld rdx rsp 552
@@ -1147,10 +1159,7 @@ label open-unit
   mov rcx rdi
   mov rdx r12
   mov r8 r13
-  lea r9 rsp 104
-  imm rax 0
-  st rax rsp 32
-  invoke iat:ReadFile
+  call read-exact
   test rax
   je io
   mov rcx rdi
@@ -1159,9 +1168,6 @@ label open-unit
   je io
   imm rax 0
   st rax rsp 376
-  ld32 rax rsp 104
-  cmp rax r13
-  jne io
   ld rdx rsp 552
   ld rcx rsp 136
   ld rax rsp 528
@@ -1210,9 +1216,10 @@ label unit-done
   cmp rcx rsi
   jae joined
   ld rdx rsp 560
+  imm r10 9223372036854775806
+  cmp rdx r10
+  jae too-large
   addi rdx 1
-  cmpi rdx 2147483646
-  ja too-large
   st rdx rsp 560
   mov rcx r12
   add rcx r13
@@ -1232,6 +1239,9 @@ label joined
   imm rax -1
   st rax r14 8523664
   call fn:parse_program
+  getrip r11 arena-oom
+  test r11
+  jne io
   cmpi rax 5
   jle abi-error
   cmpi rax 4194305
@@ -1240,16 +1250,12 @@ label joined
   ld rax r14 48
   test rax
   jne io
-  cmpi r13 4194304
-  jae abi-error
-  lea rcx r14 64
-  mov rdx r12
-  mov r8 r13
-  call win:copy
-  mov rcx r14
-  add rcx r13
+  # Freeze the validated list and start a separate joined source buffer.
+  st r12 r14 8524384
+  st r13 r14 8524392
   imm rax 0
-  st8 rax rcx 64
+  st rax r14 8520136
+  st rax r14 8520144
   addi rsi 4
   getrip rax linux
   addi rax 1
@@ -1292,9 +1298,12 @@ label load
   test rax
   je io
   ld r13 rsp 96
-  cmpi r13 2147483646
-  ja too-large
-  mov rcx r13
+  imm rcx 0
+  mov rdx r13
+  call source-extent
+  test rax
+  jl too-large
+  mov rcx rax
   imm rdx 0
   call source-space
   test rax
@@ -1303,10 +1312,7 @@ label load
   mov rcx rdi
   mov rdx r12
   mov r8 r13
-  lea r9 rsp 104
-  imm rax 0
-  st rax rsp 32
-  invoke iat:ReadFile
+  call read-exact
   test rax
   je io
   mov rcx rdi
@@ -1315,9 +1321,6 @@ label load
   je io
   imm rax 0
   st rax rsp 376
-  ld32 rax rsp 104
-  cmp rax r13
-  jne io
 label parse
   ld rax r14 24
   st rax r14 8523784
@@ -1344,6 +1347,16 @@ label gir-ready
   getrip rax self
   test rax
   je ordinary-source
+  ld rcx r14 8524384
+  lea rax r14 64
+  cmp rcx rax
+  je manifest-consumed
+  imm rdx 0
+  imm r8 32768
+  invoke iat:VirtualFree
+  test rax
+  je io
+label manifest-consumed
   imm rcx 17739456
   call fn:get
   cmpi rax 1539
@@ -1373,6 +1386,9 @@ label ordinary-source
   st rax r14 24
 label parse-native
   call fn:parse_program
+  getrip r11 arena-oom
+  test r11
+  jne io
   cmpi rax 0
   jl diagnostic
   ld rax r14 48
@@ -1395,7 +1411,7 @@ label parse-native
   add rax rcx
   test rax
   je post-compile
-  lea rcx r14 64
+  ld rcx r14 8524144
   ld rdx r14 16
   call append-tables
   test rax
@@ -1456,8 +1472,13 @@ label source-link
   je link-error
   putrip rax workspace
 label link-guest
+  getrip rcx workspace
+  st rcx r14 8520224
+  imm rcx 8454144
+  st rcx r14 8520232
   call fn:link_self
-  cmpi rax 8454144
+  ld rcx r14 8520232
+  cmp rax rcx
   ja link-error
   getrip rdx library-size
   cmp rax rdx
@@ -1505,10 +1526,7 @@ label ready-to-create
   lea rdx r14 64
 label publish-bytes
   ld r8 r14 16
-  lea r9 rsp 104
-  imm rax 0
-  st rax rsp 32
-  invoke iat:WriteFile
+  call win:write-all
   test rax
   je io
   mov rcx rdi
@@ -1517,10 +1535,6 @@ label publish-bytes
   je io
   imm rax 0
   st rax rsp 376
-  ld32 rax rsp 104
-  ld rcx r14 16
-  cmp rax rcx
-  jne io
   jmp ok
 label local
   cmpi rax 1
@@ -1664,15 +1678,9 @@ label run-bytes
   mov rcx rdi
   mov rdx r12
   mov r8 r13
-  lea r9 rsp 104
-  imm rax 0
-  st rax rsp 32
-  invoke iat:ReadFile
+  call read-exact
   test rax
   je io
-  ld32 rax rsp 104
-  cmp rax r13
-  jne io
   mov rcx r12
   ld rdx r14 8520224
   test rdx
@@ -1783,10 +1791,14 @@ label diagnostic
   addr rcx @336
   call win:report
 label report-one
-  ld rax r14 8520488
-  neg rax
-  imm r10 1000
-  divide r10
+  ld rdx r14 8520488
+  neg rdx
+  imm rax 0
+  cmpi rdx 1000
+  jb diagnostic-unlocated
+  subi rdx 1000
+  ld rax r14 8524064
+label diagnostic-unlocated
   st rdx rsp 120
   st rax rsp 112
   ld rcx rsp 528
@@ -1800,8 +1812,7 @@ label report-one
   st rax rsp 576
   ld rcx rsp 112
   call fn:diagnostic_location
-  imm r10 4294967296
-  divide r10
+  ld rdx r14 8524072
   st rax rsp 32
   st rdx rsp 40
   ld r9 rsp 576
@@ -1813,8 +1824,7 @@ label unit-failure
 label single-diagnostic
   mov rcx rax
   call fn:diagnostic_location
-  imm r10 4294967296
-  divide r10
+  ld rdx r14 8524072
   st rdx rsp 32
   mov r9 rax
   ld r8 rsp 112
@@ -3264,12 +3274,21 @@ label @403
   addi rax 1
   st rax r14 8520496
   call fn:parse_program
+  getrip r11 arena-oom
+  test r11
+  jne recovery-oom
   cmpi rax 0
   jge @571
   st rax r14 8520488
   addr rcx @397
   call win:report
   jmp report-one
+label recovery-oom
+  addr rcx @397
+  call win:report
+  addr rcx @579
+  call win:report
+  jmp @571
 label @572
   addr rcx @573
   call win:report
@@ -5522,6 +5541,20 @@ label next-test
   test rax
   je io
 label release-pages
+  # Batch checks never publish. Release a grown code buffer before
+  # zeroing the context. The initial prefix belongs to the context.
+  ld rcx r14 8524144
+  test rcx
+  je release-output
+  lea rax r14 64
+  cmp rcx rax
+  je release-output
+  imm rdx 0
+  imm r8 32768
+  invoke iat:VirtualFree
+  test rax
+  je io
+label release-output
   getrip rcx workspace
   test rcx
   je release-sparse
@@ -5705,6 +5738,7 @@ label extra-ready
 label extra-error
   imm rax -1
   st rax r14 48
+  putrip rax arena-oom
 label extra-end
 end 1
 
@@ -5746,6 +5780,62 @@ label row-end
 label pattern-end
 end 1
 
+# RCX is the file, RDX the destination, R8 the full i64 length.
+# Each synchronous ReadFile request and result is a DWORD. A short
+# successful read advances both cursor and remaining length.
+frame read-exact 2 3 rbx rsi rdi
+  mov rbx rcx
+  mov rsi rdx
+  mov rdi r8
+label read-chunk
+  test rdi
+  je read-complete
+  mov rcx rbx
+  mov rdx rsi
+  imm r8 4294967295
+  cmp rdi r8
+  ja read-request
+  mov r8 rdi
+label read-request
+  lea r9 rsp 40
+  imm rax 0
+  st rax rsp 32
+  invoke iat:ReadFile
+  test rax
+  je read-failed
+  ld32 rax rsp 40
+  test rax
+  je read-failed
+  cmp rax rdi
+  ja read-failed
+  add rsi rax
+  sub rdi rax
+  jmp read-chunk
+label read-complete
+  imm rax 1
+  jmp read-result
+label read-failed
+  imm rax 0
+label read-result
+end 1
+
+# Validate the byte total (including separators and physical BOMs)
+# before adding. Reserve one signed byte index for one-based EOF.
+frame source-extent 0 0
+  imm rax 9223372036854775806
+  cmp rcx rax
+  ja extent-invalid
+  sub rax rcx
+  cmp rdx rax
+  ja extent-invalid
+  mov rax rcx
+  add rax rdx
+  jmp extent-end
+label extent-invalid
+  imm rax -1
+label extent-end
+end 1
+
 # The source and the artifact each own a (base, capacity) pair. Only
 # offsets survive a grow. The caller supplies a verified prefix length.
 frame source-space 0 0
@@ -5761,8 +5851,26 @@ label source-current
   call buffer-space
 end 1
 
-# The normal host workspace is fixed by its ABI. Only a standalone GIR
-# writer can grow beyond it. Do not expose a partial or failed image.
+# A link starts with the ABI payload workspace. An exported module
+# and a GIR stream start with the smaller artifact workspace. Keep the
+# original bytes until the complete replacement is available.
+frame artifact-extra 0 0
+  ld r11 r14 8523720
+  test r11
+  jne artifact-allowed
+  ld r11 r14 8520056
+  test r11
+  jne artifact-allowed
+  ld r11 r14 8523664
+  test r11
+  jne artifact-allowed
+  imm rax 0
+  jmp artifact-checked
+label artifact-allowed
+  getrip rax workspace
+label artifact-checked
+end 1
+
 frame artifact-space 0 0
   getrip rax workspace
   test rax
@@ -5774,10 +5882,13 @@ frame artifact-space 0 0
   jne stream-size
   ld rdx r14 8523888
   test rdx
+  jne stream-size
+  call artifact-extra
+  test rax
   je artifact-invalid
 label stream-size
-  cmpi rcx 2147483647
-  ja artifact-invalid
+  cmpi rcx 0
+  jl artifact-invalid
   ld rdx r14 8520232
   test rdx
   jne artifact-current
@@ -5798,20 +5909,56 @@ label artifact-invalid
 label artifact-end
 end 1
 
+# A direct window or a mapped buffer has strictly positive capacity.
+# Return the checked geometric target without allocating or copying.
+frame buffer-target 0 0
+  test rcx
+  jl target-invalid
+  test rdx
+  jle target-invalid
+  mov rax rdx
+  imm r10 4611686018427387903
+label target-grow
+  cmp rcx rax
+  jbe target-done
+  cmp rax r10
+  ja target-exact
+  add rax rax
+  jmp target-grow
+label target-exact
+  mov rax rcx
+  jmp target-done
+label target-invalid
+  imm rax -1
+label target-done
+end 1
+
 frame buffer-space 0 5 rbx rsi rdi r12 r13
   mov r13 r8
   mov rbx rdx
   ld rax r13 0
   ld rdx r13 8
+  test rdx
+  jle buffer-fail
   cmp rbx rdx
   ja buffer-fail
   cmp rcx rdx
   jbe buffer-done
-  mov rsi rdx
-label buffer-grow
-  add rsi rsi
+  call buffer-target
+  test rax
+  jl buffer-fail
+  mov rsi rax
+  # Avoid doubling a nearly full code buffer to 2 GiB for a header.
+  lea rax r14 8524144
+  cmp rax r13
+  jne buffer-allocated-size
+  cmpi rsi 1073742848
+  jbe buffer-allocated-size
+  imm rsi 1073742848
   cmp rcx rsi
-  ja buffer-grow
+  jbe buffer-allocated-size
+  mov rsi rcx
+label buffer-allocated-size
   mov rdx rsi
   call win:reserve
   test rax
@@ -5823,6 +5970,8 @@ label buffer-grow
   call win:copy
   ld rdi r13 8
   cmpi rdi 4194304
+  je buffer-store
+  cmpi rdi 4195328
   je buffer-store
   cmpi rdi 8454144
   je buffer-store
@@ -5915,6 +6064,7 @@ frame sparse-page 0 3 rbx rsi rdi
 label sparse-failed
   imm rax -1
   st rax r14 48
+  putrip rax arena-oom
   imm rax 0
 label sparse-ready
 end 1
@@ -5973,6 +6123,28 @@ label sparse-1
 label R_L4
 end 1
 
+# A growable application buffer holds machine code across compiler
+# passes. Its initial window precedes the immutable template metadata.
+# RCX is the requested extent, RDX the initialized prefix. No interior
+# pointer may survive this call. Unwind and relocation bytes are separate
+# from the 1 GiB code budget. A final oversized suffix grows exactly.
+frame code-space 0 0
+  cmpi rcx 2147483647
+  ja code-space-bad
+  lea r8 r14 8524144
+  call buffer-space
+  test rax
+  jne code-space-done
+  # Stop further writes on this pass. A later retry may reset the
+  # image, but cannot erase the process-wide allocation failure.
+  st rax r14 8
+  imm rdx -1
+  putrip rdx arena-oom
+label code-space-bad
+  imm rax 0
+label code-space-done
+end 1
+
 frame fn:open_image 0 3 rbx rsi rdi
   # ABI 13 numbers the two negotiated layouts 149 and 150.
   subi rcx 149
@@ -6004,13 +6176,6 @@ frame fn:open_image 0 3 rbx rsi rdi
   mov rdx rbx
   lea rcx r14 64
   call win:copy
-  ld32 rax rdi 8
-  lea rcx r14 64
-  add rcx rax
-  imm rdx 144
-  imm r8 4195328
-  sub r8 rax
-  call win:fill
   lea rcx r14 4195392
   ld32 rdx rdi 8
   add rdx rbx
@@ -6028,8 +6193,35 @@ frame fn:open_image 0 3 rbx rsi rdi
   st32 rax r14 844
   ld rax r14 8520312
   st32 rax r14 848
+  # Offset 56 selects the pre-seal template for object_at. In the
+  # resolved image it selects the possibly relocated code storage.
+  lea rdx r14 64
+  st rdx r14 56
+  ld rax r14 8524144
+  test rax
+  je code-inline
+  cmp rax rdx
+  jne code-initialized
+label code-inline
+  # The borrowed prefix includes the 1024-byte file header. Do not
+  # overwrite the immutable data template during the emission passes.
+  st rdx r14 8524144
+  imm rax 4195328
+  st rax r14 8524152
+label code-initialized
+  ld32 r8 rdi 8
+  cmpi r8 25600
+  jne R_L9
+  st r8 r14 0
+  ld rcx r14 8524144
+  cmp rcx rdx
+  je code-template-ready
+  call win:copy
+label code-template-ready
   imm rax 0
+  st rax r14 8
   st rax r14 48
+  st rax r14 8524160
   jmp R_L10
 label R_L9
   imm rax -1
@@ -6039,6 +6231,17 @@ end 1
 
 # RCX = compact application prefix, RDX = its length. ELF and PE both
 # finish with the same read-only words. RAX, RDX return the whole image.
+frame prefix-capacity 0 0
+  ld rax r14 8520056
+  test rax
+  je prefix-pe
+  ld rax r14 8520232
+  jmp prefix-ready
+label prefix-pe
+  ld rax r14 8524152
+label prefix-ready
+end 1
+
 frame append-tables 0 5 rbx rsi rdi r12 r13
   mov r12 rcx
   mov r13 rdx
@@ -6050,12 +6253,19 @@ frame append-tables 0 5 rbx rsi rdi r12 r13
   shr rax 3
   cmp rsi rax
   ja table-failed
+  imm rax 2147483648
+  cmp rbx rax
+  ja table-failed
+  sub rax rbx
+  cmp r13 rax
+  ja table-failed
   add rbx r13
-  cmpi rbx 2147483647
+  call prefix-capacity
+  cmp r13 rax
   ja table-failed
   st r12 r14 8520224
-  imm rax 8454144
   st rax r14 8520232
+  mov rdx r13
   mov rcx rbx
   lea r8 r14 8520224
   call buffer-space
@@ -6099,8 +6309,9 @@ label table-failed
 label table-ready
 end 1
 
-# The section directory describes the final executable. Keep the
-# application's table payload separate until after unwind compaction.
+# The template remains at its compact location while code is measured.
+# C_LINK_DELTA includes both extra text and extra unwind pages. Check
+# the selected target's exclusive end without narrowing the 2 GiB value.
 frame fn:seal_arrays 0 3 rbx rsi rdi
   ld rax r14 48
   test rax
@@ -6112,23 +6323,20 @@ frame fn:seal_arrays 0 3 rbx rsi rdi
   ld rax r14 8523664
   test rax
   je table-app
-  # A compiler link copies only function bodies into a fresh host.
   test rsi
   jne R_L11
   imm rax 0
   jmp R_L12
 label table-app
   ld32 rdi r10 152
-  test rdi
-  je R_L11
   ld rax r14 16
   cmp rdi rax
   jne R_L11
   ld32 rax r14 676
   cmp rax rdi
   jne R_L11
-  cmpi rsi 268435455
-  ja R_L11
+  cmpi rsi 268435456
+  ja table-layout-error
   mov rbx rsi
   muli rbx 8
   addi rbx 4095
@@ -6138,17 +6346,25 @@ label table-app
   imm rbx 4096
 label table-size
   ld32 rax r14 668
+  ld rdx r14 8524224
+  cmpi rdx 2147483647
+  ja table-layout-error
+  add rax rdx
   add rax rbx
-  cmpi rax 2147483647
-  ja R_L11
-  st32 rax r14 272
-  st32 rbx r14 664
-  st32 rbx r14 672
+  ld rdx r14 8520056
+  test rdx
+  je table-layout-checked
+  addi rax 28672
+label table-layout-checked
+  imm rdx 2147483648
+  cmp rax rdx
+  ja table-layout-error
   st rbx r14 8520152
-  ld32 rax r14 224
-  add rax rbx
-  st32 rax r14 224
   imm rax 0
+  jmp R_L12
+label table-layout-error
+  imm rax -411
+  st rax r14 48
   jmp R_L12
 label R_L11
   imm rax -1
@@ -6202,36 +6418,74 @@ label R_L17
 label R_L18
 end 1
 
-frame fn:packed_begin 0 0
+frame fn:packed_begin 0 1 rbx
   ld r10 r14 32
   test r10
   je R_L19
-  ld32 r11 r10 164
-  cmpi r11 4195328
-  jne R_L19
   ld r11 r14 48
   test r11
   jne R_L19
   ld32 r11 r10 8
   cmp rcx r11
   jb R_L19
-  cmpi rcx 4195281
+  # 1024 + 1 GiB less the 29-byte prologue and 18-byte epilogue.
+  cmpi rcx 1073742801
   ja R_L19
-  mov rax rcx
-  addi rax 29
-  st rax r14 40
-  st rax r14 0
-  addi rax 65536
-  cmpi rax 4195310
-  jbe R_L21
-  imm rax 4195310
-label R_L21
+  mov rbx rcx
+  # Only an unoptimized application pass may still shrink. Its
+  # selected extent is checked by selected_functions before publication.
+  # C_OPTIMIZE_PASS, C_HOST_KIND, C_SYSTEM_TARGET, C_DIAGNOSTIC_MODE.
+  ld rax r14 8519792
+  test rax
+  jne body-capped
+  ld rax r14 8523664
+  test rax
+  jne body-capped
+  ld rax r14 8523888
+  test rax
+  jne body-capped
+  ld rax r14 8520432
+  cmpi rax 2
+  jne body-global
+label body-capped
+  # 128 KiB includes the prologue and the reserved 18-byte epilogue.
+  lea rax rbx 131054
+  cmpi rax 1073742830
+  jbe body-limit-ready
+label body-global
+  imm rax 1073742830
+label body-limit-ready
   st rax r14 8
-  add rcx r14
-  addi rcx 64
+  addi rcx 47
+  ld rax r14 8524144
+  ld r11 r14 8524152
+  cmp rcx r11
+  jbe body-has-space
+  ld rdx r14 0
+  call code-space
+  test rax
+  je R_L19
+label body-has-space
+  mov rcx rax
+  ld rdx r14 0
+  cmp rbx rdx
+  jbe code-prefix-ready
+  mov r8 rbx
+  sub r8 rdx
+  cmpi r8 31
+  ja R_L19
+  add rcx rdx
+  imm rdx 144
+  call win:fill
+label code-prefix-ready
+  ld rcx r14 8524144
+  add rcx rbx
   addr rdx packed-prologue
   imm r8 29
   call win:copy
+  addi rbx 29
+  st rbx r14 40
+  st rbx r14 0
   imm rax 0
   jmp R_L20
 label R_L19
@@ -6244,47 +6498,54 @@ frame fn:packed_end 0 1 rbx
   ld r10 r14 32
   test r10
   je R_L22
-  ld32 r11 r10 164
-  cmpi r11 4195328
-  jne R_L22
   ld r11 r14 48
   test r11
   jne R_L22
-  ld r11 r14 8520304
-  test r11
-  je legacy-pdata-index
-  cmpi rcx 65536
+  ld r11 r14 8519776
+  cmp rcx r11
   jae R_L22
-  lea rdx r14 26324736
-  muli rcx 8
-  add rdx rcx
-  jmp packed-end-range
-label legacy-pdata-index
-  cmpi rcx 256
-  jae R_L22
-  ld32 rdx r10 172
-  cmpi rdx 4195328
-  jb R_L22
-  muli rcx 12
-  add rdx rcx
-  mov rax rdx
-  addi rax 12
-  ld32 r11 r10 132
-  cmp rax r11
-  ja R_L22
-  add rdx r14
-label packed-end-range
   ld rax r14 40
   ld rbx r14 0
   cmp rbx rax
   jb R_L22
-  cmpi rbx 4195310
+  ld r11 r14 8
+  cmp rbx r11
   ja R_L22
+  ld r11 r14 8524160
+  test r11
+  jne body-directory-ready
+  # Keep the P37 directory path for <=4 MiB and <=64 KiB frames.
+  # Only the two PE32+ RVAs are stored here. The live signature
+  # offsets stay separate i64 fields for the general image writer.
+  cmpi rbx 4195310
+  ja body-large
+  lea r11 rax 65489
+  cmp rbx r11
+  ja body-large
+  cmpi rcx 65536
+  jae R_L22
+  muli rcx 8
+  add rcx r14
   addi rax 3043
-  st32 rax rdx 64
+  st32 rax rcx 26324800
   lea rax rbx 3090
-  st32 rax rdx 68
-  lea rcx r14 64
+  st32 rax rcx 26324804
+  jmp body-directory-ready
+label body-large
+  imm rax 1
+  st rax r14 8524160
+label body-directory-ready
+  lea rcx rbx 18
+  ld rax r14 8524144
+  ld r11 r14 8524152
+  cmp rcx r11
+  jbe body-end-space
+  mov rdx rbx
+  call code-space
+  test rax
+  je R_L22
+label body-end-space
+  mov rcx rax
   add rcx rbx
   addr rdx packed-epilogue
   imm r8 18
@@ -6293,8 +6554,7 @@ label packed-end-range
   addi rax 18
   st rax r14 0
   addi rax 31
-  shr rax 5
-  muli rax 32
+  andi rax -32
   jmp R_L23
 label R_L22
   imm rax -1
@@ -6302,134 +6562,146 @@ label R_L22
 label R_L23
 end 1
 
-frame fn:packed_seal 0 3 rbx rsi rdi
+# Copy only the live text prefix and template suffix. No fixed-size
+# holes in the file. PDATA rows are derived by the shared linker from
+# the signatures that were checked against this exact emission pass.
+frame fn:packed_seal 0 5 rbx rsi rdi r12 r13
   ld r10 r14 32
   test r10
   je R_L24
-  ld32 r11 r10 164
-  cmpi r11 4195328
-  jne R_L24
   ld r11 r14 48
   test r11
   jne R_L24
-  ld32 r11 r10 8
+  ld r11 r14 0
+  addi r11 31
+  andi r11 -32
   cmp rcx r11
+  jne R_L24
+  cmpi rcx 25600
   jbe R_L24
-  cmpi rcx 4195328
+  cmpi rcx 1073742848
   ja R_L24
   cmpi rdx 1
   jb R_L24
-  imm r8 65536
-  cmp rdx r8
+  # At least 47 bytes per emitted entry, rounded up to 64. Library
+  # checks may leave the entry point at id zero unbound.
+  mov r11 rcx
+  subi r11 25600
+  shr r11 6
+  addi r11 1
+  cmp rdx r11
   ja R_L24
-  muli r8 12
+  ld r11 r14 8519776
+  cmp rdx r11
+  jne R_L24
   mov rbx rcx
   addi rbx 511
-  shr rbx 9
-  muli rbx 512
-  mov rsi rdx
-  imm rdi 4195328
-  sub rdi rbx
+  andi rbx -512
+  ld32 rdi r10 0
+  addr rax layout
+  add rdi rax
+  ld32 rsi r10 168
+  lea rax rsi 1
+  muli rax 12
+  ld32 r11 rdi 292
+  cmp rax r11
+  jne R_L24
+  ld32 r11 rdi 488
+  cmp rax r11
+  ja R_L24
+  add rsi rdx
+  muli rsi 12
+  st rsi r14 8
+  addi rsi 511
+  andi rsi -512
+  ld32 r11 rdi 488
+  cmp rsi r11
+  jb R_L24
+  ld32 r12 rdi 448
+  add r12 r11
+  cmpi r12 39424
+  ja R_L24
+  lea rax r12 4195840
+  ld32 r11 r10 132
+  cmp rax r11
+  jne R_L24
+  ld32 r12 rdi 448
+  add r12 rsi
+  add r12 rbx
+  addi r12 512
+  # Once sealing starts the private immutable template is read
+  # from layout. The entire original inline payload is then available.
+  lea rax r14 64
+  ld r11 r14 8524144
+  cmp rax r11
+  jne seal-grow
+  imm rax 8454144
+  st rax r14 8524152
+label seal-grow
+  mov rcx r12
+  ld rdx r14 0
+  call code-space
+  test rax
+  je R_L24
+  mov r13 rax
+  ld rcx r14 0
+  mov r8 rbx
+  sub r8 rcx
+  cmpi r8 511
+  ja R_L24
+  add rcx r13
+  imm rdx 144
+  call win:fill
   mov rax rbx
   subi rax 1024
-  st32 rax r14 220
-  st32 rax r14 472
-  ld32 rax r14 516
-  cmpi rax 4195328
-  jb R_L24
-  sub rax rdi
-  st32 rax r14 516
-  ld32 rax r14 556
-  cmpi rax 4195328
-  jb R_L24
-  sub rax rdi
-  st32 rax r14 556
-  ld32 rax r14 596
-  cmpi rax 4195328
-  jb R_L24
-  sub rax rdi
-  st32 rax r14 596
-  ld32 rax r14 636
-  test rax
-  je after-work
-  cmpi rax 4195328
-  jb R_L24
-  sub rax rdi
-  st32 rax r14 636
-label after-work
-  ld32 rax r14 676
-  cmpi rax 4195328
-  jb R_L24
-  sub rax rdi
-  st32 rax r14 676
-  ld32 rax r10 168
-  add rax rsi
-  muli rax 12
-  st32 rax r14 356
-  lea rcx r14 64
+  st32 rax r13 156
+  st32 rax r13 408
+  st32 rbx r13 452
+  ld32 rax rdi 448
+  add rax rbx
+  st32 rax r13 492
+  ld rax r14 8
+  st32 rax r13 292
+  st32 rsi r13 488
+  mov rax r12
+  subi rax 512
+  st32 rax r13 532
+  st32 r12 r13 612
+  mov rcx r13
   add rcx rbx
-  lea rdx r14 4195392
-  ld r8 r14 16
-  cmpi r8 4195328
-  jb R_L24
-  subi r8 4195328
+  lea rdx rdi 25600
+  ld32 r8 rdi 448
+  ld32 rax rdi 488
+  add r8 rax
   call win:copy
-  ld rax r14 16
-  sub rax rdi
-  st rax r14 16
-  ld32 rbx r14 356
-  ld32 rax r14 544
-  cmp rbx rax
-  ja R_L24
-  addi rbx 511
-  shr rbx 9
-  muli rbx 512
-  ld32 rax r14 552
-  st32 rbx r14 552
-  sub rbx rax
-  jb R_L24
-  test rbx
+  ld32 rcx r13 492
+  add rcx r13
+  ld32 rax rdi 488
+  add rcx rax
+  mov r8 rsi
+  sub r8 rax
+  imm rdx 0
+  call win:fill
+  ld32 rcx r13 532
+  add rcx r13
+  ld32 rdx rdi 532
+  subi rdx 4195328
+  add rdx rdi
+  addi rdx 25600
+  imm r8 512
+  call win:copy
+  mov rax r12
+  sub rax rbx
+  ld r11 r14 8520152
+  add rax r11
+  st32 rax r13 160
+  test r11
   je ranges-ready
-  ld rdi r14 16
-  mov rax rdi
-  add rax rbx
-  cmpi rax 8454144
-  ja R_L24
-  st rax r14 16
-  ld32 r9 r14 596
-  cmp r9 rdi
-  jae R_L24
-  mov rax rdi
-  sub rax r9
-  andi rax 7
-  test rax
-  jne R_L24
-  add rdi r14
-  add r9 r14
-  mov r8 rdi
-  add r8 rbx
-label unwind-move
-  subi rdi 8
-  subi r8 8
-  ld rax rdi 64
-  st rax r8 64
-  cmp rdi r9
-  ja unwind-move
-  ld32 rax r14 224
-  add rax rbx
-  st32 rax r14 224
-  ld32 rax r14 596
-  add rax rbx
-  st32 rax r14 596
-  ld32 rax r14 636
-  test rax
-  je adjust-literals
-  add rax rbx
-  st32 rax r14 636
-label adjust-literals
-  ld32 rax r14 676
-  add rax rbx
-  st32 rax r14 676
+  st32 r11 r13 600
+  st32 r11 r13 608
+  ld32 rax r13 604
+  add rax r11
+  st32 rax r13 208
 label ranges-ready
   # Only the final raw offset is known here, after text and unwind
   # compaction. C_ABI_START splits .idata from the read-only tables.
@@ -6438,57 +6710,63 @@ label ranges-ready
   mov r11 rax
   test r11
   je imports-ready
-  ld32 rax r14 672
+  ld32 rax r13 608
   cmp rax r11
   jbe R_L24
   sub rax r11
-  st32 rax r14 704
-  st32 rax r14 712
-  st32 r11 r14 664
-  st32 r11 r14 672
-  ld32 rax r14 676
+  st32 rax r13 640
+  st32 rax r13 648
+  st32 r11 r13 600
+  st32 r11 r13 608
+  ld32 rax r13 612
   add rax r11
-  st32 rax r14 716
-  ld32 rax r14 668
+  st32 rax r13 652
+  ld32 rax r13 604
   add rax r11
-  st32 rax r14 708
-  st32 rax r14 336
+  st32 rax r13 644
+  st32 rax r13 272
   imm rcx 10682426
   call fn:get
-  st32 rax r14 340
+  st32 rax r13 276
   imm rax 493156
-  st32 rax r14 196
+  st32 rax r13 132
   imm rax 107152478071086
-  st rax r14 696
+  st rax r13 632
   imm rax 3221225536
-  st32 rax r14 732
+  st32 rax r13 668
 label imports-ready
-  ld32 rcx r14 556
-  add rcx r14
-  addi rcx 64
-  ld32 rax r14 356
+  ld rax r14 8524160
+  test rax
+  jne directory-ready
+  ld rsi r14 8519776
+  cmpi rsi 65536
+  ja R_L24
+  ld32 rcx r13 492
+  add rcx r13
+  ld32 rax r13 292
   add rcx rax
   mov rax rsi
   muli rax 12
   sub rcx rax
   ld32 r11 rcx 8
   lea r10 r14 26324800
-label emit-unwind-range
-  ld rax r10 0
-  st rax rcx 0
+label compact-unwind
+  ld32 rax r10 0
+  st32 rax rcx 0
+  ld32 rax r10 4
+  st32 rax rcx 4
   st32 r11 rcx 8
   addi r10 8
   addi rcx 12
   subi rsi 1
-  jne emit-unwind-range
-  ld32 r8 r14 596
-  add r8 r14
-  addi r8 64
-  sub r8 rcx
-  cmpi r8 511
-  ja R_L24
-  imm rdx 0
-  call win:fill
+  jne compact-unwind
+label directory-ready
+  st r13 r14 56
+  st r12 r14 16
+  # State at +8 is zero on open, an exclusive body limit during
+  # emission and one only after the image and its offsets are final.
+  imm rax 1
+  st rax r14 8
   imm rax 0
   jmp R_L25
 label R_L24
@@ -6510,32 +6788,75 @@ label R_L27
 end 1
 
 frame fn:emit 0 3 rbx rsi rdi
-  cmpi rcx 1601
-  jne emit-check-byte
-  ld rax r14 40
-  cmp rdx rax
-  jb R_L28
-  ld rax r14 0
-  cmp rdx rax
-  jae R_L28
-  lea rbx r14 64
-  add rbx rdx
-  ld8 rax rbx 0
-  jmp R_L29
-label emit-check-byte
   cmpi rcx 1600
-  jne emit-reference
+  jne emit-other
   cmpi rdx 255
   ja R_L28
   ld rax r14 0
   ld r11 r14 8
   cmp rax r11
   jae R_L28
-  lea rbx r14 64
+  ld r11 r14 8524152
+  cmp rax r11
+  jb emit-store-byte
+  mov rdi rdx
+  mov rdx rax
+  lea rcx rax 1
+  call code-space
+  test rax
+  je R_L28
+  ld rax r14 0
+  mov rdx rdi
+label emit-store-byte
+  ld rbx r14 8524144
   add rbx rax
   st8 rdx rbx 0
   addi rax 1
   st rax r14 0
+  jmp R_L29
+label emit-other
+  cmpi rcx 1601
+  jne emit-field
+  ld rax r14 40
+  cmp rdx rax
+  jb R_L28
+  ld rax r14 0
+  cmp rdx rax
+  jae R_L28
+  ld rbx r14 8524144
+  add rbx rdx
+  ld8 rax rbx 0
+  jmp R_L29
+label emit-field
+  imm r10 4294967296
+  cmp rcx r10
+  jb emit-reference
+  sub rcx r10
+  cmp rdx r10
+  jae R_L28
+  ld r11 r14 8
+  cmpi r11 1
+  jne R_L28
+  ld rbx r14 56
+  ld r11 r14 8524144
+  cmp rbx r11
+  jne R_L28
+  ld r11 r14 16
+  cmpi r11 4
+  jb R_L28
+  subi r11 4
+  cmp rcx r11
+  ja R_L28
+  # Only the runtime prefix and the linked directory can be patched.
+  cmpi rcx 25596
+  jbe field-ready
+  ld32 r11 rbx 452
+  cmp rcx r11
+  jb R_L28
+label field-ready
+  add rbx rcx
+  st32 rdx rbx 0
+  imm rax 0
   jmp R_L29
 label emit-reference
   mov rsi rcx
@@ -6551,7 +6872,7 @@ label maybe-array
   cmpi rsi 1069
   jne R_L28
   ld r10 r14 8519872
-  cmpi r10 268435455
+  cmpi r10 268435456
   ja R_L28
   cmp rdi r10
   jae R_L28
@@ -6562,19 +6883,36 @@ label patch-address
   test rax
   je R_L28
   add rax rdi
-  ld r11 r14 0
-  lea rbx r14 64
-  add rbx r11
-  addi r11 7
-  ld rdx r14 8
-  cmp r11 rdx
+  ld rdx r14 8524224
+  cmpi rdx 2147483647
   ja R_L28
-  sub rax r11
+  add rax rdx
+  ld rdx r14 0
+  lea rsi rdx 7
+  ld r11 r14 8
+  cmp rsi r11
+  ja R_L28
+  sub rax rsi
+  cmpi rax -2147483648
+  jl R_L28
+  cmpi rax 2147483647
+  jg R_L28
+  mov rdi rax
+  ld rax r14 8524144
+  ld r11 r14 8524152
+  cmp rsi r11
+  jbe reference-ready
+  mov rcx rsi
+  call code-space
+  test rax
+  je R_L28
+label reference-ready
+  add rax rsi
   imm rdx 363848
-  st32 rdx rbx 0
-  st32 rax rbx 3
-  st r11 r14 0
-  mov rax r11
+  st32 rdx rax -7
+  st32 rdi rax -4
+  st rsi r14 0
+  mov rax rsi
   jmp R_L29
 label R_L28
   imm rax -1
@@ -6583,6 +6921,9 @@ label R_L29
 end 1
 
 frame fn:fix 0 0
+  ld r11 r14 8
+  cmpi r11 1
+  jbe R_L30
   ld rax r14 40
   addi rax 4
   cmp rcx rax
@@ -6590,12 +6931,18 @@ frame fn:fix 0 0
   ld rax r14 0
   cmp rcx rax
   ja R_L30
-  ld rax r14 16
-  cmp rdx rax
+  # Forward targets can be beyond the live prefix and its capacity.
+  # Both are file offsets. Bounds precede the signed rel32 subtraction.
+  cmpi rdx 1073742848
   jae R_L30
   sub rdx rcx
-  add rcx r14
-  st32 rdx rcx 60
+  cmpi rdx -2147483648
+  jl R_L30
+  cmpi rdx 2147483647
+  jg R_L30
+  ld r10 r14 8524144
+  add rcx r10
+  st32 rdx rcx -4
   imm rax 0
   jmp R_L31
 label R_L30
@@ -6735,8 +7082,9 @@ frame fn:object_at 0 0
   subi r10 4
   cmp rcx r10
   ja @891
-  add rcx r14
-  ld32 rax rcx 64
+  ld r11 r14 56
+  add rcx r11
+  ld32 rax rcx 0
   jmp @892
 label @891
   imm rax -1
@@ -6754,7 +7102,8 @@ frame fn:output_at 2 0
   ld32 rax rcx 0
   jmp @894
 label extend-893
-  cmpi rcx 2147483643
+  imm r11 9223372036854775803
+  cmp rcx r11
   ja @893
   st rcx rsp 32
   st rdx rsp 40
@@ -6784,7 +7133,8 @@ frame fn:write_word 2 0
   imm rax 0
   jmp @896
 label extend-895
-  cmpi rcx 2147483643
+  imm r11 9223372036854775803
+  cmp rcx r11
   ja @895
   st rcx rsp 32
   st rdx rsp 40
@@ -6804,33 +7154,42 @@ label @895
 label @896
 end 1
 
-frame fn:move_code 0 0
-  getrip r10 workspace
-  test r10
-  je @897
-  cmpi rcx 8454140
-  ja @897
-  cmpi rdx 1024
-  jb @897
-  cmpi rdx 8454144
-  ja @897
-  cmpi r8 65664
-  ja @897
+frame fn:move_code 0 3 rbx rsi rdi
+  # Validate both spans before growth. Offsets survive relocation.
   getrip r11 library-size
   cmp rcx r11
   jb @897
-  mov rax rcx
-  add rax r8
-  cmpi rax 8454144
+  cmpi rdx 1024
+  jb @897
+  imm rax 2147483648
+  cmp rcx rax
   ja @897
-  mov rax rdx
-  add rax r8
+  sub rax rcx
+  cmp r8 rax
+  ja @897
   ld r11 r14 16
-  cmp rax r11
+  ld rax r14 8524152
+  cmp r11 rax
   ja @897
-  add rcx r10
-  add rdx r14
-  addi rdx 64
+  cmp rdx r11
+  ja @897
+  sub r11 rdx
+  cmp r8 r11
+  ja @897
+  mov rbx rcx
+  mov rsi rdx
+  mov rdi r8
+  add rcx r8
+  call artifact-space
+  test rax
+  je @897
+  mov rcx rax
+  add rcx rbx
+  ld rdx r14 8524144
+  test rdx
+  je @897
+  add rdx rsi
+  mov r8 rdi
   call win:copy
   imm rax 0
   jmp @898
@@ -7086,37 +7445,64 @@ label win:compare-unit
 label win:compared
 end 1
 
-# RCX is a standard descriptor, RDX the buffer and R8 the byte count.
-frame win:write 2 3 rbx rsi rdi
+# Data has an i64 length. Only the per-request count is a DWORD.
+frame win:write-all 2 3 rbx rsi rdi
+  mov rbx rcx
   mov rsi rdx
   mov rdi r8
-  neg rcx
-  subi rcx 10
-  invoke iat:GetStdHandle
-  mov rbx rax
+  cmpi rdi 0
+  jl win:short
 label win:write-next
   test rdi
   je win:written
   mov rcx rbx
   mov rdx rsi
   mov r8 rdi
+  imm rax 4294967295
+  cmp r8 rax
+  jbe win:request
+  mov r8 rax
+label win:request
   lea r9 rsp 40
   imm rax 0
   st rax rsp 32
   invoke iat:WriteFile
   test rax
-  je win:output-failed
+  je win:short
   ld32 rax rsp 40
   test rax
-  je win:output-failed
+  je win:short
+  cmp rax rdi
+  ja win:short
   add rsi rax
   sub rdi rax
   jmp win:write-next
+label win:short
+  imm rax 0
+  jmp win:write-return
+label win:written
+  imm rax 1
+label win:write-return
+end 1
+
+# RCX is a standard descriptor, RDX the buffer and R8 the byte count.
+frame win:write 0 2 rsi rdi
+  mov rsi rdx
+  mov rdi r8
+  neg rcx
+  subi rcx 10
+  invoke iat:GetStdHandle
+  mov rcx rax
+  mov rdx rsi
+  mov r8 rdi
+  call win:write-all
+  test rax
+  jne win:write-done
 label win:output-failed
   imm rcx 1
   invoke iat:ExitProcess
   int3
-label win:written
+label win:write-done
 end 1
 
 # Write backwards before RDX. Negative remainders also cover INT64_MIN.
@@ -7436,8 +7822,8 @@ text @582 {"ok":false,"code":"S505"}\0a\00
 text @583 {"ok":false,"code":"S401"}\0a\00
 text @584 {"ok":false,"code":"S507"}\0a\00
 text @585 {"ok":false,"code":"S508"}\0a\00
-text @586 0.2.0-preview.37-dev\0a\00
-text @587 Gyeol\200.2.0-preview.37-dev\20for\20Windows\20x64\0agyeol\20COMMAND\0a\20\20--version|--help\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\0a\20\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\0a\20\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20images\20\20bare-x64,\20bare-arm64\20(AArch64),\20bare-rv64\20(RV64IM)\0a\20\20uefi-x64\20builds\20a\20PE32+\20EFI\20application.\0a\20\20Use\20.gy\20sources\20without\20--timed\20for\20bare\20and\20UEFI\20targets.\0a\20\20build\20and\20build-many\20default\20to\20the\20host.\20Use\20.exe\20for\20Windows\20programs.\0a\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF,\20Microsoft\20x64)\0a\20\20Match\20object,\20header\20and\20proof\20targets.\20The\20filename\20never\20selects\20the\20ABI.\0a\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20With\20main,\20inspect\20selects\20a\20program\20(host\20by\20default).\0a\20\20Without\20main,\20it\20selects\20an\20object\20(ELF64\20by\20default).\0a\20\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\0a\20\20rebuild|rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0aRun\20rebuild\20commands\20from\20native/.\20Choose\20a\20new\20output\20path\20for\20-o.\0aUse\20the\20seed\20for\20compiler\20rebuilds\20and\20the\20full\20compiler\20for\20user\20programs.\0aMany\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
+text @586 0.2.0-preview.38-dev\0a\00
+text @587 Gyeol\200.2.0-preview.38-dev\20for\20Windows\20x64\0agyeol\20COMMAND\0a\20\20--version|--help\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\0a\20\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\0a\20\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20images\20\20bare-x64,\20bare-arm64\20(AArch64),\20bare-rv64\20(RV64IM)\0a\20\20uefi-x64\20builds\20a\20PE32+\20EFI\20application.\0a\20\20Use\20.gy\20sources\20without\20--timed\20for\20bare\20and\20UEFI\20targets.\0a\20\20build\20and\20build-many\20default\20to\20the\20host.\20Use\20.exe\20for\20Windows\20programs.\0a\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF,\20Microsoft\20x64)\0a\20\20Match\20object,\20header\20and\20proof\20targets.\20The\20filename\20never\20selects\20the\20ABI.\0a\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20With\20main,\20inspect\20selects\20a\20program\20(host\20by\20default).\0a\20\20Without\20main,\20it\20selects\20an\20object\20(ELF64\20by\20default).\0a\20\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\0a\20\20rebuild|rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0aRun\20rebuild\20commands\20from\20native/.\20Choose\20a\20new\20output\20path\20for\20-o.\0aUse\20the\20seed\20for\20compiler\20rebuilds\20and\20the\20full\20compiler\20for\20user\20programs.\0aMany\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
 text @590 {"ok":true,"ir":{"version":1\00
 text @591 ,"functions":\00
 text @592 ,"blocks":\00
@@ -7650,6 +8036,8 @@ bss library-size 40
 bss provider 48
 bss fingerprint 64
 bss linux 104
+# Sticky per-process failure outside the image writer and its pass resets.
+bss arena-oom 112
 bss sources 128
 entry entry internal-fault
 gate 1 gate:peek

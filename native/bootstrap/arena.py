@@ -16,7 +16,7 @@ MIN_ROW={
     'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,
     'IMAGE_TEXT':1,'LOCAL_BINDINGS':5,'LOCAL_NAMES':4,'LIFETIMES':6,'FUNCTIONS':24,'FORMALS':2,'STRUCTS':56,'MODULES':2,
     'METADATA':3,'SUGGESTIONS':4,'REVERSE_EDGES':4,'MACHINE_RANGES':5,'UNITS':2,
-    'LOCAL_CONSTANTS':2,'KERNEL_METRICS':12,'IR_SCHEDULE':8,'IR_SPILLS':1,
+    'LOCAL_CONSTANTS':2,'KERNEL_METRICS':12,'IR_SCHEDULE':8,'IR_SPILLS':2,
     'IR_INSTRUCTIONS':12,'IR_BLOCKS':16,'IR_LOOPS':6,'IR_VALUES':8,'IR_INLINE':128,
     'IR_ANALYSIS':8,'IR_SPANS':4,'IR_DEBUG':16,'OWNER_TYPES':4,
     'LIFETIME_FNS':4,'TAIL_FUNCTIONS':2,'IR_BINDINGS':8,'IR_GPR':4,'IR_XMM':4,
@@ -72,6 +72,8 @@ def consumers(f):
         if cells!=list(range(cells[0],cells[0]+len(cells))):
             raise ValueError('invalid query tuple '+group)
     if f['K_INVALID_ROW']<LAST: raise ValueError('row rejection can alias state')
+    if f['K_BODY_BYTES']!=1<<17 or f['K_CODE_BYTES']!=1<<30 or f['K_LAYOUT_BYTES']!=1<<31:
+        raise ValueError('invalid function, code or layout budget')
 
 def language_limits(state,limits):
     # These bounds are public promises shared with the checked-in spec.
@@ -79,9 +81,11 @@ def language_limits(state,limits):
         ('computedArrayWordsPerFrame',state.K_FRAME_WORDS),
         ('structs',state.N_STRUCTS),
         ('blockDepth',state.N_LIFETIMES-1),
+        ('bodyBytes',state.K_BODY_BYTES),('codeBytes',state.K_CODE_BYTES),
+        ('linkedImageBytes',state.K_LAYOUT_BYTES),
         ('functions',state.N_FUNCTIONS),('sourceFiles',state.N_UNITS),
-        ('textBytes',2**32-1),('sourceBytes',2**31-2)):
-        if limits[key]!=actual: raise ValueError('language limit disagrees with table '+key)
+        ('textBytes',2**32-1),('sourceBytes',2**63-2)):
+        if limits.get(key)!=actual: raise ValueError('language limit disagrees with table '+key)
     if any(limits[k] is not None for k in ('tokensIncludingEOF','stringLiteralPoolBytes','textArenaBytes',
                                            'activeSlots','arguments','constants',
                                            'constantArrayPoolBytes','collectionArenaBytes','vectorElements','mapEntries')):
@@ -166,7 +170,11 @@ def layout(text):
         raise ValueError('invalid or duplicate sparse bank')
     for first,group in ((16,'ARRAY_POOL_TOP'),
                         (46,'PAGE_ROOT PAGE_LIST GIR_BOUND SOURCE_BASE SOURCE_CAPACITY TABLE_FILE_SIZE'),
-                        (60,'ARTIFACT_BASE ARTIFACT_CAPACITY')):
+                        (60,'ARTIFACT_BASE ARTIFACT_CAPACITY'),
+                        (540,'DIAGNOSTIC_OFFSET DIAGNOSTIC_COLUMN'),
+                        (550,'CODE_BASE CODE_CAPACITY CODE_LARGE DISCARD_MODE'),
+                        (560,'LINK_DELTA LINK_STATUS'),
+                        (580,'MANIFEST_BASE MANIFEST_BYTES H_SYMBOL_COUNT')):
         for expected,key in enumerate(group.split(),first):
             if fields['C_'+key]!=expected: raise ValueError('invalid host state cell '+key)
     consumers(fields)
@@ -180,7 +188,26 @@ def host_buffers(state,text):
         return text[start:text.index('\nend 1',start)]
     if ('  ld rax r14 '+str(8519744+8*state.C_QUERY_UNSAFE)+'\n') not in frame('write-parameters'):
         raise ValueError('invalid raw memory flag')
+    def disp(cell): return str(8519744+8*cell)
+    locations=text.count('  call fn:diagnostic_location\n')
+    if (not locations or '  ld rax r14 '+disp(state.C_DIAGNOSTIC_OFFSET)+'\n' not in text or
+        text.count('  call fn:diagnostic_location\n  ld rdx r14 '+disp(state.C_DIAGNOSTIC_COLUMN)+'\n') != locations or
+        '  imm rax '+str(2**63-2)+'\n' not in frame('source-extent')):
+        raise ValueError('invalid source coordinate ABI')
     sealed=frame('fn:packed_seal')
+    # Host instructions use file offsets. Compare them with the public
+    # code budget after accounting for headers and the two ABI fragments.
+    header,entry,ret=1024,29,18
+    end=header+state.K_CODE_BYTES
+    for name,fields in (
+        ('fn:packed_begin',(('cmpi rcx',end-entry-ret),('lea rax rbx',state.K_BODY_BYTES-ret),
+                            ('cmpi rax',end-ret),('imm rax',end-ret),('imm r8',entry))),
+        ('fn:packed_end',(('cmpi rbx',header+(4<<20)-ret),('lea r11 rax',(64<<10)-entry-ret),('imm r8',ret))),
+        ('fn:packed_seal',(('cmpi rcx',end),))):
+        code=frame(name).splitlines()
+        for instruction,bound in fields:
+            if f'  {instruction} {bound}' not in code:
+                raise ValueError('invalid packed code extent in '+name)
     for cell in (state.C_ABI_START,state.C_ABI_SIZE):
         if '  imm rcx '+str(cell)+'\n  call fn:get\n' not in sealed:
             raise ValueError('invalid import directory state slot')
@@ -209,7 +236,24 @@ def host_buffers(state,text):
     for line in ('cmpi r13 '+str(state.N_ARRAY_WORDS),'lea rcx r13 '+str(state.A_ARRAY_WORDS),
                  'imm rcx '+str(bias)):
         if '  '+line+'\n' not in frames[-1]: raise ValueError('invalid table displacement')
-    return frames
+    return frames+[frame("source-extent"),frame("buffer-target")]
+
+def linux_workspace(text,scan):
+    # The fixed image must end after the control page. The link window
+    # follows the initial source window and may grow independently.
+    state={k:int(v) for k,v in re.findall(r'^virtual (\S+) (\d+)$',text,re.M)}
+    end=int(re.search(r'^const H_EXTRA_RVA = (\d+);$',scan,re.M)[1])
+    if (end%4096 or state['ctx']!=end-4096 or state['sources']+16>end or
+        any(p<end-4096 or p+8>end or p%8 for k,p in state.items() if not k.startswith('guest:')) or
+        len(set(state.values()))!=len(state)):
+        raise ValueError('Linux loader control page')
+    start=text.split('label not-explain\n',1)[1].split('  addr rax @448\n',1)[0]
+    offset=26849088+(4<<20)
+    link=8454144
+    if (f'  imm rsi {offset+link}\n' not in start or
+        f'  lea rcx rax {offset}\n  putrip rcx payload\n' not in start or
+        f'  imm rcx {link}\n  st rcx r14 8520232\n' not in text):
+        raise ValueError('Linux working windows')
 
 def validate(root=ROOT):
     state,ranges=layout((root/'src/arena.gy').read_text('ascii'))
@@ -228,6 +272,7 @@ def validate(root=ROOT):
     buffers=[]
     for name in ('linux','windows'):
         text=(root/'host'/(name+'.gya')).read_text('ascii')
+        if name=='linux': linux_workspace(text,(root/'src/host_scan.gy').read_text('utf8'))
         fill='os:memset' if name=='linux' else 'win:fill'
         buffers.append(host_buffers(state,text.replace('  call '+fill+'\n','  call host:fill\n')))
         core=text[text.index('frame sparse-cell '):text.index('frame fn:get ')]

@@ -196,8 +196,13 @@ fn gx_memory(q:IRInst,site:i64)->i64 {
     if q.ty != IR_U8 { return x64_address(KEY_st,10,0,0,true); }
     return x64_address(KEY_st8,10,0,0,true);
 }
+// Validate the complete stack vector before scaling any individual index.
+fn gx_arguments_fit(base:i64,count:i64)->bool {
+    return count >= 0 && (count <= G_ARG_REGISTERS || x64_stack_end(base,count-G_ARG_REGISTERS) >= 0);
+}
 fn gx_parameters(block:i64)->i64 {
     let b:IRBlock = ir_block_info(block);
+    if !gx_arguments_fit(0,b.count) { return hs_fail(); }
     var i:i64 = 0;
     while i < b.count {
         if i < G_ARG_REGISTERS { _ = move_word(0,word_arg(i),true); }
@@ -266,6 +271,7 @@ fn gx_edge(id:i64,call:bool,callee:i64)->i64 {
     // live spill and remains disjoint until the callee has read it.
     // Capture all operands before any block parameter is reassigned.
     let base:i64 = get(C_GX_ARG_BASE);
+    if !gx_arguments_fit(base,count) { return hs_fail(); }
     while i < count {
         if i < G_ARG_REGISTERS { _ = gx_load(get(args+i),word_arg(i)); }
         else {
@@ -367,8 +373,11 @@ fn gx_frame(id:i64,f:GirFn)->i64 {
         }
         i = i+1;
     }
-    _ = put(C_GX_ARG_BASE,64+f.spills*8);
-    if f.spills != 0 || gir_outgoing(id) != 0 { need = get(C_GX_ARG_BASE)+gir_outgoing(id); }
+    let base:i64 = x64_stack_end(64,f.spills);
+    let extra:i64 = gx_extra(id);
+    if base < 0 || extra < 0 { return hs_fail(); }
+    _ = put(C_GX_ARG_BASE,base);
+    if extra != 0 { need = x64_stack_end(extra,8); }
     return image_frame(mask,need,0);
 }
 

@@ -1,9 +1,50 @@
+// Serialized widths belong to their formats. Link placement is counted
+// in bytes from the image origin, with an exclusive upper bound.
+fn link_u32(value:i64)->bool { return value >= 0 && value <= 4294967295; }
+
+fn link_align(n:i64,step:i64,limit:i64)->i64 {
+    let end:i64 = hs_round(n,step);
+    if end > limit { return -1; }
+    return end;
+}
+fn link_status(code:i64,data:i64,tables:i64)->i64 {
+    if code < 0 || code > K_CODE_BYTES { return 411; }
+    let end:i64 = arena_end(code,data,1,K_LAYOUT_BYTES);
+    if !arena_fits(end,tables,1,K_LAYOUT_BYTES) { return 411; }
+    return 0;
+}
+fn link_table_bytes(words:i64)->i64 {
+    if words == 0 { return 4096; }
+    return link_align(arena_end(0,words,8,K_LAYOUT_BYTES),4096,K_LAYOUT_BYTES);
+}
+fn link_pool(linux:bool)->i64 {
+    var first:i64 = APP_WORK_RVA+APP_STORAGE;
+    if linux { first = first+APP_ELF_TEXT-4096; }
+    return arena_end(first,get(C_LINK_DELTA),1,K_LAYOUT_BYTES);
+}
+// Called once the import builder has appended its read-only and writable
+// tables. SizeOfImage and the ELF LOADs include all intervening gaps.
+fn link_application()->i64 {
+    if get(C_HOST_KIND) != 0 { return 0; }
+    let code:i64 = app_text_bytes(get(C_NEXT_ENTRY));
+    let pool:i64 = link_pool(get(C_ELF_MODE) != 0);
+    let tables:i64 = link_table_bytes(get(C_ARRAY_POOL_TOP));
+    if code <= 0 || pool < code || link_status(code,pool-code,tables) != 0 { return fault(411,0); }
+    return 0;
+}
+fn link_quad(at:i64,v:i64)->i64 {
+    if !arena_fits(at,1,8,K_LAYOUT_BYTES) || v < 0 || write_word(at,v) < 0 { return -1; }
+    return write_word(at+4,v >>> 32);
+}
+
 // A fresh Gyeol-assembled host supplies ABI entry metadata for this link.
 // This linker receives a freshly generated typed compilation unit, never
 // an executable path. All offsets here refer to bounded, disjoint buffers.
 // Native service slots and the compiler entry table are fixed by ABI 13.
 fn rel_jump(at: i64, from_rva: i64, to_rva: i64) -> i64 {
-    if write_word(at, 233) < 0 { return -1; }
+    if at < 0 || at > K_LAYOUT_BYTES-5 || from_rva < 0 || from_rva > K_LAYOUT_BYTES-5 ||
+       to_rva < 0 || to_rva >= K_LAYOUT_BYTES || !x64_rel32(from_rva+5,to_rva) ||
+       write_word(at,233) < 0 { return -1; }
     return write_word(at + 1, to_rva - from_rva - 5);
 }
 
@@ -29,16 +70,22 @@ fn link_platform() -> i64 {
     let trap: i64 = output_at(688);
     let linux: bool = output_at(692) == 14;
     if !linux && output_at(692) != 13 { return -1; }
-    if raw < 1024 || raw > 3145728 { return -1; }
-    if rva != 8388608 || trap < 4096 || trap >= rva { return -1; }
+    if raw < 1024 || raw > H_LIMIT { return -1; }
+    if rva != H_CORE_RVA || trap < 4096 || trap >= rva { return -1; }
     let length: i64 = object_at(408);
-    if length < 3072 || length+rva > output_at(696) || length+raw > 4259840 || length % 512 != 0 { return -1; }
+    if length < 3072 || length > K_CODE_BYTES || !arena_fits(rva,length,1,output_at(696)) ||
+       !arena_fits(raw,length,1,K_LAYOUT_BYTES) || length%512 != 0 { return -1; }
+    // The issuer fixes the core RVA and its writable data. The initial
+    // payload allocation is only a capacity. Grow it before copying the
+    // entries, including any alignment padding after the final function.
+    if write_word(raw+length-4,0) < 0 { return -1; }
     if object_at(412) != 1024 || object_at(404) != 4096 { return -1; }
     if core_work() != output_at(696) { return -1; }
+    if !arena_fits(0,count,12,object_at(292)) { return -1; }
     let helpers:i64 = object_at(292) - count * 12;
     if helpers < 120 || helpers > 12288 || helpers % 12 != 0 { return -1; }
     let entries: i64 = object_at(492) + helpers;
-    if entries < 1024 + length || entries + count * 12 > object_at(532) { return -1; }
+    if entries < 1024 + length || !arena_fits(entries,count,12,object_at(532)) { return -1; }
     var out: i64 = output_at(492) + host_count * 12;
     var total: i64 = host_count;
     var previous: i64 = packed_first() - 1024;
@@ -79,8 +126,8 @@ fn link_platform() -> i64 {
     // The assembled ELF describes five load ranges. Finalize the core size.
     if linux {
         if output_at(64 + 3 * 56 + 8) != raw || output_at(64 + 3 * 56 + 16) != rva { return -1; }
-        if write_word(64 + 3 * 56 + 32, length) < 0 { return -1; }
-        if write_word(64 + 3 * 56 + 40, length) < 0 { return -1; }
+        if link_quad(64 + 3 * 56 + 32, length) < 0 { return -1; }
+        if link_quad(64 + 3 * 56 + 40, length) < 0 { return -1; }
         return raw + length;
     }
     // .core spans the fixed gap before the private, non-executable record section.
@@ -94,13 +141,10 @@ fn link_platform() -> i64 {
 
 // Link application code into the selected operating system image.
 fn elf_copy(out: i64, source: i64, count: i64) -> i64 {
-    var offset: i64 = 0;
-    while offset < count {
-        var size: i64 = count - offset;
-        if size > 65536 { size = 65536; }
-        if move_code(out + offset, source + offset, size) < 0 { return -1; }
-        offset = offset + size;
+    if !arena_fits(out,count,1,K_LAYOUT_BYTES) || !arena_fits(source,count,1,K_CODE_BYTES+1024) {
+        return -1;
     }
+    if move_code(out,source,count) < 0 { return -1; }
     return 0;
 }
 // Extra ELF records are selected only for explicit dynamic imports.
@@ -112,14 +156,10 @@ fn elf_segment(index:i64,kind:i64,file:i64,addr:i64,n:i64,align:i64)->i64 {
         if write_word(h+i,0) < 0 { return -1; }
         i = i+4;
     }
-    _ = write_word(h,kind);
-    _ = write_word(h+4,4);
-    _ = write_word(h+8,file);
-    _ = write_word(h+16,addr);
-    _ = write_word(h+24,addr);
-    _ = write_word(h+32,n);
-    _ = write_word(h+40,n);
-    return write_word(h+48,align);
+    if write_word(h,kind) < 0 || write_word(h+4,4) < 0 ||
+       link_quad(h+8,file) < 0 || link_quad(h+16,addr) < 0 || link_quad(h+24,addr) < 0 ||
+       link_quad(h+32,n) < 0 || link_quad(h+40,n) < 0 { return -1; }
+    return link_quad(h+48,align);
 }
 
 fn elf_dynamic(data:i64)->i64 {
@@ -137,9 +177,9 @@ fn elf_dynamic(data:i64)->i64 {
     }
     _ = write_word(56,8);
     let work:i64 = 64+56*4;
-    _ = write_word(work+16,got);
-    _ = write_word(work+24,got);
-    _ = write_word(work+40,pool-got);
+    _ = link_quad(work+16,got);
+    _ = link_quad(work+24,got);
+    _ = link_quad(work+40,pool-got);
     if elf_segment(0,6,64,64,8*56,8) < 0 || elf_segment(1,3,544,544,28,1) < 0 { return -1; }
     // /lib64/ld-linux-x86-64.so.2 with its terminating zero.
     _ = write_word(544,0x62696c2f);
@@ -150,30 +190,31 @@ fn elf_dynamic(data:i64)->i64 {
     _ = write_word(564,0x732e3436);
     _ = write_word(568,0x00322e6f);
     let offset:i64 = get(C_ABI_TABLE);
+    if !arena_fits(offset,get(C_ABI_SIZE),1,get(C_TABLE_FILE_SIZE)) { return -1; }
     return elf_segment(6,2,data+offset,pool+offset,get(C_ABI_SIZE),8);
 }
 fn link_elf() -> i64 {
-    let base: i64 = 32768;
-    let first: i64 = output_at(512);
-    let len: i64 = object_at(408);
-    if first < 1024 || first >= len || len > 4194304 || len % 512 != 0 { return -1; }
-    if object_at(412) != 1024 || object_at(404) != 4096 { return -1; }
-    let pool:i64 = object_at(612);
-    if pool < 1024+len { return -1; }
-    if object_at(604)-4096+base != output_at(64+56*3+16) { return -1; }
+    let base:i64 = APP_ELF_TEXT;
+    let first:i64 = output_at(512);
+    let len:i64 = object_at(408);
+    if first < 1024 || first >= len || len > K_CODE_BYTES || len%512 != 0 { return -1; }
+    if object_at(412) != 1024 || object_at(404) != 4096 || object_at(612) < 1024+len { return -1; }
+    let pool:i64 = link_pool(true);
+    let tables:i64 = get(C_TABLE_FILE_SIZE);
+    if pool < len || tables <= 0 || tables%4096 != 0 || link_status(len,pool-len,tables) != 0 ||
+       object_at(608) != tables || object_at(604)-4096+base != pool { return -1; }
     let end:i64 = base+len;
-    let data:i64 = hs_round(end,4096);
-    if elf_copy(base+first,1024+first,len-first) != 0 { return -1; }
-    let tables:i64 = object_at(608);
-    if tables <= 0 || tables%4096 != 0 || tables != get(C_TABLE_FILE_SIZE) || tables > table_capacity()*8 { return -1; }
-    // The common publisher appends the table pages after this prefix.
-    // Keep file offsets page-congruent and virtual addresses increasing.
-    if write_word(64+56+32,end-4096) < 0 { return -1; }
-    if write_word(64+56+40,end-4096) < 0 { return -1; }
-    if write_word(64+112+8,data) < 0 { return -1; }
-    if write_word(64+168+8,data) < 0 { return -1; }
-    if write_word(64+168+32,tables) < 0 { return -1; }
-    if write_word(64+168+40,tables) < 0 { return -1; }
+    let data:i64 = link_align(end,4096,pool-APP_STORAGE);
+    if data < 0 || app_rebase_elf() < 0 || elf_copy(base+first,1024+first,len-first) < 0 { return -1; }
+    // Preserve the file/VA page congruence of the zero-fill and constant
+    // segments. The common publisher appends the latter after this prefix.
+    let work:i64 = 64+2*56;
+    let ro:i64 = work+56;
+    if link_quad(64+56+32,end-4096) < 0 || link_quad(64+56+40,end-4096) < 0 ||
+       link_quad(work+8,data) < 0 || link_quad(work+16,pool-APP_STORAGE) < 0 ||
+       link_quad(work+24,pool-APP_STORAGE) < 0 || link_quad(ro+8,data) < 0 ||
+       link_quad(ro+16,pool) < 0 || link_quad(ro+24,pool) < 0 ||
+       link_quad(ro+32,tables) < 0 || link_quad(ro+40,tables) < 0 { return -1; }
     if write_word(516, get(signature(0) + 1)) < 0 { return -1; }
     if write_word(520, get(C_TEXT_ENTRY)) < 0 { return -1; }
     if write_word(524, get(C_UNIT_ENTRY)) < 0 { return -1; }

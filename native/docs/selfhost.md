@@ -112,7 +112,11 @@ Use a native first seed to build the other target's self-compiled seed.
   and [linker](../src/link.gy). The five paths in `platform/inputs.txt`
   document the other rebuild inputs. Edit the `.gya` texts directly.
   The host reads these inputs from fixed paths. It validates manifest
-  entries before opening files.
+  entries before opening files. The validated list retains a separate
+  buffer until all paths have been consumed. Its initial 4 MiB scratch
+  area can grow independently of the joined source. The [bootstrap
+  input tests](../tests/seed_host_bounds_g11.py) verify bounded paths,
+  signed integer limits, rel32 fixups and unwind rows.
 * [The program source](../host/program.gya) holds the shared JSON data,
   context guide, diagnostic messages and startup instructions. The
   [Linux](../host/linux.gya) and [Windows](../host/windows.gya) hosts
@@ -158,19 +162,51 @@ GIR limits through real tokens.
 
 ## Source and image storage
 
-The combined file and separator length must fit 2,147,483,646 bytes.
-This leaves room for one-based signed coordinates. The initial 4 MiB
-input window grows as needed. Sparse pages extend token, metadata, line,
+The combined source length includes physical byte order marks and one
+separator between files. Its representation allows up to 9,223,372,036,854,775,806
+bytes so the one-based EOF fits a signed 64-bit word. Actual input still
+needs a contiguous mapping. The initial 4 MiB input window grows as needed. Sparse pages extend token, metadata, line,
 formal, constant and GIR tables. A fresh input starts with empty extension
 pages. [Layout tests](../tests/state_layout.py) check row widths, bank
 assignments and displacements in both host implementations. The two
 retired string pool service positions retain their numbers so older
 seeds can still rebuild the new host.
 
+The Linux host maps its compilation windows after handling simple CLI
+requests. The ELF writable segment covers the fixed core and a control
+page. A failed scratch request can now return S501 before creating an
+output file. A limit below the loader's own needs can still prevent
+entry. [Startup tests](../tests/workspace_startup.py) distinguish the
+ELF extent, address-space limits and real builds. The segment size
+measures virtual memory only.
+
 [Language limits](language.json) distinguish representation sizes from
-separate quotas. The ordinary Gyeol backend still has 65,536 bytes per
-function and a 4 MiB code section. Native functions, files and activation
-records have separate storage constraints. See the [memory rules](memory.md)
+separate quotas. Ordinary Gyeol applications keep the Preview 37 placement
+when live code fits 4 MiB and every function fits 64 KiB. Code buffers
+grow only on demand. The new ceilings are 1 GiB of code and 128 KiB per
+ordinary function (S405). The latter includes the 29-byte x64 prologue
+and 18-byte epilogue and excludes alignment between functions. A measured
+instruction body of 131,025 bytes therefore fills the 131,072-byte frame.
+
+A complete, type-checked application that still exceeds the function
+budget after the ordinary fallback gets one more size pass if it
+contains discarded values. The pass can omit expressions built entirely
+from scalar literals and total operators. Calls, memory reads, division
+and remainder keep their effects and possible traps. Both layout walks
+apply the same rule, then check the final function sizes again. Earlier
+successful builds never enter this path. See [size replay](../tests/size_replay.py).
+
+Count all mapped data, constant pages and alignment gaps when checking
+the 2 GiB linked address span (S411). The file size can differ. Code
+references retain their original signed rel32 and RIP-relative fields.
+The compiler checks placement and reach before writing the fields.
+An allocation failure is a storage error (S501) and cannot produce an
+output image.
+
+The independent verifier still limits a kernel leaf to 64 KiB. A contract
+can impose tighter limits. Ordinary function budgets do not revise the
+proof domain, the GIR1 verifier or private assembler frames. Native
+functions, files and activation records have separate storage constraints. See the [memory rules](memory.md)
 and [GIR1 limits](target-v1.md) for each kind of input.
 
 ## Release transition policy
@@ -179,6 +215,89 @@ Each release must build from the previous released compiler and converge
 with the self-compiled Gyeol seed. A change in accepted source or host input syntax can require
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
+
+### Linux compiler workspace transition
+
+Application code limits and the bootstrap template have separate roles.
+The issuer locates the compiler workspace using the existing template
+and the previous image's writable section. Keep this template geometry
+independent of the maximum user code size.
+
+For a large image the linker relocates the fixed startup prefix. It reads
+RIP-relative memory references and import calls that point into the ranges
+that move. It never searches application functions. During a rebuild the
+assembler independently supplies the expected sites and symbol addresses.
+For every startup variant the compiler requires the same sequence of sites
+and destinations, including the absence of extra candidates. An ambiguous
+immediate or a missing reference stops the rebuild with S508. The
+[template test](../tests/template_relocations.py) covers both directions.
+
+This check makes the runtime prefix usable even when the previous issuer
+does not supply a relocation table. The issuer itself implements the check,
+so rebuild a changed host again with its own compiler and seed before
+relying on it. Moving a runtime trap also changes the relative calls to
+that trap in the next compiler core. Keep those offsets stable across a
+direct transition. The Windows compiler and seed from Preview 37 keep
+them stable for this source.
+
+The Linux compiler and seed map the fixed host workspace at startup.
+Extended rows use a directory of anonymous 256 KiB pages. Reading an
+untouched page yields zero. A write allocates its page before publishing
+the pointer. The compiler keeps its existing word ABI, rel32 branches
+and x86-64 host source format. The smaller writable ELF load segment
+changes the virtual address reservation. It does not measure resident
+memory or change the application ELF format.
+
+A Preview 37 issuer writes the old workspace reservation into the first
+Linux compiler and seed. Count that intermediate as generation 1. Each
+needs enough virtual address space for the old mapping. The change in
+generation 2 is confined to the 8-byte little-endian `p_memsz` at file
+offset 328 in program header 4 (numbering from zero). The single writable
+`PT_LOAD` starts at 13,381,632 with zero file bytes. Its length changes
+from 759,681,024 to 23,322,624. Only offsets 329, 330 and 331 change.
+All other bytes must match. Windows requires equal bytes from generation
+1. Application binaries and other transitions keep their existing checks.
+
+Use a fresh directory and set `old` to the verified Preview 37 `native`
+directory. Generate all artifacts with the native tools. Compare Linux
+generations 2, 3 and 4 in full and compare the seed route to the same
+compiler.
+
+~~~sh
+mkdir stages
+env -i "$old/build/gyeol-linux-x64" rebuild -o stages/full1
+env -i "$old/build/gyeol-seed-linux-x64" rebuild-seed -o stages/seed1
+env -i ./stages/full1 rebuild -o stages/full2
+env -i ./stages/seed1 rebuild-seed -o stages/seed2
+env -i ./stages/full2 rebuild -o stages/full3
+env -i ./stages/seed2 rebuild-seed -o stages/seed3
+env -i ./stages/full3 rebuild -o stages/full4
+env -i ./stages/seed3 rebuild-seed -o stages/seed4
+cmp stages/full2 stages/full3
+cmp stages/full2 stages/full4
+cmp stages/seed2 stages/seed3
+cmp stages/seed2 stages/seed4
+env -i ./stages/seed2 rebuild -o stages/stack
+env -i ./stages/stack rebuild -o stages/optimized
+cmp stages/full2 stages/optimized
+~~~
+
+CI then runs the [transition audit](../tests/transition_37_38.py) from
+the optional tools package. It checks the released issuer digests and
+source version, reproduces each first image in temporary storage and
+checks the ELF program headers and every byte. It also rejects damaged
+copies. To replay this test from the same source tree on Linux, run
+
+~~~sh
+python3 -I -B -S tests/transition_37_38.py --issuer "$old/build" --stages stages
+~~~
+
+For a manual check, use `readelf -lW` and `cmp -l` on each first pair.
+The latter reports one-based positions 330, 331 and 332 with octal byte
+pairs `320 340`, `107 143` and `055 001`. Any other difference fails the
+transition. Keep both original files.
+
+### Historical Preview 37 procedure
 
 For Preview 37, the released Preview 36 full compiler can run
 `rebuild` directly and the released Preview 36 seed can run

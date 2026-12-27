@@ -1,24 +1,25 @@
 // Extra data is written only on the terminal error path. The reported
 // interval is half-open in physical UTF-8 bytes. No source text is emitted
 // except an ASCII identifier already accepted by the lexer.
-fn result_error(code:i64, at:i64, end:i64, expected:i64, detail:i64, context:i64)->i64 {
-    var name:i64 = get(signature(get(C_ACTIVE_FN)));
-    if context != 0 { name = context >>> 32; }
+fn result_error(code:i64, at:i64, end:i64, expected:i64, detail:i64, name:i64, argument:i64)->i64 {
     _ = put(C_ERROR_WIDTH, token_end(name) - pos(name));
     _ = put(C_ERROR_NAME, pos(name));
     _ = put(C_EXPECTED_TYPE, expected);
     _ = put(C_ACTUAL_TYPE, detail);
-    _ = put(C_ARG_NUMBER, context & 4294967295);
+    _ = put(C_ARG_NUMBER, argument);
     _ = put(C_SPAN_START, local_offset(pos(at)));
     _ = put(C_SPAN_END, local_offset(end));
     _ = put(C_ERROR_FORM, 0);
     return fail_at(code, at);
 }
 
-fn mismatch(at:i64, expected:i64, actual:i64, context:i64)->i64 {
+fn argument_mismatch(at:i64,expected:i64,actual:i64,name:i64,argument:i64)->i64 {
     var end:i64 = token_end(at);
     if here() > at { end = token_end(here() - 1); }
-    return result_error(305,at,end,expected,actual,context);
+    return result_error(305,at,end,expected,actual,name,argument);
+}
+fn mismatch(at:i64,expected:i64,actual:i64)->i64 {
+    return argument_mismatch(at,expected,actual,get(signature(get(C_ACTIVE_FN))),0);
 }
 
 // Keep the function name as the source-map anchor. No expression was
@@ -27,7 +28,7 @@ fn mismatch(at:i64, expected:i64, actual:i64, context:i64)->i64 {
 fn missing_return(base:i64)->i64 {
     let name:i64 = get(base);
     let close:i64 = get(base+23);
-    return result_error(309,name,token_end(name),get(base+2),local_offset(pos(close)),0);
+    return result_error(309,name,token_end(name),get(base+2),local_offset(pos(close)),name,0);
 }
 
 // Count the complete argument list, including unparsed arguments. Nested
@@ -477,7 +478,7 @@ fn lexical_span(code:i64, at:i64)->i64 {
         while peek(end) >= 0 && !separator(end) { end = end + 1; }
     }
     if code == 107 && peek(end) >= 0 && !separator(end) { end = end + 1; }
-    if code == 101 || code == 107 {
+    if code == 101 || code == 107 || code == 332 {
         while peek(end) >= 128 && peek(end) < 192 { end = end + 1; }
     }
     _ = put(C_SPAN_START,local_offset(at));

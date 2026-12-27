@@ -37,10 +37,11 @@ fn f64_compare(op:i64,left:i64,right:i64,out:i64)->i64 {
 }
 
 fn f64_relative(prefix:i64,op:i64,dst:i64,place:i64)->i64 {
+    if place < IR_LITERAL_BASE { return x64_byte(-1); }
     let offset:i64 = place-IR_LITERAL_BASE;
-    if offset < 0 || offset+8 > x64_pc() { return x64_byte(-1); }
+    if !arena_fits(offset,8,1,x64_pc()) { return x64_byte(-1); }
     _ = x64_ext(prefix,0,op,5+(dst << 3));
-    return x64_le(offset-x64_pc()-4,4);
+    return x64_relative(offset);
 }
 fn f64_arithmetic(op:i64,dst:i64,src:i64)->i64 {
     var byte:i64 = 88;
@@ -123,7 +124,7 @@ fn f64_call(name:i64, level:i64, id:i64)->i64 {
     _ = here();
     var input:i64 = K_F64;
     if id == K_WORD_TO_F64 || id == K_WORD_FROM_BITS { input = 1; }
-    let actual:i64 = checked_operand(input,level+1,(name << 32)+1);
+    let actual:i64 = checked_argument(input,level+1,name,1);
     if actual < 0 { return actual; }
     if kind() == 44 { return arity_error(name,1); }
     if !take(41) { return missing(); }

@@ -136,10 +136,9 @@ const APP_STORAGE = 36716544;
 // the code nor its frame references move as the table payload grows.
 const APP_WORK_RVA = 4997120;
 fn table_capacity()->i64 {
-    // Both targets share x64 signed RIP displacements. Account for the
-    // larger text offset and whole pages before accepting a relocation.
-    let base:i64 = APP_WORK_RVA-4096+APP_ELF_TEXT+APP_STORAGE;
-    return ((2147483647-base)/4096)*512;
+    // The final link checks the actual target, alignment and text growth.
+    // An early declaration must fit even in the smaller base layout.
+    return ((K_LAYOUT_BYTES-APP_WORK_RVA-APP_STORAGE)/4096)*512;
 }
 
 // Layout rows are linker state. The assembler can only assign a symbol to
@@ -182,9 +181,8 @@ fn app_symbols()->i64 {
             _ = app_field(field,dest-3072);
         } else {
             let site:i64 = APP_ELF_TEXT+output_at(get(C_H_SHAPE)+field*4)-1024;
-            if site < APP_ELF_TEXT || site+5 > APP_ELF_CAP { return hs_fail(); }
-            _ = hs_byte(site,233);
-            _ = hs_dword(site+1,dest-site-5);
+            if site < APP_ELF_TEXT || site > APP_ELF_CAP-5 || !x64_rel32(site+5,dest) ||
+               hs_byte(site,233) < 0 || hs_dword(site+1,dest-site-5) < 0 { return hs_fail(); }
         }
         i = i+1;
     }
@@ -200,6 +198,8 @@ fn app_pe()->i64 {
     let init:i64 = get(C_H_OUT)-data;
     let pv:i64 = get(C_H_RVA)+4096;
     let count:i64 = get(C_H_FRAMES);
+    // Preserve the established .reloc/.work addresses for small images.
+    // This template field reserves virtual space, never a row quota.
     let capacity:i64 = (count+65536)*12;
     let rv:i64 = hs_round(pv+capacity,4096);
     let pool:i64 = APP_WORK_RVA+APP_STORAGE;
@@ -246,6 +246,239 @@ fn app_elf()->i64 {
     _ = hs_segment(3,HostSegment(work+APP_STORAGE,0,4096,4096,4));
     return hs_dword(512,APP_FIRST);
 }
+
+// APP_TEXT_SIZE is the bootstrap template's virtual spacing. The packed
+// writer grows past it. Only the executable bytes after the PE headers
+// count towards the code limit. Offset 1024 corresponds to RVA 4096.
+fn app_text_bytes(end:i64)->i64 {
+    if end < 1024 || end-1024 > K_CODE_BYTES { return -1; }
+    return hs_round(end-1024,512);
+}
+fn app_text_delta(end:i64)->i64 {
+    let bytes:i64 = app_text_bytes(end);
+    if bytes < 0 { return -1; }
+    if bytes <= APP_TEXT_SIZE { return 0; }
+    return hs_round(bytes,4096)-APP_TEXT_SIZE;
+}
+// PDATA follows the single .rdata page. Grow its virtual range only when
+// the final number of actual unwind entries needs additional whole pages.
+fn app_layout_delta(end:i64,entries:i64)->i64 {
+    let slide:i64 = app_text_delta(end);
+    let pdata:i64 = arena_end(0,entries,12,K_LAYOUT_BYTES);
+    if slide < 0 || pdata < 0 { return -1; }
+    let extra:i64 = hs_round(pdata,4096)-(APP_WORK_RVA-APP_TEXT_SIZE-12288);
+    if extra <= 0 { return slide; }
+    return arena_end(slide,extra,1,K_LAYOUT_BYTES);
+}
+fn app_link_delta(end:i64,count:i64)->i64 {
+    let old:i64 = object_at(292);
+    if old < 12 || old%12 != 0 || count <= 0 { return -1; }
+    let entries:i64 = arena_end(old/12-1,count,1,K_LAYOUT_BYTES/12);
+    if entries < 0 { return -1; }
+    return app_layout_delta(end,entries);
+}
+
+// The previous bootstrap issuer cannot serialize a new relocation table.
+// Recover only the host's fixed startup references, never user code. Require
+// exact one-to-one agreement with the assembler's symbol records during
+// every rebuild, including operand positions, addresses and ordering.
+// A new encoding or an ambiguous byte sequence makes the rebuild fail.
+const APP_FIELD_WRITE = 4294967296;
+fn app_word(origin:i64,at:i64)->i64 {
+    if origin < 0 { return object_at(at); }
+    return output_at(origin+at);
+}
+fn app_prefix(elf:bool)->i64 {
+    if elf { return 4096; }
+    return 1024;
+}
+fn app_workspace_offset(elf:bool)->i64 {
+    if elf { return APP_ELF_TEXT-4096+APP_WORK_RVA; }
+    return APP_WORK_RVA-3072;
+}
+fn app_next_reference(origin:i64,elf:bool,start:i64)->i64 {
+    let stop:i64 = app_prefix(elf)+APP_FIRST;
+    let base:i64 = app_workspace_offset(elf);
+    var pos:i64 = start;
+    while pos <= stop-6 {
+        let word:i64 = app_word(origin,pos);
+        if word < 0 { return -1; }
+        var at:i64 = 0;
+        // FF /2 with RIP-relative addressing, or REX.W followed by
+        // a RIP-relative LEA, load or store. Ignore only the register.
+        if (word & 0xffff) == 0x15ff {
+            at = pos+2;
+        } else {
+            if (word & 0xc700fb) == 0x050048 {
+                let op:i64 = (word >>> 8) & 255;
+                if op == 141 || op == 139 || op == 137 { at = pos+3; }
+            }
+        }
+        if at > 0 && at <= stop-4 {
+            let displacement:i64 = app_word(origin,at);
+            if displacement < 0 { return -1; }
+            // Only positive disp32 operands can reach these later regions.
+            let target:i64 = at+4+displacement;
+            if target >= base && target < base+APP_STORAGE { return at; }
+            if !elf && target >= 1024+APP_TEXT_SIZE && target < 1024+APP_TEXT_SIZE+4096 { return at; }
+        }
+        pos = pos+1;
+    }
+    return 0;
+}
+fn app_check_references(os:i64)->i64 {
+    let elf:bool = os == 2;
+    let origin:i64 = get(C_H_ORIGIN);
+    let first:i64 = get(C_H_TEXT);
+    if origin <= 0 || first != app_prefix(elf) || get(C_H_WORK) != app_workspace_offset(elf)+4096-first {
+        return hs_fail();
+    }
+    var start:i64 = first;
+    var i:i64 = 0;
+    while i < get(C_H_RELOCS) {
+        let row:i64 = hs_fixup_row(i);
+        if row < 0 { return hs_fail(); }
+        let at:i64 = get(row);
+        let dest:i64 = hs_lookup(get(row+1));
+        if dest >= get(C_H_WORK) || (!elf && dest >= get(C_H_RVA)) {
+            if at < start || at > get(C_H_CODE)-4 || app_next_reference(origin,elf,start) != at ||
+               at+4+app_word(origin,at)+4096-first != dest { return hs_fail(); }
+            start = at+4;
+        }
+        i = i+1;
+    }
+    if app_next_reference(origin,elf,start) != 0 { return hs_fail(); }
+    return 0;
+}
+
+// APP_FIELD_WRITE + offset indexes one checked little-endian dword. The
+// value is passed independently. The gate only opens on a sealed image.
+fn app_store(at:i64,value:i64)->i64 {
+    if at < 0 || at > K_LAYOUT_BYTES-4 || value < 0 || value > X64_U32_MAX { return -1; }
+    return emit(APP_FIELD_WRITE+at,value);
+}
+fn app_adjust(at:i64,amount:i64)->i64 {
+    let value:i64 = object_at(at);
+    if value < 0 || amount < 0 || value > X64_U32_MAX-amount { return -1; }
+    return app_store(at,value+amount);
+}
+fn app_rebase_runtime(elf:bool)->i64 {
+    let work:i64 = get(C_LINK_DELTA);
+    if work == 0 { return 0; }
+    let data:i64 = app_text_delta(get(C_NEXT_ENTRY));
+    if work < data || data < 0 { return -1; }
+    let base:i64 = app_workspace_offset(elf);
+    var origin:i64 = -1;
+    if elf { origin = 0; }
+    var start:i64 = app_prefix(elf);
+    while true {
+        let at:i64 = app_next_reference(origin,elf,start);
+        if at <= 0 { return at; }
+        let original:i64 = app_word(origin,at);
+        let target:i64 = at+4+original;
+        var addend:i64 = data;
+        if target >= base { addend = work; }
+        if original < 0 || !x64_rel32(at+4,target+addend) { return -1; }
+        if elf {
+            if write_word(at,original+addend) < 0 { return -1; }
+        } else { if app_store(at,original+addend) < 0 { return -1; } }
+        start = at+4;
+    }
+    return -1;
+}
+fn app_rebase_elf()->i64 { return app_rebase_runtime(true); }
+
+// PE directory entries are RVAs. Both thunk arrays contain pointers to
+// names in .rdata. The first eight bytes are the relocation anchor,
+// followed by the loader descriptors written by image_imports().
+fn app_rebase_imports(delta:i64)->i64 {
+    let base:i64 = object_at(452);
+    let end:i64 = base+object_at(448);
+    let step:i64 = object_at(364);
+    let iat:i64 = base+object_at(360)-object_at(444);
+    if base < 1024 || step <= 0 || step%8 != 0 || iat-step < base || iat+step > end { return -1; }
+    var p:i64 = base+8;
+    while p+20 <= iat-step && object_at(p) != 0 {
+        if app_adjust(p,delta) < 0 || app_adjust(p+12,delta) < 0 || app_adjust(p+16,delta) < 0 { return -1; }
+        p = p+20;
+    }
+    if p+20 > iat-step || object_at(p) != 0 { return -1; }
+    p = iat-step;
+    while p < iat+step {
+        if object_at(p+4) != 0 { return -1; }
+        if object_at(p) != 0 && app_adjust(p,delta) < 0 { return -1; }
+        p = p+8;
+    }
+    return app_adjust(360,delta);
+}
+
+// Derive the unwind ranges from the same checked entry and body-end
+// offsets used to resolve calls. No second table indexed by a u16 id.
+fn app_unwind(count:i64,delta:i64)->i64 {
+    let first:i64 = object_at(492);
+    let length:i64 = object_at(292);
+    if first < 1024 || count < 1 || !arena_fits(12,count,12,length) ||
+       !arena_fits(first,length,1,object_at(532)) || length%12 != 0 { return -1; }
+    let helpers:i64 = length-count*12;
+    var p:i64 = first;
+    if delta != 0 {
+        while p < first+helpers {
+            if app_adjust(p+8,delta) < 0 { return -1; }
+            p = p+12;
+        }
+    }
+    p = first+helpers;
+    let info:i64 = object_at(p+8)+delta;
+    var previous:i64 = 1024+APP_FIRST;
+    var i:i64 = 0;
+    while i < count {
+        let row:i64 = signature(i);
+        let start:i64 = get(row+13);
+        let end:i64 = get(row+14);
+        if start < previous || start%32 != 0 || !arena_fits(start,29,1,end) ||
+           !arena_fits(end,18,1,get(C_NEXT_ENTRY)) {
+            return -1;
+        }
+        if app_store(p,start+3072) < 0 || app_store(p+4,end+3090) < 0 || app_store(p+8,info) < 0 {
+            return -1;
+        }
+        previous = end+18;
+        p = p+12;
+        i = i+1;
+    }
+    return 0;
+}
+
+fn app_finish()->i64 {
+    // The compact P37 directory is already complete. Expanded images
+    // use the independent signed i64 ranges in the function signatures.
+    if get(C_CODE_LARGE) == 0 { return 0; }
+    let delta:i64 = app_text_delta(get(C_NEXT_ENTRY));
+    let slide:i64 = get(C_LINK_DELTA);
+    if delta < 0 || slide < delta || slide > K_LAYOUT_BYTES-APP_WORK_RVA-APP_STORAGE { return -1; }
+    let count:i64 = get(C_FUNCTION_COUNT);
+    if app_unwind(count,delta) < 0 { return -1; }
+    // Even entries that fit in the last reserved page can extend VirtualSize.
+    if object_at(480) < object_at(292) && app_store(480,object_at(292)) < 0 { return -1; }
+    if slide == 0 { return 0; }
+    if app_rebase_runtime(false) < 0 { return -1; }
+    if delta != 0 {
+        if app_rebase_imports(delta) < 0 || app_adjust(400,delta) < 0 || app_adjust(444,delta) < 0 ||
+           app_adjust(484,delta) < 0 || app_adjust(288,delta) < 0 || app_adjust(object_at(532),delta) < 0 {
+            return -1;
+        }
+    }
+    // The loader directory can reside in .rdata or in a user .idata.
+    if get(C_ABI_START) == 0 {
+        if app_adjust(272,delta) < 0 { return -1; }
+    } else {
+        if app_adjust(272,slide) < 0 || app_adjust(644,slide) < 0 { return -1; }
+    }
+    if app_adjust(208,slide) < 0 || app_adjust(304,slide) < 0 ||
+       app_adjust(524,slide) < 0 || app_adjust(564,slide) < 0 || app_adjust(604,slide) < 0 { return -1; }
+    return 0;
+}
+
 fn app_assemble(source:i64,os:i64,owners:i64,shape:i64,origin:i64)->i64 {
     var x:i64 = hs_reset(source,os);
     x = put(C_H_ORIGIN,origin);
@@ -262,7 +495,7 @@ fn app_assemble(source:i64,os:i64,owners:i64,shape:i64,origin:i64)->i64 {
        hs_code() < 0 || app_symbols() < 0 || get(C_H_BAD) != 0 { return hs_fail(); }
     if os == 1 { x = app_pe(); } else { x = app_elf(); }
     if x < 0 || get(C_H_BAD) != 0 { return hs_fail(); }
-    return 0;
+    return app_check_references(os);
 }
 
 fn app_images(source:i64,layout:i64,elf:i64)->i64 {

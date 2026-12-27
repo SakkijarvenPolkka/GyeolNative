@@ -63,9 +63,12 @@ end
   cross-function uses, unreachable blocks and unstructured back edges.
 
 GIR1 has no separate four-argument, 512-block or 4,095-operation quota.
-Resource checks still apply. The combined input is limited to 2,147,483,646
-bytes. Relative machine offsets and stack displacements must fit signed
-32 bits. The OS limits argument lists and memory. The
+Resource checks still apply. Input coordinates use signed 64-bit words
+and reserve a one-based EOF. The combined input must fit 9,223,372,036,854,775,806
+bytes and the available address space. Each length in a GIB1LINK header
+still uses an unsigned 32-bit field. The 128 KiB limit on ordinary Gyeol
+functions does not apply to GIR1 blocks or functions. Relative machine
+offsets and stack displacements must fit signed 32 bits. The OS limits argument lists and memory. The
 [execution suite](../tests/gir.py) covers wide block transfers, 1,025
 arguments, stale handles and a function with 65,600 live values. The
 [frontend suite](../tests/frontend.py) builds both encodings and compares
@@ -173,8 +176,11 @@ symbols. An invalid entry or failed proof prevents all five operations.
 For a self-contained linked file, `ir-pack` writes ASCII `GIB1LINK`,
 two little-endian unsigned 32-bit sizes, a record stream of the first
 size and a Gyeol source suffix of the second size. Both must be nonempty
-and together cover the entire file after the 16-byte header. The records
-omit the initial GIB1 magic. A local callee remains a nonnegative word.
+and together cover the entire file after the 16-byte header. The reader
+checks that the last record ends in a complete `end` word before it
+scans the declaration bytes. A broken boundary gives S343 even if the
+remaining declaration would also fail to parse. The records omit the
+initial GIB1 magic. A local callee remains a nonnegative word.
 For a declared symbol the call target is a negative signed 64-bit length
 followed by that many bytes of the original name, without padding. Resolve
 that name against the checked declarations on every read. Numeric-only

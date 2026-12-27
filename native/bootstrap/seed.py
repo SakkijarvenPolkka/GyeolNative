@@ -49,18 +49,26 @@ COMPARE={'==':cc.equal,'!=':cc.notEqual,'<':cc.less,'>':cc.greater,'<=':cc.lessE
 SAVED=[B,SI,DI,R12,R13,R14,BP]
 
 def integer(token):
-    return int(token,16 if token[:2].lower()=='0x' else 10)
+    hex_literal=token[:2].lower()=='0x'
+    digits=(token[2:] if hex_literal else token).lstrip('0') or '0'
+    if len(digits)>(16 if hex_literal else 19): raise SyntaxError('integer outside seed range')
+    return int(digits,16 if hex_literal else 10)
 
 def tokens(path):
-    text=path.read_text('utf-8-sig')
-    if len(text.encode())>1048576: raise ValueError('oversized compiler unit')
-    at=0
-    while at<len(text):
-        found=TOKEN.match(text,at)
-        if not found: raise SyntaxError(f'{path.name} at offset {at}: invalid bootstrap token')
-        word=found.group()
-        if not word.isspace() and not word.startswith('//'): yield word
-        at=found.end()
+    # No token in the bootstrap subset crosses a physical line.
+    start=0
+    with path.open(encoding='utf-8-sig',newline='') as stream:
+        for line in stream:
+            at=0
+            while at<len(line):
+                found=TOKEN.match(line,at)
+                if not found:
+                    offset=start+len(line[:at].encode())
+                    raise SyntaxError(f'{path.name} at offset {offset}: invalid bootstrap token')
+                word=found.group()
+                if not word.isspace() and not word.startswith('//'): yield word
+                at=found.end()
+            start+=len(line.encode())
 
 class Parser:
     def __init__(self,toks,label,records,constants):
@@ -156,7 +164,7 @@ class Emitter(Parser):
         self.need(self.block(),'missing return')
         self.need(not self.peek(),'trailing tokens')
         a.mark(self.exit); a.end(f)
-        self.need(f.end-f.start<=65536,'bootstrap body too large')
+        self.need(f.end-f.start<=128*1024,'bootstrap function exceeds 128 KiB')
 
     def temp(self,index):
         index+=len(self.env)
@@ -229,6 +237,11 @@ class Emitter(Parser):
         a=self.a; t=self.pop()
         if t=='(':
             ty=self.expr(1,d+1); self.require(')'); return ty
+        # The most negative word has no positive i64 counterpart.
+        if t=='-' and self.peek()[:1].isdigit() and integer(self.peek())==1<<63:
+            self.need(d+1<90,'expression too deep')
+            self.pop()
+            a.imm(A,-(1<<63)); return 'i64'
         if t in ('-','!','~'):
             ty=self.term(d+1)
             if t=='-':
@@ -318,7 +331,7 @@ def core_object(work):
     decls={}; records={}; constants={}
     for unit in UNITS: Parser(list(tokens(ROOT/unit)),unit,records,constants).functions(decls)
     names=list(decls)
-    if len(names)>MEM.N_FUNCTIONS or names[0]!='main': raise ValueError('invalid compiler interface')
+    if len(names)<=max(*HOST,*EXPORTS) or names[0]!='main': raise ValueError('invalid compiler interface')
     for i,expected in HOST.items():
         if names[i]!=expected: raise ValueError('platform slot mismatch')
     if [names[i] for i in EXPORTS]!=['main','unit_of','byte_of','where_at','link_self','describe']:
@@ -328,7 +341,12 @@ def core_object(work):
     a.bytes.extend(bytes(64))
     a.symbols['zero-fault']=48
     a.symbols['stack-fault']=56
-    for name in names: Emitter(a,decls,name,records,constants)
+    # The checked host reserves the core up to its writable section.
+    # Bound the complete aligned image independently of any one body.
+    limit=min(work-CORE_RVA,1<<30)
+    for name in names:
+        Emitter(a,decls,name,records,constants)
+        if align(a.pos,512)>limit: raise ValueError('bootstrap core outside host layout')
     code=a.resolve(0,{'seed-work':work-CORE_RVA})
     code.extend(bytes(align(len(code),512)-len(code)))
     return code,a.functions
