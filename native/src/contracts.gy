@@ -192,6 +192,14 @@ fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
         limit = get(C_CONTRACT_BYTES);
         actual = fact.bytes;
         at = code.limit-1;
+        // Scalar @spec retains the physical instruction boundaries. Report
+        // the instruction containing the first byte outside the allowance.
+        let row:i64 = obj_meta(id);
+        if get(row+SP_STYLE) == SP_RESULT && get(row+SP_TOKEN) != 0 {
+            var op:i64 = 0;
+            while op+1 < fact.ops && bd_at(op+1)-code.leaf <= limit { op = op+1; }
+            at = bd_at(op);
+        }
     } else {
         if fact.ops > get(C_LIMIT_INSTRUCTIONS) {
             why = 14;

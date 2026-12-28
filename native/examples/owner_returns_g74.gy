@@ -1,0 +1,35 @@
+// A returned collection transfers its storage. A parameter still borrows it.
+struct Index { rows:vec[Row], by_name:map[str,i64], revision:i64 }
+struct Row { name:str, score:i64 }
+
+fn rows()->vec[Row] {
+    vec values:Row;
+    vec_push(values,Row("red",20));
+    return values;
+}
+
+fn names()->map[str,i64] {
+    map positions:str,i64;
+    positions["red"]=0;
+    return positions;
+}
+
+fn make_index()->Index {
+    let values=rows();
+    return Index(values,names(),1);
+}
+
+fn add(values:mut vec[Row],positions:mut map[str,i64],row:Row)->unit {
+    positions[row.name]=vec_len(values);
+    vec_push(values,row);
+}
+
+fn main()->i64 {
+    var index=make_index();
+    let original=make_index();
+    add(index.rows,index.by_name,Row("blue",22));
+    index.revision=index.revision+1;
+    assert(index.revision==2 && vec_len(original.rows)==1);
+    assert(!map_has(original.by_name,"blue"));
+    return index.rows[index.by_name["red"]].score+index.rows[index.by_name["blue"]].score;
+}

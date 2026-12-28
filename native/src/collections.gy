@@ -1,5 +1,5 @@
-// Only a local descriptor or a synchronous reborrow may supply an owner.
-// Ordinary expressions, results, fields and foreign ABIs have no such type.
+// Parameters lend a descriptor. Results transfer a fresh descriptor and
+// its payload. Never treat the descriptor address as an ordinary value.
 fn collection_owner(ty:i64)->bool {
     return ty == K_VEC || ty == K_MAP;
 }
@@ -11,6 +11,161 @@ fn owner_kind(name:i64)->i64 {
     return 0;
 }
 fn owner_type(ty:i64)->bool { return ty == K_BUILDER || collection_owner(ty); }
+
+// Length, capacity, data, key mode / initialized prefix, element layout.
+// Keep the descriptor in activation storage and the payload in the
+// collection region. The caller must capture every word before another call.
+const OWNER_WORDS = 5;
+struct OwnerTypes { key:i64, element:i64, table:bool }
+fn owning_result(ty:i64)->bool { return collection_owner(ty) || owning_record(ty); }
+fn owner_syntax(site:i64)->bool {
+    return tk(site+1) == 91 && collection_owner(owner_kind(site));
+}
+
+// Only results and annotated fresh bindings accept an owning type.
+// Parameters use owner_parameter and always begin as loans.
+fn owning_name()->i64 {
+    let site:i64 = here();
+    if !owner_syntax(site) { return type_name(); }
+    let ty:i64 = owner_kind(site);
+    _ = advance();
+    let status:i64 = owner_shape(ty,site,true);
+    if status < 0 { return status; }
+    // The closing bracket precedes the body or '='. No token metadata
+    // belonging to an element type is reused.
+    _ = put(auxiliary(here()-1),site);
+    return ty;
+}
+fn owner_result_site(base:i64)->i64 { return get(auxiliary(get(base+3)-1)); }
+fn matching_shape(types:OwnerTypes,site:i64)->bool {
+    return types.table == (owner_kind(site) == K_MAP) &&
+           types.key == get(auxiliary(site)) && types.element == get(auxiliary(site+1));
+}
+fn shape_at(site:i64,ty:i64)->OwnerTypes {
+    return OwnerTypes(get(auxiliary(site)),get(auxiliary(site+1)),ty == K_MAP);
+}
+
+// Resolve a direct name or one inline member. Leave the cursor on its
+// final identifier. Field zero denotes the root itself. The fourth word
+// of a root's existing owner row is zero until a constructor consumes it.
+fn owner_projection(slot:i64)->i64 {
+    let ty:i64 = get(binding(slot)+1);
+    if tk(here()+1) != 46 {
+        if collection_owner(ty) && get(owner_row(slot)+3) != 0 { return fail_at(334,here()); }
+        return 0;
+    }
+    if !owning_record(ty) { return fail_at(334,here()); }
+    _ = advance();
+    let field:i64 = resolve_member(ty);
+    if field < 0 { return field; }
+    _ = put(C_TOKEN_CURSOR,here()-1);
+    if !collection_owner(get(field+1)) { return fail_at(334,here()); }
+    return field;
+}
+fn owner_argument_slot(first:i64,expected:i64)->i64 {
+    var end:i64 = first+1;
+    if tk(end) == 46 && tk(first+2) == 1 { end = first+3; }
+    if tk(first) != 1 || (tk(end) != 44 && tk(end) != 41) { return fail_at(334,first); }
+    let slot:i64 = find_local(first);
+    if slot < 0 {
+        _ = expect_at(first,expected);
+        return fail_at(303,first);
+    }
+    return slot;
+}
+fn projected_kind(slot:i64,field:i64)->i64 {
+    if field == 0 { return get(binding(slot)+1); }
+    return get(field+1);
+}
+fn projected_types(slot:i64,field:i64)->OwnerTypes {
+    if field == 0 { return owner_types(slot); }
+    return shape_at(field_site(field),get(field+1));
+}
+fn owner_address(reg:i64,slot:i64,field:i64)->i64 {
+    _ = move_word(reg,local_place(slot),true);
+    if field != 0 { _ = x64_address(KEY_lea,reg,reg,8*(get(field+2)+1),true); }
+    return 0;
+}
+fn projected_write(slot:i64,field:i64,site:i64)->i64 {
+    if field == 0 { return owner_write(slot,site); }
+    if get(binding(slot)+2) == 0 { return fail_at(304,site); }
+    return life_collection_write(slot,get(auxiliary(field_site(field)+1)));
+}
+fn indexed_member(ty:i64,name:i64)->bool {
+    return tk(name+1) == 46 && tk(name+3) == 91 && owning_record(ty);
+}
+
+// A collection-valued general expression can only be a user call with
+// optional parentheses and qualification. Take its checked signature,
+// never an inferred element type from another argument or nested call.
+fn fresh_owner(first:i64,ty:i64,expected:i64)->i64 {
+    var name:i64 = first;
+    while tk(name) == 40 { name = name+1; }
+    if tk(name+1) == 46 { name = name+2; }
+    if tk(name) != 1 || tk(name+1) != 40 { return fail_at(334,first); }
+    let target:i64 = find_function(name);
+    if target < 0 || get(signature(target)+2) != ty { return fail_at(334,first); }
+    let site:i64 = owner_result_site(signature(target));
+    if expected != 0 && !matching_shape(shape_at(site,ty),expected) { return fail_at(334,first); }
+    return site;
+}
+
+// Return zero for a fresh call, or one plus a private local slot. A
+// borrowed parameter, even a mutable one, never transfers ownership.
+fn transfer_owner(ty:i64,site:i64,level:i64,terminal:bool)->i64 {
+    let first:i64 = here();
+    let next:i64 = tk(first+1);
+    // Extracting one field is only a terminal return, never a partial move.
+    let extract:bool = terminal && next == 46 && tk(first+3) == 59;
+    if kind() == 1 && (next == 59 || next == 44 || next == 41 || extract) {
+        let slot:i64 = find_local(first);
+        if slot < 0 { return fail_at(303,first); }
+        let field:i64 = owner_projection(slot);
+        if field < 0 { return field; }
+        if slot < get(signature(get(C_ACTIVE_FN))+1) || projected_kind(slot,field) != ty ||
+           !matching_shape(projected_types(slot,field),site) {
+            return fail_at(334,first);
+        }
+        if !terminal && slot < get(C_SCOPE_FLOOR) { return fail_at(334,first); }
+        _ = advance();
+        _ = ir_read(first,slot);
+        _ = owner_address(0,slot,field);
+        return slot+1;
+    }
+    let actual:i64 = expression(1,level);
+    if actual < 0 { return actual; }
+    if actual != ty { return fail_at(334,first); }
+    let source:i64 = fresh_owner(first,ty,site);
+    if source < 0 { return source; }
+    return 0;
+}
+fn return_operand(want:i64)->i64 {
+    if collection_owner(want) {
+        let base:i64 = signature(get(C_ACTIVE_FN));
+        let status:i64 = transfer_owner(want,owner_result_site(base),0,true);
+        if status < 0 { return status; }
+        return want;
+    }
+    if owning_record(want) && kind() == 1 && tk(here()+1) == 59 {
+        let first:i64 = here();
+        let slot:i64 = find_local(first);
+        if slot < 0 { return fail_at(303,first); }
+        if get(binding(slot)+1) != want { return fail_at(334,first); }
+        _ = advance();
+        _ = ir_read(first,slot);
+        _ = move_word(0,local_place(slot),true);
+        return want;
+    }
+    return expression(1,0);
+}
+
+fn capture_call_result(ty:i64,name:i64)->i64 {
+    if owning_result(ty) {
+        if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+        _ = life_effect(REGION_OWNERS,-1,0);
+    }
+    return capture_result(ty,name);
+}
 
 fn owner_write(slot:i64,site:i64)->i64 {
     if get(owner_row(slot)+2) == 0 { return fail_at(304,site); }
@@ -44,40 +199,43 @@ fn bind_borrow(slot:i64,ty:i64,name:i64)->i64 {
 }
 
 // A borrow begins on entry after argument evaluation, so nested calls
-// have separate lists. Link only the direct name tokens of this call.
-// Each distinct name is a distinct root, by induction over checked calls.
+// have separate lists. A distinct local, or a distinct inline field of
+// the same local, owns a disjoint descriptor by construction.
 // Shared duplicates are legal. A writer must be the sole borrower.
 fn borrow_argument(pair:i64,head:i64)->i64 {
     let first:i64 = here();
-    if kind() != 1 || (tk(first+1) != 44 && tk(first+1) != 41) { return fail_at(334,first); }
-    let slot:i64 = find_local(first);
-    if slot < 0 { return fail_at(303,first); }
     let ty:i64 = get(pair+1);
-    if get(binding(slot)+1) != ty { return fail_at(334,first); }
+    let slot:i64 = owner_argument_slot(first,ty);
+    if slot < 0 { return slot; }
+    let field:i64 = owner_projection(slot);
+    if field < 0 { return field; }
+    if projected_kind(slot,field) != ty { return fail_at(334,first); }
     var site:i64 = get(auxiliary(get(pair)));
     let write:bool = word_is(site,K_WORD_MUT);
     if write { site = site+1; }
     if collection_owner(ty) {
-        let types:OwnerTypes = owner_types(slot);
-        if types.key != get(auxiliary(site)) || types.element != get(auxiliary(site+1)) {
+        let types:OwnerTypes = projected_types(slot,field);
+        if !matching_shape(types,site) {
             return fail_at(334,first);
         }
     }
     var prior:i64 = head;
     while prior != 0 {
-        if same(first,prior) && (write || get(auxiliary(prior+1)) != 0) { return fail_at(334,first); }
+        if same(first,prior) && (field == 0 || same(first+2,prior+2)) &&
+           (write || get(auxiliary(prior+1)) != 0) { return fail_at(334,first); }
         prior = get(auxiliary(prior));
     }
     _ = put(auxiliary(first),head);
     _ = put(auxiliary(first+1),0);
     if write {
-        let status:i64 = owner_write(slot,first);
+        let status:i64 = projected_write(slot,field,first);
         if status < 0 { return status; }
         _ = put(auxiliary(first+1),1);
     }
     _ = advance();
-    _ = ir_read(first,slot);
-    _ = move_word(0,local_place(slot),true);
+    if field == 0 { _ = ir_read(first,slot); }
+    else { _ = ir_opaque(first,ty); }
+    _ = owner_address(0,slot,field);
     return ty;
 }
 
@@ -107,25 +265,21 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, count); }
     let start:i64 = here();
-    if kind() != 1 || (tk(start + 1) != 44 && tk(start + 1) != 41) {
-        return fail_at(334, start);
-    }
-    let local:i64 = find_local(start);
-    if local < 0 {
-        _ = expect_at(start, expected);
-        return fail_at(303, start);
-    }
-    let actual:i64 = get(binding(local) + 1);
+    let local:i64 = owner_argument_slot(start,expected);
+    if local < 0 { return local; }
+    let field:i64 = owner_projection(local);
+    if field < 0 { return field; }
+    let actual:i64 = projected_kind(local,field);
     if actual != expected { return argument_mismatch(start, expected, actual, name,1); }
     if get(C_IMAGE_LAYOUT) != 2 { return fault(501, 0); }
-    let types:OwnerTypes = owner_types(local);
+    let types:OwnerTypes = projected_types(local,field);
     // vec_pop is a write even though it returns a value.
     if id == K_WORD_VEC_POP || collection_mutator(id) {
-        let write:i64 = owner_write(local,start);
+        let write:i64 = projected_write(local,field,start);
         if write < 0 { return write; }
     }
     _ = advance();
-    _ = move_word(0,local_place(local),true);
+    _ = owner_address(0,local,field);
     _ = save_temp(level);
     // Keep the descriptor itself across nested calls. Read the current
     // payload only after evaluating all operands from left to right.
@@ -137,7 +291,7 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     if !take(41) { return missing(); }
     _ = pass_arguments(count,level,0);
     if id == K_WORD_VEC_LEN || id == K_WORD_MAP_LEN {
-        if id == K_WORD_VEC_LEN {
+        if field == 0 && id == K_WORD_VEC_LEN {
             _ = ir_read(start,local);
             _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,K_VEC),name,name);
         }
@@ -147,7 +301,7 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     let service:i64 = collection_service(id);
     if service == 0 { return fault(501,0); }
     _ = service_invoke(service,name);
-    if id == K_WORD_MAP_GET_OR && edit_matches(start,start+2,44) {
+    if field == 0 && id == K_WORD_MAP_GET_OR && edit_matches(start,start+2,44) {
         _ = remember_probe();
     }
     if id == K_WORD_VEC_POP || id == K_WORD_MAP_GET_OR {
@@ -156,7 +310,6 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     return builtin_result(id);
 }
 
-struct OwnerTypes { key:i64, element:i64, table:bool }
 fn owner_row(slot:i64)->i64 {
     return region_row(Region(A_OWNER_TYPES,N_OWNER_TYPES,W_OWNER_TYPES),slot);
 }
@@ -177,7 +330,8 @@ fn arena_checkpoint(enter:bool, cursor:i64, mark:i64)->i64 {
 }
 fn owner_checkpoint(enter:bool)->i64 {
     if get(C_IMAGE_LAYOUT) != 2 { return 0; }
-    if (get(borrow_regions(signature(get(C_ACTIVE_FN)))) & REGION_OWNERS) == 0 {
+    let base:i64 = signature(get(C_ACTIVE_FN));
+    if !owning_result(get(base+2)) && (get(borrow_regions(base)) & REGION_OWNERS) == 0 {
         _ = arena_checkpoint(enter,K_OWNER_CURSOR_OFFSET,K_CALL_OWNER_MARK);
     }
     return arena_checkpoint(enter,K_BYTE_CURSOR_OFFSET,K_CALL_BYTE_MARK);
@@ -187,9 +341,12 @@ fn owner_checkpoint(enter:bool)->i64 {
 // A write needs its index again after the right-hand operand.
 const K_VEC_DATA = 16;
 fn owner_index(slot:i64, level:i64, expected:i64, retain:bool)->i64 {
+    return owner_subscript(slot,0,level,expected,retain);
+}
+fn owner_subscript(slot:i64,field:i64,level:i64,expected:i64,retain:bool)->i64 {
     _ = put(C_TOKEN_CURSOR, here() + 2);
     if retain {
-        _ = move_word(0,local_place(slot),true);
+        _ = owner_address(0,slot,field);
         _ = save_temp(level);
     }
     let ty:i64 = checked_operand(expected,level + 1);
@@ -198,7 +355,7 @@ fn owner_index(slot:i64, level:i64, expected:i64, retain:bool)->i64 {
     if retain { _ = save_temp(level+1); }
     else {
         _ = move_word(2,0,true);
-        _ = move_word(1,local_place(slot),true);
+        _ = owner_address(1,slot,field);
     }
     return 0;
 }
@@ -235,13 +392,15 @@ fn remember_probe()->i64 {
 }
 fn owner_read(slot:i64, level:i64)->i64 {
     let first:i64 = here();
-    let site:i64 = first+1;
-    let types:OwnerTypes = owner_types(slot);
-    if !types.table { _ = ir_read(first,slot); }
+    let projection:i64 = owner_projection(slot);
+    if projection < 0 { return projection; }
+    let site:i64 = here()+1;
+    let types:OwnerTypes = projected_types(slot,projection);
+    if projection == 0 && !types.table { _ = ir_read(first,slot); }
     let base:i64 = get(C_IR_LAST);
-    let status:i64 = owner_index(slot,level,types.key,false);
+    let status:i64 = owner_subscript(slot,projection,level,types.key,false);
     if status < 0 { return status; }
-    let matched:bool = edit_matches(first,first+2,93);
+    let matched:bool = projection == 0 && edit_matches(first,first+2,93);
     if matched && get(C_EDIT_CHECK) == 2 {
         _ = move_word(0,temp_place(2),false);
     } else {
@@ -260,7 +419,7 @@ fn owner_read(slot:i64, level:i64)->i64 {
         field = field_info(member_at).word+1;
         element = read_field(member_at);
     }
-    if element == IR_I64 || element == K_F64 {
+    if projection == 0 && (element == IR_I64 || element == K_F64) {
         let id:i64 = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),field,K_VEC),first,site);
         if id > 0 { _ = put(ir_value(id)+2,element); }
     }
@@ -268,12 +427,17 @@ fn owner_read(slot:i64, level:i64)->i64 {
 }
 
 fn owner_update(slot:i64, name:i64)->i64 {
-    let types:OwnerTypes = owner_types(slot);
+    let field:i64 = owner_projection(slot);
+    if field < 0 { return field; }
+    let write:i64 = projected_write(slot,field,name);
+    if write < 0 { return write; }
+    let types:OwnerTypes = projected_types(slot,field);
     let site:i64 = here() + 1;
     if tk(site) != 91 { return fail_at(334,name); }
-    let status:i64 = owner_index(slot,0,types.key,true);
+    let status:i64 = owner_subscript(slot,field,0,types.key,true);
     if status < 0 { return status; }
-    _ = edit_begin(slot,name);
+    // The direct-name edit cache cannot distinguish member projections.
+    if field == 0 { _ = edit_begin(slot,name); }
     if kind() == 46 {
         _ = owner_fetch(0,site,types.table);
         if get(C_EDIT_SLOT) != 0 { _ = put(C_EDIT_CHECK,2); }
@@ -283,7 +447,7 @@ fn owner_update(slot:i64, name:i64)->i64 {
     let value:i64 = store_operand(types.element,2);
     if value < 0 { return value; }
     _ = move_word(8,0,false);
-    _ = move_word(1,local_place(slot),true);
+    _ = owner_address(1,slot,field);
     _ = move_word(2,temp_place(1),false);
     if types.table {
         if edit_checked() {

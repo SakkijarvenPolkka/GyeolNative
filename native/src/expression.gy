@@ -48,6 +48,7 @@ fn local_read(destination: i64) -> i64 {
     }
     if get(binding(slot) + 1) == K_BUILDER { return fail_at(327, here()); }
     if collection_owner(get(binding(slot) + 1)) { return fail_at(334, here()); }
+    if owning_record(get(binding(slot)+1)) && tk(here()+1) != 46 { return fail_at(334,here()); }
     _ = advance();
     if !ir_capture() { _ = move_word(10*destination,local_place(slot),true); }
     _ = ir_read(here()-1,slot);
@@ -355,7 +356,7 @@ fn call_expression(level: i64) -> i64 {
     }
     _ = checked_user_call(target);
     if temporary != 0 { _ = view_rewind(temporary); }
-    return capture_result(result,name);
+    return capture_call_result(result,name);
 }
 
 // All direct user calls share the same guard, diagnostics and relocation.
@@ -429,9 +430,11 @@ fn atom(level: i64) -> i64 {
     }
     if tag == 1 {
         let next:i64 = tk(token+1);
-        if next == 91 {
+        if next == 91 || (next == 46 && tk(token+3) == 91) {
             let local:i64 = find_local(token);
-            if local >= 0 && collection_owner(get(binding(local) + 1)) { return owner_read(local,level); }
+            if local >= 0 && (collection_owner(get(binding(local)+1)) || indexed_member(get(binding(local)+1),token)) {
+                return owner_read(local,level);
+            }
         }
         if next == 46 && tk(token + 3) == 40 { return qualified(level, 0); }
         if next == 40 {

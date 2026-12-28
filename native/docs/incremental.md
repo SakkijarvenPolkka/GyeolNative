@@ -86,6 +86,11 @@ nothing about the speed of a build.
   contract, failed proof or unsupported case keeps the ordinary diagnostics.
   Correctness comparisons use complete files, including headers and tables.
 
+The verifier revision for scalar conditionals is 2. The snapshot format
+remains GIC2. A different compiler or verifier cannot consume a previous
+arithmetic sweep. The optional [scalar manifest](scalar-proof-v1.md)
+is a separate format. A build never reads it as a cached proof.
+
 ## Cache ownership and failures
 
 Treat the cache like a private executable and source archive. Use a

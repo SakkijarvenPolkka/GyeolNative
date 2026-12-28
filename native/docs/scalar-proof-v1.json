@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gyeol scalar arithmetic proof manifest, version 1",
+  "description": "Opt-in companion to one raw proof and one object. See scalar-proof-v1.md for lexical, ordering, identity, binding and arithmetic obligations beyond this structural schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "version", "format", "abi", "objectBytes",
+    "proofSha256", "objectSha256", "exports"
+  ],
+  "properties": {
+    "schema": { "const": "gyeol.scalar-proof" },
+    "version": { "type": "integer", "const": 1 },
+    "format": { "enum": ["ELF64", "COFF"] },
+    "abi": { "enum": ["sysv-amd64", "ms-x64"] },
+    "objectBytes": { "type": "integer", "minimum": 1, "maximum": 33554432 },
+    "proofSha256": { "$ref": "#/$defs/sha256" },
+    "objectSha256": { "$ref": "#/$defs/sha256" },
+    "exports": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/export" }
+    }
+  },
+  "if": { "properties": { "format": { "const": "ELF64" } } },
+  "then": { "properties": { "abi": { "const": "sysv-amd64" } } },
+  "else": { "properties": { "abi": { "const": "ms-x64" } } },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "i64": {
+      "type": "integer",
+      "minimum": -9223372036854775808,
+      "maximum": 9223372036854775807
+    },
+    "count": { "type": "integer", "minimum": 1, "maximum": 65536 },
+    "interval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argument", "min", "max", "check"],
+      "properties": {
+        "argument": { "type": "integer", "minimum": 0, "maximum": 2 },
+        "min": { "$ref": "#/$defs/i64" },
+        "max": { "$ref": "#/$defs/i64" },
+        "check": { "const": "GYEOL_DEBUG header" }
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result", "cases", "domain", "evidence"],
+      "properties": {
+        "result": { "type": "string", "pattern": "^[a-zA-Z0-9(),-]+(?![\\s\\S])" },
+        "cases": { "$ref": "#/$defs/count" },
+        "domain": { "const": "inputRanges" },
+        "evidence": { "const": "decoded-x86-64" },
+        "grid": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/count" }
+        }
+      }
+    },
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "linkSymbol", "arithmetic", "inputRanges", "spec"],
+      "properties": {
+        "symbol": { "type": "string", "pattern": "^(?!gyeol_)(?!.*__)[A-Za-z][A-Za-z0-9_]*(?![\\s\\S])" },
+        "linkSymbol": {
+          "type": "string",
+          "pattern": "^gyeol_v1_[sw]i{2,4}_[0-9a-f]{16}_[0-9a-f]{16}_[A-Za-z][A-Za-z0-9_]*(?![\\s\\S])"
+        },
+        "arithmetic": { "enum": ["exhaustive", "polynomial"] },
+        "inputRanges": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": { "$ref": "#/$defs/interval" }
+        },
+        "spec": { "$ref": "#/$defs/spec" }
+      },
+      "if": { "properties": { "arithmetic": { "const": "polynomial" } } },
+      "then": { "properties": { "spec": { "required": ["grid"] } } },
+      "else": { "properties": { "spec": { "not": { "required": ["grid"] } } } }
+    }
+  }
+}
