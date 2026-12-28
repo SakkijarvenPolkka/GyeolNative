@@ -224,6 +224,41 @@ fn affine(value:i64, factor:i64, bias:i64)->i64 {
 
 두 검사 모두 요청한 조건을 확인할 수 없으면 출력을 중단합니다. 기준식 자체가 의도에 맞는지, 실제 장비에서 얼마나 빠른지는 별도로 확인해야 합니다.
 
+## Pillow의 함수 하나를 바꿔 본 결과
+
+[Pillow](https://pypi.org/project/pillow/) 13.0.0은 RGBA 이미지의 크기를 바꿀 때 색에 투명도를 곱합니다(최근접 보간 제외). 이 일을 하는 C 함수 `rgbA2rgba`만 아래 결 함수로 바꿔 Pillow에 링크했습니다. 공개된 Preview 38을 그대로 썼습니다.
+
+~~~gy
+@spec { layout: rgba8 rgb: div(add(mul(c,a),127),255) alpha: a }
+@machine_contract {
+    target: x86_64 max_bytes: 320 max_stack: 0 max_branches: 8 require_simd: true
+}
+fn gy_premultiply(row:*mut u8, byte_len:usize)->i32 {
+    kernel u8x4 {
+        let p:u16x4 = widen(row);
+        let a:u16x4 = shuffle(p,3,3,3,3);
+        let scale:u16x4 = or_bits(a,lane(3,255));
+        let t:u16x4 = add_wrap(mul_lo(p,scale),splat(128));
+        return pack_sat(shr_words(add_wrap(shr_words(t,8),t),8));
+    }
+}
+~~~
+
+`@spec`은 `색 × 투명도 / 255`를 반올림한 정의이고, 본문은 Pillow가 쓰는 시프트 계산입니다. 결은 최종 기계어가 65,536가지 색·투명도 조합에서 정의와 일치하는지 확인합니다.
+
+**테스트가 놓친 실수:** 본문의 `128`을 `127`로 잘못 쓰면 128가지 조합에서 결과가 1씩 틀립니다. Pillow의 C 코드에 같은 실수를 넣었더니 소스 묶음의 테스트 5,301개가 모두 통과했습니다. 결은 `S324`로 빌드를 거부하고 반례로 색 `128`, 투명도 `1`, 기대값 `1`, 실제값 `0`을 보여 줍니다. 테스트 이미지가 묶음에 없는 등의 이유로 423개는 건너뛰었습니다. Pillow의 원래 코드는 모든 조합에서 정의와 일치합니다.
+
+| 한 줄 1,920픽셀 | 픽셀당 시간 |
+| --- | ---: |
+| Pillow C, GCC 13 `-O3` | 1.52 ns |
+| Pillow C, Clang 18 `-O3` | 1.14 ns |
+| 결 (행 복사 포함) | 0.48 ns |
+| SSE2로 직접 쓴 C, GCC 13 `-O3` | 0.46 ns |
+
+2.30 GHz Xeon 한 대에서 15회 측정한 중앙값입니다. Pillow보다 빠른 이유는 SIMD입니다. 직접 쓴 SSE2보다는 조금 느리고, 16픽셀처럼 짧은 행에서는 차이가 더 큽니다(0.66 ns와 0.49 ns). 4K 이미지의 `resize`는 9~20% 빨라졌고 결과 픽셀은 같았습니다.
+
+계산 증명의 범위는 결 함수입니다. Pillow가 행을 복사하고 함수를 부르는 C 코드는 포함하지 않습니다. 이 오브젝트는 Linux x86-64용이므로 ARM64 등에서는 원래 C 함수를 써야 합니다.
+
 ## 바로 실행하기
 
 배포 ZIP의 `native` 디렉터리에서 실행하세요. 출력 파일은 새 이름을 사용합니다.
