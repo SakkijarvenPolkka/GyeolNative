@@ -3,6 +3,7 @@
 // function is a compilation error even when the result looks unused.
 fn bare_type(ty:i64)->bool { return ty == 0 || ty == 1 || ty == 2 || raw_type(ty); }
 fn native_plan(id:i64)->i64 {
+    _ = put(C_BX_ACTIVE,0);
     let base:i64 = signature(id);
     let arity:i64 = get(base+1);
     var max_args:i64 = 6;
@@ -74,6 +75,7 @@ fn native_plan(id:i64)->i64 {
     }
     let size:i64 = native_frame(arena_end(words,peak,1,9223372036854775807/8));
     if size < 0 { return fail_at(362,get(base)); }
+    if bx_target() { return bx_plan(arity,words,peak,size); }
     return put(C_NATIVE_FRAME,size);
 }
 
@@ -84,12 +86,14 @@ fn native_pc(target:i64)->i64 {
 }
 fn native_load(input:i64,r:i64)->i64 {
     if input <= 0 || input > get(C_IR_COUNT) { return hs_fail(); }
+    if bx_active() { return bx_load(input,r); }
     return native_slot(false,r,get(ir_value(input)+1));
 }
 fn native_save(index:i64)->i64 {
+    if bx_active() { return bx_save(index); }
     return native_slot(true,native_acc(),get(ir_value(index)+1));
 }
-fn native_call(q:IRInst)->i64 {
+fn native_call(i:i64,q:IRInst)->i64 {
     if get(C_CALLBACK) != 0 { return callback_call(q); }
     var arg:i64 = q.left;
     while arg > 0 {
@@ -97,21 +101,23 @@ fn native_call(q:IRInst)->i64 {
         _ = native_load(p.right,native_arg(p.data));
         arg = p.left;
     }
+    if bx_active() && get(ir_value(i)+7) == 1 { return bx_inline(q.data); }
     return native_jump(get(code_entry(q.data)),true);
 }
 fn native_loop(i:i64,q:IRInst,a:i64,b:i64)->i64 {
     let loop_row:i64 = ir_loop_info(i);
     if q.right == 0 {
         _ = native_load(q.left,a);
-        _ = put(loop_row+5,native_pc(q.data));
+        if bx_active() { _ = put(loop_row+5,get(ir_value(q.data)+7)); }
+        else { _ = put(loop_row+5,native_pc(q.data)); }
     } else {
         _ = native_load(q.left,a);
-        _ = native_slot(true,a,q.data);
+        _ = bx_write_home(q.data,a);
         _ = native_load(q.right,b);
-        _ = native_slot(true,b,q.data+1);
+        _ = bx_write_home(q.data+1,b);
         _ = put(loop_row+5,get(C_H_OUT));
-        _ = native_slot(false,a,q.data);
-        _ = native_slot(false,b,q.data+1);
+        _ = bx_read_home(q.data,a);
+        _ = bx_read_home(q.data+1,b);
         _ = native_math(IR_LT);
     }
     return native_branch(native_pc(get(loop_row+4)+1),false);
@@ -119,11 +125,11 @@ fn native_loop(i:i64,q:IRInst,a:i64,b:i64)->i64 {
 fn native_next(loop_id:i64,reg:i64)->i64 {
     let loop:IRInst = ir_node(loop_id);
     if loop.right != 0 {
-        _ = native_slot(false,reg,loop.data);
+        _ = bx_read_home(loop.data,reg);
         if rv_target() { _ = rv_i(19,reg,reg,1); }
         if arm_target() { _ = hs_i(0x91000400); }
         if !wide_code() { _ = x64_alu(0,reg,1); }
-        _ = native_slot(true,reg,loop.data);
+        _ = bx_write_home(loop.data,reg);
     }
     return native_jump(get(ir_loop_info(loop_id)+5),false);
 }
@@ -132,7 +138,7 @@ fn native_control(i:i64,q:IRInst,a:i64,b:i64)->i64 {
     if q.op == IR_HEAD || q.op == IR_ARG { return 0; }
     if q.op == IR_BIND || q.op == IR_STORE {
         _ = native_load(q.left,a);
-        return native_slot(true,a,q.data);
+        return bx_write_home(q.data,a);
     }
     if q.op == IR_RETURN {
         if q.left > 0 { _ = native_load(q.left,a); }
@@ -184,8 +190,8 @@ fn bare_node(i:i64)->i64 {
         return raw_memory(q.ty,true,b,b+1);
     }
     if q.op == IR_CONST { _ = native_constant(q.data); return native_save(i); }
-    if q.op == IR_READ { _ = native_slot(false,a,q.data); return native_save(i); }
-    if q.op == IR_CALL { _ = native_call(q); return native_save(i); }
+    if q.op == IR_READ { _ = bx_read_home(q.data,a); return native_save(i); }
+    if q.op == IR_CALL { _ = native_call(i,q); return native_save(i); }
     if q.op == IR_CAST { _ = native_load(q.left,a); return native_save(i); }
     if q.op == IR_RAW_LOAD {
         _ = native_load(q.left,a);
@@ -224,7 +230,11 @@ fn native_body(id:i64,resolve:bool)->i64 {
         let row_id:i64 = ir_value(i);
         if resolve && get(row_id) != get(C_H_OUT) { return fail_at(362,ir_info(i).site); }
         _ = put(row_id,get(C_H_OUT));
-        let status:i64 = bare_node(i);
+        var status:i64 = 0;
+        if bx_active() {
+            status = bx_node(i);
+            if get(row_id+6) > 0 { i = get(ir_loop_info(i)+4); }
+        } else { status = bare_node(i); }
         if get(C_H_BAD) != 0 { return fail_at(362,ir_info(i).site); }
         if status < 0 { return status; }
         if get(C_CALLBACK) == 0 && get(C_H_OUT) > get(C_GX_CODE_END) {

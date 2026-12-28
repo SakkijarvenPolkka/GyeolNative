@@ -1,0 +1,525 @@
+// Incremental analysis uses the same resolved declarations and reverse call
+// index as source queries. No secondary name resolver or directory scan.
+// Rows are in stable compiler ID order. Main has ID zero even when it is
+// written last. The variable tail holds ordered callee IDs and the effective
+// local instruction selection plans. Offsets are bytes, never arena pointers.
+const IC_ROW = 144;
+const IC_BODY = 0;
+const IC_LIMIT_POS = 8;
+const IC_FILE = 16;
+const IC_ARITY = 24;
+const IC_TYPE = 32;
+const IC_TEXT = 40;
+const IC_FRAME = 48;
+const IC_INCOMING = 56;
+const IC_DEPTH = 64;
+const IC_CALLS = 72;
+const IC_RELOCATABLE = 80;
+const IC_CODE = 88;
+const IC_SIZE = 96;
+const IC_PLANS = 104;
+const IC_LEAF = 112;
+const IC_LEAF_BYTES = 120;
+const IC_CASES = 128;
+const IC_COMPACT = 136;
+const IC_PLAN_BYTES = 40;
+
+// Transient attributes. The queue and reverse edges remain owned by the
+// checked call graph. A new invocation starts with empty sparse pages.
+const IC_CHANGED = 0;
+const IC_TAIL = 1;
+const IC_PLAN = 2;
+const IC_UNCERTAIN = 3;
+const IC_START = 4;
+const IC_SHORT = 5;
+const IC_CLASS = 6;
+const IC_SWEEP = 7;
+const IC_SELECTED = 1;
+const IC_PLAIN = 2;
+fn ic_node(id:i64)->i64 {
+    return paged_row(Region(0,0,8),id,K_PAGE_IC_FUNCTIONS);
+}
+fn ic_row(id:i64)->i64 { return get(C_IC_TABLE)+id*IC_ROW; }
+fn ic_mark(id:i64)->i64 { return put(ic_node(id)+IC_CHANGED,1); }
+fn ic_clean(id:i64)->bool { return get(ic_node(id)+IC_CHANGED) == 0; }
+fn ic_file(t:i64)->i64 { return source_index(pos(t)); }
+
+// Reject malformed variable tails before inspecting a single dependency.
+fn ic_ranges(count:i64)->bool {
+    let limit:i64 = get(C_IC_ARTIFACT);
+    var at:i64 = arena_end(get(C_IC_TABLE),count,IC_ROW,limit);
+    if at < 0 { return false; }
+    var id:i64 = 0;
+    while id < count {
+        let row:i64 = ic_row(id);
+        _ = put(ic_node(id)+IC_TAIL,at);
+        at = arena_end(at,ic_get(row+IC_CALLS),8,limit);
+        at = arena_end(at,ic_get(row+IC_PLANS),IC_PLAN_BYTES,limit);
+        if at < 0 { return false; }
+        let size:i64 = ic_get(128);
+        if !arena_fits(ic_get(row+IC_CODE),ic_get(row+IC_SIZE),1,size) ||
+           !arena_fits(ic_get(row+IC_LEAF),ic_get(row+IC_LEAF_BYTES),1,size) { return false; }
+        id = id+1;
+    }
+    return at == limit;
+}
+
+// Compare every gap between function bodies as bytes. This is a conservative
+// module dependency on all signatures, attributes, constants, layouts and
+// imports. Even a change to an unreferenced declaration invalidates the set.
+// A body may grow or shrink. The following gap is compared at its own offset.
+fn ic_declarations(count:i64)->bool {
+    let prefix:i64 = get(C_IC_PREFIX);
+    let old_bytes:i64 = ic_get(88);
+    let new_bytes:i64 = get(C_IC_INPUT_BYTES);
+    let main_at:i64 = pos(get(signature(0)+3));
+    var entry:bool = true;
+    var next:i64 = 1;
+    var old:i64 = 0;
+    var now:i64 = 0;
+    var unit:i64 = 1;
+    let units:i64 = prefix-get(C_IC_UNITS)*16;
+    while entry || next < count {
+        var id:i64 = 0;
+        if entry && (next >= count || main_at < pos(get(signature(next)+3))) { entry = false; }
+        else { id = next; next = next+1; }
+        let row:i64 = ic_row(id);
+        let info:FunctionInfo = function_info(id);
+        let start:i64 = pos(info.body);
+        let end:i64 = token_end(info.finish);
+        let first:i64 = ic_get(row+IC_BODY);
+        let last:i64 = ic_get(row+IC_LIMIT_POS);
+        if first < old || last <= first || last > old_bytes || start < now || end <= start || end > new_bytes ||
+           start-now != first-old || !ic_same(prefix+old,C_IC_INPUT,now,start-now) { return false; }
+        let source:i64 = ic_file(info.name);
+        if ic_get(row+IC_FILE) != source || ic_get(row+IC_ARITY) != info.arity ||
+           ic_get(row+IC_TYPE) != info.result { return false; }
+        while unit <= source {
+            let cell:i64 = file_cell(unit);
+            let at:i64 = units+16*(unit-1);
+            if ic_get(at) != get(cell)-now+old || ic_get(at+8) != get(cell+1) { return false; }
+            unit = unit+1;
+        }
+        if last-first != end-start || !ic_same(prefix+first,C_IC_INPUT,start,end-start) { _ = ic_mark(id); }
+        old = last;
+        now = end;
+    }
+    while unit <= get(C_IC_UNITS) {
+        let boundary:i64 = region_row(Region(A_UNITS,N_UNITS+N_HOST_UNITS,W_UNITS),unit-1);
+        let offset:i64 = units+16*(unit-1);
+        if ic_get(offset) != get(boundary)-now+old || ic_get(offset+8) != get(boundary+1) { return false; }
+        unit = unit+1;
+    }
+    return old_bytes-old == new_bytes-now && ic_same(prefix+old,C_IC_INPUT,now,new_bytes-now);
+}
+
+fn ic_index()->i64 {
+    if get(C_SYSTEM_TARGET) != 0 || get(C_ARTIFACT_MODE) != 0 ||
+       get(C_GIR_INPUT_END) != 0 || get(signature(0)) == 0 { return ic_forget(); }
+    _ = put(C_IC_TRACK,1);
+    let n:i64 = get(C_FUNCTION_COUNT);
+    _ = put(C_IC_DIRTY,n);
+    if get(C_IC_TABLE) == 0 || n != ic_get(112) || !ic_ranges(n) || !ic_declarations(n) { return ic_forget(); }
+    return put(C_IC_VALID,1);
+}
+
+// A fresh decoder, safety checks and proof scheduler always run on edits.
+// Reuse only the already discharged arithmetic sweep. The scheduler charges
+// the current cumulative work budget before reaching this point.
+fn ic_proven(row:i64,cases:i64)->bool {
+    let id:i64 = get(C_ACTIVE_FN);
+    if id < 0 || id >= get(C_FUNCTION_COUNT) || row != obj_meta(id) ||
+       get(row+SP_TOKEN) == 0 || get(signature(id)+15) == 0 ||
+       !ic_clean(id) || cases <= 0 || get(C_HOST_KIND) != 0 { return false; }
+    let old:i64 = ic_row(id);
+    let start:i64 = get(row+OBJ_START);
+    let n:i64 = get(row+OBJ_END)-start;
+    if n <= 0 || cases != ic_get(old+IC_CASES) || n != ic_get(old+IC_LEAF_BYTES) { return false; }
+    let bytes:i64 = get(C_IC_ARTIFACT)+ic_get(old+IC_LEAF);
+    var i:i64 = 0;
+    while i < n {
+        if section_byte(start+i) != pattern(IC_BYTE,bytes+i) { return false; }
+        i = i+1;
+    }
+    _ = put(ic_node(id)+IC_SWEEP,cases);
+    _ = put(C_IC_PROOFS,get(C_IC_PROOFS)+1);
+    return true;
+}
+
+fn ic_plan_row(index:i64)->i64 {
+    return region_row(Region(A_IR_ANALYSIS,N_IR_ANALYSIS,W_IR_ANALYSIS),index);
+}
+fn ic_plan_link(index:i64)->i64 {
+    return paged_row(Region(0,0,1),index,K_PAGE_IC_PLANS);
+}
+// A counted while can name both checked limits by local slot. Range
+// initialization, view lengths and replay of substituted calls or vectors
+// depend on facts outside that pair. Keep those plans conservative.
+fn ic_slot_bounds(at:i64)->i64 {
+    if get(at+2) != PLAN_LOOP || get(at+5) != 0 || get(at+6) != 0 { return 0; }
+    let key:i64 = get(at+4);
+    let top:i64 = get(C_IR_SCHEDULE_TOP);
+    if key < 1 || key >= top || top >= N_IR_SCHEDULE { return 0; }
+    let header:i64 = frozen(key);
+    let count:i64 = get(header+4);
+    if get(header+2) != LOOP_SLOT_LIMIT || count < 1 || count > top-key ||
+       count > K_REGION_VALUES || get(header+5) <= get(at+1) { return 0; }
+    let base:i64 = signature(get(at+3));
+    if get(at+1) < get(base+3) || get(header+5) > get(base+23) { return 0; }
+    let active:i64 = get(header+3);
+    if get(header) < 0 || get(header) >= active || get(header+1) < 0 || get(header+1) >= active { return 0; }
+    return header;
+}
+
+// The planner hashes absolute token positions. An edit in an earlier
+// function can permute buckets even if all local decisions are unchanged.
+// Canonicalize the private chains once by source site and decision kind.
+// Links are one-based, local to this pass and bounded by N_IR_ANALYSIS.
+// Splitting at the midpoint bounds recursion by log2(table capacity).
+fn ic_order(head:i64,count:i64)->i64 {
+    if count <= 1 { return head; }
+    let half:i64 = count/2;
+    var mid:i64 = head;
+    var steps:i64 = 1;
+    while steps < half {
+        mid = get(ic_plan_link(mid-1));
+        steps = steps+1;
+    }
+    let cut:i64 = ic_plan_link(mid-1);
+    let other:i64 = get(cut);
+    _ = put(cut,0);
+    var left:i64 = ic_order(head,half);
+    var right:i64 = ic_order(other,count-half);
+    var first:i64 = 0;
+    var tail:i64 = 0;
+    while left != 0 && right != 0 {
+        let a:i64 = ic_plan_row(left-1);
+        let b:i64 = ic_plan_row(right-1);
+        var next:i64 = left;
+        if get(a+1) < get(b+1) || (get(a+1) == get(b+1) && get(a+2) < get(b+2)) {
+            left = get(ic_plan_link(left-1));
+        } else {
+            next = right;
+            right = get(ic_plan_link(right-1));
+        }
+        if first == 0 { first = next; }
+        else { _ = put(tail,next); }
+        tail = ic_plan_link(next-1);
+    }
+    if left != 0 { _ = put(tail,left); }
+    else { _ = put(tail,right); }
+    return first;
+}
+
+// Record successful decisions, including any change caused by a full
+// analysis table or different probing order. Unrecognized plans are local
+// barriers to replay. A failed plan install does not exist in the new list.
+fn ic_plans()->i64 {
+    if get(C_WANT_OPTIMIZE) == 0 || get(C_TABLE_EPOCH) == 0 { return 0; }
+    var i:i64 = 0;
+    while i < N_IR_ANALYSIS {
+        let at:i64 = ic_plan_row(i);
+        if get(at) == get(C_TABLE_EPOCH) {
+            let id:i64 = get(at+3);
+            if id < 0 || id >= get(C_FUNCTION_COUNT) { return put(C_IC_VALID,0); }
+            let node:i64 = ic_node(id);
+            let kind:i64 = get(at+2);
+            if (kind == PLAN_BINARY && get(at+6) > 0) || ic_slot_bounds(at) != 0 {
+                // Store tier zero (class entries are biased by one). Every
+                // loop is still checked, allocated and emitted afresh.
+                if kind == PLAN_LOOP { _ = put(node+IC_CLASS,1); }
+                _ = put(ic_plan_link(i),get(node+IC_PLAN));
+                _ = put(node+IC_PLAN,i+1);
+            } else { _ = put(node+IC_UNCERTAIN,1); }
+        }
+        i = i+1;
+    }
+    i = 0;
+    while i < get(C_FUNCTION_COUNT) {
+        let at:i64 = ic_node(i)+IC_PLAN;
+        let head:i64 = get(at);
+        var item:i64 = head;
+        var count:i64 = 0;
+        while item != 0 {
+            count = count+1;
+            item = get(ic_plan_link(item-1));
+        }
+        if count > 1 { _ = put(at,ic_order(head,count)); }
+        i = i+1;
+    }
+    return 0;
+}
+// Keep one record per decision and the same relative site and resume
+// fields. Binary opcodes are positive. A negative loop tag binds the two
+// slots, never an arena address. ic_declarations compares the entire body.
+fn ic_plan_value(at:i64,index:i64,body:i64,bounds:i64)->i64 {
+    if index == 0 { return get(at+1)-body; }
+    if bounds != 0 {
+        if index == 1 { return get(bounds+5)-body; }
+        if index == 2 { return get(bounds); }
+        if index == 3 { return -PLAN_LOOP; }
+        return get(bounds+1);
+    }
+    if index == 1 { return get(at+4)-body; }
+    return get(at+3+index);
+}
+// One traversal supplies both the exact comparison and the next snapshot.
+// Caller IDs never depend on a name hash. Distinct resolved targets stay
+// distinct even when their spellings have collided in a lookup table.
+fn ic_edges(id:i64,start:i64,row:i64,save:bool)->i64 {
+    let base:i64 = signature(id);
+    var site:i64 = get(base+16);
+    var at:i64 = start;
+    var calls:i64 = 0;
+    while site != 0 {
+        let link:i64 = get(auxiliary(site))-1;
+        let target:i64 = link % N_FUNCTIONS;
+        if !arena_fits(at,1,8,IC_LIMIT) { return -1; }
+        if save { _ = ic_set(at,target); }
+        else { if row != 0 && (calls >= ic_get(row+IC_CALLS) || ic_get(at) != target) { return -1; } }
+        calls = calls+1;
+        at = at+8;
+        site = link / N_FUNCTIONS;
+    }
+    if save { _ = ic_set(row+IC_CALLS,calls); }
+    else { if row != 0 && calls != ic_get(row+IC_CALLS) { return -1; } }
+    var plan:i64 = get(ic_node(id)+IC_PLAN);
+    var plans:i64 = 0;
+    while plan != 0 {
+        if !arena_fits(at,1,IC_PLAN_BYTES,IC_LIMIT) { return -1; }
+        if !save && row != 0 && plans >= ic_get(row+IC_PLANS) { return -1; }
+        let slot:i64 = ic_plan_row(plan-1);
+        if get(slot) != get(C_TABLE_EPOCH) || get(slot+3) != id { return -1; }
+        var bounds:i64 = 0;
+        if get(slot+2) != PLAN_BINARY {
+            bounds = ic_slot_bounds(slot);
+            if bounds == 0 { return -1; }
+        }
+        var i:i64 = 0;
+        while i < 5 {
+            let value:i64 = ic_plan_value(slot,i,get(base+3),bounds);
+            if save { _ = ic_set(at,value); }
+            else { if row != 0 && ic_get(at) != value { return -1; } }
+            at = at+8;
+            i = i+1;
+        }
+        plans = plans+1;
+        plan = get(ic_plan_link(plan-1));
+    }
+    if save { _ = ic_set(row+IC_PLANS,plans); }
+    else { if row != 0 && plans != ic_get(row+IC_PLANS) { return -1; } }
+    return at;
+}
+fn ic_facts(id:i64)->bool {
+    let row:i64 = ic_row(id);
+    let base:i64 = signature(id);
+    let node:i64 = ic_node(id);
+    if ic_get(row+IC_TEXT) != get(base+FN_TEXT) || ic_get(row+IC_FRAME) != get(base+FN_FRAME) ||
+       ic_get(row+IC_INCOMING) != get(base+FN_INCOMING) || ic_get(row+IC_DEPTH) != get(base+FN_DEPTH) ||
+       get(node+IC_UNCERTAIN) != 0 { return false; }
+    return ic_edges(id,get(node+IC_TAIL),row,false) >= 0;
+}
+// A change in shared services can change every activation. Only narrow
+// a guard transition when the guarded side has actually propagated frame
+// requirements through the graph. That path sets the extended layout
+// before storing FN_FRAME. A compact-only guard has no such inherited
+// facts, so retain module invalidation for that ABI.
+fn ic_dependency_context()->bool {
+    if ic_get(160) != get(C_HAS_FRAME_STORAGE) || ic_get(184) != get(C_REGION_MODE) { return false; }
+    let layout:i64 = get(C_IMAGE_LAYOUT);
+    let guard:i64 = get(C_STACK_GUARD);
+    if guard == ic_get(176) {
+        return ic_get(152) == layout && ic_get(168) == get(C_GRAPH_READY);
+    }
+    if get(C_HOST_KIND) != 0 || get(C_HAS_FRAME_STORAGE) == 0 { return false; }
+    if guard != 0 { return get(C_FRAMES_READY) != 0 && layout == 2; }
+    return ic_get(168) == 2 && ic_get(152) == 2;
+}
+fn ic_dependencies()->i64 {
+    _ = ic_plans();
+    if get(C_IC_VALID) == 0 { return 0; }
+    let count:i64 = get(C_FUNCTION_COUNT);
+    if !ic_dependency_context() {
+        _ = put(C_IC_DIRTY,count);
+        return put(C_IC_VALID,0);
+    }
+    var head:i64 = 0;
+    var tail:i64 = 0;
+    var id:i64 = 0;
+    while id < count {
+        if !ic_clean(id) || !ic_facts(id) {
+            _ = ic_mark(id);
+            tail = enqueue_call(id,tail);
+        }
+        id = id+1;
+    }
+    while head < tail {
+        let item:i64 = get(reverse_entry(head)+3);
+        head = head+1;
+        var site:i64 = get(reverse_entry(item));
+        while site != 0 {
+            let link:i64 = get(auxiliary(site+1))-1;
+            let caller:i64 = link % N_FUNCTIONS;
+            if ic_clean(caller) {
+                _ = ic_mark(caller);
+                tail = enqueue_call(caller,tail);
+            }
+            site = link / N_FUNCTIONS;
+        }
+    }
+    // A module-wide guard decision changes the code needed at calls.
+    // It does not change every declaration, edge or verified leaf. Keep
+    // the actual closure and decide fragment eligibility at its use site.
+    return put(C_IC_DIRTY,tail);
+}
+
+// The only reusable native fragments are closed scalar bodies. Parameter
+// homes, frame setup, all relative calls, nonlocal references, stack checks
+// and the ABI epilogue stay on the current compiler path. Verify eligibility
+// on the current checked tree as well as the prior record.
+fn ic_classify(id:i64)->i64 {
+    let base:i64 = signature(id);
+    if get(base+16) != 0 || get(base+15) != 0 || get(base+FN_TEXT) != 0 ||
+       get(base+FN_FRAME) != 0 || get(tail_info(id)) != 0 || get(obj_meta(id)+OBJ_START) != 0 ||
+       abi_kind(id) != 0 || raw_signature(id) || !loop_word(get(base+2)) ||
+       get(ic_node(id)+IC_UNCERTAIN) != 0 || get(C_IMAGE_LAYOUT) != 1 ||
+       get(C_REGION_MODE) != 0 { return 0; }
+    // ABI stubs in the first self-hosted unit are bound to platform jumps.
+    if get(C_HOST_KIND) != 0 && ic_file(get(base)) == 1 { return 0; }
+    var i:i64 = 0;
+    while i < get(base+1) {
+        if !loop_word(get(formal(base,i)+1)) { return 0; }
+        i = i+1;
+    }
+    var tier:i64 = IC_PLAIN;
+    if get(ir_inline_row(id)) != 0 || get(ic_node(id)+IC_PLAN) != 0 { tier = IC_SELECTED; }
+    i = get(base+3);
+    let last:i64 = get(base+23);
+    while i <= last {
+        let k:i64 = tk(i);
+        // Only closed integer / boolean operations may move. Calls include
+        // builtins. Unknown syntax, loops, division, remainder and discards
+        // always retain the original path including their source locations.
+        if k == 1 {
+            let next:i64 = tk(i+1);
+            if next == 40 || next == 1 || (next == 61 && discard_name(i)) { return 0; }
+        } else {
+            if k == 61 || k == 302 { tier = IC_SELECTED; }
+            else {
+                if k != 2 && k != 4 && k != 33 && k != 40 && k != 41 && k != 58 &&
+                   k != 59 && k != 123 && k != 125 && k != 126 && k != 301 && k != 303 &&
+                   k != 304 && (k < 306 || k > 310) &&
+                   (k == 37 || k == 47 || priority(k) == 0) { return 0; }
+            }
+        }
+        i = i+1;
+    }
+    return tier;
+}
+// The validated tree, decisions and layout stay fixed during the two
+// selection passes. Reuse their classification without another token walk.
+fn ic_class(id:i64)->i64 {
+    let cell:i64 = ic_node(id)+IC_CLASS;
+    if get(cell) == 0 { _ = put(cell,ic_classify(id)+1); }
+    return get(cell)-1;
+}
+fn ic_body_offset(at:i64)->i64 {
+    if get(C_HOST_KIND) == 0 { return query_code(at); }
+    // The self linker records its core file offset in the host descriptor.
+    return output_at(680)+(at-1024);
+}
+fn ic_can_copy(id:i64)->bool {
+    if get(C_IC_VALID) == 0 || !ic_clean(id) { return false; }
+    let row:i64 = ic_row(id);
+    let n:i64 = ic_get(row+IC_SIZE);
+    let tier:i64 = ic_get(row+IC_RELOCATABLE);
+    if tier < IC_SELECTED || tier > IC_PLAIN || n <= 0 || n > K_BODY_BYTES { return false; }
+    if get(C_RESOLVE_PASS) != 0 && get(signature(id)+14)-get(ic_node(id)+IC_START) != n { return false; }
+    if get(C_OPTIMIZE_PASS) == 1 {
+        // A retained declaration or proof never authorizes a native
+        // fragment across a change of layout or stack guard policy.
+        if ic_get(152) != get(C_IMAGE_LAYOUT) || ic_get(176) != get(C_STACK_GUARD) { return false; }
+        return ic_get(192) == 1 && ic_class(id) != 0;
+    }
+    // Even a compact-only program can reuse closed bodies. A fresh
+    // measurement has already checked names, operations and control flow.
+    // Never omit a validation pass that might install a plan, inline row
+    // or other compiler state. Leave layout retries on the ordinary path.
+    if get(C_RESOLVE_PASS) != 1 || get(C_IR_MODE) != 1 || get(C_GRAPH_READY) != 1 ||
+       get(C_STACK_GUARD) != 0 || get(C_HOST_KIND) != 0 || get(C_HAS_FRAME_STORAGE) != 0 ||
+       ic_get(192) != 0 || ic_get(168) != 1 || ic_get(160) != 0 || ic_get(176) != 0 ||
+       ic_get(152) != 1 || ic_get(184) != 0 || tier != IC_PLAIN ||
+       ic_get(row+IC_COMPACT) != n || ic_get(row+IC_PLANS) != 0 { return false; }
+    return ic_facts(id) && ic_classify(id) == IC_PLAIN;
+}
+fn ic_replay(id:i64)->i64 {
+    let row:i64 = ic_row(id);
+    let source:i64 = get(C_IC_ARTIFACT)+ic_get(row+IC_CODE);
+    let n:i64 = ic_get(row+IC_SIZE);
+    var i:i64 = 0;
+    while i < n {
+        if emit(K_APPEND_BYTE,pattern(IC_BYTE,source+i)) < 0 { return fail_at(405,get(signature(id))); }
+        i = i+1;
+    }
+    if get(C_RESOLVE_PASS) == 1 { _ = put(C_IC_REUSED,get(C_IC_REUSED)+1); }
+    return end_function(id);
+}
+
+// Store only offsets into the successful published image. No extra copy
+// of user code is needed. Every artifact still goes through ordinary link.
+fn ic_save_row(id:i64,row:i64)->i64 {
+    let base:i64 = signature(id);
+    let info:FunctionInfo = function_info(id);
+    _ = ic_set(row+IC_BODY,pos(info.body));
+    _ = ic_set(row+IC_LIMIT_POS,token_end(info.finish));
+    _ = ic_set(row+IC_FILE,ic_file(info.name));
+    _ = ic_set(row+IC_ARITY,info.arity);
+    _ = ic_set(row+IC_TYPE,info.result);
+    _ = ic_set(row+IC_TEXT,get(base+FN_TEXT));
+    _ = ic_set(row+IC_FRAME,get(base+FN_FRAME));
+    _ = ic_set(row+IC_INCOMING,get(base+FN_INCOMING));
+    _ = ic_set(row+IC_DEPTH,get(base+FN_DEPTH));
+    let tier:i64 = ic_class(id);
+    if tier != 0 {
+        let start:i64 = get(ic_node(id)+IC_START);
+        let n:i64 = get(base+14)-start;
+        let raw:i64 = ic_body_offset(start);
+        if start >= get(base+13) && n > 0 && n <= K_BODY_BYTES && arena_fits(raw,n,1,get(C_IC_OUTPUT_BYTES)) {
+            _ = ic_set(row+IC_RELOCATABLE,tier);
+            _ = ic_set(row+IC_CODE,raw);
+            _ = ic_set(row+IC_SIZE,n);
+            _ = ic_set(row+IC_COMPACT,get(ic_node(id)+IC_SHORT));
+        }
+    }
+    if get(base+15) != 0 && get(C_HOST_KIND) == 0 {
+        let cases:i64 = get(obj_meta(id)+SP_CHECKED);
+        let code:CodeRange = code_range(id);
+        let leaf:i64 = query_code(code.leaf);
+        let size:i64 = code.limit-code.leaf;
+        if cases > 0 && get(ic_node(id)+IC_SWEEP) == cases && size > 0 &&
+           arena_fits(leaf,size,1,get(C_IC_OUTPUT_BYTES)) {
+            _ = ic_set(row+IC_LEAF,leaf);
+            _ = ic_set(row+IC_LEAF_BYTES,size);
+            _ = ic_set(row+IC_CASES,cases);
+        }
+    }
+    return 0;
+}
+fn ic_graph(table:i64,save:bool)->i64 {
+    if get(C_IC_TRACK) == 0 { return table; }
+    let count:i64 = get(C_FUNCTION_COUNT);
+    var at:i64 = arena_end(table,count,IC_ROW,IC_LIMIT);
+    if at < 0 { return -1; }
+    var id:i64 = 0;
+    while id < count {
+        var row:i64 = 0;
+        if save {
+            row = table+id*IC_ROW;
+            _ = ic_save_row(id,row);
+        }
+        at = ic_edges(id,at,row,save);
+        if at < 0 { return -1; }
+        id = id+1;
+    }
+    return at;
+}

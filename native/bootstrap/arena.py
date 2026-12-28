@@ -13,7 +13,7 @@ LAST=EXTRA_FIRST+EXTRA_WORDS
 # These are the minimum number of words read or written by each consumer.
 MIN_ROW={
     'ORIGINS':5,'IMAGE_STATE':51,'FLOW_FUNCTIONS':10,
-    'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,
+    'H_SYMBOLS':3,'H_FIXUPS':2,'H_UNWIND':16,'H_BINDINGS':2,
     'IMAGE_TEXT':1,'LOCAL_BINDINGS':5,'LOCAL_NAMES':4,'LIFETIMES':6,'FUNCTIONS':24,'FORMALS':2,'STRUCTS':56,'MODULES':2,
     'METADATA':3,'SUGGESTIONS':4,'REVERSE_EDGES':4,'MACHINE_RANGES':5,'UNITS':2,
     'LOCAL_CONSTANTS':2,'KERNEL_METRICS':12,'IR_SCHEDULE':8,'IR_SPILLS':2,
@@ -171,10 +171,17 @@ def layout(text):
     for first,group in ((16,'ARRAY_POOL_TOP'),
                         (46,'PAGE_ROOT PAGE_LIST GIR_BOUND SOURCE_BASE SOURCE_CAPACITY TABLE_FILE_SIZE'),
                         (60,'ARTIFACT_BASE ARTIFACT_CAPACITY'),
+                        (531,'BX_SCAN BX_ACTIVE BX_SAVES BX_MOVED'),
                         (540,'DIAGNOSTIC_OFFSET DIAGNOSTIC_COLUMN'),
                         (550,'CODE_BASE CODE_CAPACITY CODE_LARGE DISCARD_MODE'),
-                        (560,'LINK_DELTA LINK_STATUS'),
-                        (580,'MANIFEST_BASE MANIFEST_BYTES H_SYMBOL_COUNT')):
+                        (560,'LINK_DELTA LINK_STATUS PAR_JOBS PAR_REJECTION PAR_RANK'),
+                        (580,'MANIFEST_BASE MANIFEST_BYTES H_SYMBOL_COUNT'),
+                        (583,'IC_PATH IC_COMMAND IC_PHASE IC_ROLE IC_FROM IC_LENGTH IC_WORD'),
+                        (590,'IC_OLD IC_OLD_BYTES IC_EXE IC_EXE_BYTES IC_ARGS IC_ARGS_BYTES '
+                             'IC_MANIFEST IC_MANIFEST_BYTES IC_INPUT IC_INPUT_BYTES '
+                             'IC_OUTPUT IC_OUTPUT_BYTES IC_NEW IC_NEW_BYTES'),
+                        (604,'IC_SECOND IC_COMPILER IC_PREFIX IC_UNITS IC_TABLE IC_ARTIFACT '
+                             'IC_REUSED IC_DIRTY IC_VALID IC_METADATA IC_REPLACE IC_TRACK IC_PROOFS')):
         for expected,key in enumerate(group.split(),first):
             if fields['C_'+key]!=expected: raise ValueError('invalid host state cell '+key)
     consumers(fields)
@@ -236,6 +243,28 @@ def host_buffers(state,text):
     for line in ('cmpi r13 '+str(state.N_ARRAY_WORDS),'lea rcx r13 '+str(state.A_ARRAY_WORDS),
                  'imm rcx '+str(bias)):
         if '  '+line+'\n' not in frames[-1]: raise ValueError('invalid table displacement')
+    # The bootstrap manifests contain independently assembled hosts.
+    # Shared snapshot views, publication order and range checks must agree.
+    for name in ('ic:io','ic:prepare','ic:publish','ic:manifest'):
+        body=frame(name).replace('win:copy','host:copy').replace('os:memcpy','host:copy')
+        frames.append(body)
+    for name,keys in [('ic:prepare','INPUT INPUT_BYTES PATH OLD'),
+                      ('ic:publish','PHASE PHASE OUTPUT OUTPUT_BYTES PHASE PATH NEW NEW_BYTES REPLACE PHASE'),
+                      ('ic:manifest','PATH MANIFEST MANIFEST_BYTES'),
+                      ('ic:load','OLD OLD'),('ic:compiler','EXE')]:
+        slots=[8519744+8*getattr(state,'C_IC_'+key) for key in keys.split()]
+        found=[int(x) for x in re.findall(r'^  (?:ld|st|lea) \w+ r14 (\d+)$',frame(name),re.M)
+               if int(x)>=8519744]
+        if found!=slots: raise ValueError('snapshot state references in '+name)
+    # The shared gate handles identical ranges. Only the Linux mapping
+    # service can take ownership of the compiler bytes while growing.
+    reservation=frame('ic:snapshot-space')
+    if '  call ic:alloc' not in reservation or '  call ic:snapshot-space' not in frame('ic:io'):
+        raise ValueError('missing snapshot allocator')
+    expected=[] if 'frame win:fill ' in text else [state.C_IC_EXE,state.C_IC_EXE_BYTES,state.C_IC_EXE]
+    uses=[int(x) for x in re.findall(r'^  (?:ld|st|lea) \w+ r14 (\d+)$',reservation,re.M)]
+    if uses!=[8519744+8*k for k in expected]:
+        raise ValueError('snapshot backing view')
     return frames+[frame("source-extent"),frame("buffer-target")]
 
 def linux_workspace(text,scan):

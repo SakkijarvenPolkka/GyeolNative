@@ -1,13 +1,14 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.38-dev** · [Changes](docs/changes.md) · [Preview 38 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.38-dev) · [MIT](LICENSE)
+**0.2.0-preview.39-dev** · [Changes](docs/changes.md) · [Previous release · Preview 38](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.38-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
-Preview 38 grows code buffers on demand. Ordinary functions can occupy
-128 KiB each, with 1 GiB of code and a 2 GiB linked address span.
-See the [storage rules](docs/selfhost.md#source-and-image-storage)
-and the [rebuild procedure from Preview 37](docs/selfhost.md#linux-compiler-workspace-transition).
+[Preview 39](docs/changes.md) combines opt-in incremental builds and
+parallel code generation. The flat x86-64 target also has a new
+integer code generator. [Build this checkout from Preview 38](docs/selfhost.md#preview-38-to-39).
+The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
+128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
 
 ## Choose a target
 
@@ -15,6 +16,12 @@ From `native/`, run the full compiler with `.\build\gyeol.exe --help`
 on Windows or `./build/gyeol-linux-x64 --help` on Linux. Both hosts
 can generate every target below. Pass the same `--target` to `check`
 and `build`, or to `check-many` and `build-many`.
+
+For [local incremental builds](docs/incremental.md), append
+`--incremental FILE` to `build`, `build-many` or `rebuild`. Keep the cache
+private and use a new executable path for every build. To limit parallel
+workers, put [`--jobs N`](docs/parallel.md) immediately after `build` or
+`build-many`. The default is one. See the [two-build example](docs/changes.md#build-twice-then-edit).
 
 | Target | Program or image | Verified function export |
 | --- | --- | --- |

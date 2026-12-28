@@ -383,8 +383,9 @@ fn checked_user_call(target:i64)->i64 {
 
 fn atom(level: i64) -> i64 {
     let token: i64 = here();
+    let tag:i64 = tk(token);
     if ir_capture() {
-        if kind() == 1 {
+        if tag == 1 {
             if tk(token+1) == 40 {
                 let key:i64 = obj_key(token);
                 if layout_op(key) && find_function(token) < 0 && nominal(token) == 0 {
@@ -403,33 +404,37 @@ fn atom(level: i64) -> i64 {
             if local != 1 { return mismatch(token,1,local); }
             return local;
         }
-        if kind() != 2 && kind() != 40 && kind() != 45 && kind() != 126 { return fail_at(350,token); }
+        if tag != 2 && tag != 40 && tag != 45 && tag != 126 { return fail_at(350,token); }
     }
-    if kind() == 91 { return array_literal(level); }
-    if kind() == 2 { return literal(false, 0); }
-    if take(5) {
+    if tag == 91 { return array_literal(level); }
+    if tag == 2 { return literal(false, 0); }
+    if tag == 5 {
+        _ = advance();
         _ = ir_constant(token,get(auxiliary(token)),K_F64);
         _ = x64_movabs(0,get(auxiliary(token)));
         return K_F64;
     }
-    if take(4) {
+    if tag == 4 {
+        _ = advance();
         _ = ir_constant(token,get(auxiliary(token)),1);
         _ = x64_movabs(0,get(auxiliary(token)));
         return 1;
     }
-    if take(3) {
+    if tag == 3 {
+        _ = advance();
         // RIP-relative pointer to the unique immutable record for this value.
         _ = ir_constant(token,get(auxiliary(token)),3);
         _ = emit(K_LITERAL_REF,get(auxiliary(token)));
         return 3;
     }
-    if kind() == 1 {
-        if tk(token + 1) == 91 {
+    if tag == 1 {
+        let next:i64 = tk(token+1);
+        if next == 91 {
             let local:i64 = find_local(token);
             if local >= 0 && collection_owner(get(binding(local) + 1)) { return owner_read(local,level); }
         }
-        if tk(token + 1) == 46 && tk(token + 3) == 40 { return qualified(level, 0); }
-        if tk(token + 1) == 40 {
+        if next == 46 && tk(token + 3) == 40 { return qualified(level, 0); }
+        if next == 40 {
             let result: i64 = call_expression(level);
             if result == 0 { return fail_at(317, token); }
             return result;
@@ -512,12 +517,13 @@ fn expression(minimum: i64, level: i64) -> i64 {
     var ty: i64 = postfix(level);
     if ty < 0 { return ty; }
     _ = ir_result(start,ty);
-    while priority(kind()) >= minimum {
+    var op_site:i64 = here();
+    var tag:i64 = tk(op_site);
+    var prio:i64 = priority(tag);
+    while prio >= minimum {
         if get(C_TAIL_CALL) != 0 { return fail_at(340,get(C_TAIL_CALL)); }
         let left_ir:i64 = get(C_IR_LAST);
-        let op_site:i64 = here();
-        let op:i64 = ir_operator(kind());
-        let prio:i64 = priority(kind());
+        let op:i64 = ir_operator(tag);
         // Check the left operand before consuming the operator. mismatch
         // always ends at the last token of the expression that was checked.
         if prio <= 2 {
@@ -562,6 +568,9 @@ fn expression(minimum: i64, level: i64) -> i64 {
             }
         }
         if !ir_capture() && pc() < 0 { return fail_at(405, start); }
+        op_site = here();
+        tag = tk(op_site);
+        prio = priority(tag);
     }
     if get(C_IR_MODE) == 1 && (ty == K_F64 || ty == 2 ||
        (ty == IR_I64 && get(C_IR_LAST) > base && get(ir_addr(get(C_IR_LAST))) == IR_TO_I64)) {

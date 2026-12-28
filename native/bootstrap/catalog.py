@@ -127,7 +127,13 @@ def docs(root=ROOT):
         raw=generated[p].encode('utf8') if p in generated else (root/p).read_bytes()
         return sha256(raw).hexdigest()
     digest={p:digest_of(p) for p in sorted(locked)}
-    return {**generated,'GPT.md':'\n'.join(lines),'docs/grammar.ebnf':'\n'.join(s['grammar']+s['exportGrammar'])+'\n',
+    guide='\n'.join(lines)
+    # Only the repository publishes a second entry point to this guide.
+    # A standalone native/ package owns no files in its parent directory.
+    if root.name=='native' and (root.parent/'.github/workflows/native-linux.yml').is_file():
+        generated['../GPT.md']=('> Run these commands from the native directory.\n\n'+
+                                guide.replace('](docs/language.json)','](native/docs/language.json)'))
+    return {**generated,'GPT.md':guide,'docs/grammar.ebnf':'\n'.join(s['grammar']+s['exportGrammar'])+'\n',
             'docs/spec-lock.json':json.dumps(digest,indent=2)+'\n'}
 
 def validate(root=ROOT,write=False):
@@ -138,7 +144,10 @@ def validate(root=ROOT,write=False):
     for path,content in docs(root).items():
         out=root/path
         want=content.encode('utf8')
-        if write: out.write_bytes(want)
+        if out.is_symlink():
+            failures.append(path)
+            continue
+        if write and (not out.is_file() or out.read_bytes()!=want): out.write_bytes(want)
         if not out.exists() or out.read_bytes()!=want: failures.append(path)
     if failures:
         raise SystemExit(compact(dict(ok=False,code='SPEC_DRIFT',paths=failures,

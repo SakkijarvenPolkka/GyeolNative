@@ -1,0 +1,255 @@
+// Checked straight-line bare-x64 leaves. The compact IR, last uses and
+// physical plan live in one private row across layout and replay. Word 0
+// belongs to ir_begin. Never alias the caller's IR, slots or machine state.
+const BXI_MAGIC = 0x42584931;
+const BXI_LAST = 64;
+const BXI_REG = 96;
+// Limits on expansion are separate from the fixed scratch-row width.
+const BXI_LIMIT = 24;
+
+fn bx_can_inline(target:i64)->bool {
+    if !bx_target() { return false; }
+    if target <= 0 || target >= get(C_FUNCTION_COUNT) || target >= N_IR_INLINE { return false; }
+    return get(ir_inline_row(target)+1) == BXI_MAGIC;
+}
+
+fn bxi_local(i:i64,slot:i64)->i64 {
+    var k:i64 = i-1;
+    while k > 0 {
+        let p:IRInst = ir_node(k);
+        if p.op == IR_BIND && p.data == slot { return get(inline_map(k)); }
+        k = k-1;
+    }
+    return 0;
+}
+
+// A narrow store already truncates. Drop an AND on this edge only if
+// every stored bit survives. Any other users still see the masked value.
+fn bxi_store_input(base:i64,v:i64,ty:i64)->i64 {
+    let p:IRInst = inline_node(base,v);
+    if p.op != IR_AND || (ty & 3) == 3 { return v; }
+    let c:IRInst = inline_node(base,p.right);
+    let mask:i64 = (1 << (8 << (ty & 3)))-1;
+    if c.op == IR_CONST && (c.data & mask) == mask { return p.left; }
+    return v;
+}
+fn bxi_compact(id:i64,base:i64,arity:i64,count:i64)->i64 {
+    _ = put(inline_map(0),0);
+    _ = put(base+3,0);
+    var n:i64 = 0;
+    var i:i64 = 1;
+    while i <= count {
+        let q:IRInst = ir_node(i);
+        let op:i64 = q.op;
+        if !bare_type(q.ty) || q.left < 0 || q.left >= i || q.right < 0 || q.right >= i { return 0; }
+        let a:i64 = get(inline_map(q.left));
+        let b:i64 = get(inline_map(q.right));
+        if (q.left != 0 && a == 0) || (q.right != 0 && b == 0) { return 0; }
+        var v:i64 = 0;
+        if op == IR_RETURN {
+            if i != count || q.ty != get(signature(id)+2) { return 0; }
+            _ = put(base+3,a);
+        } else { if op == IR_CAST || op == IR_BIND {
+            if a == 0 || (op == IR_BIND && q.data < arity) { return 0; }
+            v = a;
+        } else { if op == IR_READ && q.data >= arity {
+            v = bxi_local(i,q.data);
+            if v == 0 { return 0; }
+        } else {
+            var data:i64 = q.data;
+            if op == IR_RAW_STORE || op == IR_RAW_LOAD {
+                if a == 0 || b == 0 || !raw_type(q.ty) { return 0; }
+                if op == IR_RAW_STORE {
+                    if data <= 0 || data >= i || q.ty < RAW_WRITE { return 0; }
+                    data = get(inline_map(data));
+                    if data == 0 { return 0; }
+                    data = bxi_store_input(base,data,q.ty);
+                }
+            } else { if op == IR_READ || op == IR_CONST {
+                if op == IR_READ && data < 0 { return 0; }
+            } else { if op == IR_NEG || op == IR_INVERT || op == IR_NOT {
+                if a == 0 || b != 0 { return 0; }
+            } else {
+                if a == 0 || b == 0 { return 0; }
+                if x64_shift_group(op) >= 0 {
+                    if inline_node(base,b).op != IR_CONST { return 0; }
+                } else {
+                    if x64_int_op(op) < 0 && op != IR_MUL && !ir_compare(op) && !ir_extreme(op) { return 0; }
+                }
+            } } }
+            n = n+1;
+            if n > BXI_LIMIT || INLINE_HEADER+n*INLINE_WIDTH > BXI_LAST ||
+               BXI_LAST+n >= BXI_REG || BXI_REG+n >= W_IR_INLINE { return 0; }
+            v = inline_save(base,n,IRInst(op,a,b,data,q.ty));
+            if v == 0 { return 0; }
+            if op == IR_RAW_STORE { v = 0; }
+            _ = put(base+BXI_LAST+n,0);
+            _ = put(base+BXI_REG+n,-1);
+        } } }
+        _ = put(inline_map(i),v);
+        i = i+1;
+    }
+    if get(signature(id)+2) != 0 && get(base+3) == 0 { return 0; }
+    return n;
+}
+
+fn bxi_immediate(base:i64,q:IRInst)->bool {
+    if q.right == 0 { return false; }
+    let c:IRInst = inline_node(base,q.right);
+    if c.op != IR_CONST { return false; }
+    if q.op == IR_RAW_LOAD || q.op == IR_RAW_STORE { return x64_wide(c.data << (q.ty & 3)); }
+    if x64_shift_group(q.op) >= 0 { return true; }
+    if q.op == IR_AND && c.data == X64_U32_MAX { return true; }
+    return (q.op == IR_MUL || x64_int_op(q.op) >= 0) && x64_wide(c.data);
+}
+fn bxi_use(base:i64,v:i64,i:i64)->i64 {
+    if v > 0 && get(base+BXI_LAST+v) == 0 { _ = put(base+BXI_LAST+v,i); }
+    return 0;
+}
+// Keep input registers immutable. Reuse a dying left value, but never
+// clobber a right operand before a two-operand instruction has read it.
+fn bxi_free(base:i64,i:i64,left:i64,arity:i64)->i64 {
+    var mask:i64 = 0;
+    var k:i64 = 1;
+    while k < i {
+        let last:i64 = get(base+BXI_LAST+k);
+        if last > i || (last == i && left != k) {
+            let r:i64 = get(base+BXI_REG+k);
+            if r >= 0 { mask = mask | (1 << r); }
+        }
+        k = k+1;
+    }
+    if (mask & 1) == 0 { return 0; }
+    if (mask & 1024) == 0 { return 10; }
+    if (mask & 2048) == 0 { return 11; }
+    k = arity;
+    while k < 6 {
+        let r:i64 = sysv_arg(k);
+        if (mask & (1 << r)) == 0 { return r; }
+        k = k+1;
+    }
+    return -1;
+}
+fn bx_summarize(id:i64)->i64 {
+    if id <= 0 || id >= N_IR_INLINE { return 0; }
+    let base:i64 = ir_inline_row(id);
+    _ = put(base+1,0);
+    if !bx_target() || get(C_IR_TRUNCATED) != 0 { return 0; }
+    let count:i64 = get(C_IR_COUNT);
+    let arity:i64 = get(signature(id)+1);
+    if count <= 0 || count >= N_INLINE_VALUES || arity < 0 || arity > 6 { return 0; }
+    let n:i64 = bxi_compact(id,base,arity,count);
+    if n == 0 { return 0; }
+    _ = bxi_use(base,get(base+3),n+1);
+    var i:i64 = n;
+    while i > 0 {
+        let q:IRInst = inline_node(base,i);
+        // Reads can fault. Retain every raw access in original order.
+        if q.op == IR_RAW_STORE || q.op == IR_RAW_LOAD { _ = bxi_use(base,i,i); }
+        if get(base+BXI_LAST+i) != 0 {
+            _ = bxi_use(base,q.left,i);
+            if !bxi_immediate(base,q) { _ = bxi_use(base,q.right,i); }
+            if q.op == IR_RAW_STORE { _ = bxi_use(base,q.data,i); }
+        }
+        i = i-1;
+    }
+    var cost:i64 = 0;
+    i = 1;
+    while i <= n {
+        if get(base+BXI_LAST+i) != 0 {
+            let q:IRInst = inline_node(base,i);
+            var r:i64 = 0;
+            if q.op == IR_READ { r = sysv_arg(q.data); }
+            else {
+                cost = cost+1;
+                if q.op != IR_RAW_STORE {
+                    r = bxi_free(base,i,q.left,arity);
+                    if r < 0 { return 0; }
+                }
+            }
+            _ = put(base+BXI_REG+i,r);
+        }
+        i = i+1;
+    }
+    if cost > 8 { return 0; }
+    _ = put(base+2,n);
+    _ = put(base+1,BXI_MAGIC);
+    return n;
+}
+
+fn bxi_memop(ty:i64,store:bool)->i64 {
+    let size:i64 = ty & 3;
+    if store {
+        if size == 0 { return KEY_st8; }
+        if size == 1 { return KEY_st16; }
+        if size == 2 { return KEY_st32; }
+        return KEY_st;
+    }
+    if size == 0 { return KEY_ld8; }
+    if size == 1 { return KEY_ld16; }
+    if size == 2 { return KEY_ld32; }
+    return KEY_ld;
+}
+fn bxi_bool(op:i64,dst:i64)->i64 {
+    if dst >= 4 { _ = x64_byte(64 | (dst >> 3)); }
+    _ = x64_ext(0,0,144+x64_condition(op),192 | (dst & 7));
+    if dst >= 4 { _ = x64_byte(64 | ((dst >> 3) << 2) | (dst >> 3)); }
+    return x64_ext(0,0,182,192 | ((dst & 7) << 3) | (dst & 7));
+}
+fn bxi_emit(base:i64,i:i64,q:IRInst)->i64 {
+    let op:i64 = q.op;
+    let dst:i64 = get(base+BXI_REG+i);
+    if op == IR_READ { return 0; }
+    if op == IR_CONST { return x64_lit(dst,q.data); }
+    let a:i64 = get(base+BXI_REG+q.left);
+    var b:i64 = get(base+BXI_REG+q.right);
+    let immediate:bool = bxi_immediate(base,q);
+    var imm:i64 = 0;
+    if immediate { b = -1; imm = inline_node(base,q.right).data; }
+    if op == IR_RAW_LOAD || op == IR_RAW_STORE {
+        let store:bool = op == IR_RAW_STORE;
+        var r:i64 = dst;
+        if store { r = get(base+BXI_REG+q.data); }
+        let disp:i64 = imm << (q.ty & 3);
+        return x64_memory(bxi_memop(q.ty,store),r,a,b,disp,x64_index_mode(a,disp));
+    }
+    if ir_compare(op) || op == IR_NOT {
+        if op == IR_NOT { _ = x64_rr(133,a,a); } else { _ = x64_rr(57,a,b); }
+        return bxi_bool(op,dst);
+    }
+    if op == IR_ADD && dst != a {
+        return x64_scaled(KEY_lea,dst,a,b,imm,x64_index_mode(a,imm),0);
+    }
+    if immediate && op == IR_MUL {
+        if x64_small(imm) { _ = x64_rr(107,a,dst); return x64_le(imm,1); }
+        _ = x64_rr(105,a,dst);
+        return x64_le(imm,4);
+    }
+    if immediate && op == IR_AND && imm == X64_U32_MAX { return x64_zero_extend32(dst,a); }
+    if dst != a { _ = x64_rr(137,dst,a); }
+    if immediate {
+        let group:i64 = x64_shift_group(op);
+        if group >= 0 { return x64_shift(dst,group,imm & 63); }
+        return integer_imm(op,dst,imm);
+    }
+    if ir_extreme(op) { return x64_select(q,dst,b,0,0); }
+    return integer_rr(op,dst,b);
+}
+
+fn bx_inline(target:i64)->i64 {
+    if !bx_can_inline(target) { return hs_fail(); }
+    let base:i64 = ir_inline_row(target);
+    let n:i64 = get(base+2);
+    var i:i64 = 1;
+    while i <= n {
+        if get(base+BXI_LAST+i) != 0 { _ = bxi_emit(base,i,inline_node(base,i)); }
+        i = i+1;
+    }
+    let root:i64 = get(base+3);
+    if root == 0 { _ = x64_lit(0,0); }
+    else {
+        let reg:i64 = get(base+BXI_REG+root);
+        if reg != 0 { _ = x64_rr(137,0,reg); }
+    }
+    return 0;
+}

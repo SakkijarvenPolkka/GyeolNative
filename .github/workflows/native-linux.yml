@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview38-main]
+    branches: [native-next, preview38-main, preview39-main]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,7 +54,7 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Recheck Preview 37 and bootstrap Preview 38 from both Linux issuers
+      - name: Recheck Previews 37 and 38 and bootstrap Preview 39 from both Linux issuers
         shell: bash
         run: |
           set -euo pipefail
@@ -118,13 +118,41 @@ jobs:
           cmp "$t/p37/seed1" "$t/p37/seed2"
           cmp "$t/p37/full1" build/issuer
           cmp "$t/p37/seed1" build/issuer-seed
-          # Only the P37-issued Linux host pair has a different reservation.
-          rebuild_hosts "$out/issuer" "$out/issuer-seed" "$t"
+          # Audit the P37 reservation at its original boundary. The new
+          # transition has no byte exceptions, including generation one.
+          rel=Gyeol-0.2.0-preview.38-dev-linux-x64
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/$rel.zip" -o "$t/p38.zip"
+          echo 'c094fed3714844064999f50fcf6438dd57395eec90ee2b2e34969d6550c4ba72  '"$t/p38.zip" | sha256sum --check
+          unzip -q "$t/p38.zip" -d "$t"
+          source38="$t/$rel/native"
+          echo '5e313b4dc4b927bc827944c3897b3dc906006130f8ca9e36530bb8aae5de759d  '"$source38/build/gyeol-linux-x64" | sha256sum --check
+          echo '5cc7e6a74692c1919b6b0b6bce5e9fef9a3412bbe529b34e7494d288795634c2  '"$source38/build/gyeol-seed-linux-x64" | sha256sum --check
+          chmod u+x "$source38/build/gyeol-linux-x64" "$source38/build/gyeol-seed-linux-x64"
+          mkdir "$t/p38"
+          (cd "$source38" && rebuild_hosts "$out/issuer" "$out/issuer-seed" "$t/p38")
+          cmp "$t/p38/full2" "$source38/build/gyeol-linux-x64"
+          cmp "$t/p38/seed2" "$source38/build/gyeol-seed-linux-x64"
+          rebuild_hosts "$source38/build/gyeol-linux-x64" "$source38/build/gyeol-seed-linux-x64" "$t"
+          cmp "$t/full1" "$t/full2"
+          cmp "$t/seed1" "$t/seed2"
           install -m 755 "$t/full2" build/gyeol-linux-x64
           install -m 755 "$t/seed2" build/first
           cmp "$t/full2" build/gyeol-linux-x64
           cmp "$t/seed2" build/first
-          python3 -I -B -S tests/transition_37_38.py --issuer "$old/build" --stages "$t"
+          install -D -m 644 tests/transition_37_38.py "$source38/tests/transition_37_38.py"
+          python3 -I -B -S "$source38/tests/transition_37_38.py" --issuer "$old/build" --stages "$t/p38"
+          install -m 755 "$source38/build/gyeol-linux-x64" build/p38
+      - name: Check native dependencies, edited builds and bare-x64 output on Linux
+        run: |
+          python3 -I -B -S tests/native_integrity.py --standalone
+          python3 -I -B -S tests/build_integrity.py --profile cache
+          python3 -I -B -S tests/incremental_policy.py --compiler build/gyeol-linux-x64 --out build/layout-transitions
+          python3 -I -B -S tests/cache_limits_linux.py
+          python3 -I -B -S tests/parallel_partition.py build/gyeol-linux-x64
+          python3 -I -B -S tests/parallel_weights.py build/gyeol-linux-x64
+          python3 -I -B -S tests/parallel_edits.py --compiler build/gyeol-linux-x64 --reference build/p38 --out build/parallel-edits --cache --steps 500
+          python3 -I -B -S tests/bare_x64_plans.py
       - name: Exercise conditionals in the bootstrapped Linux seed
         run: python3 -I -B -S tests/branch_seed_probe.py --seed build/first
       - name: Verify migration using the pinned historical compiler
@@ -302,9 +330,37 @@ jobs:
           try { Test-WindowsRebuild $old $history37 } finally { Pop-Location }
           Confirm-FileHash "$history37/gyeol.exe" (Get-FileHash "$issuer/gyeol.exe").Hash
           Confirm-FileHash "$history37/gyeol-seed.exe" (Get-FileHash "$issuer/gyeol-seed.exe").Hash
-          Test-WindowsRebuild $issuer (Join-Path (Get-Location) 'build')
+          $rel = 'Gyeol-0.2.0-preview.38-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'p38.zip'
+          curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
+          Confirm-FileHash $archive '16a78afd8f15aa93bca1b8e60543d5ae6b0f846dbaaf3a08a7d08fa14f75a436'
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $source38 = Join-Path $env:RUNNER_TEMP "$rel/native"
+          $current = Join-Path $source38 'build'
+          Confirm-FileHash "$current/gyeol.exe" '56bdd370606a527754a197c782c1f87838a51372d576514dd92e4f55d815df9a'
+          Confirm-FileHash "$current/gyeol-seed.exe" '4ec52d06f086b5c7bb394174c99980226d74d67a7f1c73ea4d201e611a3aed00'
+          $history38 = Join-Path $env:RUNNER_TEMP 'recheck38'
+          Push-Location -LiteralPath $source38
+          try { Test-WindowsRebuild $issuer $history38 } finally { Pop-Location }
+          Confirm-FileHash "$history38/gyeol.exe" (Get-FileHash "$current/gyeol.exe").Hash
+          Confirm-FileHash "$history38/gyeol-seed.exe" (Get-FileHash "$current/gyeol-seed.exe").Hash
+          Test-WindowsRebuild $current (Join-Path (Get-Location) 'build')
+          Copy-Item "$current/gyeol.exe" build/p38.exe
           Copy-Item "$old/gyeol.exe" build/previous.exe
           Copy-Item "$legacy/gyeol.exe" build/legacy.exe
+      - name: Check native dependencies, edited builds and bare-x64 output on Windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B -S tests/native_integrity.py --standalone
+          python -I -B -S tests/publish_readers.py --compiler build/gyeol.exe
+          python -I -B -S tests/worker_admission.py --compiler build/gyeol.exe
+          python -I -B -S tests/build_integrity.py --profile combined
+          python -I -B -S tests/incremental_policy.py --compiler build/gyeol.exe --out build/layout-transitions
+          python -I -B -S tests/parallel_partition.py build/gyeol.exe
+          python -I -B -S tests/parallel_weights.py build/gyeol.exe
+          python -I -B -S tests/parallel_edits.py --compiler build/gyeol.exe --reference build/p38.exe --out build/parallel-edits --cache --steps 500
+          python -I -B -S tests/bare_x64_plans.py
       - name: Exercise conditionals in the bootstrapped Windows seed
         run: python -I -B -S tests/branch_seed_probe.py --seed build/gyeol-seed.exe
       - name: Check COFF, unwind, external calls and callbacks with MSVC

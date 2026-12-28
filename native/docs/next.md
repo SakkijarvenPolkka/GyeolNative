@@ -1,16 +1,18 @@
 # Compiler milestones
 
-[Preview 38](changes.md) covers full builds of large programs. Check the
-published compiler and the small seed against the same input. Preserve
-small outputs byte for byte and keep linked sizes separate from file
-sizes and peak memory.
+[Preview 39](changes.md) makes caching and worker count independent
+options. Keep checking both against uncached, serial builds on both
+hosts. Preserve the small image layout and the verifier's trust boundary.
 
-For Preview 39, verify dependency tracking and cache recovery against
-fresh builds before enabling parallel compilation. A missing or corrupt entry must fall back
-to a full build. Reuse of proof results requires identical machine code,
-contracts and verifier version. Only then compare parallel builds across
-worker counts and completion orders. Check Windows against the same
-criteria. Each step needs independent execution evidence.
+1. Measure how much work is still repeated after declaration edits and
+   compact frame layout changes. Reuse more only when the dependency
+   graph can prove that the result and diagnostic positions survive.
+2. Separate worker setup, emission, cache publication and output sync
+   costs on small and large workloads. Include changing process limits,
+   cache hits with a different job count and interrupted writes.
+3. Compare [flat x64 images](systems.md) on additional CPU models and
+   real devices. Check register preservation, overlap, zero trips and
+   return values independently before drawing performance conclusions.
 
 ## Other work to revisit
 

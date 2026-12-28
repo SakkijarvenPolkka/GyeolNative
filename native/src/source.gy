@@ -216,11 +216,22 @@ fn take(wanted: i64) -> bool {
     _ = advance();
     return true;
 }
+// A spelling consumes both coordinates of one token. Resolve the row
+// once, including the physically separate overflow and sparse tables.
+// Both scanners store the zero-width EOF record at C_END_TOKEN.
+fn spelling_cell(token:i64)->i64 {
+    let last:i64 = get(C_END_TOKEN);
+    if token > last { return token_cell(last); }
+    return token_cell(token);
+}
 fn same(a: i64, b: i64) -> bool {
-    let first: i64 = pos(a);
-    let second: i64 = pos(b);
-    let size: i64 = token_end(a) - first;
-    if size != token_end(b) - second { return false; }
+    if a == b && a >= 0 { return true; }
+    let x:i64 = spelling_cell(a);
+    let y:i64 = spelling_cell(b);
+    let first:i64 = get(x+1);
+    let second:i64 = get(y+1);
+    let size:i64 = get(x+2)-first;
+    if size != get(y+2)-second { return false; }
     var i: i64 = 0;
     while i < size {
         if peek(first + i) != peek(second + i) { return false; }
@@ -317,8 +328,9 @@ fn binding(slot: i64) -> i64 {
     return A_LOCAL_BINDINGS + slot * W_LOCAL_BINDINGS;
 }
 fn hash_identifier(name:i64,seed:i64,size:i64)->i64 {
-    var p:i64 = pos(name);
-    let end:i64 = token_end(name);
+    let cell:i64 = spelling_cell(name);
+    var p:i64 = get(cell+1);
+    let end:i64 = get(cell+2);
     var index:i64 = seed;
     while p < end {
         index = (index*131+peek(p)) % size;
@@ -489,6 +501,9 @@ fn finish_constant(keyword:i64,name:i64,ty:i64,value:i64)->i64 {
 // binding stack for lookup and pins the home for the rest of the scope.
 fn local_name(name:i64)->i64 {
     if tk(name) != 1 { return 0; }
+    return local_identifier(name);
+}
+fn local_identifier(name:i64)->i64 {
     let epoch:i64 = get(C_LOCAL_EPOCH);
     if epoch == 0 { return 0; }
     var index:i64 = hash_identifier(name,0,N_LOCAL_NAMES);
@@ -507,21 +522,27 @@ fn local_name(name:i64)->i64 {
     }
     return 0;
 }
-fn local_names(base:i64)->i64 {
+fn local_scope_start()->i64 {
     _ = put(C_ACTIVE_LOCALS,0);
     _ = put(C_SCOPE_FLOOR,0);
     _ = put(C_RETIRED_NAMES,0);
     _ = put(C_VIEW_HEAD,0);
-    _ = put(C_LOCAL_EPOCH,get(C_LOCAL_EPOCH)+1);
+    return put(C_LOCAL_EPOCH,get(C_LOCAL_EPOCH)+1);
+}
+fn local_names(base:i64)->i64 {
+    _ = local_scope_start();
     var i:i64 = get(base+3);
     let end:i64 = get(base+23);
+    var previous:i64 = tk(i-1);
     while i <= end {
+        let current:i64 = tk(i);
         // A member selector cannot resolve to a local. The range token
         // '..' is distinct, so its right endpoint still counts as a use.
-        if tk(i) == 1 && (i == 0 || tk(i-1) != 46) {
-            let cell:i64 = local_name(i);
+        if current == 1 && previous != 46 {
+            let cell:i64 = local_identifier(i);
             if cell != 0 { _ = put(cell+1,i); }
         }
+        previous = current;
         i = i+1;
     }
     return 0;

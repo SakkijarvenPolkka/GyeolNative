@@ -1,0 +1,196 @@
+// Opt-in local builds. The host owns OS file handles and bounded byte views.
+// This module owns acceptance, byte ordering and invalidation. An unsupported
+// or unavailable view always means ordinary compilation. No previous image
+// is a substitute for the current inputs or the current proof engine.
+const IC_MAGIC = 18939415535900999;
+const IC_VERSION = 2;
+const IC_VERIFIER = 1;
+const IC_HEADER = 208;
+const IC_LIMIT = 2147483647;
+const IC_BUILD = 1;
+const IC_HIT = 2;
+const IC_FINISH = 3;
+const IC_SAVED = 4;
+
+// Reserved operations on the private platform gate, outside the grammar.
+// A role names a host-managed (buffer,size) pair. Only the new snapshot
+// accepts writes. Offsets are bytes and checked against each actual view.
+const IC_READ = 1024;
+const IC_WRITE = 1025;
+const IC_SAME = 1026;
+const IC_COPY = 1027;
+const IC_DIGEST = 1028;
+const IC_RESERVE = 1029;
+const IC_SELECT = 1030;
+const IC_BYTE = 1031;
+const IC_FORGET = 1032;
+
+fn ic_get(at:i64)->i64 { return pattern(IC_READ,at); }
+fn ic_set(at:i64,v:i64)->i64 {
+    _ = put(C_IC_WORD,v);
+    if pattern(IC_WRITE,at) != 1 { _ = put(C_IC_PHASE,0); }
+    return 0;
+}
+fn ic_window(role:i64,from:i64,n:i64)->i64 {
+    _ = put(C_IC_ROLE,role);
+    _ = put(C_IC_FROM,from);
+    return put(C_IC_LENGTH,n);
+}
+fn ic_same(at:i64,role:i64,from:i64,n:i64)->bool {
+    if n == 0 { return true; }
+    _ = ic_window(role,from,n);
+    return pattern(IC_SAME,at) == 1;
+}
+fn ic_copy(at:i64,role:i64)->i64 {
+    let n:i64 = get(role+1);
+    if n == 0 { return at; }
+    _ = ic_window(role,0,n);
+    if pattern(IC_COPY,at) != 1 { _ = put(C_IC_PHASE,0); }
+    return at+n;
+}
+fn ic_digest(role:i64,first:i64)->i64 {
+    _ = ic_window(role,first,get(role+1)-first);
+    return pattern(IC_DIGEST,0);
+}
+fn ic_unit_count()->i64 {
+    if get(C_HOST_KIND) > 0 { return get(C_UNIT_COUNT)+N_HOST_UNITS; }
+    return get(C_UNIT_COUNT);
+}
+// A file boundary and a discarded BOM are part of the key. The joined bytes
+// alone cannot distinguish a newline supplied by the host from a source LF.
+fn ic_boundaries(start:i64,save:bool)->bool {
+    var at:i64 = start;
+    var i:i64 = 1;
+    while i <= get(C_IC_UNITS) {
+        let row:i64 = region_row(Region(A_UNITS,N_UNITS+N_HOST_UNITS,W_UNITS),i-1);
+        if save {
+            _ = ic_set(at,get(row));
+            _ = ic_set(at+8,get(row+1));
+        } else {
+            if ic_get(at) != get(row) || ic_get(at+8) != get(row+1) { return false; }
+        }
+        at = at+16;
+        i = i+1;
+    }
+    return true;
+}
+fn ic_prefix()->i64 {
+    var at:i64 = IC_HEADER;
+    var role:i64 = C_IC_EXE;
+    while role <= C_IC_MANIFEST {
+        at = arena_end(at,get(role+1),1,IC_LIMIT);
+        role = role+2;
+    }
+    return arena_end(at,get(C_IC_UNITS),16,IC_LIMIT);
+}
+fn ic_valid_snapshot()->bool {
+    let n:i64 = get(C_IC_OLD_BYTES);
+    if n < IC_HEADER || n > IC_LIMIT || ic_get(0) != IC_MAGIC || ic_get(8) != n { return false; }
+    let check:i64 = ic_digest(C_IC_OLD,32);
+    return check == ic_get(16) && get(C_IC_SECOND) == ic_get(24);
+}
+fn ic_identity()->bool {
+    if ic_get(32) != IC_VERSION || ic_get(144) != IC_VERIFIER || ic_get(40) != get(C_IC_COMPILER) ||
+       ic_get(48) != get(C_IC_EXE_BYTES) || ic_get(56) != get(C_IC_COMMAND) ||
+       ic_get(64) != get(C_IC_ARGS_BYTES) || ic_get(72) != get(C_IC_MANIFEST_BYTES) ||
+       ic_get(80) != get(C_IC_UNITS) || ic_get(96) != get(C_ELF_MODE) ||
+       ic_get(104) != get(C_HOST_KIND) || ic_get(136) != get(C_GIR_TIMED) ||
+       ic_get(200) != get(C_SYSTEM_TARGET) { return false; }
+    var at:i64 = IC_HEADER;
+    var role:i64 = C_IC_EXE;
+    while role <= C_IC_MANIFEST {
+        if !ic_same(at,role,0,get(role+1)) { return false; }
+        at = at+get(role+1);
+        role = role+2;
+    }
+    return true;
+}
+// A corrupt or incompatible snapshot must not compete with compilation
+// for space. After generation only the current graph and output are needed.
+fn ic_forget()->i64 {
+    _ = put(C_IC_VALID,0);
+    _ = put(C_IC_TABLE,0);
+    _ = put(C_IC_ARTIFACT,0);
+    if get(C_IC_OLD_BYTES) > 0 { _ = pattern(IC_FORGET,0); }
+    return 0;
+}
+fn ic_open()->bool {
+    if ic_check_inputs() { return true; }
+    if get(C_IC_TABLE) == 0 { _ = ic_forget(); }
+    return false;
+}
+fn ic_check_inputs()->bool {
+    if get(C_IC_COMMAND) == 0 || get(C_IC_EXE_BYTES) <= 0 || get(C_IC_ARGS_BYTES) <= 0 ||
+       get(C_IC_OLD_BYTES) < 0 || (get(C_HOST_KIND) > 0 && get(C_IC_MANIFEST_BYTES) == 0) { return false; }
+    _ = put(C_IC_UNITS,ic_unit_count());
+    let prefix:i64 = ic_prefix();
+    if prefix < 0 { return false; }
+    _ = put(C_IC_PREFIX,prefix);
+    _ = put(C_IC_COMPILER,ic_digest(C_IC_EXE,0));
+    if get(C_IC_OLD_BYTES) == 0 { _ = put(C_IC_PHASE,IC_BUILD); return false; }
+    if !ic_valid_snapshot() { return false; }
+    _ = put(C_IC_REPLACE,1);
+    _ = put(C_IC_PHASE,IC_BUILD);
+    if !ic_identity() { return false; }
+    let limit:i64 = get(C_IC_OLD_BYTES);
+    let table:i64 = arena_end(prefix,ic_get(88),1,limit);
+    let artifact:i64 = arena_end(table,ic_get(120),1,limit);
+    let n:i64 = ic_get(128);
+    if n <= 0 || arena_end(artifact,n,1,limit) != limit { return false; }
+    _ = put(C_IC_TABLE,table);
+    _ = put(C_IC_ARTIFACT,artifact);
+    if ic_get(88) != get(C_IC_INPUT_BYTES) ||
+       !ic_boundaries(prefix-16*get(C_IC_UNITS),false) ||
+       !ic_same(prefix,C_IC_INPUT,0,get(C_IC_INPUT_BYTES)) { return false; }
+    // Same compiler (including verifier), options, all sources and complete
+    // artifact under the same snapshot integrity check. No relink required.
+    _ = ic_window(C_IC_OLD,artifact,n);
+    if pattern(IC_SELECT,0) != 1 { return false; }
+    _ = put(C_IC_PHASE,IC_HIT);
+    return true;
+}
+fn ic_finish()->i64 {
+    _ = ic_forget();
+    let table:i64 = arena_end(get(C_IC_PREFIX),get(C_IC_INPUT_BYTES),1,IC_LIMIT);
+    let artifact:i64 = ic_graph(table,false);
+    if artifact < 0 { return 0; }
+    _ = put(C_IC_METADATA,artifact-table);
+    let out:i64 = get(C_IC_OUTPUT_BYTES);
+    let n:i64 = arena_end(artifact,out,1,IC_LIMIT);
+    if n < 0 || out <= 0 || pattern(IC_RESERVE,n) != 1 { return 0; }
+    _ = ic_set(0,IC_MAGIC);
+    _ = ic_set(8,n);
+    _ = ic_set(32,IC_VERSION);
+    _ = ic_set(40,get(C_IC_COMPILER));
+    _ = ic_set(48,get(C_IC_EXE_BYTES));
+    _ = ic_set(56,get(C_IC_COMMAND));
+    _ = ic_set(64,get(C_IC_ARGS_BYTES));
+    _ = ic_set(72,get(C_IC_MANIFEST_BYTES));
+    _ = ic_set(80,get(C_IC_UNITS));
+    _ = ic_set(88,get(C_IC_INPUT_BYTES));
+    _ = ic_set(96,get(C_ELF_MODE));
+    _ = ic_set(104,get(C_HOST_KIND));
+    _ = ic_set(112,get(C_FUNCTION_COUNT));
+    _ = ic_set(120,get(C_IC_METADATA));
+    _ = ic_set(128,out);
+    _ = ic_set(136,get(C_GIR_TIMED));
+    _ = ic_set(144,IC_VERIFIER);
+    _ = ic_set(152,get(C_IMAGE_LAYOUT));
+    _ = ic_set(160,get(C_HAS_FRAME_STORAGE));
+    _ = ic_set(168,get(C_GRAPH_READY));
+    _ = ic_set(176,get(C_STACK_GUARD));
+    _ = ic_set(184,get(C_REGION_MODE));
+    _ = ic_set(192,get(C_OPTIMIZE_PASS));
+    _ = ic_set(200,get(C_SYSTEM_TARGET));
+    var at:i64 = ic_copy(IC_HEADER,C_IC_EXE);
+    at = ic_copy(at,C_IC_ARGS);
+    at = ic_copy(at,C_IC_MANIFEST);
+    let wrote:bool = ic_boundaries(at,true);
+    if !wrote || ic_copy(get(C_IC_PREFIX),C_IC_INPUT) != table ||
+       ic_graph(table,true) != artifact || ic_copy(artifact,C_IC_OUTPUT) != n { return 0; }
+    let check:i64 = ic_digest(C_IC_NEW,32);
+    _ = ic_set(16,check);
+    _ = ic_set(24,get(C_IC_SECOND));
+    if get(C_IC_PHASE) == IC_FINISH { _ = put(C_IC_PHASE,IC_SAVED); }
+    return 0;
+}

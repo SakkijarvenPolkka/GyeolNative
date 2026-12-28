@@ -1,0 +1,231 @@
+// Optional lowering for checked System V bare-x64 IR. Use the ordinary
+// device emitter for opaque instructions or plans outside this workspace.
+const BX_SPILL = -1;
+const BX_LITERAL = -2;
+const BX_LOCAL = -3;
+const BX_DROP = -4;
+
+fn bx_target()->bool { return get(C_SYSTEM_TARGET) == BARE_X64 && get(C_CALLBACK) == 0; }
+fn bx_active()->bool { return bx_target() && get(C_BX_ACTIVE) == 1; }
+
+// After lowering, the hosted scheduler is idle. Reuse its bounded rows
+// for a per-slot register, score, next definition, loop write mark and compact stack index.
+fn bx_local(slot:i64)->i64 { return frozen(slot); }
+fn bx_callee(i:i64)->i64 {
+    if i == 0 { return 3; }
+    if i == 1 { return 5; }
+    return 10+i;
+}
+fn bx_score(slot:i64,w:i64)->i64 {
+    let a:i64 = bx_local(slot)+1;
+    return put(a,get(a)+w);
+}
+fn bx_allocate(arity:i64,words:i64,leaf:bool)->i64 {
+    var i:i64 = 0;
+    if leaf {
+        while i < arity {
+            _ = put(bx_local(i),sysv_arg(i));
+            i = i+1;
+        }
+    }
+    var used:i64 = 0;
+    while used < 6 {
+        var best:i64 = -1;
+        var score:i64 = 1;
+        i = 0;
+        while i < words {
+            let p:i64 = bx_local(i);
+            if get(p) < 0 && get(p+1) > score { best = i; score = get(p+1); }
+            i = i+1;
+        }
+        if best < 0 { return used; }
+        _ = put(bx_local(best),bx_callee(used));
+        used = used+1;
+    }
+    return used;
+}
+
+fn bx_invariant(v:i64,head:i64)->bool {
+    if v == 0 { return true; }
+    if v <= head { return false; }
+    let p:IRInst = ir_node(v);
+    if p.op == IR_CONST { return true; }
+    if p.op == IR_READ { return get(bx_local(p.data)+3) != head; }
+    return get(ir_value(v)+5) == head;
+}
+// Only total, pure integer expressions may execute on a zero-trip path.
+// Inspect the entire structured loop, including nested assignments.
+// Pinned values use disjoint homes outside the expression spill stack.
+fn bx_motion(loop_id:i64,base:i64)->i64 {
+    let loop:IRInst = ir_node(loop_id);
+    var head:i64 = loop_id;
+    if loop.right == 0 { head = loop.data; }
+    let end:i64 = get(ir_loop_info(loop_id)+4);
+    if head <= 0 || head > loop_id || end <= loop_id || end > get(C_IR_COUNT) { return 0; }
+    var i:i64 = head;
+    while i < end {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_BIND || q.op == IR_STORE { _ = put(bx_local(q.data)+3,head); }
+        if q.op == IR_LOOP && q.right != 0 {
+            _ = put(bx_local(q.data)+3,head);
+            _ = put(bx_local(q.data+1)+3,head);
+        }
+        i = i+1;
+    }
+    i = head+1;
+    while i < end && get(C_BX_MOVED) < 32 {
+        let q:IRInst = ir_node(i);
+        let a:i64 = ir_value(i);
+        if get(a+5) == 0 && ir_arithmetic(q.op) && q.op != IR_DIV && q.op != IR_REM &&
+           bx_invariant(q.left,head) && bx_invariant(q.right,head) {
+            _ = put(a+5,head);
+            _ = put(a+1,base+get(C_BX_MOVED));
+            _ = put(C_BX_MOVED,get(C_BX_MOVED)+1);
+            _ = put(ir_value(head)+6,-end);
+        }
+        i = i+1;
+    }
+    return 0;
+}
+fn bx_expr(op:i64)->bool {
+    return ir_arithmetic(op) || ir_compare(op) || op == IR_NOT || op == IR_CAST ||
+        op == IR_CALL || op == IR_READ || op == IR_CONST || op == IR_RAW_LOAD;
+}
+// No control edge or real instruction is allowed to separate a producer
+// from an accumulator consumer. A call result may also feed an argument.
+fn bx_forward(i:i64,last:i64)->bool {
+    let use:IRInst = ir_node(last);
+    if use.op == IR_LOOP || use.op == IR_HEAD || use.op == IR_ARG || get(ir_value(last)+5) != 0 { return false; }
+    var j:i64 = i+1;
+    while j < last {
+        let loc:i64 = get(ir_value(j)+4);
+        if loc != BX_LITERAL && loc != BX_LOCAL && ir_node(j).op != IR_ARG { return false; }
+        j = j+1;
+    }
+    return true;
+}
+// Value rows +4 = location, +5 = motion owner, +6 = bulk idiom or negative preheader end,
+// +7 = resume PC at IR_HEAD or approved inline site at IR_CALL.
+fn bx_values(n:i64,temps:bool)->i64 {
+    var i:i64 = n;
+    var barrier:i64 = n+1;
+    var free8:i64 = n+1;
+    var free9:i64 = n+1;
+    while i > 0 {
+        let q:IRInst = ir_node(i);
+        let row:i64 = ir_value(i);
+        let last:i64 = ir_info(i).last;
+        if q.op == IR_STORE || q.op == IR_BIND { _ = put(bx_local(q.data)+2,i); }
+        if q.op == IR_LOOP && q.right != 0 {
+            _ = put(bx_local(q.data)+2,i);
+            _ = put(bx_local(q.data+1)+2,i);
+        }
+        if bx_expr(q.op) && get(row+5) == 0 {
+            var loc:i64 = BX_SPILL;
+            if q.op == IR_CONST { loc = BX_LITERAL; }
+            if q.op == IR_READ && last <= get(bx_local(q.data)+2) { loc = BX_LOCAL; }
+            if loc == BX_SPILL {
+                if last == i {
+                    loc = BX_DROP;
+                } else {
+                    if bx_forward(i,last) { loc = 0; }
+                    else {
+                        if temps && last < barrier {
+                            if last <= free8 { loc = 8; free8 = i; }
+                            else { if last <= free9 { loc = 9; free9 = i; } }
+                        }
+                    }
+                }
+            }
+            _ = put(row+4,loc);
+        }
+        if q.op == IR_CALL || q.op == IR_LOOP || q.op == IR_HEAD || q.op == IR_NEXT ||
+           q.op == IR_JMP || q.op == IR_TEST || q.op == IR_BR || q.op == IR_JOIN { barrier = i; }
+        i = i-1;
+    }
+    return 0;
+}
+
+fn bx_plan(arity:i64,words:i64,peak:i64,original:i64)->i64 {
+    let n:i64 = get(C_IR_COUNT);
+    if n >= N_IR_VALUES || words > N_IR_SCHEDULE { return put(C_NATIVE_FRAME,original); }
+    var i:i64 = 0;
+    while i < words {
+        let p:i64 = bx_local(i);
+        _ = put(p,-1);
+        _ = put(p+1,0);
+        _ = put(p+2,n+1);
+        _ = put(p+3,0);
+        i = i+1;
+    }
+    // Charge compact IR nodes against a per-caller expansion budget.
+    // This prevents repeated tiny calls from overflowing K_BODY_BYTES.
+    var budget:i64 = 1024;
+    var leaf:bool = true;
+    var depth:i64 = 0;
+    i = 1;
+    while i <= n {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_ASM { return put(C_NATIVE_FRAME,original); }
+        let row:i64 = ir_value(i);
+        _ = put(row+4,BX_SPILL);
+        _ = put(row+5,0);
+        _ = put(row+6,0);
+        _ = put(row+7,0);
+        if q.op == IR_CALL && bx_can_inline(q.data) {
+            let cost:i64 = get(ir_inline_row(q.data)+2);
+            if cost <= budget { budget = budget-cost; _ = put(row+7,1); }
+        }
+        if q.op == IR_CALL || q.op == IR_DIV || q.op == IR_REM || x64_shift_group(q.op) >= 0 { leaf = false; }
+        if q.op == IR_LOOP {
+            depth = depth+1;
+            let kind:i64 = bx_mem_match(i);
+            if kind != 0 { _ = put(row+6,kind); leaf = false; }
+            if q.right != 0 && get(row+6) == 0 {
+                _ = bx_score(q.data,16);
+                _ = bx_score(q.data+1,8);
+            }
+        }
+        if q.op == IR_NEXT { depth = depth-1; }
+        if q.op == IR_READ || q.op == IR_BIND || q.op == IR_STORE { _ = bx_score(q.data,1+depth*7); }
+        i = i+1;
+    }
+    let saves:i64 = bx_allocate(arity,words,leaf);
+    _ = put(C_BX_SAVES,saves);
+    _ = put(C_BX_MOVED,0);
+    i = 1;
+    while i <= n && get(C_BX_MOVED) < 32 {
+        if ir_node(i).op == IR_LOOP && get(ir_value(i)+6) == 0 { _ = bx_motion(i,words+peak); }
+        i = i+1;
+    }
+    _ = bx_values(n,!leaf || arity <= 4);
+    // A register home needs no reserved stack slot. Compact only the
+    // stable prefix, preserving all overlap relations among spills.
+    var locals:i64 = 0;
+    i = 0;
+    while i < words {
+        let p:i64 = bx_local(i);
+        if get(p) < 0 {
+            _ = put(p+4,locals);
+            locals = locals+1;
+        }
+        i = i+1;
+    }
+    var needed:i64 = locals;
+    i = 1;
+    while i <= n {
+        let row:i64 = ir_value(i);
+        let op:i64 = ir_node(i).op;
+        if get(row+4) == BX_SPILL && (bx_expr(op) || op == IR_JOIN) {
+            let slot:i64 = get(row+1)-words+locals;
+            _ = put(row+1,slot);
+            if slot >= needed { needed = slot+1; }
+        }
+        i = i+1;
+    }
+    // Each callee-save push contributes eight bytes to call alignment.
+    let frame:i64 = native_frame(needed+saves);
+    if frame < saves*8 { return hs_fail(); }
+    _ = put(C_BX_ACTIVE,1);
+    return put(C_NATIVE_FRAME,frame-8*saves);
+}

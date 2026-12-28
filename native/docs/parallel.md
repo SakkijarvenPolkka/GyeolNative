@@ -1,0 +1,68 @@
+# Parallel builds on x64
+
+The Linux and Windows compilers accept a positive decimal job limit immediately after `build` or `build-many`.
+
+```sh
+build/gyeol-linux-x64 build --jobs 4 examples/affine.gy -o result
+build/gyeol-linux-x64 build-many --jobs 2 -o program main.gy helpers.gy
+build/gyeol.exe build --jobs 2 main.gy -o program.exe --target windows-x64
+build/gyeol.exe build-many --jobs 4 -o program main.gy helpers.gy --target linux-x64
+```
+
+Add [`--incremental FILE`](incremental.md) last to combine the two options. A whole-image hit launches no workers.
+
+The default is one. The request must fit in a signed 64-bit integer. The actual worker count also depends on the number of functions, CPU affinity and available memory. The compiler checks resources before each round. A request that admits fewer than two workers takes the ordinary path before launch. Multiple builds have separate budgets. The operating system can impose tighter limits, particularly inside containers or nested Windows jobs.
+
+## What runs in parallel
+
+The coordinator owns input order, declarations, source diagnostics, type checking, contracts, proof, graph discovery, schedule selection and the final link. It partitions an optimized replay into contiguous intervals of function IDs. For each half of the worker ranks it chooses the closest feasible function boundary to the proportional byte extent measured in the preceding pass. Earlier IDs break ties and each range has at least one function. No worker opens a destination or cache file.
+
+The first independent round measures body lengths at an aligned origin. The coordinator uses the ordinary prologue, epilogue, alignment, bounds and unwind code to assign final locations. It never publishes bytes from a provisional address. A checked machine section retains the serial measurement that records its absolute leaf range. Resolution includes both wrapper and leaf.
+
+The resolving round uses the recorded entries and return targets. Each worker checks its final cursor. The coordinator waits for every worker and validates all completion records and byte extents before accepting the ordered results. The same relative branches, placement limits and target encodings apply for every job count. The existing size or expression-depth recovery still handles a typed optimizer rejection. A negative completion must agree with the sizing rejection before any recovery is attempted. Failed or incomplete workers stop the build with S501.
+
+Single-function builds, passes without an independent optimized replay, growing per-function literal pools, UTF-8 cache discovery, foreign import tables, bare targets and compiler rebuilds keep the serial path. Query, proof, header and object commands keep their existing interfaces. A job request does not guarantee a speedup.
+
+## Host isolation
+
+Linux forks after checking the module. Each child owns a copy-on-write arena. A private coordinator plan identifies the exact process to reap. Only output spans, lengths and completion records are shared. A parent-death signal and a parent identity check cancel orphaned work. The memory budget accounts for free RAM, observed peak resident size and shared result space. On Linux with the standard cgroup v2 mount, the compiler also reads CPU, process and memory limits from the visible hierarchy, including its ancestors. It never writes controller settings. Hidden ancestors, custom mounts and concurrent claims can still impose lower limits. In that case a refused launch or failed worker aborts the build.
+
+On Windows, each admitted worker runs a new instance of this compiler. The coordinator obtains the current executable path from Windows. The command line contains a fixed internal operation, a rank and two numeric mapping handles. An explicit handle list limits inheritance to the two anonymous sections. The normal program runner is separate. A worker never opens a source or image by name. It maps a private copy-on-write view of the checked context. It rebinds the input, dense extra pages and sparse directories using their occupancy and the order in which they were frozen. The stack, compiler records and writes to those pages belong to the process. The core uses the same RIP-relative record address as Preview 37, including on the first bootstrap generation. A large resolved range reserves address space up to its measured end and commits only the owned pages.
+
+The coordinator assigns the workers to a private Windows job at creation. Once it records the last process handle and ID, it publishes the worker count in the shared batch header. Workers can prepare their local views during launch. Each waits for the complete count before generating code. A partial launch leaves the batch closed. The only job handle closes on coordinator death, so Windows terminates the remaining workers even during a partial launch. Windows must support process attribute lists with job assignment at creation. A restriction on nested jobs or process creation can prevent launch. The coordinator checks the process exit status, process ID, rank, bounds, completion and any reported compiler rejection before merging in rank order. A failed launch or failed validation cannot enter the linker.
+
+The budget checks allowed processors, physical and commit headroom, peak process commit and available job limits for processes, CPU and memory. It includes the coordinator section even where shared commitments fall outside job counters. The worker estimate includes full copy-on-write charges. An insufficient budget selects ordinary private storage before allocating that section. Admission is conservative and another process can still consume memory after the check.
+
+## Output
+
+A competing destination is preserved. Only one successful writer can publish the same name. The loser receives S503. A complete file can survive interruption after commit. Neither host promises directory durability across a power loss.
+
+The Linux writer pins the destination directory, writes and syncs an anonymous inode and creates the public name in one exclusive link. The filesystem must support `O_TMPFILE` and linking that inode. On older kernels an unprivileged process may need `/proc/self/fd`. An unsupported filesystem can reject a build before publication.
+
+The Windows writer creates an exclusive sibling with a `.tmp` suffix. It requests deletion before writing the payload, flushes the completed file and publishes it by handle with replacement disabled. A kill before the deletion request or between clearing it and the rename can leave an empty or fully written temporary file. A partial write never uses the requested name. The publishing handle shares read access only. Once the rename succeeds, a reader that shares write and delete access can open the complete image before the publisher closes its handle. Other writers and deleters remain excluded until close. The Windows test `python -I -B -S tests/publish_readers.py --compiler build/gyeol.exe` pauses a private compiler copy at the rename and compares it with a no-sharing control.
+
+## Independent checks
+
+`tests/parallel_edits.py --compiler PATH --reference BASELINE --out NEW` generates 500 deterministic edits of a two-file project. It checks the full file from every target, executes host products against independent arithmetic and records every input recipe in the new directory. Use `--cache` to compare incremental and fresh results in the same run. Cache hits must survive a change of job count and rejected edits must preserve the previous snapshot.
+
+Run these commands from `native/` with the released Preview 38 compiler as the reference. The worker checks require at least four allowed CPUs, a matching CPU quota, and enough process slots and memory for up to five workers.
+
+```sh
+python3 -I -B -S tests/parallel_partition.py build/gyeol-linux-x64
+python3 -I -B -S tests/parallel_weights.py build/gyeol-linux-x64
+python3 -I -B -S tests/parallel_linux.py --compiler build/gyeol-linux-x64 --reference /path/to/reference --faults
+```
+
+```powershell
+python -I -B -S tests/parallel_partition.py build/gyeol.exe
+python -I -B -S tests/parallel_weights.py build/gyeol.exe
+python -I -B -S tests/parallel_records.py build/gyeol.exe build/gyeol-seed.exe
+python -I -B -S tests/parallel_windows.py --compiler build/gyeol.exe --reference C:\path\to\reference.exe --faults
+python -I -B -S tests/worker_admission.py --compiler build/gyeol.exe
+```
+
+The optional `tests/parallel_plans.py --compiler PATH --reference BASELINE --out NEW` test builds a private observer. It checks the registered ranges against function positions decoded from the reference PE. It also rejects truncated and misaligned plans.
+
+Both tests compare complete images on both targets, execute native files and compare source diagnostics and verified artifacts. The optional private variants perturb completion order and simulate partial launches and bad results. The interruption tests stop a private compiler during live worker activity and halfway through writing the image. They check both an absent destination and one with existing content. Linux uses SIGKILL and Windows uses process termination. The Windows variants record actual process IDs and completion timestamps, require the first rank to finish last and verify that a terminated coordinator leaves no surviving workers. A separate test interrupts a partial launch. Another lets a Windows worker finish its exact interval, verifies its PID belongs to the fresh test job and terminates it before it can exit successfully. The Linux variant raises a signal at the same boundary. Both must reject the completed bytes. The Windows limits tests exercise a sparse affinity mask, a hard CPU quota, limits on processes and commit, and distinguish an early loader failure from S501.
+
+The Windows runner adds each suspended coordinator to a fresh job, then starts the timed interval for execution. It reports whole launch time and time from resume separately. The kernel peak covers concurrent committed memory charged to that job across all coordinators and descendants. A denied allocation can appear in the counter. Windows can charge shared sections separately. A separate simultaneous trial samples resident working sets and reports the number of distinct observed processes and the maximum polling gap. Short-lived processes can escape sampling, and shared pages can count more than once. Timing trials run without polling. The records test checks every core entry in the PE unwind table against the original record address. Add `--cache` to either host test to include the cached edit and interruption cases.

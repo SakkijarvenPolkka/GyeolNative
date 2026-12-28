@@ -1,0 +1,84 @@
+// Exact, single-effect range loops on raw pointers. Match typed IR and
+// resolved homes, never names. A nonzero result consumes through IR_NEXT.
+// Both range temporaries go out of scope there. No scratch rows needed.
+const BX_MEM_FILL = 1;
+const BX_MEM_COPY = 2;
+
+fn bx_mem_index(id:i64,slot:i64)->bool {
+    let q:IRInst = ir_node(id);
+    return q.op == IR_READ && q.ty == IR_I64 && q.data == slot;
+}
+
+fn bx_mem_match(i:i64)->i64 {
+    if i < 1 || i > get(C_IR_COUNT) { return 0; }
+    let q:IRInst = ir_node(i);
+    if q.op != IR_LOOP || q.left < 1 || q.right <= q.left || q.right >= i { return 0; }
+    let lower:IRInst = ir_node(q.left);
+    if lower.op != IR_CONST || lower.data != 0 || lower.ty != IR_I64 { return 0; }
+    let row:i64 = ir_loop_info(i);
+    let end:i64 = get(row+4);
+    if get(row+2) != 0 || get(row+1) != q.data+1 { return 0; }
+    if (end != i+5 && end != i+7) || end > get(C_IR_COUNT) { return 0; }
+    let next:IRInst = ir_node(end);
+    if next.op != IR_NEXT || next.data != i { return 0; }
+
+    // No extra operations, control edges or live results in the body.
+    let body:i64 = ir_info(i+1).block;
+    var k:i64 = i+1;
+    while k < end {
+        let info:IRInfo = ir_info(k);
+        if info.block != body || info.last >= end { return 0; }
+        k = k+1;
+    }
+    let dst:IRInst = ir_node(i+1);
+    if dst.op != IR_READ || dst.data >= q.data || !raw_type(dst.ty) || dst.ty < RAW_WRITE { return 0; }
+    if !bx_mem_index(i+2,q.data) { return 0; }
+    let store:IRInst = ir_node(end-1);
+    if store.op != IR_RAW_STORE || store.left != i+1 || store.right != i+2 ||
+       store.data != end-2 || store.ty != dst.ty { return 0; }
+
+    let rhs:IRInst = ir_node(i+3);
+    if end == i+5 {
+        // The repeated value must not depend on the induction variable.
+        if rhs.ty != IR_I64 { return 0; }
+        if rhs.op == IR_CONST || (rhs.op == IR_READ && rhs.data < q.data) { return BX_MEM_FILL; }
+        return 0;
+    }
+    // Identical source and destination element widths are mandatory.
+    if rhs.op != IR_READ || rhs.data >= q.data || !raw_type(rhs.ty) ||
+       (rhs.ty & 3) != (dst.ty & 3) || !bx_mem_index(i+4,q.data) { return 0; }
+    let load:IRInst = ir_node(i+5);
+    if load.op != IR_RAW_LOAD || load.left != i+3 || load.right != i+4 ||
+       load.ty != rhs.ty { return 0; }
+    return BX_MEM_COPY;
+}
+
+fn bx_mem_emit(i:i64,kind:i64)->i64 {
+    let dst:IRInst = ir_node(i+1);
+    let rhs:IRInst = ir_node(i+3);
+    let lane:i64 = dst.ty & 3;
+    _ = native_load(ir_node(i).right,1);
+    _ = bx_read_home(dst.data,7);
+    var opcode:i64 = 0xaa;
+    if kind == BX_MEM_COPY {
+        _ = bx_read_home(rhs.data,6);
+        opcode = 0xa4;
+    } else {
+        if rhs.op == IR_CONST { _ = x64_lit(0,rhs.data); }
+        else { _ = bx_read_home(rhs.data,0); }
+    }
+    // Use the exact signed element count. Do not scale RCX into bytes.
+    // Forward REP MOVS has the same ordered overlap semantics as the loop.
+    // A nonpositive count must not touch either user memory range.
+    _ = x64_byte(0xfc);
+    _ = x64_rr(133,1,1);
+    _ = x64_byte(0x7e);
+    var length:i64 = 2;
+    if lane == 1 || lane == 3 { length = 3; }
+    _ = x64_byte(length);
+    _ = x64_byte(0xf3);
+    if lane == 1 { _ = x64_byte(0x66); }
+    if lane == 3 { _ = x64_byte(0x48); }
+    if lane != 0 { opcode = opcode+1; }
+    return x64_byte(opcode);
+}
