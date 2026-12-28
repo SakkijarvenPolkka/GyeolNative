@@ -1,0 +1,1162 @@
+// Offline replay of standalone scalar @spec proofs. No compiler services,
+// external libraries, unsafe operations or execution of supplied bytes.
+// Build with "gyeol build verify_scalar.gy -o build/gyeol-verify".
+// Run "build/gyeol-verify proof.json --object file.o" from the input
+// directory. A trusted G49 v1 statement can also be supplied via --manifest.
+// Success covers only the listed arithmetic in its declared input domain.
+const I64_LOW = -9223372036854775808;
+const I64_HIGH = 9223372036854775807;
+const CASE_LIMIT = 65536;
+const NODE_LIMIT = 256;
+const WORK_LIMIT = 256;
+const LEAF_LIMIT = 65536;
+const REPORT_LIMIT = 4194304;
+const OBJECT_LIMIT = 33554432;
+const MANIFEST_LIMIT = 16777216;
+
+// Only constant diagnostic text and previously checked identifiers reach
+// stdout. A successful document is published only after its last export.
+fn refuse(reason:str, message:str, details:str)->unit {
+    print(str_join("", "{\"ok\":false,\"scope\":\"scalar-arithmetic\",\"reason\":\"",
+                   reason, "\",\"message\":\"", message, "\"", details, "}"));
+    if reason=="unsupported_profile" || reason=="unsupported_formula" ||
+       reason=="unsupported_version" || reason=="spec_budget" || reason=="usage" {
+        exit(2);
+    }
+    exit(1);
+}
+fn field_error(message:str)->unit {
+    refuse("invalid_artifact",message,"");
+}
+fn budget(message:str)->unit {
+    refuse("spec_budget",message,"");
+}
+fn over_limit(message:str, actual:str, limit:i64, where:str)->unit {
+    refuse("spec_budget",message,
+           str_join("",where,",\"actual\":",actual,",\"limit\":",int_text(limit)));
+}
+fn context(name:str)->str {
+    return str_join("",",\"symbol\":\"",name,"\"");
+}
+fn pos_error(reason:str, message:str, at:i64)->unit {
+    if reason=="invalid_formula" || reason=="unsupported_formula" {
+        refuse(reason,message,str_concat(",\"formulaOffset\":",int_text(at)));
+    }
+    refuse(reason,message,str_concat(",\"byteOffset\":",int_text(at)));
+}
+fn at_char(s:str, i:i64)->i64 {
+    if i<0 || i>=byte_len(s) { return -1; }
+    return codepoint_at(s,i);
+}
+fn digit(c:i64)->bool { return c>='0' && c<='9'; }
+fn letter(c:i64)->bool {
+    return (c>='A' && c<='Z') || (c>='a' && c<='z');
+}
+fn hex_digit(c:i64)->i64 {
+    if digit(c) { return c-'0'; }
+    if c>='a' && c<='f' { return c-'a'+10; }
+    if c>='A' && c<='F' { return c-'A'+10; }
+    return -1;
+}
+fn hexadecimal(value:i64, digits:i64)->str {
+    builder text;
+    for i in 0..digits {
+        let part=(value >>> ((digits-i-1)*4)) & 15;
+        append(text,char_text(codepoint_at("0123456789abcdef",part)));
+    }
+    return finish(text);
+}
+
+// File digests in the G49 companion cover every input byte, with no
+// reformatting. SHA-256 uses 32-bit words in zero-extended i64 slots.
+const K256 = [
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+];
+const WORD32 = 0xffffffff;
+fn rotr32(x:i64, count:i64)->i64 {
+    return (x >>> count) | ((x << (32-count)) & WORD32);
+}
+fn file_digest(raw:[]u8)->str {
+    let n=array_len(raw);
+    let blocks=(n+72)/64;
+    var state=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+               0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    var w=[0;64];
+    for block in 0..blocks {
+        for i in 0..16 {
+            let p=block*64+i*4;
+            var word=0;
+            for j in p..(p+4) {
+                word=word << 8;
+                if j<n { word=word | raw[j]; }
+                else if j==n { word=word | 128; }
+                else if j>=blocks*64-8 {
+                    word=word | (((n*8) >>> ((blocks*64-j-1)*8)) & 255);
+                }
+            }
+            w[i]=word;
+        }
+        for i in 16..64 {
+            let a=w[i-15];
+            let b=w[i-2];
+            let s0=rotr32(a,7) ^ rotr32(a,18) ^ (a >>> 3);
+            let s1=rotr32(b,17) ^ rotr32(b,19) ^ (b >>> 10);
+            w[i]=(w[i-16]+s0+w[i-7]+s1) & WORD32;
+        }
+        var a=state[0]; var b=state[1]; var c=state[2]; var d=state[3];
+        var e=state[4]; var f=state[5]; var g=state[6]; var h=state[7];
+        for i in 0..64 {
+            let sigma1=rotr32(e,6) ^ rotr32(e,11) ^ rotr32(e,25);
+            let choose=(e & f) ^ (~e & g);
+            let t1=h+sigma1+choose+K256[i]+w[i];
+            let sigma0=rotr32(a,2) ^ rotr32(a,13) ^ rotr32(a,22);
+            let t2=sigma0+((a & b) ^ (a & c) ^ (b & c));
+            h=g; g=f; f=e; e=(d+t1) & WORD32;
+            d=c; c=b; b=a; a=(t1+t2) & WORD32;
+        }
+        let update=[a,b,c,d,e,f,g,h];
+        for i in 0..8 { state[i]=(state[i]+update[i]) & WORD32; }
+    }
+    builder result;
+    for i in 0..8 { append(result,hexadecimal(state[i],8)); }
+    return finish(result);
+}
+
+// A flat, pre-order JSON tree. Each node owns [index, past) and records
+// the exact integer or decoded ASCII text. A syntax-only JSON validator
+// cannot check duplicate decoded names or preserve typed scalar claims.
+const OBJECT = 1;
+const ARRAY = 2;
+const STRING = 3;
+const NUMBER = 4;
+const OTHER = 5;
+struct Json { key:str, kind:i64, text:str, value:i64, past:i64 }
+struct Text { text:str, next:i64 }
+struct Number { value:i64, next:i64 }
+
+fn json_error(p:i64)->unit {
+    pos_error("invalid_json","Expected strict scalar proof JSON.",p);
+}
+fn spaces(s:str, start:i64)->i64 {
+    var p=start;
+    while p<byte_len(s) {
+        let c=codepoint_at(s,p);
+        if c!=32 && c!=9 && c!=10 && c!=13 { break; }
+        p=p+1;
+    }
+    return p;
+}
+fn quoted(s:str, start:i64)->Text {
+    if at_char(s,start)!='"' { json_error(start); }
+    var p=start+1;
+    var first=p;
+    builder b;
+    while p<byte_len(s) {
+        let c=codepoint_at(s,p);
+        if c=='"' {
+            if first==start+1 { return Text(str_slice(s,first,p),p+1); }
+            append(b,str_slice(s,first,p));
+            return Text(finish(b),p+1);
+        }
+        if c<32 { json_error(p); }
+        if c!='\\' { p=p+1; continue; }
+        append(b,str_slice(s,first,p));
+        p=p+1;
+        let esc=at_char(s,p);
+        var ch=esc;
+        if esc=='u' {
+            ch=0;
+            for i in 0..4 {
+                p=p+1;
+                let v=hex_digit(at_char(s,p));
+                if v<0 { json_error(p); }
+                ch=ch*16+v;
+            }
+            if ch>127 { json_error(p-3); }
+        } else if esc=='n' { ch=10; }
+        else if esc=='r' { ch=13; }
+        else if esc=='t' { ch=9; }
+        else if esc=='b' { ch=8; }
+        else if esc=='f' { ch=12; }
+        else if esc!='"' && esc!='\\' && esc!='/' { json_error(p); }
+        append(b,char_text(ch));
+        p=p+1;
+        first=p;
+    }
+    json_error(p);
+    return Text("",p);
+}
+
+// Keep the accumulator non-positive to admit the least signed integer.
+// Formula tokens permit leading zeroes and hexadecimal, JSON numbers do not.
+fn signed_literal(s:str, start:i64, formula:bool)->Number {
+    var p=start;
+    let negative=at_char(s,p)=='-';
+    if negative { p=p+1; }
+    var base=10;
+    if at_char(s,p)=='0' {
+        if formula && at_char(s,p+1)=='x' { base=16; p=p+2; }
+        else if !formula && digit(at_char(s,p+1)) { json_error(p+1); }
+    }
+    var low=-9223372036854775807;
+    if negative { low=I64_LOW; }
+    let threshold=low/base;
+    let last=threshold*base-low;
+    let first=p;
+    var value=0;
+    while p<byte_len(s) {
+        let d=hex_digit(codepoint_at(s,p));
+        if d<0 || d>=base { break; }
+        if value<threshold || (value==threshold && d>last) {
+            if !formula { json_error(p); }
+            pos_error("invalid_formula","Literal exceeds signed i64.",p);
+        }
+        value=value*base-d;
+        p=p+1;
+    }
+    if p==first {
+        if !formula { json_error(p); }
+        pos_error("invalid_formula","Expected a literal.",p);
+    }
+    if negative { return Number(value,p); }
+    return Number(-value,p);
+}
+
+fn json_value(s:str, start:i64, key:str, depth:i64, doc:mut vec[Json])->i64 {
+    let index=vec_len(doc);
+    if index>=32768 { budget("Too many JSON values."); }
+    let c=at_char(s,start);
+    if c=='{' || c=='[' {
+        if depth>=8 { json_error(start); }
+        var close=']';
+        var kind=ARRAY;
+        if c=='{' { close='}'; kind=OBJECT; }
+        vec_push(doc,Json(key,kind,"",0,index+1));
+        var p=spaces(s,start+1);
+        var count=0;
+        map names:str,bool;
+        while at_char(s,p)!=close {
+            if count>0 {
+                if at_char(s,p)!=',' { json_error(p); }
+                p=spaces(s,p+1);
+            }
+            var name="";
+            if kind==OBJECT {
+                let member=quoted(s,p);
+                name=member.text;
+                if map_has(names,name) { json_error(p); }
+                names[name]=true;
+                p=spaces(s,member.next);
+                if at_char(s,p)!=':' { json_error(p); }
+                p=spaces(s,p+1);
+            }
+            p=spaces(s,json_value(s,p,name,depth+1,doc));
+            count=count+1;
+        }
+        let past=vec_len(doc);
+        doc[index]=Json(key,kind,"",count,past);
+        return p+1;
+    }
+    if c=='"' {
+        let value=quoted(s,start);
+        vec_push(doc,Json(key,STRING,value.text,0,index+1));
+        return value.next;
+    }
+    if c=='-' || digit(c) {
+        let n=signed_literal(s,start,false);
+        vec_push(doc,Json(key,NUMBER,"",n.value,index+1));
+        return n.next;
+    }
+    var length=4;
+    if c=='f' { length=5; }
+    if start+length>byte_len(s) { json_error(start); }
+    let literal=str_slice(s,start,start+length);
+    if literal!="true" && literal!="false" && literal!="null" { json_error(start); }
+    vec_push(doc,Json(key,OTHER,literal,0,index+1));
+    return start+length;
+}
+fn read_json(data:[]u8, limit:i64, doc:mut vec[Json])->unit {
+    if array_len(data)>limit { budget("JSON file exceeds the local read limit."); }
+    // Every defined v1 token and supported scalar report string is ASCII.
+    for i in 0..array_len(data) { if data[i]>127 { json_error(i); } }
+    let s=bytes_text(data);
+    let end=json_value(s,spaces(s,0),"",0,doc);
+    let rest=spaces(s,end);
+    if rest!=byte_len(s) { json_error(rest); }
+}
+fn find(doc:vec[Json], index:i64, key:str)->i64 {
+    let end=doc[index].past;
+    var i=index+1;
+    while i<end {
+        let item=doc[i];
+        if item.key==key { return i; }
+        i=item.past;
+    }
+    return -1;
+}
+fn field(doc:vec[Json], index:i64, key:str, kind:i64)->i64 {
+    let i=find(doc,index,key);
+    if i<0 || doc[i].kind!=kind { field_error("Missing or mistyped field."); }
+    return i;
+}
+fn number(doc:vec[Json], index:i64, key:str)->i64 {
+    return doc[field(doc,index,key,NUMBER)].value;
+}
+fn text(doc:vec[Json], index:i64, key:str)->str {
+    return doc[field(doc,index,key,STRING)].text;
+}
+fn shape(doc:vec[Json], index:i64, size:i64)->unit {
+    if doc[index].kind!=OBJECT || doc[index].value!=size {
+        field_error("Missing or unexpected fields.");
+    }
+}
+
+// Shared storage with separate operator alphabets. Slots 0..2 are inputs.
+// A small literal n uses the reference -1-n. Every wide literal consumes
+// a slot. Equality of two reference operations never implies equality to
+// the expression recovered from the inline bytes.
+const UNDEFINED = -65537;
+const ADD = 64;
+const SUB = 65;
+const MUL = 66;
+const DIV = 67;
+const MINIMUM = 68;
+const MAXIMUM = 69;
+const MOD = 70;
+const BAND = 71;
+const BOR = 72;
+const BXOR = 73;
+struct Node { op:i64, left:i64, right:i64, value:i64, live:bool }
+struct Term { word:i64, extra:i64 }
+struct Expr { root:i64, next:i64 }
+
+fn emit_node(nodes:mut vec[Node], node:Node)->i64 {
+    let slot=vec_len(nodes);
+    if slot>=NODE_LIMIT {
+        over_limit("Too many scalar expression nodes.",int_text(slot+1),NODE_LIMIT,"");
+    }
+    vec_push(nodes,node);
+    return slot;
+}
+fn literal(nodes:mut vec[Node], value:i64)->i64 {
+    if value>=0 && value<65536 { return -1-value; }
+    return emit_node(nodes,Node(0,0,0,value,false));
+}
+fn operation(nodes:mut vec[Node], op:i64, a:i64, b:i64)->i64 {
+    for i in 3..vec_len(nodes) {
+        let node=nodes[i];
+        if node.op==op && node.left==a && node.right==b { return i; }
+    }
+    return emit_node(nodes,Node(op,a,b,0,false));
+}
+fn operator_name(op:i64)->str {
+    let names=["add","sub","mul","div","min","max","mod","band","bor","bxor"];
+    return names[op-ADD];
+}
+fn token_op(name:str)->i64 {
+    for op in ADD..(BXOR+1) { if operator_name(op)==name { return op; } }
+    return 0;
+}
+fn record(terms:mut vec[Term], word:i64, extra:i64)->unit {
+    if vec_len(terms)>=32 { budget("More than 32 formula terms."); }
+    vec_push(terms,Term(word,extra));
+}
+fn punctuation(s:str, p:i64, expected:i64)->unit {
+    if at_char(s,p)!=expected {
+        pos_error("invalid_formula","Expected operator punctuation.",p);
+    }
+}
+fn expression(s:str, start:i64, arity:i64, depth:i64,
+              nodes:mut vec[Node], terms:mut vec[Term])->Expr {
+    if depth>12 { budget("Formula depth exceeds 12."); }
+    let first=at_char(s,start);
+    if first=='-' || digit(first) {
+        let n=signed_literal(s,start,true);
+        let slot=literal(nodes,n.value);
+        if slot<0 { record(terms,n.value,0); }
+        else { record(terms,65536,n.value); }
+        return Expr(slot,n.next);
+    }
+    if first<'a' || first>'z' {
+        pos_error("invalid_formula","Expected a prefix formula term.",start);
+    }
+    var p=start+1;
+    while p<byte_len(s) {
+        let ch=codepoint_at(s,p);
+        if (ch<'a' || ch>'z') && !digit(ch) && ch!='_' { break; }
+        p=p+1;
+    }
+    let name=str_slice(s,start,p);
+    if name=="x0" || name=="x1" || name=="x2" {
+        let axis=codepoint_at(name,1)-'0';
+        if axis>=arity { pos_error("invalid_formula","Undeclared input.",start); }
+        record(terms,-1-axis,0);
+        return Expr(axis,p);
+    }
+    let op=token_op(name);
+    if op==0 { pos_error("unsupported_formula","Unknown scalar operator or input.",start); }
+    punctuation(s,p,'(');
+    let a=expression(s,p+1,arity,depth+1,nodes,terms);
+    punctuation(s,a.next,',');
+    let b=expression(s,a.next+1,arity,depth+1,nodes,terms);
+    punctuation(s,b.next,')');
+    record(terms,-op,0);
+    return Expr(operation(nodes,op,a.root,b.root),b.next+1);
+}
+fn formula(s:str, arity:i64, nodes:mut vec[Node], terms:mut vec[Term])->i64 {
+    let result=expression(s,0,arity,0,nodes,terms);
+    if result.next!=byte_len(s) {
+        pos_error("invalid_formula","Trailing formula text.",result.next);
+    }
+    return result.root;
+}
+
+// Read the register arithmetic vocabulary directly. No producer-provided
+// trace, arithmetic verdict or stored operation count is used for replay.
+const WORD_ADD = 1;
+const WORD_SUB = 2;
+const WORD_MUL = 3;
+const WORD_AND = 4;
+const WORD_OR = 5;
+const WORD_XOR = 6;
+const SELECT_LESS = 7;
+const SELECT_GREATER = 8;
+const CONSTANT = 9;
+const MOVE = 10;
+const COMPARE = 11;
+struct Encoding { op:i64, dst:i64, src:i64, next:i64 }
+fn leaf_error(start:i64, message:str)->unit {
+    pos_error("invalid_leaf",message,start);
+}
+fn read_word(code:[]u8, p:i64, width:i64)->i64 {
+    if p+width>array_len(code) { leaf_error(p,"Truncated arithmetic literal."); }
+    var result=0;
+    for i in 0..width { result=result | (code[p+i] << (8*i)); }
+    if width==4 { return (result << 32) >> 32; }
+    return result;
+}
+fn register(r:i64)->bool {
+    return r==0 || r==2 || r==6 || r==7 || r==8 || r==9;
+}
+fn encoding(code:[]u8, start:i64)->Encoding {
+    if start+3>array_len(code) { leaf_error(start,"Incomplete arithmetic encoding."); }
+    let prefix=code[start];
+    if prefix!=0x48 && prefix!=0x49 && prefix!=0x4c && prefix!=0x4d {
+        leaf_error(start,"Unsupported scalar arithmetic prefix.");
+    }
+    let high=8*(prefix & 1);
+    let opcode=code[start+1];
+    if opcode>=0xb8 && opcode<=0xbf {
+        if (prefix & 4)!=0 { leaf_error(start,"Invalid literal prefix."); }
+        return Encoding(CONSTANT,high+opcode-0xb8,read_word(code,start+2,8),start+10);
+    }
+    var p=start+2;
+    if opcode==15 {
+        p=p+1;
+        if p>=array_len(code) { leaf_error(start,"Incomplete arithmetic operands."); }
+    }
+    let pair=code[p];
+    if pair<192 { leaf_error(start,"Expected two register operands."); }
+    let reg=2*(prefix & 4)+((pair >> 3) & 7);
+    let rm=high+(pair & 7);
+    if opcode==0xc7 {
+        if reg!=0 { leaf_error(start,"Invalid signed literal."); }
+        return Encoding(CONSTANT,rm,read_word(code,p+1,4),p+5);
+    }
+    if opcode==15 {
+        let ext=code[p-1];
+        if ext==0xaf { return Encoding(WORD_MUL,reg,rm,p+1); }
+        if ext==0x4c { return Encoding(SELECT_LESS,reg,rm,p+1); }
+        if ext==0x4f { return Encoding(SELECT_GREATER,reg,rm,p+1); }
+    }
+    if opcode==0x89 { return Encoding(MOVE,rm,reg,p+1); }
+    if opcode==0x01 { return Encoding(WORD_ADD,rm,reg,p+1); }
+    if opcode==0x29 { return Encoding(WORD_SUB,rm,reg,p+1); }
+    if opcode==0x21 { return Encoding(WORD_AND,rm,reg,p+1); }
+    if opcode==0x09 { return Encoding(WORD_OR,rm,reg,p+1); }
+    if opcode==0x31 { return Encoding(WORD_XOR,rm,reg,p+1); }
+    if opcode==0x39 { return Encoding(COMPARE,rm,reg,p+1); }
+    leaf_error(start,"Unsupported scalar arithmetic operation.");
+    return Encoding(0,0,0,0);
+}
+fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->i64 {
+    var regs=[UNDEFINED;10];
+    regs[7]=0;
+    if arity>=2 { regs[6]=1; }
+    if arity==3 { regs[2]=2; }
+    var p=0;
+    while p<array_len(code) {
+        if code[p]==0xc3 {
+            if p+1!=array_len(code) || regs[0]==UNDEFINED {
+                leaf_error(p,"Expected one final defined scalar result.");
+            }
+            return regs[0];
+        }
+        let start=p;
+        let instruction=encoding(code,p);
+        p=instruction.next;
+        let dst=instruction.dst;
+        let src=instruction.src;
+        var op=instruction.op;
+        if !register(dst) { leaf_error(start,"Unsupported destination."); }
+        if op==CONSTANT { regs[dst]=literal(nodes,src); continue; }
+        if !register(src) || regs[src]==UNDEFINED { leaf_error(start,"Undefined operand."); }
+        if op==MOVE { regs[dst]=regs[src]; continue; }
+        if regs[dst]==UNDEFINED { leaf_error(start,"Undefined left operand."); }
+        if op==SELECT_LESS || op==SELECT_GREATER { leaf_error(start,"Unpaired selection."); }
+        if op==COMPARE {
+            let select=encoding(code,p);
+            if (select.op!=SELECT_LESS && select.op!=SELECT_GREATER) ||
+               select.dst!=dst || select.src!=src {
+                leaf_error(start,"Expected a matching signed selection.");
+            }
+            op=select.op;
+            p=select.next;
+        }
+        regs[dst]=operation(nodes,op,regs[dst],regs[src]);
+    }
+    leaf_error(p,"Missing scalar result.");
+    return UNDEFINED;
+}
+
+// Signed reference intermediates have to exist in i64. Test inequalities
+// before evaluation. In particular, abs(I64_LOW) cannot be formed in i64.
+fn defined(op:i64, a:i64, b:i64)->bool {
+    if op==ADD {
+        if b>0 { return a<=I64_HIGH-b; }
+        if b<0 { return a>=I64_LOW-b; }
+    } else if op==SUB {
+        if b>0 { return a>=I64_LOW+b; }
+        if b<0 { return a<=I64_HIGH+b; }
+    } else if op==MUL {
+        if a>0 && b>0 { return a<=I64_HIGH/b; }
+        if a<0 && b>0 { return a>=I64_LOW/b; }
+        if a>0 && b<0 { return b>=I64_LOW/a; }
+        if a<0 && b<0 { return a>=I64_HIGH/b; }
+    } else if op==DIV {
+        return b!=0 && (a!=I64_LOW || b!=-1);
+    } else if op==MOD { return b!=0; }
+    return true;
+}
+fn reference(op:i64, a:i64, b:i64)->i64 {
+    if op==ADD { return a+b; }
+    if op==SUB { return a-b; }
+    if op==MUL { return a*b; }
+    if op==DIV { return a/b; }
+    if op==MOD {
+        if b==-1 { return 0; }
+        return a%b;
+    }
+    if op==MINIMUM { return min(a,b); }
+    if op==MAXIMUM { return max(a,b); }
+    if op==BAND { return a & b; }
+    if op==BOR { return a | b; }
+    if op==BXOR { return a ^ b; }
+    field_error("Unknown reference operator.");
+    return 0;
+}
+fn implementation(op:i64, a:i64, b:i64)->i64 {
+    // The implementation's addition, subtraction and multiplication
+    // keep their low 64 bits, including on overflowing intermediates.
+    if op==WORD_ADD { return a+b; }
+    if op==WORD_SUB { return a-b; }
+    if op==WORD_MUL { return a*b; }
+    if op==WORD_AND { return a & b; }
+    if op==WORD_OR { return a | b; }
+    if op==WORD_XOR { return a ^ b; }
+    if op==SELECT_LESS {
+        if a<b { return b; }
+        return a;
+    }
+    if op==SELECT_GREATER {
+        if a>b { return b; }
+        return a;
+    }
+    field_error("Unknown implementation operator.");
+    return 0;
+}
+struct Axis { low:i64, high:i64 }
+struct Step { dest:i64, op:i64, left:i64, right:i64 }
+struct Bound { low:i64, high:i64, d0:i64, d1:i64, d2:i64 }
+fn schedule(nodes:mut vec[Node], ref:i64, body:i64, plan:mut vec[Step])->unit {
+    if ref>=3 { nodes[ref].live=true; }
+    if body>=3 { nodes[body].live=true; }
+    var i=vec_len(nodes);
+    while i>3 {
+        i=i-1;
+        let node=nodes[i];
+        if node.live && node.op!=0 {
+            if node.left>=3 { nodes[node.left].live=true; }
+            if node.right>=3 { nodes[node.right].live=true; }
+        }
+    }
+    for j in 3..vec_len(nodes) {
+        let node=nodes[j];
+        if node.live && node.op!=0 {
+            vec_push(plan,Step(j,node.op,node.left,node.right));
+        }
+    }
+}
+fn bound_at(bounds:vec[Bound], id:i64)->Bound {
+    if id<0 { return Bound(-1-id,-1-id,0,0,0); }
+    return bounds[id];
+}
+fn degree(op:i64, a:i64, b:i64)->i64 {
+    // A saturated degree still requires a full sweep of any shorter axis.
+    if op==MUL || op==WORD_MUL { return min(CASE_LIMIT,a+b); }
+    return max(a,b);
+}
+fn combine(op:i64, a:Bound, b:Bound, where:str)->Bound {
+    var lo=I64_HIGH;
+    var hi=I64_LOW;
+    if op==ADD || op==SUB || op==MUL {
+        let left=[a.low,a.high];
+        let right=[b.low,b.high];
+        for i in 0..2 {
+            for j in 0..2 {
+                if !defined(op,left[i],right[j]) {
+                    refuse("spec_path","Reference interval may exceed signed i64.",
+                           str_join("",where,",\"operation\":\"",operator_name(op),"\""));
+                }
+                let v=reference(op,left[i],right[j]);
+                lo=min(lo,v);
+                hi=max(hi,v);
+            }
+        }
+    } else if op!=WORD_ADD && op!=WORD_SUB && op!=WORD_MUL {
+        refuse("spec_path","Polynomial claims allow only add, sub and mul.",where);
+    }
+    return Bound(lo,hi,degree(op,a.d0,b.d0),degree(op,a.d1,b.d1),degree(op,a.d2,b.d2));
+}
+fn polynomial(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64, where:str)->[i64;3] {
+    vec bounds:Bound;
+    for i in 0..3 {
+        var lo=0; var hi=0;
+        if i<vec_len(ranges) { lo=ranges[i].low; hi=ranges[i].high; }
+        var d=[0;3];
+        d[i]=1;
+        vec_push(bounds,Bound(lo,hi,d[0],d[1],d[2]));
+    }
+    for i in 3..vec_len(nodes) {
+        let node=nodes[i];
+        if node.op==0 { vec_push(bounds,Bound(node.value,node.value,0,0,0)); }
+        else {
+            let a=bound_at(bounds,node.left);
+            let b=bound_at(bounds,node.right);
+            vec_push(bounds,combine(node.op,a,b,where));
+        }
+    }
+    let x=bound_at(bounds,ref);
+    let y=bound_at(bounds,body);
+    // Consecutive agreement through degree d determines the remaining
+    // values by finite differences in Z/(2^64), separately on each axis.
+    return [max(x.d0,y.d0)+1,max(x.d1,y.d1)+1,max(x.d2,y.d2)+1];
+}
+// Only the refusal diagnostic needs to print products larger than i64.
+// Seven base-10^9 digits hold every possible count through 2^192. Read
+// each unsigned width one byte at a time. Zero denotes a full 2^64 axis.
+fn count_text(widths:[i64;3])->str {
+    var parts=[0;7];
+    parts[0]=1;
+    for axis in 0..3 {
+        let prior=parts;
+        parts=[0;7];
+        for i in 0..9 {
+            var octet=0;
+            if i==0 {
+                if widths[axis]==0 { octet=1; }
+            } else { octet=(widths[axis] >>> (8*(8-i))) & 255; }
+            var carry=0;
+            for j in 0..7 {
+                let n=parts[j]*256+prior[j]*octet+carry;
+                parts[j]=n%1000000000;
+                carry=n/1000000000;
+            }
+        }
+    }
+    builder result;
+    var started=false;
+    for k in 0..7 {
+        let v=parts[6-k];
+        if !started && v==0 { continue; }
+        let part=int_text(v);
+        if started { append(result,str_slice("000000000",byte_len(part),9)); }
+        append(result,part);
+        started=true;
+    }
+    return finish(result);
+}
+fn coverage(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64,
+            poly:bool, where:str)->[i64;3] {
+    var widths=[1;3];
+    if poly { widths=polynomial(nodes,ranges,ref,body,where); }
+    for i in 0..vec_len(ranges) {
+        // The inclusive width is an unsigned bit pattern. Non-positive
+        // signed patterns represent widths of 2^63 through 2^64.
+        let width=ranges[i].high-ranges[i].low+1;
+        if !poly || (width>0 && width<widths[i]) { widths[i]=width; }
+    }
+    var count=1;
+    for i in 0..3 {
+        if widths[i]<=0 || widths[i]>CASE_LIMIT/count {
+            over_limit("Coverage exceeds 65536 cases.",count_text(widths),CASE_LIMIT,where);
+        }
+        count=count*widths[i];
+    }
+    return widths;
+}
+fn tuple_json(v:[i64;3], arity:i64)->str {
+    builder b;
+    append(b,"[");
+    for i in 0..arity {
+        if i!=0 { append(b,","); }
+        append(b,int_text(v[i]));
+    }
+    append(b,"]");
+    return finish(b);
+}
+fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:[i64;3],
+          ref:i64, body:i64, where:str)->unit {
+    var values=[0;256];
+    for i in 3..vec_len(nodes) { values[i]=nodes[i].value; }
+    let arity=vec_len(ranges);
+    let cases=widths[0]*widths[1]*widths[2];
+    for k in 0..cases {
+        var q=k;
+        for i in 0..arity {
+            values[i]=ranges[i].low+q%widths[i];
+            q=q/widths[i];
+        }
+        for i in 0..vec_len(plan) {
+            let step=plan[i];
+            var a=-1-step.left;
+            var b=-1-step.right;
+            if step.left>=0 { a=values[step.left]; }
+            if step.right>=0 { b=values[step.right]; }
+            if step.op>=ADD {
+                if !defined(step.op,a,b) {
+                    let inputs=tuple_json([values[0],values[1],values[2]],arity);
+                    var message="Reference overflow.";
+                    if (step.op==DIV || step.op==MOD) && b==0 { message="Zero divisor."; }
+                    refuse("spec_domain",message,
+                           str_join("",where,",\"inputs\":",inputs,",\"operation\":\"",
+                                    operator_name(step.op),"\""));
+                }
+                values[step.dest]=reference(step.op,a,b);
+            } else {
+                values[step.dest]=implementation(step.op,a,b);
+            }
+        }
+        var expected=-1-ref;
+        var actual=-1-body;
+        if ref>=0 { expected=values[ref]; }
+        if body>=0 { actual=values[body]; }
+        if expected!=actual {
+            let inputs=tuple_json([values[0],values[1],values[2]],arity);
+            refuse("spec_mismatch","The scalar results differ.",
+                   str_join("",where,",\"inputs\":",inputs,",\"expected\":",int_text(expected),
+                            ",\"actual\":",int_text(actual)));
+        }
+    }
+}
+
+// The standalone v1 link spelling binds the parsed declaration in postfix
+// order and the original arithmetic bytes separately. It is a consistency
+// check. Provenance and the intended claim must be supplied independently.
+const FNV_OFFSET = -3750763034362895579;
+const FNV_PRIME = 1099511628211;
+fn word_hash(seed:i64, value:i64)->i64 {
+    var h=seed;
+    for i in 0..8 { h=(h ^ ((value >>> (8*i)) & 255))*FNV_PRIME; }
+    return h;
+}
+fn signature(abi:str, arity:i64)->str {
+    return str_join("","gyeol_v1_",abi,str_slice("iiii",0,arity+1),"_");
+}
+fn binding(prefix:str, name:str, ranges:vec[Axis], poly:bool,
+           terms:vec[Term], code:[]u8)->str {
+    let defaults=[512,65536,I64_HIGH,65536,0,0,0,0];
+    var h=FNV_OFFSET;
+    for i in 0..8 { h=word_hash(h,defaults[i]); }
+    h=word_hash(h,(1 << vec_len(ranges))-1);
+    for i in 0..vec_len(ranges) {
+        h=word_hash(word_hash(h,ranges[i].low),ranges[i].high);
+    }
+    var flag=0;
+    if poly { flag=1; }
+    h=word_hash(word_hash(word_hash(h,5),flag),vec_len(terms));
+    for i in 0..vec_len(terms) {
+        let term=terms[i];
+        h=word_hash(h,term.word);
+        if term.word==65536 { h=word_hash(h,term.extra); }
+    }
+    var body=FNV_OFFSET;
+    for i in 0..array_len(code) { body=(body ^ code[i])*FNV_PRIME; }
+    return str_join("",prefix,hexadecimal(h,16),"_",hexadecimal(body,16),"_",name);
+}
+fn starts(s:str, prefix:str)->bool {
+    return byte_len(s)>=byte_len(prefix) && str_slice(s,0,byte_len(prefix))==prefix;
+}
+fn identifier(name:str)->bool {
+    if !letter(at_char(name,0)) || starts(name,"gyeol_") { return false; }
+    for i in 1..byte_len(name) {
+        let c=codepoint_at(name,i);
+        if c=='_' {
+            if codepoint_at(name,i-1)=='_' { return false; }
+        } else if !digit(c) && !letter(c) { return false; }
+    }
+    return true;
+}
+fn compare_links(obj:[]u8, links:vec[str])->unit {
+    // Find all NUL-terminated names in one reverse pass. Hashes only
+    // select candidates. Every successful match compares the full bytes.
+    map head:i64,i64;
+    var next=[0;256];
+    var found=[false;256];
+    var missing=vec_len(links);
+    for i in 0..missing {
+        let name=links[i];
+        var j=byte_len(name);
+        var h=FNV_OFFSET;
+        while j>0 {
+            j=j-1;
+            h=(h ^ codepoint_at(name,j))*FNV_PRIME;
+        }
+        next[i]=map_get_or(head,h,-1);
+        head[h]=i;
+    }
+    var p=array_len(obj);
+    var end=-1;
+    var hash=FNV_OFFSET;
+    while p>0 && missing>0 {
+        p=p-1;
+        let b=obj[p];
+        if b==0 { end=p; hash=FNV_OFFSET; continue; }
+        if end<0 { continue; }
+        hash=(hash ^ b)*FNV_PRIME;
+        if b!='g' { continue; }
+        var i=map_get_or(head,hash,-1);
+        while i>=0 {
+            let name=links[i];
+            if !found[i] && byte_len(name)==end-p {
+                var j=0;
+                while p+j<end && obj[p+j]==codepoint_at(name,j) { j=j+1; }
+                if p+j==end { found[i]=true; missing=missing-1; }
+            }
+            i=next[i];
+        }
+    }
+    if missing!=0 {
+        for i in 0..vec_len(links) {
+            if !found[i] {
+                refuse("object_mismatch","The arithmetic identifier is absent.",
+                       str_concat(",\"exportIndex\":",int_text(i)));
+            }
+        }
+    }
+}
+fn unhex(s:str, code:[]mut u8)->unit {
+    for i in 0..array_len(code) {
+        let x=codepoint_at(s,2*i);
+        let y=codepoint_at(s,2*i+1);
+        let a=hex_digit(x);
+        let b=hex_digit(y);
+        if a<0 || b<0 || (x>='A' && x<='F') || (y>='A' && y<='F') {
+            leaf_error(i,"Expected lowercase hexadecimal.");
+        }
+        code[i]=16*a+b;
+    }
+}
+fn has(doc:vec[Json], i:i64, key:str, kind:i64)->bool {
+    let p=find(doc,i,key);
+    return p>=0 && doc[p].kind==kind;
+}
+fn header(doc:vec[Json])->str {
+    if doc[0].kind!=OBJECT { field_error("Expected a scalar proof object."); }
+    if find(doc,0,"schema")>=0 || find(doc,0,"version")>=0 {
+        refuse("unsupported_version","Pass the raw proof first and any v1 manifest separately.","");
+    }
+    let format=text(doc,0,"format");
+    let abi=text(doc,0,"abi");
+    if format=="ELF64" && abi=="sysv-amd64" {
+        shape(doc,0,4);
+        return "s";
+    }
+    if format=="COFF" && abi=="ms-x64" && text(doc,0,"scope")=="verified-leaf" {
+        shape(doc,0,5);
+        return "w";
+    }
+    refuse("unsupported_profile","Unrecognized scalar proof envelope.","");
+    return "";
+}
+fn intervals(doc:vec[Json], row:i64, ranges:mut vec[Axis])->unit {
+    let list=field(doc,row,"inputRanges",ARRAY);
+    let count=doc[list].value;
+    if count<1 || count>3 { refuse("invalid_range","Expected one to three input ranges.",""); }
+    var p=list+1;
+    for i in 0..count {
+        shape(doc,p,4);
+        if !has(doc,p,"argument",NUMBER) || !has(doc,p,"min",NUMBER) ||
+           !has(doc,p,"max",NUMBER) || number(doc,p,"argument")!=i ||
+           number(doc,p,"min")>number(doc,p,"max") || text(doc,p,"check")!="GYEOL_DEBUG header" {
+            refuse("invalid_range","Expected ordered inclusive i64 input ranges.",
+                   str_concat(",\"argument\":",int_text(i)));
+        }
+        vec_push(ranges,Axis(number(doc,p,"min"),number(doc,p,"max")));
+        p=doc[p].past;
+    }
+}
+struct Claim { name:str, link:str, method:str, result:str, cases:i64, grid:i64 }
+fn claim(doc:vec[Json], row:i64, ranges:mut vec[Axis])->Claim {
+    let name=text(doc,row,"symbol");
+    if !identifier(name) { field_error("Expected an ASCII scalar export name."); }
+    let method=text(doc,row,"arithmetic");
+    let spec=find(doc,row,"spec");
+    if (method!="exhaustive" && method!="polynomial") || spec<0 ||
+       doc[spec].kind!=OBJECT || !has(doc,spec,"result",STRING) ||
+       !has(doc,spec,"evidence",STRING) || text(doc,spec,"evidence")!="decoded-x86-64" ||
+       !has(doc,spec,"domain",STRING) || text(doc,spec,"domain")!="inputRanges" {
+        refuse("unsupported_profile","Expected a supported scalar claim.",context(name));
+    }
+    intervals(doc,row,ranges);
+    var grid=-1;
+    if method=="polynomial" {
+        shape(doc,spec,5);
+        grid=field(doc,spec,"grid",ARRAY);
+        if doc[grid].value!=vec_len(ranges) {
+            refuse("evidence_mismatch","Incorrect grid dimensionality.",context(name));
+        }
+        for i in 0..vec_len(ranges) {
+            let width=doc[grid+1+i];
+            if width.kind!=NUMBER || width.value<1 {
+                refuse("evidence_mismatch","Expected positive integer grid widths.",context(name));
+            }
+        }
+    } else { shape(doc,spec,4); }
+    if !has(doc,spec,"cases",NUMBER) {
+        refuse("evidence_mismatch","Expected an integer case count.",context(name));
+    }
+    return Claim(name,text(doc,row,"linkSymbol"),method,text(doc,spec,"result"),
+                 number(doc,spec,"cases"),grid);
+}
+
+// Optional closed G49 companion. Require both exact digests, the complete
+// ordered projection and independent arithmetic replay of the raw proof.
+fn different()->unit {
+    refuse("manifest_mismatch","The manifest and supplied artifacts disagree.","");
+}
+fn companion(doc:vec[Json], manifest:vec[Json], proof_hash:str, object_hash:str)->i64 {
+    if !has(manifest,0,"schema",STRING) || !has(manifest,0,"version",NUMBER) ||
+       text(manifest,0,"schema")!="gyeol.scalar-proof" || number(manifest,0,"version")!=1 {
+        refuse("unsupported_version","Expected the gyeol.scalar-proof v1 manifest.","");
+    }
+    shape(manifest,0,8);
+    if text(manifest,0,"format")!=text(doc,0,"format") ||
+       text(manifest,0,"abi")!=text(doc,0,"abi") ||
+       number(manifest,0,"objectBytes")!=number(doc,0,"objectBytes") ||
+       text(manifest,0,"proofSha256")!=proof_hash ||
+       text(manifest,0,"objectSha256")!=object_hash { different(); }
+    let exports=field(manifest,0,"exports",ARRAY);
+    let reported=field(doc,0,"exports",ARRAY);
+    if manifest[exports].value!=doc[reported].value { different(); }
+    return exports+1;
+}
+fn same_claim(doc:vec[Json], raw:Claim, ranges:vec[Axis],
+              manifest:vec[Json], row:i64)->unit {
+    shape(manifest,row,5);
+    vec axes:Axis;
+    let wanted=claim(manifest,row,axes);
+    if wanted.name!=raw.name || wanted.link!=raw.link || wanted.method!=raw.method ||
+       wanted.result!=raw.result || wanted.cases!=raw.cases ||
+       vec_len(axes)!=vec_len(ranges) { different(); }
+    for i in 0..vec_len(ranges) {
+        if axes[i].low!=ranges[i].low || axes[i].high!=ranges[i].high { different(); }
+        if raw.grid>=0 && doc[raw.grid+1+i].value!=manifest[wanted.grid+1+i].value { different(); }
+    }
+}
+
+struct Progress { past:i64, work:i64, verdict:str }
+fn report_key(key:str)->bool {
+    // This is a wire vocabulary only. Values other than scope and bytes
+    // remain opaque and are never evidence for an arithmetic verdict.
+    return key=="scope" || key=="bytes" || key=="instructions" ||
+           key=="stackBytes" || key=="branches" || key=="heapAllocations" ||
+           key=="calls" || key=="spills" || key=="simdInstructions";
+}
+fn standalone(doc:vec[Json], row:i64, abi:str)->i64 {
+    // The Windows-only envelope metadata and the producer's descriptive
+    // measurements are opaque. Extra contractual obligations cannot be
+    // reconstructed as a standalone @spec declaration.
+    if abi=="w" {
+        shape(doc,row,11);
+        if find(doc,row,"entryOffset")<0 || find(doc,row,"adapterBytes")<0 {
+            field_error("Missing target metadata.");
+        }
+    } else { shape(doc,row,9); }
+    if find(doc,row,"performance")<0 { field_error("Missing report metadata."); }
+    let proof=field(doc,row,"proof",OBJECT);
+    if text(doc,proof,"scope")!="function" { field_error("Expected a function report."); }
+    var p=proof+1;
+    while p<doc[proof].past {
+        if !report_key(doc[p].key) {
+            refuse("unsupported_profile","Only standalone scalar @spec is supported.","");
+        }
+        p=doc[p].past;
+    }
+    return number(doc,proof,"bytes");
+}
+fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[Axis],
+             object:[]u8, compare:bool, previous:Progress)->Progress {
+    let where=str_join("",context(item.name),",\"exportIndex\":",int_text(index));
+    let arity=vec_len(ranges);
+    let prefix=signature(abi,arity);
+    if !starts(item.link,prefix) {
+        refuse("binding_mismatch","Expected a v1 i64 identifier with this arity.",where);
+    }
+    let size=standalone(doc,row,abi);
+    if !has(doc,row,"hex",STRING) { leaf_error(0,"Expected hexadecimal arithmetic bytes."); }
+    let hex=text(doc,row,"hex");
+    if byte_len(hex)==0 || byte_len(hex)>2*LEAF_LIMIT || byte_len(hex)%2!=0 {
+        leaf_error(0,"Invalid arithmetic byte count.");
+    }
+    let offset=number(doc,row,"offset");
+    if size!=byte_len(hex)/2 || offset<previous.past || offset>number(doc,0,"objectBytes")-size {
+        field_error("Invalid or overlapping byte interval.");
+    }
+    let code=bytes(size);
+    unhex(hex,code);
+    if compare {
+        for i in 0..size {
+            if object[offset+i]!=code[i] {
+                refuse("object_mismatch","The supplied byte interval differs.",where);
+            }
+        }
+    }
+    vec nodes:Node;
+    vec terms:Term;
+    vec plan:Step;
+    for i in 0..3 { vec_push(nodes,Node(0,0,0,0,false)); }
+    let ref=formula(item.result,arity,nodes,terms);
+    let body=decode(code,arity,nodes);
+    schedule(nodes,ref,body,plan);
+    let poly=item.method=="polynomial";
+    let widths=coverage(nodes,ranges,ref,body,poly,where);
+    let cases=widths[0]*widths[1]*widths[2];
+    if cases!=item.cases {
+        refuse("evidence_mismatch","Incorrect case count.",
+               str_join("",where,",\"expected\":",int_text(cases)));
+    }
+    var grid="";
+    if poly {
+        let expected=tuple_json(widths,arity);
+        for i in 0..arity {
+            if doc[item.grid+1+i].value!=widths[i] {
+                refuse("evidence_mismatch","Incorrect polynomial grid.",
+                       str_join("",where,",\"expected\":",expected));
+            }
+        }
+        grid=str_concat(",\"grid\":",expected);
+    }
+    let work=previous.work+((2+vec_len(plan))*cases+CASE_LIMIT-1)/CASE_LIMIT;
+    if work>WORK_LIMIT { over_limit("Module work limit exceeded.",int_text(work),WORK_LIMIT,where); }
+    replay(nodes,plan,ranges,widths,ref,body,where);
+    if binding(prefix,item.name,ranges,poly,terms,code)!=item.link {
+        refuse("binding_mismatch","The declaration or byte checksum differs.",where);
+    }
+    let verdict=str_join("","{\"symbol\":\"",item.name,"\",\"arithmetic\":\"",item.method,
+                         "\",\"cases\":",int_text(cases),grid,"}");
+    return Progress(offset+size,work,verdict);
+}
+fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str)->unit {
+    vec doc:Json;
+    read_json(raw,REPORT_LIMIT,doc);
+    let abi=header(doc);
+    let size=number(doc,0,"objectBytes");
+    if size<1 || size>OBJECT_LIMIT { field_error("Invalid or excessive object size."); }
+    if compare && size!=array_len(object) { refuse("object_mismatch","Object length differs.",""); }
+    let list=field(doc,0,"exports",ARRAY);
+    let count=doc[list].value;
+    if count<1 { field_error("No exports to verify."); }
+    if count>WORK_LIMIT { over_limit("Too many exports.",int_text(count),WORK_LIMIT,""); }
+    let proof_hash=file_digest(raw);
+    var object_hash="";
+    var binding_info=",\"objectCompared\":false";
+    if compare {
+        object_hash=file_digest(object);
+        binding_info=str_join("",",\"objectCompared\":true,\"objectSha256\":\"",object_hash,"\"");
+    }
+    vec manifest:Json;
+    var wanted=0;
+    var compared="false";
+    if manifest_path!="" {
+        let companion_bytes=read_bytes(manifest_path);
+        read_json(companion_bytes,MANIFEST_LIMIT,manifest);
+        wanted=companion(doc,manifest,proof_hash,object_hash);
+        compared="true";
+    }
+    map seen:str,bool;
+    vec links:str;
+    builder results;
+    var previous=Progress(0,0,"");
+    var row=list+1;
+    for index in 0..count {
+        vec ranges:Axis;
+        let item=claim(doc,row,ranges);
+        if map_has(seen,item.name) { field_error("Duplicate scalar export."); }
+        seen[item.name]=true;
+        if wanted>0 {
+            same_claim(doc,item,ranges,manifest,wanted);
+            wanted=manifest[wanted].past;
+        }
+        previous=check_one(doc,row,index,abi,item,ranges,object,compare,previous);
+        if compare { vec_push(links,item.link); }
+        if index!=0 { append(results,","); }
+        append(results,previous.verdict);
+        row=doc[row].past;
+    }
+    if compare { compare_links(object,links); }
+    print(str_join("","{\"ok\":true,\"scope\":\"scalar-arithmetic\",\"proofSha256\":\"",
+                   proof_hash,"\"",binding_info,",\"manifestCompared\":",compared,
+                   ",\"exports\":[",finish(results),"]}"));
+}
+fn usage()->unit {
+    refuse("usage","gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]]","");
+}
+fn main()->unit {
+    let argc=arg_count();
+    if argc==1 && arg_text(0)=="--help" {
+        print("gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]]");
+        print("Replay standalone scalar arithmetic. Supply relative paths below this directory.");
+        return;
+    }
+    if argc!=1 && argc!=3 && argc!=5 { usage(); }
+    if arg_text(0)=="" || starts(arg_text(0),"--") { usage(); }
+    var object_path="";
+    var manifest_path="";
+    var i=1;
+    while i<argc {
+        let key=arg_text(i);
+        let value=arg_text(i+1);
+        if value=="" || starts(value,"--") { usage(); }
+        if key=="--object" && object_path=="" { object_path=value; }
+        else if key=="--manifest" && manifest_path=="" { manifest_path=value; }
+        else { usage(); }
+        i=i+2;
+    }
+    if manifest_path!="" && object_path=="" { usage(); }
+    let raw=read_bytes(arg_text(0));
+    if object_path=="" {
+        let empty=bytes(0);
+        verify(raw,empty,false,"");
+        return;
+    }
+    let object=read_bytes(object_path);
+    verify(raw,object,true,manifest_path);
+}

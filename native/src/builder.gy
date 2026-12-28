@@ -14,7 +14,7 @@ fn service_invoke(id:i64, name:i64)->i64 {
 fn start_builder(name:i64)->i64 {
     if get(C_IMAGE_LAYOUT) == 0 { return -594; }
     if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
-    let out:i64 = reserve_array(4, name);
+    let out:i64 = reserve_array(OWNER_WORDS-1, name);
     if out < 0 { return out; }
     _ = x64_frame(out);
     _ = x64_movabs(0,0);
@@ -37,16 +37,18 @@ fn owner_shape(ty:i64,site:i64,parameter:bool)->i64 {
     }
     let start:i64 = here();
     var key:i64 = 1;
+    if owner_syntax(start) { return fail_at(334,start); }
     var element:i64 = type_name();
     if element < 0 { return element; }
     if ty == K_MAP {
         if element != 1 && element != 3 { return fail_at(336,start); }
         key = element;
         if !take(44) { return syntax_help(201,here(),607); }
+        if owner_syntax(here()) { return fail_at(334,here()); }
         element = type_name();
         if element < 0 { return element; }
     }
-    if byte_slice(element) { return fail_at(334,site); }
+    if byte_slice(element) || owning_record(element) { return fail_at(334,site); }
     if parameter && !take(93) { return missing(); }
     _ = put(auxiliary(site),key);
     _ = put(auxiliary(site+1),element);
@@ -55,6 +57,7 @@ fn owner_shape(ty:i64,site:i64,parameter:bool)->i64 {
 
 fn owner_access(slot:i64,ty:i64,site:i64,write:bool)->i64 {
     let at:i64 = owner_row(slot);
+    _ = put(at+3,0);
     if collection_owner(ty) {
         _ = put(at,get(auxiliary(site)));
         _ = put(at+1,get(auxiliary(site+1)));

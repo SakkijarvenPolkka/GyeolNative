@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview38-main, preview39-main]
+    branches: [native-next, preview38-main, preview39-main, preview40-main]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,7 +54,7 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Recheck Previews 37 and 38 and bootstrap Preview 39 from both Linux issuers
+      - name: Recheck Previews 37 through 39 and bootstrap Preview 40 from both Linux issuers
         shell: bash
         run: |
           set -euo pipefail
@@ -133,7 +133,23 @@ jobs:
           (cd "$source38" && rebuild_hosts "$out/issuer" "$out/issuer-seed" "$t/p38")
           cmp "$t/p38/full2" "$source38/build/gyeol-linux-x64"
           cmp "$t/p38/seed2" "$source38/build/gyeol-seed-linux-x64"
-          rebuild_hosts "$source38/build/gyeol-linux-x64" "$source38/build/gyeol-seed-linux-x64" "$t"
+          rel=Gyeol-0.2.0-preview.39-dev-linux-x64
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/$rel.zip" -o "$t/p39.zip"
+          echo 'c4b4f3173aa4f164c42e80c4e500ec62f410fbec2aa942d3dd0f112f63a9b7b5  '"$t/p39.zip" | sha256sum --check
+          unzip -q "$t/p39.zip" -d "$t"
+          source39="$t/$rel/native"
+          echo '8013cb8e517920c1d79e2805041bcec3abfa7397d0f77260361a14b46cc84fec  '"$source39/build/gyeol-linux-x64" | sha256sum --check
+          echo 'dfe88f5a2516abdd24a1a8500707ee31c8bbf84e9536afc46cdac4ba3e0d21ca  '"$source39/build/gyeol-seed-linux-x64" | sha256sum --check
+          chmod u+x "$source39/build/gyeol-linux-x64" "$source39/build/gyeol-seed-linux-x64"
+          mkdir "$t/p39"
+          (cd "$source39" && rebuild_hosts "$source38/build/gyeol-linux-x64" "$source38/build/gyeol-seed-linux-x64" "$t/p39")
+          cmp "$t/p39/full1" "$t/p39/full2"
+          cmp "$t/p39/seed1" "$t/p39/seed2"
+          cmp "$t/p39/full1" "$source39/build/gyeol-linux-x64"
+          cmp "$t/p39/seed1" "$source39/build/gyeol-seed-linux-x64"
+          install -m 755 "$source39/build/gyeol-linux-x64" build/p39
+          rebuild_hosts "$source39/build/gyeol-linux-x64" "$source39/build/gyeol-seed-linux-x64" "$t"
           cmp "$t/full1" "$t/full2"
           cmp "$t/seed1" "$t/seed2"
           install -m 755 "$t/full2" build/gyeol-linux-x64
@@ -149,6 +165,7 @@ jobs:
           python3 -I -B -S tests/build_integrity.py --profile cache
           python3 -I -B -S tests/incremental_policy.py --compiler build/gyeol-linux-x64 --out build/layout-transitions
           python3 -I -B -S tests/cache_limits_linux.py
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p39
           python3 -I -B -S tests/parallel_partition.py build/gyeol-linux-x64
           python3 -I -B -S tests/parallel_weights.py build/gyeol-linux-x64
           python3 -I -B -S tests/parallel_edits.py --compiler build/gyeol-linux-x64 --reference build/p38 --out build/parallel-edits --cache --steps 500
@@ -345,7 +362,23 @@ jobs:
           try { Test-WindowsRebuild $issuer $history38 } finally { Pop-Location }
           Confirm-FileHash "$history38/gyeol.exe" (Get-FileHash "$current/gyeol.exe").Hash
           Confirm-FileHash "$history38/gyeol-seed.exe" (Get-FileHash "$current/gyeol-seed.exe").Hash
-          Test-WindowsRebuild $current (Join-Path (Get-Location) 'build')
+          $rel = 'Gyeol-0.2.0-preview.39-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'p39.zip'
+          curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
+          Confirm-FileHash $archive 'c652dbc8bf724057283da388d0aae230f9e10e723ea79e643732561a9268ee0c'
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $source39 = Join-Path $env:RUNNER_TEMP "$rel/native"
+          $p39 = Join-Path $source39 'build'
+          Confirm-FileHash "$p39/gyeol.exe" '56f924b94109ffd03b28106aa21624bdf6e622c5514fb7038854b4f11ed8cf24'
+          Confirm-FileHash "$p39/gyeol-seed.exe" 'e4cb050e1091333f22d169128f87a1052543456d9b3a48f00520e6db6a47e36f'
+          $history39 = Join-Path $env:RUNNER_TEMP 'recheck39'
+          Push-Location -LiteralPath $source39
+          try { Test-WindowsRebuild $current $history39 } finally { Pop-Location }
+          Confirm-FileHash "$history39/gyeol.exe" (Get-FileHash "$p39/gyeol.exe").Hash
+          Confirm-FileHash "$history39/gyeol-seed.exe" (Get-FileHash "$p39/gyeol-seed.exe").Hash
+          Test-WindowsRebuild $p39 (Join-Path (Get-Location) 'build')
+          Copy-Item "$p39/gyeol.exe" build/p39.exe
           Copy-Item "$current/gyeol.exe" build/p38.exe
           Copy-Item "$old/gyeol.exe" build/previous.exe
           Copy-Item "$legacy/gyeol.exe" build/legacy.exe
@@ -357,6 +390,7 @@ jobs:
           python -I -B -S tests/worker_admission.py --compiler build/gyeol.exe
           python -I -B -S tests/build_integrity.py --profile combined
           python -I -B -S tests/incremental_policy.py --compiler build/gyeol.exe --out build/layout-transitions
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p39.exe
           python -I -B -S tests/parallel_partition.py build/gyeol.exe
           python -I -B -S tests/parallel_weights.py build/gyeol.exe
           python -I -B -S tests/parallel_edits.py --compiler build/gyeol.exe --reference build/p38.exe --out build/parallel-edits --cache --steps 500

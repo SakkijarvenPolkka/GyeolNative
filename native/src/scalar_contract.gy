@@ -118,6 +118,219 @@ fn sc_test(row:i64,index:i64)->i64 {
     return sc_bound(7,get(row+OBJ_RANGE_HIGH+index)-low);
 }
 
+// Capture only total i64 expressions, even in an arm which is never taken.
+// Stop above comparison precedence for the two operands of a condition.
+fn sc_value(minimum:i64,level:i64)->i64 {
+    let first:i64 = here();
+    let ty:i64 = expression(minimum,level);
+    if ty < 0 { return ty; }
+    if ty != IR_I64 { return mismatch(first,IR_I64,ty); }
+    if get(C_IR_TRUNCATED) < 0 { return get(C_IR_TRUNCATED); }
+    if get(C_IR_TRUNCATED) != 0 || get(C_IR_LAST) <= 0 { return fail_at(359,first); }
+    return get(C_IR_LAST);
+}
+
+// Count just the leading pairs still open at the comparison. A pair
+// closed earlier belongs to the left operand, as in ((x+1) < y).
+// Scan once, leaving operand parsing and precedence to expression().
+fn sc_groups()->i64 {
+    var p:i64 = here();
+    while tk(p) == 40 { p = p+1; }
+    var groups:i64 = p-here();
+    var depth:i64 = groups;
+    while groups > 0 {
+        let k:i64 = tk(p);
+        if k == 0 || k == 123 || k == 125 || k == 59 { return 0; }
+        if ir_compare(ir_operator(k)) { return groups; }
+        if k == 40 { depth = depth+1; }
+        if k == 41 {
+            depth = depth-1;
+            if depth < groups { groups = depth; }
+        }
+        p = p+1;
+    }
+    return 0;
+}
+
+fn sc_op(op:i64,a:i64,b:i64,t:i64)->i64 {
+    return kg_value(IRInst(op,a,b,0,IR_I64),t);
+}
+fn sc_const(n:i64,t:i64)->i64 {
+    return kg_value(IRInst(IR_CONST,0,0,n,IR_I64),t);
+}
+fn sc_is(id:i64,n:i64)->bool {
+    return get(ir_addr(id)) == IR_CONST && ir_node(id).data == n;
+}
+fn sc_atom_same(a:i64,b:i64)->bool {
+    if a == b { return true; }
+    return get(ir_addr(a)) == IR_CONST && sc_is(b,ir_node(a).data);
+}
+// Match one repeated pure operation before compaction, including
+// x+1 and 1+x. Deeper expressions still use the general selector.
+fn sc_same(a:i64,b:i64)->bool {
+    if sc_atom_same(a,b) { return true; }
+    let x:IRInst = ir_node(a);
+    if !sc_operator(x.op) || get(ir_addr(b)) != x.op { return false; }
+    let y:IRInst = ir_node(b);
+    if x.ty != y.ty || x.data != y.data { return false; }
+    if sc_atom_same(x.left,y.left) && sc_atom_same(x.right,y.right) { return true; }
+    return kg_commutes(x.op) && sc_atom_same(x.left,y.right) && sc_atom_same(x.right,y.left);
+}
+// A true mask has every bit set. Avoid carrying both arms and a delta
+// through a nested guard if one of its arms is itself a constant mask.
+fn sc_choose(mask:i64,on:i64,off:i64,t:i64)->i64 {
+    if mask < 0 { return mask; }
+    if sc_is(off,0) {
+        if sc_is(on,-1) { return mask; }
+        return sc_op(IR_AND,mask,on,t);
+    }
+    if sc_is(on,-1) { return sc_op(IR_OR,mask,off,t); }
+    if sc_is(on,0) || sc_is(off,-1) {
+        let inverse:i64 = sc_op(IR_XOR,mask,sc_const(-1,t),t);
+        if sc_is(off,-1) { return sc_op(IR_OR,inverse,on,t); }
+        return sc_op(IR_AND,inverse,off,t);
+    }
+    let delta:i64 = sc_op(IR_XOR,on,off,t);
+    return sc_op(IR_XOR,off,sc_op(IR_AND,mask,delta,t),t);
+}
+// Reduce a signed comparison to a nonzero test without subtracting the
+// operands. min(a,b) differs from b exactly when a < b. Clamp the XOR
+// to [-1,1] before taking its low bit, including for INT64_MIN.
+fn sc_select(t:i64,left:i64,right:i64,yes:i64,no:i64)->i64 {
+    if yes < 0 { return yes; }
+    if no < 0 { return no; }
+    if sc_same(yes,no) { return yes; }
+    let op:i64 = ir_operator(tk(t));
+    var a:i64 = left;
+    var b:i64 = right;
+    if op == IR_GT || op == IR_LE { a = right; b = left; }
+    var on:i64 = yes;
+    var off:i64 = no;
+    if op == IR_EQ || op == IR_GE || op == IR_LE { on = no; off = yes; }
+    var value:i64 = a;
+    if op != IR_EQ && op != IR_NE {
+        if sc_same(on,a) && sc_same(off,b) { return sc_op(IR_MIN,a,b,t); }
+        if sc_same(on,b) && sc_same(off,a) { return sc_op(IR_MAX,a,b,t); }
+        // The signed zero boundary already gives a one-sided clamp.
+        if sc_is(b,0) {
+            let neg:i64 = sc_op(IR_MAX,sc_op(IR_MIN,a,b,t),sc_const(-1,t),t);
+            return sc_choose(neg,on,off,t);
+        }
+        if sc_is(a,0) {
+            let one:i64 = sc_const(1,t);
+            let pos:i64 = sc_op(IR_MIN,sc_op(IR_MAX,a,b,t),one,t);
+            // pos is 0 or 1. For b <= 0, pos-1 gives the mask directly
+            // without keeping a second inverted mask through nested arms.
+            if op == IR_LE || op == IR_GE {
+                return sc_choose(sc_op(IR_SUB,pos,one,t),yes,no,t);
+            }
+            return sc_choose(sc_op(IR_SUB,a,pos,t),on,off,t);
+        }
+        value = sc_op(IR_MIN,a,b,t);
+    }
+    let diff:i64 = sc_op(IR_XOR,value,b,t);
+    let one:i64 = sc_const(1,t);
+    let ones:i64 = sc_const(-1,t);
+    let sign:i64 = sc_op(IR_MAX,sc_op(IR_MIN,diff,one,t),ones,t);
+    let mask:i64 = sc_op(IR_MUL,sc_op(IR_AND,sign,one,t),ones,t);
+    return sc_choose(mask,on,off,t);
+}
+
+// value == 0 denotes an absent else. Otherwise mask == 0 means the
+// block always returns. A positive mask ID denotes an i64 expression
+// equal to -1 where the block returns and 0 where it falls through.
+// Keep coverage structural, even for conditions that happen to be true
+// throughout the declared box.
+struct SCFlow { value:i64, mask:i64 }
+fn sc_coverage(flow:SCFlow,t:i64)->i64 {
+    if flow.mask != 0 { return flow.mask; }
+    var n:i64 = -1;
+    if flow.value == 0 { n = 0; }
+    return sc_const(n,t);
+}
+
+// Scalar capture never mutates or retires an outer binding. Dropping
+// the arm's locals restores the same environment for its sibling.
+fn sc_arm(row:i64,depth:i64)->SCFlow {
+    if !take(123) { return SCFlow(fail_at(350,here()),0); }
+    let saved:i64 = get(C_ACTIVE_LOCALS);
+    let result:SCFlow = sc_sequence(row,depth);
+    _ = put(C_ACTIVE_LOCALS,saved);
+    if result.value < 0 { return result; }
+    if !take(125) { return SCFlow(fail_at(350,here()),0); }
+    return result;
+}
+fn sc_other(row:i64,depth:i64,tail:bool)->SCFlow {
+    if take(304) {
+        if kind() == 303 { return sc_branch(row,depth,false); }
+        return sc_arm(row,depth);
+    }
+    // Only an unconditionally returning guard can take the remaining
+    // block as its false arm. An else-if shares the outer continuation.
+    if tail && kind() != 125 { return sc_sequence(row,depth); }
+    return SCFlow(0,0);
+}
+fn sc_branch(row:i64,depth:i64,tail:bool)->SCFlow {
+    let site:i64 = here();
+    if get(row+OBJ_MASK) != CONTRACT_SPEC_ONLY || !take(303) { return SCFlow(fail_at(350,site),0); }
+    if polynomial(row) { return SCFlow(syntax_detail(350,site,633),0); }
+    if depth >= 48 { return SCFlow(fail_at(402,site),0); }
+    var groups:i64 = sc_groups();
+    if groups > 64 { return SCFlow(fail_at(402,here()+64),0); }
+    _ = put(C_TOKEN_CURSOR,here()+groups);
+    let minimum:i64 = priority(60)+1;
+    let a:i64 = sc_value(minimum,groups);
+    if a < 0 { return SCFlow(a,0); }
+    let test:i64 = here();
+    if !ir_compare(ir_operator(kind())) { return SCFlow(fail_at(350,test),0); }
+    _ = advance();
+    let b:i64 = sc_value(minimum,groups);
+    if b < 0 { return SCFlow(b,0); }
+    while groups > 0 {
+        if !take(41) { return SCFlow(fail_at(350,here()),0); }
+        groups = groups-1;
+    }
+    let yes:SCFlow = sc_arm(row,depth+1);
+    if yes.value < 0 { return yes; }
+    let no:SCFlow = sc_other(row,depth+1,tail && yes.mask == 0);
+    if no.value < 0 { return no; }
+    var value:i64 = yes.value;
+    if no.value != 0 {
+        value = sc_select(test,a,b,yes.value,no.value);
+        if value < 0 || (yes.mask == 0 && no.mask == 0) { return SCFlow(value,0); }
+    }
+    let mask:i64 = sc_select(test,a,b,sc_coverage(yes,test),sc_coverage(no,test));
+    if mask < 0 { return SCFlow(mask,0); }
+    return SCFlow(value,mask);
+}
+fn sc_sequence(row:i64,depth:i64)->SCFlow {
+    while take(301) {
+        let status:i64 = declaration(0);
+        if status < 0 { return SCFlow(status,0); }
+        if get(C_IR_TRUNCATED) < 0 { return SCFlow(get(C_IR_TRUNCATED),0); }
+    }
+    let site:i64 = here();
+    if depth == 1 { _ = put(kg_state()+KG_RETURN,site); }
+    if take(306) {
+        let result:i64 = sc_value(1,0);
+        if result < 0 { return SCFlow(result,0); }
+        if !take(59) || kind() != 125 { return SCFlow(fail_at(350,here()),0); }
+        return SCFlow(result,0);
+    }
+    let first:SCFlow = sc_branch(row,depth,true);
+    if first.value < 0 || kind() == 125 { return first; }
+    if first.mask == 0 { return SCFlow(fail_at(350,here()),0); }
+    let rest:SCFlow = sc_sequence(row,depth+1);
+    if rest.value < 0 { return rest; }
+    // Earlier returns win. Only paths missing both returns fall through.
+    var value:i64 = first.value;
+    if !sc_same(value,rest.value) { value = sc_choose(first.mask,value,rest.value,site); }
+    if value < 0 || rest.mask == 0 { return SCFlow(value,0); }
+    let mask:i64 = sc_op(IR_OR,first.mask,rest.mask,site);
+    if mask < 0 { return SCFlow(mask,0); }
+    return SCFlow(value,mask);
+}
+
 fn sc_body(id:i64)->i64 {
     let base:i64 = signature(id);
     let row:i64 = obj_meta(id);
@@ -131,23 +344,13 @@ fn sc_body(id:i64)->i64 {
         x = put(ir_local(i),i+1);
         i = i+1;
     }
-    while take(301) {
-        x = declaration(0);
-        if x < 0 { return x; }
-    }
-    let ret:i64 = here();
-    if !take(306) { return fail_at(350,ret); }
-    let ty:i64 = expression(1,0);
-    if ty < 0 { return ty; }
-    if ty != 1 { return mismatch(ret+1,1,ty); }
-    if !take(59) || kind() != 125 { return fail_at(350,here()); }
-    let result:i64 = get(C_IR_LAST);
-    if get(C_IR_TRUNCATED) < 0 { return get(C_IR_TRUNCATED); }
-    if get(C_IR_TRUNCATED) != 0 || result <= 0 { return fail_at(359,ret); }
+    let flow:SCFlow = sc_sequence(row,1);
+    if flow.value < 0 { return flow.value; }
+    if flow.mask != 0 { return fail_at(350,here()); }
+    let ret:i64 = get(kg_state()+KG_RETURN);
     x = put(C_IR_MODE,0);
     x = put(C_BLOCK_DEPTH,0);
-    x = put(kg_state()+KG_RETURN,ret);
-    let live:i64 = kg_compact(result);
+    let live:i64 = kg_compact(flow.value);
     if live < 0 { return live; }
     x = put(row+OBJ_RESULT,ret);
     if get(ir_addr(live)) != IR_ARG { x = put(row+OBJ_RESULT,get(ir_addr(live)+7)); }

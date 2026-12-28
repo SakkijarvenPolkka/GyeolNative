@@ -113,9 +113,11 @@ fn declaration(mutable: i64) -> i64 {
     }
     if !take(1) { return missing(); }
     var ty: i64 = 0;
+    var shape:i64 = 0;
     if take(58) {
-        ty = type_name();
+        ty = owning_name();
         if ty < 0 { return ty; }
+        if collection_owner(ty) { shape = get(auxiliary(here()-1)); }
     }
     if !take(61) { return missing(); }
     let first: i64 = here();
@@ -129,11 +131,22 @@ fn declaration(mutable: i64) -> i64 {
     if ty == 0 { ty = value; }
     if mutable != 0 && word_table(ty) { return syntax_help(304,name,614); }
     if !argument_fits(ty,value) { return mismatch(first, ty, value); }
+    if collection_owner(ty) {
+        shape = fresh_owner(first,ty,shape);
+        if shape < 0 { return shape; }
+    }
     if !take(59) { return syntax_help(201,here(),608); }
     let slot: i64 = bind_local(name,ty,mutable,true);
     if slot < 0 { return slot; }
     _ = ir_bind(slot,name,mutable);
     if ir_capture() { return 0; }
+    // A call has already captured its result in this activation. A record
+    // constructor also builds directly into a private, non-rebindable slot.
+    if owning_result(ty) {
+        if collection_owner(ty) { _ = owner_access(slot,ty,shape,true); }
+        _ = move_word(local_place(slot),0,true);
+        return 0;
+    }
     let saved: i64 = bind_array(slot, ty, name, true);
     _ = put(C_FRESH_STORAGE, 0);
     if saved < 0 { return saved; }
@@ -192,12 +205,11 @@ fn assignment() -> i64 {
         }
         return compound_help(201,name+1,600);
     }
-    if collection_owner(get(binding(slot)+1)) {
+    if collection_owner(get(binding(slot)+1)) || indexed_member(get(binding(slot)+1),name) {
         _ = ir_effect(name);
-        let write:i64 = owner_write(slot,name);
-        if write < 0 { return write; }
         return owner_update(slot,name);
     }
+    if owning_record(get(binding(slot)+1)) && tk(name+1) != 46 { return fail_at(334,name); }
     _ = life_write(slot);
     if raw_type(get(binding(slot)+1)) && tk(name+1) == 91 {
         return raw_store(slot,name,get(binding(slot)+1));
@@ -251,7 +263,7 @@ fn return_value()->i64 {
         if kind() == 125 { return missing(); }
         if want == 0 { return syntax_help(317,first,617); }
         _ = expect_at(first,want);
-        ty = expression(1,0);
+        ty = return_operand(want);
         if ty < 0 { return ty; }
         if byte_slice(ty) || word_table(ty) { return fail_at(334,first); }
     }
@@ -346,7 +358,12 @@ fn block_contents()->i64 {
         }
         if returns == 1 { return fail_at(310, first); }
         returns = statement(tag);
-        if returns < 0 { return returns; }
+        if returns < 0 {
+            if get(C_DIAGNOSTIC_MODE) != 0 && get(C_BLOCK_DEPTH) == 1 && (tag == 301 || tag == 302) {
+                _ = undo_binding_moves(first);
+            }
+            return returns;
+        }
         let next:i64 = here();
         tag = tk(next);
         if returns == 0 && get(C_VIEW_HEAD) != 0 {

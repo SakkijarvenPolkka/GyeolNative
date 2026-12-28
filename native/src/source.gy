@@ -624,6 +624,11 @@ fn occupy(base:i64, count:i64, name:i64, offset:i64, width:i64, site:i64)->i64 {
     return slot;
 }
 
+fn scalar_field_type()->i64 {
+    if kind() != 309 && kind() != 310 && !word_is(here(),12) && !word_is(here(),K_WORD_F64) { return fail_at(328,here()); }
+    return type_name();
+}
+
 fn read_struct_field(base:i64,count:i64,memory:bool)->i64 {
     let field:i64 = here();
     let named:i64 = typed_name();
@@ -640,8 +645,7 @@ fn read_struct_field(base:i64,count:i64,memory:bool)->i64 {
         width = 1 << lane;
         offset = layout_round(get(base+2),width);
     } else {
-        if kind() != 309 && kind() != 310 && !word_is(here(),12) && !word_is(here(),K_WORD_F64) { return fail_at(328,here()); }
-        ty = type_name();
+        ty = value_field_type();
         if ty < 0 { return ty; }
     }
     var at:i64 = field;

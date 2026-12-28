@@ -78,7 +78,7 @@ fn result_name() -> i64 {
         _ = advance();
         return 0;
     }
-    return type_name();
+    return owning_name();
 }
 
 fn read_formals(base:i64,id:i64)->i64 {
@@ -110,6 +110,7 @@ fn read_formals(base:i64,id:i64)->i64 {
             let status:i64 = owner_parameter(base,ty,site,start);
             if status < 0 { return status; }
         } }
+        if owning_record(ty) { return fail_at(334,start); }
         if (flavor == ABI_IMPORT || flavor == ABI_CALLBACK) && !abi_type(ty,flavor) { return fail_at(363,start); }
         if id == 0 && get(C_SYSTEM_TARGET) == 0 {
             if ty != 1 && ty != 3 { return fail_at(308, get(base)); }
@@ -256,6 +257,9 @@ fn collect() -> i64 {
         } else { if contract != 0 { result_type = module_type(contract); }
         else { result_type = result_name(); } }
         if result_type < 0 { return result_type; }
+        if owning_result(result_type) && (flavor != 0 || contract != 0 || get(C_SYSTEM_TARGET) != 0 || get(C_UNSAFE) != 0) {
+            return fail_at(334,name);
+        }
         if flavor != 0 && result_type != 0 && !abi_type(result_type,flavor) { return fail_at(363,here()-1); }
         // A boot stub supplies the stack and calls main without
         // arguments. There is no caller to receive a result.
