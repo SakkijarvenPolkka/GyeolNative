@@ -238,10 +238,28 @@ another binding bypasses those header checks.
 See [affine](../examples/affine.gy) and [signed offset](../examples/signed_offset.gy).
 One to three i64 arguments use RDI, RSI and RDX on System V or RCX,
 RDX and R8 on Windows. Both return an i64 in RAX.
-Use ordinary immutable let bindings and a final return. The supported
-operators are addition, subtraction, multiplication, bitwise AND/OR/XOR,
-unary minus, complement, signed `min` and `max`. A user call, branch, division or unsafe
-operation fails this profile even when its result is unused.
+Use immutable `let` bindings and explicit returns. Supported operators are
+addition, subtraction, multiplication, bitwise AND/OR/XOR, unary minus,
+complement, signed `min` and `max`. User-defined calls, loops, updates,
+division, remainder, shifts and effects fail even in unused expressions.
+
+A standalone exhaustive scalar `@spec` also accepts `if`, `else if`, `else`
+and early returns. See [distance and clipping](../examples/scalar_branches.gy).
+Each condition compares two i64 expressions with one of `==`, `!=`, `<`,
+`<=`, `>` or `>=`. Parentheses may enclose the comparison or either operand.
+Use braces. Each explicit arm must contain at least one return. An arm can
+fall through an inner condition to a later statement. A binding in an arm
+is local to it. The first matching return wins, and every path through the
+function must return. The checker also validates arms outside the declared
+ranges and rejects statements after a complete return.
+
+The compiler converts these decisions to pure integer selections and checks
+the same decoded arithmetic over every input tuple. The reference formula
+stays unchanged. A counterexample can point at the comparison that selects
+the result. A decision chain shares the depth limit of 48 with its function
+body. Complex selections can still exceed the expression or register budget
+and fail with S359 or S325. Keep scalar bodies straight-line when requesting
+`proof: poly` or adding a machine contract.
 
 A scalar reference uses zero-based argument positions. For example,
 this standalone declaration compares an interval width with the
@@ -279,6 +297,16 @@ Each physical instruction counts, including both parts of an extremum,
 guard branches, loop control and RET. The proof field `maxInstructions`
 records a declared limit. In the checked-fields mask its bit is 8
 (counting from zero). The earlier bits keep their meanings.
+
+For an ordinary scalar `@spec` with explicit machine limits, a value
+exactly at the byte or instruction limit is allowed. If either limit is
+exceeded, `S324` reports the total measured count in `contractFailure.actual`
+and the declared allowance in `contractFailure.limit`. If both limits fail,
+`max_bytes` takes priority.
+The diagnostic points to the first instruction that does not fit.
+For example, if a three-byte instruction starts after three bytes and
+the limit is four bytes, `objectOffset` points to that instruction's
+start. The source span still covers the name of the exceeded field.
 
 ## Polynomial scalar proofs
 

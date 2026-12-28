@@ -1,0 +1,39 @@
+// Standalone arithmetic for check, build, proof, header and object.
+@spec { range0:-8 8 result:max(x0,0) }
+fn nonnegative(n:i64)->i64 { return max(n,0); }
+
+@spec { range0:-8 8 range1:-8 8 result:sub(max(x0,x1),min(x0,x1)) }
+fn distance(a:i64,b:i64)->i64 {
+    let d=a-b;
+    return max(d,-d);
+}
+
+@spec { range0:0 65535 range1:0 65535 range2:0 256
+        proof:poly result:add(mul(x0,sub(256,x2)),mul(x1,x2)) }
+fn blend(a:i64,b:i64,w:i64)->i64 { return a*256+(b-a)*w; }
+
+@spec { range0:-9223372036854775808 9223372036854775807 proof:poly result:x0 }
+fn ident(x:i64)->i64 { return x; }
+
+@spec { range0:-9 9 result:add(mul(div(x0,-3),-3),mod(x0,-3)) }
+fn signed_rem(x:i64)->i64 { return x; }
+
+@spec { range0:-9 9 result:bxor(bor(band(x0,0xf),0x10),-3) }
+fn mask(x:i64)->i64 { return ((x&15)|16)^(-3); }
+
+@spec { range0:4294967264 4294967359 result:min(max(x0,4294967296),4294967312) }
+fn clamp_offset(x:i64)->i64 { return min(max(x,4294967296),4294967312); }
+
+@spec { range0:-9223372036854775808 -9223372036854775808 result:mod(x0,-1) }
+fn lowest(x:i64)->i64 { return 0; }
+
+@spec { range0:0 31 range1:0 31 range2:0 63 result:add(mul(x0,x1),x2) }
+fn scale(x:i64,y:i64,z:i64)->i64 { return x*y+z; }
+
+@spec { range0:-3 2 proof:poly result:mul(add(x0,1),add(x0,1)) }
+fn square(x:i64)->i64 { return x*x+x+x+1; }
+
+fn main(n:i64)->i64 {
+    if n < -3 || n>2 { exit(1); }
+    return nonnegative(n)+square(n);
+}

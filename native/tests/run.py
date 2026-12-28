@@ -47,6 +47,8 @@ def main():
         'spec','diagnostics','diagnostic_guidance','assist','review','kernels','kernel_expr',
         'pcm','contracts','exports','identifier_collisions','export_header_names','export_link_guard','coff','coff_formals',
         'unified','contract_flow','contract_error_sites','scalar_contract','arithmetic','spec_mutations','spec_shift_diagnostics','spec_operator_audit','services',
+        'scalar_branches','scalar_replay','scalar_proof_manifest','scalar_budget_diagnostics',
+        'owner_returns_g74','owner_recovery_g74','scalar_owner_builds',
         'binary','reproduction','builders','textindex','residency','scale','pages',
         'records','record_values','struct_layout','layout_error_context','os_layout','language16','scalar_arrays','floats',
         'f64_scalar_codegen','f64_equivalence','f64_rounding_oracle','xmm_loop_residency','f64_scans','practical','ir','loops','state_layout','arena_capacity_g03','branch_links_g03',

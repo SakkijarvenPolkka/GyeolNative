@@ -1,12 +1,12 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.39-dev** · [Changes](docs/changes.md) · [Previous release · Preview 38](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.38-dev) · [MIT](LICENSE)
+**0.2.0-preview.40-dev** · [Changes](docs/changes.md) · [Previous release · Preview 39](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.39-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
-[Preview 39](docs/changes.md) combines opt-in incremental builds and
-parallel code generation. The flat x86-64 target also has a new
-integer code generator. [Build this checkout from Preview 38](docs/selfhost.md#preview-38-to-39).
+[Preview 40](docs/changes.md) adds [conditional scalar returns](examples/scalar_branches.gy)
+and [collection results and members](examples/owner_returns_g74.gy).
+[Rebuild from Preview 39](docs/selfhost.md#preview-39-to-40).
 The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
 128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
 
@@ -203,6 +203,26 @@ The application prints `181`. The ELF object exports `swap_components` without a
 | [Small compiler](examples/contract_compiler.gy) | Translate separate postfix formulas for a reference and a body, mapping diagnostics to original UTF-8 bytes |
 
 An exhaustive result concerns the stated formula and input domain. The machine limits apply to the byte interval named by the report. Neither test predicts runtime or proves that a formula expresses the intended behavior. Unverified arithmetic remains explicitly unverified.
+
+## Replay standalone scalar arithmetic
+
+Build the [checker](verify_scalar.gy) as an ordinary Gyeol program.
+Use relative input paths under the working directory. Create new outputs.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build verify_scalar.gy -o build/gyeol-verify
+"$cc" proof examples/scalar_proof.gy -o build/scalar.json
+"$cc" object examples/scalar_proof.gy -o build/scalar.o
+./build/gyeol-verify build/scalar.json --object build/scalar.o
+~~~
+
+The checker independently computes each exhaustive or polynomial result.
+It reads the indicated bytes and physical symbols without executing the
+object. Omit `--object` for inline evidence only. Add `--manifest FILE`
+with an object to check a separately trusted [v1 companion](docs/scalar-proof-v1.md).
+Neither a digest nor a correct arithmetic result establishes provenance.
+Additional machine obligations remain outside this checker.
 
 ## Compare complete memory loops
 

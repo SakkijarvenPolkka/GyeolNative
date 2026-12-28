@@ -1,7 +1,8 @@
 // Lifetime facts come from resolved operations in the checked pass. The
 // only writeable roots outside a loop are locals that dominate its entry.
 // Reborrowing a mutable owner is a possible write to the caller's root.
-// No owner descriptor can be copied to another binding or returned.
+// A returned owner keeps its region. The caller receives a private
+// descriptor and tracks its payload as a new allocation at the call.
 // Store each loop's proof on its opening brace, unused by calls and strings.
 const REGION_TEXT = 1;
 const REGION_OWNERS = 2;
@@ -125,22 +126,23 @@ fn life_effect(created:i64, slot:i64, kept:i64)->i64 {
     }
     return 0;
 }
+fn life_collection_write(slot:i64,element:i64)->i64 {
+    if get(C_LOOP_DEPTH) == 0 && get(C_REGION_CONDITION) == 0 { return 0; }
+    // String keys are copied on insertion. Only values can retain text.
+    // An inline descriptor has the lifetime of its outer record binding.
+    var keep:i64 = REGION_OWNERS;
+    if carries_text(element) {
+        keep = keep | REGION_TEXT;
+        if get(C_REGION_CONDITION) != 0 { _ = put(C_REGION_CONDITION,3); }
+    }
+    return life_effect(REGION_OWNERS,slot,keep);
+}
 fn life_write(slot:i64)->i64 {
     if get(C_LOOP_DEPTH) == 0 && get(C_REGION_CONDITION) == 0 { return 0; }
     let ty:i64 = get(binding(slot)+1);
     // Even a false final test can publish text through a mutable argument.
-    if get(C_REGION_CONDITION) != 0 && (ty == K_BUILDER ||
-       (collection_owner(ty) && carries_text(owner_types(slot).element))) {
-        _ = put(C_REGION_CONDITION,3);
-    }
-    if collection_owner(ty) {
-        let types:OwnerTypes = owner_types(slot);
-        // String keys are copied once on insertion. Only values can retain
-        // text pointers. A growing outer owner pins its collection arena.
-        var keep:i64 = REGION_OWNERS;
-        if carries_text(types.element) { keep = keep | REGION_TEXT; }
-        return life_effect(REGION_OWNERS,slot,keep);
-    }
+    if get(C_REGION_CONDITION) != 0 && ty == K_BUILDER { _ = put(C_REGION_CONDITION,3); }
+    if collection_owner(ty) { return life_collection_write(slot,owner_types(slot).element); }
     if carries_text(ty) { return life_effect(0,slot,REGION_TEXT); }
     return 0;
 }

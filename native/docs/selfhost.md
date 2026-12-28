@@ -216,9 +216,18 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
+### Preview 39 to 40
+
+Use the procedure below on the Preview 40 sources with a verified
+**Preview 39** platform directory as `old`. Repeat both issuer paths
+through the fourth generation using fresh file names. Compare all four
+products on each path, then compare the optimized compiler from the
+seed route with the full compiler. The seed uses its original scalar
+record syntax to compile the sources of the full compiler.
+
 ### Preview 38 to 39
 
-Run from the new checkout's `native` directory. Set `old` to the absolute
+For the historical Preview 39 transition, run from the checkout's `native` directory. Set `old` to the absolute
 path of the verified Preview 38 platform archive's `native` directory.
 Use a fresh `build` directory. The previous full compiler issues the
 optimized compiler. The previous small seed issues the next small seed.

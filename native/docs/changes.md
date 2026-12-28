@@ -1,4 +1,55 @@
-# Preview 39 · Incremental and parallel builds
+# Preview 40 · Arithmetic replay and collection results
+
+Run from `native/` with a [fresh compiler](selfhost.md#preview-39-to-40)
+and new output names. The examples below use Linux x64. On Windows,
+use `build\gyeol.exe`, append `.exe` to executable names and select
+`--target windows-x64` on both export commands for a COFF object.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build examples/owner_returns_g74.gy -o build/owners
+./build/owners
+"$cc" build examples/scalar_branches.gy -o build/branches
+./build/branches
+"$cc" build verify_scalar.gy -o build/gyeol-verify
+"$cc" proof examples/scalar_branches.gy -o build/branches.json
+"$cc" object examples/scalar_branches.gy -o build/branches.o
+./build/gyeol-verify build/branches.json --object build/branches.o
+~~~
+
+Both examples print `42`. [The index](../examples/owner_returns_g74.gy)
+returns a structure with a vector of rows and a map from names to indices.
+The caller can mutate distinct fields independently. A local constructor
+moves its collection inputs once. Returning a borrowed parameter, copying
+an owner or storing another owner inside a collection is rejected.
+Read the [lifetime rules](memory.md) before retaining large results.
+
+[The branch example](../examples/scalar_branches.gy) computes a distance
+using a comparison and two returns. The reference computes the width of
+an interval using signed extrema. The standalone exhaustive profile checks
+all 65,536 pairs. Change one subtraction to addition to get a counterexample.
+Each condition compares two signed integers. Every path must return.
+Complex expressions can still exceed the available registers (S325).
+Polynomial claims and explicit machine contracts retain the straight-line
+body requirement. A scalar byte budget failure now identifies the first
+instruction crossing the allowance.
+
+The [Gyeol checker](../verify_scalar.gy) independently replays every
+listed scalar claim. With an object it compares the reported code and
+symbol names. A [v1 manifest](scalar-proof-v1.md) also binds the exact
+file hashes and the ordered declarations. Creating a bundle with the
+optional packaging tool alone gives no independent verdict. The checker
+reports unsupported profiles separately from arithmetic disagreement.
+A successful result says nothing about omitted declarations or code
+outside the checked arithmetic. The original proof format is unchanged.
+The arithmetic method in inspect and query now matches the proof.
+
+[Incremental](incremental.md) and [parallel builds](parallel.md) still use
+the ordinary checks. The [combined regression](../tests/scalar_owner_builds.py)
+compares complete images and verifies that rejected edits preserve the last
+valid snapshot. Old snapshots cannot supply proof results to this verifier.
+
+## Preview 39 · Incremental and parallel builds
 
 Both native compilers can reuse work between builds. They can also
 split eligible application code generation across processes. The

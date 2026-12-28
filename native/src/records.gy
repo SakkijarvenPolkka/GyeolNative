@@ -1,10 +1,75 @@
 // Value records use word slots after a length header. Layout-only rows
 // share field names and spans but use byte offsets and a nonzero alignment.
 // The first eight cells hold name token, count, extent, name position,
-// name length, end token, a reserved cell and alignment. Each field triple
+// name length, end token, owner count and alignment. Each field triple
 // holds its token, type and slot. See read_struct in source.gy.
 
+fn owning_record(ty:i64)->bool { return is_record(ty) && get(row(ty)+6) != 0; }
+
+// Predeclare the field without resolving forward record references. Only
+// the full compiler accepts this syntax. The seed keeps scalar fields.
+fn value_field_type()->i64 {
+    if !owner_syntax(here()) { return scalar_field_type(); }
+    let site:i64 = here();
+    let ty:i64 = owner_kind(site);
+    _ = put(C_TOKEN_CURSOR,site+2);
+    var depth:i64 = 1;
+    while depth > 0 {
+        if kind() == 0 || kind() == 123 || kind() == 125 { return missing(); }
+        if kind() == 91 { depth = depth+1; }
+        if kind() == 93 { depth = depth-1; }
+        _ = advance();
+    }
+    return ty;
+}
+fn field_site(at:i64)->i64 { return get(at)+2; }
+
+// Mark all owning records before resolving any element type, including a
+// forward reference or a cycle. A field occupies five consecutive words.
+// No pointer into the source record survives a return or construction.
+fn owner_layouts()->i64 {
+    var n:i64 = 0;
+    while n < get(C_STRUCT_COUNT) {
+        let base:i64 = row(K_NOMINAL_BASE+n);
+        var count:i64 = 0;
+        var i:i64 = 0;
+        while i < get(base+1) {
+            if collection_owner(get(base+9+3*i)) { count = count+1; }
+            i = i+1;
+        }
+        _ = put(base+6,count);
+        n = n+1;
+    }
+    n = 0;
+    while n < get(C_STRUCT_COUNT) {
+        let base:i64 = row(K_NOMINAL_BASE+n);
+        if get(base+6) != 0 {
+            if get(C_SYSTEM_TARGET) != 0 { return fail_at(334,get(base)); }
+            var i:i64 = 0;
+            var words:i64 = 0;
+            while i < get(base+1) {
+                let at:i64 = base+8+3*i;
+                let ty:i64 = get(at+1);
+                let site:i64 = field_site(at);
+                _ = put(at+2,words);
+                _ = put(C_TOKEN_CURSOR,site+1);
+                if collection_owner(ty) {
+                    let status:i64 = owner_shape(ty,site,true);
+                    if status < 0 { return status; }
+                    words = words+OWNER_WORDS;
+                } else { words = words+1; }
+                if kind() == 64 { return fail_at(334,here()); }
+                i = i+1;
+            }
+            _ = put(base+2,words);
+        }
+        n = n+1;
+    }
+    return 0;
+}
+
 fn aggregate_words(ty:i64)->i64 {
+    if collection_owner(ty) { return OWNER_WORDS-1; }
     if record_array(ty) { return record_count(ty) * record_stride(ty); }
     if ty == 4097 { return 2; }
     if ty >= K_NOMINAL_BASE && ty < K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return get(row(ty) + 2); }
@@ -63,6 +128,8 @@ fn read_layouts()->i64 {
             _ = advance();
         }
     }
+    let layouts:i64 = owner_layouts();
+    if layouts < 0 { return layouts; }
     while pending != 0 {
         let name:i64 = pending;
         pending = constant_value(name);
@@ -114,6 +181,7 @@ fn member(ty:i64)->i64 {
 }
 fn read_field(at:i64)->i64 {
     let field:FieldInfo = field_info(at);
+    if collection_owner(field.kind_id) { return fail_at(334,here()-1); }
     _ = x64_address(KEY_ld,0,0,8+8*field.word,true);
     return field.kind_id;
 }
@@ -124,6 +192,7 @@ fn edit_field(ty:i64, level:i64, owner_site:i64, table:bool)->i64 {
     let at:i64 = resolve_member(ty);
     if at < 0 { return at; }
     let field:FieldInfo = field_info(at);
+    if collection_owner(field.kind_id) { return fail_at(334,here()-1); }
     _ = save_temp(level);
     let value:i64 = store_operand(field.kind_id,level+1);
     if value < 0 { return value; }
@@ -142,16 +211,36 @@ fn edit_field(ty:i64, level:i64, owner_site:i64, table:bool)->i64 {
     return 0;
 }
 
+// Recovery skips a failed top-level declaration and resumes at the next
+// statement. Only that declaration's constructor can have consumed roots
+// after its first token. Preserve moves committed by earlier declarations.
+fn undo_binding_moves(first:i64)->i64 {
+    var slot:i64 = 0;
+    while slot < get(C_ACTIVE_LOCALS) {
+        if collection_owner(get(binding(slot)+1)) {
+            let marker:i64 = owner_row(slot)+3;
+            if get(marker) > first { _ = put(marker,0); }
+        }
+        slot = slot+1;
+    }
+    return 0;
+}
+
 fn construct(name:i64, level:i64, ty:i64)->i64 {
     let base:i64 = row(ty);
     if get(base+7) != 0 { return fail_at(370,name); }
+    let owning:bool = owning_record(ty);
+    let terminal:bool = tk(name-1) == 306;
+    if owning && !terminal && name != get(C_INITIALIZER) { return fail_at(334,name); }
+    if owning && get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    var moves:i64 = 0;
     let size:i64 = get(base + 2);
     let count:i64 = get(base + 1);
     let out:i64 = reserve_array(size, name);
     if out < 0 { return out; }
     _ = put(C_TOKEN_CURSOR, name + 2);
     // Explicit holes in the payload must be deterministic as well.
-    if size > count {
+    if !owning && size > count {
         _ = x64_lit(0,0);
         _ = x64_frame(out);
         _ = fill_words(size,false);
@@ -161,14 +250,44 @@ fn construct(name:i64, level:i64, ty:i64)->i64 {
         if kind() == 41 { return arity_error(name, count); }
         if i > 0 && !take(44) { return missing(); }
         let field:i64 = base + 8 + i * 3;
-        let item:i64 = checked_argument(get(field + 1),level + 1,name,i + 1);
-        if item < 0 { return item; }
-        _ = x64_frame(out + 1 + get(field + 2));
-        _ = x64_address(KEY_st,0,11,0,true);
+        let field_ty:i64 = get(field+1);
+        let start:i64 = out+1+get(field+2);
+        if collection_owner(field_ty) {
+            let moved:i64 = transfer_owner(field_ty,field_site(field),level+1,terminal);
+            if moved < 0 { return moved; }
+            if moved != 0 {
+                let marker:i64 = owner_row(moved-1)+3;
+                if terminal {
+                    _ = put(marker,moves+1);
+                    moves = moved;
+                } else {
+                    // Keep the consuming site until scope exit
+                    // or recovery discards this failed declaration.
+                    _ = put(marker,name);
+                }
+            }
+            _ = x64_frame(start);
+            _ = fill_words(OWNER_WORDS,true);
+        } else {
+            let item:i64 = checked_argument(field_ty,level+1,name,i+1);
+            if item < 0 { return item; }
+            _ = x64_frame(start);
+            _ = x64_address(KEY_st,0,11,0,true);
+        }
         i = i + 1;
     }
     if kind() == 44 { return arity_error(name, count); }
     if !take(41) { return missing(); }
+    if owning && kind() != 59 { return fail_at(334,name); }
+    // This arm exits. Sibling paths can still use their original roots.
+    // Nonterminal moves stay marked until the local goes out of scope.
+    if terminal {
+        while moves != 0 {
+            let marker:i64 = owner_row(moves-1)+3;
+            moves = get(marker)-1;
+            _ = put(marker,0);
+        }
+    }
     _ = x64_movabs(0,size);
     _ = x64_frame(out);
     _ = seal_value();

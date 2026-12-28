@@ -102,7 +102,8 @@ Host-side comparisons inspect the actual PE and ELF code.
 A local owns the descriptor for a vector, map or builder. An ordinary
 function can borrow it for one synchronous call. The matching parameter
 types are `vec[T]`, `map[K,T]` and `builder`. Add `mut` for permission to
-update. Pass the owner's name. No copying or ownership transfer occurs.
+update. Pass the owner's name or a direct collection member such as
+`index.rows`. The caller retains ownership across a loan.
 
 ~~~gy
 fn record(names:mut vec[str], ids:mut map[str,i64], out:mut builder, name:str)->unit {
@@ -138,6 +139,59 @@ fn main()->unit {
 
 [Owner tests](../tests/owners.py) exercise growth, reborrowing, recursion,
 nested calls, writes inside loop conditions and rejected escapes.
+
+## Returning collections and using owning records
+
+An ordinary hosted function can transfer a private vector or map to its
+caller. The result type includes the element type and, for a map, the key
+type. A fresh call can initialize a binding or a field. A binding that
+owns a collection allows operations such as `vec_push` but cannot be
+rebound or copied to another binding.
+
+~~~gy
+struct Numbers { values:vec[i64], totals:map[str,i64] }
+fn values()->vec[i64] {
+    vec v:i64;
+    vec_push(v,40);
+    return v;
+}
+fn numbers()->Numbers {
+    map counts:str,i64;
+    counts["extra"]=2;
+    return Numbers(values(),counts);
+}
+fn main()->i64 {
+    var n=numbers();
+    vec_push(n.values,n.totals["extra"]);
+    return n.values[0]+n.values[1];
+}
+~~~
+
+* An owning record has up to 16 scalar or collection fields. The payload
+  stores a five-word descriptor inline for each collection, in declaration
+  order. It has no explicit field offsets. Callers capture descriptors
+  before the next call can reuse the callee's storage. Returning an owner
+  retains its backing region, which can retain other allocations too.
+* Construct an owning record directly in a binding or return. A local
+  moved into a constructor becomes unusable, including in later constructor
+  arguments. A binding may consume a local declared in its own block.
+  A returning constructor may also consume an outer local. Other branches
+  keep their own roots. A direct return can transfer an entire record or
+  one collection member.
+* Use `var` for writes through a record member, including mutable loans.
+  Distinct members may be lent separately. A mutable loan excludes every
+  other loan of that same member in the call. Owner parameters are always
+  borrows, even with `mut`.
+* Owning records cannot be function parameters, collection elements or
+  array elements. Builders and views cannot transfer ownership this way.
+  Whole-record rebinding, owner-field replacement, nonterminal partial
+  moves and nested owners are unsupported.
+
+The [index example](../examples/owner_returns_g74.gy) combines a vector of
+records and a string-keyed map. The [transfer tests](../tests/owner_returns_g74.py)
+cover retained values, argument order, conflicting loans and rejected copies.
+When reporting multiple errors, the compiler discards moves made by a failed
+declaration and [keeps earlier moves](../tests/owner_recovery_g74.py).
 
 ## Text and byte conversions
 
@@ -260,9 +314,11 @@ traps, deep calls and cache invalidation.
 ## Contracts on ordinary integer functions
 
 A contract describes a function's observable result and the cost of the
-emitted symbol separately. The body is an ordinary `let` / `return` block.
-Only the pure, straight-line integer subset is eligible for this
-profile. Never drop a call, a trap or a branch to make the body fit.
+emitted symbol separately. The paired profile below accepts pure integer
+bindings and a final return. Standalone exhaustive scalar `@spec` also
+accepts [conditional returns](kernel-abi.md) with one signed comparison
+per test. Every reachable path must return. All arms undergo validation,
+including arms outside the declared input domain.
 
 ```gy
 @spec { range0: 0 31 range1: 0 31 range2: 0 63 result: add(mul(x0, x1), x2) }
