@@ -1,7 +1,7 @@
 # Compiler milestones
 
-[Preview 40](changes.md) combines scalar branch verification with
-owned collection results. Caching and worker count remain independent
+[Preview 41](changes.md) separates standalone arithmetic reports, observed
+input and output checks, and hosted object replay. Caching and worker count remain independent
 options. Keep checking both against uncached, serial builds on both
 hosts. Preserve the small image layout and the verifier's trust boundary.
 

@@ -22,8 +22,10 @@ that mismatch for calls through generated headers. Check `format` and
 
 An ordinary `build` defaults to an executable for the host.
 [Flat images and EFI](systems.md) use separate entry conventions.
-The three flat targets and `uefi-x64` do not support `object`, `header`
-or `proof`.
+The three flat targets and `uefi-x64` have no `object` or `header`
+output. Of these targets, only `bare-x64` offers a separate
+[standalone scalar report](bare-scalar.md). Its `proof` command covers
+the shared checked arithmetic symbol and makes no claim about an image.
 [Importing a library](foreign.md) uses a separate foreign function interface.
 
 ## Export a System V object

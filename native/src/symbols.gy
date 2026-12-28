@@ -168,7 +168,16 @@ fn collect_body(id:i64,contract:i64,result_type:i64,name:i64)->i64 {
 fn collect() -> i64 {
     var next: i64 = 1;
     var import_id:i64 = 0;
+    // Explicit export checks and reports require a scalar-only module.
+    // Plain check infers it from the first function, after surface declarations.
+    var scalar_only:bool = bare_scalar_request();
+    var infer_scalar:bool = scalar_only && !object_output();
     while another_function() {
+        if infer_scalar {
+            scalar_only = bare_scalar_annotation();
+            infer_scalar = false;
+        }
+        if scalar_only && !bare_scalar_annotation() { return fail_at(362,here()); }
         let declaration_start:i64 = here();
         var stable:i64 = 0;
         var intent:i64 = 0;
@@ -229,7 +238,8 @@ fn collect() -> i64 {
             // the declaration before consulting the next export's metadata.
             if contract != 0 { return fail_at(324, contract); }
         }
-        if get(C_SYSTEM_TARGET) != 0 && (tail_site != 0 || contract != 0) {
+        if get(C_SYSTEM_TARGET) != 0 && (tail_site != 0 ||
+           (contract != 0 && (!scalar_only || !bare_scalar_contract(id)))) {
             return fail_at(362,declaration_start);
         }
         if flavor != 0 && id == 0 { return fail_at(363,name); }

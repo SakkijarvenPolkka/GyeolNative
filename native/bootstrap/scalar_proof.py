@@ -176,15 +176,22 @@ def project_export(row, marker):
     return dict(symbol=name, linkSymbol=link, arithmetic=row["arithmetic"], inputRanges=ranges, spec=claim)
 
 
+def declared_target(doc):
+    pair = doc.get("format"), doc.get("abi")
+    for name, profile in TARGETS.items():
+        if pair == profile[:2]:
+            return name
+    raise Refusal("unsupported_target")
+
+
 def project(raw, obj, target=None):
     """One ordered projection for compiler products and independently replayed pairs."""
     require(len(obj) <= OBJECT_LIMIT, "spec_budget", limit=OBJECT_LIMIT)
     doc = decode(raw)
     require(type(doc) is dict, "invalid_proof")
-    pair = doc.get("format"), doc.get("abi")
-    matches = [key for key, value in TARGETS.items() if value[:2] == pair]
-    require(matches and (target is None or target == matches[0]), "unsupported_target")
-    fmt, abi, marker = TARGETS[matches[0]]
+    target_name = declared_target(doc)
+    require(target is None or target == target_name, "unsupported_target")
+    fmt, abi, marker = TARGETS[target_name]
     keys = {"format", "abi", "objectBytes", "exports"}
     if fmt == "COFF":
         keys.add("scope")
@@ -325,12 +332,23 @@ def execute(args):
             compare(given, doc, "manifest")
         else:
             companion = encode(doc)
+        if args.target is not None:
+            declared = declared_target(doc)
+            require(args.target == declared, "target_mismatch",
+                    requestedTarget=args.target, declaredTarget=declared)
         replay(raw, obj, doc, companion, args.checker)
         if args.mode == "create":
             publish(args.output, companion)
     return dict(ok=True, scope="scalar-proof-manifest", schema=SCHEMA, version=VERSION,
                 independentReplay=args.mode != "emit", exports=len(doc["exports"]),
                 proofSha256=doc["proofSha256"], objectSha256=doc["objectSha256"])
+
+
+class SingleTarget(argparse.Action):
+    def __call__(self, parser, namespace, value, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error("--target may be given only once")
+        setattr(namespace, self.dest, value)
 
 
 def main():
@@ -348,6 +366,8 @@ def main():
     for sub in (create, check):
         checker = "gyeol-verify.exe" if sys.platform == "win32" else "gyeol-verify"
         sub.add_argument("--checker", type=Path, default=ROOT / "build" / checker)
+        sub.add_argument("--target", action=SingleTarget, choices=TARGETS,
+                         help="require the proof format and ABI to match this target")
         sub.add_argument("--proof", type=Path, required=True)
         sub.add_argument("--object", type=Path, required=True)
     try:

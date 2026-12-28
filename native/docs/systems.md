@@ -6,9 +6,13 @@ can run Windows x64 or Linux x64. There is no cross assembler or linker
 to install.
 
 For `build` and `build-many`, the host is the default target.
-`check --export`, `object`, `header` and `proof` select a
-[caller ABI](kernel-abi.md#choose-the-caller-abi) instead. They support
-only `linux-x64` (the ELF64 default) and `windows-x64` (COFF).
+For hosted objects, headers and proofs, choose a
+[caller ABI](kernel-abi.md#choose-the-caller-abi) with `linux-x64`
+(the ELF64 default) or `windows-x64` (COFF).
+For [standalone scalar arithmetic](bare-scalar.md), `check`,
+`check --export` and `proof` also accept `--target bare-x64`.
+This profile checks individual integer functions without generating
+an image, object or header.
 AArch64 and RV64IM are flat-image targets. They have no hosted compiler,
 OS executable or relocatable object output here.
 

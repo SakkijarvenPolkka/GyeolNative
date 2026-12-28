@@ -884,12 +884,13 @@ fn header(doc:vec[Json])->str {
         refuse("unsupported_version","Pass the raw proof first and any v1 manifest separately.","");
     }
     let format=text(doc,0,"format");
-    let abi=text(doc,0,"abi");
-    if format=="ELF64" && abi=="sysv-amd64" {
+    // A standalone arithmetic report has no object ABI. Require this
+    // field only after recognizing a supported object format.
+    if format=="ELF64" && text(doc,0,"abi")=="sysv-amd64" {
         shape(doc,0,4);
         return "s";
     }
-    if format=="COFF" && abi=="ms-x64" && text(doc,0,"scope")=="verified-leaf" {
+    if format=="COFF" && text(doc,0,"abi")=="ms-x64" && text(doc,0,"scope")=="verified-leaf" {
         shape(doc,0,5);
         return "w";
     }

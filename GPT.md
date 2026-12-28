@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.40-dev · GPT
+# 결 / Gyeol 0.2.0-preview.41-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -104,10 +104,12 @@ explain array
 explain S305
 check FILE [--json [--fix-suggestions]] [--target TARGET]
 check --export FILE [--json] [--target linux-x64|windows-x64]
+check --export FILE [--json] --target bare-x64
 check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]
 build [--jobs N] FILE -o NEW [--timed] [--target TARGET] [--incremental FILE]
 build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]
 object|header|proof FILE -o NEW [--target linux-x64|windows-x64]
+proof FILE -o NEW --target bare-x64
 ir-pack|ir-dump FILE -o NEW
 rebuild -o NEW [--target OS] [--incremental FILE]
 rebuild-seed -o NEW [--target OS]
@@ -134,6 +136,7 @@ Put --target last on inspect. With main, offsets refer to the selected executabl
 query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.
 Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.
 OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols.
+Use --target bare-x64 with check, check --export or proof for standalone scalar @spec functions. A successful arithmetic report covers the checked symbols only. This source profile has no build, object or header output.
 
 ## Spans
 
@@ -504,7 +507,8 @@ text_count(s: str, part: str) -> i64
     "bare-arm64": "AArch64 AAPCS64, eight word arguments",
     "bare-rv64": "RV64IM integer calling convention, eight word arguments",
     "uefi-x64": "PE32+ EFI application, Microsoft x64, four word arguments",
-    "scope": "Only hosted x86-64 supports the full language, ordinary runtime services and proof exports. No OS, language runtime or foreign dependencies are added to device targets."
+    "bareScalar": "gyeol-bare-arithmetic-v1 reports checked-symbol evidence for a module of independent functions. Each function begins with a single scalar @spec. The existing ordinaryFunctions and scalarSpec rules apply, including signed conditional results in exhaustive mode and straight-line bodies for proof:poly. Ranges are mathematical preconditions. This report supplies no image or object.",
+    "scope": "Only hosted x86-64 supports the full language, ordinary runtime services and object-linked proofs. No OS, language runtime or foreign dependencies are added to device targets."
   },
   "nativeCalls": {
     "targets": [

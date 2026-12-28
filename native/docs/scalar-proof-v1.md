@@ -40,6 +40,8 @@ A successful replay covers the arithmetic in the listed exports over their decla
 
 ## Wire contract
 
+See [scalar proof targets](scalar-proof-targets.md) for the supported pairs and a complete native replay.
+
 Use the [JSON Schema](scalar-proof-v1.json) for structural checks and apply the following lexical and relational rules. JSON Schema alone cannot enforce the original number spelling, duplicate keys, exact digests or arithmetic.
 
 * Select v1 only for the exact pair `schema = "gyeol.scalar-proof"` and integer `version = 1`. Missing and unknown versions are unsupported. The compiler version, the legacy proof and the `gyeol_v1_` symbol prefix do not select the manifest version. A new field or changed meaning requires an explicitly supported version.

@@ -59,6 +59,10 @@ def main():
     ]
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')
+    execute('bare_scalar_arithmetic','tests/bare_scalar_arithmetic.py')
+    execute('scalar_proof_targets','tests/scalar_proof_targets.py','--selector')
+    execute('scalar_io','tests/scalar_io.py')
+    execute('scalar_io_interop','tests/scalar_io_interop.py')
     execute('comparison-core','bootstrap/seed.py')
     vocab=['--vocab',args.vocab.resolve()] if args.vocab else []
     if not vocab: skipped.append('sourceTokenCounts')

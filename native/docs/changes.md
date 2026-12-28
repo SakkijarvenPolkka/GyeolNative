@@ -1,6 +1,53 @@
-# Preview 40 · Arithmetic replay and collection results
+# Preview 41 · Three ways to check integer arithmetic
 
-Run from `native/` with a [fresh compiler](selfhost.md#preview-39-to-40)
+Choose the check that matches the evidence you have. Run the examples
+from `native/` with [Preview 41](selfhost.md#preview-40-to-41) and fresh
+output names. Use the Linux commands below or [start on Windows](../README.md).
+
+| Evidence | Command | What a pass covers |
+| --- | --- | --- |
+| Independent signed integer functions | `gyeol proof --target bare-x64` | Each function's arithmetic over the declared ranges |
+| Observed inputs and outputs | `gyeol-recheck` | The listed rows or every tuple in the specified order |
+| A hosted scalar proof with its object | `gyeol-verify --object` | The claimed arithmetic and the corresponding code and symbols in that object |
+
+## Check a standalone formula
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" check examples/bare_scalar.gy --json --target bare-x64
+"$cc" proof examples/bare_scalar.gy -o build/scale.json --target bare-x64
+~~~
+
+[Scale and bias](../examples/bare_scalar.gy) has 16 possible values of `x`
+and five of `y`. The compiler checks 80 pairs. Change the multiplier in
+the body from three to four and run `check` again. S324 identifies the
+input `[-8,-2]`, expected value `-26` and actual value `-34`.
+
+[The standalone report](bare-scalar.md) has no object ABI and makes
+no claim about a device image or hardware execution. Passing it to
+the hosted proof checker gives `unsupported_profile`. Ordinary board
+programs still follow the [flat image rules](systems.md).
+
+## Compare 165 input and output rows
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build recheck_scalar.gy -o build/gyeol-recheck
+"$cc" build examples/scalar_io.gy -o build/gap
+./build/gap > build/gap.jsonl
+./build/gyeol-recheck examples/scalar_io.json build/gap.jsonl
+~~~
+
+Supply a [trusted reference statement](../examples/scalar_io.json)
+independent of the program that produced the rows. The [row checker](scalar-io.md)
+compares signed integers. The verdict cannot establish which program
+produced them. For a hosted object use the proof replay example below.
+[Supported proof targets](scalar-proof-targets.md) explains how the
+format and ABI select a checker and what the static counts mean.
+
+## Preview 40 · Arithmetic replay and collection results
+
+Run from `native/` with a [fresh compiler](selfhost.md#preview-40-to-41)
 and new output names. The examples below use Linux x64. On Windows,
 use `build\gyeol.exe`, append `.exe` to executable names and select
 `--target windows-x64` on both export commands for a COFF object.
