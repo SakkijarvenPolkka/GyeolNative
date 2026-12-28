@@ -1,0 +1,120 @@
+// A register home is global to its local slot for the entire function.
+// SysV callee saves live above the locals, expression and invariant slots.
+fn bx_move(dst:i64,src:i64)->i64 {
+    if dst == src { return 0; }
+    return x64_rr(137,dst,src);
+}
+fn bx_read_home(slot:i64,r:i64)->i64 {
+    if bx_active() {
+        let src:i64 = get(bx_local(slot));
+        if src >= 0 { return bx_move(r,src); }
+        return native_slot(false,r,get(bx_local(slot)+4));
+    }
+    return native_slot(false,r,slot);
+}
+fn bx_write_home(slot:i64,r:i64)->i64 {
+    if bx_active() {
+        let dst:i64 = get(bx_local(slot));
+        if dst >= 0 { return bx_move(dst,r); }
+        return native_slot(true,r,get(bx_local(slot)+4));
+    }
+    return native_slot(true,r,slot);
+}
+fn bx_enter(arity:i64)->i64 {
+    var i:i64 = 0;
+    while i < get(C_BX_SAVES) {
+        let r:i64 = bx_callee(i);
+        if r >= 8 { _ = hs_b(65); }
+        _ = hs_b(80+(r & 7));
+        i = i+1;
+    }
+    if get(C_NATIVE_FRAME) != 0 { _ = x64_alu(5,4,get(C_NATIVE_FRAME)); }
+    i = 0;
+    while i < arity {
+        if get(bx_local(i)+1) > 0 { _ = bx_write_home(i,sysv_arg(i)); }
+        i = i+1;
+    }
+    return 0;
+}
+fn bx_leave()->i64 {
+    if get(C_NATIVE_FRAME) != 0 { _ = x64_alu(0,4,get(C_NATIVE_FRAME)); }
+    var i:i64 = get(C_BX_SAVES);
+    while i > 0 {
+        i = i-1;
+        let r:i64 = bx_callee(i);
+        if r >= 8 { _ = hs_b(65); }
+        _ = hs_b(88+(r & 7));
+    }
+    return hs_b(195);
+}
+fn bx_load(v:i64,r:i64)->i64 {
+    let p:i64 = ir_value(v);
+    let loc:i64 = get(p+4);
+    if loc == BX_LITERAL { return x64_lit(r,ir_node(v).data); }
+    if loc == BX_LOCAL { return bx_read_home(ir_node(v).data,r); }
+    if loc >= 0 { return bx_move(r,loc); }
+    if loc != BX_SPILL { return hs_fail(); }
+    return native_slot(false,r,get(p+1));
+}
+fn bx_save(v:i64)->i64 {
+    let p:i64 = ir_value(v);
+    let loc:i64 = get(p+4);
+    if loc == BX_DROP { return 0; }
+    if loc >= 0 { return bx_move(loc,0); }
+    if loc != BX_SPILL { return hs_fail(); }
+    return native_slot(true,0,get(p+1));
+}
+// A preheader executes before the original expression producers.
+// Recreate constants and local reads before entering the loop.
+fn bx_operand(v:i64,r:i64,moved:bool)->i64 {
+    if moved {
+        let q:IRInst = ir_node(v);
+        if q.op == IR_CONST { return x64_lit(r,q.data); }
+        if q.op == IR_READ { return bx_read_home(q.data,r); }
+    }
+    return native_load(v,r);
+}
+fn bx_math(q:IRInst,moved:bool)->i64 {
+    if q.right > 0 {
+        if get(ir_value(q.right)+4) == BX_LITERAL {
+            let c:i64 = ir_node(q.right).data;
+            if x64_wide(c) && (x64_int_op(q.op) >= 0 || q.op == IR_MUL || ir_compare(q.op)) {
+                _ = bx_operand(q.left,0,moved);
+                if ir_compare(q.op) { _ = x64_alu(7,0,c); return x64_boolean(q.op); }
+                return integer_imm(q.op,0,c);
+            }
+            let group:i64 = x64_shift_group(q.op);
+            if group >= 0 { _ = bx_operand(q.left,0,moved); return x64_shift(0,group,c & 63); }
+        }
+        // The right operand may currently reside in RAX.
+        _ = bx_operand(q.right,10,moved);
+    }
+    _ = bx_operand(q.left,0,moved);
+    return native_math(q.op);
+}
+fn bx_node(i:i64)->i64 {
+    let p:i64 = ir_value(i);
+    let kind:i64 = get(p+6);
+    if kind > 0 { return bx_mem_emit(i,kind); }
+    if kind < 0 {
+        var j:i64 = i+1;
+        while j < -kind {
+            if get(ir_value(j)+5) == i { _ = bx_math(ir_node(j),true); _ = bx_save(j); }
+            j = j+1;
+        }
+    }
+    if get(p+5) != 0 || get(p+4) == BX_LITERAL || get(p+4) == BX_LOCAL { return 0; }
+    let q:IRInst = ir_node(i);
+    if q.op == IR_HEAD { _ = put(p+7,get(C_H_OUT)); return 0; }
+    if q.op == IR_RAW_LOAD {
+        _ = native_load(q.right,10);
+        _ = native_load(q.left,0);
+        _ = raw_memory(q.ty,false,0,10);
+        return bx_save(i);
+    }
+    if ir_arithmetic(q.op) || ir_compare(q.op) || q.op == IR_NOT {
+        _ = bx_math(q,false);
+        return bx_save(i);
+    }
+    return bare_node(i);
+}

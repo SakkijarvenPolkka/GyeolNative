@@ -55,6 +55,7 @@ fn native_frame(words:i64)->i64 {
     return native_frame_size(native_prefix(),words,wide_code());
 }
 fn native_enter(arity:i64,site:i64)->i64 {
+    if bx_active() { return bx_enter(arity); }
     if get(C_CALLBACK) != 0 { return callback_enter(arity); }
     let bytes:i64 = get(C_NATIVE_FRAME);
     if rv_target() {
@@ -75,6 +76,7 @@ fn native_enter(arity:i64,site:i64)->i64 {
     return 0;
 }
 fn native_leave(site:i64)->i64 {
+    if bx_active() { return bx_leave(); }
     if get(C_CALLBACK) != 0 { return native_jump(get(C_NATIVE_END),false); }
     let bytes:i64 = get(C_NATIVE_FRAME);
     if rv_target() {

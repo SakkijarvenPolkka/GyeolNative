@@ -216,7 +216,51 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
+### Preview 38 to 39
+
+Run from the new checkout's `native` directory. Set `old` to the absolute
+path of the verified Preview 38 platform archive's `native` directory.
+Use a fresh `build` directory. The previous full compiler issues the
+optimized compiler. The previous small seed issues the next small seed.
+Each result must reproduce itself exactly, including the first generation.
+
+~~~sh
+mkdir build
+env -i "$old/build/gyeol-linux-x64" rebuild -o build/gyeol-linux-x64
+env -i "$old/build/gyeol-seed-linux-x64" rebuild-seed -o build/gyeol-seed-linux-x64
+env -i ./build/gyeol-linux-x64 rebuild -o build/repeat
+env -i ./build/gyeol-seed-linux-x64 rebuild-seed -o build/repeat-seed
+cmp build/gyeol-linux-x64 build/repeat
+cmp build/gyeol-seed-linux-x64 build/repeat-seed
+env -i ./build/repeat-seed rebuild -o build/stack
+env -i ./build/stack rebuild -o build/optimized
+cmp build/gyeol-linux-x64 build/optimized
+~~~
+
+~~~powershell
+New-Item -ItemType Directory -Path build
+& "$old\build\gyeol.exe" rebuild -o build\gyeol.exe
+& "$old\build\gyeol-seed.exe" rebuild-seed -o build\gyeol-seed.exe
+.\build\gyeol.exe rebuild -o build\repeat.exe
+.\build\gyeol-seed.exe rebuild-seed -o build\repeat-seed.exe
+.\build\repeat-seed.exe rebuild -o build\stack.exe
+.\build\stack.exe rebuild -o build\optimized.exe
+foreach ($file in 'repeat','optimized') {
+    if ((Get-FileHash "build\$file.exe").Hash -ne (Get-FileHash build\gyeol.exe).Hash) { throw 'Compiler mismatch' }
+}
+if ((Get-FileHash build\repeat-seed.exe).Hash -ne (Get-FileHash build\gyeol-seed.exe).Hash) { throw 'Seed mismatch' }
+~~~
+
+The full compiler also accepts `rebuild -o NEW --incremental FILE`.
+Keep a separate private cache for this purpose. The release comparison
+uses fresh, uncached generations. Both hosts check four generations of
+each issuer and the independent stack route. The special Linux
+reservation check below only applies when issuing Preview 38 from 37.
+
 ### Linux compiler workspace transition
+
+The following historical procedure uses the **Preview 38 sources**.
+Keep it separate from the Preview 39 comparison above.
 
 Application code limits and the bootstrap template have separate roles.
 The issuer locates the compiler workspace using the existing template

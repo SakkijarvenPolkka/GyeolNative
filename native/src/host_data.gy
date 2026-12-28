@@ -1,7 +1,10 @@
 // Linker inputs are the compiler sources, lexical words and named assembly.
 // Both the compiler and the programs it emits use the same assembler.
 const HD_STRIDE = 176;
-const HD_VARS = 1120;
+
+fn hs_binding(index:i64)->i64 {
+    return region_row(Region(A_H_BINDINGS,N_H_BINDINGS,W_H_BINDINGS),index);
+}
 
 fn hs_strings()->i64 {
     var k:i64 = hs_op();
@@ -27,9 +30,10 @@ fn hs_literals()->i64 {
         let value:i64 = hs_natural(134217728);
         if k == KEY_bss {
             let n:i64 = get(C_H_BSS);
-            if n >= 64 || value > bound || get(C_H_KIND) != 1 { return hs_fail(); }
-            _ = put(HD_VARS+2*n,slot);
-            _ = put(HD_VARS+2*n+1,value);
+            let row:i64 = hs_binding(n);
+            if row < 0 || value > bound || get(C_H_KIND) != 1 { return hs_fail(); }
+            _ = put(row,slot);
+            _ = put(row+1,value);
             _ = put(C_H_BSS,n+1);
         } else {
             if hs_bind(slot,value) < 0 { return hs_fail(); }

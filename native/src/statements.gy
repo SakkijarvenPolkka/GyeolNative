@@ -278,12 +278,12 @@ fn finish_return()->i64 {
     return 1;
 }
 
-fn statement() -> i64 {
-    if take(303) { return conditional(); }
-    if take(305) { return loop_block(); }
-    if take(301) { return declaration(0); }
-    if take(302) { return declaration(1); }
-    if kind() == 1 {
+fn statement(tag:i64) -> i64 {
+    if tag == 303 { _ = advance(); return conditional(); }
+    if tag == 305 { _ = advance(); return loop_block(); }
+    if tag == 301 { _ = advance(); return declaration(0); }
+    if tag == 302 { _ = advance(); return declaration(1); }
+    if tag == 1 {
         let name: i64 = here();
         let next: i64 = tk(name + 1);
         if next == 59 {
@@ -305,7 +305,7 @@ fn statement() -> i64 {
         _ = put(C_EDIT_SLOT,0);
         return status;
     }
-    if take(306) { return return_value(); }
+    if tag == 306 { _ = advance(); return return_value(); }
     return fail_at(203, here());
 }
 
@@ -332,9 +332,10 @@ fn block() -> i64 {
 
 fn block_contents()->i64 {
     var returns: i64 = 0;
-    while kind() != 125 {
-        let first: i64 = here();
-        if kind() == 0 { return missing(); }
+    var first:i64 = here();
+    var tag:i64 = tk(first);
+    while tag != 125 {
+        if tag == 0 { return missing(); }
         if get(C_DIAGNOSTIC_MODE) != 0 && get(C_BLOCK_DEPTH) == 1 {
             _ = put(C_STATEMENT_START,0);
             if returns != 1 {
@@ -344,12 +345,15 @@ fn block_contents()->i64 {
             }
         }
         if returns == 1 { return fail_at(310, first); }
-        returns = statement();
+        returns = statement(tag);
         if returns < 0 { return returns; }
+        let next:i64 = here();
+        tag = tk(next);
         if returns == 0 && get(C_VIEW_HEAD) != 0 {
-            _ = view_release(kind() == 125);
+            _ = view_release(tag == 125);
         }
         if pc() < 0 { return fail_at(405, first); }
+        first = next;
     }
     return returns;
 }
@@ -399,7 +403,10 @@ fn lower(id: i64) -> i64 {
     _ = life_function(id);
     _ = put(C_BLOCK_DEPTH, 0);
     _ = put(C_STATEMENT_START, 0);
-    _ = local_names(base);
+    let tracked:bool = get(C_IC_TRACK) != 0;
+    let reuse:bool = tracked && ic_can_copy(id);
+    if reuse { _ = local_scope_start(); }
+    else { _ = local_names(base); }
     let epilogue: i64 = begin_function(id);
     if epilogue < 0 { return epilogue; }
     _ = put(C_RETURN_TARGET, epilogue);
@@ -452,6 +459,15 @@ fn lower(id: i64) -> i64 {
     }
     _ = tail_begin(id);
     if get(obj_meta(id)+OBJ_START) != 0 { return link_section(id,base); }
+    if tracked {
+        let node:i64 = ic_node(id);
+        let start:i64 = pc();
+        _ = put(node+IC_START,start);
+        if get(C_OPTIMIZE_PASS) == 0 && get(C_RESOLVE_PASS) == 1 {
+            _ = put(node+IC_SHORT,get(base+14)-start);
+        }
+        if reuse { return ic_replay(id); }
+    }
     let result:i64 = block();
     if result < 0 { return result; }
     if get(C_TAIL_ENABLED) != 0 {
@@ -472,7 +488,18 @@ fn lower(id: i64) -> i64 {
 }
 
 fn generate_pass(expand:i64)->i64 {
+    // Summaries must exist before sizing even the first forward call.
+    // Each generation starts with a new set, never a previous module.
+    if bx_target() && get(C_RESOLVE_PASS) == 0 {
+        _ = put(C_BX_SCAN,1);
+        _ = ir_pass(expand);
+        let scan:i64 = generate_body(expand);
+        _ = put(C_BX_SCAN,0);
+        _ = put(C_IR_MODE,0);
+        if scan < 0 { return scan; }
+    }
     _ = ir_pass(expand);
+    if get(C_IC_TRACK) != 0 { _ = put(C_IC_REUSED,0); }
     let result:i64 = generate_body(expand);
     _ = put(C_IR_MODE,0);
     if result == 0 && get(C_SYSTEM_TARGET) == 0 && expand == 0 && get(C_GRAPH_READY) == 0 { return call_graph(); }
@@ -481,6 +508,11 @@ fn generate_pass(expand:i64)->i64 {
 
 fn generate_body(expand: i64) -> i64 {
     _ = put(C_OPTIMIZE_PASS, expand);
+    if expand == 1 && get(C_PAR_JOBS) > 1 && job_replayable() {
+        let jobs:i64 = select_fn(-JOB_PLAN);
+        if jobs < 1 { return fault(501,0); }
+        if jobs > 1 { return job_generate(jobs); }
+    }
     if get(C_REGION_MODE) == 0 {
         _ = put(C_REGION_POSSIBLE,0);
         _ = put(C_ALLOCATES_TEXT,0);
@@ -496,7 +528,16 @@ fn generate_body(expand: i64) -> i64 {
     if get(C_SYSTEM_TARGET) != 0 { _ = bare_start(); }
     var id: i64 = 0;
     if get(signature(0)) == 0 { id = 1; }
-    while id < get(C_FUNCTION_COUNT) {
+    let result:i64 = generate_functions(expand,id,get(C_FUNCTION_COUNT));
+    if result < 0 { return result; }
+    if bx_target() && get(C_BX_SCAN) != 0 { return 0; }
+    if get(C_SYSTEM_TARGET) != 0 { return bare_finish(); }
+    return generate_seal();
+}
+
+fn generate_functions(expand:i64,first:i64,stop:i64)->i64 {
+    var id:i64 = first;
+    while id < stop {
         if get(C_DIAGNOSTIC_MODE) == 1 {
             _ = put(C_RECOVER_FN, id + 1);
         }
@@ -519,12 +560,18 @@ fn generate_body(expand: i64) -> i64 {
             if frame_used() != 0 && get(signature(id)+FN_FRAME) == 0 { return fail_at(405,get(signature(id))); }
         }
         if get(C_SYSTEM_TARGET) != 0 {
-            let native:i64 = bare_function(id);
-            if native < 0 { return native; }
+            if bx_target() && get(C_BX_SCAN) != 0 { _ = bx_summarize(id); }
+            else {
+                let native:i64 = bare_function(id);
+                if native < 0 { return native; }
+            }
         } else { if flavor != ABI_CALLBACK && flavor != ABI_IMPORT { _ = ir_end(id); } }
         id = id + 1;
     }
-    if get(C_SYSTEM_TARGET) != 0 { return bare_finish(); }
+    return 0;
+}
+
+fn generate_seal()->i64 {
     let end:i64 = get(C_NEXT_ENTRY);
     if app_text_bytes(end) < 0 { return fault(405,0); }
     let slide:i64 = app_link_delta(end,get(C_FUNCTION_COUNT));
@@ -543,11 +590,21 @@ fn generate_body(expand: i64) -> i64 {
 }
 
 fn parse_program() -> i64 {
+    let rank:i64 = get(C_PAR_RANK);
+    if rank != 0 {
+        if rank < 1 || rank > get(C_PAR_JOBS) || !job_replayable() { return select_fn(-JOB_ABORT); }
+        if select_fn(-JOB_RUN) != rank { return select_fn(-JOB_ABORT); }
+        return job_worker(rank,get(C_PAR_JOBS),get(C_FUNCTION_COUNT));
+    }
     if get(C_SYSTEM_TARGET) != 0 && (get(C_HOST_KIND) != 0 || get(C_ARTIFACT_MODE) != 0 ||
        get(C_CHECK_ONLY) == 2 || get(C_GIR_TIMED) != 0 || get(C_HOST_TIMER) != 0 || get(C_QUERY_MODE) != 0 || gir_format() != 0) {
         return fault(362,0);
     }
     if get(C_HOST_KIND) == -1 { return hs_sources(); }
+    if get(C_IC_PATH) != 0 {
+        if get(C_IC_PHASE) == IC_FINISH { return ic_finish(); }
+        if ic_open() { return 0; }
+    }
     if get(C_ARTIFACT_MODE) == 6 { return hs_tool(); }
     if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
     let format:i64 = gir_format();
@@ -587,6 +644,7 @@ fn gy_module()->i64 {
     status = collect();
     if status < 0 { return status; }
     if get(C_GIR_INPUT_END) != 0 && get(signature(0)) != 0 { return fail_at(349,get(signature(0))); }
+    if get(C_IC_PHASE) == IC_BUILD { _ = ic_index(); }
     status = module_sections();
     if status < 0 { return status; }
     if object_output() && get(signature(0)) == 0 && get(C_EXPORT_COUNT)+1 == get(C_FUNCTION_COUNT) { return 0; }
@@ -616,6 +674,7 @@ fn gy_module()->i64 {
     }
     var expand:bool = false;
     if enable_leaf() && (get(C_STACK_GUARD) == 0 || get(C_HOST_KIND) == 0) { expand = mark_leaves(); }
+    if get(C_IC_TRACK) != 0 { _ = ic_dependencies(); }
     if expand || get(C_WANT_OPTIMIZE) != 0 {
         status = generate(1);
         if status < 0 && ((-status) % LOCATED_ERROR == 405 || (-status) % LOCATED_ERROR == 402) {

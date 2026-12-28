@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.38-dev · GPT
+# 결 / Gyeol 0.2.0-preview.39-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -103,11 +103,11 @@ explain S305
 check FILE [--json [--fix-suggestions]] [--target TARGET]
 check --export FILE [--json] [--target linux-x64|windows-x64]
 check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]
-build FILE -o NEW [--timed] [--target TARGET]
-build-many [--timed] -o NEW FILE ... [--target TARGET]
+build [--jobs N] FILE -o NEW [--timed] [--target TARGET] [--incremental FILE]
+build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]
 object|header|proof FILE -o NEW [--target linux-x64|windows-x64]
 ir-pack|ir-dump FILE -o NEW
-rebuild -o NEW [--target OS]
+rebuild -o NEW [--target OS] [--incremental FILE]
 rebuild-seed -o NEW [--target OS]
 rebuild-history -o NEW.exe
 inspect FILE ... [--symbols] [--json] [--target linux-x64|windows-x64]
@@ -124,6 +124,8 @@ test FILE ...
 ~~~
 
 Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Both hosts assemble their own platform sources.
+For build, build-many and rebuild, append --incremental FILE last to use a private snapshot. Store it in a trusted directory, separate from every input and output. See docs/incremental.md.
+On Linux and Windows x64, build and build-many accept --jobs N immediately after the command. N limits independent workers and defaults to 1. See docs/parallel.md for serial phases and output filesystem requirements.
 --timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.
 context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.
 Put --target last on inspect. With main, offsets refer to the selected executable and default to the host. Without main, exports use ELF64 (linux-x64, default) or COFF (windows-x64). The top-level format and abi identify the object. For each export, machine.offsetBasis is object and machine.leaf covers the verified body. COFF adds machine.entryOffset and machine.adapterBytes for the public adapter. Private functions have null body, leaf and proof in an object. reservedWords and finalReserved count the emitted frame extension in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals frameLimit minus validationPeak.

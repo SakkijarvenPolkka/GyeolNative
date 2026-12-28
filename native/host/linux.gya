@@ -57,7 +57,8 @@ label @1
   test rax
   je @4
   addr rcx @6
-  imm rdx 892
+  addr rdx job-help-end
+  sub rdx rcx
   imm r8 1
   call write
   imm rdi 0
@@ -67,6 +68,45 @@ label @1
 label @4
   jmp usage
 label cli-more
+  # Consume --jobs N only in the build option position. Keep all file
+  # arguments ordered and let the normal target parser see the same tail.
+  ld rcx rbx 16
+  addr rdx job-option
+  call same-string
+  test rax
+  je job-options-end
+  ld rcx rbx 8
+  addr rdx @472
+  call same-string
+  test rax
+  jne job-option-value
+  ld rcx rbx 8
+  addr rdx @474
+  call same-string
+  test rax
+  je job-options-end
+label job-option-value
+  cmpi rsi 7
+  jb usage
+  ld rcx rbx 24
+  call job-number
+  test rdx
+  jne usage
+  test rax
+  jle usage
+  putrip rax job-request
+  ld rax rbx 8
+  addi rbx 16
+  st rax rbx 8
+  st rbx rsp 40
+  subi rsi 2
+  st rsi rsp 32
+  ld rcx rbx 16
+  addr rdx job-option
+  call same-string
+  test rax
+  jne usage
+label job-options-end
   cmpi rsi 3
   jne @8
   ld rcx rbx 8
@@ -328,7 +368,14 @@ label not-explain
   putrip rax ctx
   lea rcx rax 31043392
   putrip rcx payload
-  ld rsi rsp 32
+  getrip r14 ctx
+  ld rcx rsp 40
+  ld rdx rsp 32
+  call ic:options
+  test rax
+  jl usage
+  mov rsi rax
+  st rsi rsp 32
   addr rax @448
   st rax rsp 200
   ld rcx rsp 40
@@ -1017,6 +1064,8 @@ label multi
 label prepare
   getrip r14 ctx
   lea r12 r14 26849088
+  getrip rax job-request
+  st rax r14 8524240
   ld rax rsp 176
   st rax r14 8520432
   ld rax rsp 184
@@ -1272,6 +1321,7 @@ label joined
   jne manifest-ready
   imm rax -1
   st rax r14 8523664
+  call ic:manifest
   call fn:parse_program
   getrip r11 arena-oom
   test r11
@@ -1332,6 +1382,11 @@ label checked-input
   putrip rcx workspace
   ld rax rsp 104
   st rax r14 8523784
+  ld rax r14 8524408
+  test rax
+  je ic:parse
+  call ic:prepare
+label ic:parse
   call fn:parse_program
   getrip r11 arena-oom
   test r11
@@ -1341,6 +1396,9 @@ label checked-input
   ld rax r14 48
   test rax
   jne io
+  ld rax r14 8524424
+  cmpi rax 2
+  je ic:publish-ready
   ld rax rsp 96
   test rax
   je ok
@@ -1416,28 +1474,78 @@ label finish-application
   mov r12 rax
   mov rbx rdx
 label publish
-  imm rdi -100
-  ld rsi rsp 96
-  imm rdx 655553
-  imm r10 493
+  ld rax r14 8524408
+  test rax
+  je ic:ordinary-output
+  st r12 r14 8524544
+  st rbx r14 8524552
+label ic:publish-ready
+  ld rcx rsp 96
+  call ic:publish
+  test rax
+  je exists
+  addr rcx ic:stats
+  imm rdx 35
+  imm r8 1
+  call write
+  ld rax r14 8524424
+  cmpi rax 2
+  je ic:stats-hit
+  cmpi rax 4
+  je ic:stats-written
+  addr rcx ic:bypass
+  imm rdx 6
+  jmp ic:stats-emit
+label ic:stats-written
+  addr rcx ic:written
+  imm rdx 7
+  jmp ic:stats-emit
+label ic:stats-hit
+  addr rcx ic:hit
+  imm rdx 3
+label ic:stats-emit
+  imm r8 1
+  call write
+  addr rcx ic:dirty
+  imm rdx 16
+  imm r8 1
+  call write
+  ld rcx r14 8524632
+  imm r8 1
+  call decimal
+  addr rcx ic:bodies
+  imm rdx 16
+  imm r8 1
+  call write
+  ld rcx r14 8524624
+  imm r8 1
+  call decimal
+  addr rcx ic:proofs
+  imm rdx 16
+  imm r8 1
+  call write
+  ld rcx r14 8524672
+  imm r8 1
+  call decimal
+  addr rcx ic:done
+  imm rdx 3
+  imm r8 1
+  call write
+  imm rdi 0
+  imm rax 60
+  syscall
+  int3
+label ic:ordinary-output
+  ld rcx rsp 96
+  mov rdx r12
+  mov r8 rbx
+  imm r9 493
   ld rax r14 8523720
   test rax
   je file-mode
-  imm r10 420
+  imm r9 420
 label file-mode
-  imm rax 257
-  syscall
-  cmpi rax 0
-  jl exists
-  mov rdi rax
-  mov r8 rax
-  mov rcx r12
-  mov rdx rbx
-  call write
-  imm rax 3
-  syscall
-  test rax
-  jne io
+  call publish-image
   jmp ok
 label diagnostic
   st rax r14 8520488
@@ -6483,6 +6591,851 @@ label eof
 label read-end
 end 1
 
+# Recognize an explicit final option pair only on commands with an output.
+# Preserve ordered argument strings before the normal parser consumes them.
+# The output filename and snapshot path do not affect the image.
+frame ic:options 4 6 rbx rsi rdi r12 r13 r15
+  mov rbx rcx
+  mov rsi rdx
+  cmpi rsi 6
+  jb ic:args-return
+  mov r12 rsi
+  muli r12 8
+  add r12 rbx
+  ld rcx r12 -16
+  addr rdx ic:option
+  call ic:eq
+  test rax
+  je ic:args-return
+  ld rcx rbx 8
+  addr rdx @472
+  call ic:eq
+  test rax
+  jne ic:build
+  ld rcx rbx 8
+  addr rdx @474
+  call ic:eq
+  test rax
+  jne ic:many
+  ld rcx rbx 8
+  addr rdx @443
+  call ic:eq
+  test rax
+  je ic:args-return
+  imm r13 3
+  imm rdi 3
+  jmp ic:arg-start
+label ic:many
+  imm r13 2
+  imm rdi 3
+  ld rcx rbx 16
+  addr rdx @473
+  call ic:eq
+  test rax
+  je ic:arg-start
+  imm rdi 4
+  jmp ic:arg-start
+label ic:build
+  imm r13 1
+  imm rdi 4
+label ic:arg-start
+  subi rsi 2
+  cmp rsi rdi
+  jbe ic:args-invalid
+  st r13 r14 8524416
+  # Only actual path operands may alias the cache. The command, switches
+  # and target still belong to the identity, never to the path set.
+  cmpi r13 2
+  je ic:many-paths
+  imm rax 2
+  st rax rsp 48
+  lea rax rdi -1
+  st rax rsp 40
+  jmp ic:paths-ready
+label ic:many-paths
+  lea rax rdi 1
+  st rax rsp 48
+  st rsi rsp 40
+  ld rcx r12 -32
+  addr rdx @444
+  call ic:eq
+  test rax
+  je ic:paths-ready
+  lea rax rsi -2
+  st rax rsp 40
+label ic:paths-ready
+  ld r12 r12 -8
+  ld8 rax r12 0
+  test rax
+  je ic:args-invalid
+  st r12 r14 8524408
+  imm r13 1
+  imm r15 0
+label ic:arg-measure
+  mov rcx r13
+  muli rcx 8
+  add rcx rbx
+  ld rcx rcx 0
+  st rcx rsp 32
+  cmp r13 rdi
+  je ic:arg-path
+  ld rax rsp 48
+  cmp r13 rax
+  jb ic:arg-text
+  ld rax rsp 40
+  cmp r13 rax
+  jae ic:arg-text
+label ic:arg-path
+  mov rdx r12
+  call ic:path-eq
+  test rax
+  jne ic:args-invalid
+  cmp r13 rdi
+  je ic:arg-skip
+label ic:arg-text
+  ld rcx rsp 32
+  call ic:len
+  add r15 rax
+  cmpi r15 2147483647
+  ja ic:args-return
+label ic:arg-skip
+  addi r13 1
+  cmp r13 rsi
+  jb ic:arg-measure
+  mov rdx r15
+  call ic:alloc
+  test rax
+  je ic:args-return
+  st rax r14 8524496
+  st r15 r14 8524504
+  mov r12 rax
+  imm r13 1
+label ic:arg-copy
+  cmp r13 rdi
+  je ic:arg-next
+  mov rcx r13
+  muli rcx 8
+  add rcx rbx
+  ld rcx rcx 0
+  st rcx rsp 32
+  call ic:len
+  mov r8 rax
+  mov rcx r12
+  ld rdx rsp 32
+  add r12 rax
+  call os:memcpy
+label ic:arg-next
+  addi r13 1
+  cmp r13 rsi
+  jb ic:arg-copy
+label ic:args-return
+  mov rax rsi
+  jmp ic:args-done
+label ic:args-invalid
+  imm rax -1
+label ic:args-done
+end 1
+
+# Keep the original manifest in addition to the joined compiler sources.
+frame ic:manifest 0 0
+  ld rax r14 8524408
+  test rax
+  je ic:no-manifest
+  mov rdx r13
+  call ic:alloc
+  test rax
+  je ic:no-manifest
+  st rax r14 8524512
+  st r13 r14 8524520
+  mov rcx rax
+  mov rdx r12
+  mov r8 r13
+  call os:memcpy
+label ic:no-manifest
+end 1
+
+frame ic:prepare 0 0
+  st r12 r14 8524528
+  st r13 r14 8524536
+  call ic:compiler
+  test rax
+  je ic:prepare-end
+  ld rcx r14 8524408
+  lea rdx r14 8524464
+  call ic:load
+label ic:prepare-end
+end 1
+
+# Publish executable first. A failed optional side write never undermines
+# an already committed executable. An unchanged hit never rewrites the cache.
+frame ic:publish 0 1 rbx
+  mov rbx rcx
+  ld rax r14 8524424
+  cmpi rax 1
+  jne ic:publish-output
+  imm rax 3
+  st rax r14 8524424
+  call guest:parse_program
+label ic:publish-output
+  mov rcx rbx
+  ld rdx r14 8524544
+  ld r8 r14 8524552
+  imm r9 0
+  call ic:commit
+  test rax
+  je ic:publish-done
+  ld rax r14 8524424
+  cmpi rax 4
+  jne ic:published
+  ld rcx r14 8524408
+  ld rdx r14 8524560
+  ld r8 r14 8524568
+  ld r9 r14 8524656
+  addi r9 1
+  call ic:commit
+  test rax
+  jne ic:published
+  imm rax 0
+  st rax r14 8524424
+label ic:published
+  imm rax 1
+label ic:publish-done
+end 1
+
+# An exclusive sibling in the destination directory keeps rename local.
+# Collision never opens or truncates an existing directory entry.
+frame ic:temp 0 3 rbx rsi rdi
+  mov rbx rcx
+  call ic:len
+  # Retain the directory, including a drive-relative prefix on Windows.
+  # A long destination component must leave room for its own sibling.
+  subi rax 1
+  mov rsi rax
+label ic:find-prefix
+  test rsi
+  je ic:prefix-ready
+  mov rdx rbx
+  add rdx rsi
+  ld8 rax rdx -1
+  cmpi rax 47
+  je ic:prefix-ready
+label ic:previous-char
+  subi rsi 1
+  jmp ic:find-prefix
+label ic:prefix-ready
+  lea rdx rsi 18
+  call ic:alloc
+  test rax
+  je ic:temp-end
+  mov rdi rax
+  mov rcx rax
+  mov rdx rbx
+  mov r8 rsi
+  call os:memcpy
+  call ic:nonce
+  add rbx rsi
+  ld8 r10 rbx 0
+  mov rbx rdi
+  add rbx rsi
+  imm rdx 46
+  cmpi r10 46
+  jne ic:prefix-mark
+  imm rdx 95
+label ic:prefix-mark
+  st8 rdx rbx 0
+  addi rbx 1
+  imm rsi 16
+label ic:suffix
+  mov rdx rax
+  andi rdx 15
+  addi rdx 97
+  st8 rdx rbx 0
+  addi rbx 1
+  shr rax 4
+  subi rsi 1
+  jne ic:suffix
+  imm rdx 0
+  st8 rdx rbx 0
+  mov rax rdi
+label ic:temp-end
+end 1
+
+frame ic:eq 0 0
+  call same-string
+end 1
+
+frame ic:path-eq 0 0
+  call same-string
+end 1
+
+frame ic:len 0 0
+  mov rax rcx
+label ic:len-loop
+  ld8 rdx rax 0
+  addi rax 1
+  test rdx
+  jne ic:len-loop
+  sub rax rcx
+end 1
+
+frame ic:alloc 0 2 rsi rdi
+  mov rsi rdx
+  imm rdi 0
+  imm rdx 3
+  imm r10 34
+  imm r8 -1
+  imm r9 0
+  imm rax 9
+  syscall
+  test rax
+  jg ic:alloc-end
+  imm rax 0
+label ic:alloc-end
+end 1
+
+frame ic:free 0 2 rsi rdi
+  mov rdi rcx
+  mov rsi rdx
+  imm rax 11
+  syscall
+  test rax
+  set 4
+end 1
+
+frame ic:nonce 2 2 rsi rdi
+  imm rdi 1
+  imm rax 0
+  st rax rsp 40
+  lea rsi rsp 32
+  imm rax 228
+  syscall
+  imm rax 39
+  syscall
+  imm rdx 4294967296
+  mul rax rdx
+  ld rdx rsp 40
+  xor rax rdx
+end 1
+
+frame ic:compiler 0 0
+  addr rcx ic:self
+  lea rdx r14 8524480
+  call ic:load
+end 1
+
+frame ic:exact 0 1 rsi
+  mov rsi rdx
+  mov rdx r8
+label ic:exact-loop
+  imm rax 0
+  syscall
+  cmpi rax -4
+  je ic:exact-loop
+  test rax
+  jle ic:exact-fail
+  add rsi rax
+  sub rdx rax
+  jne ic:exact-loop
+  jmp ic:exact-end
+label ic:exact-fail
+  imm rax 0
+label ic:exact-end
+end 1
+
+# Read regular files through one descriptor. Only /proc/self/exe follows
+# a link. Nonblocking open prevents a named pipe from stalling a build.
+# Return a descriptor and its checked extent. Keep ENOENT distinct from
+# an unusable file so replacement policy never treats the latter as new.
+frame ic:open-read 18 2 rsi rdi
+  mov rsi rcx
+  imm rdi -100
+  imm rdx 657408
+  addr rax ic:self
+  cmp rsi rax
+  jne ic:load-open
+  imm rdx 526336
+label ic:load-open
+  imm r10 0
+  imm rax 257
+  syscall
+  cmpi rax -4
+  je ic:load-open
+  test rax
+  jl ic:open-end
+  mov rdi rax
+  lea rsi rsp 32
+  imm rax 5
+  syscall
+  test rax
+  jne ic:open-bad
+  ld32 rax rsp 56
+  andi rax 61440
+  cmpi rax 32768
+  jne ic:open-bad
+  ld rdx rsp 80
+  cmpi rdx 208
+  jb ic:open-bad
+  cmpi rdx 2147483647
+  ja ic:open-bad
+  mov rax rdi
+  jmp ic:open-end
+label ic:open-bad
+  imm rax 3
+  syscall
+  imm rax -1
+label ic:open-end
+end 1
+
+# Consume the remaining bytes and the descriptor on both exits.
+frame ic:read-last 0 1 rbx
+  call ic:exact
+  mov rbx rax
+  imm rax 3
+  syscall
+  test rax
+  jne ic:last-bad
+  mov rax rbx
+  jmp ic:last-end
+label ic:last-bad
+  imm rax 0
+label ic:last-end
+end 1
+
+frame ic:load 2 4 rbx rdi r12 r13
+  mov rbx rdx
+  imm r12 0
+  imm rax -1
+  st rax rbx 8
+  call ic:open-read
+  cmpi rax -2
+  jne ic:load-file
+  imm rax 0
+  st rax rbx 8
+  jmp ic:load-fail
+label ic:load-file
+  test rax
+  jl ic:load-fail
+  mov rdi rax
+  mov r13 rdx
+# Inspect the envelope on the already open descriptor before allocating the
+# full payload. A truncated cache or an unrelated file never sizes a buffer.
+  lea rax r14 8524464
+  cmp rbx rax
+  jne ic:load-allocate
+  lea rdx rsp 32
+  imm r8 16
+  call ic:exact
+  test rax
+  je ic:load-close
+  ld rax rsp 32
+  imm rdx 18939415535900999
+  cmp rax rdx
+  jne ic:load-close
+  ld rax rsp 40
+  cmp rax r13
+  jne ic:load-close
+label ic:load-allocate
+  mov rdx r13
+  call ic:alloc
+  test rax
+  je ic:load-close
+  mov r12 rax
+  mov rdx r12
+  mov r8 r13
+  lea rax r14 8524464
+  cmp rbx rax
+  jne ic:load-read
+  ld rax rsp 32
+  st rax rdx 0
+  ld rax rsp 40
+  st rax rdx 8
+  addi rdx 16
+  subi r8 16
+label ic:load-read
+  call ic:read-last
+  test rax
+  je ic:load-fail
+  st r12 rbx 0
+  st r13 rbx 8
+  imm rax 1
+  jmp ic:load-end
+label ic:load-close
+  imm rax 3
+  syscall
+label ic:load-fail
+  test r12
+  je ic:load-empty
+  mov rcx r12
+  mov rdx r13
+  call ic:free
+label ic:load-empty
+  imm rax 0
+label ic:load-end
+end 1
+
+# Mode zero publishes the executable through the Linux image service.
+# Private snapshots use an exclusive sibling with mode 0600. Replacement
+# requires a previously recognized snapshot in the same directory.
+frame ic:commit 0 6 rbx rsi rdi r12 r13 r15
+  test r9
+  jne ic:cache-output
+  imm r9 493
+  call publish-image
+  jmp ic:commit-end
+label ic:cache-output
+  mov rbx rcx
+  mov r12 rdx
+  mov r13 r8
+  mov r15 r9
+  test r15
+  je ic:commit-ready
+  call ic:file-limit
+  cmp r13 rax
+  ja ic:commit-fail
+  mov rcx rbx
+label ic:commit-ready
+  call ic:temp
+  test rax
+  je ic:commit-fail
+  mov rsi rax
+  imm rdi -100
+  imm rdx 655553
+  imm r10 384
+label ic:commit-open
+  imm rax 257
+  syscall
+  cmpi rax -4
+  je ic:commit-open
+  test rax
+  jl ic:commit-fail
+  mov rdi rax
+  mov rdx r13
+  mov r13 rsi
+  mov rsi r12
+label ic:commit-loop
+  imm rax 1
+  syscall
+  cmpi rax -4
+  je ic:commit-loop
+  test rax
+  jle ic:commit-close
+  add rsi rax
+  sub rdx rax
+  jne ic:commit-loop
+  imm rax 3
+  syscall
+  test rax
+  jne ic:discard
+  imm rdi -100
+  mov rsi r13
+  imm rdx -100
+  mov r10 rbx
+  imm r8 1
+  cmpi r15 2
+  jne ic:rename
+  imm r8 0
+label ic:rename
+  imm rax 316
+  syscall
+  test rax
+  jne ic:discard
+  imm rax 1
+  jmp ic:commit-end
+label ic:commit-close
+  imm rax 3
+  syscall
+label ic:discard
+  imm rdi -100
+  mov rsi r13
+  imm rdx 0
+  imm rax 263
+  syscall
+label ic:commit-fail
+  imm rax 0
+label ic:commit-end
+end 1
+
+# An optional snapshot may be larger than the completed executable.
+# Check RLIMIT_FSIZE before opening a sibling. A short write followed
+# by another write at the limit can terminate the process with SIGXFSZ.
+# An unknown limit disables this write. Infinity compares unsigned.
+frame ic:file-limit 2 2 rsi rdi
+  imm rdi 1
+  lea rsi rsp 32
+  imm rax 97
+  syscall
+  test rax
+  jne ic:limit-unknown
+  ld rax rsp 32
+  jmp ic:limit-end
+label ic:limit-unknown
+  imm rax 0
+label ic:limit-end
+end 1
+
+# The usual path copies the compiler from its private view. Under memory
+# pressure avoid keeping two copies. Reopen the running image, check its
+# original length and read it directly into its field in the final buffer.
+# /proc/self/exe identifies the same file even after a pathname replacement.
+# Once the old view is released, publish either a complete view or zero.
+frame ic:snapshot-space 0 4 rbx rdi r12 r13
+  mov rbx rdx
+  call ic:alloc
+  test rax
+  jne ic:space-end
+  ld rcx r14 8524480
+  ld r12 r14 8524488
+  test rcx
+  je ic:space-end
+  cmpi r12 208
+  jb ic:space-end
+  cmpi r12 2147483647
+  ja ic:space-end
+  lea rdx r12 208
+  cmp rbx rdx
+  jb ic:space-end
+  mov rdx r12
+  call ic:free
+  test rax
+  je ic:space-end
+  mov rdx rbx
+  call ic:alloc
+  mov r13 rax
+  test rax
+  je ic:space-set
+  addr rcx ic:self
+  call ic:open-read
+  test rax
+  jl ic:space-free
+  mov rdi rax
+  cmp rdx r12
+  jne ic:space-close
+  lea rdx r13 208
+  mov r8 r12
+  call ic:read-last
+  test rax
+  je ic:space-free
+  lea rax r13 208
+  jmp ic:space-set
+label ic:space-close
+  imm rax 3
+  syscall
+label ic:space-free
+  mov rcx r13
+  mov rdx rbx
+  call ic:free
+  imm r13 0
+  imm rax 0
+label ic:space-set
+  st rax r14 8524480
+  mov rax r13
+label ic:space-end
+end 1
+
+# The platform gate operates on byte offsets in seven host-owned views.
+# All checks use remaining bytes before adding the start. OLD is read-only,
+# NEW accepts writes and an output may reference one validated OLD slice.
+frame ic:io 0 4 rbx rsi rdi r12
+  ld rax r14 8524408
+  test rax
+  je ic:bad
+  mov rbx rcx
+  mov rdi rdx
+  cmpi rbx 1024
+  je ic:read-word
+  cmpi rbx 1025
+  je ic:write-word
+  cmpi rbx 1029
+  je ic:reserve
+  cmpi rbx 1031
+  je ic:read-byte
+  cmpi rbx 1032
+  je ic:forget
+  ld rax r14 8524432
+  cmpi rax 590
+  jb ic:bad
+  cmpi rax 602
+  ja ic:bad
+  mov r10 rax
+  andi r10 1
+  jne ic:bad
+  muli rax 8
+  add rax r14
+  ld rsi rax 8519744
+  ld rax rax 8519752
+  test rsi
+  je ic:bad
+  cmpi rax 2147483647
+  ja ic:bad
+  ld r10 r14 8524440
+  cmp r10 rax
+  ja ic:bad
+  sub rax r10
+  ld r12 r14 8524448
+  cmp r12 rax
+  ja ic:bad
+  add rsi r10
+  cmpi rbx 1028
+  je ic:digest
+  cmpi rbx 1030
+  je ic:select
+  cmpi rbx 1026
+  je ic:compare
+  cmpi rbx 1027
+  jne ic:bad
+  ld rax r14 8524568
+  cmp rdi rax
+  ja ic:bad
+  sub rax rdi
+  cmp r12 rax
+  ja ic:bad
+  ld rax r14 8524560
+  test rax
+  je ic:bad
+  add rdi rax
+  cmp rdi rsi
+  je ic:good
+  mov rcx r12
+  movsb
+  jmp ic:good
+label ic:compare
+  ld rax r14 8524472
+  cmpi rax 2147483647
+  ja ic:bad
+  cmp rdi rax
+  ja ic:bad
+  sub rax rdi
+  cmp r12 rax
+  ja ic:bad
+  ld rax r14 8524464
+  test rax
+  je ic:bad
+  add rdi rax
+  mov rcx r12
+  test rcx
+  cmpsb
+  jne ic:bad
+  jmp ic:good
+label ic:select
+  ld rax r14 8524432
+  cmpi rax 590
+  jne ic:bad
+  test r12
+  je ic:bad
+  st rsi r14 8524544
+  st r12 r14 8524552
+  jmp ic:good
+label ic:read-word
+  ld rax r14 8524472
+  cmpi rax 2147483647
+  ja ic:bad
+  cmpi rax 8
+  jb ic:bad
+  subi rax 8
+  cmp rdi rax
+  ja ic:bad
+  ld rax r14 8524464
+  add rax rdi
+  ld rax rax 0
+  jmp ic:end
+label ic:read-byte
+  ld rax r14 8524472
+  cmpi rax 2147483647
+  ja ic:bad
+  cmp rdi rax
+  jae ic:bad
+  ld rax r14 8524464
+  add rax rdi
+  ld8 rax rax 0
+  jmp ic:end
+label ic:write-word
+  ld rax r14 8524568
+  cmpi rax 8
+  jb ic:bad
+  subi rax 8
+  cmp rdi rax
+  ja ic:bad
+  ld rax r14 8524560
+  add rax rdi
+  ld rdx r14 8524456
+  st rdx rax 0
+  jmp ic:good
+label ic:forget
+  # The old snapshot owns its independent mapping. Never release a
+  # selected output, compiler, manifest or shared source buffer here.
+  ld rax r14 8524424
+  cmpi rax 2
+  je ic:bad
+  ld rcx r14 8524464
+  test rcx
+  je ic:bad
+  ld rdx r14 8524472
+  cmpi rdx 208
+  jb ic:bad
+  cmpi rdx 2147483647
+  ja ic:bad
+  call ic:free
+  test rax
+  je ic:bad
+  imm rax 0
+  st rax r14 8524464
+  st rax r14 8524472
+  jmp ic:good
+label ic:reserve
+  ld rax r14 8524560
+  test rax
+  jne ic:bad
+  test rdi
+  je ic:bad
+  cmpi rdi 2147483647
+  ja ic:bad
+  mov rdx rdi
+  call ic:snapshot-space
+  test rax
+  je ic:bad
+  st rax r14 8524560
+  st rdi r14 8524568
+  jmp ic:good
+# Two ordered 64-bit rolling checksums for accidental corruption. A hash
+# never replaces a compiler, path list, manifest or source comparison.
+label ic:digest
+  mov rax r12
+  imm rdx 1469598103934665603
+  imm r10 1099511628211
+  imm r11 6364136223846793005
+label ic:sum-loop
+  cmpi r12 8
+  jb ic:sum-tail
+  ld r8 rsi 0
+  addi rsi 8
+  subi r12 8
+  jmp ic:mix
+label ic:sum-tail
+  test r12
+  je ic:sum-done
+  ld8 r8 rsi 0
+  addi rsi 1
+  subi r12 1
+label ic:mix
+  xor rdx r8
+  mul rdx r10
+  add rax r8
+  mul rax r11
+  mov r9 rax
+  shr r9 31
+  xor rax r9
+  jmp ic:sum-loop
+label ic:sum-done
+  st rdx r14 8524576
+  jmp ic:end
+label ic:good
+  imm rax 1
+  jmp ic:end
+label ic:bad
+  imm rax 0
+label ic:end
+end 1
+
 frame fn:pattern 0 0
   cmpi rcx 144
   je output-text
@@ -6506,6 +7459,11 @@ label output-text
   ld8 rax r10 0
   jmp pattern-end
 label row-end
+  cmpi rcx 1024
+  jb pattern-empty
+  call ic:io
+  jmp pattern-end
+label pattern-empty
   imm rax 0
 label pattern-end
 end 1
@@ -7080,6 +8038,926 @@ frame fn:select_fn 0 0
   imm rax -1
   st rax r14 48
 end 1
+
+# Read-only Linux v2 resource hints. A missing mount or a legacy
+# hierarchy leaves the affinity and system-wide checks in place.
+# An inaccessible descendant never discards a limit already read.
+# RDI is a directory descriptor. Open only kernel controller names,
+# do not follow the final component, never open a device for writing.
+frame job-read 0 5 rbx rsi rdi r12 r13
+  mov rsi rcx
+  mov rbx rdx
+  mov r12 r8
+  imm rdx 657408
+  imm r10 0
+  imm rax 257
+  syscall
+  cmpi rax -2
+  je job-absent
+  test rax
+  jl job-unreadable
+  mov rdi rax
+  mov rsi rbx
+  mov rdx r12
+  imm rax 0
+  syscall
+  mov r13 rax
+  imm rax 3
+  syscall
+  test rax
+  jne job-unreadable
+  cmp r13 r12
+  jae job-unreadable
+  cmpi r13 2
+  jb job-unreadable
+  add rbx r13
+  ld8 rax rbx -1
+  cmpi rax 10
+  jne job-unreadable
+  imm rax 0
+  st8 rax rbx -1
+  mov rax r13
+  jmp job-read-end
+label job-unreadable
+  imm rax -1
+  jmp job-read-end
+label job-absent
+  imm rax 0
+label job-read-end
+end 1
+
+# Parse a nonempty, representable decimal value. Return the first
+# delimiter in RDX and its address in RCX. The CLI insists on NUL.
+frame job-number 0 0
+  mov r8 rcx
+  imm rax 0
+  imm r10 922337203685477580
+label job-option-digit
+  ld8 rdx rcx 0
+  cmpi rdx 48
+  jb job-number-end
+  cmpi rdx 57
+  ja job-number-end
+  subi rdx 48
+  cmp rax r10
+  ja job-number-bad
+  jb job-option-more
+  cmpi rdx 7
+  ja job-number-bad
+label job-option-more
+  muli rax 10
+  add rax rdx
+  addi rcx 1
+  jmp job-option-digit
+label job-number-end
+  cmp r8 rcx
+  jne job-number-return
+label job-number-bad
+  imm rax -1
+label job-number-return
+end 1
+
+# RCX names the ceiling. RDX names the counter or is zero for cpu.max.
+# Round down fractional CPU entitlements. A finite limit with an
+# unreadable counter cannot establish headroom for more workers.
+frame job-remaining 8 3 rbx rsi rdi
+  mov rbx rdx
+  lea rdx rsp 32
+  imm r8 64
+  call job-read
+  test rax
+  je job-unlimited
+  jl job-tight
+  cmpi rax 4
+  jb job-finite
+  ld32 rcx rsp 32
+  cmpi rcx 7889261
+  je job-unlimited
+  cmpi rcx 544760173
+  je job-unlimited
+label job-finite
+  lea rcx rsp 32
+  call job-number
+  test rax
+  jle job-tight
+  mov rsi rax
+  test rbx
+  je job-period
+  test rdx
+  jne job-tight
+  mov rcx rbx
+  lea rdx rsp 32
+  imm r8 64
+  call job-read
+  test rax
+  jle job-tight
+  lea rcx rsp 32
+  call job-number
+  test rdx
+  jne job-tight
+  cmp rax rsi
+  jae job-tight
+  sub rsi rax
+  mov rax rsi
+  jmp job-remaining-end
+label job-period
+  cmpi rdx 32
+  jne job-tight
+  addi rcx 1
+  call job-number
+  test rdx
+  jne job-tight
+  test rax
+  jle job-tight
+  mov rcx rax
+  mov rax rsi
+  divide rcx
+  jmp job-remaining-end
+label job-unlimited
+  imm rax 9223372036854775807
+  jmp job-remaining-end
+label job-tight
+  imm rax 0
+label job-remaining-end
+end 1
+
+frame job-directory 0 1 rsi
+  mov rsi rcx
+  imm rdx 722944
+  imm r10 0
+  imm rax 257
+  syscall
+end 1
+
+# The kernel path buffer is larger than a Preview 37 host frame.
+# The coordinator reads cgroup membership and publishes the final
+# name in distinct, non-overlapping phases. Reuse this private mapping
+# for both. Ordinary short names need no mapping.
+frame os:path-buffer 0 1 rsi
+  getrip rax path-buffer
+  test rax
+  jne path-buffer-done
+  imm rsi 4104
+  imm r10 34
+  call os:map
+  putrip rax path-buffer
+label path-buffer-done
+end 1
+
+# RCX and RDX enter and RAX and RDX return the maximum count and
+# available bytes. Honor ancestors and descend one component at a
+# time. The slash-separated membership comes from the kernel.
+frame job-limits 0 5 rbx rsi rdi r12 r13
+  mov rbx rcx
+  mov rsi rdx
+  call os:path-buffer
+  mov r12 rax
+  imm rdi -100
+  addr rcx job-membership
+  mov rdx r12
+  imm r8 4104
+  call job-read
+  test rax
+  jle job-limits-end
+  mov r13 r12
+  add r13 rax
+label job-find-v2
+  lea rax r12 5
+  cmp rax r13
+  ja job-limits-end
+  ld32 rax r12 0
+  cmpi rax 792345136
+  je job-cgroup-v2
+label job-next-line
+  ld8 rax r12 0
+  addi r12 1
+  cmp r12 r13
+  jae job-limits-end
+  cmpi rax 10
+  jne job-next-line
+  jmp job-find-v2
+label job-cgroup-v2
+  addi r12 4
+  addr rcx job-hierarchy
+  call job-directory
+  test rax
+  jl job-limits-end
+  mov rdi rax
+label job-controls
+  addr rcx job-cpu-max
+  imm rdx 0
+  call job-remaining
+  cmp rax rbx
+  jae job-pid-check
+  mov rbx rax
+label job-pid-check
+  addr rcx job-pids-max
+  addr rdx job-pids-now
+  call job-remaining
+  cmp rax rbx
+  jae job-memory-check
+  mov rbx rax
+label job-memory-check
+  cmpi rbx 2
+  jb job-close-group
+  addr rcx job-memory-max
+  addr rdx job-memory-now
+  call job-remaining
+  shr rax 1
+  cmp rax rsi
+  jae job-path
+  mov rsi rax
+label job-path
+  ld8 rax r12 0
+  test rax
+  je job-close-group
+  mov r13 r12
+label job-component
+  ld8 rax r12 0
+  test rax
+  je job-descend
+  cmpi rax 10
+  je job-line-end
+  addi r12 1
+  cmpi rax 47
+  jne job-component
+  imm rax 0
+  st8 rax r12 -1
+  jmp job-descend
+label job-line-end
+  imm rax 0
+  st8 rax r12 0
+label job-descend
+  ld8 rax r13 0
+  test rax
+  je job-close-group
+  cmpi rax 46
+  jne job-open-group
+  ld8 rax r13 1
+  test rax
+  je job-close-group
+  cmpi rax 46
+  jne job-open-group
+  ld8 rax r13 2
+  test rax
+  je job-close-group
+label job-open-group
+  mov rcx r13
+  call job-directory
+  test rax
+  jl job-close-group
+  mov r13 rax
+  imm rax 3
+  syscall
+  mov rdi r13
+  jmp job-controls
+label job-close-group
+  imm rax 3
+  syscall
+label job-limits-end
+  mov rax rbx
+  mov rdx rsi
+end 1
+
+# The affinity mask counts the CPUs available to this process, including
+# non-contiguous sets. Linux x64 supports up to 8192 logical CPU IDs.
+# Leave half the free RAM for the system and other builds, account for
+# the complete shared result, then charge peak RSS per COW child.
+frame job-budget 128 3 rbx rsi rdi
+  imm rdi 0
+  imm rsi 1024
+  lea rdx rsp 32
+  imm rax 204
+  syscall
+  test rax
+  jle job-one
+  cmpi rax 1024
+  ja job-one
+  mov rcx rax
+  imm rbx 0
+label job-mask
+  ld rax rdx 0
+  addi rdx 8
+label job-pop
+  test rax
+  je job-next-mask
+  lea r10 rax -1
+  and rax r10
+  addi rbx 1
+  jmp job-pop
+label job-next-mask
+  subi rcx 8
+  jg job-mask
+  ld rax r14 8524240
+  cmp rbx rax
+  jbe job-request-ok
+  mov rbx rax
+label job-request-ok
+  ld rax r14 8519776
+  cmp rbx rax
+  jbe job-functions-ok
+  mov rbx rax
+label job-functions-ok
+  cmpi rbx 2
+  jb job-one
+  lea rdi rsp 32
+  imm rax 99
+  syscall
+  test rax
+  jne job-one
+  ld rsi rsp 72
+  ld32 rcx rsp 136
+  test rcx
+  je job-one
+  imm rax 9223372036854775807
+  divide rcx
+  cmp rsi rax
+  ja job-one
+  mul rsi rcx
+  shr rsi 1
+  mov rcx rbx
+  mov rdx rsi
+  call job-limits
+  cmpi rax 2
+  jb job-one
+  mov rbx rax
+  mov rsi rdx
+  ld rax r14 0
+  sub rsi rax
+  jle job-one
+  mov rax rbx
+  muli rax 32
+  addi rax 16
+  sub rsi rax
+  jle job-one
+  mov r10 rsi
+  imm rdi 0
+  lea rsi rsp 32
+  imm rax 98
+  syscall
+  test rax
+  jne job-one
+  ld r8 rsp 64
+  test r8
+  jle job-one
+  mov rax r10
+  shr rax 10
+  divide r8
+  cmpi rax 2
+  jb job-one
+  cmp rax rbx
+  jbe job-budget-done
+  mov rax rbx
+  jmp job-budget-done
+label job-one
+  imm rax 1
+label job-budget-done
+end 1
+
+# Only gate 14 accepts range control and only in an explicit build.
+# Gates 5/6 and every old nonnegative fixed-slot request remain closed.
+frame gate:jobs 0 3 r12 r13 r14
+  getrip r14 ctx
+  ld rax r14 8524240
+  cmpi rax 2
+  jb job-retired
+  test rcx
+  jge job-retired
+  getrip rax job-rank
+  test rax
+  jne job-worker
+  cmpi rcx -1
+  je job-open
+  cmpi rcx -2
+  je job-run
+  cmpi rcx -5
+  je job-advance-cursor
+  cmpi rcx -6
+  je job-release-rows
+  neg rcx
+  call job-register
+  jmp job-service-end
+label job-retired
+  call fn:select_fn
+  jmp job-service-end
+label job-open
+  call job-prepare
+  jmp job-service-end
+label job-run
+  call job-execute
+  jmp job-service-end
+label job-advance-cursor
+  call job-advance
+  jmp job-service-end
+label job-release-rows
+  call job-release
+  jmp job-service-end
+label job-worker
+  # Allocation failure inside a COW child must reach the parent.
+  getrip rax arena-oom
+  test rax
+  jne job-abort
+  cmpi rcx -4
+  je job-abort
+  cmpi rcx -7
+  je job-reject
+  cmpi rcx -3
+  je job-complete
+  neg rcx
+  call job-row
+  jmp job-service-end
+label job-complete
+  call job-commit
+  int3
+label job-service-end
+end 1
+
+# Store the immutable range plan and process IDs privately. The second
+# mapping has completion records and either i64 lengths or final code.
+frame job-prepare 0 3 rbx rsi rdi
+  getrip rax job-plan
+  test rax
+  jne job-failed
+  call job-budget
+  cmpi rax 2
+  jb job-prepared
+  mov rbx rax
+  putrip rax job-count
+  ld rax r14 8519960
+  test rax
+  jne job-prepare-code
+  putrip rax job-start
+  ld rdx r14 8519776
+  # Even the smallest packed entry occupies at least 64 aligned bytes.
+  cmpi rdx 16777216
+  ja job-failed
+  muli rdx 8
+  jmp job-prepare-span
+label job-prepare-code
+  call fn:packed_first
+  test rax
+  jle job-failed
+  putrip rax job-start
+  ld rdx r14 0
+  cmp rdx rax
+  jbe job-failed
+  cmpi rdx 1073742848
+  ja job-failed
+  ld r10 r14 8524152
+  cmp rdx r10
+  ja job-failed
+label job-prepare-span
+  putrip rdx job-end
+  sub rdx rax
+  mov rax rbx
+  muli rax 16
+  add rax rdx
+  putrip rax job-size
+  mov rsi rbx
+  addi rsi 1
+  muli rsi 16
+  imm r10 34
+  call os:map
+  putrip rax job-plan
+  mov rcx rbx
+  muli rcx 16
+  add rcx rax
+  getrip rax job-end
+  st rax rcx 0
+  getrip rsi job-size
+  imm r10 33
+  call os:map
+  putrip rax job-output
+  imm rax 39
+  syscall
+  putrip rax job-owner
+  mov rax rbx
+label job-prepared
+end 1
+
+frame os:map 0 1 rdi
+  imm rdi 0
+  imm rdx 3
+  imm r8 -1
+  imm r9 0
+  imm rax 9
+  syscall
+  test rax
+  jle job-no-memory
+end 1
+
+frame job-register 0 0
+  ld rax r14 8519960
+  test rax
+  jne job-register-range
+  subi rcx 16
+  ld rax r14 8519776
+  cmp rcx rax
+  jae job-failed
+  muli rcx 8
+label job-register-range
+  getrip rax job-seen
+  getrip rdx job-count
+  cmp rax rdx
+  jae job-failed
+  getrip rdx job-end
+  cmp rcx rdx
+  jae job-failed
+  mov rdx rax
+  muli rdx 16
+  getrip r10 job-plan
+  add rdx r10
+  test rax
+  jne job-after-first
+  getrip r10 job-start
+  cmp rcx r10
+  jne job-failed
+  jmp job-store
+label job-after-first
+  ld r10 rdx -16
+  cmp rcx r10
+  jbe job-failed
+label job-store
+  st rcx rdx 0
+  lea rdx rax 1
+  putrip rdx job-seen
+end 1
+
+# Only the coordinator can reach the linker. Reap the exact children
+# even after a short fork, failed status, or missing completion record.
+frame job-execute 1 5 rbx rsi rdi r12 r13
+  getrip r12 job-count
+  getrip rax job-seen
+  cmp rax r12
+  jne job-failed
+  cmpi r12 2
+  jb job-failed
+  getrip r13 job-plan
+  imm rbx 0
+label job-spawn
+  imm rax 57
+  syscall
+  test rax
+  jl job-reap
+  je job-child
+  st rax r13 8
+  addi r13 16
+  addi rbx 1
+  cmp rbx r12
+  jb job-spawn
+label job-reap
+  getrip r13 job-plan
+  imm rdi 0
+  imm r12 0
+label job-reap-next
+  cmp r12 rbx
+  jae job-reaped
+  st rdi rsp 32
+label job-wait
+  ld rdi r13 8
+  lea rsi rsp 36
+  imm rdx 0
+  imm r10 0
+  imm rax 61
+  syscall
+  cmpi rax -4
+  je job-wait
+  cmp rax rdi
+  jne job-bad-result
+  ld32 rdi rsp 36
+  test rdi
+  jne job-bad-result
+  mov rdx r12
+  muli rdx 8
+  getrip rcx job-output
+  add rdx rcx
+  ld rax r13 16
+  ld rcx r13 0
+  sub rax rcx
+  ld rcx rdx 0
+  test rcx
+  jge job-check-length
+  ld rax r14 8519960
+  test rax
+  jne job-bad-result
+  # No successful sizing row can corroborate a negative completion.
+  ld rax r13 0
+  call job-measurement
+  ld rax r11 0
+  cmp rax rcx
+  jne job-bad-result
+  ld rax r14 8524248
+  test rax
+  jne job-status-ok
+  st rcx r14 8524248
+  jmp job-status-ok
+label job-check-length
+  cmp rax rcx
+  jne job-bad-result
+label job-status-ok
+  ld32 rdi rsp 32
+  jmp job-waited
+label job-bad-result
+  imm rdi 1
+label job-waited
+  addi r13 16
+  addi r12 1
+  jmp job-reap-next
+label job-reaped
+  test rdi
+  jne job-failed
+  getrip rax job-count
+  cmp rax rbx
+  jne job-no-fork
+  ld rdx r14 8519960
+  test rdx
+  jne job-copy-results
+  ld rax r14 8524248
+  jmp job-execute-end
+label job-copy-results
+  getrip rsi job-output
+  mov rdi rbx
+  muli rdi 8
+  add rsi rdi
+  ld rcx r14 8519776
+  mov r8 rcx
+label job-tally
+  ld r10 rsi 0
+  cmp r10 r8
+  ja job-failed
+  sub r8 r10
+  addi rsi 8
+  subi rdi 8
+  jne job-tally
+  sub rcx r8
+  st rcx r14 8524624
+  # Every complete interval is already in canonical address order.
+  getrip rdx job-output
+  muli rax 16
+  add rdx rax
+  ld rcx r14 8524144
+  getrip rax job-start
+  add rcx rax
+  getrip r8 job-end
+  st r8 r14 0
+  sub r8 rax
+  call os:memcpy
+  call job-release
+  jmp job-execute-end
+label job-child
+  # Arrange parent-death cancellation and close the fork/prctl race.
+  imm rdi 1
+  imm rsi 9
+  imm rdx 0
+  imm r10 0
+  imm r8 0
+  imm rax 157
+  syscall
+  test rax
+  jne job-abort
+  imm rax 110
+  syscall
+  getrip rdx job-owner
+  cmp rax rdx
+  jne job-abort
+  ld rax r13 0
+  ld rdx r14 8519960
+  test rdx
+  je job-size-child
+  st rax r14 0
+  jmp job-return-rank
+label job-size-child
+  putrip rax job-cursor
+label job-return-rank
+  lea rax rbx 1
+  putrip rax job-rank
+label job-execute-end
+end 1
+
+# The first round returns an i64 extent for each function. No machine
+# code from a provisional address is ever installed by the coordinator.
+# RAX is a checked byte offset into the sizing table. The first
+# job-count words hold statuses, followed by one word per function.
+frame job-measurement 0 0
+  getrip r10 job-count
+  muli r10 8
+  getrip r11 job-output
+  add r11 r10
+  add r11 rax
+end 1
+
+frame job-row 0 0
+  ld rax r14 8519960
+  test rax
+  jne job-abort
+  cmpi rcx 29
+  jb job-abort
+  cmpi rcx 131054
+  ja job-abort
+  getrip rdx job-rank
+  getrip r10 job-count
+  cmp rdx r10
+  ja job-abort
+  muli rdx 16
+  getrip rax job-plan
+  add rdx rax
+  ld rdx rdx 0
+  getrip rax job-cursor
+  cmp rax rdx
+  jae job-abort
+  call job-measurement
+  st rcx r11 0
+  addi rax 8
+  putrip rax job-cursor
+  imm rax 0
+end 1
+
+# Successful exit with an explicit negative compiler result differs from
+# a failed child, a missing record, and a short range. Never accept a
+# provisional rejection as machine code or as a positive byte count.
+label job-reject
+  ld rax r14 8519960
+  test rax
+  jne job-abort
+  ld rcx r14 8524248
+  test rcx
+  jge job-abort
+  getrip rdx job-rank
+  subi rdx 1
+  getrip rax job-count
+  cmp rdx rax
+  jae job-abort
+  # A compiler rejection precedes the length loop. Its first sizing
+  # row therefore remains available to report the actual diagnostic.
+  mov rax rdx
+  muli rax 16
+  getrip r11 job-plan
+  add rax r11
+  ld rax rax 0
+  getrip r11 job-cursor
+  cmp rax r11
+  jne job-abort
+  call job-measurement
+  st rcx r11 0
+  muli rdx 8
+  getrip rax job-output
+  add rdx rax
+  st rcx rdx 0
+  imm rdi 0
+  jmp job-exit
+
+# Called after packed_begin. Validate the measured length, grow from
+# the initialized prefix and advance to the checked epilogue position.
+frame job-advance 0 1 rbx
+  ld rax r14 8519960
+  test rax
+  jne job-failed
+  getrip rax job-cursor
+  getrip rcx job-end
+  cmp rax rcx
+  jae job-failed
+  call job-measurement
+  ld rbx r11 0
+  cmpi rbx 29
+  jb job-failed
+  cmpi rbx 131054
+  ja job-failed
+  addi rax 8
+  putrip rax job-cursor
+  subi rbx 29
+  ld rdx r14 0
+  add rbx rdx
+  ld rax r14 8
+  cmp rbx rax
+  ja job-at-limit
+  ld rax r14 8524152
+  cmp rbx rax
+  jbe job-place-end
+  mov rcx rbx
+  call code-space
+  test rax
+  je job-no-memory
+label job-place-end
+  st rbx r14 0
+  imm rax 0
+  jmp job-advanced
+label job-at-limit
+  imm rax 1
+label job-advanced
+end 1
+
+frame job-release 0 3 rbx rsi rdi
+  getrip rbx job-count
+  getrip rdi job-output
+  getrip rsi job-size
+  imm rax 11
+  syscall
+  test rax
+  jne job-failed
+  getrip rdi job-plan
+  lea rsi rbx 1
+  muli rsi 16
+  imm rax 11
+  syscall
+  test rax
+  jne job-failed
+  putrip rax job-plan
+  putrip rax job-output
+  putrip rax job-count
+  putrip rax job-seen
+  putrip rax job-cursor
+end 1
+
+# A child writes only its assigned span. The last function can have up
+# to 31 bytes of retained alignment padding before the next range.
+frame job-commit 0 3 rbx rsi rdi
+  ld rax r14 48
+  test rax
+  jne job-abort
+  getrip rbx job-rank
+  subi rbx 1
+  getrip rax job-count
+  cmp rbx rax
+  jae job-abort
+  mov rdx rbx
+  muli rdx 16
+  getrip rcx job-plan
+  add rdx rcx
+  ld rsi rdx 0
+  ld rdi rdx 16
+  ld rcx r14 8519960
+  test rcx
+  jne job-commit-code
+  getrip rcx job-cursor
+  cmp rcx rdi
+  jne job-abort
+  sub rdi rsi
+  getrip rcx job-output
+  muli rbx 8
+  add rbx rcx
+  jmp job-record
+label job-commit-code
+  ld rcx r14 0
+  cmp rcx rsi
+  jbe job-abort
+  cmp rcx rdi
+  ja job-abort
+  addi rcx 31
+  andi rcx -32
+  mov r10 rdi
+  addi r10 31
+  andi r10 -32
+  cmp rcx r10
+  jne job-abort
+  ld rdx r14 8524144
+  add rdx rsi
+  sub rdi rsi
+  getrip rcx job-output
+  muli rbx 8
+  add rbx rcx
+  muli rax 16
+  add rcx rax
+  getrip rax job-start
+  sub rsi rax
+  add rcx rsi
+  mov r8 rdi
+  call os:memcpy
+  getrip rax job-count
+  muli rax 8
+  add rax rbx
+  ld rcx r14 8524624
+  st rcx rax 0
+label job-record
+  st rdi rbx 0
+  imm rdi 0
+  jmp job-exit
+label job-abort
+  imm rdi 1
+label job-exit
+  imm rax 60
+  syscall
+  int3
+end 1
+
+label job-failed
+  addr rcx job-diagnostic
+  addr rdx job-memory-diagnostic
+  jmp job-error
+label job-no-memory
+  getrip rax job-request
+  cmpi rax 2
+  jb io
+  addr rcx job-memory-diagnostic
+  addr rdx job-fork-diagnostic
+  jmp job-error
+label job-no-fork
+  addr rcx job-fork-diagnostic
+  addr rdx job-diagnostic-end
+label job-error
+  sub rdx rcx
+  imm r8 1
+  call write
+  jmp job-abort
 
 frame fn:address 0 0
   cmpi rcx 13
@@ -7800,7 +9678,156 @@ frame os:memset 0 2 rsi rdi
   stosb
 end 1
 
-frame write 0 2 rsi rdi
+# Common no-replace output service for both linked and cached bytes.
+# Arguments are path, bytes, length, mode. Return one on commit. Fail
+# through the ordinary output diagnostics. Pin the parent directory
+# once and never open or truncate a competing destination.
+frame publish-image 66 5 rbx rsi rdi r12 r13
+  mov r12 rdx
+  mov rbx r8
+  st r9 rsp 32
+  mov rsi rcx
+  mov r13 rcx
+  lea r9 rcx 4096
+label publish-scan
+  cmp rcx r9
+  jae exists
+  ld8 rax rcx 0
+  test rax
+  je publish-split
+  addi rcx 1
+  cmpi rax 47
+  jne publish-scan
+  mov r13 rcx
+  jmp publish-scan
+label publish-split
+  cmp r13 rcx
+  je exists
+  mov r8 r13
+  sub r8 rsi
+  je publish-here
+  # Only the parent directory needs a NUL-terminated copy. Retain
+  # the kernel's entire PATH_MAX range, including long prefixes.
+  lea rdi rsp 48
+  cmpi r8 512
+  jb publish-copy-dir
+  st r8 rsp 40
+  call os:path-buffer
+  mov rdi rax
+  ld r8 rsp 40
+label publish-copy-dir
+  mov rcx rdi
+  mov rdx rsi
+  mov rsi rdi
+  add rdi r8
+  imm rax 0
+  st8 rax rdi 0
+  call os:memcpy
+  jmp publish-directory
+label publish-here
+  addr rsi publish-dot
+label publish-directory
+  ld r10 rsp 32
+  imm rdi -100
+  imm rdx 2686976
+  imm rax 257
+  syscall
+  test rax
+  jl exists
+  st rax rsp 32
+  mov rdi rax
+  addr rsi publish-dot
+  # O_TMPFILE | O_CLOEXEC | O_WRONLY. A signal before the final link
+  # releases the anonymous inode without leaving a partial executable.
+  imm rdx 4784129
+  imm rax 257
+  syscall
+  test rax
+  jl publish-unavailable
+  st rax rsp 40
+  mov r8 rax
+  mov rcx r12
+  mov rdx rbx
+  call write-all
+  test rax
+  jne io
+label publish-sync
+  ld rdi rsp 40
+  imm rax 74
+  syscall
+  cmpi rax -4
+  je publish-sync
+  test rax
+  jne io
+  # AT_EMPTY_PATH links the complete anonymous inode exactly once.
+  addr rsi publish-dot
+  addi rsi 1
+  ld rdx rsp 32
+  mov r10 r13
+  imm r8 4096
+  imm rax 265
+  syscall
+  test rax
+  je publish-finished
+  cmpi rax -17
+  je exists
+  # Earlier kernels require /proc/self/fd for an unprivileged link.
+  # Compose the descriptor path from the fd the kernel returned.
+  ld rax rsp 40
+  lea rsi rsp 112
+  imm rdx 0
+  st8 rdx rsi 0
+  imm r10 10
+label publish-digit
+  divide r10
+  addi rdx 48
+  subi rsi 1
+  st8 rdx rsi 0
+  test rax
+  jne publish-digit
+  subi rsi 14
+  mov rcx rsi
+  addr rdx publish-proc
+  imm r8 14
+  call os:memcpy
+  imm rdi -100
+  ld rdx rsp 32
+  mov r10 r13
+  imm r8 1024
+  imm rax 265
+  syscall
+  test rax
+  jne exists
+label publish-finished
+  # The link is the commit point. No further action can unpublish it.
+  ld rdi rsp 40
+  imm rax 3
+  syscall
+  ld rdi rsp 32
+  imm rax 3
+  syscall
+  imm rax 1
+end 1
+
+label publish-unavailable
+  cmpi rax -95
+  je publish-no-tmpfile
+  cmpi rax -22
+  jne exists
+label publish-no-tmpfile
+  addr rcx publish-diagnostic
+  imm rdx 89
+  imm r8 1
+  call write
+  jmp write-error
+
+frame write 0 0
+  call write-all
+  test rax
+  jne write-error
+end 1
+
+frame write-all 0 2 rsi rdi
   mov rsi rcx
   mov rdi r8
 label write-next
@@ -7811,11 +9838,16 @@ label write-next
   cmpi rax -4
   je write-next
   cmpi rax 0
-  jle write-error
+  jle write-failed
   add rsi rax
   sub rdx rax
   jmp write-next
+label write-failed
+  imm rax -1
+  jmp write-return
 label write-done
+  imm rax 0
+label write-return
 end 1
 
 frame decimal 6 3 rbx rsi rdi
@@ -7958,6 +9990,16 @@ text @24 explain\00
 text @25 array\00
 text @27 context\00
 text @28 --budget\00
+text ic:stats {"ok":true,"incremental":{"cache":"\00
+text ic:dirty ","invalidated":\00
+text ic:bodies ,"reusedBodies":\00
+text ic:proofs ,"reusedProofs":\00
+text ic:done }}\0a\00
+text ic:bypass bypass\00
+text ic:written written\00
+text ic:hit hit\00
+text ic:option --incremental\00
+text ic:self /proc/self/exe\00
 text @443 rebuild\00
 text name-bare-x64 bare-x64\00
 text name-bare-rv64 bare-rv64\00
@@ -7987,6 +10029,21 @@ text @467 object\00
 text @469 header\00
 text @471 proof\00
 text @472 build\00
+text publish-dot .\00
+text publish-proc /proc/self/fd/\00
+bytes publish-diagnostic {"ok":false,"code":"S501","message":"output\20filesystem\20lacks\20anonymous\20temporary\20files"}\0a
+text job-membership /proc/self/cgroup\00
+text job-hierarchy /sys/fs/cgroup\00
+text job-cpu-max cpu.max\00
+text job-memory-max memory.max\00
+text job-memory-now memory.current\00
+text job-pids-max pids.max\00
+text job-pids-now pids.current\00
+text job-option --jobs\00
+bytes job-diagnostic {"ok":false,"code":"S501","message":"parallel\20worker\20failed\20before\20linking"}\0a
+bytes job-memory-diagnostic {"ok":false,"code":"S501","message":"cannot\20allocate\20parallel\20build\20storage"}\0a
+bytes job-fork-diagnostic {"ok":false,"code":"S501","message":"cannot\20start\20all\20parallel\20workers"}\0a
+text job-diagnostic-end \00
 text @473 --timed\00
 text @474 build-many\00
 text @477 host/windows.gya\00
@@ -7995,8 +10052,9 @@ text @479 platform/words.txt\00
 text @480 host/program.gya\00
 text @481 host/services.gya\00
 wordabi packed-prologue packed-epilogue
-bytes @3 0.2.0-preview.38-dev\0a
-bytes @6 Gyeol\200.2.0-preview.38-dev\20Linux\20x64\0agyeol\20CMD\0a\20\20--version|--help\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\20\20check\20FILE\20[OPT]\0a\20\20check-many\20FILE\20...\20[OPT]\0a\20\20OPT\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\0a\20\20build-many\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20bare-x64,\20bare-arm64/AArch64,\20bare-rv64/RV64IM\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF\20Microsoft\20x64)\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20rebuild|rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a
+bytes @3 0.2.0-preview.39-dev\0a
+bytes @6 Gyeol\200.2.0-preview.39-dev\20Linux\20x64\0agyeol\20CMD\0a\20\20--version|--help\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\20\20check\20FILE\20[OPT]\0a\20\20check-many\20FILE\20...\20[OPT]\0a\20\20OPT\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20bare-x64,\20bare-arm64/AArch64,\20bare-rv64/RV64IM\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF\20Microsoft\20x64)\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a
+text job-help-end \00
 bytes @26 Arrays\20hold\20N\20values\20of\20one\20scalar\20or\20nominal\20struct\20type\20and\20have\20value\20semantics.\20array_replace\20returns\20a\20new\20value.\20Negative\20or\20out-of-range\20indices\20stop\20with\20R007.\20A\20mutable\20local\20supports\20xs[i]=v\20with\20the\20same\20checks\20and\20private\20value\20semantics.\20fn\20main()->i64{let\20x:[i64;2]=[4,7];return\20array_replace(x,1,9)[1];}\0a
 bytes @115 \0a
 bytes @485 {"ok":false,"diagnostics":[
@@ -8565,6 +10623,20 @@ virtual guest:link_self 8388640
 virtual guest:describe 8388648
 virtual ctx 36700160
 virtual input 36700168
+# Standalone compiler control words start after the two source pointers.
+# This keeps the loader's ctx, payload and sticky allocation failure free.
+virtual job-plan 36700416
+virtual job-output 36700424
+virtual job-count 36700432
+virtual job-seen 36700440
+virtual job-end 36700448
+virtual job-rank 36700456
+virtual job-owner 36700464
+virtual job-start 36700472
+virtual job-size 36700480
+virtual job-request 36700488
+virtual job-cursor 36700496
+virtual path-buffer 36700504
 virtual size 36700176
 virtual workspace 36700184
 virtual library-size 36700192
@@ -8586,7 +10658,7 @@ gate 10 gate:packed_first
 gate 11 gate:packed_begin
 gate 12 gate:packed_end
 gate 13 gate:packed_seal
-gate 14 gate:select_fn
+gate 14 gate:jobs
 gate 15 gate:pc
 gate 16 gate:emit
 gate 17 gate:fix

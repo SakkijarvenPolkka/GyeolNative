@@ -1,18 +1,37 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-preview.38-dev** · [변경 내역](native/docs/changes.md) · [Preview 38 다운로드](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.38-dev) · [MIT](LICENSE)
+**0.2.0-preview.39-dev** · [변경 내역](native/docs/changes.md) · [Preview 39 다운로드](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.39-dev) · [MIT](LICENSE)
 
 **결**(Gyeol)은 Windows와 Linux의 x86-64 환경에서 실행되는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. 두 환경에서 모두 x86-64 실행 파일과 오브젝트, x86-64·AArch64·RV64IM용 보드 이미지, x64 UEFI 응용 프로그램을 만들 수 있습니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 *Gyeol (결) is a low-level language with a self-hosted compiler for Windows and Linux x86-64. It also emits flat images for x86-64, AArch64 and RV64IM. [Read this in English](native/README.md).*
 
-## 다운로드
+## Preview 39 시작하기
 
-**Preview 38**은 코드 크기에 맞춰 컴파일러의 저장 공간을 늘립니다. 일반 함수 한 개는 128 KiB, 전체 코드는 1 GiB까지 지원합니다. 소스에서 시작하려면 [이전 컴파일러와 시드로 재빌드하는 절차](native/docs/selfhost.md#linux-compiler-workspace-transition)를 따르세요.
+[Preview 38 배포본으로 새 컴파일러를 빌드](native/docs/selfhost.md#preview-38-to-39)한 뒤 `native`에서 실행하세요. 아래 명령은 같은 입력을 작업자 수만 바꿔 두 번 빌드합니다. 처음에는 전용 캐시 파일을 만들고, 두 번째에는 완성된 실행 파일을 재사용합니다. 두 출력 파일은 내용이 같으며 실행 결과는 `41`입니다.
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/Gyeol-0.2.0-preview.38-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/Gyeol-0.2.0-preview.38-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/Gyeol-0.2.0-preview.38-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/Gyeol-0.2.0-preview.38-dev-bmp.zip)
+~~~powershell
+.\build\gyeol.exe build --jobs 2 examples\affine.gy -o build\a.exe --incremental build\affine.gic
+.\build\gyeol.exe build --jobs 1 examples\affine.gy -o build\b.exe --incremental build\affine.gic
+.\build\b.exe
+~~~
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/Gyeol-0.2.0-preview.38-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/Gyeol-0.2.0-preview.38-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/Gyeol-0.2.0-preview.38-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.38-dev/SHA256SUMS)
+~~~sh
+./build/gyeol-linux-x64 build --jobs 2 examples/affine.gy -o build/a --incremental build/affine.gic
+./build/gyeol-linux-x64 build --jobs 1 examples/affine.gy -o build/b --incremental build/affine.gic
+cmp build/a build/b
+./build/b
+~~~
+
+출력에는 새 파일 이름을 쓰세요. [증분 캐시](native/docs/incremental.md)에는 원본 코드와 실행 파일이 들어가므로 본인만 관리하는 디렉터리에 두세요. [병렬 빌드](native/docs/parallel.md)의 `--jobs` 값은 작업자 수의 상한입니다. 단일 함수나 장치용 코드는 직렬로 생성합니다. [`bare-x64` 예제](native/docs/changes.md#flat-x64-images)는 같은 알고리즘을 운영체제 없이 호출할 수 있는 코드로 만듭니다.
+
+## Preview 39 다운로드
+
+Windows 또는 Linux용 ZIP에는 실행 파일과 결 소스가 함께 들어 있습니다. 소스만 받는 경우 [Preview 38에서 다시 빌드하는 방법](native/docs/selfhost.md#preview-38-to-39)을 따르세요.
+
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/Gyeol-0.2.0-preview.39-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/Gyeol-0.2.0-preview.39-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/Gyeol-0.2.0-preview.39-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/Gyeol-0.2.0-preview.39-dev-bmp.zip)
+
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/Gyeol-0.2.0-preview.39-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/Gyeol-0.2.0-preview.39-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/Gyeol-0.2.0-preview.39-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.39-dev/SHA256SUMS)
 
 ## 대상 선택하기
 
@@ -183,7 +202,7 @@ chmod +x build/gyeol-seed-linux-x64 build/gyeol-linux-x64
 cmp optimized build/gyeol-linux-x64
 ~~~
 
-[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 36에서 다시 빌드하기](native/docs/selfhost.md#release-transition-policy) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
+[시드와 신뢰 범위](native/docs/selfhost.md) · [Preview 38에서 다시 빌드하기](native/docs/selfhost.md#preview-38-to-39) · [이전 릴리스](https://github.com/SakkijarvenPolkka/GyeolNative/releases)
 
 ## 계약이 잡아내는 실수
 
@@ -289,7 +308,7 @@ cc=./build/gyeol-linux-x64
 
 GIR1의 블록·연산·값 표와 내부 호출의 인자 목록은 입력에 맞춰 커집니다. 문자열 하나는 최대 4,294,967,295바이트입니다. 컴파일러는 파일 사이 구분자를 포함한 입력 크기를 64비트로 계산합니다. 실제로 읽을 수 있는 크기는 연속해서 확보할 수 있는 주소 공간에 달려 있습니다.
 
-Preview 38의 일반 결 함수는 진입·복귀 코드를 포함해 함수당 128 KiB까지, 전체 코드는 1 GiB까지 허용합니다. 코드·데이터·상수와 정렬 간격을 모두 포함한 주소 범위는 2 GiB까지입니다. 코드가 4 MiB 이하이고 모든 함수가 64 KiB 이하이면 Preview 37의 배치를 유지합니다. 독립 검증을 받는 커널의 기계어 한도는 기존 64 KiB입니다. [입력과 실행 파일의 제약](native/docs/selfhost.md#source-and-image-storage)과 [GIR1의 호출 규약](native/docs/target-v1.md)을 참고하세요.
+일반 결 함수는 진입·복귀 코드를 포함해 함수당 128 KiB까지, 전체 코드는 1 GiB까지 허용합니다. 코드·데이터·상수와 정렬 간격을 모두 포함한 주소 범위는 2 GiB까지입니다. 코드가 4 MiB 이하이고 모든 함수가 64 KiB 이하이면 Preview 37의 배치를 유지합니다. 독립 검증을 받는 커널의 기계어 한도는 기존 64 KiB입니다. [입력과 실행 파일의 제약](native/docs/selfhost.md#source-and-image-storage)과 [GIR1의 호출 규약](native/docs/target-v1.md)을 참고하세요.
 
 일반 정수 함수의 전수 검사는 분기·호출이 없는 순수 연산과 최대 65,536개 입력 조합을 지원합니다. 덧셈·뺄셈·곱셈만 쓰는 경우 [다항식 검증](native/examples/polynomial.gy)으로 더 넓은 범위를 증명할 수 있습니다. SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
 

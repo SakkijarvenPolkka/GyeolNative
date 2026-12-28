@@ -1,0 +1,202 @@
+// A half-open, balanced partition of canonical function ordinals. Put the
+// remainder in early ranges. Neither intermediate can exceed count.
+fn job_cut(index:i64, jobs:i64, count:i64)->i64 {
+    if jobs <= 0 || jobs > count || index < 0 || index > jobs { return -1; }
+    var extra:i64 = count % jobs;
+    if index < extra { extra = index; }
+    return index*(count/jobs)+extra;
+}
+
+// Only replay a fixed schedule. Discovery mutates the module's graph,
+// inline summaries, lifetime facts and budgeted schedule in source order.
+// A per-function growing literal pool, UTF-8 cache discovery and foreign
+// tables also need the original serial cursor. Decide before any spawn.
+fn job_replayable()->bool {
+    if get(C_RESOLVE_PASS) == 0 && get(C_IC_TRACK) != 0 { return false; }
+    // The checked leaf installer publishes its own absolute metadata.
+    // Measure it serially, then resolve its recorded range in parallel.
+    if get(C_RESOLVE_PASS) == 0 && (get(C_EXPORT_COUNT) != 0 || get(C_PRIVATE_COUNT) != 0) {
+        return false;
+    }
+    return get(C_FUNCTION_COUNT) > 1 && get(C_IR_MODE) == 2 &&
+        get(C_HOST_KIND) == 0 && get(C_SYSTEM_TARGET) == 0 &&
+        get(C_ARTIFACT_MODE) == 0 && get(C_GIR_INPUT_END) == 0 &&
+        get(C_CHECK_ONLY) == 0 && get(C_QUERY_MODE) == 0 &&
+        get(C_DIAGNOSTIC_MODE) == 0 && get(signature(0)) != 0 &&
+        get(C_ABI_FIRST) == 0 && get(C_HAS_UTF8_CACHE) == 0 &&
+        get(C_ARRAY_POOL_TOP) == get(C_TABLE_WORDS);
+}
+
+// Both hosts extend only the retired fixed-function gate, and only for
+// explicit jobs requests. A range key is an ordinal in the sizing pass
+// or a measured file offset in the resolving pass. Neither a process
+// pointer nor a worker identifier enters a generated image.
+const JOB_PLAN = 1;
+const JOB_RUN = 2;
+const JOB_COMPLETE = 3;
+const JOB_ABORT = 4;
+const JOB_ADVANCE = 5;
+const JOB_RELEASE = 6;
+const JOB_REJECT = 7;
+const JOB_ORDINAL = 16;
+
+// The packed end is the end of the ABI wrapper. A checked section,
+// when present, follows its epilogue and precedes the alignment gap.
+fn job_end(id:i64)->i64 {
+    let end:i64 = get(signature(id)+14)+18;
+    let row:i64 = obj_meta(id);
+    let off:i64 = get(row+OBJ_START);
+    if off == 0 { return end; }
+    let length:i64 = get(row+OBJ_END)-off;
+    if length < 1 || get(code_entry(id)+2) != end ||
+       get(code_entry(id)+3)-end != length { return -1; }
+    return end+length;
+}
+
+// Share the previously measured code extent among workers. Splitting
+// the rank interval in two leaves enough whole functions on each side.
+// Descending the same tree in every worker reproduces the coordinator's
+// decisions without assigning work to whichever worker finishes first.
+fn job_boundary(id:i64,count:i64)->i64 {
+    if id < 0 || id > count || count <= 0 { return -1; }
+    if id == count { return job_end(count-1); }
+    return get(signature(id)+13);
+}
+
+fn job_split(index:i64,jobs:i64,count:i64)->i64 {
+    if jobs <= 0 || jobs > count || index < 0 || index > jobs { return -1; }
+    if index == 0 { return 0; }
+    if index == jobs { return count; }
+    var first:i64 = 0;
+    var stop:i64 = count;
+    var rank:i64 = 0;
+    var limit:i64 = jobs;
+    while limit-rank > 1 {
+        let width:i64 = limit-rank;
+        let left:i64 = width/2;
+        let mid:i64 = rank+left;
+        let start:i64 = job_boundary(first,count);
+        let end:i64 = job_boundary(stop,count);
+        if start < 0 || end <= start || end-start < width { return -1; }
+        let goal:i64 = start+job_cut(left,width,end-start);
+        let lower:i64 = first+left;
+        var low:i64 = lower;
+        var high:i64 = stop-(limit-mid);
+        while low < high {
+            let slot:i64 = low+(high-low)/2;
+            let pos:i64 = job_boundary(slot,count);
+            if pos <= start || pos >= end { return -1; }
+            if pos < goal { low = slot+1; }
+            else { high = slot; }
+        }
+        if low > lower {
+            let before:i64 = job_boundary(low-1,count);
+            let after:i64 = job_boundary(low,count);
+            if before <= start || after <= before || after >= end { return -1; }
+            if goal-before <= after-goal { low = low-1; }
+        }
+        if index == mid { return low; }
+        if index < mid {
+            limit = mid;
+            stop = low;
+        } else {
+            rank = mid;
+            first = low;
+        }
+    }
+    return -1;
+}
+
+fn job_worker(rank:i64,jobs:i64,count:i64)->i64 {
+    let first:i64 = job_split(rank-1,jobs,count);
+    let stop:i64 = job_split(rank,jobs,count);
+    let sizing:bool = get(C_RESOLVE_PASS) == 0;
+    if first < 0 || stop <= first || stop > count { return select_fn(-JOB_ABORT); }
+    if sizing {
+        if pc() != packed_first() { return select_fn(-JOB_ABORT); }
+    } else {
+        if pc() != get(signature(first)+13) { return select_fn(-JOB_ABORT); }
+    }
+    _ = put(C_NEXT_ENTRY,pc());
+    let result:i64 = generate_functions(1,first,stop);
+    if result < 0 {
+        // Propagate a compiler rejection in ordinal order. The existing
+        // optimizer alone decides whether a size/depth retry is legal.
+        // Process failures never enter this path.
+        if sizing {
+            _ = put(C_PAR_REJECTION,result);
+            return select_fn(-JOB_REJECT);
+        }
+        return select_fn(-JOB_ABORT);
+    }
+    if pc() != job_end(stop-1) || get(C_ARRAY_POOL_TOP) != get(C_TABLE_WORDS) ||
+       get(C_HAS_UTF8_CACHE) != 0 { return select_fn(-JOB_ABORT); }
+    if sizing {
+        var id:i64 = first;
+        while id < stop {
+            let row:i64 = signature(id);
+            let bytes:i64 = get(row+14)-get(row+13);
+            if bytes < 29 || bytes > K_BODY_BYTES-18 || select_fn(-bytes) != 0 {
+                return select_fn(-JOB_ABORT);
+            }
+            id = id+1;
+        }
+    }
+    // The Linux gate exits the child. The Windows gate returns the
+    // status to its process entry. Neither worker can reach the linker.
+    if get(C_IC_REUSED) < 0 || get(C_IC_REUSED) > stop-first { return select_fn(-JOB_ABORT); }
+    return select_fn(-JOB_COMPLETE);
+}
+
+// A range measured at the common aligned origin has the same body
+// lengths at the final aligned entries. Replay the normal packing
+// primitives in order, skipping only the already measured body. Every
+// body is then emitted and position-checked in the resolving pass.
+fn job_place(count:i64)->i64 {
+    _ = put(C_NEXT_ENTRY,packed_first());
+    var id:i64 = 0;
+    while id < count {
+        let begin:i64 = begin_function(id);
+        if begin < 0 { return begin; }
+        let advance:i64 = select_fn(-JOB_ADVANCE);
+        if advance < 0 { return fault(501,0); }
+        if advance != 0 { return fail_at(405,get(signature(id))); }
+        let done:i64 = end_function(id);
+        if done < 0 { return done; }
+        id = id+1;
+    }
+    return 0;
+}
+
+fn job_generate(jobs:i64)->i64 {
+    let count:i64 = get(C_FUNCTION_COUNT);
+    let large:i64 = get(C_CODE_LARGE);
+    let sizing:bool = get(C_RESOLVE_PASS) == 0;
+    if jobs < 2 || jobs > count { return fault(501,0); }
+    if sizing { _ = put(C_LINK_DELTA,0); }
+    else { if pc() != job_end(count-1) { return fault(501,0); } }
+    _ = put(C_PAR_REJECTION,0);
+    var i:i64 = 0;
+    while i < jobs {
+        let id:i64 = job_split(i,jobs,count);
+        if id < 0 || id >= count { return fault(501,0); }
+        var key:i64 = JOB_ORDINAL+id;
+        if !sizing {
+            key = get(signature(id)+13);
+            if key < packed_first() { return fault(501,0); }
+        }
+        if select_fn(-key) != i { return fault(501,0); }
+        i = i+1;
+    }
+    if open_image(148+get(C_IMAGE_LAYOUT)) != 0 { return fault(501,0); }
+    if !sizing { _ = put(C_CODE_LARGE,large); }
+    let rank:i64 = select_fn(-JOB_RUN);
+    if rank > 0 { return job_worker(rank,jobs,count); }
+    if sizing {
+        var placed:i64 = rank;
+        if rank == 0 { placed = job_place(count); }
+        if select_fn(-JOB_RELEASE) != 0 { return fault(501,0); }
+        if placed < 0 { return placed; }
+    } else { if rank != 0 { return fault(501,0); } }
+    return generate_seal();
+}

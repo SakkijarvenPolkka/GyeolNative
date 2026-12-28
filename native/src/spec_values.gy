@@ -479,6 +479,10 @@ fn sv_order(first:i64,extended:bool)->Sweep {
 fn sv_check(row:i64)->i64 {
     let first:i64 = sv_schedule(row);
     if first < 0 { return first; }
+    if get(C_IC_VALID) != 0 && ic_proven(row,sv_cases(row)) {
+        _ = put(row+SP_CHECKED,sv_cases(row));
+        return 0;
+    }
 
     let words:bool = km_size(get(C_SPEC_ELEMENT)) == 2;
     let signed:bool = get(C_SPEC_ELEMENT) % KM_FIELDS == KM_SIGNED;
@@ -565,5 +569,6 @@ fn sv_check(row:i64)->i64 {
         pair = pair+1;
     }
     _ = put(row+SP_CHECKED,pair);
+    if get(C_IC_TRACK) != 0 { _ = put(ic_node(get(C_ACTIVE_FN))+IC_SWEEP,pair); }
     return 0;
 }
