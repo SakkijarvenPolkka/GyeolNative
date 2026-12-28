@@ -11,7 +11,7 @@
 [정수 산술 예제](native/examples/bare_scalar.gy)는 `x * 3 + y`를 계산합니다. `native`에서 다음 명령을 실행하면 `bare-x64`용으로 두 인자의 가능한 조합 80개를 확인합니다. 본문의 `x * 3`을 `x * 4`로 바꾸면 컴파일러가 첫 반례 `[-8, -2]`와 기대값 `-26`, 실제값 `-34`를 알려 줍니다.
 
 ~~~powershell
-.\build\gyeol.exe check examples\bare_scalar.gy --target bare-x64 --json
+.\build\gyeol.exe check examples\bare_scalar.gy --json --target bare-x64
 .\build\gyeol.exe proof examples\bare_scalar.gy -o build\scale.json --target bare-x64
 ~~~
 

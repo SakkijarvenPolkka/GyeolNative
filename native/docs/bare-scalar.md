@@ -11,6 +11,15 @@ cc=./build/gyeol-linux-x64
 "$cc" proof examples/bare_scalar.gy -o build/scale.json --target bare-x64
 ~~~
 
+On Windows, run the same checks from the extracted `native` directory.
+Use a fresh file name for each report.
+
+~~~powershell
+.\build\gyeol.exe check examples\bare_scalar.gy --json --target bare-x64
+.\build\gyeol.exe check --export examples\bare_scalar.gy --json --target bare-x64
+.\build\gyeol.exe proof examples\bare_scalar.gy -o build\scale.json --target bare-x64
+~~~
+
 In this example, the 16 input values and 5 possible biases give 80 pairs.
 
 ~~~gy
