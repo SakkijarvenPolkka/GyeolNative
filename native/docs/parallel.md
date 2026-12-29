@@ -43,6 +43,45 @@ The Windows writer creates an exclusive sibling with a `.tmp` suffix. It request
 
 ## Independent checks
 
+### Compare an existing program before and after a patch
+
+Run [build_determinism.py](../tests/build_determinism.py) from `native/` with
+two trusted host compilers and a writable private `build/` directory.
+Use the same test checkout and the unchanged [Preview 41 example](../examples/affine.gy)
+for both. The first command checks one compiler. The second also compares
+the candidate with a saved pre-patch compiler.
+
+```sh
+python3 -I -B -S tests/build_determinism.py --compiler build/gyeol-linux-x64
+python3 -I -B -S tests/build_determinism.py --compiler build/gyeol-linux-x64 --reference /path/to/previous/gyeol-linux-x64 --observe-workers
+```
+
+On Windows use `python` and the corresponding `gyeol.exe` paths.
+`--observe-workers` requires two admitted workers and a Windows job or
+Linux `strace` with `-z`. It counts successful launches. A hit must launch
+none. Without this option the report shows `workers: null`. A requested
+limit alone cannot establish that workers ran.
+
+For each compiler and hosted target, the test compares complete program
+bytes from default, one-job and two-job builds. It checks separate snapshots
+after a cold build and a caller edit, then reads each with the opposite
+job limit. Only native programs run. Their answers must change from 41
+to 42. The edit must reuse the checked arithmetic proof. A wrong body and
+a one-byte budget must produce S324, preserve both snapshots and leave
+no artifact. The test also binds the original object, header and proof
+to the checked body in both programs.
+
+Keep the existing regression suites and expected hashes fixed. The paired
+run requires identical programs, exports and rejection diagnostics across
+compilers. Compare snapshots only within one compiler because they include
+the producer. Investigate any reported byte difference before accepting
+a changed baseline. Put new syntax, targets or options in separate tests
+for the candidate, with their own expected results and refusal cases.
+Repeat on both operating systems. Cross-compilation only checks the other
+system's files.
+
+### Exercise broader edits and failure paths
+
 `tests/parallel_edits.py --compiler PATH --reference BASELINE --out NEW` generates 500 deterministic edits of a two-file project. It checks the full file from every target, executes host products against independent arithmetic and records every input recipe in the new directory. Use `--cache` to compare incremental and fresh results in the same run. Cache hits must survive a change of job count and rejected edits must preserve the previous snapshot.
 
 Run these commands from `native/` with the released Preview 38 compiler as the reference. The worker checks require at least four allowed CPUs, a matching CPU quota, and enough process slots and memory for up to five workers.

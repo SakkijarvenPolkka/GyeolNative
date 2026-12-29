@@ -63,6 +63,7 @@ def main():
         'gir','frontend','origins','selfhost','bits','owners','lifetimes',
         'call_effects','modules','syntax','else_if_chain','branch_order','seed_else_if','seed_host_bounds_g11','template_relocations','host_cursor','workspace_startup','query','inspect_targets',
         'transactions','packages',
+        'build_determinism','build_determinism_bounds','preview_cli_evidence',
         'x64_code_growth','size_replay',
     ]
     if WIN: tests.append('history')
@@ -71,6 +72,7 @@ def main():
     execute('scalar_four','tests/scalar_four.py')
     execute('scalar_cli','tests/scalar_cli.py')
     execute('scalar_proof_targets','tests/scalar_proof_targets.py','--selector')
+    execute('scalar_object_metadata','tests/scalar_object_metadata.py')
     execute('scalar_io','tests/scalar_io.py')
     execute('scalar_io_interop','tests/scalar_io_interop.py')
     execute('comparison-core','bootstrap/seed.py')

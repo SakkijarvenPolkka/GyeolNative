@@ -1,8 +1,9 @@
 # Compiler milestones
 
-[Preview 41.5](changes.md) adds four-input exhaustive arithmetic to
-standalone reports and hosted object replay. Observed input and output
-checks retain the scalar-io v1 format. Caching and worker count remain independent
+The [packet pipeline](changes.md) combines layout checks, distinct
+integer types, borrowed ranges and endian reads. Keep checking payload
+preservation, malformed counts and edits across inputs.
+Caching and worker count remain independent
 options. Keep checking both against uncached, serial builds on both
 hosts. Preserve the small image layout and the verifier's trust boundary.
 

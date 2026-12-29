@@ -1,3 +1,63 @@
+# Preview 42 · Read and update a binary packet
+
+[packet.gy](../examples/packet.gy) checks the length in a little-endian
+header, reads pairs of big-endian samples, and replaces the two sums in
+the header. The program leaves the payload intact. An invalid packet
+returns status 2 and writes a diagnostic to stderr before producing any
+output. The code uses hosted byte views and the [endian module](../stdlib/endian.gy).
+
+Start in `native` with a [rebuilt compiler](selfhost.md#preview-415-to-42).
+Use fresh output names, including the files used for redirection.
+
+~~~sh
+./build/gyeol-linux-x64 build-many -o build/packet examples/packet.gy stdlib/endian.gy
+printf '\000\000\000\000\010\000\000\000\000\001\000\002\000\003\000\004' | ./build/packet | od -An -tx1
+~~~
+
+~~~powershell
+.\build\gyeol.exe build-many -o build\packet.exe examples\packet.gy stdlib\endian.gy
+[byte[]]$packet = 0,0,0,0,8,0,0,0,0,1,0,2,0,3,0,4
+[IO.File]::WriteAllBytes("$PWD\build\in.bin", $packet)
+$p = Start-Process -FilePath .\build\packet.exe -WindowStyle Hidden -Wait -PassThru -RedirectStandardInput build\in.bin -RedirectStandardOutput build\out.bin
+if ($p.ExitCode -ne 0) { throw "packet failed" }
+[BitConverter]::ToString([IO.File]::ReadAllBytes("$PWD\build\out.bin"))
+~~~
+
+Pairs `(1,2)` and `(3,4)` give totals 4 and 6. The expected output is
+`04 00 06 00 08 00 00 00 00 01 00 02 00 03 00 04`. The
+[packet test](../tests/packet.py) checks empty and incomplete inputs,
+wraparound, and a changed then restored implementation. It compares
+serial, parallel and cached builds for both x64 hosts.
+
+## How the checks fit together
+
+* A layout gives byte offsets and widths. `layout(Header,header).length`
+  reads a field as an integer. `store_field` changes just the selected
+  field, including when a layout has padding between fields. Both
+  operations check the full layout size and alignment before access.
+  A narrow store also checks that the value fits. A violation traps
+  with `R007`.
+* A file-level `static_assert` checks the assumed header size and length
+  offset at compile time. A false assertion gives `S380`. The condition
+  can include layout queries and constant operators. Calls, conversions
+  and typed instructions still require a runtime expression, even inside
+  a skipped operand.
+* [Distinct integers](distinct.md) give the byte count its own type.
+  Converting back to `i64` makes a comparison with the actual payload
+  length explicit. The integer operations `i64.add`, `i64.sub`, `i64.and`
+  and `i64.or` evaluate their operands once from left to right. They use
+  the same wrapping and bitwise rules as the ordinary operators.
+* A slice `v[lo..hi]` borrows the half-open range. Omit either bound to
+  use the start or end. A nested slice counts from its parent's start.
+  `sums[..]` borrows a mutable local array so the helper can update it.
+  Views cannot escape through a return value.
+* The endian library accepts widths 1, 2, 4 and 8 bytes. A read outside
+  the supplied view gives `Err("bounds")`. An unsupported width gives
+  `Err("width")`. The code checks the range before reading any byte.
+
+These operations target ordinary hosted programs. Existing arithmetic
+proof domains and budgets are unchanged.
+
 # Preview 41.5 · Four inputs on one scalar contract
 
 The [grid example](../examples/pop_delay.gy) takes the coordinates of two

@@ -440,10 +440,14 @@ struct Encoding { op:i64, dst:i64, src:i64, next:i64 }
 fn leaf_error(start:i64, message:str)->unit {
     pos_error("invalid_leaf",message,start);
 }
-fn read_word(code:[]u8, p:i64, width:i64)->i64 {
-    if p+width>array_len(code) { leaf_error(p,"Truncated arithmetic literal."); }
+fn little_endian(code:[]u8, p:i64, width:i64)->i64 {
     var result=0;
     for i in 0..width { result=result | (code[p+i] << (8*i)); }
+    return result;
+}
+fn read_word(code:[]u8, p:i64, width:i64)->i64 {
+    if p+width>array_len(code) { leaf_error(p,"Truncated arithmetic literal."); }
+    let result=little_endian(code,p,width);
     if width==4 { return (result << 32) >> 32; }
     return result;
 }
@@ -823,53 +827,166 @@ fn identifier(name:str)->bool {
     }
     return true;
 }
-fn compare_links(obj:[]u8, links:vec[str])->unit {
-    // Find all NUL-terminated names in one reverse pass. Hashes only
-    // select candidates. Every successful match compares the full bytes.
-    map head:i64,i64;
-    var next=[0;256];
-    var found=[false;256];
-    var missing=vec_len(links);
-    for i in 0..missing {
-        let name=links[i];
-        var j=byte_len(name);
-        var h=FNV_OFFSET;
-        while j>0 {
-            j=j-1;
-            h=(h ^ codepoint_at(name,j))*FNV_PRIME;
-        }
-        next[i]=map_get_or(head,h,-1);
-        head[h]=i;
+// Read only the two relocatable profiles emitted for hosted scalar proofs.
+// File positions are checked before addition. A size or offset with its
+// top bit set in a 64-bit field is outside our bounded input domain.
+struct Part { start:i64, past:i64 }
+struct Tables { code:i64, limit:i64, symbols:i64, names:i64, end:i64, functions:i64 }
+struct Symbol { name:i64, value:i64, size:i64 }
+
+fn object_error(index:i64)->unit {
+    var detail="";
+    if index>=0 { detail=str_concat(",\"exportIndex\":",int_text(index)); }
+    refuse("object_mismatch","Object metadata disagrees with the scalar proof.",detail);
+}
+fn inside(first:i64, past:i64, at:i64, size:i64)->bool {
+    return first>=0 && at>=first && at<=past && size>=0 && size<=past-at;
+}
+fn word(obj:[]u8, p:i64, width:i64)->i64 {
+    if !inside(0,array_len(obj),p,width) { object_error(-1); }
+    return little_endian(obj,p,width);
+}
+fn zeros(obj:[]u8, p:i64, length:i64)->bool {
+    if !inside(0,array_len(obj),p,length) { return false; }
+    for i in 0..length { if obj[p+i]!=0 { return false; } }
+    return true;
+}
+fn object_name(obj:[]u8, start:i64, past:i64, name:str)->bool {
+    let n=byte_len(name);
+    if past>array_len(obj) || !inside(0,past,start,n+1) || obj[start+n]!=0 { return false; }
+    for i in 0..n { if obj[start+i]!=codepoint_at(name,i) { return false; } }
+    return true;
+}
+
+// The closed ELF section list excludes REL, RELA and any other extra
+// table. Only the one linked string table can name a global .text FUNC.
+fn elf_part(obj:[]u8, sh:i64, index:i64, name:i64, kind:i64, flags:i64, align:i64)->Part {
+    let p=sh+64*index;
+    let start=word(obj,p+24,8);
+    let length=word(obj,p+32,8);
+    if word(obj,p,4)!=name || word(obj,p+4,4)!=kind || word(obj,p+8,8)!=flags ||
+       word(obj,p+16,8)!=0 || !inside(64,sh,start,length) ||
+       word(obj,p+48,8)!=align || start%align!=0 { object_error(-1); }
+    if kind==2 {
+        if word(obj,p+40,4)!=3 || word(obj,p+44,4)!=1 || word(obj,p+56,8)!=24 { object_error(-1); }
+    } else if word(obj,p+40,8)!=0 || word(obj,p+56,8)!=0 { object_error(-1); }
+    return Part(start,start+length);
+}
+fn elf_tables(obj:[]u8, count:i64)->Tables {
+    let sh=array_len(obj)-6*64;
+    if sh<64 || sh%8!=0 || word(obj,0,4)!=0x464c457f ||
+       word(obj,4,4)!=0x010102 || !zeros(obj,8,8) ||
+       word(obj,16,2)!=1 || word(obj,18,2)!=62 || word(obj,20,4)!=1 ||
+       !zeros(obj,24,16) || word(obj,40,8)!=sh || word(obj,48,4)!=0 ||
+       word(obj,52,2)!=64 || word(obj,54,4)!=0 || word(obj,58,2)!=64 ||
+       word(obj,60,2)!=6 || word(obj,62,2)!=4 || !zeros(obj,sh,64) { object_error(-1); }
+    let code=elf_part(obj,sh,1,1,1,6,16);
+    let symbols=elf_part(obj,sh,2,7,2,0,8);
+    let names=elf_part(obj,sh,3,15,3,0,1);
+    let labels=elf_part(obj,sh,4,23,3,0,1);
+    let stack=elf_part(obj,sh,5,33,1,0,1);
+    if code.past>names.start || names.start==names.past || obj[names.start]!=0 ||
+       names.past>symbols.start || symbols.past-symbols.start!=24*(count+1) ||
+       !zeros(obj,symbols.start,24) || symbols.past>labels.start ||
+       labels.past-labels.start!=49 || stack.start!=labels.past || stack.past!=stack.start ||
+       !object_name(obj,labels.start,labels.past,"\0.text\0.symtab\0.strtab\0.shstrtab\0.note.GNU-stack") {
+        object_error(-1);
     }
-    var p=array_len(obj);
-    var end=-1;
-    var hash=FNV_OFFSET;
-    while p>0 && missing>0 {
-        p=p-1;
-        let b=obj[p];
-        if b==0 { end=p; hash=FNV_OFFSET; continue; }
-        if end<0 { continue; }
-        hash=(hash ^ b)*FNV_PRIME;
-        if b!='g' { continue; }
-        var i=map_get_or(head,hash,-1);
-        while i>=0 {
-            let name=links[i];
-            if !found[i] && byte_len(name)==end-p {
-                var j=0;
-                while p+j<end && obj[p+j]==codepoint_at(name,j) { j=j+1; }
-                if p+j==end { found[i]=true; missing=missing-1; }
-            }
-            i=next[i];
-        }
+    return Tables(code.start,code.past,symbols.start+24,names.start,names.past,0);
+}
+fn elf_symbol(obj:[]u8, p:i64, index:i64)->Symbol {
+    if word(obj,p+4,1)!=18 || word(obj,p+5,1)!=0 || word(obj,p+6,2)!=1 { object_error(index); }
+    return Symbol(word(obj,p,4),word(obj,p+8,8),word(obj,p+16,8));
+}
+
+// Only .pdata may receive relocations. Its three 32-bit image-relative
+// fields per entry refer to the two static section symbols. No record
+// can write into .text, including the public adapters.
+fn coff_part(obj:[]u8, p:i64, name:str, flags:i64, reloc:i64, count:i64)->Part {
+    let start=word(obj,p+20,4);
+    let length=word(obj,p+16,4);
+    if !object_name(obj,p,p+8,name) || !zeros(obj,p+8,8) ||
+       !inside(144,array_len(obj),start,length) || word(obj,p+24,4)!=reloc ||
+       word(obj,p+28,4)!=0 || word(obj,p+32,2)!=count || word(obj,p+34,2)!=0 ||
+       word(obj,p+36,4)!=flags { object_error(-1); }
+    return Part(start,start+length);
+}
+fn coff_relocation(obj:[]u8, p:i64, slot:i64)->bool {
+    var section=0;
+    if slot%3==2 { section=1; }
+    return word(obj,p,4)==slot*4 && word(obj,p+4,4)==section && word(obj,p+8,2)==3;
+}
+fn coff_static(obj:[]u8, p:i64, name:str, section:i64)->bool {
+    return object_name(obj,p,p+8,name) && word(obj,p+8,4)==0 && word(obj,p+12,2)==section &&
+           word(obj,p+14,2)==0 && word(obj,p+16,2)==3;
+}
+fn coff_tables(obj:[]u8, count:i64)->Tables {
+    let end=array_len(obj);
+    if end<144 || word(obj,0,2)!=0x8664 || word(obj,2,2)!=3 ||
+       word(obj,12,4)!=count+2 || word(obj,16,4)!=0 { object_error(-1); }
+    let symbols=word(obj,8,4);
+    let names=symbols+18*(count+2);
+    let code=coff_part(obj,20,".text\0\0",0x60500020,0,0);
+    let unwind=coff_part(obj,60,".xdata\0",0x40300040,0,0);
+    let reloc=unwind.past+12*count;
+    let table=coff_part(obj,100,".pdata\0",0x40300040,reloc,3*count);
+    if code.start%16!=0 || code.past!=unwind.start || unwind.past-unwind.start!=20 ||
+       table.start!=unwind.past || table.past!=reloc || reloc+30*count!=symbols ||
+       names>end-4 || word(obj,names,4)!=end-names ||
+       !coff_static(obj,symbols,".text\0\0",1) || !coff_static(obj,symbols+18,".xdata\0",2) {
+        object_error(-1);
     }
-    if missing!=0 {
-        for i in 0..vec_len(links) {
-            if !found[i] {
-                refuse("object_mismatch","The arithmetic identifier is absent.",
-                       str_concat(",\"exportIndex\":",int_text(i)));
-            }
-        }
+    for i in 0..(3*count) {
+        if !coff_relocation(obj,reloc+10*i,i) { object_error(i/3); }
     }
+    return Tables(code.start,code.past,symbols+36,names,end,table.start);
+}
+fn coff_symbol(obj:[]u8, p:i64, runtime:i64, index:i64)->Symbol {
+    let value=word(obj,p+8,4);
+    if word(obj,p,4)!=0 || word(obj,p+12,2)!=1 || word(obj,p+14,2)!=32 ||
+       word(obj,p+16,2)!=2 || word(obj,runtime,4)!=value || word(obj,runtime+8,4)!=0 {
+        object_error(index);
+    }
+    return Symbol(word(obj,p+4,4),value,word(obj,runtime+4,4)-value);
+}
+
+fn symbol_matches(obj:[]u8, tables:Tables, sym:Symbol, cursor:i64, link:str,
+                  start:i64, size:i64)->bool {
+    return size>0 && inside(tables.code,tables.limit,start,size) &&
+           sym.value==start-tables.code && sym.size==size && sym.name==cursor &&
+           object_name(obj,tables.names+cursor,tables.end,link);
+}
+fn compare_object(obj:[]u8, doc:vec[Json], list:i64, abi:str, leaf_end:i64)->unit {
+    let count=doc[list].value;
+    let windows=abi=="w";
+    var tables=Tables(0,0,0,0,0,0);
+    var cursor=1;
+    if windows { tables=coff_tables(obj,count); cursor=4; }
+    else { tables=elf_tables(obj,count); }
+    var row=list+1;
+    var body=tables.code;
+    var adapter=leaf_end;
+    for i in 0..count {
+        let name=text(doc,row,"linkSymbol");
+        let offset=number(doc,row,"offset");
+        let size=number(doc,field(doc,row,"proof",OBJECT),"bytes");
+        if offset!=(body+15)/16*16 || !inside(tables.code,tables.limit,offset,size) { object_error(i); }
+        body=offset+size;
+        if windows {
+            let sym=coff_symbol(obj,tables.symbols+18*i,tables.functions+12*i,i);
+            let entry=number(doc,row,"entryOffset");
+            let width=number(doc,row,"adapterBytes");
+            if entry!=(adapter+15)/16*16 || !symbol_matches(obj,tables,sym,cursor,name,entry,width) { object_error(i); }
+            adapter=entry+width;
+        } else {
+            let sym=elf_symbol(obj,tables.symbols+24*i,i);
+            if !symbol_matches(obj,tables,sym,cursor,name,offset,size) { object_error(i); }
+        }
+        cursor=cursor+byte_len(name)+1;
+        row=doc[row].past;
+    }
+    if tables.names+cursor!=tables.end || (!windows && body!=tables.limit) ||
+       (windows && (adapter+3)/4*4!=tables.limit) { object_error(-1); }
 }
 fn unhex(s:str, code:[]mut u8)->unit {
     for i in 0..array_len(code) {
@@ -1022,9 +1139,8 @@ fn report_key(key:str)->bool {
            key=="calls" || key=="spills" || key=="simdInstructions";
 }
 fn standalone(doc:vec[Json], row:i64, abi:str)->i64 {
-    // The Windows-only envelope metadata and the producer's descriptive
-    // measurements are opaque. Extra contractual obligations cannot be
-    // reconstructed as a standalone @spec declaration.
+    // Check Windows entry metadata against the object only when supplied.
+    // Additional contractual obligations remain outside standalone @spec.
     if abi=="w" {
         shape(doc,row,11);
         if find(doc,row,"entryOffset")<0 || find(doc,row,"adapterBytes")<0 {
@@ -1134,7 +1250,6 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str)->unit {
         compared="true";
     }
     map seen:str,bool;
-    vec links:str;
     builder results;
     var previous=Progress(0,0,"");
     var row=list+1;
@@ -1148,12 +1263,11 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str)->unit {
             wanted=manifest[wanted].past;
         }
         previous=check_one(doc,row,index,abi,item,ranges,object,compare,previous);
-        if compare { vec_push(links,item.link); }
         if index!=0 { append(results,","); }
         append(results,previous.verdict);
         row=doc[row].past;
     }
-    if compare { compare_links(object,links); }
+    if compare { compare_object(object,doc,list,abi,previous.past); }
     print(str_join("","{\"ok\":true,\"scope\":\"scalar-arithmetic\",\"proofSha256\":\"",
                    proof_hash,"\"",binding_info,",\"manifestCompared\":",compared,
                    ",\"exports\":[",finish(results),"]}"));

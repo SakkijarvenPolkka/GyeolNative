@@ -72,6 +72,24 @@ cmp "$d/manifest.json" build/legacy-v1.json
 
 If a valid pair returns `checker_unavailable`, build the checker at the default path above or supply its path using `--checker`. On Windows the default is `build/gyeol-verify.exe`. The default is relative to the helper's native directory. Running a helper from a separate tools tree requires the correct executable path. Do not omit a supplied manifest or substitute a Python checker.
 
+## Comparing a hosted object
+
+With `--object`, the native checker reads the matching Gyeol object profile.
+Each reported `linkSymbol` must resolve to the corresponding external
+function in the executable section. The ELF64 symbol identifies the leaf
+and its size. For COFF the symbol and runtime range identify the adapter
+at `entryOffset`. Its length must match `adapterBytes`. The metadata check
+does not follow the adapter's instructions. In both formats `offset` and `proof.bytes`
+describe only the checked arithmetic bytes.
+
+The ELF64 profile has no relocations. COFF permits only the expected
+image-relative entries in the separate runtime function table. A missing
+or inconsistent object binding fails with `object_mismatch` and exit 1.
+The checker never executes object data. Its arithmetic verdict excludes
+adapter behavior, unwind correctness, linker behavior and program execution.
+Use a trusted manifest to bind the entire files, including unused padding.
+Proof-only replay keeps `objectCompared=false`.
+
 ## Compatibility rules
 
 - Preserve the original proof bytes, full object, required integer manifest version, field sets, ordered exports and both file hashes. A manifest has version 2 exactly when an exported function has four inputs. Copy `symbol`, `linkSymbol`, `arithmetic`, `inputRanges` and `spec` exactly. The COFF proof retains its required `scope`. The companion never gains a `scope` or `target` field.

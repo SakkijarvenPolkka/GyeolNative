@@ -77,17 +77,39 @@ def document(*rows, size=8192):
 
 
 def container(doc):
-    """Just a byte comparison fixture. Actual ELF64/COFF objects are tested separately."""
+    """Give the arithmetic fixtures valid ELF metadata without invoking the compiler."""
     data = bytearray(doc["objectBytes"])
-    end = len(data)
+    sh = len(data) - 6 * 64
+    struct.pack_into("<16sHHIQQQIHHHHHH", data, 0, b"\x7fELF\x02\x01\x01",
+                     1, 62, 1, 0, 0, sh, 0, 64, 0, 0, 64, 6, 4)
+    end = 64
+    strings, symbols = bytearray(1), bytearray(24)
     for export in doc["exports"]:
-        link = export["linkSymbol"].encode() + b"\0"
         code = bytes.fromhex(export["hex"])
         off = export["offset"]
+        assert end <= off and off % 16 == 0
+        data[end:off] = b"\x90" * (off - end)
         data[off:off + len(code)] = code
-        data[end - len(link):end] = link
-        end -= len(link)
-        assert end >= off + len(code)
+        end = off + len(code)
+        symbols.extend(struct.pack("<IBBHQQ", len(strings), 18, 0, 1, off - 64, len(code)))
+        strings.extend(export["linkSymbol"].encode("ascii") + b"\0")
+    labels = b"\0.text\0.symtab\0.strtab\0.shstrtab\0.note.GNU-stack\0"
+    sym = (end + len(strings) + 7) & ~7
+    names = sym + len(symbols)
+    assert names + len(labels) < sh  # Leave unrelated padding before the section table.
+    data[end:end + len(strings)] = strings
+    data[sym:names] = symbols
+    data[names:names + len(labels)] = labels
+
+    def section(i, name, kind, flags, start, size, align=1, link=0, info=0, width=0):
+        struct.pack_into("<IIQQQQIIQQ", data, sh + i * 64, labels.index(name), kind,
+                         flags, 0, start, size, link, info, align, width)
+
+    section(1, b".text", 1, 6, 64, end - 64, 16)
+    section(2, b".symtab", 2, 0, sym, len(symbols), 8, 3, 1, 24)
+    section(3, b".strtab", 3, 0, end, len(strings))
+    section(4, b".shstrtab", 3, 0, names, len(labels))
+    section(5, b".note.GNU-stack", 1, 0, names + len(labels), 0)
     return bytes(data)
 
 
@@ -160,12 +182,16 @@ class Scalar(unittest.TestCase):
         obj = container(doc)
         self.verify(doc, obj=obj)
         self.verify(doc, "object_mismatch", obj[:-1])
-        for pos in (64, len(obj) - 2, len(obj) - 1):
+        # Exercise the same leaf byte, final identifier character and terminator.
+        key = item["linkSymbol"].encode("ascii")
+        terminator = obj.index(key) + len(key)
+        for pos in (64, terminator - 1, terminator):
             bad = bytearray(obj)
             bad[pos] ^= 1
             self.verify(doc, "object_mismatch", bad)
         # An unrelated byte is covered only when the caller pins a companion.
-        bad = b"1" + obj[1:]
+        bad = bytearray(obj)
+        bad[-6 * 64 - 1] = 1  # Only padding. The first byte now identifies ELF.
         self.verify(doc, obj=bad)
         self.verify(doc, "manifest_mismatch", bad, manifest(encoded(doc), obj))
 

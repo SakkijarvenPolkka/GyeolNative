@@ -139,6 +139,31 @@ Ordinary builds reserve none of these snapshot buffers.
 
 ## Differential tests
 
+For the two-file companion to the [Preview 41 comparison](parallel.md#compare-an-existing-program-before-and-after-a-patch),
+run the following from `native/` with a private `build/` directory.
+
+```sh
+python3 -I -B -S tests/build_determinism_bounds.py --compiler build/gyeol-linux-x64 --reference /path/to/previous/gyeol-linux-x64 --observe-workers
+```
+
+Omit `--reference` for a single compiler. Omit `--observe-workers` when
+the host cannot admit or count two workers. The report then leaves worker
+counts unset. On Windows use `python` and the corresponding `gyeol.exe` paths.
+
+The [test](../tests/build_determinism_bounds.py) makes private copies of
+the affine function and a caller. It checks all 65,536 native answers in
+order against Python arithmetic. A same-size caller edit reverses the bias
+order while keeping the file timestamp, sum and frequency of every output
+unchanged. Reverting must restore both program and snapshot bytes.
+
+The test caps the reference at 1,024, the maximum over the original input
+box. Moving only the bias range from 0–63 to 1–64 keeps the case count
+and implementation fixed. Only the last input `[31, 31, 64]` exceeds the
+cap. A cached build must reject that edit, a wrong multiplication and an
+over-budget range, with the same diagnostics as a fresh build. It must
+leave the last valid snapshot intact. Both hosted targets are built on
+each run. Only host programs execute.
+
 Run `python -I -B -S tests/incremental_g03.py` from `native/`. For the
 longer audits, choose separate fresh output directories and run each
 suite on its own. Adjust the compiler path for Windows.

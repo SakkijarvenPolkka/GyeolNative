@@ -216,6 +216,15 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
+### Preview 41.5 to 42
+
+Use the [published Preview 41.5 compiler and seed](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.41.5-dev)
+as the two starting executables. Follow the [native build commands](#preview-38-to-39)
+in the new source tree with fresh output names. Compare four generations,
+including generation one, along each path. Compare the optimized compiler
+built through the seed with the direct result. Rebuild the independent
+checkers and the hosted examples from the same source tree.
+
 ### Preview 41 to 41.5
 
 Use the published Preview 41 compiler and seed with the new sources.
