@@ -62,6 +62,7 @@ def main():
     for name in tests: execute(name,'tests/'+name+'.py')
     execute('bare_scalar_arithmetic','tests/bare_scalar_arithmetic.py')
     execute('scalar_four','tests/scalar_four.py')
+    execute('scalar_cli','tests/scalar_cli.py')
     execute('scalar_proof_targets','tests/scalar_proof_targets.py','--selector')
     execute('scalar_io','tests/scalar_io.py')
     execute('scalar_io_interop','tests/scalar_io_interop.py')

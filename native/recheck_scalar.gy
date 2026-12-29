@@ -8,6 +8,7 @@
 const I64_LOW = -9223372036854775808;
 const I64_HIGH = 9223372036854775807;
 const CASE_LIMIT = 65536;
+const INPUT_LIMIT = 3;
 const STATEMENT_LIMIT = 4194304;
 const ROWS_LIMIT = 8388608;
 
@@ -23,7 +24,7 @@ fn refuse(reason:str, message:str, details:str)->unit {
 fn field_error(message:str)->unit {
     refuse("invalid_statement",message,"");
 }
-// Keep the two v1 schemas disjoint. A proof or companion cannot supply
+// Keep the statement and proof formats disjoint. A proof or companion cannot supply
 // actual observations. Only the proof checker may issue an artifact verdict.
 fn proof_hint(reason:str)->unit {
     refuse(reason,"Use gyeol-verify PROOF.json --object FILE [--manifest MANIFEST.json] for scalar proofs.","");
@@ -453,7 +454,7 @@ fn check_count(actual:i64, expected:i64, where:str)->unit {
 fn ranges(doc:vec[Json], axes:mut vec[Axis], cases:i64, where:str)->i64 {
     let list=field(doc,0,"inputRanges",ARRAY);
     let arity=doc[list].value;
-    if arity<1 || arity>3 { field_error("Expected one to three ranges."); }
+    if arity<1 || arity>INPUT_LIMIT { field_error("Expected one to three ranges."); }
     var widths=[1;3];
     var p=list+1;
     for i in 0..arity {
@@ -487,7 +488,7 @@ fn listed(doc:vec[Json], points:mut vec[Point], cases:i64, where:str)->i64 {
     check_count(cases,count,where);
     var p=list+1;
     let arity=doc[p].value;
-    if arity<1 || arity>3 { field_error("Expected one to three integers per input."); }
+    if arity<1 || arity>INPUT_LIMIT { field_error("Expected one to three integers per input."); }
     map seen:str,bool;
     for i in 0..count {
         if doc[p].kind!=ARRAY || doc[p].value!=arity { field_error("Inconsistent input tuple."); }
@@ -666,13 +667,21 @@ fn replay(raw:[]u8, spec:Statement, terms:vec[Term], axes:vec[Axis], points:vec[
 fn main()->unit {
     if arg_count()==1 && arg_text(0)=="--help" {
         print("gyeol-recheck STATEMENT.json OBSERVATIONS.jsonl");
+        print("gyeol-recheck capabilities --json");
         print("Use relative paths and a trusted gyeol.scalar-io v1 statement. One [x0,...,result] array per line.");
+        print("Each row has 1..3 signed i64 inputs and one result. Limit 65536 rows.");
         print("Exhaustive ranges advance x0 first. Listed coverage checks only the specified tuples in order.");
-        print("For a scalar proof with an optional gyeol.scalar-proof v1 manifest, use gyeol-verify.");
+        print("Use gyeol-verify for hosted scalar proofs with an optional v1 or v2 manifest.");
         print("Example statement");
         print("{\"schema\":\"gyeol.scalar-io\",\"version\":1,\"symbol\":\"twice\",\"coverage\":\"listed\",\"inputs\":[[3]],\"result\":\"mul(x0,2)\",\"cases\":1}");
         print("Matching row");
         print("[3,6]");
+        return;
+    }
+    if arg_count()==2 && arg_text(0)=="capabilities" && arg_text(1)=="--json" {
+        print(str_join("","{\"tool\":\"gyeol-recheck\",\"scope\":\"scalar-io\",\"caseLimit\":",int_text(CASE_LIMIT),
+                       ",\"maxInputs\":",int_text(INPUT_LIMIT),",\"coverage\":[\"exhaustive\",\"listed\"],",
+                       "\"statementVersion\":1,\"bareReport\":false}"));
         return;
     }
     if arg_count()>1 && (arg_text(1)=="--object" || arg_text(1)=="--manifest") {
