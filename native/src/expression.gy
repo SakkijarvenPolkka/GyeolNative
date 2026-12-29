@@ -32,7 +32,7 @@ fn local_read(destination: i64) -> i64 {
     let slot: i64 = find_local(here());
     if slot < 0 {
         let row_index:i64 = lookup_constant(here());
-        if row_index < 0 { return fail_at(303, here()); }
+        if row_index < 0 { return unresolved_local(303,here()); }
         _ = advance();
         let ty:i64 = constant_type(row_index);
         if array_kind(ty) || ty == K_READ_BYTES {
@@ -64,6 +64,7 @@ fn simple_arguments(first: i64) -> bool {
         let t: i64 = tk(p);
         if t != 1 && t != 2 && t != 307 && t != 308 { return false; }
         if t == 1 && get(C_CONSTANT_COUNT) > 0 && lookup_constant(p) >= 0 { return false; }
+        if t == 1 && may_lend_array() && mutable_array_name(p,p+1) { return false; }
         if tk(p + 1) == 41 { return true; }
         if tk(p + 1) != 44 { return false; }
         p = p + 2;
@@ -275,7 +276,7 @@ fn call_expression(level: i64) -> i64 {
     }
     let fn_data: i64 = signature(target);
     let count: i64 = get(fn_data + 1);
-    if get(C_UNSAFE) == 0 && raw_signature(target) { return fail_at(360,name); }
+    if get(C_UNSAFE) == 0 && raw_signature(target) { return syntax_help(360,name,675); }
     if get(C_CALLBACK) == 0 && abi_kind(target) == ABI_CALLBACK { return fail_at(363,name); }
     if get(C_CALLBACK) != 0 && abi_kind(target) != ABI_CALLBACK && abi_kind(target) != ABI_IMPORT {
         return fail_at(363,name);
@@ -314,7 +315,7 @@ fn call_expression(level: i64) -> i64 {
             var ty: i64 = 0;
             if direct && kind() == 1 && !owner_type(want) {
                 let local: i64 = find_local(first);
-                if local < 0 { return fail_at(303, first); }
+                if local < 0 { return unresolved_local(303,first); }
                 ty = get(binding(local) + 1);
                 if ty == K_BUILDER { return fail_at(327, first); }
                 if collection_owner(ty) { return fail_at(334, first); }
@@ -330,6 +331,10 @@ fn call_expression(level: i64) -> i64 {
                     loans = first;
                 } else { ty = expression(1,depth); }
                 if ty < 0 { return ty; }
+                if array_kind(ty) && ty == want {
+                    let frozen:i64 = freeze_argument(first,ty);
+                    if frozen < 0 { return frozen; }
+                }
                 if direct {
                     _ = move_word(word_arg(i),0,true);
                 } else {
@@ -353,6 +358,7 @@ fn call_expression(level: i64) -> i64 {
             }
             args = ir_argument(args,i,ty,first);
             if !argument_fits(want,ty) { return argument_mismatch(first,want,ty,name,i+1); }
+            if want == WRITE_TEXT_VIEW { _ = life_text_view(); }
             i = i + 1;
             more = take(44);
         }

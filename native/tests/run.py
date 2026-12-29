@@ -50,6 +50,8 @@ def main():
         'scalar_branches','scalar_replay','scalar_proof_manifest','scalar_budget_diagnostics',
         'scalar_arity_diagnostics',
         'owner_returns_g74','owner_recovery_g74','scalar_owner_builds',
+        'partial_slices','partial_slice_boundaries','slice_windows','slice_alias',
+        'lifetime_diagnostics','lifetime_boundaries','lifetime_scope_controls',
         'binary','reproduction','builders','textindex','residency','scale','pages',
         'records','record_values','struct_layout','layout_read','layout_read_edges','layout_store','layout_store_edges',
         'distinct','distinct_edges','static_assert','static_assert_oracle',

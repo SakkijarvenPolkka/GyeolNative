@@ -92,7 +92,7 @@ fn view_rewind(place:i64)->i64 {
 fn carries_text(ty:i64)->bool {
     if byte_slice(ty) || is_distinct(ty) { return false; }
     var element:i64 = ty;
-    if array_kind(ty) || record_array(ty) { element = element_type(ty); }
+    if word_view(ty) || array_kind(ty) || record_array(ty) { element = element_type(ty); }
     if scalar_type(element) { return element == 3; }
     if !is_record(element) { return true; }
     let record:i64 = row(element);
@@ -137,12 +137,19 @@ fn life_collection_write(slot:i64,element:i64)->i64 {
     }
     return life_effect(REGION_OWNERS,slot,keep);
 }
+// A view may have been created in this iteration from an outer array.
+// Pin any enclosing text region that a write through this alias can reach.
+fn life_text_view()->i64 {
+    if get(C_REGION_CONDITION) != 0 { _ = put(C_REGION_CONDITION,3); }
+    return life_effect(0,0,REGION_TEXT);
+}
 fn life_write(slot:i64)->i64 {
     if get(C_LOOP_DEPTH) == 0 && get(C_REGION_CONDITION) == 0 { return 0; }
     let ty:i64 = get(binding(slot)+1);
     // Even a false final test can publish text through a mutable argument.
     if get(C_REGION_CONDITION) != 0 && ty == K_BUILDER { _ = put(C_REGION_CONDITION,3); }
     if collection_owner(ty) { return life_collection_write(slot,owner_types(slot).element); }
+    if ty == WRITE_TEXT_VIEW { return life_text_view(); }
     if carries_text(ty) { return life_effect(0,slot,REGION_TEXT); }
     return 0;
 }

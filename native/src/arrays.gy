@@ -1,13 +1,65 @@
 // Fixed arrays share checked indexing and a length word across scalar types.
-// C_ARRAY_POOL_TOP counts occupied 64-bit words in the paged literal table.
-// C_PARSED_INTEGER holds the last parsed signed value.
+// Unlike a by-value array, a borrowed view never carries a static count.
+// Each scalar takes one word. Adjacent groups differ only in permission.
+const READ_WORDS = 4130;
+const WRITE_WORDS = 4134;
+const WRITE_TEXT_VIEW = 4136;
+fn word_view(ty:i64)->bool { return ty >= READ_WORDS && ty < WRITE_WORDS+4; }
+fn borrowed_view(ty:i64)->bool { return byte_slice(ty) || word_view(ty); }
+fn reject_view_result(site:i64,ty:i64)->i64 {
+    if byte_slice(ty) { return syntax_help(334,site,673); }
+    return syntax_help(334,site,677);
+}
+
+fn word_view_type(element:i64,write:bool)->i64 {
+    var base:i64 = READ_WORDS;
+    if write { base = WRITE_WORDS; }
+    if element == K_F64 { return base+3; }
+    return base+element-1;
+}
+
+// A fixed array argument normally borrows an immutable representation.
+// If this function can lend an array for writing, a later operand or the
+// callee may change that same storage. Freeze the value at its read.
+const HAS_SUBVIEW = 16;
+fn may_lend_array()->bool {
+    return (get(borrow_regions(signature(get(C_ACTIVE_FN)))) & HAS_SUBVIEW) != 0;
+}
+// Parentheses around a name preserve the binding's permission. A call,
+// literal, constant or parameter never exposes mutable array storage.
+fn mutable_array_name(first:i64,end:i64)->bool {
+    var lo:i64 = first;
+    var hi:i64 = end;
+    while lo+2 < hi && tk(lo) == 40 && tk(hi-1) == 41 {
+        lo = lo+1;
+        hi = hi-1;
+    }
+    if hi != lo+1 || tk(lo) != 1 { return false; }
+    let slot:i64 = find_local(lo);
+    return slot >= 0 && get(binding(slot)+2) != 0 && array_kind(get(binding(slot)+1));
+}
+// A positive result means that RAX points to a private snapshot. The
+// consumer can use that allocation for its result after the final read.
+fn freeze_argument(first:i64,ty:i64)->i64 {
+    if array_kind(ty) && may_lend_array() && mutable_array_name(first,here()) {
+        if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
+        return capture_result(ty,first);
+    }
+    return 0;
+}
+
 fn array_type() -> i64 {
     let at:i64 = here();
     if take(93) {
-        var view:i64 = K_READ_BYTES;
-        if take_word(K_WORD_MUT) { view = K_MUT_BYTES; }
-        if !obj_take(KEY_u8) { return fail_at(202,at); }
-        return view;
+        let write:bool = take_word(K_WORD_MUT);
+        if obj_take(KEY_u8) {
+            if write { return K_MUT_BYTES; }
+            return K_READ_BYTES;
+        }
+        if kind() == 91 || kind() == 42 { return fail_at(202,at); }
+        let item:i64 = type_name();
+        if !scalar_type(item) { return fail_at(202,at); }
+        return word_view_type(item,write);
     }
     if kind() == 91 { return fail_at(202,at); }
     let element:i64 = type_name();
@@ -39,7 +91,7 @@ fn array_length(name: i64, level: i64) -> i64 {
     _ = put(C_FRESH_VIEW,0);
     let ty: i64 = expression(1, level + 1);
     if ty < 0 { return ty; }
-    if !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return argument_mismatch(first, -1, ty, name,1); }
+    if !borrowed_view(ty) && !array_kind(ty) && !record_array(ty) { return argument_mismatch(first, -1, ty, name,1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) { return missing(); }
     if byte_slice(ty) || loop_array(ty) { _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,ty),name,name); }
@@ -99,23 +151,91 @@ fn checked_byte(value:i64,site:i64)->i64 {
     return checked_storage(value,0,site);
 }
 
+// RCX is the parent, RDX and R8 are the two evaluated endpoints. Compare
+// unsigned before subtracting or scaling. Even an empty suffix may start
+// one past the payload, but a subsequent index must still pass its guard.
+fn word_subview(ty:i64,start:i64,bracket:i64)->i64 {
+    if get(C_HAS_FRAME_STORAGE) == 0 { return -599; }
+    let frame:i64 = reserve_array(1,bracket);
+    if frame < 0 { return frame; }
+    _ = x64_rr(57,2,8);
+    let reversed:i64 = x64_branch(7);
+    _ = x64_address(KEY_cmp,8,1,0,true);
+    let ok:i64 = x64_branch(6);
+    _ = fix(reversed,pc());
+    _ = replacement_error(bracket);
+    _ = fix(ok,pc());
+    var result:i64 = ty;
+    if word_view(ty) {
+        _ = x64_address(KEY_ld,1,1,K_VIEW_DATA,true);
+    } else {
+        result = word_view_type(element_type(ty),mutable_array_name(start,bracket));
+        _ = x64_address(KEY_lea,1,1,8,true);
+    }
+    _ = x64_rr(41,8,2);
+    _ = x64_scaled(KEY_lea,1,1,2,0,0,3);
+    _ = x64_frame(frame);
+    _ = x64_address(KEY_st,8,11,0,true);
+    _ = x64_address(KEY_st,1,11,K_VIEW_DATA,true);
+    _ = move_word(0,11,false);
+    return result;
+}
+
+// The parent is saved and RAX holds the low endpoint. Use the same argument
+// registers, allocation checkpoint and service as byte_slice(v,lo,hi).
+fn subview(ty:i64,start:i64,bracket:i64,level:i64,temporary:bool)->i64 {
+    if get(C_SYSTEM_TARGET) != 0 { return fail_at(362,bracket); }
+    if !array_kind(ty) && !borrowed_view(ty) { return mismatch(bracket,-1,ty); }
+    _ = save_temp(level+1);
+    if kind() == 93 {
+        _ = move_word(0,temp_place(level),false);
+        _ = x64_address(KEY_ld,0,0,0,true);
+    } else {
+        let high:i64 = checked_operand(1,level+2);
+        if high < 0 { return high; }
+    }
+    if !take(93) { return missing(); }
+    _ = save_temp(level+2);
+    _ = put(C_FRESH_VIEW,0);
+    _ = ir_effect(bracket);
+    _ = pass_arguments(3,level,0);
+    if byte_slice(ty) {
+        if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+        _ = service_invoke(K_BYTES_SLICE,bracket);
+        return byte_result(bracket,level,ty,temporary);
+    }
+    return word_subview(ty,start,bracket);
+}
+
 fn postfix(level: i64) -> i64 {
     let start:i64 = here();
-    let ty: i64 = atom(level);
+    var ty:i64 = atom(level);
     if ty < 0 || ir_capture() { return ty; }
     if kind() == 46 { return member(ty); }
-    let bracket: i64 = here();
-    // A scalar cannot be indexed. A new line can begin a returned array.
-    // Keep multi-line subscripts valid for actual array values.
-    if !take(91) { return ty; }
-    if !raw_type(ty) && !byte_slice(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty); }
-    let temporary:bool = byte_slice(ty) && get(C_FRESH_VIEW) != 0;
-    _ = put(C_FRESH_VIEW,0);
-    let base:i64 = get(C_IR_LAST);
-    _ = save_temp(level);
-    let result: i64 = checked_operand(1,level + 1);
-    if result < 0 { return result; }
-    if !take(93) { return missing(); }
+    while take(91) {
+        let bracket:i64 = here()-1;
+        if !raw_type(ty) && !borrowed_view(ty) && !array_kind(ty) && !record_array(ty) { return mismatch(bracket, -1, ty); }
+        let temporary:bool = byte_slice(ty) && get(C_FRESH_VIEW) != 0;
+        _ = put(C_FRESH_VIEW,0);
+        let base:i64 = get(C_IR_LAST);
+        _ = save_temp(level);
+        if kind() == 263 { _ = x64_lit(0,0); }
+        else {
+            let low:i64 = checked_operand(1,level+1);
+            if low < 0 { return low; }
+        }
+        if !take(263) {
+            if !take(93) { return missing(); }
+            return indexed_value(ty,start,bracket,level,base,temporary);
+        }
+        ty = subview(ty,start,bracket,level,temporary);
+        if ty < 0 { return ty; }
+        _ = ir_opaque(start,ty);
+    }
+    return ty;
+}
+
+fn indexed_value(ty:i64,start:i64,bracket:i64,level:i64,base:i64,temporary:bool)->i64 {
     if kind() == 91 { return mismatch(here(), -1, element_type(ty)); }
     _ = restore_temp(level);
     if raw_type(ty) {
@@ -125,14 +245,18 @@ fn postfix(level: i64) -> i64 {
         return 1;
     }
     if bracket == start+1 && edit_matches(start,start+2,93) { _ = edit_mark(); }
-    if byte_slice(ty) {
-        if get(C_IMAGE_LAYOUT) != 2 { return -591; }
-        _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket);
+    if borrowed_view(ty) {
+        var load:i64 = KEY_ld;
+        if byte_slice(ty) {
+            if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+            _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket);
+            load = KEY_ld8;
+        } else { _ = ir_opaque(start,element_type(ty)); }
         _ = checked_index(0,10,bracket);
         _ = x64_address(KEY_ld,0,0,K_VIEW_DATA,true);
-        _ = x64_indexed(KEY_ld8,0,0,10,0);
+        _ = x64_indexed(load,0,0,10,0);
         if temporary { _ = view_rewind(temp_place(level)); }
-        return 1;
+        return element_type(ty);
     }
     if record_array(ty) {
         _ = record_address(ty,bracket);

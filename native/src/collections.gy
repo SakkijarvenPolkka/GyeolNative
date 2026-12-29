@@ -69,7 +69,7 @@ fn owner_argument_slot(first:i64,expected:i64)->i64 {
     let slot:i64 = find_local(first);
     if slot < 0 {
         _ = expect_at(first,expected);
-        return fail_at(303,first);
+        return unresolved_local(303,first);
     }
     return slot;
 }
@@ -119,14 +119,14 @@ fn transfer_owner(ty:i64,site:i64,level:i64,terminal:bool)->i64 {
     let extract:bool = terminal && next == 46 && tk(first+3) == 59;
     if kind() == 1 && (next == 59 || next == 44 || next == 41 || extract) {
         let slot:i64 = find_local(first);
-        if slot < 0 { return fail_at(303,first); }
+        if slot < 0 { return unresolved_local(303,first); }
         let field:i64 = owner_projection(slot);
         if field < 0 { return field; }
         if slot < get(signature(get(C_ACTIVE_FN))+1) || projected_kind(slot,field) != ty ||
            !matching_shape(projected_types(slot,field),site) {
             return fail_at(334,first);
         }
-        if !terminal && slot < get(C_SCOPE_FLOOR) { return fail_at(334,first); }
+        if !terminal && slot < get(C_SCOPE_FLOOR) { return syntax_help(334,first,674); }
         _ = advance();
         _ = ir_read(first,slot);
         _ = owner_address(0,slot,field);
@@ -149,7 +149,7 @@ fn return_operand(want:i64)->i64 {
     if owning_record(want) && kind() == 1 && tk(here()+1) == 59 {
         let first:i64 = here();
         let slot:i64 = find_local(first);
-        if slot < 0 { return fail_at(303,first); }
+        if slot < 0 { return unresolved_local(303,first); }
         if get(binding(slot)+1) != want { return fail_at(334,first); }
         _ = advance();
         _ = ir_read(first,slot);
@@ -470,6 +470,7 @@ fn byte_slice(ty:i64)->bool { return ty == K_MUT_BYTES || ty == K_READ_BYTES; }
 fn argument_fits(want:i64,actual:i64)->bool {
     if want == K_BYTE_COUNT { return actual == 1; }
     if want == K_READ_BYTES { return byte_slice(actual); }
+    if word_view(want) && want < WRITE_WORDS && actual == want+4 { return true; }
     return want == actual;
 }
 fn byte_builtin(name:i64)->i64 {
@@ -525,6 +526,9 @@ fn byte_call(name:i64,level:i64,id:i64)->i64 {
         if id == K_BYTES_TEXT { return 3; }
         return 2;
     }
+    return byte_result(name,level,result,owned);
+}
+fn byte_result(name:i64,level:i64,result:i64,owned:bool)->i64 {
     if owned {
         _ = move_word(1,temp_place(level),false);
         _ = x64_address(KEY_ld,10,1,K_VIEW_MARK,true);
@@ -534,8 +538,9 @@ fn byte_call(name:i64,level:i64,id:i64)->i64 {
     _ = put(C_FRESH_VIEW,name+1);
     return result;
 }
-fn byte_store(slot:i64,name:i64)->i64 {
-    if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+fn view_store(slot:i64,name:i64,view:i64)->i64 {
+    let bytes:bool = view == K_MUT_BYTES;
+    if bytes && get(C_IMAGE_LAYOUT) != 2 { return -591; }
     let bracket:i64 = name+1;
     let base:i64 = ir_read(name,slot);
     let status:i64 = owner_index(slot,0,1,true);
@@ -544,16 +549,21 @@ fn byte_store(slot:i64,name:i64)->i64 {
     _ = edit_begin(slot,name);
     if compound_at(here()) { return compound_help(201,here(),602); }
     if !take(61) { return missing(); }
-    let ty:i64 = checked_operand(1,2);
+    let ty:i64 = checked_operand(element_type(view),2);
     if ty < 0 { return ty; }
     if !take(59) { return syntax_help(201,here(),608); }
     _ = move_word(8,0,false);
     _ = move_word(1,temp_place(0),false);
     _ = move_word(2,temp_place(1),false);
-    _ = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),K_MUT_BYTES),name,bracket);
+    if bytes { _ = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),view),name,bracket); }
+    else { _ = ir_effect(bracket); }
     if !edit_checked() { _ = checked_index(1,2,bracket); }
-    _ = checked_byte(8,bracket);
+    var store:i64 = KEY_st;
+    if bytes {
+        _ = checked_byte(8,bracket);
+        store = KEY_st8;
+    }
     _ = x64_address(KEY_ld,1,1,K_VIEW_DATA,true);
-    _ = x64_indexed(KEY_st8,8,1,2,0);
+    _ = x64_indexed(store,8,1,2,0);
     return 0;
 }

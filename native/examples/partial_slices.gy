@@ -1,0 +1,23 @@
+// Only the arithmetic in combine has a machine contract. The host checks
+// each slice against its parent before passing it to another function.
+@spec { range0: 0 31 range1: 0 31 result: add(x0,x1) }
+@machine_contract { target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0 }
+fn combine(a:i64,b:i64)->i64 {
+    return a+b;
+}
+
+fn record(dst:[]mut i64,src:[]u8)->unit {
+    dst[0]=combine(src[0],src[array_len(src)-1]);
+}
+
+fn main()->i64 {
+    let packet=bytes(5);
+    let payload=packet[1..4];
+    payload[0]=19;
+    payload[2]=23;
+    var results=[-1;3];
+    record(results[1..2],packet[1..][..3]);
+    assert(results[0]==-1 && results[2]==-1);
+    assert(array_len(payload[3..])==0);
+    return results[1];
+}

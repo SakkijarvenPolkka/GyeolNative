@@ -94,6 +94,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Structs, layouts and distinct declarations share 128 names across input files. inspect includes distinctTypes only for modules with such declarations. Function type strings and S305 diagnostics preserve declared names.
 - At file scope, static_assert(offsetof(Header,length) == 4); requires a compile-time bool. It emits no instructions. Use integer, character and bool literals, i64 const names and layout queries, including declarations in later source files. Here sizeof, alignof and offsetof refer directly to layouts. Use ordinary i64 and bool operators, precedence and short-circuit rules. Both sides must type-check and exclude function calls and runtime values. False conditions stop compilation with S380, unsupported operands with S381, evaluated zero divisors with S382 and type errors with S383.
 - i64.add(a,b), i64.sub(a,b), i64.and(a,b) and i64.or(a,b) mean a+b, a-b, a&b and a|b. Each takes two i64 expressions and returns i64. Operands run once from left to right. The compiler chooses registers and instructions. An unqualified call such as add(a,b) still resolves a user function.
+- Hosted scalar arrays and byte views support v[start..end]. Both bounds are i64. Defaults are 0 and array_len(v). R007 rejects bounds outside 0 <= start <= end <= array_len(v). A subview borrows the half-open range without copying, including empty ranges. Nested ranges are relative to the parent. A direct var array lends []mut S. Other scalar arrays lend []S. Existing views retain permission, which may be narrowed to read-only. Index a named mutable view to write. No rebinding, return or aggregate storage of views is allowed.
 
 ## CLI
 
@@ -164,6 +165,7 @@ Run capabilities --json on gyeol-verify for hosted scalar proofs or on gyeol-rec
 - `inspect` Function, body and call spans use physical UTF-8 byte offsets. The unsafe flag is true for each @unsafe declaration and absent otherwise. Functions have zero-based indices with main at 0. Names, module, optional id and intent, declared signatures, fields, resolved call sites and selected image or object offsets come from a complete check.
 - `lifetimes` machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime memory readings.
 - `ir` machine.ir reports per-function analysis and actual scheduling decisions. See docs/backend.md for counters, scope and flags. Unscheduled operations keep ordinary checks.
+- `scope` S303 and S327 may identify a local whose block has ended. Unsafe blocks are unsupported. S360 rejects unsafe calls inside safe functions.
 
 ## Limits
 
@@ -213,7 +215,7 @@ abiType = "i64" | "i32" | "u32" | "f64" | pointer ;
 callbackFunction = "@callback","fn",name,"(",[callbackParam,{",",callbackParam}],")","->",("i64" | pointer | "unit"),block ;
 callbackParam = name,":",("i64" | pointer) ;
 param = name,":",(type | distinctName | borrow) ;
-type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView | pointer ;
+type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView | wordView | pointer ;
 ownerType = "vec","[",type,"]" | "map","[",("i64" | "str"),",",type,"]" ;
 result = type | distinctName | ownerType | "unit" ;
 block = "{", {stmt}, "}" ;
@@ -222,7 +224,7 @@ binding = ("let" | "var"),name,[":",(type | distinctName | ownerType)],"=",expr,
 update = (name,["[",expr,"]"] | memberIndex),[".",name],"=",expr,terminator ;
 memberIndex = name,".",name,"[",expr,"]" ;
 expr = operand, { binop, operand } ;
-operand = { "!" | "-" | "~" }, primary, [ ("[",expr,"]",[".",name]) | (".",name) ] ;
+operand = { "!" | "-" | "~" }, primary, {subview}, [ ("[",expr,"]",[".",name]) | (".",name) ] ;
 primary = memberIndex | name | uint | decimal | character | string | "true" | "false" | distinctCast | pointerCast | inlineAssembly | integerInstruction | layoutQuery | layoutRead | invocation | array | "(",expr,")" ;
 invocation = [moduleName,"."], name, "(", [expr,{",",expr}], ")" ;
 array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
@@ -280,6 +282,8 @@ staticExpr = staticOperand,{binop,staticOperand} ;
 staticOperand = {"!" | "-" | "~"},(uint | character | "true" | "false" | name | layoutQuery | "(",staticExpr,")") ;
 integerMnemonic = "i64",".",("add" | "sub" | "and" | "or") ;
 integerInstruction = integerMnemonic,"(",expr,",",expr,")" ;
+subview = "[",[expr],"..",[expr],"]" ;
+wordView = "[","]",["mut"],scalar ;
 ~~~
 
 Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >> >>>`, `+ -`, `* / %`, `unary ! - ~`, `index`.
@@ -386,6 +390,8 @@ addr(pointer|byteView|callback)->i64
 asm(isa,i64,i64){operations}->i64
 layout(layoutName,byteView).fieldName->i64
 store_field(layoutName,fieldName,[]mut u8,i64)->unit
+array_len([]S)->i64
+array_len([]mut S)->i64
 ~~~
 
 ## Source libraries for build-many

@@ -350,6 +350,7 @@ fn call_context_error(name:i64, statement:bool)->i64 {
 }
 
 fn describe_name(token:i64,category:i64,first:i64)->i64 {
+    _ = put(C_QUERY_HINT,0);
     _ = put(C_ERROR_WIDTH, token_end(token) - pos(token));
     _ = put(C_ERROR_NAME, pos(token));
     _ = put(C_SPAN_START, local_offset(pos(token)));
@@ -357,6 +358,16 @@ fn describe_name(token:i64,category:i64,first:i64)->i64 {
     _ = put(C_SUGGESTION_COUNT, 0);
     _ = put(C_LOOKUP_TYPE,expected_name(token,first));
     return put(C_ERROR_FORM, category);
+}
+
+// Only after a failed local lookup. A nonnegative home was assigned by
+// bind_local in this function's epoch. The slot can already hold a sibling,
+// so never dereference it or present the old name as a visible candidate.
+// A spelling alone, a retired home or a full probe supplies no evidence.
+fn unresolved_local(code:i64,token:i64)->i64 {
+    let cell:i64 = local_name(token);
+    if cell != 0 && get(cell+2) >= 0 { return syntax_help(code,token,671); }
+    return fail_at(code,token);
 }
 
 fn member_help(token:i64,base:i64,first:i64)->i64 {

@@ -151,7 +151,12 @@ fn declaration(mutable: i64) -> i64 {
     _ = put(C_FRESH_STORAGE, 0);
     if saved < 0 { return saved; }
     _ = move_word(local_place(slot),0,true);
-    if byte_slice(ty) { _ = view_bind(slot,name); }
+    if byte_slice(ty) {
+        _ = view_bind(slot,name);
+        // The declaration now owns the checkpoint. An unrelated named
+        // read in the next statement must never rewind to this mark.
+        _ = put(C_FRESH_VIEW,0);
+    }
     return 0;
 }
 
@@ -197,7 +202,8 @@ fn assignment() -> i64 {
             return 0;
         }
         if lookup_constant(name) >= 0 { return syntax_help(304,name,615); }
-        return fail_at(303, name);
+        if tk(name+1) == 123 && obj_key(name) == KEY_unsafe { return syntax_help(303,name,672); }
+        return unresolved_local(303,name);
     }
     if compound_at(name+1) {
         if get(binding(slot)+1) == K_VEC && tk(name+1) == 43 {
@@ -214,11 +220,14 @@ fn assignment() -> i64 {
     if raw_type(get(binding(slot)+1)) && tk(name+1) == 91 {
         return raw_store(slot,name,get(binding(slot)+1));
     }
-    if byte_slice(get(binding(slot)+1)) {
-        if get(binding(slot)+1) != K_MUT_BYTES || tk(name+1) != 91 { return syntax_help(304,name,616); }
-        return byte_store(slot,name);
-    }
     let ty:i64 = get(binding(slot)+1);
+    if borrowed_view(ty) {
+        if (ty != K_MUT_BYTES && ty < WRITE_WORDS) || tk(name+1) != 91 {
+            if byte_slice(ty) { return syntax_help(304,name,616); }
+            return syntax_help(304,name,670);
+        }
+        return view_store(slot,name,ty);
+    }
     if tk(name+1)==46 || (tk(name+1)==91 && !loop_array(ty)) { _ = ir_effect(name); }
     if tk(name+1) == 91 && !array_kind(ty) && !record_array(ty) { return mismatch(name+1,-1,ty); }
     if get(binding(slot)+2) == 0 { return syntax_help(304,name,619); }
@@ -265,7 +274,8 @@ fn return_value()->i64 {
         _ = expect_at(first,want);
         ty = return_operand(want);
         if ty < 0 { return ty; }
-        if byte_slice(ty) || word_table(ty) { return fail_at(334,first); }
+        if borrowed_view(ty) { return reject_view_result(first,ty); }
+        if word_table(ty) { return fail_at(334,first); }
     }
     if ty != want {
         if ty == 0 { return syntax_help(317,first,618); }
@@ -325,6 +335,7 @@ fn statement(tag:i64) -> i64 {
         if op < 0 { return op; }
         return syntax_help(317,name,621);
     }
+    if tag == 314 && tk(here()+1) == 123 { return syntax_help(203,here(),672); }
     return fail_at(203, here());
 }
 

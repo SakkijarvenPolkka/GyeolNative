@@ -19,6 +19,12 @@ fn array_words(ty:i64)->i64 {
     return ty & K_SCALAR_ARRAY_MASK;
 }
 fn element_type(ty:i64)->i64 {
+    // Both normal indexing and diagnostics must report the viewed scalar.
+    if word_view(ty) {
+        let n:i64 = (ty-READ_WORDS) & 3;
+        if n == 3 { return K_F64; }
+        return n+1;
+    }
     if word_table(ty) { return 1; }
     if record_array(ty) { return record_type(ty); }
     if ty >= K_STR_ARRAY { return 3; }

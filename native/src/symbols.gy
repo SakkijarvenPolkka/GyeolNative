@@ -111,6 +111,10 @@ fn read_formals(base:i64,id:i64)->i64 {
             if status < 0 { return status; }
         } }
         if owning_record(ty) { return fail_at(334,start); }
+        if ty == WRITE_TEXT_VIEW {
+            let kept:i64 = borrow_regions(base);
+            _ = put(kept,get(kept) | REGION_TEXT);
+        }
         if (flavor == ABI_IMPORT || flavor == ABI_CALLBACK) && !abi_type(ty,flavor) { return fail_at(363,start); }
         if id == 0 && get(C_SYSTEM_TARGET) == 0 {
             if ty != 1 && ty != 3 { return fail_at(308, get(base)); }
@@ -149,8 +153,15 @@ fn collect_body(id:i64,contract:i64,result_type:i64,name:i64)->i64 {
     // the opening brace as the parent link until it is closed.
     var open:i64 = here()-1;
     _ = put(auxiliary(open),0);
+    var brackets:i64 = 0;
     while open != 0 {
         if kind() == 0 { return missing(); }
+        if kind() == 91 { brackets = brackets+1; }
+        if kind() == 93 { brackets = brackets-1; }
+        if kind() == 263 && brackets > 0 {
+            let flags:i64 = borrow_regions(signature(id));
+            _ = put(flags,get(flags) | HAS_SUBVIEW);
+        }
         if kind() == 123 {
             _ = put(auxiliary(here()),open);
             open = here();
@@ -277,7 +288,7 @@ fn collect() -> i64 {
         if boot && (id != 0 || count != 0 || result_type != 0) {
             return fail_at(362,declaration_start);
         }
-        if byte_slice(result_type) { return fail_at(334,name); }
+        if borrowed_view(result_type) { return reject_view_result(name,result_type); }
         if id == 0 {
             if result_type == 0 { _ = put(C_UNIT_ENTRY, 1); }
             if get(C_SYSTEM_TARGET) == 0 && result_type > 1 { return fail_at(308, name); }

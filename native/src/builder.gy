@@ -48,7 +48,7 @@ fn owner_shape(ty:i64,site:i64,parameter:bool)->i64 {
         element = type_name();
         if element < 0 { return element; }
     }
-    if byte_slice(element) || owning_record(element) || is_distinct(element) { return fail_at(334,site); }
+    if borrowed_view(element) || owning_record(element) || is_distinct(element) { return fail_at(334,site); }
     if parameter && !take(93) { return missing(); }
     _ = put(auxiliary(site),key);
     _ = put(auxiliary(site+1),element);
@@ -108,7 +108,8 @@ fn builder_call(name:i64, level:i64, op:i64)->i64 {
         _ = move_word(1,0,false);
     } else {
         let slot:i64 = find_local(here());
-        if slot < 0 || get(binding(slot) + 1) != K_BUILDER { return fail_at(327, here()); }
+        if slot < 0 { return unresolved_local(327,here()); }
+        if get(binding(slot) + 1) != K_BUILDER { return fail_at(327, here()); }
         if op == 9 || op == 10 {
             let write:i64 = owner_write(slot,here());
             if write < 0 { return write; }

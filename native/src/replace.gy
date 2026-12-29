@@ -15,6 +15,8 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     if ty < 0 { return ty; }
     if !array_kind(ty) && !record_array(ty) { return argument_mismatch(source, -1, ty, name,1); }
     if kind() == 41 { return arity_error(name, 3); }
+    let frozen:i64 = freeze_argument(source,ty);
+    if frozen < 0 { return frozen; }
     if !take(44) { return missing(); }
     if kind() == 41 { return arity_error(name, 3); }
     _ = save_temp(level);
@@ -33,10 +35,13 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     if kind() == 44 { return arity_error(name, 3); }
     if !take(41) { return missing(); }
 
-    // Reserve exactly N+1 words, kept disjoint from all pending arguments.
-    // Even empty results charge one header, just like every array site.
-    let out: i64 = reserve_array(aggregate_words(ty), name);
-    if out < 0 { return out; }
+    // A frozen scalar array already paid for its own N+1 words before
+    // evaluating the other arguments. Only a borrowed source needs a copy.
+    var out:i64 = 0;
+    if frozen == 0 {
+        out = reserve_array(aggregate_words(ty),name);
+        if out < 0 { return out; }
+    }
     if aggregate_words(ty) == 0 {
         // No valid index. Emit no copy and no element store at all.
         _ = replacement_error(name);
@@ -63,13 +68,15 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     _ = replacement_error(name);
     _ = fix(safe, pc());
 
-    // Mutable array locals have distinct private records in .gwork, even
-    // when initialized by a constant. No caller or saved value aliases one.
-    // After evaluating the new value and bounds, reuse the same destination.
-    if name == get(C_REPLACE_SITE) && kind() == 59 && fast_pass() {
-        _ = put(C_STORED_DIRECT, 1);
-    } else {
-        _ = snapshot(out, ty);
+    // The frozen copy in RAX is private, even when the source is still
+    // visible through a sibling view. A direct update of the source is
+    // allowed only when no view can observe it during argument evaluation.
+    if frozen == 0 {
+        if name == get(C_REPLACE_SITE) && kind() == 59 && fast_pass() && !may_lend_array() {
+            _ = put(C_STORED_DIRECT, 1);
+        } else {
+            _ = snapshot(out, ty);
+        }
     }
     _ = x64_indexed(KEY_st,8,0,9,8);
     return ty;

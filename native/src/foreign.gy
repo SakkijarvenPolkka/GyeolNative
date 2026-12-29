@@ -209,7 +209,10 @@ fn abi_outgoing(id:i64)->i64 {
 // operations the standalone word backend can represent.
 fn callback_address(site:i64,name:i64)->i64 {
     let id:i64 = find_function(site);
-    if id <= 0 { return fail_at(303,site); }
+    if id <= 0 {
+        if tk(site-1) == 46 { return fail_at(303,site); }
+        return unresolved_local(303,site);
+    }
     if get(C_SYSTEM_TARGET) != 0 || abi_kind(id) != ABI_CALLBACK { return fail_at(363,site); }
     _ = put(C_TOKEN_CURSOR,site+1);
     if !take(41) { return missing(); }

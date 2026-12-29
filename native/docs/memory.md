@@ -42,6 +42,49 @@ the measured range. The same bytes are present in ELF and COFF objects.
 The Windows entry has [separate structural and unwind checks](kernel-abi.md#microsoft-x64-entry-and-unwind-records).
 Host-side comparisons inspect the actual PE and ELF code.
 
+## Partial slices on hosted targets
+
+[This example](../examples/partial_slices.gy) writes the sum of two packet
+bytes to one element of a fixed array. Build it from the native directory.
+
+~~~sh
+./build/gyeol-linux-x64 check examples/partial_slices.gy --json
+./build/gyeol-linux-x64 build examples/partial_slices.gy -o build/partial
+./build/partial
+~~~
+
+The program prints `42`. Only the exported addition has a machine proof.
+At runtime `a[lo..hi]` checks both endpoints against the immediate parent
+before deriving a pointer. The range includes `lo` and excludes `hi`.
+Omit either endpoint to use zero or the parent length. The expression
+`a[1..][..2]` selects elements 1 and 2. A range may be empty even at the
+end. Negative, reversed or excessive bounds stop with R007.
+
+For fixed arrays of `i64`, `bool`, `str` or `f64`, slicing a `var` name
+creates a writable view. Parentheses around the name preserve permission.
+Other array values lend a read-only view.
+A view uses two activation words for the element count and data address.
+It can be passed to a synchronous helper or sliced again. A read-only
+binding or parameter of type `[]i64` can accept `[]mut i64`. The reverse
+conversion fails. Write through a named writable view, even if the
+binding itself is a `let`. Neither kind can be reassigned, returned or
+stored in an aggregate. Ordinary by-value array arguments retain their
+contents across writes through a separate view of the same storage.
+For example, `array_replace(a, i, f(a[..]))` reads the original contents
+of `a` before calling `f`. The result uses that copy, even when `f`
+writes through its parameter. After assigning the result back to `a`,
+existing views of `a` see the updated elements.
+
+An empty subrange keeps the permission of its immediate parent. Reading
+or writing element zero of a writable empty view raises R007. An attempt
+to write through a read-only view fails during compilation, even for an
+empty range. Run `python3 -I -B -S tests/partial_slice_boundaries.py` to
+exercise the nested bounds and access checks with a built host compiler.
+
+Byte views use the same range syntax and the `byte_slice` service below.
+Record arrays, raw addresses, resizable collections and freestanding
+targets are outside this syntax.
+
 ## Byte views
 
 * A mutable byte slice is a bounded view of initialized bytes. In a Gyeol

@@ -1,0 +1,41 @@
+// A read-only argument may overlap a writable argument in an ordinary call.
+// Each step observes previous writes, even through a different view.
+fn advance(dst:[]mut u8, src:[]u8)->unit {
+    let width=min(array_len(dst),array_len(src));
+    for i in 0..width {
+        dst[i]=(src[i]+i+1)&255;
+    }
+}
+
+// Input is a byte sequence. Arguments select two ranges within that sequence.
+// Emit one byte at each evaluation so a failed range has a visible prefix.
+fn visit(step:i64, value:i64)->i64 {
+    let event=bytes(1);
+    event[0]=step;
+    write_bytes(event);
+    return value;
+}
+
+fn main(a:i64,b:i64,c:i64,d:i64)->unit {
+    let input=stdin_bytes();
+    let n=array_len(input);
+    let owner=bytes(n+4);
+    owner[0]=161;
+    owner[1]=162;
+    owner[n+2]=177;
+    owner[n+3]=178;
+    for i in 0..n {owner[i+2]=input[i];}
+    let parent=byte_slice(owner,2,n+2);
+    let reader:[]u8=parent;
+    let keep=byte_slice(reader,0,n);
+    // 목적지와 원본 구간의 경계를 왼쪽부터 한 번씩 평가한다.
+    advance(byte_slice(parent,visit(1,a),visit(2,b)),
+            byte_slice(reader,visit(3,c),visit(4,d)));
+    _=visit(5,0);
+    write_bytes(owner);
+    let fresh=bytes(n+4);
+    fresh[0]=37;
+    fresh[n+3]=48;
+    write_bytes(keep);
+    write_bytes(fresh);
+}

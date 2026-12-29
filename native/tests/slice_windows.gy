@@ -1,0 +1,51 @@
+// Shared between the hosted driver and the device capability check.
+// The caller supplies a live byte view. Child offsets belong to the parent.
+fn exercise(parent:[]mut u8, start:i64, end:i64)->i64 {
+    let child=byte_slice(parent,start,end);
+    let reader:[]u8=child;
+    let alias=byte_slice(reader,0,array_len(reader));
+    touch(child);
+    return observe(alias);
+}
+
+fn touch(view:[]mut u8)->unit {
+    var i=0;
+    while i<array_len(view) {
+        view[i]=(view[i]+i+1)&255;
+        i=i+1;
+    }
+}
+
+fn observe(view:[]u8)->i64 {
+    var total=0;
+    var i=0;
+    while i<array_len(view) {
+        total=total+(i+1)*view[i];
+        i=i+1;
+    }
+    return total;
+}
+
+// Hosted entry. A nested reader keeps its storage live across loop exits
+// and another allocation. For n >= 5 this prints 4250.
+fn main(n:i64)->i64 {
+    if n<5 {return -1;}
+    let buf=bytes(n);
+    buf[3]=36;
+    if exercise(byte_slice(buf,1,5),2,3)!=37 {return -1;}
+    let keep:[]u8=byte_slice(byte_slice(buf,1,5),2,3);
+    for i in 0..8 {
+        let tmp=bytes(12);
+        let item=byte_slice(tmp,2,4);
+        item[1]=i;
+        if i<6 {continue;}
+        if keep[0]!=37 {return -1;}
+        break;
+    }
+    let later=bytes(n);
+    later[3]=19;
+    let fixed=byte_slice(DATA,1,4);
+    return keep[0]*100+later[3]+observe(fixed);
+}
+
+const DATA:[]u8=[99,0,255,7,8];
