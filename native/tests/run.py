@@ -59,6 +59,7 @@ def main():
         'typed_layout','typed_layout_boundaries','layout_error_context','os_layout','language16','scalar_arrays','floats',
         'f64_scalar_codegen','f64_equivalence','f64_rounding_oracle','xmm_loop_residency','f64_scans','practical','ir','loops','state_layout','arena_capacity_g03','branch_links_g03',
         'integer_instructions','integer_instruction_review','integer_instruction_diagnostics','integer_oracle',
+        'endian','endian_views','packet',
         'gir','frontend','origins','selfhost','bits','owners','lifetimes',
         'call_effects','modules','syntax','else_if_chain','branch_order','seed_else_if','seed_host_bounds_g11','template_relocations','host_cursor','workspace_startup','query','inspect_targets',
         'transactions','packages',

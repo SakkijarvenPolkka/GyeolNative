@@ -1,0 +1,30 @@
+module endian;
+
+// Widths are byte counts. A one-byte swap keeps the low byte.
+fn valid_width(width:i64)->bool {
+    return width == 1 || width == 2 || width == 4 || width == 8;
+}
+
+// Reverse only the low width bytes. At width 8 the high bit is the
+// sign bit of the i64 result. Narrower results are zero-extended.
+fn byteswap(value:i64, width:i64)->Result {
+    if !valid_width(width) { return Err("width"); }
+    var bits = 0;
+    for i in 0..width {
+        bits = (bits << 8) | ((value >>> (8 * i)) & 255);
+    }
+    return Ok(bits);
+}
+
+// Read exactly [offset,offset+width) relative to this view. Check the
+// entire range before the first read, without forming offset+width.
+fn read_unaligned(data:[]u8, offset:i64, width:i64, big_endian:bool)->Result {
+    if !valid_width(width) { return Err("width"); }
+    if offset < 0 || offset > array_len(data) - width { return Err("bounds"); }
+    var bits = 0;
+    for i in 0..width {
+        bits = bits | (data[offset + i] << (8 * i));
+    }
+    if big_endian { return byteswap(bits,width); }
+    return Ok(bits);
+}

@@ -1,0 +1,33 @@
+// Keep the Result tag. Ok(-1) and Err("-1") have different meanings.
+import endian;
+
+fn show(result:Result)->unit {
+    if is_ok(result) {
+        write("ok ");
+        print(value_or(result,0));
+    } else {
+        write("err ");
+        print(error_or(result,""));
+    }
+}
+
+fn main(length:i64, offset:i64, width:i64, value:i64)->unit {
+    let owner = stdin_bytes();
+    let parent = byte_slice(owner,1,array_len(owner)-1);
+    let field = byte_slice(parent,2,2+length);
+    let view:[]u8 = field;
+    print(endian.valid_width(width));
+    show(endian.byteswap(value,width));
+    let little = endian.read_unaligned(view,offset,width,false);
+    let big = endian.read_unaligned(view,offset,width,true);
+
+    // An earlier result is a snapshot. A new read must see a write through
+    // the parent. Restore that one byte and echo the full original owner.
+    if length > 0 { parent[2] = parent[2] ^ 255; }
+    let changed = endian.read_unaligned(field,offset,width,false);
+    if length > 0 { parent[2] = parent[2] ^ 255; }
+    show(little);
+    show(big);
+    show(changed);
+    write_bytes(owner);
+}

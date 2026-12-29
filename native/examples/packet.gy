@@ -1,0 +1,40 @@
+import endian;
+
+// Little-endian sums and payload length followed by big-endian pairs.
+// The two sums cover the payload only. Each is reduced modulo 65536.
+struct Header @layout(8,4) { left:u16, right:u16, length:u32 }
+static_assert(offsetof(Header,length) == 4 && sizeof(Header) == 8);
+distinct PayloadSize = i64;
+
+fn accumulate(payload:[]u8,sums:[]mut i64)->unit {
+    assert(array_len(sums)==2);
+    var offset=0;
+    while offset<array_len(payload) {
+        for channel in 0..array_len(sums) {
+            let sample=endian.read_unaligned(payload,offset,2,true);
+            assert(is_ok(sample));
+            let total=i64.add(sums[channel],value_or(sample,0));
+            sums[channel]=i64.and(total,0xffff);
+            offset=offset+2;
+        }
+    }
+}
+
+fn fill(packet:[]mut u8)->bool {
+    if array_len(packet)<sizeof(Header) { return false; }
+    let header=packet[..sizeof(Header)];
+    let payload=packet[sizeof(Header)..];
+    let size=PayloadSize(layout(Header,header).length);
+    if i64(size)!=array_len(payload) || i64(size)%4!=0 { return false; }
+    var sums=[0;2];
+    accumulate(payload,sums[..]);
+    store_field(Header,left,header,sums[0]);
+    store_field(Header,right,header,sums[1]);
+    return true;
+}
+
+fn main()->unit {
+    let packet=stdin_bytes();
+    if !fill(packet) { eprint("expected a header and complete sample pairs"); exit(2); }
+    write_bytes(packet);
+}

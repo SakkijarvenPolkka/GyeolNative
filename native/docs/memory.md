@@ -206,6 +206,43 @@ or atomic access. [The tests](../tests/layout_store.py) compare complete
 buffers and check that only contracted functions appear in a mixed
 module's proof.
 
+### Reading integer fields at byte offsets
+
+Use the hosted [endian module](../stdlib/endian.gy) for ordinary byte
+buffers. The [example](../examples/endian.gy) reads a big-endian field at
+byte 1 of a constant record. It prints `42`. From `native/` on Linux, run
+
+~~~sh
+./build/gyeol-linux-x64 check-many examples/endian.gy stdlib/endian.gy --json
+./build/gyeol-linux-x64 build-many -o build/endian examples/endian.gy stdlib/endian.gy
+./build/endian
+~~~
+
+On Windows use `build/gyeol.exe` and a fresh `build/endian.exe` output.
+Import the module with `import endian;`. Both operations return a
+`Result`. Check `is_ok` before using `value_or`. Every i64 bit pattern,
+including `-1`, is a valid eight-byte result.
+
+* `endian.byteswap(value,width)` reverses the low `width` bytes. For
+  example, swapping two bytes of `0x991234` yields `Ok(0x3412)`.
+* `endian.read_unaligned(view,offset,width,big_endian)` reads the range
+  `[offset,offset+width)` relative to the supplied view. The bytes
+  `12 34` in hexadecimal yield `Ok(0x1234)` for `true` and
+  `Ok(0x3412)` for `false`. The function accepts a mutable view as a
+  read-only borrow and leaves the entire buffer intact.
+
+Widths are byte counts. `endian.valid_width(width)` accepts 1, 2, 4 and
+8. Narrow results are zero-extended. At width 8 the top bit carries the
+i64 sign. Both operations reject any other width with `Err("width")`
+first. A read then requires `0 <= offset <= array_len(view) - width`.
+Subtracting the small width avoids overflow even at the largest i64
+offset. A failed check returns `Err("bounds")` before indexing.
+
+Each read uses ordinary byte indexing. There is no atomicity, ordering
+or device-access guarantee. The module has no raw pointer interface or
+contracted export. The single-file BMP example keeps its local little-endian
+helpers because it must also build and export a kernel from one source file.
+
 ## Borrowing collections and builders
 
 A local owns the descriptor for a vector, map or builder. An ordinary

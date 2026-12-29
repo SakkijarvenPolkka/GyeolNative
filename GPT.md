@@ -95,6 +95,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - At file scope, static_assert(offsetof(Header,length) == 4); requires a compile-time bool. It emits no instructions. Use integer, character and bool literals, i64 const names and layout queries, including declarations in later source files. Here sizeof, alignof and offsetof refer directly to layouts. Use ordinary i64 and bool operators, precedence and short-circuit rules. Both sides must type-check and exclude function calls and runtime values. False conditions stop compilation with S380, unsupported operands with S381, evaluated zero divisors with S382 and type errors with S383.
 - i64.add(a,b), i64.sub(a,b), i64.and(a,b) and i64.or(a,b) mean a+b, a-b, a&b and a|b. Each takes two i64 expressions and returns i64. Operands run once from left to right. The compiler chooses registers and instructions. An unqualified call such as add(a,b) still resolves a user function.
 - Hosted scalar arrays and byte views support v[start..end]. Both bounds are i64. Defaults are 0 and array_len(v). R007 rejects bounds outside 0 <= start <= end <= array_len(v). A subview borrows the half-open range without copying, including empty ranges. Nested ranges are relative to the parent. A direct var array lends []mut S. Other scalar arrays lend []S. Existing views retain permission, which may be narrowed to read-only. Index a named mutable view to write. No rebinding, return or aggregate storage of views is allowed.
+- Use import endian with stdlib/endian.gy on hosted targets. endian.byteswap(value,width) reverses the low 1, 2, 4 or 8 bytes. endian.read_unaligned(view,offset,width,big_endian) reads that many bytes at any byte offset in a []u8 view, big-endian for true and little-endian for false. Both return Ok(i64) with narrow results zero-extended and all 64 bits preserved at width 8. Other widths give Err("width"). A negative offset or incomplete field gives Err("bounds") before any byte is read.
 
 ## CLI
 
@@ -401,6 +402,14 @@ array_len([]mut S)->i64
 ~~~text
 decimal_digit(c: i64) -> bool
 decimal_parse(s: str) -> [i64; 2]
+~~~
+
+### stdlib/endian.gy
+
+~~~text
+valid_width(width:i64)->bool
+byteswap(value:i64, width:i64)->Result
+read_unaligned(data:[]u8, offset:i64, width:i64, big_endian:bool)->Result
 ~~~
 
 ### stdlib/expression.gy

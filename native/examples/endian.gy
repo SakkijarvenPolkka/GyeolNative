@@ -1,0 +1,16 @@
+import endian;
+
+// Two sentinels surround a four-byte field at an odd byte address.
+const RECORD: []u8 = [0xaa,0,0,0,42,0xbb];
+
+fn main()->i64 {
+    let field = byte_slice(RECORD,1,5);
+    let little = endian.read_unaligned(field,0,4,false);
+    let big = endian.read_unaligned(field,0,4,true);
+    assert(is_ok(little) && is_ok(big));
+    let swapped = endian.byteswap(value_or(little,0),4);
+    assert(is_ok(swapped) && value_or(swapped,0) == value_or(big,0));
+    let short = endian.read_unaligned(field,1,4,true);
+    assert(error_or(short,"") == "bounds");
+    return value_or(big,0);
+}
