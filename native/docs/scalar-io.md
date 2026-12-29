@@ -15,6 +15,10 @@ inline evidence alone. A [standalone report](bare-scalar.md) has no object
 ABI. It supplies no observations for the row checker. Keep the two checker
 commands separate even when their formulas have the same name.
 
+Use `gyeol-recheck capabilities --json` to see the accepted schema version
+and limits. The scalar-io v1 format supports one to three signed inputs.
+Four-input hosted proofs belong to the [proof checker](scalar-proof-v2.md).
+
 ## Coverage
 
 Use exactly seven fields in an ASCII JSON object with unique keys. The [example](../examples/scalar_io.json) covers

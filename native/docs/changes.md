@@ -1,4 +1,50 @@
-# Preview 41 · Three ways to check integer arithmetic
+# Preview 41.5 · Four inputs on one scalar contract
+
+The [grid example](../examples/pop_delay.gy) takes the coordinates of two
+cells. Its implementation uses signed differences, and its reference uses
+the distance between each pair of extrema. The compiler checks all
+7 × 7 × 7 × 7 = 2,401 tuples. From opposite corners the answer is 480.
+Change the final multiplier to 41 and the first failing tuple is
+`[1,0,0,0]`, with expected value 40 and actual value 41.
+
+Use the [41.5 compiler](selfhost.md#preview-41-to-415) in `native/`.
+Start with fresh output names. The compiler and both checkers run without
+an external language runtime.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" check examples/pop_delay.gy --json
+"$cc" build examples/pop_delay.gy -o build/delay
+./build/delay 0 0 6 6
+"$cc" proof examples/pop_delay.gy -o build/delay.json --target linux-x64
+"$cc" object examples/pop_delay.gy -o build/delay.o --target linux-x64
+"$cc" build verify_scalar.gy -o build/gyeol-verify
+./build/gyeol-verify build/delay.json --object build/delay.o
+"$cc" build recheck_scalar.gy -o build/gyeol-recheck
+"$cc" capabilities --json
+./build/gyeol-verify capabilities --json
+./build/gyeol-recheck capabilities --json
+~~~
+
+* [Issue 13](https://github.com/SakkijarvenPolkka/GyeolNative/issues/13)
+  lets a scalar contract declare one to four i64 parameters. A static
+  limit alone makes no arithmetic claim. The exhaustive limit is still
+  65,536 tuples, including unused axes. Polynomial proofs retain three
+  input axes and at most 65,536 grid points.
+* [Issue 12](https://github.com/SakkijarvenPolkka/GyeolNative/issues/12)
+  distinguishes an excess parameter, an incorrect type, a malformed
+  index and a missing range. The compiler reports UTF-8 byte spans.
+  See the [diagnostic table](kernel-abi.md#ordinary-integer-expressions).
+* The hosted checker accepts standalone exhaustive proofs with four
+  inputs. If any export has four inputs, a companion for that object
+  must use [v2](scalar-proof-v2.md). The separate row checker accepts
+  one to three inputs in a scalar-io v1 statement.
+* The [pixel offset example](bare-scalar.md#four-inputs-at-the-limit)
+  checks the entire 65,536-tuple domain of a row-padded surface. The
+  bare report describes arithmetic only. Neither independent checker
+  consumes it. See the [CLI checks](../tests/scalar_cli.py).
+
+## Preview 41 · Three ways to check integer arithmetic
 
 Choose the check that matches the evidence you have. Run the examples
 from `native/` with [Preview 41](selfhost.md#preview-40-to-41) and fresh

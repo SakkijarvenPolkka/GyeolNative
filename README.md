@@ -1,12 +1,36 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-preview.41-dev** · [변경 내역](native/docs/changes.md) · [Preview 41 다운로드](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.41-dev) · [MIT](LICENSE)
+**0.2.0-preview.41.5-dev 검증 후보** · [변경 내역](native/docs/changes.md) · [이전 공개판 41 다운로드](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.41-dev) · [MIT](LICENSE)
 
 **결**(Gyeol)은 Windows와 Linux의 x86-64 환경에서 실행되는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. 두 환경에서 모두 x86-64 실행 파일과 오브젝트, x86-64·AArch64·RV64IM용 보드 이미지, x64 UEFI 응용 프로그램을 만들 수 있습니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 *Gyeol (결) is a low-level language with a self-hosted compiler for Windows and Linux x86-64. It also emits flat images for x86-64, AArch64 and RV64IM. [Read this in English](native/README.md).*
 
-## Preview 41 시작하기
+## Preview 41.5에서 네 입력 검증하기
+
+[격자 지연 시간](native/examples/pop_delay.gy)은 두 점의 좌표 네 개를 받아 한 칸마다 40밀리초를 더합니다. 좌표가 각각 0부터 6까지여서 `@spec`은 2,401가지 조합을 전부 확인합니다. 두 점이 양끝에 있으면 실행 결과는 `480`입니다. `native`에서 [41.5를 빌드](native/docs/selfhost.md#preview-41-to-415)한 뒤 새 출력 이름으로 실행하세요.
+
+~~~powershell
+.\build\gyeol.exe check examples\pop_delay.gy --json
+.\build\gyeol.exe build examples\pop_delay.gy -o build\delay.exe
+.\build\delay.exe 0 0 6 6
+.\build\gyeol.exe build verify_scalar.gy -o build\gyeol-verify.exe
+.\build\gyeol-verify.exe capabilities --json
+.\build\gyeol.exe proof examples\pop_delay.gy -o build\delay.json --target windows-x64
+.\build\gyeol.exe object examples\pop_delay.gy -o build\delay.obj --target windows-x64
+.\build\gyeol-verify.exe build/delay.json --object build/delay.obj
+~~~
+
+| 검사 | 지원 범위 |
+|---|---|
+| `gyeol check`와 `proof` | 전수 검사는 정수 인자 1~4개, 다항식은 1~3개입니다. 상한은 각각 65,536개 조합과 65,536개 격자점입니다. |
+| `gyeol-verify` | Windows·Linux 단독 산술 증명을 다시 계산합니다. 선택형 명세는 네 입력을 받는 함수가 하나라도 있으면 [v2](native/docs/scalar-proof-v2.md)를 사용합니다. |
+| `gyeol-recheck` | [관측값 파일](native/docs/scalar-io.md)의 행을 대조합니다. 입력은 여전히 1~3개입니다. |
+| `--target bare-x64` | [픽셀 바이트 위치](native/examples/pixel_offset.gy)의 65,536개 조합을 검사합니다. 단독 보고서는 두 독립 검사기의 입력으로 쓸 수 없습니다. |
+
+세 명령 모두 `capabilities --json`으로 범위를 확인할 수 있습니다. [오류 위치 안내](native/docs/kernel-abi.md#ordinary-integer-expressions)는 인자가 너무 많거나 타입이 맞지 않을 때와 범위 선언이 잘못됐을 때를 구분합니다.
+
+## 두 입력으로 시작하기
 
 [정수 산술 예제](native/examples/bare_scalar.gy)는 `x * 3 + y`를 계산합니다. `native`에서 다음 명령을 실행하면 `bare-x64`용으로 두 인자의 가능한 조합 80개를 확인합니다. 본문의 `x * 3`을 `x * 4`로 바꾸면 컴파일러가 첫 반례 `[-8, -2]`와 기대값 `-26`, 실제값 `-34`를 알려 줍니다.
 
@@ -30,7 +54,7 @@
 .\build\gyeol-verify.exe build/branch.json --object build/branch.obj
 ~~~
 
-검사기는 결로 작성했으며, 오브젝트의 해당 바이트와 공개 심벌을 확인하고 산술 결과를 다시 계산합니다. 파일 작성자의 신원이나 프로그램 전체의 동작을 보증하지 않습니다. [Linux에서 실행하기](native/docs/changes.md) · [선택형 v1 명세](native/docs/scalar-proof-v1.md) · [소유권과 빌림](native/docs/memory.md)
+검사기는 결로 작성했으며, 오브젝트의 해당 바이트와 공개 심벌을 확인하고 산술 결과를 다시 계산합니다. 파일 작성자의 신원이나 프로그램 전체의 동작을 보증하지 않습니다. [Linux에서 실행하기](native/docs/changes.md) · [1~3입력용 명세](native/docs/scalar-proof-v1.md) · [소유권과 빌림](native/docs/memory.md)
 
 ## 증분·병렬 빌드
 

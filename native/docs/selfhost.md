@@ -216,6 +216,17 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
+### Preview 41 to 41.5
+
+Use the published Preview 41 compiler and seed with the new sources.
+Set `old` to the verified archive's absolute `native` directory and
+run the [native commands for both hosts](#preview-38-to-39) from the
+new `native` directory. Choose fresh destinations. Compare four successive
+rebuilds on each path, including generation one. A full rebuild with
+the small seed followed by an optimized rebuild must match the direct
+compiler. Build both checker programs from the same revision as their
+[documented input formats](scalar-proof-targets.md).
+
 ### Preview 40 to 41
 
 Use the Preview 41 sources and the verified Preview 40 platform archive.

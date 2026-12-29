@@ -1,7 +1,8 @@
 # Compiler milestones
 
-[Preview 41](changes.md) separates standalone arithmetic reports, observed
-input and output checks, and hosted object replay. Caching and worker count remain independent
+[Preview 41.5](changes.md) adds four-input exhaustive arithmetic to
+standalone reports and hosted object replay. Observed input and output
+checks retain the scalar-io v1 format. Caching and worker count remain independent
 options. Keep checking both against uncached, serial builds on both
 hosts. Preserve the small image layout and the verifier's trust boundary.
 

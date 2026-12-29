@@ -1,13 +1,16 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.41-dev** · [Changes](docs/changes.md) · [Previous release · Preview 40](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.40-dev) · [MIT](LICENSE)
+**0.2.0-preview.41.5-dev candidate** · [Changes](docs/changes.md) · [Previous release · Preview 41](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.41-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
-[Preview 41](docs/changes.md) checks standalone integer formulas for
+[Preview 41.5](docs/changes.md) checks up to four integer inputs across
+65,536 exhaustive cases. Run `capabilities --json` on the compiler or
+either independent tool to see its limits. The compiler supports
+standalone integer formulas for
 [bare-x64](docs/bare-scalar.md). You can also [compare observed results](docs/scalar-io.md)
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
-[Rebuild from Preview 40](docs/selfhost.md#preview-40-to-41).
+[Rebuild from Preview 41](docs/selfhost.md#preview-41-to-415).
 The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
 128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
 
@@ -221,8 +224,9 @@ cc=./build/gyeol-linux-x64
 The checker independently computes each exhaustive or polynomial result.
 It reads the indicated bytes and physical symbols without executing the
 object. Omit `--object` for inline evidence only. Add `--manifest FILE`
-with an object to check a separately trusted [v1 companion](docs/scalar-proof-v1.md).
-A standalone arithmetic proof containing a four-input export uses [v2](docs/scalar-proof-v2.md).
+with an object to check a separately trusted manifest. Use
+[v2](docs/scalar-proof-v2.md) when any export has four inputs and
+[v1](docs/scalar-proof-v1.md) otherwise.
 Neither a digest nor a correct arithmetic result establishes provenance.
 Additional machine obligations remain outside this checker.
 See [target selection and static counts](docs/scalar-proof-targets.md)
@@ -246,7 +250,7 @@ cc=./build/gyeol-linux-x64
 The [example statement](examples/scalar_io.json) declares all 165 input pairs.
 Exhaustive ranges advance argument zero first. Listed coverage takes `inputs`
 in place of `inputRanges` and visits each distinct tuple in the stated order.
-A successful verdict covers only those rows. See [the two input formats](docs/scalar-io.md). Supply a `gyeol.scalar-proof` v1
+A successful verdict covers only those rows. See [the two input formats](docs/scalar-io.md). Supply a `gyeol.scalar-proof` v1 or v2
 companion to `gyeol-verify` along with its proof and object. The
 [paired example test](tests/scalar_io_interop.py) exercises both commands
 with the same integer formula when the tools archive is present.

@@ -1,7 +1,6 @@
 # Checking standalone integer arithmetic for bare-x64
 
-Preview 41 uses the signed scalar arithmetic introduced in Preview 40.
-It accepts a module of independent signed integer formulas. Run from
+The compiler accepts a module of independent signed integer formulas. Run from
 `native/` and choose a fresh report name.
 
 ~~~sh
@@ -35,11 +34,31 @@ formula gives -26 and the implementation gives -34. A source span describes
 the operation associated with the result. It can point at the addition even
 when the multiplier caused the discrepancy.
 
-## P40 arithmetic
+## Four inputs at the limit
+
+The [pixel offset function](../examples/pixel_offset.gy) computes the
+first byte of a pixel in a 32 × 32 surface. Each row occupies 32 to 47
+pixels including padding. Each pixel occupies one to four bytes. The
+body multiplies the row index by the byte stride. The reference counts
+pixels from the start of the surface and then converts that count to bytes.
+
+~~~sh
+"$cc" check --export examples/pixel_offset.gy --json --target bare-x64
+"$cc" proof examples/pixel_offset.gy -o build/pixels.json --target bare-x64
+~~~
+
+The domain contains 32 × 32 × 16 × 4 = 65,536 tuples. Raising the largest
+stride to 48 requires 69,632 tuples and produces an S324 budget error.
+Adding one to the returned offset gives the counterexample `[0,0,32,1]`.
+The [CLI regression](../tests/scalar_cli.py) runs a hosted program over
+all tuples, checks the resulting offsets independently, and compares
+the bare arithmetic bytes with the Linux export. It does not run hardware.
+
+## Arithmetic profiles
 
 Each function starts with a single `@spec`. Give every argument a signed
-inclusive range and use `x0`, `x1` and `x2` by position in `result`.
-Use one to three explicit `i64` arguments and an `i64` result. Existing
+inclusive range and refer to declared positions `x0` through `x3` in `result`.
+Use one to four explicit `i64` arguments and an `i64` result. Existing
 portable name rules apply. A plain check recognizes this mode from the
 first function. All functions must qualify. The input ranges are
 mathematical preconditions.
@@ -63,7 +82,7 @@ fn distance(a:i64,b:i64)->i64 {
 }
 ~~~
 
-For larger boxes, an explicit `proof:poly` before `result` selects the
+For up to three inputs, an explicit `proof:poly` before `result` selects the
 existing straight-line polynomial checker for addition, subtraction and
 multiplication. Its signed interval proof and 65,536-point grid limit
 still apply. `spec.cases` counts tuples for exhaustive verification and
@@ -82,8 +101,10 @@ in `arithmetic`, and `spec` with the formula, domain, case count and
 `decoded-x86-64` evidence. Preserve all signed 64-bit integers when reading
 the JSON. `performance` is always `unmeasured`. The report supplies no
 object, runtime range checks or assurance about a compiled device image.
-It is separate from the [hosted scalar proof manifest](scalar-proof-v1.md),
-which requires a matching object. No independent replay is implied.
+Neither `gyeol-verify` nor `gyeol-recheck` accepts a bare report.
+To replay hosted code, request a [hosted proof](scalar-proof-targets.md)
+for the same functions. The [v2 manifest](scalar-proof-v2.md) is optional
+and applies to hosted objects with a four-input export.
 
 Existing P40 arithmetic diagnostics apply. S324 covers mismatches, invalid
 domains and unavailable proofs. S350 rejects unsupported body operators,

@@ -1,6 +1,10 @@
 # Targets for the scalar proof manifest
 
-The checker accepts the unversioned proof alone, the proof with its object, or both files with a [v1 manifest](scalar-proof-v1.md). The target name is a request. The proof and v1 identify a supported profile with the pair of fields below.
+The checker accepts the unversioned proof alone, the proof with its object, or
+both files with a manifest. A four-input export selects [v2](scalar-proof-v2.md)
+for the whole manifest. Other supported modules use [v1](scalar-proof-v1.md).
+Run `gyeol-verify capabilities --json` to inspect the input limits and formats.
+The proof and manifest identify a supported profile using the fields below.
 
 | Compiler target | Proof and manifest `format` | Proof and manifest `abi` | Scalar replay |
 | --- | --- | --- | --- |
