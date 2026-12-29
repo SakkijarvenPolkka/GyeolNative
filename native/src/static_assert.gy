@@ -1,0 +1,113 @@
+// Contextual at file scope. Keep the existing host word table and reuse
+// its "assert" suffix so a function named static_assert still works.
+fn static_assertion_name(site:i64)->bool {
+    let first:i64 = pos(site);
+    let end:i64 = token_end(site);
+    return end-first == 13 && ascii_key(first,first+7) == KEY_static_ &&
+           keyword_at(first+7,end,22);
+}
+
+// The ordinary expression reader can emit calls, stores and branches.
+// Here only constant leaves are admitted, even in a skipped operand.
+// Return the type or a diagnostic separately from the full signed value
+// in C_PARSED_INTEGER, following read_integer's convention.
+fn static_operand(level:i64,active:bool)->i64 {
+    let site:i64 = here();
+    let tag:i64 = kind();
+    if tag == 2 { return read_integer(false); }
+    if take(4) { _ = put(C_PARSED_INTEGER,get(auxiliary(site))); return 1; }
+    if take(307) { _ = put(C_PARSED_INTEGER,1); return 2; }
+    if take(308) { _ = put(C_PARSED_INTEGER,0); return 2; }
+    if tag == 1 {
+        if tk(site+1) == 40 {
+            let key:i64 = obj_key(site);
+            if !layout_op(key) { return fail_at(381,site); }
+            let value:i64 = layout_value(key);
+            if value < 0 { return value; }
+            _ = put(C_PARSED_INTEGER,value);
+        } else {
+            let name:i64 = lookup_constant(site);
+            if name < 0 || constant_type(name) != IR_I64 { return fail_at(381,site); }
+            _ = advance();
+            _ = put(C_PARSED_INTEGER,constant_value(name));
+        }
+        return IR_I64;
+    }
+    if take(40) {
+        let inner:i64 = static_expression(1,level+1,active);
+        if inner < 0 { return inner; }
+        if !take(41) { return missing(); }
+        return inner;
+    }
+    if tag == 45 || tag == 126 || tag == 33 {
+        _ = advance();
+        if tag == 45 && kind() == 2 { return read_integer(true); }
+        let ty:i64 = static_expression(11,level+1,active);
+        if ty < 0 { return ty; }
+        if (tag == 33) != (ty == 2) { return fail_at(383,site); }
+        var op:i64 = IR_NEG;
+        if tag == 126 { op = IR_INVERT; }
+        if tag == 33 { op = IR_NOT; }
+        if active { _ = put(C_PARSED_INTEGER,ir_evaluate(op,get(C_PARSED_INTEGER),0)); }
+        return ty;
+    }
+    // Strings, floats and arrays are valid expression starts outside
+    // static_assert. Missing operands keep the usual syntax diagnostic.
+    if tag == 3 || tag == 5 || tag == 91 { return fail_at(381,site); }
+    return fail_at(204,site);
+}
+
+fn static_expression(minimum:i64,level:i64,active:bool)->i64 {
+    if level > 64 { return fail_at(402,here()); }
+    var ty:i64 = static_operand(level,active);
+    if ty < 0 { return ty; }
+    var prio:i64 = priority(kind());
+    while prio >= minimum {
+        let site:i64 = here();
+        let tag:i64 = kind();
+        if (prio <= 2 && ty != 2) || (prio > 3 && ty != IR_I64) { return fail_at(383,site); }
+        let left:i64 = get(C_PARSED_INTEGER);
+        let skip_rhs:bool = (tag == 261 && left == 0) || (tag == 262 && left != 0);
+        _ = advance();
+        var right:i64 = 0;
+        if prio > 2 && direct_right(prio) != 0 {
+            right = static_operand(level,active);
+        } else { right = static_expression(prio+1,level+1,active && !skip_rhs); }
+        if right < 0 { return right; }
+        if right != ty { return fail_at(383,site); }
+        if prio <= 2 {
+            // A live RHS already holds the result of true && b or false || b.
+            if skip_rhs { _ = put(C_PARSED_INTEGER,left); }
+        } else {
+            let op:i64 = ir_operator(tag);
+            if active {
+                let value:i64 = get(C_PARSED_INTEGER);
+                if (op == IR_DIV || op == IR_REM) && value == 0 { return fail_at(382,site); }
+                _ = put(C_PARSED_INTEGER,ir_evaluate(op,left,value));
+            }
+            ty = ir_result_type(op,ty,2);
+        }
+        prio = priority(kind());
+    }
+    return ty;
+}
+
+fn read_static_assertion()->i64 {
+    let keyword:i64 = here();
+    _ = advance();
+    if !take(40) { return missing(); }
+    let first:i64 = here();
+    let ty:i64 = static_expression(1,0,true);
+    if ty < 0 { return ty; }
+    let last:i64 = here()-1;
+    if !take(41) || !take(59) { return missing(); }
+    if source_index(pos(keyword)) != source_index(pos(here()-1)) { return fail_at(316,keyword); }
+    if ty != 2 || get(C_PARSED_INTEGER) == 0 {
+        var code:i64 = 380;
+        if ty != 2 { code = 383; }
+        let status:i64 = fail_at(code,first);
+        _ = put(C_SPAN_END,local_offset(token_end(last)));
+        return status;
+    }
+    return 0;
+}

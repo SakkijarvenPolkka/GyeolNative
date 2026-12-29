@@ -1,0 +1,168 @@
+// GNU as include writer. Pipe successful inspect --json
+// into this program. Build with stdlib/{text,decimal,json}.gy.
+fn reject(message:str)->unit {
+    eprint(str_concat("layout constants: ",message));
+    exit(1);
+}
+
+// json_check validates the complete document first. Keep raw JSON values
+// so quoted integers, booleans and floats cannot become byte counts.
+fn members(s:str)->map[str,str] {
+    if text_at(s,0)!='{' { reject("expected object"); }
+    map row:str,str;
+    var p=text_skip_space(s,1);
+    while text_at(s,p)!='}' {
+        let key=json_string(s,p);
+        let name=str_slice(s,p+1,key[1]-1);
+        if text_find(name,"\\",0)>=0 || map_has(row,name) { reject("escaped or duplicate key"); }
+        p=text_skip_space(s,text_skip_space(s,key[1])+1);
+        let item=json_value(s,p,0);
+        row[name]=str_slice(s,p,item[1]);
+        p=text_skip_space(s,item[1]);
+        if text_at(s,p)==',' { p=text_skip_space(s,p+1); }
+    }
+    return row;
+}
+
+fn required(row:map[str,str],key:str)->str {
+    if !map_has(row,key) { reject(str_concat("missing ",key)); }
+    return row[key];
+}
+
+fn items(s:str)->vec[str] {
+    if text_at(s,0)!='[' { reject("expected array"); }
+    vec rows:str;
+    var p=text_skip_space(s,1);
+    while text_at(s,p)!=']' {
+        let item=json_value(s,p,0);
+        vec_push(rows,str_slice(s,p,item[1]));
+        p=text_skip_space(s,item[1]);
+        if text_at(s,p)==',' { p=text_skip_space(s,p+1); }
+    }
+    return rows;
+}
+
+fn identifier(row:map[str,str])->str {
+    let s=required(row,"name");
+    let end=codepoint_count(s)-1;
+    if text_at(s,0)!='"' || end<2 || end>129 { reject("bad identifier"); }
+    builder upper;
+    for i in 1..end {
+        var c=codepoint_at(s,i);
+        if c>='a' && c<='z' { c=c-32; }
+        if c!='_' && !(c>='A' && c<='Z') && !(i>1 && decimal_digit(c)) {
+            reject("bad identifier");
+        }
+        append(upper,char_text(c));
+    }
+    return finish(upper);
+}
+
+fn count_bytes(row:map[str,str],key:str)->i64 {
+    let raw=required(row,key);
+    let parsed=decimal_parse(raw);
+    if parsed[0]!=1 || text_at(raw,0)=='-' { reject(str_concat("invalid ",key)); }
+    return parsed[1];
+}
+
+// The compiler supplies widths as storage type names. Validate the
+// reported intervals, never assign offsets or fill holes in the writer.
+fn storage_bytes(kind:str)->i64 {
+    if kind=="\"u8\"" { return 1; }
+    if kind=="\"u16\"" { return 2; }
+    if kind=="\"u32\"" { return 4; }
+    if kind=="\"i64\"" { return 8; }
+    return 0;
+}
+
+// Sort the final symbol spellings, independent of file indices and spans.
+// Reject even equal-valued collisions, including A_B.c versus A.B_c.
+fn define(names:mut vec[str],values:mut map[str,i64],key:str,n:i64)->unit {
+    if map_has(values,key) { reject(str_concat("duplicate symbol ",key)); }
+    values[key]=n;
+    var i=vec_len(names);
+    vec_push(names,key);
+    while i>0 && names[i-1]>key {
+        names[i]=names[i-1];
+        i=i-1;
+    }
+    names[i]=key;
+}
+
+fn record_constants(row:map[str,str],names:mut vec[str],values:mut map[str,i64])->unit {
+    let name=identifier(row);
+    let size=count_bytes(row,"payloadBytes");
+    let fields=items(required(row,"fields"));
+    if vec_len(fields)==0 { reject("empty layout"); }
+    let external=map_has(row,"alignmentBytes");
+    var align=0;
+    if external {
+        align=count_bytes(row,"alignmentBytes");
+        if size==0 || (align!=1 && align!=2 && align!=4 && align!=8) || size%align!=0 {
+            reject("invalid size or alignment");
+        }
+        define(names,values,str_concat("GYEOL_SIZE_",name),size);
+        define(names,values,str_concat("GYEOL_ALIGN_",name),align);
+    }
+    var end=0;
+    var widest=0;
+    for j in 0..vec_len(fields) {
+        let field=members(fields[j]);
+        let width=storage_bytes(required(field,"type"));
+        if !external {
+            // Only an external record can have narrow storage fields.
+            // Ordinary i64 fields can belong to either kind of record.
+            if width>0 && width<8 { reject("missing alignmentBytes"); }
+            continue;
+        }
+        if width==0 { reject("unexpected storage type"); }
+        let offset=count_bytes(field,"offsetBytes");
+        // Check by subtraction so even the largest valid i64 fits.
+        if offset>size-width { reject("offset outside layout"); }
+        if offset<end || offset%width!=0 { reject("overlap or misaligned field"); }
+        end=offset+width;
+        if width>widest { widest=width; }
+        define(names,values,str_join("","GYEOL_OFFSET_",name,"_",identifier(field)),offset);
+    }
+    if external && (widest!=align || size-end>=align) { reject("invalid size or alignment"); }
+}
+
+fn export_layouts(doc:str)->str {
+    let result=json_check(doc);
+    if result[0]!=0 || result[2]!=6 { reject("expected inspect JSON"); }
+    let root=members(str_slice(doc,text_skip_space(doc,0),result[1]));
+    if required(root,"ok")!="true" || required(root,"schema")!="1" {
+        reject("expected successful schema 1 inspect");
+    }
+    let target=required(root,"target");
+    if target!="\"linux-x64\"" && target!="\"windows-x64\"" {
+        reject("unsupported inspect target");
+    }
+    if text_at(required(root,"functions"),0)!='[' { reject("expected functions array"); }
+    let records=items(required(root,"structs"));
+    vec names:str;
+    map values:str,i64;
+    for i in 0..vec_len(records) {
+        let row=members(records[i]);
+        record_constants(row,names,values);
+    }
+    if vec_len(names)==0 { reject("no external layouts"); }
+    builder out;
+    for k in 0..vec_len(names) {
+        let key=names[k];
+        append(out,str_join("",".equiv ",key,", ",int_text(values[key]),"\n"));
+    }
+    return finish(out);
+}
+
+fn main()->unit {
+    let usage="usage: gyeol inspect FILE ... --json | layout-constants -o NEW.inc";
+    if arg_count()==1 && arg_text(0)=="--help" { print(usage); return; }
+    if arg_count()!=2 || arg_text(0)!="-o" {
+        eprint(usage);
+        exit(2);
+    }
+    let doc=stdin_text();
+    let output=export_layouts(doc);
+    if !write_file_new(arg_text(1),output) { reject("output already exists"); }
+}

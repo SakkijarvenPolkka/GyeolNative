@@ -39,7 +39,7 @@ fn declare(name: i64, ty: i64, mutable: i64) -> i64 {
 fn retire_home(slot:i64)->bool {
     let prev:i64 = binding(slot);
     let ty:i64 = get(prev+1);
-    if !scalar_type(ty) { return false; }
+    if !scalar_type(ty) && !is_distinct(ty) { return false; }
     let info:i64 = local_name(get(prev));
     if info == 0 || get(info+1) >= here() { return false; }
     _ = put(info+2,-ty);
@@ -172,7 +172,8 @@ fn collect() -> i64 {
     // Plain check infers it from the first function, after surface declarations.
     var scalar_only:bool = bare_scalar_request();
     var infer_scalar:bool = scalar_only && !object_output();
-    while another_function() {
+    var pending:i64 = next_function();
+    while pending > 0 {
         if infer_scalar {
             scalar_only = bare_scalar_annotation();
             infer_scalar = false;
@@ -298,7 +299,9 @@ fn collect() -> i64 {
         if get(C_UNIT_COUNT) != 0 && source_index(pos(declaration_start)) != source_index(pos(here() - 1)) {
             return fail_at(316, name - 1);
         }
+        pending = next_function();
     }
+    if pending < 0 { return pending; }
     _ = put(C_UNSAFE,0);
     if get(signature(0)) == 0 && get(C_EXPORT_COUNT) != 0 {
         if get(C_CHECK_ONLY) == 1 || get(C_QUERY_MODE) != 0 { _ = put(C_CHECK_ONLY,2); }

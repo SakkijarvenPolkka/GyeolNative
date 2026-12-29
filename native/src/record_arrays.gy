@@ -1,10 +1,9 @@
 // Nominal arrays use one language length word followed by inline values.
 // Each value includes its header and padding. Index, length, return and
 // owner operations share this one layout. Count occupies 11 low type bits.
-fn is_record(ty:i64)->bool { return ty >= K_NOMINAL_BASE && ty < K_NOMINAL_BASE + get(C_STRUCT_COUNT); }
 fn record_array(ty:i64)->bool {
     if ty < K_RECORD_ARRAY_TAG { return false; }
-    return ((ty-K_RECORD_ARRAY_TAG) >>> K_RECORD_ARRAY_SHIFT) < get(C_STRUCT_COUNT);
+    return is_record(record_type(ty));
 }
 fn record_count(ty:i64)->i64 { return ty & K_RECORD_ARRAY_MASK; }
 fn record_type(ty:i64)->i64 { return K_NOMINAL_BASE + ((ty-K_RECORD_ARRAY_TAG) >>> K_RECORD_ARRAY_SHIFT); }

@@ -52,6 +52,8 @@ def main():
         'owner_returns_g74','owner_recovery_g74','scalar_owner_builds',
         'binary','reproduction','builders','textindex','residency','scale','pages',
         'records','record_values','struct_layout','layout_read','layout_read_edges','layout_store','layout_store_edges',
+        'distinct','distinct_edges','static_assert','static_assert_oracle',
+        'distinct_assertions','domain_boundaries','layout_constants_cli',
         'typed_layout','typed_layout_boundaries','layout_error_context','os_layout','language16','scalar_arrays','floats',
         'f64_scalar_codegen','f64_equivalence','f64_rounding_oracle','xmm_loop_residency','f64_scans','practical','ir','loops','state_layout','arena_capacity_g03','branch_links_g03',
         'gir','frontend','origins','selfhost','bits','owners','lifetimes',

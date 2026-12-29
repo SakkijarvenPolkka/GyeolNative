@@ -1,0 +1,22 @@
+// Tail padding, an explicit hole and a private value record in one module.
+struct Packet @layout(24,8) { tag:u8, flags:u16, length:u32, sample:i64, crc:u8 }
+struct Marker @layout { code:u8, value:u32 @offset(16), tail:u16 }
+struct Private { slot:i64 }
+
+@spec {range0:0 7 result:add(x0,4)}
+fn length_index(base:i64)->i64 { return base+offsetof(Packet,length); }
+
+fn main()->unit {
+    print(sizeof(Packet));
+    print(alignof(Packet));
+    print(offsetof(Packet,tag));
+    print(offsetof(Packet,flags));
+    print(length_index(0));
+    print(offsetof(Packet,sample));
+    print(offsetof(Packet,crc));
+    print(sizeof(Marker));
+    print(alignof(Marker));
+    print(offsetof(Marker,code));
+    print(offsetof(Marker,value));
+    print(offsetof(Marker,tail));
+}

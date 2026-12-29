@@ -165,9 +165,9 @@ fn common_element(comma:i64)->i64 {
     return ty;
 }
 
-// A projection's left operator precedes the entire expression, while
-// its right operator follows the final field. Keep the field's own span.
-fn expected_name(token:i64,first:i64)->i64 {
+// Find the end of a single name or call, leaving the parser and emitter
+// untouched. The error can be on either side of an equality.
+fn after_name(token:i64)->i64 {
     var stop:i64 = token + 1;
     if tk(stop) == 40 {
         var depth:i64 = 1;
@@ -179,6 +179,40 @@ fn expected_name(token:i64,first:i64)->i64 {
         }
         if depth > 0 { return -1; }
     }
+    return stop;
+}
+
+fn ends_operand(t:i64)->bool {
+    return t == 59 || t == 41 || t == 44 || t == 123 || t == 93 || t == 263;
+}
+
+// No evaluation or speculative type checking. A complete local, constructor
+// or resolved call has one declared type. A suffix or higher-precedence
+// operator could change it. A qualified name must be visible in this file.
+fn equality_peer(at:i64)->i64 {
+    if tk(at) != 1 { return -1; }
+    var name:i64 = at;
+    if tk(at+1) == 46 {
+        if tk(at+2) != 1 || tk(at+3) != 40 || !can_use(source_index(pos(at)),at) { return -1; }
+        name = at+2;
+    }
+    let stop:i64 = after_name(name);
+    if stop < 0 { return -1; }
+    let next:i64 = tk(stop);
+    if !ends_operand(next) && (priority(next) == 0 || priority(next) > 3) { return -1; }
+    if tk(name+1) != 40 { return peer_atom(name); }
+    if word_is(name,22) { return -1; }
+    let target:i64 = find_function(name);
+    if target >= 0 { return get(signature(target)+2); }
+    if name != at { return -1; }
+    return nominal(name);
+}
+
+// A projection's left operator precedes the entire expression, while
+// its right operator follows the final field. Keep the field's own span.
+fn expected_name(token:i64,first:i64)->i64 {
+    let stop:i64 = after_name(token);
+    if stop < 0 { return -1; }
     let t:i64 = tk(stop);
     // A higher binding operator determines the operand type even when
     // the surrounding initializer or return type is inferred.
@@ -190,6 +224,10 @@ fn expected_name(token:i64,first:i64)->i64 {
         return common_element(stop);
     }
     if get(C_EXPECTED_AT) == token + 1 && left >= right && left > 0 { return get(C_LOOKUP_TYPE); }
+    if right == 3 && left < right && tk(before) != 33 && tk(before) != 126 && has_distinct_types() {
+        let peer:i64 = equality_peer(stop+1);
+        if is_distinct(peer) { return peer; }
+    }
     if right == 4 || right == 3 || f64_op(ir_operator(t)) {
         var value:i64 = stop+1;
         if tk(value) == 45 { value = value+1; }
@@ -209,14 +247,15 @@ fn expected_name(token:i64,first:i64)->i64 {
         if next == 2 || next == 4 || next == 45 { return 1; }
         if next == 1 && tk(stop+2) != 40 && priority(tk(stop+2)) <= right {
             let slot:i64 = find_local(stop+1);
-            if slot >= 0 { return get(binding(slot)+1); }
+            // Even two values of the same distinct type cannot be ordered.
+            if slot >= 0 && !is_distinct(get(binding(slot)+1)) { return get(binding(slot)+1); }
         }
         return -1;
     }
     if right > 4 { return 1; }
     if right > 0 && right <= 2 { return 2; }
     if get(C_EXPECTED_AT) != token + 1 { return -1; }
-    if tk(stop) == 59 || t == 41 || t == 44 || t == 123 || t == 93 || t == 263 { return get(C_LOOKUP_TYPE); }
+    if ends_operand(t) { return get(C_LOOKUP_TYPE); }
     return -1;
 }
 
@@ -492,6 +531,12 @@ fn lexical_span(code:i64, at:i64)->i64 {
     return put(C_ERROR_FORM,5);
 }
 
+// i64 is a type token. A dropped conversion has the same statement
+// boundary and discard hint as a call to an ordinary value intrinsic.
+fn unwrap_statement(start:i64)->bool {
+    return tk(start) == 309 && tk(start+1) == 40 && has_distinct_types();
+}
+
 // Use an explicit semicolon as the recovery fence. Never resume in
 // a nested scope, half of a literal, a return, or an unfinished call.
 // If a later statement uses a failed declaration, skip this body to
@@ -500,7 +545,7 @@ fn resume_token()->i64 {
     if get(C_STATEMENT_START) == 0 || get(C_BLOCK_DEPTH) != 1 || get(C_ACTIVE_FN) + 1 != get(C_RECOVER_FN) { return 0; }
     let start:i64 = get(C_STATEMENT_START) - 1;
     let k:i64 = tk(start);
-    if k != 301 && k != 302 && k != 1 { return 0; }
+    if k != 301 && k != 302 && k != 1 && !unwrap_statement(start) { return 0; }
     if k == 1 && (word_is(start,18) || word_is(start,19) || word_is(start,20) || word_is(start,97) ||
             word_is(start,115) || word_is(start,116)) { return 0; }
     let end:i64 = get(signature(get(C_ACTIVE_FN)) + 23);

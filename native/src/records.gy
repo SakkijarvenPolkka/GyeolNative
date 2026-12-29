@@ -4,7 +4,22 @@
 // name length, end token, owner count and alignment. Each field triple
 // holds its token, type and slot. See read_struct in source.gy.
 
+// Both value records and layout records require at least one field.
+fn is_nominal(ty:i64)->bool { return ty >= K_NOMINAL_BASE && ty < K_NOMINAL_BASE + get(C_STRUCT_COUNT); }
+fn is_record(ty:i64)->bool { return is_nominal(ty) && get(row(ty)+1) != 0; }
+fn is_distinct(ty:i64)->bool { return is_nominal(ty) && get(row(ty)+1) == 0; }
 fn owning_record(ty:i64)->bool { return is_record(ty) && get(row(ty)+6) != 0; }
+
+// Only consulted on a diagnostic path. A module without a distinct
+// declaration keeps the previous spelling and statement diagnostics.
+fn has_distinct_types()->bool {
+    var ty:i64 = K_NOMINAL_BASE;
+    while is_nominal(ty) {
+        if is_distinct(ty) { return true; }
+        ty = ty+1;
+    }
+    return false;
+}
 
 // Predeclare the field without resolving forward record references. Only
 // the full compiler accepts this syntax. The seed keeps scalar fields.
@@ -72,7 +87,7 @@ fn aggregate_words(ty:i64)->i64 {
     if collection_owner(ty) { return OWNER_WORDS-1; }
     if record_array(ty) { return record_count(ty) * record_stride(ty); }
     if ty == 4097 { return 2; }
-    if ty >= K_NOMINAL_BASE && ty < K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return get(row(ty) + 2); }
+    if is_record(ty) { return get(row(ty) + 2); }
     if array_kind(ty) { return array_words(ty); }
     return -1;
 }
@@ -210,6 +225,29 @@ fn layout_store(name:i64)->i64 {
     return 0;
 }
 
+// A zero field count marks a nominal integer. Extent is its underlying
+// width in bytes. It never needs a payload header or a frame allocation.
+fn read_distinct()->i64 {
+    let keyword:i64 = here();
+    if get(C_SYSTEM_TARGET) != 0 { return fail_at(362,keyword); }
+    if get(C_GIR_INPUT_END) != 0 { return fail_at(349,keyword); }
+    _ = advance();
+    let name:i64 = here();
+    if storage_lane() >= 0 || obj_key(name) == KEY_i32 || obj_key(name) == KEY_usize ||
+       owner_kind(name) != 0 || lookup_constant(name) >= 0 { return fail_at(328,name); }
+    let base:i64 = open_nominal(name);
+    if base < 0 { return base; }
+    _ = advance();
+    if !take(61) { return missing(); }
+    let lane:i64 = storage_lane();
+    if lane < 0 { return syntax_detail(202,here(),665); }
+    _ = advance();
+    if kind() != 59 { return missing(); }
+    if source_index(pos(keyword)) != source_index(pos(here())) { return fail_at(316,name); }
+    _ = put(base+2,1 << lane);
+    return finish_nominal(keyword,base,0);
+}
+
 // Predeclare layouts, including those in later explicitly supplied files.
 // A layout constant temporarily links the previous pending name. Resolve
 // just these initializers once all rows exist, without rescanning bodies.
@@ -218,11 +256,13 @@ fn read_layouts()->i64 {
     var depth:i64 = 0;
     var pending:i64 = 0;
     while kind() != 0 {
-        if depth == 0 && (word_is(here(),103) || word_is(here(),129)) && tk(here() + 1) == 1 {
+        if depth == 0 && tk(here()+1) == 1 && (word_is(here(),103) || word_is(here(),129) || obj_key(here()) == KEY_distinct) {
             var status:i64 = 0;
             if word_is(here(),103) { status = read_struct(); }
+            else if obj_key(here()) == KEY_distinct { status = read_distinct(); }
             else {
                 let keyword:i64 = here();
+                if is_distinct(nominal(keyword+1)) { return fail_at(335,keyword+1); }
                 if tk(keyword+2) == 61 && layout_op(obj_key(keyword+3)) && tk(keyword+4) == 40 {
                     while kind() != 59 && kind() != 0 { _ = advance(); }
                     status = finish_constant(keyword,keyword+1,1,pending);
@@ -250,18 +290,26 @@ fn read_layouts()->i64 {
     return put(C_TOKEN_CURSOR, 0);
 }
 
-fn another_function()->bool {
-    while word_is(here(), 103) || word_is(here(), 111) || word_is(here(), 112) || word_is(here(),129) {
-        let next:i64 = get(auxiliary(here()));
-        if next <= here() { return true; }
-        _ = put(C_TOKEN_CURSOR, next);
+// All constants and layouts (including forward references) are resolved.
+// Check assertions once, before inferring the target mode from a function.
+fn next_function()->i64 {
+    while kind() == 1 {
+        if word_is(here(),103) || word_is(here(),111) || word_is(here(),112) || word_is(here(),129) ||
+           obj_key(here()) == KEY_distinct {
+            let next:i64 = get(auxiliary(here()));
+            if next <= here() { return 1; }
+            _ = put(C_TOKEN_CURSOR,next);
+        } else if static_assertion_name(here()) {
+            let status:i64 = read_static_assertion();
+            if status < 0 { return status; }
+        } else { return 1; }
     }
-    return kind() != 0;
+    return kind();
 }
 
 fn resolve_member(ty:i64)->i64 {
     let dot:i64 = here();
-    if ty < K_NOMINAL_BASE || ty >= K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return fail_at(329, dot); }
+    if !is_record(ty) { return fail_at(329, dot); }
     _ = advance();
     return named_member(row(ty),here());
 }

@@ -199,6 +199,42 @@ fn pass_arguments(count:i64,level:i64,top:i64)->i64 {
     return 0;
 }
 
+fn cast_error(code:i64,first:i64,reason:i64)->i64 {
+    let err:i64 = syntax_detail(code,first,reason);
+    _ = put(C_SPAN_END,local_offset(token_end(here()-1)));
+    return err;
+}
+
+// Conversions have no runtime representation of their own. Keep the
+// operand's single evaluation and let ir_result mark the changed type
+// opaque. The optimizer may not reuse a plan for the inner expression.
+fn distinct_cast(name:i64,level:i64,target:i64)->i64 {
+    _ = put(C_TOKEN_CURSOR,name+2);
+    if kind() == 41 { return arity_error(name,1); }
+    let first:i64 = here();
+    if target == 1 {
+        let actual:i64 = expression(1,level+1);
+        if actual < 0 { return actual; }
+        if !is_distinct(actual) { return cast_error(204,first,666); }
+    } else {
+        let source:i64 = checked_argument(1,level+1,name,1);
+        if source < 0 { return source; }
+        let width:i64 = get(row(target)+2);
+        if width < 8 {
+            // Only one integer token proves the range in this subset.
+            // Do not use C_PARSED_INTEGER after a compound expression.
+            if tk(first) == 45 && tk(first+1) == 2 && here() == first+2 && get(C_PARSED_INTEGER) < 0 {
+                return cast_error(104,first,668);
+            }
+            if tk(first) != 2 || here() != first+1 { return cast_error(204,first,667); }
+            if get(C_PARSED_INTEGER) >= (1 << (8*width)) { return cast_error(104,first,668); }
+        }
+    }
+    if kind() == 44 { return arity_error(name,1); }
+    if !take(41) { return missing(); }
+    return target;
+}
+
 fn call_expression(level: i64) -> i64 {
     let name: i64 = here();
     if word_is(name, 22) { return fail_at(317, name); }
@@ -206,6 +242,7 @@ fn call_expression(level: i64) -> i64 {
     if target < 0 {
         if name >= 2 && tk(name - 1) == 46 { return fail_at(306, name); }
         let nominal_type:i64 = nominal(name);
+        if is_distinct(nominal_type) { return distinct_cast(name,level,nominal_type); }
         if nominal_type != 0 { return construct(name, level, nominal_type); }
         let raw:i64 = obj_key(name);
         if layout_op(raw) { return layout_literal(name,raw); }
@@ -408,6 +445,7 @@ fn atom(level: i64) -> i64 {
         }
         if tag != 2 && tag != 40 && tag != 45 && tag != 126 { return fail_at(350,token); }
     }
+    if tag == 309 && tk(token+1) == 40 { return distinct_cast(token,level,1); }
     if tag == 91 { return array_literal(level); }
     if tag == 2 { return literal(false, 0); }
     if tag == 5 {
@@ -493,13 +531,20 @@ fn atom(level: i64) -> i64 {
     return fail_at(204, token);
 }
 
-fn right_value(prio: i64, level: i64) -> i64 {
-    // A lone local or literal can go straight into R10.
+// A lone name or integer needs no nested expression in either reader.
+// A suffix or a tighter operator still belongs to the right operand.
+fn direct_right(prio:i64)->i64 {
+    let tag:i64 = kind();
+    if tag != 1 && tag != 2 { return 0; }
     let after: i64 = tk(here() + 1);
-    if priority(after) <= prio && after != 40 && after != 91 && after != 46 {
-        if kind() == 1 { return local_read(1); }
-        if kind() == 2 { return literal(false, 1); }
-    }
+    if priority(after) > prio || after == 40 || after == 91 || after == 46 { return 0; }
+    return tag;
+}
+
+fn right_value(prio: i64, level: i64) -> i64 {
+    let tag:i64 = direct_right(prio);
+    if tag == 1 { return local_read(1); }
+    if tag == 2 { return literal(false, 1); }
     _ = save_temp(level);
     let right: i64 = expression(prio + 1, level + 1);
     if right < 0 { return right; }
@@ -533,7 +578,9 @@ fn expression(minimum: i64, level: i64) -> i64 {
         if prio <= 2 {
             if ty != 2 { return mismatch(start, 2, ty); }
         } else {
-            if ty == K_F64 {
+            if is_distinct(ty) {
+                if prio != 3 { return mismatch(start,1,ty); }
+            } else if ty == K_F64 {
                 if prio > 4 && !f64_op(op) { return mismatch(start,1,ty); }
             } else {
                 if ty >= 4 { return mismatch(start, -2, ty); }

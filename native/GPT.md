@@ -87,6 +87,10 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Use addr(name) inside @unsafe to pass an @callback function to a native API. Callbacks use integer and pointer operations, other callbacks and compatible imports. They cannot use hosted services. Keep all referenced storage live through the final return and synchronize concurrent access. These declarations exclude timed and device builds. See docs/foreign.md.
 - In ordinary hosted functions, layout(Header,view).length evaluates a []u8 or []mut u8 view once. R007 stops a read if the view is shorter than sizeof(Header) or its start is misaligned for alignof(Header). Read the declared field in little-endian order as i64, zero-extending u8, u16 and u32. The field is read-only. The view cannot be an integer or raw pointer.
 - In a hosted statement, store_field(Header,length,view,value) writes one little-endian field of a mutable byte view. The view must cover sizeof(Header) bytes from its start and its data address must satisfy alignof(Header). Check both before evaluating the i64 value. Unsigned fields require 0 through 2^width - 1. Invalid extents, alignment and values trap R007. The store preserves all other bytes, including padding.
+- On x64 hosts, distinct Sector = i64; introduces a new integer type. Construct Sector(n) from any i64 expression and recover the integer with i64(s). A u8, u16 or u32 base accepts one in-range unsigned decimal or hexadecimal literal, as in distinct Port = u16; and Port(0x1f0).
+- Only identical distinct types match on assignment, calls, returns, == and !=. Convert explicitly before arithmetic or a change of type. A distinct value occupies one host word. Use it in locals and ordinary internal signatures. Keep main, contracts, foreign signatures, aggregates and raw storage in their existing types.
+- Structs, layouts and distinct declarations share 128 names across input files. inspect includes distinctTypes only for modules with such declarations. Function type strings and S305 diagnostics preserve declared names.
+- At file scope, static_assert(offsetof(Header,length) == 4); requires a compile-time bool. It emits no instructions. Use integer, character and bool literals, i64 const names and layout queries, including declarations in later source files. Here sizeof, alignof and offsetof refer directly to layouts. Use ordinary i64 and bool operators, precedence and short-circuit rules. Both sides must type-check and exclude function calls and runtime values. False conditions stop compilation with S380, unsupported operands with S381, evaluated zero divisors with S382 and type errors with S383.
 
 ## CLI
 
@@ -152,7 +156,7 @@ Run capabilities --json on gyeol-verify for hosted scalar proofs or on gyeol-rec
 - `arity` S307 expected and actual are counts
 - `message` Source errors include a contextual message or the one from explain. Hints are optional. Sources stay unchanged.
 - `missingReturn` S309 includes the function name in symbol and span. expected is the result type. insertAt is the UTF-8 byte offset of the closing brace in the same file.
-- `suggestions` S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Function suggestions use the declared result type even when a body has an error. Compatibility is null for unresolved or unknown types. Multiple candidates are ambiguous. auto_fix is always false.
+- `suggestions` S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Function suggestions use the declared result type even when a body has an error. Compatibility is null for unresolved or unknown types. Multiple candidates are ambiguous. auto_fix is always false. For == or !=, a distinct local, constructor or resolved call on the right can rank suggestions on the left. Ordering cannot use that distinct type.
 - `recovery` check and check-many with --json --fix-suggestions report up to 16 errors. Recover after an independent semicolon-delimited outer statement or move to another body. Lexing and header errors stop recovery. complete:false on failure. No writes.
 - `inspect` Function, body and call spans use physical UTF-8 byte offsets. The unsafe flag is true for each @unsafe declaration and absent otherwise. Functions have zero-based indices with main at 0. Names, module, optional id and intent, declared signatures, fields, resolved call sites and selected image or object offsets come from a complete check.
 - `lifetimes` machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner release. It has no runtime memory readings.
@@ -205,18 +209,18 @@ abiParam = name,":",abiType ;
 abiType = "i64" | "i32" | "u32" | "f64" | pointer ;
 callbackFunction = "@callback","fn",name,"(",[callbackParam,{",",callbackParam}],")","->",("i64" | pointer | "unit"),block ;
 callbackParam = name,":",("i64" | pointer) ;
-param = name,":",(type | borrow) ;
+param = name,":",(type | distinctName | borrow) ;
 type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView | pointer ;
 ownerType = "vec","[",type,"]" | "map","[",("i64" | "str"),",",type,"]" ;
-result = type | ownerType | "unit" ;
+result = type | distinctName | ownerType | "unit" ;
 block = "{", {stmt}, "}" ;
 stmt = "builder",name,terminator | "vec",name,":",type,terminator | "map",name,":",("i64" | "str"),",",type,terminator | binding | update | invocation,terminator | "return",[expr],terminator | ("continue" | "break"),terminator | conditional | "while",expr,block | "for",name,"in",expr,"..",expr,block ;
-binding = ("let" | "var"),name,[":",(type | ownerType)],"=",expr,terminator ;
+binding = ("let" | "var"),name,[":",(type | distinctName | ownerType)],"=",expr,terminator ;
 update = (name,["[",expr,"]"] | memberIndex),[".",name],"=",expr,terminator ;
 memberIndex = name,".",name,"[",expr,"]" ;
 expr = operand, { binop, operand } ;
 operand = { "!" | "-" | "~" }, primary, [ ("[",expr,"]",[".",name]) | (".",name) ] ;
-primary = memberIndex | name | uint | decimal | character | string | "true" | "false" | pointerCast | inlineAssembly | layoutQuery | layoutRead | invocation | array | "(",expr,")" ;
+primary = memberIndex | name | uint | decimal | character | string | "true" | "false" | distinctCast | pointerCast | inlineAssembly | layoutQuery | layoutRead | invocation | array | "(",expr,")" ;
 invocation = [moduleName,"."], name, "(", [expr,{",",expr}], ")" ;
 array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
@@ -240,7 +244,7 @@ storageField = name,":",storageType,["@offset","(",uint,")"] ;
 storageType = "u8" | "u16" | "u32" | "i64" ;
 layoutQuery = ("sizeof" | "alignof"),"(",structName,")" | "offsetof","(",structName,",",name,")" ;
 layoutRead = "layout","(",structName,",",expr,")",".",name ;
-sourceUnit = ["module",moduleName,";"], {"import",moduleName,";"}, {constant | struct | function} ;
+sourceUnit = ["module",moduleName,";"], {"import",moduleName,";"}, {constant | struct | distinctDecl | staticAssertion | function} ;
 moduleName = name ;
 identity = "@id(", doubleQuote, stableName, doubleQuote, ")" ;
 intent = "@intent(", doubleQuote, intentText, doubleQuote, ")" ;
@@ -265,6 +269,12 @@ pointerCast = "ptr","(",pointer,",",expr,")" ;
 inlineAssembly = "asm","(",isa,",",expr,",",expr,")","{",operation,{operation},"}" ;
 isa = "x86_64" | "aarch64" | "riscv64" ;
 operation = ("nop" | "pause" | "dmb" | "fence" | ("byte" | "word"),uint | "bswap",name | "mov",name,name | ("add" | "sub" | "mul" | "and" | "or" | "xor"),name,name,[name]),";" ;
+distinctDecl = "distinct",distinctName,"=",storageType,";" ;
+distinctName = name ;
+distinctCast = (distinctName | "i64"),"(",expr,")" ;
+staticAssertion = "static_assert","(",staticExpr,")",terminator ;
+staticExpr = staticOperand,{binop,staticOperand} ;
+staticOperand = {"!" | "-" | "~"},(uint | character | "true" | "false" | name | layoutQuery | "(",staticExpr,")") ;
 ~~~
 
 Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >> >>>`, `+ -`, `* / %`, `unary ! - ~`, `index`.
@@ -693,6 +703,11 @@ struct Pair @layout(4,2){tag:u8,count:u16} const data:[]u8=[1,0,42,0]; fn main()
 struct Header @layout {tag:u8,length:u32} fn main()->i64{let b=bytes(sizeof(Header));store_field(Header,length,b,42);return b[offsetof(Header,length)];}
 ~~~
 {"output":"42"}
+
+~~~text
+struct SavedFrame @layout {rip:i64 @offset(120),cs:i64,flags:i64,rsp:i64,ss:i64} static_assert(sizeof(SavedFrame)==160 && alignof(SavedFrame)==8); static_assert(offsetof(SavedFrame,rip)==120); fn main()->i64{return sizeof(SavedFrame)-offsetof(SavedFrame,rip);}
+~~~
+{"output":"40"}
 
 ## Unsupported by the core
 

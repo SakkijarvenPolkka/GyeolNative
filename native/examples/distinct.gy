@@ -1,0 +1,24 @@
+// A hosted model of a six-argument disk request. No device I/O.
+distinct PhysAddr = i64;
+distinct VirtAddr = i64;
+distinct Port = u16;
+distinct Sector = i64;
+distinct ProcessId = i64;
+
+@spec { range0: 0 41 result: add(x0,1) }
+fn next_sector(x:i64)->i64 {
+    return x+1;
+}
+
+fn request(base:Port,drive:i64,lba:Sector,buf:PhysAddr,op:i64,count:i64)->Sector {
+    if base != Port(0x1f0) || buf != PhysAddr(4096) { return Sector(-1); }
+    if drive != 0 || op != 0 || count != 1 { return Sector(-1); }
+    return Sector(next_sector(i64(lba)));
+}
+
+fn main()->i64 {
+    let port = Port(0x1f0);
+    let sector = Sector(41);
+    let buffer = PhysAddr(4096);
+    return i64(request(port,0,sector,buffer,0,1));
+}

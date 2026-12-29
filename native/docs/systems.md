@@ -111,6 +111,59 @@ or passed by value. The caller must still supply live, readable memory
 with a valid extent and the correct byte order. The compiler cannot check
 that a manually chosen pointer type matches a particular field.
 
+### Layout constants for GNU as
+
+Build the [standalone example](../examples/layout_constants.gy) from
+`native/` with the current compiler. Use new relative output paths. This prototype
+adds no compiler command or stable assembly interface.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build-many -o build/layout-constants examples/layout_constants.gy \
+    stdlib/text.gy stdlib/decimal.gy stdlib/json.gy
+"$cc" inspect examples/device/pages.gy examples/device/efi-pages.gy --json |
+    ./build/layout-constants -o build/pages.inc
+~~~
+
+Use `.include "build/pages.inc"` once in a GNU assembler source. For
+example, `.quad GYEOL_OFFSET_EFIMEMORYDESCRIPTOR_PAGES` emits the byte
+offset 24. The writer consumes a successful schema 1 inspection from
+a trusted compiler. Pass all source files for one checkable application
+or export module to `inspect`. A file of declarations alone can fail
+that check. Keep the original `inspect` output. The writer cannot verify
+that a report matches the source.
+
+| Field of an inspected `@layout` | Symbol for `Header` above | Value |
+| --- | --- | --- |
+| `payloadBytes` | `GYEOL_SIZE_HEADER` | 16 |
+| `alignmentBytes` | `GYEOL_ALIGN_HEADER` | 8 |
+| `fields[].offsetBytes` for `length` | `GYEOL_OFFSET_HEADER_LENGTH` | 4 |
+
+Each line is `.equiv SYMBOL, decimal` with LF termination. The writer
+uppercases ASCII identifiers and sorts by symbol, omitting paths, source
+positions and record indices. It skips value and owner records, which
+lack `alignmentBytes`. An empty selection, invalid inspection status or
+duplicate symbol stops the export before it creates a file. For example,
+`A_B.c` and `A.B_c` both produce `GYEOL_OFFSET_A_B_C`. Existing files
+are preserved.
+
+The writer checks the reported field intervals in declaration order.
+It accepts aligned holes, rejects overlaps or fields outside the payload,
+and checks the largest storage width against alignment and tail padding.
+Only external records can contain `u8`, `u16` or `u32`.
+Missing alignment for such a row is an error. An all-`i64` layout with
+its alignment removed can be indistinguishable from a value record.
+
+On Linux x64 with GNU as and a C11 compiler, run
+`python3 -I -B -S tests/layout_constants.py` from the checkout.
+The [test](../tests/layout_constants.py) assembles the include and
+compares it with independent [C declarations](../tests/layout_constants.c)
+and a [Gyeol program](../tests/layout_constants.gy).
+With GNU objcopy, run `python3 -I -B -S tests/layout_constants_matrix.py`
+to check [all ordered width triples](../tests/layout_constants_matrix.py)
+with and without an explicit gap, long names, full-width constants and
+inconsistent reports.
+
 ### Taking pages after ExitBootServices in QEMU
 
 The [x64 QEMU image](../examples/device/efi-pages.gy) takes over the
