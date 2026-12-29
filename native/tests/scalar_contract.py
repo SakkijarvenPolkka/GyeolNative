@@ -573,13 +573,17 @@ fn diff(x:i64,y:i64)->i64{return x-y;}
     path=tree/'src/scalar_contract.gy'
     text=path.read_bytes()
     # Swap RDI and RSI first in the encoder alone, then in both sides.
+    # sc_register now delegates argument placement to sysv_arg. Exchange
+    # just the first two indices here, leaving the shared helper untouched.
+    args=b'if r < result { return sysv_arg(r); }'
+    reversed_args=b'if r < result { if r < 2 { return sysv_arg(1-r); } return sysv_arg(r); }'
     swap=bytes.maketrans(b'67',b'76')
     for label,sites in [
-        ('emit',(b'if r == 0 { return 7; }',b'if r == 1 { return 6; }')),
+        ('emit',(args,)),
         ('both',(b'put(sc_slot(7),sv_node(0))',b'put(sc_slot(6),sv_node(1))'))]:
         for site in sites:
             check(text.count(site)==1,site)
-            text=text.replace(site,site.translate(swap))
+            text=text.replace(site,reversed_args if label=='emit' else site.translate(swap))
         path.write_bytes(text)
         variant=tree/(label+suffix)
         invoke([cc,'rebuild','-o',variant],tree)
