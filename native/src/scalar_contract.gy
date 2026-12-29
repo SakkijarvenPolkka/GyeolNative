@@ -15,14 +15,46 @@ fn sc_operator(op:i64)->bool {
     return ir_extreme(op) || op == IR_ADD || op == IR_SUB || op == IR_MUL ||
            op == IR_AND || op == IR_OR || op == IR_XOR;
 }
+// collect_body has already ruled out a register body and an explicit
+// i64 result. Preserve layout diagnostics and the existing refusal code.
+fn sc_result_error(id:i64,contract:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    if get(row+SP_TOKEN) != 0 && get(row+SP_STYLE) != SP_RESULT { return fail_at(324,contract); }
+    let base:i64 = signature(id);
+    var t:i64 = get(base+3)-1;
+    while t > get(base) && tk(t-1) != 256 { t = t-1; }
+    return syntax_detail(324,t,644);
+}
+// Only on a rejected signature. Locate a key inside this declaration,
+// never in a neighboring declaration or an unrelated body.
+fn sc_range_error(base:i64,spec:i64,n:i64)->i64 {
+    var site:i64 = spec;
+    if site == 0 { site = get(base+15); }
+    while site < get(base) {
+        let index:i64 = obj_range_index(site);
+        if index >= n { return syntax_detail(353,site,646); }
+        site = site+1;
+    }
+    return fail_at(353,get(base));
+}
+// Bare arithmetic reports anchor a mismatch between the declared domain
+// and the signature at the spec clause. Hosted diagnostics can point to
+// the particular parameter or formula term in the exported declaration.
+fn sc_related_site(spec:i64,token:i64)->i64 {
+    if bare_scalar_request() { return spec; }
+    return token;
+}
 fn sc_signature(id:i64,row:i64)->i64 {
     let base:i64 = signature(id);
     let n:i64 = get(base+1);
     let first:i64 = get(base);
-    if n < 1 || n > SC_AXES || get(base+2) != 1 { return fail_at(350,first); }
+    if n < 1 { return syntax_detail(320,first+2,642); }
+    if n > SC_AXES { return syntax_detail(350,get(formal(base,SC_AXES)),640); }
+    if get(base+2) != 1 { return sc_result_error(id,get(base+15)); }
     var p:i64 = first+2;
     while p < get(base+3) {
-        if (tk(p) == 58 || tk(p) == 256) && tk(p+1) != 309 { return fail_at(350,p+1); }
+        if tk(p) == 58 && tk(p+1) != 309 { return syntax_detail(350,p+1,643); }
+        if tk(p) == 256 && tk(p+1) != 309 { return syntax_detail(350,p+1,644); }
         p = p+1;
     }
     let spec:i64 = get(row+SP_TOKEN);
@@ -30,15 +62,20 @@ fn sc_signature(id:i64,row:i64)->i64 {
     _ = put(row+SP_STYLE,SP_RESULT);
     _ = put(row+OBJ_BODY,get(base+3));
     let ranges:i64 = get(row+OBJ_RANGES);
+    if ranges >= (1 << n) { return sc_range_error(base,spec,n); }
     if spec == 0 { return 0; }
-    if n == SC_AXES {
-        let fourth:i64 = get(formal(base,3));
-        // Polynomial proofs retain their original three degree columns.
-        if polynomial(row) { return syntax_detail(357,fourth,650); }
-        if (ranges & 8) == 0 { return syntax_detail(353,fourth,651); }
+    // Polynomial degree rows keep their original number of columns.
+    if n > SV_INPUTS && polynomial(row) {
+        return syntax_detail(357,get(formal(base,SV_INPUTS)),658);
     }
-    if ranges != (1 << n)-1 { return fail_at(353,spec); }
     var i:i64 = 0;
+    if ranges != (1 << n)-1 {
+        while i < n {
+            if (ranges & (1 << i)) == 0 { return syntax_detail(353,sc_related_site(spec,get(formal(base,i))),647); }
+            i = i+1;
+        }
+        return fail_at(353,spec);
+    }
     var cases:i64 = 1;
     while i < n {
         let span:i64 = get(row+OBJ_RANGE_HIGH+i)-get(row+OBJ_RANGE_LOW+i);
@@ -50,11 +87,21 @@ fn sc_signature(id:i64,row:i64)->i64 {
         } else { cases = cases*(span+1); }
         i = i+1;
     }
-    let size:i64 = sp_count(get(row+SP_FIELDS));
+    let info:i64 = get(row+SP_FIELDS);
+    let size:i64 = sp_count(info);
     i = 0;
     while i < size {
         let term:i64 = sp_term(sp_program(row,0),i);
-        if term < -n && term > -SP_ADD { return fail_at(357,spec); }
+        if term < -n && term > -SP_ADD {
+            // The postfix verifier owns validity. Consult the original
+            // formula only to highlight the corresponding argument.
+            var t:i64 = sp_first(info);
+            while t < sp_limit(info) {
+                if obj_key(t) == KEY_x0-term-1 { return syntax_detail(357,sc_related_site(spec,t),645); }
+                t = t+1;
+            }
+            return fail_at(357,spec);
+        }
         i = i+1;
     }
     return put(row+SP_ELEMENT,cases);

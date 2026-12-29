@@ -244,6 +244,29 @@ The `proof: poly` profile accepts one to three inputs.
 Inputs use RDI, RSI, RDX and RCX on
 System V or RCX, RDX, R8 and R9 on Windows, in order. Both return an i64
 in RAX.
+
+Number inputs from zero in declaration order. Use `range0` through
+`range3` for the declared inputs and `x0` through `x3` in the formula.
+A one-parameter function has only `range0` and `x0`. The lane indices
+in a layout formula have a separate meaning.
+
+| Problem | Diagnostic site |
+|---|---|
+| Empty parameter list | S320 at the closing parenthesis |
+| Excess parameter or non-i64 parameter | S350 at the first excess name or the incorrect type |
+| Non-i64 result | S324 at the result type, before proof generation |
+| Unknown type | S202 at the unknown type name |
+| Extra or duplicate range | S353 at the offending key, or S323 for an unknown machine key |
+| Missing scalar spec range | S353 at the parameter that lacks a range |
+| Out-of-range formula input | S357 at the input token |
+
+The compiler reads the formula before the signature. A scalar `x4`
+therefore produces S357 before it reaches a fifth parameter. See
+the [diagnostic examples](../tests/scalar_arity_diagnostics.py).
+On bare-x64 a mismatch between a signature and its declared domain
+or formula still points at the spec clause. The diagnostic identifies
+which relation failed.
+
 Use immutable `let` bindings and explicit returns. Supported operators are
 addition, subtraction, multiplication, bitwise AND/OR/XOR, unary minus,
 complement, signed `min` and `max`. User-defined calls, loops, updates,
