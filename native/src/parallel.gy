@@ -114,6 +114,9 @@ fn job_worker(rank:i64,jobs:i64,count:i64)->i64 {
     if first < 0 || stop <= first || stop > count { return select_fn(-JOB_ABORT); }
     if sizing {
         if pc() != packed_first() { return select_fn(-JOB_ABORT); }
+        // Worker offsets are local but function IDs are global. Only
+        // job_place can build the compact directory at final offsets.
+        _ = put(C_CODE_LARGE,1);
     } else {
         if pc() != get(signature(first)+13) { return select_fn(-JOB_ABORT); }
     }

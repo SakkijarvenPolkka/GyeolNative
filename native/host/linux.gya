@@ -8352,7 +8352,8 @@ label job-functions-ok
   jle job-one
   mov rax rbx
   muli rax 32
-  addi rax 16
+  # Plan sentinel plus the shared launch word.
+  addi rax 24
   sub rsi rax
   jle job-one
   mov r10 rsi
@@ -8438,7 +8439,8 @@ label job-service-end
 end 1
 
 # Store the immutable range plan and process IDs privately. The second
-# mapping has completion records and either i64 lengths or final code.
+# mapping starts with a zero launch word, then completion records and
+# either i64 lengths or final code. Keep job-output at the first record.
 frame job-prepare 0 3 rbx rsi rdi
   getrip rax job-plan
   test rax
@@ -8477,6 +8479,7 @@ label job-prepare-span
   mov rax rbx
   muli rax 16
   add rax rdx
+  addi rax 8
   putrip rax job-size
   mov rsi rbx
   addi rsi 1
@@ -8492,6 +8495,7 @@ label job-prepare-span
   getrip rsi job-size
   imm r10 33
   call os:map
+  addi rax 8
   putrip rax job-output
   imm rax 39
   syscall
@@ -8571,6 +8575,10 @@ label job-spawn
   cmp rbx r12
   jb job-spawn
 label job-reap
+  # Release the cohort only after recording all created PIDs. A short
+  # launch must also release its children for the normal reap and error.
+  getrip rdx job-output
+  st rbx rdx -8
   getrip r13 job-plan
   imm rdi 0
   imm r12 0
@@ -8696,6 +8704,12 @@ label job-size-child
 label job-return-rank
   lea rax rbx 1
   putrip rax job-rank
+  # The parent publishes one aligned word after the fork loop.
+  getrip rdx job-output
+label job-await-launch
+  ld rcx rdx -8
+  test rcx
+  je job-await-launch
 label job-execute-end
 end 1
 
@@ -8814,6 +8828,7 @@ end 1
 frame job-release 0 3 rbx rsi rdi
   getrip rbx job-count
   getrip rdi job-output
+  subi rdi 8
   getrip rsi job-size
   imm rax 11
   syscall
