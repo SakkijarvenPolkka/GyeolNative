@@ -1,6 +1,6 @@
 {
   "name": "Gyeol",
-  "version": "0.2.0-preview.41.5-dev",
+  "version": "0.2.0-preview.42-dev",
   "schema": 1,
   "targets": [
     "windows-x64",
@@ -53,7 +53,7 @@
     "memberIndex = name,\".\",name,\"[\",expr,\"]\" ;",
     "expr = operand, { binop, operand } ;",
     "operand = { \"!\" | \"-\" | \"~\" }, primary, [ (\"[\",expr,\"]\",[\".\",name]) | (\".\",name) ] ;",
-    "primary = memberIndex | name | uint | decimal | character | string | \"true\" | \"false\" | pointerCast | inlineAssembly | layoutQuery | invocation | array | \"(\",expr,\")\" ;",
+    "primary = memberIndex | name | uint | decimal | character | string | \"true\" | \"false\" | pointerCast | inlineAssembly | layoutQuery | layoutRead | invocation | array | \"(\",expr,\")\" ;",
     "invocation = [moduleName,\".\"], name, \"(\", [expr,{\",\",expr}], \")\" ;",
     "array = \"[\", [expr, ({\",\",expr} | \";\",uint)], \"]\" ;",
     "binop = \"||\" | \"&&\" | \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" | \"|\" | \"^\" | \"&\" | \"<<\" | \">>\" | \">>>\" | \"+\" | \"-\" | \"*\" | \"/\" | \"%\" ;",
@@ -76,6 +76,7 @@
     "storageField = name,\":\",storageType,[\"@offset\",\"(\",uint,\")\"] ;",
     "storageType = \"u8\" | \"u16\" | \"u32\" | \"i64\" ;",
     "layoutQuery = (\"sizeof\" | \"alignof\"),\"(\",structName,\")\" | \"offsetof\",\"(\",structName,\",\",name,\")\" ;",
+    "layoutRead = \"layout\",\"(\",structName,\",\",expr,\")\",\".\",name ;",
     "sourceUnit = [\"module\",moduleName,\";\"], {\"import\",moduleName,\";\"}, {constant | struct | function} ;",
     "moduleName = name ;",
     "identity = \"@id(\", doubleQuote, stableName, doubleQuote, \")\" ;",
@@ -172,7 +173,9 @@
     "asm(isa,left,right){...} evaluates two i64 inputs in order and returns i64. x86_64 uses rax,rcx and scratch r10,r11. aarch64 uses x0,x1 and scratch x9,x10. riscv64 uses a0,a1 and scratch t0,t1. The first input register holds the result. Raw byte on x86 or word on the other targets bypasses instruction validation. See docs/systems.md.",
     "A bare image is position-independent code with main at offset zero unless @boot(stackTop) supplies the initial aligned stack and calls main. Without @boot the caller supplies a valid stack and return address. Use i64, bool, unit results and raw pointers. Recursion needs available stack. Division by zero faults on the CPU. UEFI main takes two i64 values and returns a status word.",
     "An @extern(\"library\",\"symbol\") declaration on hosted x86-64 adds a load-time import. Only unsafe code can call it. Use a fixed prototype, a trusted library basename and its exact exported name. ABI-only i32 and u32 parameters pass the low 32 bits of an i64. Signed results sign-extend, unsigned results zero-extend.",
-    "Use addr(name) inside @unsafe to pass an @callback function to a native API. Callbacks use integer and pointer operations, other callbacks and compatible imports. They cannot use hosted services. Keep all referenced storage live through the final return and synchronize concurrent access. These declarations exclude timed and device builds. See docs/foreign.md."
+    "Use addr(name) inside @unsafe to pass an @callback function to a native API. Callbacks use integer and pointer operations, other callbacks and compatible imports. They cannot use hosted services. Keep all referenced storage live through the final return and synchronize concurrent access. These declarations exclude timed and device builds. See docs/foreign.md.",
+    "In ordinary hosted functions, layout(Header,view).length evaluates a []u8 or []mut u8 view once. R007 stops a read if the view is shorter than sizeof(Header) or its start is misaligned for alignof(Header). Read the declared field in little-endian order as i64, zero-extending u8, u16 and u32. The field is read-only. The view cannot be an integer or raw pointer.",
+    "In a hosted statement, store_field(Header,length,view,value) writes one little-endian field of a mutable byte view. The view must cover sizeof(Header) bytes from its start and its data address must satisfy alignof(Header). Check both before evaluating the i64 value. Unsigned fields require 0 through 2^width - 1. Invalid extents, alignment and values trap R007. The store preserves all other bytes, including padding."
   ],
   "spans": {
     "offset": "zero-based physical UTF-8 byte offset",
@@ -335,7 +338,9 @@
     "offsetof(layoutName,fieldName)->i64",
     "ptr(pointer,i64)->pointer",
     "addr(pointer|byteView|callback)->i64",
-    "asm(isa,i64,i64){operations}->i64"
+    "asm(isa,i64,i64){operations}->i64",
+    "layout(layoutName,byteView).fieldName->i64",
+    "store_field(layoutName,fieldName,[]mut u8,i64)->unit"
   ],
   "machine": {
     "ordinaryFunctions": "Scalar @spec and @machine_contract accept one to four explicit i64 inputs and an i64 result. With four inputs use exhaustive arithmetic. Polynomial proofs accept at most three inputs. Use immutable let bindings and returns with + - * & | ^, unary - or ~, min and max. A standalone exhaustive scalar @spec also permits if, else if, else and early returns. Use one signed i64 comparison per condition. Each braced arm must contain a return. Every path through the function must return. Check all arms, including those outside the input ranges. Other scalar profiles require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavailable. Both application and external entry points use the same checked bytes.",
@@ -541,6 +546,14 @@
     },
     {
       "source": "@unsafe fn main()->i64{let b=bytes(8);let p=ptr(*mut u16,addr(b));p[1]=42;return p[1];}",
+      "output": "42"
+    },
+    {
+      "source": "struct Pair @layout(4,2){tag:u8,count:u16} const data:[]u8=[1,0,42,0]; fn main()->i64{return layout(Pair,data).count;}",
+      "output": "42"
+    },
+    {
+      "source": "struct Header @layout {tag:u8,length:u32} fn main()->i64{let b=bytes(sizeof(Header));store_field(Header,length,b,42);return b[offsetof(Header,length)];}",
       "output": "42"
     }
   ],

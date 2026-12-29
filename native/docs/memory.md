@@ -97,6 +97,72 @@ Host-side comparisons inspect the actual PE and ELF code.
   size, alignment, endian order and padding. An unchecked foreign pointer
   requires an unsafe boundary. No hosted record has an implicit C layout.
 
+### Reading a field from a hosted byte view
+
+The [header example](../examples/layout_read.gy) reads `42` from bytes
+4 through 7. The next field contains `99`. The compiler gets the offset
+and the storage width from the [layout](systems.md#checking-an-external-memory-layout).
+
+~~~gy
+struct Header @layout(16,8) { tag:u8, flags:u16, length:u32, delta:i64 }
+
+fn payload(data:[]u8)->i64 {
+    return layout(Header,data).length;
+}
+~~~
+
+On Linux and Windows x64 the expression evaluates a read-only or mutable
+byte view once. It checks the entire padded size against the current view
+and tests the starting address for the declared alignment before reading
+any field. Even `.tag` requires 16 bytes and an 8-byte aligned start here.
+Both failures use the existing R007 bounds trap at `layout`.
+
+Reads use little-endian order. The resulting `i64` preserves a signed
+64-bit field or zero-extends a narrower unsigned field. Only the selected
+bytes are read. Using `byte_slice` selects another start within a larger
+buffer. An offset aligned within a parent is sufficient only if the parent
+itself is aligned. The operation accepts ordinary live byte views in
+hosted functions. It cannot create a pointer, retain a view, assign a field
+or appear in a verified scalar body.
+
+### Writing a fixed-layout field
+
+On hosted x64 targets, pass a mutable byte view to `store_field`. The
+[layout declaration](systems.md#checking-an-external-memory-layout)
+supplies the field width and offset. The owner keeps the storage.
+
+~~~gy
+struct Header @layout(16,8) { tag:u8, flags:u16, length:u32, next:i64 }
+
+fn update(packet:[]mut u8,n:i64)->unit {
+    store_field(Header,length,byte_slice(packet,8,24),n);
+}
+
+fn main()->unit {
+    let packet=bytes(24);
+    update(packet,42);
+    print(packet[12]);
+}
+~~~
+
+The example prints `42`. The header starts eight bytes into the packet.
+The little-endian store at offsets 12 through 15 preserves the
+other fields and all padding. A read-only view, including a slice of a
+packed constant, fails type checking with S305.
+
+The target view is evaluated once. Its length must cover the whole
+layout, including tail padding, and its actual data address must be a
+multiple of the layout alignment. A failed check stops with R007 before
+the value runs. The value expression then runs once. A negative or
+oversized value for a `u8`, `u16` or `u32` field also stops with R007
+before the store. An `i64` field accepts every signed 64-bit value.
+Side effects of the expressions themselves remain visible.
+
+This operation works on ordinary data buffers. It provides no volatile
+or atomic access. [The tests](../tests/layout_store.py) compare complete
+buffers and check that only contracted functions appear in a mixed
+module's proof.
+
 ## Borrowing collections and builders
 
 A local owns the descriptor for a vector, map or builder. An ordinary

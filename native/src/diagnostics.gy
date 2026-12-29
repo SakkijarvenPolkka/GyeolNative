@@ -165,7 +165,9 @@ fn common_element(comma:i64)->i64 {
     return ty;
 }
 
-fn expected_name(token:i64)->i64 {
+// A projection's left operator precedes the entire expression, while
+// its right operator follows the final field. Keep the field's own span.
+fn expected_name(token:i64,first:i64)->i64 {
     var stop:i64 = token + 1;
     if tk(stop) == 40 {
         var depth:i64 = 1;
@@ -181,7 +183,7 @@ fn expected_name(token:i64)->i64 {
     // A higher binding operator determines the operand type even when
     // the surrounding initializer or return type is inferred.
     let right:i64 = priority(t);
-    var before:i64 = token - 1;
+    var before:i64 = first - 1;
     if tk(before) == 46 { before = before - 2; }
     let left:i64 = priority(tk(before));
     if tk(before) == 91 && t == 44 && get(C_EXPECTED_AT) != token+1 {
@@ -237,7 +239,7 @@ fn suggest(token:i64, start:i64, size:i64, ty:i64)->i64 {
     var rank:i64 = 1;
     if want > 0 && ty >= 0 {
         rank = 2;
-        if want == ty { rank = 0; }
+        if argument_fits(want,ty) { rank = 0; }
     }
     let count:i64 = get(C_SUGGESTION_COUNT);
     if count >= N_SUGGESTIONS { return -1; }
@@ -308,23 +310,26 @@ fn call_context_error(name:i64, statement:bool)->i64 {
     return fail_at(306,name);
 }
 
-fn describe_name(token:i64, category:i64)->i64 {
+fn describe_name(token:i64,category:i64,first:i64)->i64 {
     _ = put(C_ERROR_WIDTH, token_end(token) - pos(token));
     _ = put(C_ERROR_NAME, pos(token));
     _ = put(C_SPAN_START, local_offset(pos(token)));
     _ = put(C_SPAN_END, local_offset(token_end(token)));
     _ = put(C_SUGGESTION_COUNT, 0);
-    _ = put(C_LOOKUP_TYPE, expected_name(token));
+    _ = put(C_LOOKUP_TYPE,expected_name(token,first));
     return put(C_ERROR_FORM, category);
 }
 
-fn member_help(token:i64, base:i64)->i64 {
-    _ = describe_name(token, 3);
+fn member_help(token:i64,base:i64,first:i64)->i64 {
+    _ = describe_name(token,3,first);
     var i:i64 = 0;
     while i < get(base + 1) {
         let field:i64 = base + 8 + i * 3;
         let key:i64 = get(field);
-        _ = suggest(token, pos(key), token_end(key) - pos(key), get(field + 1));
+        // Layout widths describe storage. Every projected value is an i64.
+        var result:i64 = get(field+1);
+        if get(base+7) != 0 { result = IR_I64; }
+        _ = suggest(token,pos(key),token_end(key)-pos(key),result);
         i = i + 1;
     }
     return fail_at(329, token);
@@ -337,7 +342,7 @@ fn name_help(code:i64, token:i64)->i64 {
         return put(C_ERROR_FORM, 4);
     }
     if tk(token) != 1 { return 0; }
-    _ = describe_name(token, 2);
+    _ = describe_name(token,2,token);
     if code == 303 {
         var n:i64 = get(C_ACTIVE_LOCALS);
         while n > 0 {

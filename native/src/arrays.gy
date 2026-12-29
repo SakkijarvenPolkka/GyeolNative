@@ -72,19 +72,31 @@ fn index_read(text:bool)->i64 {
     return x64_indexed(KEY_ld,0,0,10,8);
 }
 
-// A descriptor starts with an immutable byte length or a current vector
-// length. Read it only after evaluating every operand of the operation.
-fn checked_index(base:i64,index:i64,site:i64)->i64 {
-    _ = x64_address(KEY_cmp,index,base,0,true);
-    let ok:i64 = x64_branch(2);
+fn bounds_unless(cond:i64,site:i64)->i64 {
+    let ok:i64 = x64_branch(cond);
     _ = replacement_error(site);
     return fix(ok,pc());
 }
+
+// A descriptor starts with an immutable byte length or a current vector
+// length. An unsigned comparison also rejects negative indices.
+fn checked_index(base:i64,index:i64,site:i64)->i64 {
+    _ = x64_address(KEY_cmp,index,base,0,true);
+    return bounds_unless(2,site);
+}
+fn checked_storage(value:i64,lane:i64,site:i64)->i64 {
+    if lane == 3 { return 0; }
+    // CMP imm32 sign-extends. Load the full unsigned u32 limit instead.
+    if lane == 2 {
+        _ = x64_lit(11,X64_U32_MAX);
+        _ = x64_rr(57,value,11);
+    } else {
+        _ = x64_alu(7,value,(1 << (8 << lane))-1);
+    }
+    return bounds_unless(6,site);
+}
 fn checked_byte(value:i64,site:i64)->i64 {
-    _ = x64_alu(7,value,255);
-    let ok:i64 = x64_branch(6);
-    _ = replacement_error(site);
-    return fix(ok,pc());
+    return checked_storage(value,0,site);
 }
 
 fn postfix(level: i64) -> i64 {

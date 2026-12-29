@@ -82,24 +82,132 @@ fn aggregate_words(ty:i64)->i64 {
 fn layout_op(key:i64)->bool {
     return key == KEY_sizeof || key == KEY_alignof || key == KEY_offsetof;
 }
-fn layout_value(key:i64)->i64 {
+fn layout_base()->i64 {
     _ = advance();
     if !take(40) { return missing(); }
     let name:i64 = here();
     if !take(1) { return fail_at(370,name); }
     let ty:i64 = nominal(name);
     if ty == 0 || get(row(ty)+7) == 0 { return fail_at(370,name); }
-    let base:i64 = row(ty);
+    return row(ty);
+}
+fn layout_value(key:i64)->i64 {
+    let base:i64 = layout_base();
+    if base < 0 { return base; }
     var n:i64 = get(base+2);
     if key == KEY_alignof { n = get(base+7); }
     if key == KEY_offsetof {
         if !take(44) { return missing(); }
-        let at:i64 = named_member(base);
+        let at:i64 = named_member(base,here());
         if at < 0 { return at; }
         n = get(at+2);
     }
     if !take(41) { return missing(); }
     return n;
+}
+
+fn layout_store_name(name:i64)->bool {
+    let first:i64 = pos(name);
+    let end:i64 = token_end(name);
+    return end-first == 11 && ascii_key(first,first+5) == KEY_store && ascii_key(first+5,end) == KEY__field;
+}
+
+// Require the whole layout, including tail padding. The last byte index
+// fits even at the largest legal extent. Check the actual slice origin.
+fn checked_layout_view(base:i64,site:i64)->i64 {
+    _ = x64_lit(10,get(base+2)-1);
+    _ = checked_index(0,10,site);
+    let mask:i64 = get(base+7)-1;
+    if mask == 0 { return 0; }
+    _ = x64_address(KEY_ld,10,0,K_VIEW_DATA,true);
+    _ = x64_alu(4,10,mask);
+    return bounds_unless(4,site);
+}
+
+fn layout_lane(storage:i64)->i64 {
+    if storage == IR_I64 { return 3; }
+    return storage-LAYOUT_U8;
+}
+
+// Layout offsets are byte counts. Use the full aligned element index
+// even for a sparse layout that cannot fit in a signed displacement.
+fn layout_load(base:i64,at:i64,site:i64)->i64 {
+    _ = checked_layout_view(base,site);
+    _ = x64_address(KEY_ld,0,0,K_VIEW_DATA,true);
+    let field:FieldInfo = field_info(at);
+    let lane:i64 = layout_lane(field.kind_id);
+    _ = x64_lit(10,field.word >> lane);
+    return raw_memory(RAW_READ+lane,false,0,10);
+}
+
+// layout(Header,view).field consumes one hosted byte view. The projection
+// cannot escape, be assigned through or turn an integer into an address.
+fn layout_read(name:i64,level:i64)->i64 {
+    if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    if tk(name+2) == 41 { return arity_error(name,2); }
+    let base:i64 = layout_base();
+    if base < 0 { return base; }
+    if kind() == 41 { return arity_error(name,2); }
+    if !take(44) { return missing(); }
+    if kind() == 41 { return arity_error(name,2); }
+    // The view and any nested calls set their own expected types. Carry
+    // only a hint attached to this projection across the checked operand.
+    var expected:i64 = 0;
+    if get(C_EXPECTED_AT) == name+1 { expected = get(C_LOOKUP_TYPE); }
+    let view:i64 = checked_argument(K_READ_BYTES,level+1,name,2);
+    if view < 0 { return view; }
+    if kind() == 44 { return arity_error(name,2); }
+    if !take(41) || !take(46) { return missing(); }
+    _ = expect_at(here(),expected);
+    let at:i64 = named_member(base,name);
+    if at < 0 { return at; }
+    let temporary:bool = get(C_FRESH_VIEW) != 0;
+    _ = put(C_FRESH_VIEW,0);
+    if temporary { _ = save_temp(level); }
+    _ = ir_effect(name);
+    _ = layout_load(base,at,name);
+    if temporary { _ = view_rewind(temp_place(level)); }
+    _ = ir_opaque(name,IR_I64);
+    return IR_I64;
+}
+
+// store_field(Layout,field,view,value) is a hosted statement. As with
+// indexed record edits, validate the target before evaluating the RHS.
+// Only the immutable descriptor lives across calls, never a raw pointer.
+fn layout_store(name:i64)->i64 {
+    if get(C_IMAGE_LAYOUT) != 2 { return -591; }
+    if tk(name+2) == 41 { return arity_error(name,4); }
+    let base:i64 = layout_base();
+    if base < 0 { return base; }
+    if kind() == 41 { return arity_error(name,4); }
+    if !take(44) { return missing(); }
+    let at:i64 = named_member(base,here());
+    if at < 0 { return at; }
+    if kind() == 41 { return arity_error(name,4); }
+    if !take(44) { return missing(); }
+    let view:i64 = checked_argument(K_MUT_BYTES,1,name,3);
+    if view < 0 { return view; }
+    let owned:bool = get(C_FRESH_VIEW) != 0;
+    _ = put(C_FRESH_VIEW,0);
+    _ = save_temp(0);
+    _ = checked_layout_view(base,name);
+    if kind() == 41 { return arity_error(name,4); }
+    if !take(44) { return missing(); }
+    let value:i64 = checked_argument(1,1,name,4);
+    if value < 0 { return value; }
+    if kind() == 44 { return arity_error(name,4); }
+    if !take(41) { return missing(); }
+    if !take(59) { return syntax_help(201,here(),608); }
+    let field:FieldInfo = field_info(at);
+    let lane:i64 = layout_lane(field.kind_id);
+    _ = checked_storage(0,lane,name);
+    _ = move_word(10,temp_place(0),false);
+    _ = x64_address(KEY_ld,10,10,K_VIEW_DATA,true);
+    // Every checked offset is an exact multiple of its lane width.
+    _ = x64_lit(11,field.word >> lane);
+    _ = raw_memory(RAW_WRITE+lane,true,10,11);
+    if owned { _ = view_rewind(temp_place(0)); }
+    return 0;
 }
 
 // Predeclare layouts, including those in later explicitly supplied files.
@@ -155,10 +263,10 @@ fn resolve_member(ty:i64)->i64 {
     let dot:i64 = here();
     if ty < K_NOMINAL_BASE || ty >= K_NOMINAL_BASE + get(C_STRUCT_COUNT) { return fail_at(329, dot); }
     _ = advance();
-    return named_member(row(ty));
+    return named_member(row(ty),here());
 }
 
-fn named_member(base:i64)->i64 {
+fn named_member(base:i64,first:i64)->i64 {
     let name:i64 = here();
     if !take(1) { return missing(); }
     var i:i64 = 0;
@@ -169,7 +277,7 @@ fn named_member(base:i64)->i64 {
         }
         i = i + 1;
     }
-    return member_help(name, base);
+    return member_help(name,base,first);
 }
 
 struct FieldInfo { name:i64, kind_id:i64, word:i64 }
