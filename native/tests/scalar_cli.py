@@ -9,6 +9,90 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from variants import cc, host, invoke, root, suffix
 
 
+def selector(work, verify, recheck, raw):
+    # This optional dispatcher only chooses native tools. It must never
+    # downgrade an explicit pair/triple or recalculate an observation.
+    runner = [sys.executable, '-I', '-B', '-S']
+    cli = runner + [root/'bootstrap/scalar.py']
+    manifest = runner + [root/'bootstrap/scalar_proof.py']
+    tools = {'source': ('--compiler', cc), 'verify': ('--checker', verify),
+             'recheck': ('--checker', recheck)}
+    scopes = {'source': 'scalar-source', 'verify': 'scalar-arithmetic', 'recheck': 'scalar-io'}
+
+    def call(mode, *args, status=0, reason=None, tool=None):
+        flag, default = tools[mode]
+        data = raw(*cli, mode, *args, flag, tool or default, code=status)
+        result = json.loads(data)
+        assert result['ok'] is (status == 0) and result['scope'] == scopes[mode], result
+        assert result.get('reason') == reason, result
+        if status:
+            assert 'exports' not in result, result
+        return result
+
+    help_text = raw(*cli, '--help')
+    for name in scopes:
+        assert name.encode() in help_text and b'usage:' in raw(*cli, name, '--help')
+    for args in [[], ['unknown']]:
+        bad = json.loads(raw(*cli, *args, code=2))
+        assert bad['scope'] == 'scalar-cli' and bad['reason'] == 'usage'
+    for target in ('bare-x64', 'windows-x64', 'linux-x64'):
+        check = call('source', root/'examples/pixel_offset.gy', '--target', target)
+        assert check['independentReplay'] is False and check['target'] == target
+        assert check['exports'] == [dict(symbol='pixelOffset', cases=65536, arithmetic='exhaustive')]
+    call('source', root/'examples/pop_delay.gy', '--target', 'bare-x64',
+         status=2, reason='unsupported_profile')
+    call('source', 'none.gy', status=2, reason='io_error')
+    call('source', root/'examples/pop_delay.gy', '--target', 'linux-x64', '--target', 'windows-x64',
+         status=2, reason='usage')
+    big = (1 << 53) + 1
+    values = [-(1 << 63), (1 << 63) - 1, -big, big]
+    axes = ' '.join(f'range{i}:{v} {v}' for i, v in enumerate(values))
+    unit = '@spec {' + axes + ' result:x3}\nfn last(a:i64,b:i64,c:i64,d:i64)->i64{return d;}\n'
+    (work/'edge.gy').write_text(unit, encoding='ascii')
+    (work/'error.gy').write_text(unit.replace('return d;', 'return d-1;'), encoding='ascii')
+    first = call('source', 'error.gy', status=1, reason='spec_mismatch')['diagnostic']['contractFailure']
+    assert (first['inputs'], first['expected'], first['actual']) == (values, big, big - 1)
+    raw(*manifest, 'emit', 'edge.gy', '--compiler', cc, '--target', 'linux-x64', '-o', 'bundle')
+    proof, obj, companion = ['bundle/'+name for name in ('proof.json', 'object.bin', 'manifest.json')]
+    pair = [proof, '--object', obj]
+    triple = [*pair, '--manifest', companion]
+    before = {f: (work/f).read_bytes() for f in (proof, obj, companion)}
+    for args in [[proof], pair, triple]:
+        expected = json.loads(raw(verify, *args))
+        assert call('verify', *args) == expected
+    for args in [[proof, '--object'], [proof, '--object', '--help'], [proof, '--manifest', companion], [*pair, '--object', obj],
+                 [*triple, '--manifest', companion]]:
+        call('verify', *args, status=2, reason='usage')
+    for args in [['missing.json'], [proof, '--object', 'missing.o'], [*pair, '--manifest', 'missing.json']]:
+        err = call('verify', *args, status=2, reason='io_error')
+        assert err['code'] == 'R019'
+    call('verify', proof, '--object', 'edge.gy', status=1, reason='object_mismatch')
+    call('verify', *pair, '--manifest', proof, status=2, reason='unsupported_version')
+    call('verify', proof, tool=work/'not-built', status=2, reason='checker_unavailable')
+    call('verify', proof, tool=recheck, status=2, reason='wrong_checker')
+    call('verify', 'bare-x64.json', status=2, reason='unsupported_profile')
+    invalid = json.loads(before[proof])
+    invalid['exports'][0]['spec']['result'] = 'sub(x3,1)'
+    (work/'changed.json').write_text(json.dumps(invalid), encoding='ascii')
+    error = call('verify', 'changed.json', '--object', obj, status=1, reason='spec_mismatch')
+    assert (error['inputs'], error['expected'], error['actual']) == (values, big - 1, big)
+
+    statement = dict(schema='gyeol.scalar-io', version=1, symbol='echo', coverage='listed',
+                     inputs=[[x] for x in values], result='x0', cases=len(values))
+    (work/'echo.json').write_text(json.dumps(statement), encoding='ascii')
+    table = ''.join(f'[{x},{x}]\n' for x in values)
+    (work/'echo.jsonl').write_bytes(table.encode('ascii'))
+    assert call('recheck', 'echo.json', 'echo.jsonl') == json.loads(raw(recheck, 'echo.json', 'echo.jsonl'))
+    (work/'incorrect.jsonl').write_bytes(table.replace(f',{big}]', f',{big-1}]').encode('ascii'))
+    mismatch = call('recheck', 'echo.json', 'incorrect.jsonl', status=1, reason='spec_mismatch')
+    assert (mismatch['inputs'], mismatch['expected'], mismatch['actual']) == ([big], big, big - 1)
+    call('recheck', 'echo.json', 'missing.jsonl', status=2, reason='io_error')
+    call('verify', 'echo.json', status=2, reason='unsupported_version')
+    for other in (proof, companion, 'bare-x64.json'):
+        call('recheck', other, 'echo.jsonl', status=2, reason='unsupported_version')
+    assert before == {f: (work/f).read_bytes() for f in before}
+
+
 def check(work):
     runs = 0
 
@@ -52,7 +136,9 @@ def check(work):
     assert proof['formats'] == ['ELF64', 'COFF'] and proof['manifestVersions'] == [1, 2]
     assert rows['maxInputs'] == 3 and rows['statementVersion'] == 1 and rows['caseLimit'] == spec['caseLimit']
     assert rows['coverage'] == ['exhaustive', 'listed']
-    for program in (verify, recheck):
+    for program, scope in ((verify, proof['scope']), (recheck, rows['scope'])):
+        help_text = raw(program, '--help')
+        assert scope.encode() in help_text and b'Exit 0' in help_text
         refusal('usage', program, 'capabilities', '--json', '--extra')
 
     src = root/'examples/pixel_offset.gy'
@@ -79,6 +165,8 @@ def check(work):
             assert verdict['exports'] == [dict(symbol='pixelOffset', arithmetic='exhaustive', cases=65536)]
     assert reports['bare-x64']['hex'] == reports['linux-x64']['hex']
     assert reports['bare-x64']['spec'] == reports['linux-x64']['spec'] == reports['windows-x64']['spec']
+
+    selector(work, verify, recheck, raw)
 
     # The v1 observation schema cannot accept a fourth positional input.
     data = dict(schema='gyeol.scalar-io', version=1, symbol='sum4', result='x0',

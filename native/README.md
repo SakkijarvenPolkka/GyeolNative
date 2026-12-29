@@ -10,6 +10,8 @@ either independent tool to see its limits. The compiler supports
 standalone integer formulas for
 [bare-x64](docs/bare-scalar.md). You can also [compare observed results](docs/scalar-io.md)
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
+The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
+selects source, proof or observation checks and returns one JSON verdict.
 [Rebuild from Preview 41](docs/selfhost.md#preview-41-to-415).
 The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
 128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.

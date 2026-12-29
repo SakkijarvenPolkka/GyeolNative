@@ -30,6 +30,23 @@
 
 세 명령 모두 `capabilities --json`으로 범위를 확인할 수 있습니다. [오류 위치 안내](native/docs/kernel-abi.md#ordinary-integer-expressions)는 인자가 너무 많거나 타입이 맞지 않을 때와 범위 선언이 잘못됐을 때를 구분합니다.
 
+### 한 명령에서 검사 선택하기
+
+[선택형 개발 도구](native/docs/scalar-io.md#one-command-for-three-checks)를 함께 설치하면 `bootstrap/scalar.py`에서 검사 방식을 고를 수 있습니다. 위에서 만든 `delay.json`, `delay.obj`와 `gyeol-verify.exe`를 그대로 씁니다. 결과는 한 줄의 JSON입니다.
+
+~~~powershell
+.\build\gyeol.exe build recheck_scalar.gy -o build\gyeol-recheck.exe
+.\build\gyeol.exe build examples\scalar_io.gy -o build\gap.exe
+.\build\gap.exe | Out-File -NoClobber -Encoding ascii build\observed.jsonl
+
+py -3 -I -B -S bootstrap/scalar.py --help
+py -3 -I -B -S bootstrap/scalar.py source examples/pixel_offset.gy --target bare-x64
+py -3 -I -B -S bootstrap/scalar.py verify build/delay.json --object build/delay.obj
+py -3 -I -B -S bootstrap/scalar.py recheck examples/scalar_io.json build/observed.jsonl
+~~~
+
+`source`는 컴파일러가 기준식을 검사합니다. `verify`는 독립 검사기가 증명 자료와 지정한 오브젝트를 대조합니다. `recheck`는 입력과 관측값이 맞는지 확인합니다. 파일이 없거나 형식이 다르면 실패합니다. JSON의 `scope`는 검사 범위, 실패 시 `reason`은 원인입니다. 종료 코드 0은 성공, 1은 데이터 오류나 불일치, 2는 사용법·입출력·지원 범위·예산 문제를 뜻합니다. Python은 이 선택 도구에만 필요합니다. 위의 결 실행 파일 세 개는 각각 독립적으로 쓸 수 있습니다.
+
 ## 두 입력으로 시작하기
 
 [정수 산술 예제](native/examples/bare_scalar.gy)는 `x * 3 + y`를 계산합니다. `native`에서 다음 명령을 실행하면 `bare-x64`용으로 두 인자의 가능한 조합 80개를 확인합니다. 본문의 `x * 3`을 `x * 4`로 바꾸면 컴파일러가 첫 반례 `[-8, -2]`와 기대값 `-26`, 실제값 `-34`를 알려 줍니다.

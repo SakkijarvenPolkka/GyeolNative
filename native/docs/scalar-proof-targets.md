@@ -74,7 +74,7 @@ If a valid pair returns `checker_unavailable`, build the checker at the default 
 
 ## Compatibility rules
 
-- Preserve the original proof bytes, full object, `gyeol.scalar-proof` integer version 1, field sets, ordered exports and two file hashes. Copy `symbol`, `linkSymbol`, `arithmetic`, `inputRanges` and `spec` exactly. The COFF proof retains its required `scope`. The companion never gains a `scope` or `target` field.
+- Preserve the original proof bytes, full object, required integer manifest version, field sets, ordered exports and both file hashes. A manifest has version 2 exactly when an exported function has four inputs. Copy `symbol`, `linkSymbol`, `arithmetic`, `inputRanges` and `spec` exactly. The COFF proof retains its required `scope`. The companion never gains a `scope` or `target` field.
 - Both fields in the table must match. A recognized spelling cannot repair a mixed pair. Neither a filename nor a successful program build determines the proof profile. The profile describes declared artifacts only. Compare the formulas and ranges to a trusted specification.
 - Keep the native interface `gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]]`. Pass relative paths from the directory containing the files. A successful replay exits 0. Rejected evidence exits 1. Unsupported profiles, budgets and usage exit 2. The native checker has no `--target` option.
 - The helper limits each JSON file to 4 MiB. The native checker accepts up to 4 MiB for the report and 16 MiB for the companion. For interoperability stay within the smaller limits. The object limit is 32 MiB. `objectBytes` counts the whole object. An export's `proof.bytes` and `proof.instructions` are descriptive static values for its arithmetic body.

@@ -889,6 +889,9 @@ fn has(doc:vec[Json], i:i64, key:str, kind:i64)->bool {
 }
 fn header(doc:vec[Json])->str {
     if doc[0].kind!=OBJECT { field_error("Expected a scalar proof object."); }
+    if has(doc,0,"schema",STRING) && text(doc,0,"schema")=="gyeol.scalar-io" {
+        refuse("unsupported_version","Use gyeol-recheck STATEMENT.json OBSERVATIONS.jsonl for observed values.","");
+    }
     if find(doc,0,"schema")>=0 || find(doc,0,"version")>=0 {
         refuse("unsupported_version","Pass the raw proof first. Supply its v1 or v2 manifest with --object and --manifest.","");
     }
@@ -1166,7 +1169,11 @@ fn main()->unit {
         print("Replay a standalone ELF64 or COFF scalar @spec proof. Use relative paths.");
         print("Exhaustive checking takes 1..4 inputs. Polynomial checking takes 1..3. Limit 65536 cases per export.");
         print("A manifest requires --object. Use v2 if any export has four inputs and v1 otherwise.");
-        print("Bare arithmetic reports and observed rows are separate formats.");
+        print("JSON scope scalar-arithmetic. Successful replay reports which files were compared.");
+        print("Exit 0 match, 1 invalid data or mismatch, 2 usage, budget, unsupported profile or file error.");
+        print("Unavailable files report a runtime error on stderr. No comparison is optional once requested.");
+        print("gyeol-verify build/delay.json --object build/delay.o");
+        print("Use gyeol-recheck for observations. A bare report cannot be replayed here.");
         return;
     }
     if argc==2 && arg_text(0)=="capabilities" && arg_text(1)=="--json" {

@@ -26,6 +26,10 @@ cc=./build/gyeol-linux-x64
 ./build/gyeol-recheck capabilities --json
 ~~~
 
+* The [optional selector](scalar-io.md#one-command-for-three-checks)
+  runs the matching native command for a source file, proof or table
+  of observations. Run `python3 -I -B -S bootstrap/scalar.py --help` from
+  the native directory after installing the development tools.
 * Both Linux banners use their encoded length. The version command
   prints the complete catalog version followed by a newline, including
   versions with an extra numeric component.

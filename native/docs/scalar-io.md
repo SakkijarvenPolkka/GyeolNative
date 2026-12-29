@@ -19,6 +19,63 @@ Use `gyeol-recheck capabilities --json` to see the accepted schema version
 and limits. The scalar-io v1 format supports one to three signed inputs.
 Four-input hosted proofs belong to the [proof checker](scalar-proof-v2.md).
 
+## One command for three checks
+
+The optional development tools include [bootstrap/scalar.py](../bootstrap/scalar.py).
+It selects a native program and prints one JSON reply. It never evaluates
+the formula itself. The compiler and both checkers still run directly
+without Python. Use the native commands in the table above if you only
+have the platform archive.
+
+From `native/`, build the two checkers with the matching compiler. Use
+fresh output names. On Linux, the following sequence checks all three
+kinds of input. Redirect the observation program to a new file.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build verify_scalar.gy -o build/gyeol-verify
+"$cc" build recheck_scalar.gy -o build/gyeol-recheck
+"$cc" proof examples/pop_delay.gy -o build/delay.json --target linux-x64
+"$cc" object examples/pop_delay.gy -o build/delay.o --target linux-x64
+"$cc" build examples/scalar_io.gy -o build/gap
+./build/gap > build/observed.jsonl
+
+python3 -I -B -S bootstrap/scalar.py --help
+python3 -I -B -S bootstrap/scalar.py source examples/pixel_offset.gy --target bare-x64
+python3 -I -B -S bootstrap/scalar.py verify build/delay.json --object build/delay.o
+python3 -I -B -S bootstrap/scalar.py recheck examples/scalar_io.json build/observed.jsonl
+~~~
+
+| Mode | JSON `scope` | Successful example |
+| --- | --- | --- |
+| `source` | `scalar-source` | The compiler checked all 65,536 pixel offsets. The driver discards the temporary report and sets `independentReplay` to false. |
+| `verify` | `scalar-arithmetic` | The native proof checker replayed 2,401 combinations and compared the supplied object. |
+| `recheck` | `scalar-io` | The native row checker matched 165 ordered observations. This does not identify the program that produced them. |
+
+`source` uses the compiler's export default `linux-x64`. It also accepts
+`windows-x64` and `bare-x64`. It handles standalone arithmetic claims.
+Use the compiler's `proof` command directly to save an artifact. Neither
+checker accepts the bare report. Run a subcommand with `--help` for its
+options. Set `--compiler PATH` on `source` or `--checker PATH` on the
+other modes to use a trusted executable outside the default `build/`
+directory. The runner never searches PATH for a substitute. All checker
+input names are passed through as relative paths.
+
+With `verify`, a raw report is sufficient to replay its inline evidence.
+`--object FILE` additionally compares the object. `--manifest FILE`
+requires `--object` and compares the companion as well. Inspect
+`objectCompared` and `manifestCompared` for the actual coverage.
+A missing or mismatched file cannot fall back to a weaker check.
+
+Exit code 0 means `ok=true` in the reported scope. Code 1 reports a
+mismatch or invalid data. Code 2 reports a usage, file, tool, budget or
+unsupported profile error. For example, an absent object gives
+`{"ok":false,"reason":"io_error","code":"R019","scope":"scalar-arithmetic"}`.
+Direct native tools keep their existing file diagnostics on stderr.
+In a JSON error read `reason` and, for source errors, the compiler's
+`diagnostic`. Counterexamples preserve integer values in decimal. Use
+a JSON reader with exact integers for values above 2⁵³ and below −2⁵³.
+
 ## Coverage
 
 Use exactly seven fields in an ASCII JSON object with unique keys. The [example](../examples/scalar_io.json) covers
