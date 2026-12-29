@@ -16,22 +16,34 @@ fn utility_id(name: i64) -> i64 {
     return 0;
 }
 
-// 23 min, 24 max, 25 array_sum, 26 array_contains, 27 array_find.
-fn utility_call(name: i64, level: i64, id: i64) -> i64 {
+// ID 0 is a typed integer instruction. Word IDs 23 through 27 denote
+// min, max, array_sum, array_contains and array_find. Keep both operands
+// in this parser frame so 64 nested calls fit the compiler stack.
+fn utility_call(start:i64,level:i64,id:i64)->i64 {
+    var name:i64 = start;
+    var op:i64 = 0;
+    if id == 0 {
+        name = start+2;
+        op = checked_integer_opcode(name);
+        if op < 0 { return op; }
+    }
+    if id == 23 { op = IR_MIN; }
+    if id == 24 { op = IR_MAX; }
     var arity:i64 = 2;
     if id == 25 { arity = 1; }
     _ = put(C_TOKEN_CURSOR, name + 2);
     if kind() == 41 { return arity_error(name, arity); }
     let first: i64 = here();
-    if id < 25 { _ = expect_at(first, 1); }
+    if op != 0 { _ = expect_at(first,IR_I64); }
     let left: i64 = expression(1, level + 1);
     if left < 0 { return left; }
-    if (id < 25 && left != 1) || (id >= 25 && !array_kind(left)) {
-        if id < 25 { return argument_mismatch(first, 1, left, name,1); }
-        return argument_mismatch(first, -1, left, name,1);
+    var element:i64 = IR_I64;
+    if op != 0 {
+        if left != IR_I64 { return argument_mismatch(first,IR_I64,left,name,1); }
+    } else {
+        if !array_kind(left) { return argument_mismatch(first,-1,left,name,1); }
+        element = element_type(left);
     }
-    var element:i64 = 1;
-    if id >= 25 { element = element_type(left); }
     if id == 25 {
         if element != 1 && element != K_F64 { return argument_mismatch(first,-3,left,name,1); }
         if kind() == 44 { return arity_error(name, arity); }
@@ -53,13 +65,12 @@ fn utility_call(name: i64, level: i64, id: i64) -> i64 {
     if kind() == 44 { return arity_error(name, arity); }
     if !take(41) { return missing(); }
     if !ir_capture() { _ = restore_temp(level); }
-    if id < 25 {
-        // Both arguments have been evaluated exactly once, left to right.
-        var op:i64 = IR_MIN;
-        if id == 24 { op = IR_MAX; }
+    if op != 0 {
+        // Preserve the mnemonic as the instruction site and the full
+        // qualified expression as the extent of its result.
         _ = ir_binary(IRInst(op,lhs,get(C_IR_LAST),0,IR_I64),name,0,10,0);
-        _ = ir_parent(name);
-        return 1;
+        _ = ir_parent(start);
+        return IR_I64;
     }
     _ = find_scalar(left,level);
     if id == 26 {

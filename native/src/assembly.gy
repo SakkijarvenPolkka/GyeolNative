@@ -28,6 +28,16 @@ fn asm_reg()->i64 {
     return reg;
 }
 
+// Only the spelling-to-IR mapping is common to typed integer instructions
+// and register assembly. Keep all register and raw unit handling below.
+fn integer_opcode(k:i64)->i64 {
+    if k == KEY_add { return IR_ADD; }
+    if k == KEY_sub { return IR_SUB; }
+    if k == KEY_and { return IR_AND; }
+    if k == KEY_or { return IR_OR; }
+    return 0;
+}
+
 fn asm_instruction(k:i64,emit:bool)->bool {
     let rv:bool = rv_target();
     if (!wide_code() && k == KEY_byte) || (wide_code() && k == KEY_word) {
@@ -82,11 +92,7 @@ fn asm_instruction(k:i64,emit:bool)->bool {
         }
         return true;
     }
-    var op:i64 = 0;
-    if k == KEY_add { op = IR_ADD; }
-    if k == KEY_sub { op = IR_SUB; }
-    if k == KEY_and { op = IR_AND; }
-    if k == KEY_or { op = IR_OR; }
+    var op:i64 = integer_opcode(k);
     if k == KEY_xor { op = IR_XOR; }
     if k == KEY_mul { op = IR_MUL; }
     if op == 0 { return false; }

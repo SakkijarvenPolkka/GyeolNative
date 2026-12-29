@@ -420,9 +420,25 @@ fn checked_user_call(target:i64)->i64 {
     return fix(site,user_address(target));
 }
 
+// A bare instruction is still invalid. Only the call-shaped prefix can
+// receive a value-use diagnostic and resume at a balanced semicolon.
+fn integer_statement_at(start:i64)->bool {
+    return tk(start) == 309 && tk(start+1) == 46 && tk(start+2) == 1 && tk(start+3) == 40;
+}
+
+// The type keyword cannot name a module. Keep unqualified calls and
+// raw assembly on their existing resolution and permission paths.
+fn checked_integer_opcode(name:i64)->i64 {
+    let op:i64 = integer_opcode(obj_key(name));
+    if op == 0 { return syntax_detail(361,name,669); }
+    if tk(name+1) != 40 { return fail_at(201,name+1); }
+    return op;
+}
+
 fn atom(level: i64) -> i64 {
     let token: i64 = here();
     let tag:i64 = tk(token);
+    if tag == 309 && tk(token+1) == 46 { return utility_call(token,level,0); }
     if ir_capture() {
         if tag == 1 {
             if tk(token+1) == 40 {

@@ -93,6 +93,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Only identical distinct types match on assignment, calls, returns, == and !=. Convert explicitly before arithmetic or a change of type. A distinct value occupies one host word. Use it in locals and ordinary internal signatures. Keep main, contracts, foreign signatures, aggregates and raw storage in their existing types.
 - Structs, layouts and distinct declarations share 128 names across input files. inspect includes distinctTypes only for modules with such declarations. Function type strings and S305 diagnostics preserve declared names.
 - At file scope, static_assert(offsetof(Header,length) == 4); requires a compile-time bool. It emits no instructions. Use integer, character and bool literals, i64 const names and layout queries, including declarations in later source files. Here sizeof, alignof and offsetof refer directly to layouts. Use ordinary i64 and bool operators, precedence and short-circuit rules. Both sides must type-check and exclude function calls and runtime values. False conditions stop compilation with S380, unsupported operands with S381, evaluated zero divisors with S382 and type errors with S383.
+- i64.add(a,b), i64.sub(a,b), i64.and(a,b) and i64.or(a,b) mean a+b, a-b, a&b and a|b. Each takes two i64 expressions and returns i64. Operands run once from left to right. The compiler chooses registers and instructions. An unqualified call such as add(a,b) still resolves a user function.
 
 ## CLI
 
@@ -222,7 +223,7 @@ update = (name,["[",expr,"]"] | memberIndex),[".",name],"=",expr,terminator ;
 memberIndex = name,".",name,"[",expr,"]" ;
 expr = operand, { binop, operand } ;
 operand = { "!" | "-" | "~" }, primary, [ ("[",expr,"]",[".",name]) | (".",name) ] ;
-primary = memberIndex | name | uint | decimal | character | string | "true" | "false" | distinctCast | pointerCast | inlineAssembly | layoutQuery | layoutRead | invocation | array | "(",expr,")" ;
+primary = memberIndex | name | uint | decimal | character | string | "true" | "false" | distinctCast | pointerCast | inlineAssembly | integerInstruction | layoutQuery | layoutRead | invocation | array | "(",expr,")" ;
 invocation = [moduleName,"."], name, "(", [expr,{",",expr}], ")" ;
 array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
@@ -277,6 +278,8 @@ distinctCast = (distinctName | "i64"),"(",expr,")" ;
 staticAssertion = "static_assert","(",staticExpr,")",terminator ;
 staticExpr = staticOperand,{binop,staticOperand} ;
 staticOperand = {"!" | "-" | "~"},(uint | character | "true" | "false" | name | layoutQuery | "(",staticExpr,")") ;
+integerMnemonic = "i64",".",("add" | "sub" | "and" | "or") ;
+integerInstruction = integerMnemonic,"(",expr,",",expr,")" ;
 ~~~
 
 Precedence from lowest to highest, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >> >>>`, `+ -`, `* / %`, `unary ! - ~`, `index`.
