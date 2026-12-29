@@ -1,6 +1,6 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.41.5-dev candidate** · [Changes](docs/changes.md) · [Previous release · Preview 41](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.41-dev) · [MIT](LICENSE)
+**0.2.0-preview.41.5-dev** · [Changes](docs/changes.md) · [Preview 41.5 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.41.5-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 

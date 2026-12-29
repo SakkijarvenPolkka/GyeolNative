@@ -38,6 +38,9 @@ cc=./build/gyeol-linux-x64
   limit alone makes no arithmetic claim. The exhaustive limit is still
   65,536 tuples, including unused axes. Polynomial proofs retain three
   input axes and at most 65,536 grid points.
+  With both annotations, the compiler checks the declared arithmetic
+  domain and the static limits. The independent object checker does
+  not accept this mixed profile.
 * [Issue 12](https://github.com/SakkijarvenPolkka/GyeolNative/issues/12)
   distinguishes an excess parameter, an incorrect type, a malformed
   index and a missing range. The compiler reports UTF-8 byte spans.
