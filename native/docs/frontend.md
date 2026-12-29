@@ -185,7 +185,7 @@ in the source. No name can shadow a visible binding.
   A value such as 300 produces R007 at the assignment. The low-level
   `to_u8` conversion still permits explicit truncation. Each buffer is
   released on scope exit, including early returns.
-* A checked definition declares one to three inclusive signed ranges,
+* A checked definition declares one to four inclusive signed ranges,
   followed by `@spec` and a result expression. It can use immutable
   bindings, a final return, `+`, `-`, `*`, `&`, `|`, `^`, unary minus, `min` and `max`.
   A reference may also use `/` and `%`. Names in the reference are the

@@ -1,5 +1,7 @@
 # Scalar proof manifest v1
 
+Use v1 for modules with one to three inputs per export. A module containing a standalone exhaustive four-input scalar uses [v2](scalar-proof-v2.md) for the whole manifest.
+
 A scalar proof manifest names every arithmetic claim in a checked module and binds two exact files, the original proof JSON and the complete object. Keep all three files together. Existing consumers can continue to read the two compiler products directly.
 
 ## From a source file
@@ -39,6 +41,8 @@ python3 -I -B -S bootstrap/scalar_proof.py create --proof build/legacy.json --ob
 A successful replay covers the arithmetic in the listed exports over their declared ranges. Obtain the intended source or contract from a trusted source and compare the declarations. File digests identify bytes. They establish neither who supplied the files nor whether a producer listed every intended export. Descriptive metrics in the raw report are outside the arithmetic verdict.
 
 ## Wire contract
+
+See [scalar proof targets](scalar-proof-targets.md) for the supported pairs and a complete native replay.
 
 Use the [JSON Schema](scalar-proof-v1.json) for structural checks and apply the following lexical and relational rules. JSON Schema alone cannot enforce the original number spelling, duplicate keys, exact digests or arithmetic.
 

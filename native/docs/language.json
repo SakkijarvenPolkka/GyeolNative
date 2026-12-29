@@ -1,6 +1,6 @@
 {
   "name": "Gyeol",
-  "version": "0.2.0-preview.40-dev",
+  "version": "0.2.0-preview.41.5-dev",
   "schema": 1,
   "targets": [
     "windows-x64",
@@ -35,7 +35,8 @@
   "grammar": [
     "program = sourceUnit, {sourceUnit} ;",
     "function = [identity], [intent], (ordinaryFunction | foreignDeclaration | callbackFunction) ;",
-    "ordinaryFunction = [boot], (\"@unsafe\" | [\"@tailrec\"], [contracts]), \"fn\", name, \"(\", [param,{\",\",param}], \")\", \"->\",result, functionBody ;",
+    "ordinaryFunction = [boot], (\"@unsafe\",plainFunction | [\"@tailrec\"],(plainFunction | export)) ;",
+    "plainFunction = \"fn\",name,\"(\",[param,{\",\",param}],\")\",\"->\",result,functionBody ;",
     "foreignDeclaration = \"@extern\",\"(\",string,\",\",string,\")\",\"fn\",name,\"(\",[abiParam,{\",\",abiParam}],\")\",\"->\",(abiType | \"unit\"),\";\" ;",
     "abiParam = name,\":\",abiType ;",
     "abiType = \"i64\" | \"i32\" | \"u32\" | \"f64\" | pointer ;",
@@ -57,7 +58,8 @@
     "array = \"[\", [expr, ({\",\",expr} | \";\",uint)], \"]\" ;",
     "binop = \"||\" | \"&&\" | \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" | \"|\" | \"^\" | \"&\" | \"<<\" | \">>\" | \">>>\" | \"+\" | \"-\" | \"*\" | \"/\" | \"%\" ;",
     "contract = \"@machine_contract\",\"{\",field,{field},\"}\" ;",
-    "field = name,\":\",(uint | name | \"true\" | \"false\") | inputRange ;",
+    "field = limitField | inputRange ;",
+    "limitField = name,\":\",(uint | name | \"true\" | \"false\") ;",
     "inputRange = (\"range0\" | \"range1\" | \"range2\" | \"range3\"),\":\",bound,bound ;",
     "kernel = \"kernel\", (\"u16x8\",\"{\",{\"let\",name,[\":\",\"u16x8\"],\"=\",expr,\";\"},\"return\",expr,\";\",\"}\" | \"u32\",\"{\",\"return\",expr,\";\",\"}\") | \"asm\",lane,\"{\",{instruction},\"ret\",\";\",\"}\" | \"machine\",\"x86_64\",\"{\",{hexbyte},\"C3\",\"}\" ;",
     "lane = \"u16x8\" | \"u32\" ;",
@@ -233,10 +235,12 @@
       "explain S305",
       "check FILE [--json [--fix-suggestions]] [--target TARGET]",
       "check --export FILE [--json] [--target linux-x64|windows-x64]",
+      "check --export FILE [--json] --target bare-x64",
       "check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]",
       "build [--jobs N] FILE -o NEW [--timed] [--target TARGET] [--incremental FILE]",
       "build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]",
       "object|header|proof FILE -o NEW [--target linux-x64|windows-x64]",
+      "proof FILE -o NEW --target bare-x64",
       "ir-pack|ir-dump FILE -o NEW",
       "rebuild -o NEW [--target OS] [--incremental FILE]",
       "rebuild-seed -o NEW [--target OS]",
@@ -259,7 +263,9 @@
       "Put --target last on inspect. With main, offsets refer to the selected executable and default to the host. Without main, exports use ELF64 (linux-x64, default) or COFF (windows-x64). The top-level format and abi identify the object. For each export, machine.offsetBasis is object and machine.leaf covers the verified body. COFF adds machine.entryOffset and machine.adapterBytes for the public adapter. Private functions have null body, leaf and proof in an object. reservedWords and finalReserved count the emitted frame extension in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals frameLimit minus validationPeak.",
       "query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.",
       "Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.",
-      "OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols."
+      "OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols.",
+      "Use --target bare-x64 with check, check --export or proof for standalone scalar @spec functions. A successful arithmetic report covers the checked symbols only. This source profile has no build, object or header output.",
+      "Run capabilities --json on gyeol-verify for hosted scalar proofs or on gyeol-recheck for scalar-io v1 rows. Both programs are built from public Gyeol sources. Neither accepts a bare report."
     ]
   },
   "intrinsics": [
@@ -332,8 +338,8 @@
     "asm(isa,i64,i64){operations}->i64"
   ],
   "machine": {
-    "ordinaryFunctions": "Use one to three explicit i64 inputs and an i64 result. Use immutable let bindings and returns with + - * & | ^, unary - or ~, min and max. A standalone exhaustive scalar @spec also permits if, else if, else and early returns. Use one signed i64 comparison per condition. Each braced arm must contain a return. Every path through the function must return. Check all arms, including those outside the input ranges. Other scalar profiles require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavailable. Both application and external entry points use the same checked bytes.",
-    "scalarSpec": "Use positional variables x0, x1 and x2. Declare inclusive i64 ranges once in @spec before result. A resource-only declaration can put ranges in @machine_contract. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. Exhaustive checking allows at most 65536 tuples. For integer add, sub and mul, put proof: poly between the ranges and result to check the entire box using a degree grid of at most 65536 points. The reference must have safe signed interval bounds. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
+    "ordinaryFunctions": "Scalar @spec and @machine_contract accept one to four explicit i64 inputs and an i64 result. With four inputs use exhaustive arithmetic. Polynomial proofs accept at most three inputs. Use immutable let bindings and returns with + - * & | ^, unary - or ~, min and max. A standalone exhaustive scalar @spec also permits if, else if, else and early returns. Use one signed i64 comparison per condition. Each braced arm must contain a return. Every path through the function must return. Check all arms, including those outside the input ranges. Other scalar profiles require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavailable. Both application and external entry points use the same checked bytes.",
+    "scalarSpec": "Use x0..x3 for declared inputs in order. Declare one inclusive i64 range per input, range0..range3 as needed, in @spec before result. With one input only x0 and range0 exist. Layout lane indices are separate. Without @spec, ranges in @machine_contract are optional and give no arithmetic proof. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. Exhaustive checking covers the product of all inclusive range widths, including unused inputs, up to 65536 tuples. For integer add, sub and mul on up to three inputs, put proof: poly between the ranges and result to check the entire box using a degree grid of at most 65536 points. The reference must have safe signed interval bounds. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
     "expressionKernels": "One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.",
     "mapOperations": "Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be resolved without spilling reports S325.",
     "arithmeticSpec": "Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.",
@@ -391,7 +397,8 @@
       "bare-arm64": "AArch64 AAPCS64, eight word arguments",
       "bare-rv64": "RV64IM integer calling convention, eight word arguments",
       "uefi-x64": "PE32+ EFI application, Microsoft x64, four word arguments",
-      "scope": "Only hosted x86-64 supports the full language, ordinary runtime services and proof exports. No OS, language runtime or foreign dependencies are added to device targets."
+      "bareScalar": "gyeol-bare-arithmetic-v1 reports checked-symbol evidence for a module of independent functions. Each function begins with a single scalar @spec. The existing ordinaryFunctions and scalarSpec rules apply, including signed conditional results in exhaustive mode and straight-line bodies for proof:poly. Ranges are mathematical preconditions. This report supplies no image or object.",
+      "scope": "Only hosted x86-64 supports the full language, ordinary runtime services and object-linked proofs. No OS, language runtime or foreign dependencies are added to device targets."
     },
     "nativeCalls": {
       "targets": [
@@ -402,6 +409,14 @@
       "arguments": "Fixed signatures, one word per argument. System V AMD64 on Linux, Microsoft x64 on Windows. No aggregate, vector or variadic calls.",
       "callbacks": "addr(name) takes a non-capturing native callback address. Integer and pointer ABI only. Native code owns lifetime, stack space and synchronization.",
       "scope": "Only @extern declarations create a loader dependency. The compiler and applications without imports keep the independent OS runtime. These functions have no decoded proof."
+    },
+    "scalarChecks": {
+      "caseLimit": 65536,
+      "exhaustiveInputs": 4,
+      "polynomialInputs": 3,
+      "bareReport": "gyeol-bare-arithmetic-v1",
+      "proofTool": "gyeol-verify",
+      "observationTool": "gyeol-recheck"
     }
   },
   "unsupported": [
@@ -530,8 +545,13 @@
     }
   ],
   "exportGrammar": [
-    "contracts = spec,[contract] | contract ;",
-    "export = contracts,\"fn\",name,\"(\",[exportParam,{\",\",exportParam}],\")\",\"->\",exportType,\"{\",(mapKernel | kernel | bytesKernel | scalarBody),\"}\" ;",
+    "scalarContracts = scalarSpec,[\"@machine_contract\",\"{\",limitField,{limitField},\"}\"] | \"@machine_contract\",\"{\",scalarField,{scalarField},\"}\" ;",
+    "scalarField = limitField | inputRange ;",
+    "kernelContracts = \"@spec\",\"{\",\"layout\",\":\",laneSpec,\"}\",[contract] | contract ;",
+    "export = scalarExport | kernelExport ;",
+    "scalarExport = scalarContracts,\"fn\",name,\"(\",scalarParam,[\",\",scalarParam,[\",\",scalarParam,[\",\",scalarParam]]],\")\",\"->\",\"i64\",\"{\",scalarBody,\"}\" ;",
+    "scalarParam = name,\":\",\"i64\" ;",
+    "kernelExport = kernelContracts,\"fn\",name,\"(\",[exportParam,{\",\",exportParam}],\")\",\"->\",exportType,\"{\",(mapKernel | kernel | bytesKernel),\"}\" ;",
     "exportParam = name,\":\",exportType ;",
     "exportType = \"i64\" | \"u32\" | \"u16x8\" | \"[\",\"i64\",\";\",\"8\",\"]\" | \"*\",\"mut\",\"u8\" | \"usize\" | \"i32\" ;",
     "scalarBody = {scalarLet},(\"return\",scalarExpr,terminator | scalarIf,[scalarBody]) ;",
@@ -545,8 +565,10 @@
     "bytesKernel = \"asm\",\"bytes\",\"{\",[\"init\",\"{\",{instruction},\"}\"],\"loop\",uint,\"{\",{byteOp},\"}\",{\"loop\",uint,\"{\",{byteOp},\"}\"},\"ret\",\";\",\"}\" ;",
     "byteOp = instruction | \"ld\",width,name,\",\",name,\",\",uint,\";\" | \"st\",width,name,\",\",uint,\",\",name,\";\" ;",
     "width = \"u8\" | \"u16\" | \"u32\" | \"v128\" ;",
-    "spec = \"@spec\",\"{\",({inputRange},[\"proof\",\":\",\"poly\"],\"result\",\":\",formula | \"layout\",\":\",laneSpec),\"}\" ;",
+    "scalarSpec = \"@spec\",\"{\",inputRange,[inputRange,[inputRange,[inputRange]]],[\"proof\",\":\",\"poly\"],\"result\",\":\",scalarFormula,\"}\" ;",
+    "scalarFormula = \"x0\" | \"x1\" | \"x2\" | \"x3\" | bound | formulaOp,\"(\",scalarFormula,\",\",scalarFormula,\")\" ;",
     "laneSpec = layout,[\"budget\",\":\",(\"8\" | \"16\" | \"24\")],(\"each\",\":\",formula | \"lanes\",\":\",\"[\",formula,{\",\",formula},\"]\") | \"rgba8\",\"rgb\",\":\",formula,\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;",
-    "formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound | (\"add\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"
+    "formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound | formulaOp,\"(\",formula,\",\",formula,\")\" ;",
+    "formulaOp = \"add\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\" ;"
   ]
 }

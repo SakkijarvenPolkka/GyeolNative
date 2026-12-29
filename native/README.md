@@ -1,12 +1,18 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.40-dev** · [Changes](docs/changes.md) · [Previous release · Preview 39](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.39-dev) · [MIT](LICENSE)
+**0.2.0-preview.41.5-dev** · [Changes](docs/changes.md) · [Preview 41.5 downloads](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.41.5-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
-[Preview 40](docs/changes.md) adds [conditional scalar returns](examples/scalar_branches.gy)
-and [collection results and members](examples/owner_returns_g74.gy).
-[Rebuild from Preview 39](docs/selfhost.md#preview-39-to-40).
+[Preview 41.5](docs/changes.md) checks up to four integer inputs across
+65,536 exhaustive cases. Run `capabilities --json` on the compiler or
+either independent tool to see its limits. The compiler supports
+standalone integer formulas for
+[bare-x64](docs/bare-scalar.md). You can also [compare observed results](docs/scalar-io.md)
+or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
+The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
+selects source, proof or observation checks and returns one JSON verdict.
+[Rebuild from Preview 41](docs/selfhost.md#preview-41-to-415).
 The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
 128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
 
@@ -27,13 +33,13 @@ workers, put [`--jobs N`](docs/parallel.md) immediately after `build` or
 | --- | --- | --- |
 | `windows-x64` | PE32+ program | COFF, Microsoft x64 |
 | `linux-x64` | ELF64 program | ELF64, System V AMD64 |
-| `bare-x64` | Flat x86-64 code | Unavailable |
+| `bare-x64` | Flat x86-64 code | [Standalone i64 arithmetic report](docs/bare-scalar.md) only |
 | `bare-arm64` | Flat AArch64 code | Unavailable |
 | `bare-rv64` | Flat RISC-V RV64IM code | Unavailable |
 | `uefi-x64` | PE32+ EFI application | Unavailable |
 
 Program builds default to the host. **Exports default to `linux-x64`
-even on Windows.** Use the same target for `check --export`, `object`,
+even on Windows.** For hosted exports, use the same target for `check --export`, `object`,
 `header` and `proof`. An extension such as `.obj` cannot select COFF.
 In Preview 35, a mismatched pair could link and pass incorrect arguments.
 When upgrading, [regenerate the header, object and proof together](docs/kernel-abi.md#match-a-header-to-an-object)
@@ -171,7 +177,7 @@ cc=./build/gyeol-linux-x64
 1. In a copy, change `return product + bias` to `return product - bias` and run `check` on that copy. The checker reports `S324 spec_mismatch` at the subtraction. For inputs `[0, 0, 1]` the reference returns 1 and the decoded code returns -1.
 2. Restore the addition. Change `max_bytes` to 10. The arithmetic is unchanged, but the emitted symbol occupies 11 bytes and the compiler rejects it.
 
-The signed argument ranges are inclusive. The default scalar `@spec` checks up to 65,536 tuples. The [polynomial profile](docs/kernel-abi.md#polynomial-scalar-proofs) proves larger domains for integer sums and products. A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Clamp offset](examples/clamp_offset.gy) exercises signed extrema and a domain crossing 2³². `max_instructions` bounds the physical instruction count, including RET.
+The signed argument ranges are inclusive. Scalar `@spec` and `@machine_contract` accept one to four i64 inputs. Exhaustive checks cover up to 65,536 tuples. The [grid delay](examples/pop_delay.gy) checks all 2,401 pairs of cells on a 7 × 7 board. A machine contract alone makes no arithmetic claim. The [polynomial profile](docs/kernel-abi.md#polynomial-scalar-proofs) proves larger domains for integer sums and products on up to three inputs. A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Clamp offset](examples/clamp_offset.gy) exercises signed extrema and a domain crossing 2³². `max_instructions` bounds the physical instruction count, including RET.
 
 ## Use the same code in an application and a library
 
@@ -204,7 +210,7 @@ The application prints `181`. The ELF object exports `swap_components` without a
 
 An exhaustive result concerns the stated formula and input domain. The machine limits apply to the byte interval named by the report. Neither test predicts runtime or proves that a formula expresses the intended behavior. Unverified arithmetic remains explicitly unverified.
 
-## Replay standalone scalar arithmetic
+## Replay hosted scalar arithmetic
 
 Build the [checker](verify_scalar.gy) as an ordinary Gyeol program.
 Use relative input paths under the working directory. Create new outputs.
@@ -220,9 +226,36 @@ cc=./build/gyeol-linux-x64
 The checker independently computes each exhaustive or polynomial result.
 It reads the indicated bytes and physical symbols without executing the
 object. Omit `--object` for inline evidence only. Add `--manifest FILE`
-with an object to check a separately trusted [v1 companion](docs/scalar-proof-v1.md).
+with an object to check a separately trusted manifest. Use
+[v2](docs/scalar-proof-v2.md) when any export has four inputs and
+[v1](docs/scalar-proof-v1.md) otherwise.
 Neither a digest nor a correct arithmetic result establishes provenance.
 Additional machine obligations remain outside this checker.
+See [target selection and static counts](docs/scalar-proof-targets.md)
+and the separate [bare-x64 arithmetic report](docs/bare-scalar.md).
+
+## Recheck a table of observed integers
+
+Run the [I/O checker](recheck_scalar.gy) with a trusted `gyeol.scalar-io` v1
+statement and a file of observed integers. This separate program works with
+one to three signed i64 inputs. Each line is a JSON array of inputs followed
+by the result. Use relative paths and fresh output names.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build recheck_scalar.gy -o build/gyeol-recheck
+"$cc" build examples/scalar_io.gy -o build/gap
+./build/gap > build/gap.jsonl
+./build/gyeol-recheck examples/scalar_io.json build/gap.jsonl
+~~~
+
+The [example statement](examples/scalar_io.json) declares all 165 input pairs.
+Exhaustive ranges advance argument zero first. Listed coverage takes `inputs`
+in place of `inputRanges` and visits each distinct tuple in the stated order.
+A successful verdict covers only those rows. See [the two input formats](docs/scalar-io.md). Supply a `gyeol.scalar-proof` v1 or v2
+companion to `gyeol-verify` along with its proof and object. The
+[paired example test](tests/scalar_io_interop.py) exercises both commands
+with the same integer formula when the tools archive is present.
 
 ## Compare complete memory loops
 

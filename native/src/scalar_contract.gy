@@ -7,21 +7,56 @@ const TXT_RESULT_END = 3;
 // Ordinary Gyeol expressions use the application's IR and the same live
 // graph, scheduler and register allocator as the SIMD operators. Only the
 // target register bank, instruction selection and ABI adaptation differ.
-const SC_RETURN = 3;
+const SC_AXES = 4;
+const SC_FOUR_MASK = 15;
 const SC_CASES = 65536;
+// One positional hint per input, in range order in host/program.gya.
+const SC_MISSING_RANGE_HINT = 660;
 
 fn sc_operator(op:i64)->bool {
     return ir_extreme(op) || op == IR_ADD || op == IR_SUB || op == IR_MUL ||
            op == IR_AND || op == IR_OR || op == IR_XOR;
 }
+// collect_body has already ruled out a register body and an explicit
+// i64 result. Preserve layout diagnostics and the existing refusal code.
+fn sc_result_error(id:i64,contract:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    if get(row+SP_TOKEN) != 0 && get(row+SP_STYLE) != SP_RESULT { return fail_at(324,contract); }
+    let base:i64 = signature(id);
+    var t:i64 = get(base+3)-1;
+    while t > get(base) && tk(t-1) != 256 { t = t-1; }
+    return syntax_detail(324,t,644);
+}
+// Only on a rejected signature. Locate a key inside this declaration,
+// never in a neighboring declaration or an unrelated body.
+fn sc_range_error(base:i64,spec:i64,n:i64)->i64 {
+    var site:i64 = spec;
+    if site == 0 { site = get(base+15); }
+    while site < get(base) {
+        let index:i64 = obj_range_index(site);
+        if index >= n { return syntax_detail(353,site,646); }
+        site = site+1;
+    }
+    return fail_at(353,get(base));
+}
+// Bare arithmetic reports anchor a mismatch between the declared domain
+// and the signature at the spec clause. Hosted diagnostics can point to
+// the particular parameter or formula term in the exported declaration.
+fn sc_related_site(spec:i64,token:i64)->i64 {
+    if bare_scalar_request() { return spec; }
+    return token;
+}
 fn sc_signature(id:i64,row:i64)->i64 {
     let base:i64 = signature(id);
     let n:i64 = get(base+1);
     let first:i64 = get(base);
-    if n < 1 || n > SV_INPUTS || get(base+2) != 1 { return fail_at(350,first); }
+    if n < 1 { return syntax_detail(320,first+2,642); }
+    if n > SC_AXES { return syntax_detail(350,get(formal(base,SC_AXES)),640); }
+    if get(base+2) != 1 { return sc_result_error(id,get(base+15)); }
     var p:i64 = first+2;
     while p < get(base+3) {
-        if (tk(p) == 58 || tk(p) == 256) && tk(p+1) != 309 { return fail_at(350,p+1); }
+        if tk(p) == 58 && tk(p+1) != 309 { return syntax_detail(350,p+1,643); }
+        if tk(p) == 256 && tk(p+1) != 309 { return syntax_detail(350,p+1,644); }
         p = p+1;
     }
     let spec:i64 = get(row+SP_TOKEN);
@@ -29,9 +64,23 @@ fn sc_signature(id:i64,row:i64)->i64 {
     _ = put(row+SP_STYLE,SP_RESULT);
     _ = put(row+OBJ_BODY,get(base+3));
     let ranges:i64 = get(row+OBJ_RANGES);
-    if spec != 0 && ranges != (1 << n)-1 { return fail_at(353,spec); }
+    if ranges >= (1 << n) { return sc_range_error(base,spec,n); }
     if spec == 0 { return 0; }
+    // Polynomial degree rows keep their original number of columns.
+    if n > SV_INPUTS && polynomial(row) {
+        return syntax_detail(357,get(formal(base,SV_INPUTS)),658);
+    }
     var i:i64 = 0;
+    if ranges != (1 << n)-1 {
+        while i < n {
+            if (ranges & (1 << i)) == 0 {
+                let at:i64 = sc_related_site(spec,get(formal(base,i)));
+                return syntax_detail(353,at,SC_MISSING_RANGE_HINT+i);
+            }
+            i = i+1;
+        }
+        return fail_at(353,spec);
+    }
     var cases:i64 = 1;
     while i < n {
         let span:i64 = get(row+OBJ_RANGE_HIGH+i)-get(row+OBJ_RANGE_LOW+i);
@@ -43,21 +92,33 @@ fn sc_signature(id:i64,row:i64)->i64 {
         } else { cases = cases*(span+1); }
         i = i+1;
     }
-    let size:i64 = sp_count(get(row+SP_FIELDS));
+    let info:i64 = get(row+SP_FIELDS);
+    let size:i64 = sp_count(info);
     i = 0;
     while i < size {
         let term:i64 = sp_term(sp_program(row,0),i);
-        if term < -n && term > -SP_ADD { return fail_at(357,spec); }
+        if term < -n && term > -SP_ADD {
+            // The postfix verifier owns validity. Consult the original
+            // formula only to highlight the corresponding argument.
+            var t:i64 = sp_first(info);
+            while t < sp_limit(info) {
+                if obj_key(t) == KEY_x0-term-1 { return syntax_detail(357,sc_related_site(spec,t),645); }
+                t = t+1;
+            }
+            return fail_at(357,spec);
+        }
         i = i+1;
     }
     return put(row+SP_ELEMENT,cases);
 }
 
 fn sc_wrapper(id:i64)->i64 {
-    // The packed prologue placed the arguments in RBX, RSI, RDI.
-    // Copy in reverse order to enter the System V symbol without a spill.
-    if get(signature(id)+1) == 3 { _ = x64_rr(137,2,7); }
-    _ = x64_rr(137,7,3);
+    // Preserve argument two before argument zero takes its register.
+    var i:i64 = get(signature(id)+1);
+    while i > 0 {
+        i = i-1;
+        _ = move_word(sysv_arg(i),reg_home(i),true);
+    }
     return finish_wrapper(id,x64_branch(-2));
 }
 // A constant, byte read or nonnegative AND operand can establish a
@@ -360,14 +421,13 @@ fn sc_body(id:i64)->i64 {
     return 0;
 }
 
-// Logical registers 0..2 are the ABI inputs, 3 is the result, and
-// 4..5 are volatile scratch. The verifier checks physical registers.
+// Preserve the original RDI, RSI, RDX, RAX, R8, R9 assignment for
+// smaller signatures. Insert RCX before the result only at arity four.
 fn sc_register(r:i64)->i64 {
-    if r == 0 { return 7; }
-    if r == 1 { return 6; }
-    if r == 2 { return 2; }
-    if r == SC_RETURN { return 0; }
-    return r+4;
+    let result:i64 = ka_return_reg();
+    if r < result { return sysv_arg(r); }
+    if r == result { return 0; }
+    return 7+r-result;
 }
 fn sc_emit(op:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
     if op == IR_MOVE { return x64_rr(137,dst,src); }
@@ -389,10 +449,10 @@ fn sc_reset(id:i64)->i64 {
     let n:i64 = get(signature(id)+1);
     _ = put(C_SPEC_ELEMENT,KM_BYTE);
     _ = put(C_SPEC_STYLE,SP_RESULT);
-    _ = put(C_SPEC_TOP,SV_INPUTS);
     _ = put(C_SPEC_FULL,0);
     _ = put(C_SPEC_OUTPUTS,0);
     _ = put(C_SPEC_BINDINGS,(1 << n)-1);
+    _ = put(C_SPEC_TOP,sv_input_slots());
     var i:i64 = 0;
     while i < 16 {
         _ = put(sc_slot(i),-1);
@@ -402,6 +462,11 @@ fn sc_reset(id:i64)->i64 {
     _ = put(sc_slot(7),sv_node(0));
     if n >= 2 { _ = put(sc_slot(6),sv_node(1)); }
     if n >= 3 { _ = put(sc_slot(2),sv_node(2)); }
+    if n == SC_AXES {
+        // Slot 3 may have held a wide literal in the previous export.
+        _ = put(sv_node(3)+1,0);
+        _ = put(sc_slot(1),sv_node(3));
+    }
     return 0;
 }
 fn sc_literal(value:i64)->i64 {
@@ -416,6 +481,8 @@ fn sc_literal(value:i64)->i64 {
     return p;
 }
 fn sc_reg_allowed(r:i64)->bool {
+    // RCX is an input only at arity four. There are two scratch registers.
+    if r == 1 { return get(C_SPEC_BINDINGS) == SC_FOUR_MASK; }
     return r == 0 || r == 2 || r == 6 || r == 7 || r == 8 || r == 9;
 }
 fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
@@ -498,7 +565,7 @@ fn sc_inline(id:i64,root:i64)->i64 {
         i = i+1;
     }
     _ = put(base,count);
-    i = SV_INPUTS;
+    i = sv_input_slots();
     while i < get(C_SPEC_TOP) {
         let node:i64 = sv_node(i);
         let code:i64 = get(node+1);
@@ -522,10 +589,10 @@ fn sc_inline(id:i64,root:i64)->i64 {
     return 0;
 }
 
-fn sc_inputs(row:i64,pair:i64)->i64 {
+fn sc_inputs(row:i64,pair:i64,inputs:i64)->i64 {
     var k:i64 = pair;
     var i:i64 = 0;
-    while i < SV_INPUTS {
+    while i < inputs {
         let lo:i64 = get(row+OBJ_RANGE_LOW+i);
         var width:i64 = get(row+OBJ_RANGE_HIGH+i)-lo+1;
         if polynomial(row) { width = get(row+SP_MASKS+i); }

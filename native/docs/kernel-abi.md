@@ -22,8 +22,10 @@ that mismatch for calls through generated headers. Check `format` and
 
 An ordinary `build` defaults to an executable for the host.
 [Flat images and EFI](systems.md) use separate entry conventions.
-The three flat targets and `uefi-x64` do not support `object`, `header`
-or `proof`.
+The three flat targets and `uefi-x64` have no `object` or `header`
+output. Of these targets, only `bare-x64` offers a separate
+[standalone scalar report](bare-scalar.md). Its `proof` command covers
+the shared checked arithmetic symbol and makes no claim about an image.
 [Importing a library](foreign.md) uses a separate foreign function interface.
 
 ## Export a System V object
@@ -236,8 +238,35 @@ another binding bypasses those header checks.
 ## Ordinary integer expressions
 
 See [affine](../examples/affine.gy) and [signed offset](../examples/signed_offset.gy).
-One to three i64 arguments use RDI, RSI and RDX on System V or RCX,
-RDX and R8 on Windows. Both return an i64 in RAX.
+Scalar `@spec` and `@machine_contract` each accept one to four explicit
+i64 arguments. A four-input arithmetic claim uses exhaustive checking.
+The `proof: poly` profile accepts one to three inputs.
+Inputs use RDI, RSI, RDX and RCX on
+System V or RCX, RDX, R8 and R9 on Windows, in order. Both return an i64
+in RAX.
+
+Number inputs from zero in declaration order. Use `range0` through
+`range3` for the declared inputs and `x0` through `x3` in the formula.
+A one-parameter function has only `range0` and `x0`. The lane indices
+in a layout formula have a separate meaning.
+
+| Problem | Diagnostic site |
+|---|---|
+| Empty parameter list | S320 at the closing parenthesis |
+| Excess parameter or non-i64 parameter | S350 at the first excess name or the incorrect type |
+| Non-i64 result | S324 at the result type, before proof generation |
+| Unknown type | S202 at the unknown type name |
+| Extra or duplicate range | S353 at the offending key, or S323 for an unknown machine key |
+| Missing scalar spec range | S353 at the parameter that lacks a range |
+| Out-of-range formula input | S357 at the input token |
+
+The compiler reads the formula before the signature. A scalar `x4`
+therefore produces S357 before it reaches a fifth parameter. See
+the [diagnostic examples](../tests/scalar_arity_diagnostics.py).
+On bare-x64 a mismatch between a signature and its declared domain
+or formula still points at the spec clause. The diagnostic identifies
+which relation failed.
+
 Use immutable `let` bindings and explicit returns. Supported operators are
 addition, subtraction, multiplication, bitwise AND/OR/XOR, unary minus,
 complement, signed `min` and `max`. User-defined calls, loops, updates,
@@ -273,9 +302,20 @@ fn distance(a:i64,b:i64)->i64 {
 }
 ~~~
 
-Give each `rangeN` once before `result` in `@spec`. Put the optional
-`@machine_contract` after it. Endpoints are inclusive
-signed i64 values. Scalar result formulas allow signed i64 constants.
+Give each `rangeN` once before `result` in `@spec`. Four inputs need
+`range0` through `range3`. The variables `x0` through `x3` refer to the parameters in signature
+order, regardless of the order of the range declarations. Every axis counts,
+even when the formula ignores one. The first axis varies fastest.
+The [grid delay](../examples/pop_delay.gy) checks 7 × 7 × 7 × 7 = 2,401
+tuples. Both opposite corners differ by twelve steps, so the delay is
+480 milliseconds. A mismatch reports all four input values in order.
+
+For a straight-line function, put the optional `@machine_contract` after
+`@spec`. For example, add `@machine_contract { target: x86_64 max_bytes: 64 }`
+just before the definition of `popDelayMs` to limit its code size as well.
+A machine contract without `@spec` may include ranges but makes no
+arithmetic claim. The independent scalar checker accepts only standalone
+arithmetic claims. Endpoints are inclusive signed i64 values. Scalar result formulas allow signed i64 constants.
 By default the range widths can multiply to at most 65,536. The compiler
 evaluates that exact Cartesian product by decoding the final x86-64 bytes.
 Reference intermediates and results must fit signed 64 bits. Overflow and

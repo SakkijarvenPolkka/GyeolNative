@@ -1,6 +1,109 @@
-# Preview 40 · Arithmetic replay and collection results
+# Preview 41.5 · Four inputs on one scalar contract
 
-Run from `native/` with a [fresh compiler](selfhost.md#preview-39-to-40)
+The [grid example](../examples/pop_delay.gy) takes the coordinates of two
+cells. Its implementation uses signed differences, and its reference uses
+the distance between each pair of extrema. The compiler checks all
+7 × 7 × 7 × 7 = 2,401 tuples. From opposite corners the answer is 480.
+Change the final multiplier to 41 and the first failing tuple is
+`[1,0,0,0]`, with expected value 40 and actual value 41.
+
+Use the [41.5 compiler](selfhost.md#preview-41-to-415) in `native/`.
+Start with fresh output names. The compiler and both checkers run without
+an external language runtime.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" check examples/pop_delay.gy --json
+"$cc" build examples/pop_delay.gy -o build/delay
+./build/delay 0 0 6 6
+"$cc" proof examples/pop_delay.gy -o build/delay.json --target linux-x64
+"$cc" object examples/pop_delay.gy -o build/delay.o --target linux-x64
+"$cc" build verify_scalar.gy -o build/gyeol-verify
+./build/gyeol-verify build/delay.json --object build/delay.o
+"$cc" build recheck_scalar.gy -o build/gyeol-recheck
+"$cc" capabilities --json
+./build/gyeol-verify capabilities --json
+./build/gyeol-recheck capabilities --json
+~~~
+
+* The [optional selector](scalar-io.md#one-command-for-three-checks)
+  runs the matching native command for a source file, proof or table
+  of observations. Run `python3 -I -B -S bootstrap/scalar.py --help` from
+  the native directory after installing the development tools.
+* Both Linux banners use their encoded length. The version command
+  prints the complete catalog version followed by a newline, including
+  versions with an extra numeric component.
+* [Issue 13](https://github.com/SakkijarvenPolkka/GyeolNative/issues/13)
+  lets a scalar contract declare one to four i64 parameters. A static
+  limit alone makes no arithmetic claim. The exhaustive limit is still
+  65,536 tuples, including unused axes. Polynomial proofs retain three
+  input axes and at most 65,536 grid points.
+  With both annotations, the compiler checks the declared arithmetic
+  domain and the static limits. The independent object checker does
+  not accept this mixed profile.
+* [Issue 12](https://github.com/SakkijarvenPolkka/GyeolNative/issues/12)
+  distinguishes an excess parameter, an incorrect type, a malformed
+  index and a missing range. The compiler reports UTF-8 byte spans.
+  See the [diagnostic table](kernel-abi.md#ordinary-integer-expressions).
+* The hosted checker accepts standalone exhaustive proofs with four
+  inputs. If any export has four inputs, a companion for that object
+  must use [v2](scalar-proof-v2.md). The separate row checker accepts
+  one to three inputs in a scalar-io v1 statement.
+* The [pixel offset example](bare-scalar.md#four-inputs-at-the-limit)
+  checks the entire 65,536-tuple domain of a row-padded surface. The
+  bare report describes arithmetic only. Neither independent checker
+  consumes it. See the [CLI checks](../tests/scalar_cli.py).
+
+## Preview 41 · Three ways to check integer arithmetic
+
+Choose the check that matches the evidence you have. Run the examples
+from `native/` with [Preview 41](selfhost.md#preview-40-to-41) and fresh
+output names. Use the Linux commands below or [start on Windows](../README.md).
+
+| Evidence | Command | What a pass covers |
+| --- | --- | --- |
+| Independent signed integer functions | `gyeol proof --target bare-x64` | Each function's arithmetic over the declared ranges |
+| Observed inputs and outputs | `gyeol-recheck` | The listed rows or every tuple in the specified order |
+| A hosted scalar proof with its object | `gyeol-verify --object` | The claimed arithmetic and the corresponding code and symbols in that object |
+
+## Check a standalone formula
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" check examples/bare_scalar.gy --json --target bare-x64
+"$cc" proof examples/bare_scalar.gy -o build/scale.json --target bare-x64
+~~~
+
+[Scale and bias](../examples/bare_scalar.gy) has 16 possible values of `x`
+and five of `y`. The compiler checks 80 pairs. Change the multiplier in
+the body from three to four and run `check` again. S324 identifies the
+input `[-8,-2]`, expected value `-26` and actual value `-34`.
+
+[The standalone report](bare-scalar.md) has no object ABI and makes
+no claim about a device image or hardware execution. Passing it to
+the hosted proof checker gives `unsupported_profile`. Ordinary board
+programs still follow the [flat image rules](systems.md).
+
+## Compare 165 input and output rows
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build recheck_scalar.gy -o build/gyeol-recheck
+"$cc" build examples/scalar_io.gy -o build/gap
+./build/gap > build/gap.jsonl
+./build/gyeol-recheck examples/scalar_io.json build/gap.jsonl
+~~~
+
+Supply a [trusted reference statement](../examples/scalar_io.json)
+independent of the program that produced the rows. The [row checker](scalar-io.md)
+compares signed integers. The verdict cannot establish which program
+produced them. For a hosted object use the proof replay example below.
+[Supported proof targets](scalar-proof-targets.md) explains how the
+format and ABI select a checker and what the static counts mean.
+
+## Preview 40 · Arithmetic replay and collection results
+
+Run from `native/` with a [fresh compiler](selfhost.md#preview-40-to-41)
 and new output names. The examples below use Linux x64. On Windows,
 use `build\gyeol.exe`, append `.exe` to executable names and select
 `--target windows-x64` on both export commands for a COFF object.

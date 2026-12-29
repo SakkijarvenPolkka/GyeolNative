@@ -54,13 +54,19 @@ fn read_contract(row:i64)->i64 {
     if kind() == 125 { return fail_at(323, here()); }
     while !take(125) {
         if obj_range_index(here()) >= 0 {
-            if get(row+SP_STYLE) == SP_RESULT { return fail_at(353,here()); }
+            if get(row+SP_STYLE) == SP_RESULT { return syntax_detail(353,here(),656); }
             let range_status:i64 = obj_input_range();
             if range_status < 0 { return range_status; }
         } else {
             let key:i64 = contract_field(here());
             let flags:i64 = get(C_CONTRACT_FLAGS);
-            if key < 0 || (flags & (1 << key)) != 0 { return fail_at(323,here()); }
+            if key < 0 {
+                let issue:i64 = obj_index_issue(here(),KEY_range0);
+                if issue > 0 { return syntax_detail(323,here(),641); }
+                if issue < 0 { return syntax_detail(323,here(),652); }
+                return fail_at(323,here());
+            }
+            if (flags & (1 << key)) != 0 { return fail_at(323,here()); }
             _ = put(C_CONTRACT_FLAGS,flags | (1 << key));
             _ = advance();
             if !take(58) { return fail_at(323,here()); }
@@ -204,6 +210,29 @@ fn obj_range_index(t:i64)->i64 {
     if k >= KEY_range0 && k <= KEY_range3 { return k-KEY_range0; }
     return -1;
 }
+// Diagnostic only. +1 means above the scalar limit, -1 malformed,
+// 0 unrelated or already in bounds. Never parse unbounded text as i64.
+// The shared range reader has already accepted valid register keys.
+fn obj_index_issue(t:i64,zero:i64)->i64 {
+    if tk(t) != 1 { return 0; }
+    let start:i64 = pos(t);
+    let end:i64 = token_end(t);
+    var first:i64 = start+1;
+    if zero == KEY_range0 { first = start+5; }
+    if first > end || ascii_key(start,first) != (zero >> 8) { return 0; }
+    if first == end { return -1; }
+    var p:i64 = first;
+    while p < end {
+        if !digit(peek(p)) {
+            if zero == KEY_range0 { return -1; }
+            return 0;
+        }
+        p = p+1;
+    }
+    if end-first > 1 && peek(first) == 48 { return -1; }
+    if end-first > 1 || peek(first)-48 >= SC_AXES { return 1; }
+    return 0;
+}
 fn obj_number(code:i64)->i64 {
     if kind() != 2 { return fail_at(code,here()); }
     let r:i64 = read_integer(false);
@@ -214,7 +243,10 @@ fn obj_number(code:i64)->i64 {
 // can occur in a contract or a reference expression.
 fn obj_signed(code:i64)->i64 {
     let negative:bool = take(45);
-    if kind() != 2 { return fail_at(code,here()); }
+    if kind() != 2 {
+        if code == 353 { return syntax_detail(code,here(),657); }
+        return fail_at(code,here());
+    }
     return read_integer(negative);
 }
 fn obj_input_range()->i64 {
@@ -222,16 +254,17 @@ fn obj_input_range()->i64 {
     let index:i64 = obj_range_index(at);
     let row:i64 = obj_meta(get(C_ACTIVE_FN));
     let mask:i64 = get(row+OBJ_RANGES);
-    if index < 0 || (mask & (1 << index)) != 0 { return fail_at(353,at); }
+    if index < 0 { return fail_at(353,at); }
+    if (mask & (1 << index)) != 0 { return syntax_detail(353,at,648); }
     _ = advance();
-    if !take(58) { return fail_at(353,at); }
+    if !take(58) { return syntax_detail(353,at,649); }
     let a:i64 = obj_signed(353);
     if a < 0 { return a; }
     let lo:i64 = get(C_PARSED_INTEGER);
     let b:i64 = obj_signed(353);
     if b < 0 { return b; }
     let hi:i64 = get(C_PARSED_INTEGER);
-    if lo > hi { return fail_at(353,at); }
+    if lo > hi { return syntax_detail(353,at,650); }
     _ = put(row+OBJ_RANGE_LOW+index,lo);
     _ = put(row+OBJ_RANGE_HIGH+index,hi);
     _ = put(row+OBJ_RANGES,mask | (1 << index));
@@ -250,7 +283,11 @@ fn module_type(contract:i64)->i64 {
         if take_word(76) { return OBJ_REG; } // u32
         if take_word(38) { return OBJ_VEC; } // u16x8
     }
-    return type_name();
+    if contract == 0 { return type_name(); }
+    let at:i64 = here();
+    let ty:i64 = type_name();
+    if ty == -LOCATED_ERROR-202 && here() == at && tk(at) == 1 { return syntax_detail(202,at,655); }
+    return ty;
 }
 fn module_contract(id:i64)->i64 {
     let row:i64 = obj_meta(id);
@@ -288,11 +325,11 @@ fn module_kernel(id:i64)->i64 {
     let count:i64 = get(base+1);
     let ty:i64 = get(base+2);
     let at:i64 = get(base);
-    if count == 0 || count > 4 { return fail_at(320,at); }
     if kernel_mode(here()) == 0 {
         let valid:i64 = sc_signature(id,row);
         if valid < 0 { return valid; }
     } else {
+        if count == 0 || count > 4 { return fail_at(320,at); }
         if get(row+SP_STYLE) == SP_RESULT || (get(row+SP_TOKEN) != 0 && ty != K_BYTE_STATUS) {
             return fail_at(357,get(row+SP_TOKEN));
         }

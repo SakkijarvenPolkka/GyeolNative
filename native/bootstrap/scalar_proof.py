@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA, VERSION = "gyeol.scalar-proof", 1
+SCHEMA, VERSION, FOUR_INPUT_VERSION = "gyeol.scalar-proof", 1, 2
 TARGETS = {"linux-x64": ("ELF64", "sysv-amd64", "s"),
            "windows-x64": ("COFF", "ms-x64", "w")}
 JSON_LIMIT, OBJECT_LIMIT = 4 << 20, 32 << 20
@@ -88,7 +88,7 @@ def decode(raw):
 
 
 def expression(text, arity, poly):
-    """Check the v1 token set and reference grid minimum. Never evaluate a term."""
+    """Check the scalar token set and reference grid minimum. Never evaluate a term."""
     require(type(text) is str, "invalid_formula")
     cursor = count = 0
 
@@ -104,7 +104,7 @@ def expression(text, arity, poly):
         found = TOKEN.match(text, cursor)
         require(found, "invalid_formula", formulaOffset=cursor)
         token, cursor = found[0], found.end()
-        if token in ("x0", "x1", "x2"):
+        if token in ("x0", "x1", "x2") or (arity == 4 and token == "x3"):
             index = int(token[1])
             require(index < arity, "invalid_formula")
             return tuple(int(i == index) for i in range(arity))
@@ -139,7 +139,8 @@ def project_export(row, marker):
     name, axes = row.get("symbol"), row.get("inputRanges")
     require(type(name) is str and re.fullmatch(r"(?!gyeol_)(?!.*__)[A-Za-z][A-Za-z0-9_]*", name),
             "invalid_symbol")
-    require(type(axes) is list and 1 <= len(axes) <= 3, "invalid_range")
+    require(type(axes) is list and 1 <= len(axes) <= 4, "invalid_range")
+    require(len(axes) <= 3 or row["arithmetic"] == "exhaustive", "unsupported_profile")
     link = row.get("linkSymbol")
     prefix = "gyeol_v1_" + marker + "i" * (len(axes) + 1)
     require(type(link) is str and link.startswith(prefix + "_"), "binding_mismatch")
@@ -176,15 +177,22 @@ def project_export(row, marker):
     return dict(symbol=name, linkSymbol=link, arithmetic=row["arithmetic"], inputRanges=ranges, spec=claim)
 
 
+def declared_target(doc):
+    pair = doc.get("format"), doc.get("abi")
+    for name, profile in TARGETS.items():
+        if pair == profile[:2]:
+            return name
+    raise Refusal("unsupported_target")
+
+
 def project(raw, obj, target=None):
     """One ordered projection for compiler products and independently replayed pairs."""
     require(len(obj) <= OBJECT_LIMIT, "spec_budget", limit=OBJECT_LIMIT)
     doc = decode(raw)
     require(type(doc) is dict, "invalid_proof")
-    pair = doc.get("format"), doc.get("abi")
-    matches = [key for key, value in TARGETS.items() if value[:2] == pair]
-    require(matches and (target is None or target == matches[0]), "unsupported_target")
-    fmt, abi, marker = TARGETS[matches[0]]
+    target_name = declared_target(doc)
+    require(target is None or target == target_name, "unsupported_target")
+    fmt, abi, marker = TARGETS[target_name]
     keys = {"format", "abi", "objectBytes", "exports"}
     if fmt == "COFF":
         keys.add("scope")
@@ -210,7 +218,8 @@ def project(raw, obj, target=None):
         except Refusal as error:
             error.details["exportIndex"] = i
             raise
-    return dict(schema=SCHEMA, version=VERSION, format=fmt, abi=abi, objectBytes=len(obj),
+    version = FOUR_INPUT_VERSION if any(len(e["inputRanges"]) == 4 for e in exports) else VERSION
+    return dict(schema=SCHEMA, version=version, format=fmt, abi=abi, objectBytes=len(obj),
                 proofSha256=sha256(raw).hexdigest(), objectSha256=sha256(obj).hexdigest(),
                 exports=exports)
 
@@ -317,20 +326,32 @@ def execute(args):
             companion = read(args.manifest, JSON_LIMIT)
             given = decode(companion)
             require(type(given) is dict and given.get("schema") == SCHEMA and
-                    type(given.get("version")) is int and given["version"] == VERSION,
+                    type(given.get("version")) is int and given["version"] in (VERSION, FOUR_INPUT_VERSION),
                     "unsupported_version")
         raw, obj = read(args.proof, JSON_LIMIT), read(args.object, OBJECT_LIMIT)
         doc = project(raw, obj)
         if args.mode == "check":
+            require(given["version"] == doc["version"], "unsupported_version")
             compare(given, doc, "manifest")
         else:
             companion = encode(doc)
+        if args.target is not None:
+            declared = declared_target(doc)
+            require(args.target == declared, "target_mismatch",
+                    requestedTarget=args.target, declaredTarget=declared)
         replay(raw, obj, doc, companion, args.checker)
         if args.mode == "create":
             publish(args.output, companion)
-    return dict(ok=True, scope="scalar-proof-manifest", schema=SCHEMA, version=VERSION,
+    return dict(ok=True, scope="scalar-proof-manifest", schema=SCHEMA, version=doc["version"],
                 independentReplay=args.mode != "emit", exports=len(doc["exports"]),
                 proofSha256=doc["proofSha256"], objectSha256=doc["objectSha256"])
+
+
+class SingleTarget(argparse.Action):
+    def __call__(self, parser, namespace, value, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error("--target may be given only once")
+        setattr(namespace, self.dest, value)
 
 
 def main():
@@ -348,6 +369,8 @@ def main():
     for sub in (create, check):
         checker = "gyeol-verify.exe" if sys.platform == "win32" else "gyeol-verify"
         sub.add_argument("--checker", type=Path, default=ROOT / "build" / checker)
+        sub.add_argument("--target", action=SingleTarget, choices=TARGETS,
+                         help="require the proof format and ABI to match this target")
         sub.add_argument("--proof", type=Path, required=True)
         sub.add_argument("--object", type=Path, required=True)
     try:

@@ -372,6 +372,28 @@ fn bd_report(row:i64)->i64 {
     }
     return obj_b(93);
 }
+fn obj_hex_text(code:CodeRange)->i64 {
+    var x:i64 = 0;
+    x = image_text(TXT_HEX);
+    var i:i64 = code.leaf;
+    while i < code.limit {
+        let b:i64 = section_byte(i);
+        x = obj_hex_digit(b/16);
+        x = obj_hex_digit(b%16);
+        i = i+1;
+    }
+    return x;
+}
+fn obj_range_text(row:i64,i:i64)->i64 {
+    var x:i64 = 0;
+    x = image_text(TXT_ARGUMENT);
+    x = obj_num(i);
+    x = image_text(TXT_MIN);
+    x = obj_bound(get(row+OBJ_RANGE_LOW+i));
+    x = image_text(TXT_MAX);
+    x = obj_bound(get(row+OBJ_RANGE_HIGH+i));
+    return x;
+}
 fn obj_proof(id:i64)->i64 {
     let m:i64 = kernel_metrics(id);
     let row:i64 = obj_meta(id);
@@ -390,14 +412,7 @@ fn obj_proof(id:i64)->i64 {
         x = image_text(TXT_MS_OFFSET);
     } else { x = image_text(TXT_OFFSET); }
     x = obj_num(code.leaf);
-    x = image_text(TXT_HEX);
-    var i:i64 = code.leaf;
-    while i < code.limit {
-        let b:i64 = section_byte(i);
-        x = obj_hex_digit(b/16);
-        x = obj_hex_digit(b%16);
-        i = i+1;
-    }
+    x = obj_hex_text(code);
     x = image_text(TXT_SCOPE);
     x = obj_num(get(m));
     x = image_text(TXT_INSTRUCTIONS);
@@ -443,18 +458,13 @@ fn obj_proof(id:i64)->i64 {
         x = image_text(TXT_BOUNDS);
     }
     x = image_text(TXT_RANGES);
-    i = 0;
+    var i:i64 = 0;
     var first:bool = true;
     while i < info.arity {
         if (get(row+OBJ_RANGES) & (1 << i)) != 0 {
             if !first { x = obj_b(44); }
             first = false;
-            x = image_text(TXT_ARGUMENT);
-            x = obj_num(i);
-            x = image_text(TXT_MIN);
-            x = obj_bound(get(row+OBJ_RANGE_LOW+i));
-            x = image_text(TXT_MAX);
-            x = obj_bound(get(row+OBJ_RANGE_HIGH+i));
+            x = obj_range_text(row,i);
             x = image_text(TXT_DEBUG);
         }
         i = i+1;
@@ -464,6 +474,7 @@ fn obj_proof(id:i64)->i64 {
     return x;
 }
 fn obj_view(n:i64)->i64 {
+    if get(C_SYSTEM_TARGET) == BARE_X64 { return bare_scalar_view(n); }
     let base:i64 = obj_at();
     let header:bool = get(C_ARTIFACT_MODE) == 4;
     var i:i64 = 0;

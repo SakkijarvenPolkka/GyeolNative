@@ -48,6 +48,7 @@ def main():
         'pcm','contracts','exports','identifier_collisions','export_header_names','export_link_guard','coff','coff_formals',
         'unified','contract_flow','contract_error_sites','scalar_contract','arithmetic','spec_mutations','spec_shift_diagnostics','spec_operator_audit','services',
         'scalar_branches','scalar_replay','scalar_proof_manifest','scalar_budget_diagnostics',
+        'scalar_arity_diagnostics',
         'owner_returns_g74','owner_recovery_g74','scalar_owner_builds',
         'binary','reproduction','builders','textindex','residency','scale','pages',
         'records','record_values','struct_layout','layout_error_context','os_layout','language16','scalar_arrays','floats',
@@ -59,6 +60,12 @@ def main():
     ]
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')
+    execute('bare_scalar_arithmetic','tests/bare_scalar_arithmetic.py')
+    execute('scalar_four','tests/scalar_four.py')
+    execute('scalar_cli','tests/scalar_cli.py')
+    execute('scalar_proof_targets','tests/scalar_proof_targets.py','--selector')
+    execute('scalar_io','tests/scalar_io.py')
+    execute('scalar_io_interop','tests/scalar_io_interop.py')
     execute('comparison-core','bootstrap/seed.py')
     vocab=['--vocab',args.vocab.resolve()] if args.vocab else []
     if not vocab: skipped.append('sourceTokenCounts')

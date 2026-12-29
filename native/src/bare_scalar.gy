@@ -1,0 +1,57 @@
+// Standalone arithmetic reports use the existing checked x86-64 symbol.
+// No device image or C interface is published by this view.
+const TXT_BARE_SCALAR = 122;
+const TXT_BARE_RANGES = 123;
+const BARE_SCALAR_PROOF = 5;
+fn bare_scalar_request()->bool {
+    if get(C_SYSTEM_TARGET) != BARE_X64 || get(C_COFF_MODE) != 0 { return false; }
+    let mode:i64 = get(C_ARTIFACT_MODE);
+    let check:i64 = get(C_CHECK_ONLY);
+    return (mode == 0 && (check == 1 || check == 2)) || (mode == BARE_SCALAR_PROOF && check == 0);
+}
+fn bare_scalar_annotation()->bool {
+    return kind() == 64 && spec_name(here()+1);
+}
+fn bare_scalar_contract(id:i64)->bool {
+    let row:i64 = obj_meta(id);
+    return get(row+OBJ_MASK) == CONTRACT_SPEC_ONLY &&
+           get(row+SP_TOKEN) != 0 && get(row+SP_STYLE) == SP_RESULT;
+}
+
+// Reuse the arithmetic selected and checked by the original P40 pipeline.
+// Domain limits are mathematical preconditions, with no generated header.
+fn bare_scalar_export(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let inputs:i64 = get(signature(id)+1);
+    if !bare_scalar_contract(id) || inputs < 1 || inputs > SC_AXES ||
+       get(row+OBJ_RANGES) != (1 << inputs)-1 { return obj_abort(); }
+    _ = image_text(TXT_SYMBOL);
+    _ = obj_name(id);
+    _ = obj_b(34);
+    _ = obj_hex_text(code_range(id));
+    _ = image_text(TXT_BARE_RANGES);
+    var i:i64 = 0;
+    while i < inputs {
+        if i != 0 { _ = obj_b(44); }
+        _ = obj_range_text(row,i);
+        _ = obj_b(125);
+        i = i+1;
+    }
+    return sc_report(row,inputs);
+}
+fn bare_scalar_view(n:i64)->i64 {
+    if !bare_scalar_request() || get(C_ARTIFACT_MODE) != BARE_SCALAR_PROOF ||
+       n <= 0 || n+1 != get(C_FUNCTION_COUNT) { return fail_at(362,here()); }
+    let base:i64 = obj_at();
+    _ = image_text(TXT_BARE_SCALAR);
+    _ = image_text(TXT_EXPORTS);
+    var i:i64 = 0;
+    while i < n {
+        if i != 0 { _ = obj_b(44); }
+        let id:i64 = export_id(i);
+        if bare_scalar_export(id) < 0 { return fail_at(352,get(signature(id))); }
+        i = i+1;
+    }
+    _ = image_text(TXT_CLOSE);
+    return publish_section(base,obj_at()-base);
+}

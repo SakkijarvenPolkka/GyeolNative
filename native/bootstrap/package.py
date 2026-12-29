@@ -14,7 +14,7 @@ def sha(raw): return sha256(raw).hexdigest()
 def encoded(obj): return (json.dumps(obj,sort_keys=True,indent=2,ensure_ascii=False)+'\n').encode()
 
 def allowed_source(name):
-    if name in {'.gitignore','.gitattributes','LICENSE','README.md','GPT.md','project.py','verify_scalar.gy'}:
+    if name in {'.gitignore','.gitattributes','LICENSE','README.md','GPT.md','project.py','recheck_scalar.gy','verify_scalar.gy'}:
         return True
     parts=name.split('/')
     if len(parts)<2 or parts[0] not in {'bench','bootstrap','docs','examples','host','platform','seed','src','stdlib','tests'}:
@@ -35,7 +35,7 @@ def source_files():
     names=(ROOT/'platform'/'distribution.txt').read_text('ascii').splitlines()
     if names!=sorted(set(names)) or len({v.casefold() for v in names})!=len(names):
         raise ValueError('duplicate or unsorted distribution manifest')
-    required={'LICENSE','README.md','GPT.md','verify_scalar.gy','docs/language.json','docs/spec-lock.json',
+    required={'LICENSE','README.md','GPT.md','recheck_scalar.gy','verify_scalar.gy','docs/language.json','docs/spec-lock.json',
               'host/history.gya','seed/sources.txt','platform/distribution.txt','platform/inputs.txt','platform/sources.txt','bootstrap/package.py'}
     required.update((ROOT/'platform'/'inputs.txt').read_text('ascii').splitlines())
     required.update((ROOT/'platform'/'sources.txt').read_text('ascii').splitlines())
@@ -86,7 +86,7 @@ def standalone(sources,version):
 def packages(source_only=False):
     sources=source_files()
     version=canonical()['version']
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+(?:-dev)?',version):
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+(?:\.[0-9]+)?(?:-dev)?',version):
         raise ValueError('unexpected version')
     core=standalone(sources,version)
     tools={k:v for k,v in sources.items() if k not in core}

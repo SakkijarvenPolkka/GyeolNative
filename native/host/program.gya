@@ -1,396 +1,421 @@
 # Shared CLI data from docs/language.json and public signatures. See bootstrap/catalog.py.
 line spec-json spec-json-end
->{"name":"Gyeol","version":"0.2.0-preview.40-dev","schema":1,"targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"ty
->pes":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only
->)","vec (local owner of T)","map (local owner of K to T)","vec[T], map[K,T] (owning results, fields and fresh bindings)","[]u8 (read-only byte view)
->","[]mut u8 (mutable byte view)","vec[T], map[K,T], builder (borrow parameters, optional mut)","*T (raw read)","*mut T (raw read and write)"],"gramm
->ar":["program = sourceUnit, {sourceUnit} ;","function = [identity], [intent], (ordinaryFunction | foreignDeclaration | callbackFunction) ;","ordinar
->yFunction = [boot], (\"@unsafe\" | [\"@tailrec\"], [contracts]), \"fn\", name, \"(\", [param,{\",\",param}], \")\", \"->\",result, functionBody ;","
->foreignDeclaration = \"@extern\",\"(\",string,\",\",string,\")\",\"fn\",name,\"(\",[abiParam,{\",\",abiParam}],\")\",\"->\",(abiType | \"unit\"),\";
->\" ;","abiParam = name,\":\",abiType ;","abiType = \"i64\" | \"i32\" | \"u32\" | \"f64\" | pointer ;","callbackFunction = \"@callback\",\"fn\",name,
->\"(\",[callbackParam,{\",\",callbackParam}],\")\",\"->\",(\"i64\" | pointer | \"unit\"),block ;","callbackParam = name,\":\",(\"i64\" | pointer) ;",
->"param = name,\":\",(type | borrow) ;","type = scalar | \"[\", (scalar | structName), \";\", uint, \"]\" | structName | \"Result\" | byteView | poin
->ter ;","ownerType = \"vec\",\"[\",type,\"]\" | \"map\",\"[\",(\"i64\" | \"str\"),\",\",type,\"]\" ;","result = type | ownerType | \"unit\" ;","block
-> = \"{\", {stmt}, \"}\" ;","stmt = \"builder\",name,terminator | \"vec\",name,\":\",type,terminator | \"map\",name,\":\",(\"i64\" | \"str\"),\",\",t
->ype,terminator | binding | update | invocation,terminator | \"return\",[expr],terminator | (\"continue\" | \"break\"),terminator | conditional | \"w
->hile\",expr,block | \"for\",name,\"in\",expr,\"..\",expr,block ;","binding = (\"let\" | \"var\"),name,[\":\",(type | ownerType)],\"=\",expr,terminat
->or ;","update = (name,[\"[\",expr,\"]\"] | memberIndex),[\".\",name],\"=\",expr,terminator ;","memberIndex = name,\".\",name,\"[\",expr,\"]\" ;","ex
->pr = operand, { binop, operand } ;","operand = { \"!\" | \"-\" | \"~\" }, primary, [ (\"[\",expr,\"]\",[\".\",name]) | (\".\",name) ] ;","primary =
-> memberIndex | name | uint | decimal | character | string | \"true\" | \"false\" | pointerCast | inlineAssembly | layoutQuery | invocation | array |
-> \"(\",expr,\")\" ;","invocation = [moduleName,\".\"], name, \"(\", [expr,{\",\",expr}], \")\" ;","array = \"[\", [expr, ({\",\",expr} | \";\",uint)
->], \"]\" ;","binop = \"||\" | \"&&\" | \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" | \"|\" | \"^\" | \"&\" | \"<<\" | \">>\" | \">>>\" | \"+\"
-> | \"-\" | \"*\" | \"/\" | \"%\" ;","contract = \"@machine_contract\",\"{\",field,{field},\"}\" ;","field = name,\":\",(uint | name | \"true\" | \"f
->alse\") | inputRange ;","inputRange = (\"range0\" | \"range1\" | \"range2\" | \"range3\"),\":\",bound,bound ;","kernel = \"kernel\", (\"u16x8\",\"{\
->",{\"let\",name,[\":\",\"u16x8\"],\"=\",expr,\";\"},\"return\",expr,\";\",\"}\" | \"u32\",\"{\",\"return\",expr,\";\",\"}\") | \"asm\",lane,\"{\",{i
->nstruction},\"ret\",\";\",\"}\" | \"machine\",\"x86_64\",\"{\",{hexbyte},\"C3\",\"}\" ;","lane = \"u16x8\" | \"u32\" ;","instruction = name,name,\",
->\",(name | uint),\";\" ;","name = asciiLetterOrUnderscore, {asciiLetterOrUnderscore | digit} ;","digits = digit,{digit} ;","uint = digits | \"0x\",h
->exDigit,{hexDigit} ;","hexbyte = hexDigit,hexDigit ;","string = doubleQuote,{utf8ScalarOrEscape},doubleQuote ;","scalar = \"i64\" | \"f64\" | \"bool
->\" | \"str\" ;","struct = \"struct\",structName,(\"{\",member,{\",\",member},\"}\" | \"@layout\",[\"(\",uint,\",\",uint,\")\"],\"{\",storageField,{\
->",\",storageField},\"}\") ;","structName = name ;","member = name,\":\",(scalar,[\"@offset\",\"(\",uint,\")\"] | ownerType) ;","storageField = name,
->\":\",storageType,[\"@offset\",\"(\",uint,\")\"] ;","storageType = \"u8\" | \"u16\" | \"u32\" | \"i64\" ;","layoutQuery = (\"sizeof\" | \"alignof\")
->,\"(\",structName,\")\" | \"offsetof\",\"(\",structName,\",\",name,\")\" ;","sourceUnit = [\"module\",moduleName,\";\"], {\"import\",moduleName,\";\
->"}, {constant | struct | function} ;","moduleName = name ;","identity = \"@id(\", doubleQuote, stableName, doubleQuote, \")\" ;","intent = \"@intent
->(\", doubleQuote, intentText, doubleQuote, \")\" ;","stableName = idCharacter, {idCharacter} ;","idCharacter = asciiLetterOrUnderscore | digit | \"-
->\" | \".\" ;","intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;","functionBody = block | \"{\",kernel,\"}\" ;","terminator =
-> \";\" ;","constant = \"const\",name,(\"=\", ([\"-\"],(uint | decimal) | character | integerTable | layoutQuery) | \":\", \"[\", \"]\", \"u8\", \"=\
->", integerTable),\";\" ;","integerTable = \"[\",[integerEntry,{\",\",integerEntry}],\"]\" ;","integerEntry = [\"-\"],uint | character ;","conditiona
->l = \"if\",expr,block,{\"else\",\"if\",expr,block},[\"else\",block] ;","character = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;","decima
->l = digits, (\".\",digits,[exponent] | exponent) ;","exponent = (\"e\" | \"E\"), [\"+\" | \"-\"], digits ;","byteView = \"[\",\"]\",[\"mut\"],\"u8\"
-> ;","bound = [\"-\"],uint ;","borrow = [\"mut\"], (\"builder\" | ownerType) ;","boot = \"@boot\",\"(\",uint,\")\" ;","pointer = \"*\",[\"mut\"],stor
->ageType ;","pointerCast = \"ptr\",\"(\",pointer,\",\",expr,\")\" ;","inlineAssembly = \"asm\",\"(\",isa,\",\",expr,\",\",expr,\")\",\"{\",operation,
->{operation},\"}\" ;","isa = \"x86_64\" | \"aarch64\" | \"riscv64\" ;","operation = (\"nop\" | \"pause\" | \"dmb\" | \"fence\" | (\"byte\" | \"word\"
->),uint | \"bswap\",name | \"mov\",name,name | (\"add\" | \"sub\" | \"mul\" | \"and\" | \"or\" | \"xor\"),name,name,[name]),\";\" ;"],"precedenceLowT
->oHigh":["||","&&","== !=","< <= > >=","|","^","&","<< >> >>>","+ -","* / %","unary ! - ~","index"],"semantics":["Use UTF-8, optional initial BOM, AS
->CII identifiers, // comments. Strings support \\\\, \\\", \\n, \\r, \\t, \\0. No Unicode normalization.","On a hosted target, exactly one main takes
-> 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic
-> decimal output, or unit for explicit print. A value path must return or exit. eprint writes a line to standard error. The exit(status) statement en
->ds the process with 0..255 and no automatic output. Other status values raise R026. Timed builds reject exit (S326).","Parameters and let bindings a
->re immutable. Use var for assignment. An initializer determines the local type. A type annotation checks a required type or restricts a mutable view
-> to read-only access. Conditions require bool. && and || short-circuit. Arguments evaluate once from left to right.","i64 wraps modulo 2^64. Divisio
->n truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.","Bitwise &, |, ^ and ~ operate
-> on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tig
->hter than shifts. Bitwise operations bind tighter than comparisons.","Ranges ascend and exclude the upper bound. Both bounds evaluate once. The indu
->ction variable is immutable. An if can have any number of else if arms and an optional final else. Test conditions once in order until the first tru
->e one. Each arm has its own braced scope.","UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices.
-> Slice end is exclusive. stdin_text caches a complete redirected stream. bytes_text(view) copies the exact view into a UTF-8 str, preserving embedde
->d zeroes and rejecting malformed input with R013.","Arrays hold N values of one scalar or scalar-only nominal struct type and have value semantics.
-> array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and priva
->te value semantics.","A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other
-> intrinsics can be shadowed.","check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarati
->ons. Qualify imported calls as N.f(). Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualifi
->ed assert stays protected.","File APIs accept ordinary relative paths below the working directory, with / or backslash separators. Existing director
->ies and leading dots are allowed. Reject absolute paths, empty components, parent traversal, device names, and links during lookup. read_file checks
-> UTF-8. read_bytes returns raw mutable bytes. write_file_new and write_bytes_new never overwrite and return false on a name collision. Invalid paths
-> raise R018 and failed operations R019. This is not an OS sandbox.","read_line includes LF when present and returns an empty str at EOF. stdin_bytes
-> reads remaining redirected input into mutable bytes and returns an empty view after EOF. Mixing read_line, stdin_text and stdin_bytes raises R021.
-> write_bytes sends the exact view to stdout without adding a newline. Timed builds reject these byte stream calls, read_line, write_file_new and wri
->te_bytes_new.","has_sse2, has_sse41 and has_avx2 return runtime hardware flags. Branch explicitly to select an implementation. AVX2 also requires OS
->XSAVE and enabled XMM/YMM state.","Declare builder b; inside a function. append(b,text) and append_join(b,separator,text) copy bytes into a geometri
->c buffer. finish(b) returns an independent immutable str. A helper may borrow the builder for the duration of a call. Copying, indexing or returning
-> it is invalid. str_join(sep,...) uses one temporary builder. write(text) emits UTF-8 without a line ending.","The optimizer tracks resolved string
-> assignments in for loops. It can append to one private builder when every read of that outer variable is the prefix of str_concat for a matching wr
->ite and no other use observes it. Other uses, including aliases taken inside the loop, keep immutable snapshots. Text storage grows in stable OS map
->pings. The two unsigned 32-bit lengths in a str allow up to 4294967295 UTF-8 bytes in a result (R012). Storage exhaustion raises R014.","Ordinary pa
->rameters and locals share the frame and code budgets. main and machine kernels keep a four-register ABI. Recursive call graphs and paths over 256 fr
->ames use the checked stack floor. R004 stops a call before it crosses the limit.","A signed 64-bit one-based EOF allows up to 9223372036854775806 in
->put bytes, including physical BOMs and one separator per file boundary. Offsets, lines and byte columns are independent signed 64-bit values. A sour
->ce needs contiguous address space. Token and line storage grow on demand. Null limits still depend on representations, memory and OS argument size.
-> Native .gy symbol tables have 174763 function slots including the entry slot, and 4194305 file slots. Final code and unwind storage may fill first.
->","For ordinary .gy functions, limits.bodyBytes includes entry and return code and excludes alignment between functions. The Preview 37 layout cover
->s up to 4 MiB of code with every function at most 64 KiB. Larger images grow on demand up to 1 GiB of code and 128 KiB per function. Code, data, con
->stants and alignment share a 2 GiB address span. Verified kernel leaves retain a separate 64 KiB ceiling and all declared resource limits.","By-valu
->e arrays hold up to 2048 elements. Aggregate storage, spilled locals and wide call arguments share 4480 words per activation. String literals and co
->nstant tables share a paged read-only image within signed x86-64 displacement reach. Identical decoded literals share their record.","Declare struct
-> Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order. Read p.x and use var for field writes. A checked collection element or muta
->ble fixed array element supports field writes. Nominal types never convert implicitly.","Each scalar-only struct owns a length word followed by 1..1
->6 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a distinct payload-relative byte offset divisible by eight from 0 to 120. Defa
->ult offset is declaration index times eight. Padding is zeroed.","Use struct Header @layout { tag:u8, length:u32, next:i64 } to describe external me
->mory. Its fields share the raw pointer widths (u8, u16, u32, i64). Each starts at the next multiple of its width. @offset(N) may leave a larger alig
->ned gap. Round the size up to the widest field. The optional @layout(16,8) checks the resulting size and alignment in bytes. The size must fit posit
->ive i64.","Layout declarations have no length word, constructors or value instances. They share the struct and field limits. sizeof(Header), alignof
->(Header) and offsetof(Header,length) give compile-time i64 byte counts (16, 8 and 4 here), also as const initializers. inspect reports payloadBytes,
-> alignmentBytes and field offsetBytes. Raw pointer use still requires @unsafe.","Result holds either Ok(i64) or Err(str). Check is_ok(r) and read va
->lue_or(r,defaultNumber) or error_or(r,defaultText). Fallbacks evaluate eagerly. There is no unchecked payload access.","An optional @id(\"unique.nam
->e\") before fn remains stable across renames and moves. Follow it with optional @intent(\"description\"). IDs are 1..128 ASCII identifier, dot or hy
->phen bytes. Intents are one-line UTF-8, 1..2048 bytes without control characters, quotes or backslashes. Neither enters the executable string pool."
->,"str_slice keeps 256 small cursor slots separate from eight random-access index pages. Short moves up to 16 scalars in either direction use the res
->ident cursor. Larger jumps use checkpoints every eight scalars. Eviction can cause rescanning. A direct byte_len(str_slice(...)) or codepoint_count(
->str_slice(...)) checks the same range without materializing a temporary. Other slices are immutable values.","Give each parameter its own type. Ever
->y function declares its result, including ->unit (S333). Use a braced body and an explicit return for each value path. A unit function may fall thro
->ugh. Forward references and cycles use declared signatures.","Terminate each simple statement with a semicolon. Newlines are whitespace. A block end
->s at its closing brace. List separators occur only between items.","xs[i] = v is supported on var arrays. Evaluate the index then the value exactly
-> once, check unsigned bounds, and update the private snapshot. The ordering and R007 trap match array_replace. Parameters and let bindings remain im
->mutable.","Write fn add(a:i64,b:i64)->i64{return a+b;}. Contracted functions have the same signature and block rules. Use kernel for an expression k
->ernel, asm for instructions and machine for a checked byte sequence.","Use = for updates. For an index with effects, bind it first. In let k=f(); a[
->k]=a[k]+g(); the old value is read before calling g(). A failed read prevents the call. The final store checks the index again.","Declare vec v:T or
-> map m:K,T inside a block. K is i64 or str. T can be i64, f64, bool, str, fixed array, scalar-only struct or Result. Byte views cannot be elements.
-> Use vec v:str and map counts:str,i64 for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Parameters vec[T], map[K,T] and builde
->r borrow a direct name or collection member until the call returns. Prefix a parameter type with mut to write. Multiple readers may share one owner.
-> A writer must be its only borrower in the call. Arguments finish evaluating before callee borrows begin. Retrieved values are independent snapshots
->.","Ordinary hosted functions can return a private vec[T], map[K,T], owning record or direct collection member. A fresh collection result initialize
->s a writable owner. Match the key and element types exactly. Owners cannot be copied or rebound. Borrowed parameters cannot escape.","Construct a re
->cord containing vec[T] or map[K,T] fields directly in a binding or return. Fields store five-word descriptors inline. Move each local once in its de
->claring block or in a returning constructor. Use var to mutate or lend a member for writing. Distinct members have independent loans. An owning reco
->rd cannot use @offset or be a parameter, array element or collection element.","Use vec_push(v,x) to append. Read v[i] or m[k] and write v[i]=x or m
->[k]=x. For a missing-key default, write m[k]=map_get_or(m,k,0)+delta. The fallback is evaluated eagerly. Ordinary stores check after evaluating thei
->r operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.","Byte buffers and collections grow in separate, stab
->le OS mappings. A call or proven temporary scope can rewind either cursor independently. Vectors and maps double from 8 slots. Clear keeps capacity.
-> String keys are copied on insertion. Text values retain their own lifetime. Capacity arithmetic overflow traps R022. Invalid allocation sizes or un
->available storage trap R023. A timed second call starts with fresh cursors.","An unbound _ on the left of _ = expr evaluates the value once and disc
->ards it. All effects and traps remain. A declared _ still names its binding.","Use the 0x prefix for hexadecimal integers. The same signed i64 limit
->s apply as for decimal integers. Exponents, floating literals and command line arguments stay decimal.","File-scope const accepts a signed i64, f64,
-> character or a table of integer and character literals. const T = [42,-1]; stores i64 values. const LUT: []u8 = [0,0xff]; packs one byte per elemen
->t and requires 0..255. Each table has a length word and rounds its payload to eight bytes. Large i64 tables beyond the by-value limit support read-o
->nly bindings, indexing, length, sum and search. Forward references and local shadowing are allowed.","Use [Row;N] for a fixed nominal array. N times
-> the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array cop
->ies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target. Recheck the target if the right side may move
-> or remove it. A stable index or key can reuse one check or probe within a statement.","The compiler tracks escapes at loop boundaries, while tests
-> and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can ret
->ain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is n
->o manual release operation.","Single quotes denote one Unicode scalar as i64. Character escapes include \\', \\\", \\\\, \\n, \\r, \\t and \\0. Stri
->ngs compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.","Use @tailrec before fn for checked d
->irect self calls. Return i64 or bool. Parameters can be i64, bool, str, []u8, vec[T], map[K,T] or builder. On a self call, forward each shared borro
->w in its original position by name. Include a base return. Every self call must return directly (S340). Arguments evaluate once from left to right b
->efore simultaneous rebinding. This does not guarantee termination. Other recursion retains the stack guard.","f64 uses nearest-even binary64 with gr
->adual underflow and IEEE operations + - * / and sqrt_f64. Use 2.0 or 2e0. No implicit integer conversion. Infinity or NaN can result from arithmetic
->, including division by zero. NaN compares unequal even to itself. All ordered comparisons involving NaN are false. Literal overflow gives S110.","t
->o_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits.
-> Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit resul
->t.","For fixed arrays, T is one scalar or scalar-only nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_f
->ind and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or
-> f64. Only i64 supports remainder.","Place @spec before an optional @machine_contract. Separate fields with whitespace. Put each scalar range in @sp
->ec before result. Use @machine_contract alone for resource checks without a formula. The verifier decodes the entire exported symbol. Any failed or
-> unavailable proof rejects all artifacts.","bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,
->end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outsi
->de 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops
-> with R023.","GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked stack space. Compiled image o
->ffsets, host command lines, register allocation and stack space still constrain programs. See docs/target-v1.md. The frontend uses check_u8 for byte
-> stores. A value outside 0..255 traps with R007 when reached. Explicit GIR1 to_u8 keeps the low byte.","Ordinary callers may invoke signed scalar co
->ntracts and byte kernels directly. A mutable byte view and a checked byte count supply the kernel arguments. R008 guards each scalar input whose con
->tainment in its declared range has not been established. Proof and byte limits cover the exported symbol only. The external C ABI relies on its call
->er and offers a debug header.","Raw pointers, inline assembly and calls to @unsafe functions require an @unsafe function. A checked signature cannot
-> also opt in. An unsafe path owns alignment, validity, provenance, aliasing, lifetime and device requirements. Raw operations are outside @spec and
-> @machine_contract.","ptr(*mut u16,address) reinterprets address bits. addr(local) reads the address held by a pointer or the first byte of a named
-> byte view. No copy or lifetime extension is implied. Raw indexing scales the signed i64 index by element width. Reads zero-extend narrow values. Wr
->ites keep the low bits. Ordinary byte views retain bounds, permission and range checks.","asm(isa,left,right){...} evaluates two i64 inputs in order
-> and returns i64. x86_64 uses rax,rcx and scratch r10,r11. aarch64 uses x0,x1 and scratch x9,x10. riscv64 uses a0,a1 and scratch t0,t1. The first in
->put register holds the result. Raw byte on x86 or word on the other targets bypasses instruction validation. See docs/systems.md.","A bare image is
-> position-independent code with main at offset zero unless @boot(stackTop) supplies the initial aligned stack and calls main. Without @boot the call
->er supplies a valid stack and return address. Use i64, bool, unit results and raw pointers. Recursion needs available stack. Division by zero faults
-> on the CPU. UEFI main takes two i64 values and returns a status word.","An @extern(\"library\",\"symbol\") declaration on hosted x86-64 adds a load
->-time import. Only unsafe code can call it. Use a fixed prototype, a trusted library basename and its exact exported name. ABI-only i32 and u32 para
->meters pass the low 32 bits of an i64. Signed results sign-extend, unsigned results zero-extend.","Use addr(name) inside @unsafe to pass an @callbac
->k function to a native API. Callbacks use integer and pointer operations, other callbacks and compatible imports. They cannot use hosted services. K
->eep all referenced storage live through the final return and synchronize concurrent access. These declarations exclude timed and device builds. See
-> docs/foreign.md."],"spans":{"offset":"zero-based physical UTF-8 byte offset","line":"one-based","column":"one-based UTF-8 byte column, initial BOM
-> excluded","span":"[start,end) physical UTF-8 bytes","origin":"Mapped file IDs are positive. Original [start,end) byte offsets use independent nonne
->gative i64 values. Runtime locations print file+1000:start:end.","fileIndex":"one-based for multiple files","argIndex":"one-based, null outside argu
->ments","types":"S305 expected and actual are type strings","arity":"S307 expected and actual are counts","message":"Source errors include a contextu
->al message or the one from explain. Hints are optional. Sources stay unchanged.","missingReturn":"S309 includes the function name in symbol and span
->. expected is the result type. insertAt is the UTF-8 byte offset of the closing brace in the same file.","suggestions":"S303/S306 and unknown named
-> fields on a known struct (S329) return distinct {name,distance,compatible} suggestions. Single edits include adjacent swaps. Order by expected resu
->lt type then ASCII. Function suggestions use the declared result type even when a body has an error. Compatibility is null for unresolved or unknown
-> types. Multiple candidates are ambiguous. auto_fix is always false.","recovery":"check and check-many with --json --fix-suggestions report up to 16
-> errors. Recover after an independent semicolon-delimited outer statement or move to another body. Lexing and header errors stop recovery. complete:
->false on failure. No writes.","inspect":"Function, body and call spans use physical UTF-8 byte offsets. The unsafe flag is true for each @unsafe dec
->laration and absent otherwise. Functions have zero-based indices with main at 0. Names, module, optional id and intent, declared signatures, fields,
-> resolved call sites and selected image or object offsets come from a complete check.","lifetimes":"machine.lifetimes reports static loop counts for
-> text release, potentially retaining text writes and local owner release. It has no runtime memory readings.","ir":"machine.ir reports per-function
-> analysis and actual scheduling decisions. See docs/backend.md for counters, scope and flags. Unscheduled operations keep ordinary checks."},"limits
->":{"sourceBytes":9223372036854775806,"sourceFiles":4194305,"tokensIncludingEOF":null,"functions":174763,"arguments":null,"activeSlots":null,"identif
->ierBytes":128,"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":null,"computedArrayWordsPerFrame":4480,"expressionDepth":6
->4,"blockDepth":48,"bodyBytes":131072,"codeBytes":1073741824,"linkedImageBytes":2147483648,"textBytes":4294967295,"textArenaBytes":null,"commandLineA
->rgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,"fields":16,"vectorElements":null,"mapEntries":null,"collectionArenaBytes":null,"constan
->ts":null,"recordArrayPayloadWords":2048},"cli":{"both":["--version","--help","spec --json","capabilities --json","context --budget N","stdlib --json
->","examples --compact","explain array","explain S305","check FILE [--json [--fix-suggestions]] [--target TARGET]","check --export FILE [--json] [--t
->arget linux-x64|windows-x64]","check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]","build [--jobs N] FILE -o NEW [--timed] [--target
-> TARGET] [--incremental FILE]","build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]","object|header|proof FILE -o
-> NEW [--target linux-x64|windows-x64]","ir-pack|ir-dump FILE -o NEW","rebuild -o NEW [--target OS] [--incremental FILE]","rebuild-seed -o NEW [--tar
->get OS]","rebuild-history -o NEW.exe","inspect FILE ... [--symbols] [--json] [--target linux-x64|windows-x64]","query FILE ... --function NAME|@ID",
->"extract FILE ... --function NAME|@ID"],"windowsOnly":["run FILE [i64 ...]","run-text FILE [TEXT ...]","test FILE ..."],"notes":["Windows output use
->s .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Both hosts assemble their own platform sources.","For b
->uild, build-many and rebuild, append --incremental FILE last to use a private snapshot. Store it in a trusted directory, separate from every input a
->nd output. See docs/incremental.md.","On Linux and Windows x64, build and build-many accept --jobs N immediately after the command. N limits indepen
->dent workers and defaults to 1. See docs/parallel.md for serial phases and output filesystem requirements.","--timed executes a silent warmup then a
-> measured invocation. The final output line is ticks and ticks per second.","context budgets are conservative UTF-8 byte ceilings from 32 to 1000000
->. They are not observed GPT token counts.","Put --target last on inspect. With main, offsets refer to the selected executable and default to the hos
->t. Without main, exports use ELF64 (linux-x64, default) or COFF (windows-x64). The top-level format and abi identify the object. For each export, ma
->chine.offsetBasis is object and machine.leaf covers the verified body. COFF adds machine.entryOffset and machine.adapterBytes for the public adapter
->. Private functions have null body, leaf and proof in an object. reservedWords and finalReserved count the emitted frame extension in words. validat
->ionPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals frameLimit minus
-> validationPeak.","query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact
-> declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.","
->Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export.
-> build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed
-> arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build,
-> object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.","OS is windows-x64 or linux-x64. TAR
->GET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do no
->t support --timed, GIR input, or contracted symbols."]},"intrinsics":["assert(bool)->unit","print(i64|bool|str)->unit","min(i64,i64)->i64","max(i64,
->i64)->i64","byte_len(str)->i64","codepoint_count(str)->i64","codepoint_at(str,i64)->i64","array_len([T;N])->i64","array_replace([T;N],i64,T)->[T;N]"
->,"array_sum([i64;N])->i64","array_contains([S;N],S)->bool","array_find([S;N],S)->i64","stdin_text()->str","str_concat(str,str)->str","str_slice(str,
->i64,i64)->str","int_text(i64)->str","char_text(i64)->str","arg_count()->i64","arg_text(i64)->str","read_file(str)->str","write_file_new(str,str)->bo
->ol","read_line()->str","has_sse2()->bool","has_sse41()->bool","has_avx2()->bool","append(builder,str)->unit","append_join(builder,str,str)->unit","f
->inish(builder)->str","str_join(str,str...)->str","write(str)->unit","Ok(i64)->Result","Err(str)->Result","is_ok(Result)->bool","value_or(Result,i64)
->->i64","error_or(Result,str)->str","vec_len(vec)->i64","vec_pop(vec)->T","vec_push(vec,T)->unit","vec_clear(vec)->unit","map_len(map)->i64","map_get
->_or(map,K,T)->T","map_has(map,K)->bool","map_clear(map)->unit","to_f64(i64)->f64","trunc_i64(f64)->i64","f64_bits(f64)->i64","f64_from_bits(i64)->f6
->4","sqrt_f64(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64","array_len([]mut u8)->i64","read_bytes(str)->[]mut u
->8","write_bytes_new(str,[]u8)->bool","stdin_bytes()->[]mut u8","write_bytes([]u8)->unit","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i64,i
->64)->[]mut u8","bytes_text([]u8)->str","eprint(i64|bool|str)->unit","exit(i64)->unit (terminal statement)","sizeof(layoutName)->i64","alignof(layout
->Name)->i64","offsetof(layoutName,fieldName)->i64","ptr(pointer,i64)->pointer","addr(pointer|byteView|callback)->i64","asm(isa,i64,i64){operations}->
->i64"],"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Use immutable let bindings and returns with + - * & |
-> ^, unary - or ~, min and max. A standalone exhaustive scalar @spec also permits if, else if, else and early returns. Use one signed i64 comparison
-> per condition. Each braced arm must contain a return. Every path through the function must return. Check all arms, including those outside the inpu
->t ranges. Other scalar profiles require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavai
->lable. Both application and external entry points use the same checked bytes.","scalarSpec":"Use positional variables x0, x1 and x2. Declare inclusi
->ve i64 ranges once in @spec before result. A resource-only declaration can put ranges in @machine_contract. For example, @spec { range0: -8 8 result
->: max(x0,0) } needs no machine annotation. Exhaustive checking allows at most 65536 tuples. For integer add, sub and mul, put proof: poly between th
->e ranges and result to check the entire box using a degree grid of at most 65536 points. The reference must have safe signed interval bounds. Scalar
-> literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register oper
->ations, including paired signed comparisons and conditional moves.","expressionKernels":"One module can include scalar functions, ordinary callers,
-> register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes a
->nd use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.","mapO
->perations":"Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped k
->ernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot
-> be resolved without spilling reports S325.","arithmeticSpec":"Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }.
-> A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the
-> formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total m
->odule work. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object, header and proof default to ELF64 System V AMD64. Use --target
-> windows-x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signature, contract and leaf bytes. Regenerate he
->aders and objects together and recompile every caller. Generated headers bind C and C++ function names without macros. Native MSVC and range-checked
-> debug calls use inline wrappers per translation unit. Use portable C identifiers outside the names of the included standard headers. Windows export
->s also reject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset. The adapter at entryOffset has its own s
->tructural checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns t
->he storage. See docs/memory.md and docs/kernel-abi.md.","scope":"proof covers the entire exported symbol through RET, including in-place guards, bod
->y and tails. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover call
->er loops.","sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only init
->ialized registers may be read.","u32":"Application leaves truncate two i64 parameters. Exports use two explicit u32 inputs. Both take EDI and ESI an
->d return EAX. sub_sat(a,b) saturates to zero.","registers":"Register leaves use asm u16x8, asm u32 or machine x86_64 without memory or branches. Exp
->orted asm bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are checked and re-encoded.","operations":["ps
->ubusw","paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw","movdqa","psrlw","psraw","psllw"],"expressions":["sub_sat","add_sat","sub_wr
->ap","add_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words","sar_words","shl_words"],"constraints":["target","max_bytes","max_sta
->ck","max_branches","allow_heap","allow_calls","allow_spill","require_simd","max_instructions"],"lowering":"In applications, acyclic calls to validat
->ed SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers.
-> Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.","immediate":"Word kernels use literal shift cou
->nts (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits. @spec formulas r
->eject shifts (S357), including shl, sar, shr and kernel operations. Contracted scalar bodies reject <<, >> and >>> (S350). For x << 1 use mul(x0,2)
-> with x * 2 only if doubling fits i64 across the full declared range. Division truncates toward zero and cannot generally replace a right shift.","v
->erification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_instructions, max_stack a
->nd max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocatio
->ns, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The instruction limit is optional.
-> require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and
-> at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significan
->t first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_
->sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-
->bit signed intermediates (nonnegative for rgba8). Division truncates toward zero.","systems":{"bare-x64":"x86-64 System V, six word arguments","bare
->-arm64":"AArch64 AAPCS64, eight word arguments","bare-rv64":"RV64IM integer calling convention, eight word arguments","uefi-x64":"PE32+ EFI applicat
->ion, Microsoft x64, four word arguments","scope":"Only hosted x86-64 supports the full language, ordinary runtime services and proof exports. No OS,
-> language runtime or foreign dependencies are added to device targets."},"nativeCalls":{"targets":["linux-x64","windows-x64"],"from":"@unsafe, @call
->back","arguments":"Fixed signatures, one word per argument. System V AMD64 on Linux, Microsoft x64 on Windows. No aggregate, vector or variadic call
->s.","callbacks":"addr(name) takes a non-capturing native callback address. Integer and pointer ABI only. Native code owns lifetime, stack space and
-> synchronization.","scope":"Only @extern declarations create a loader dependency. The compiler and applications without imports keep the independent
-> OS runtime. These functions have no decoded proof."}},"unsupported":["OS sandbox","WASM","escaping loans, owner copies, nested owners and overlappi
->ng mutable owner arguments","map deletion","hosted ARM64 and RISC-V","automatic raw pointer safety","device runtime services","variadic and aggregat
->e foreign calls","hosted services inside native callbacks"],"examples":[{"source":"fn main()->i64{return 42;}","output":"42"},{"source":"fn main(n:i
->64)->i64{var s:i64=0;for i in 0..n{s=s+i;}return s;}","args":["5"],"output":"10"},{"source":"fn main()->unit{print(codepoint_count(\"\uacb0\"));}","
->output":"1"},{"source":"fn main()->i64{let x:[i64;2]=[4,7];return array_replace(x,1,9)[1];}","output":"9"},{"source":"fn main()->unit{print(str_conc
->at(\"input=\",stdin_text()));}","stdin":"hello","output":"input=hello"},{"source":"fn main(a:str,b:str)->i64{return codepoint_count(a)+byte_len(b);}
->","args":["\uc11c\uc6b8","\uacb0"],"output":"5"},{"source":"fn main()->unit{print(arg_text(1));}","args":["one","two"],"output":"two"},{"source":"fn
-> main()->unit{builder b;append(b,\"a\");append_join(b,\",\",\"b\");write(finish(b));}","output":"a,b"},{"source":"struct P{x:i64,y:i64} fn main()->i
->64{let p=P(3,4);return p.x+p.y;}","output":"7"},{"source":"struct Header @layout(16,8){tag:u8,length:u32,next:i64} const L=offsetof(Header,length);
-> fn main()->i64{return L;}","output":"4"},{"source":"fn main()->i64{let r=Ok(42);return value_or(r,0);}","output":"42"},{"source":"fn main()->i64{va
->r a=[1,2];let copy=a;a[0]=40;return a[0]+copy[1];}","output":"42"},{"source":"fn main()->i64{return inc(41);}fn inc(n:i64)->i64{return n+1;}","outpu
->t":"42"},{"source":"fn add(a:i64,b:i64)->i64{return a+b;}\nfn main()->i64{return add(17,25);}","output":"42"},{"source":"fn main()->i64{var a=[21];a
->[0]=a[0]*2;return a[0];}","output":"42"},{"source":"fn main()->i64{vec v:i64;vec_push(v,21);v[0]=42;return vec_pop(v);}","output":"42"},{"source":"f
->n main()->i64{map m:i64,i64;m[-1]=42;return map_get_or(m,-1,0);}","output":"42"},{"source":"fn main()->i64{return (5 << 3) | 2;}","output":"42"},{"s
->ource":"const MASK=255; fn main()->i64{return 298&MASK;}","output":"42"},{"source":"fn main()->i64{vec v:str;vec_push(v,\"\uacb0\");map m:str,i64;le
->t k=v[0];m[k]=map_get_or(m,k,0)+42;return m[\"\uacb0\"];}","output":"42"},{"source":"struct Row{x:i64}\nfn main()->i64{var v=[Row(1);2];v[1].x=v[1].
->x+41;return v[1].x;}","output":"42"},{"source":"fn main()->i64{return trunc_i64(sqrt_f64(1764.0));}","output":"42"},{"source":"fn main()->i64{var x=
->[0.5,1.5];x[0]=x[0]*5.0;return trunc_i64(array_sum(x));}","output":"4"},{"source":"@spec { range0: 0 31 range1: 0 31 range2: 0 63 result: add(mul(x0
->, x1), x2) }\n@machine_contract {\n    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64
-> {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()->i64 {\n    return affine(12, 3, 5);\n}","output":"41"},{"source":
->"@unsafe fn main()->i64{let b=bytes(8);let p=ptr(*mut u16,addr(b));p[1]=42;return p[1];}","output":"42"}],"exportGrammar":["contracts = spec,[contra
->ct] | contract ;","export = contracts,\"fn\",name,\"(\",[exportParam,{\",\",exportParam}],\")\",\"->\",exportType,\"{\",(mapKernel | kernel | bytesK
->ernel | scalarBody),\"}\" ;","exportParam = name,\":\",exportType ;","exportType = \"i64\" | \"u32\" | \"u16x8\" | \"[\",\"i64\",\";\",\"8\",\"]\" |
-> \"*\",\"mut\",\"u8\" | \"usize\" | \"i32\" ;","scalarBody = {scalarLet},(\"return\",scalarExpr,terminator | scalarIf,[scalarBody]) ;","scalarLet =
-> \"let\",name,[\":\",\"i64\"],\"=\",scalarExpr,terminator ;","scalarIf = \"if\",scalarTest,\"{\",scalarBody,\"}\",[\"else\",(scalarIf | \"{\",scalar
->Body,\"}\")] ;","scalarTest = scalarExpr,(\"==\" | \"!=\" | \"<\" | \"<=\" | \">\" | \">=\"),scalarExpr | \"(\",scalarTest,\")\" ;","scalarExpr = sc
->alarOperand,{(\"+\" | \"-\" | \"*\" | \"&\" | \"|\" | \"^\"),scalarOperand} ;","scalarOperand = {\"-\" | \"~\"},(name | uint | layoutQuery | \"(\",s
->calarExpr,\")\" | (\"min\" | \"max\"),\"(\",scalarExpr,\",\",scalarExpr,\")\") ;","mapKernel = \"kernel\",layout,\"{\",{\"let\",name,[\":\",layout],
->\"=\",expr,\";\"},\"return\",expr,\";\",\"}\" ;","layout = \"u8\" | \"u8x2\" | \"u8x4\" | \"u16\" | \"u16x2\" | \"u16x4\" | \"i16\" | \"i16x2\" | \"
->i16x4\" ;","bytesKernel = \"asm\",\"bytes\",\"{\",[\"init\",\"{\",{instruction},\"}\"],\"loop\",uint,\"{\",{byteOp},\"}\",{\"loop\",uint,\"{\",{byte
->Op},\"}\"},\"ret\",\";\",\"}\" ;","byteOp = instruction | \"ld\",width,name,\",\",name,\",\",uint,\";\" | \"st\",width,name,\",\",uint,\",\",name,\"
->;\" ;","width = \"u8\" | \"u16\" | \"u32\" | \"v128\" ;","spec = \"@spec\",\"{\",({inputRange},[\"proof\",\":\",\"poly\"],\"result\",\":\",formula |
-> \"layout\",\":\",laneSpec),\"}\" ;","laneSpec = layout,[\"budget\",\":\",(\"8\" | \"16\" | \"24\")],(\"each\",\":\",formula | \"lanes\",\":\",\"[\"
->,formula,{\",\",formula},\"]\") | \"rgba8\",\"rgb\",\":\",formula,\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" |
-> \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound | (\"add\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\"
-> | \"bor\" | \"bxor\"),\"(\",formula,\",\",formula,\")\" ;"]}
+>{"name":"Gyeol","version":"0.2.0-preview.41.5-dev","schema":1,"targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"
+>types":["i64","f64","bool","str","[i64;N]","[f64;N]","[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result on
+>ly)","vec (local owner of T)","map (local owner of K to T)","vec[T], map[K,T] (owning results, fields and fresh bindings)","[]u8 (read-only byte vie
+>w)","[]mut u8 (mutable byte view)","vec[T], map[K,T], builder (borrow parameters, optional mut)","*T (raw read)","*mut T (raw read and write)"],"gra
+>mmar":["program = sourceUnit, {sourceUnit} ;","function = [identity], [intent], (ordinaryFunction | foreignDeclaration | callbackFunction) ;","ordin
+>aryFunction = [boot], (\"@unsafe\",plainFunction | [\"@tailrec\"],(plainFunction | export)) ;","plainFunction = \"fn\",name,\"(\",[param,{\",\",para
+>m}],\")\",\"->\",result,functionBody ;","foreignDeclaration = \"@extern\",\"(\",string,\",\",string,\")\",\"fn\",name,\"(\",[abiParam,{\",\",abiPara
+>m}],\")\",\"->\",(abiType | \"unit\"),\";\" ;","abiParam = name,\":\",abiType ;","abiType = \"i64\" | \"i32\" | \"u32\" | \"f64\" | pointer ;","call
+>backFunction = \"@callback\",\"fn\",name,\"(\",[callbackParam,{\",\",callbackParam}],\")\",\"->\",(\"i64\" | pointer | \"unit\"),block ;","callbackP
+>aram = name,\":\",(\"i64\" | pointer) ;","param = name,\":\",(type | borrow) ;","type = scalar | \"[\", (scalar | structName), \";\", uint, \"]\" |
+> structName | \"Result\" | byteView | pointer ;","ownerType = \"vec\",\"[\",type,\"]\" | \"map\",\"[\",(\"i64\" | \"str\"),\",\",type,\"]\" ;","resu
+>lt = type | ownerType | \"unit\" ;","block = \"{\", {stmt}, \"}\" ;","stmt = \"builder\",name,terminator | \"vec\",name,\":\",type,terminator | \"ma
+>p\",name,\":\",(\"i64\" | \"str\"),\",\",type,terminator | binding | update | invocation,terminator | \"return\",[expr],terminator | (\"continue\" |
+> \"break\"),terminator | conditional | \"while\",expr,block | \"for\",name,\"in\",expr,\"..\",expr,block ;","binding = (\"let\" | \"var\"),name,[\":
+>\",(type | ownerType)],\"=\",expr,terminator ;","update = (name,[\"[\",expr,\"]\"] | memberIndex),[\".\",name],\"=\",expr,terminator ;","memberIndex
+> = name,\".\",name,\"[\",expr,\"]\" ;","expr = operand, { binop, operand } ;","operand = { \"!\" | \"-\" | \"~\" }, primary, [ (\"[\",expr,\"]\",[\"
+>.\",name]) | (\".\",name) ] ;","primary = memberIndex | name | uint | decimal | character | string | \"true\" | \"false\" | pointerCast | inlineAsse
+>mbly | layoutQuery | invocation | array | \"(\",expr,\")\" ;","invocation = [moduleName,\".\"], name, \"(\", [expr,{\",\",expr}], \")\" ;","array =
+> \"[\", [expr, ({\",\",expr} | \";\",uint)], \"]\" ;","binop = \"||\" | \"&&\" | \"==\" | \"!=\" | \"<\" | \">\" | \"<=\" | \">=\" | \"|\" | \"^\" |
+> \"&\" | \"<<\" | \">>\" | \">>>\" | \"+\" | \"-\" | \"*\" | \"/\" | \"%\" ;","contract = \"@machine_contract\",\"{\",field,{field},\"}\" ;","field
+> = limitField | inputRange ;","limitField = name,\":\",(uint | name | \"true\" | \"false\") ;","inputRange = (\"range0\" | \"range1\" | \"range2\" |
+> \"range3\"),\":\",bound,bound ;","kernel = \"kernel\", (\"u16x8\",\"{\",{\"let\",name,[\":\",\"u16x8\"],\"=\",expr,\";\"},\"return\",expr,\";\",\"}
+>\" | \"u32\",\"{\",\"return\",expr,\";\",\"}\") | \"asm\",lane,\"{\",{instruction},\"ret\",\";\",\"}\" | \"machine\",\"x86_64\",\"{\",{hexbyte},\"C3
+>\",\"}\" ;","lane = \"u16x8\" | \"u32\" ;","instruction = name,name,\",\",(name | uint),\";\" ;","name = asciiLetterOrUnderscore, {asciiLetterOrUnde
+>rscore | digit} ;","digits = digit,{digit} ;","uint = digits | \"0x\",hexDigit,{hexDigit} ;","hexbyte = hexDigit,hexDigit ;","string = doubleQuote,{
+>utf8ScalarOrEscape},doubleQuote ;","scalar = \"i64\" | \"f64\" | \"bool\" | \"str\" ;","struct = \"struct\",structName,(\"{\",member,{\",\",member},
+>\"}\" | \"@layout\",[\"(\",uint,\",\",uint,\")\"],\"{\",storageField,{\",\",storageField},\"}\") ;","structName = name ;","member = name,\":\",(scal
+>ar,[\"@offset\",\"(\",uint,\")\"] | ownerType) ;","storageField = name,\":\",storageType,[\"@offset\",\"(\",uint,\")\"] ;","storageType = \"u8\" | \
+>"u16\" | \"u32\" | \"i64\" ;","layoutQuery = (\"sizeof\" | \"alignof\"),\"(\",structName,\")\" | \"offsetof\",\"(\",structName,\",\",name,\")\" ;","
+>sourceUnit = [\"module\",moduleName,\";\"], {\"import\",moduleName,\";\"}, {constant | struct | function} ;","moduleName = name ;","identity = \"@id
+>(\", doubleQuote, stableName, doubleQuote, \")\" ;","intent = \"@intent(\", doubleQuote, intentText, doubleQuote, \")\" ;","stableName = idCharacter
+>, {idCharacter} ;","idCharacter = asciiLetterOrUnderscore | digit | \"-\" | \".\" ;","intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBa
+>ckslash ;","functionBody = block | \"{\",kernel,\"}\" ;","terminator = \";\" ;","constant = \"const\",name,(\"=\", ([\"-\"],(uint | decimal) | chara
+>cter | integerTable | layoutQuery) | \":\", \"[\", \"]\", \"u8\", \"=\", integerTable),\";\" ;","integerTable = \"[\",[integerEntry,{\",\",integerEn
+>try}],\"]\" ;","integerEntry = [\"-\"],uint | character ;","conditional = \"if\",expr,block,{\"else\",\"if\",expr,block},[\"else\",block] ;","charac
+>ter = singleQuote, utf8ScalarOrCharacterEscape, singleQuote ;","decimal = digits, (\".\",digits,[exponent] | exponent) ;","exponent = (\"e\" | \"E\"
+>), [\"+\" | \"-\"], digits ;","byteView = \"[\",\"]\",[\"mut\"],\"u8\" ;","bound = [\"-\"],uint ;","borrow = [\"mut\"], (\"builder\" | ownerType) ;"
+>,"boot = \"@boot\",\"(\",uint,\")\" ;","pointer = \"*\",[\"mut\"],storageType ;","pointerCast = \"ptr\",\"(\",pointer,\",\",expr,\")\" ;","inlineAss
+>embly = \"asm\",\"(\",isa,\",\",expr,\",\",expr,\")\",\"{\",operation,{operation},\"}\" ;","isa = \"x86_64\" | \"aarch64\" | \"riscv64\" ;","operati
+>on = (\"nop\" | \"pause\" | \"dmb\" | \"fence\" | (\"byte\" | \"word\"),uint | \"bswap\",name | \"mov\",name,name | (\"add\" | \"sub\" | \"mul\" | \
+>"and\" | \"or\" | \"xor\"),name,name,[name]),\";\" ;"],"precedenceLowToHigh":["||","&&","== !=","< <= > >=","|","^","&","<< >> >>>","+ -","* / %","u
+>nary ! - ~","index"],"semantics":["Use UTF-8, optional initial BOM, ASCII identifiers, // comments. Strings support \\\\, \\\", \\n, \\r, \\t, \\0.
+> No Unicode normalization.","On a hosted target, exactly one main takes 0..4 i64 arguments or 1..4 str arguments. A nullary main that uses arg_count
+> or arg_text accepts up to 64 UTF-8 arguments. Return i64 for automatic decimal output, or unit for explicit print. A value path must return or exit
+>. eprint writes a line to standard error. The exit(status) statement ends the process with 0..255 and no automatic output. Other status values raise
+> R026. Timed builds reject exit (S326).","Parameters and let bindings are immutable. Use var for assignment. An initializer determines the local typ
+>e. A type annotation checks a required type or restricts a mutable view to read-only access. Conditions require bool. && and || short-circuit. Argum
+>ents evaluate once from left to right.","i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises
+> R001. No implicit bool/int conversion.","Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shi
+>ft counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.","Ranges
+> ascend and exclude the upper bound. Both bounds evaluate once. The induction variable is immutable. An if can have any number of else if arms and a
+>n optional final else. Test conditions once in order until the first true one. Each arm has its own braced scope.","UTF-8 byte counts differ from Un
+>icode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream. byt
+>es_text(view) copies the exact view into a UTF-8 str, preserving embedded zeroes and rejecting malformed input with R013.","Arrays hold N values of
+> one scalar or scalar-only nominal struct type and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop wi
+>th R007. A mutable local supports xs[i]=v with the same checks and private value semantics.","A statement assert(false) raises R008 even if a progra
+>m declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.","check-many and build-many only read explicitl
+>y listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f(). Unnamed files share the entry namespac
+>e. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.","File APIs accept ordinary relative paths below
+> the working directory, with / or backslash separators. Existing directories and leading dots are allowed. Reject absolute paths, empty components,
+> parent traversal, device names, and links during lookup. read_file checks UTF-8. read_bytes returns raw mutable bytes. write_file_new and write_byt
+>es_new never overwrite and return false on a name collision. Invalid paths raise R018 and failed operations R019. This is not an OS sandbox.","read_
+>line includes LF when present and returns an empty str at EOF. stdin_bytes reads remaining redirected input into mutable bytes and returns an empty
+> view after EOF. Mixing read_line, stdin_text and stdin_bytes raises R021. write_bytes sends the exact view to stdout without adding a newline. Time
+>d builds reject these byte stream calls, read_line, write_file_new and write_bytes_new.","has_sse2, has_sse41 and has_avx2 return runtime hardware f
+>lags. Branch explicitly to select an implementation. AVX2 also requires OSXSAVE and enabled XMM/YMM state.","Declare builder b; inside a function. a
+>ppend(b,text) and append_join(b,separator,text) copy bytes into a geometric buffer. finish(b) returns an independent immutable str. A helper may bor
+>row the builder for the duration of a call. Copying, indexing or returning it is invalid. str_join(sep,...) uses one temporary builder. write(text)
+> emits UTF-8 without a line ending.","The optimizer tracks resolved string assignments in for loops. It can append to one private builder when every
+> read of that outer variable is the prefix of str_concat for a matching write and no other use observes it. Other uses, including aliases taken insi
+>de the loop, keep immutable snapshots. Text storage grows in stable OS mappings. The two unsigned 32-bit lengths in a str allow up to 4294967295 UTF
+>-8 bytes in a result (R012). Storage exhaustion raises R014.","Ordinary parameters and locals share the frame and code budgets. main and machine ker
+>nels keep a four-register ABI. Recursive call graphs and paths over 256 frames use the checked stack floor. R004 stops a call before it crosses the
+> limit.","A signed 64-bit one-based EOF allows up to 9223372036854775806 input bytes, including physical BOMs and one separator per file boundary. O
+>ffsets, lines and byte columns are independent signed 64-bit values. A source needs contiguous address space. Token and line storage grow on demand.
+> Null limits still depend on representations, memory and OS argument size. Native .gy symbol tables have 174763 function slots including the entry s
+>lot, and 4194305 file slots. Final code and unwind storage may fill first.","For ordinary .gy functions, limits.bodyBytes includes entry and return
+> code and excludes alignment between functions. The Preview 37 layout covers up to 4 MiB of code with every function at most 64 KiB. Larger images g
+>row on demand up to 1 GiB of code and 128 KiB per function. Code, data, constants and alignment share a 2 GiB address span. Verified kernel leaves r
+>etain a separate 64 KiB ceiling and all declared resource limits.","By-value arrays hold up to 2048 elements. Aggregate storage, spilled locals and
+> wide call arguments share 4480 words per activation. String literals and constant tables share a paged read-only image within signed x86-64 displac
+>ement reach. Identical decoded literals share their record.","Declare struct Point{x:i64,y:i64}. Point(2,3) constructs a value in declaration order.
+> Read p.x and use var for field writes. A checked collection element or mutable fixed array element supports field writes. Nominal types never conve
+>rt implicitly.","Each scalar-only struct owns a length word followed by 1..16 payload words. Scalar fields occupy eight bytes. @offset(N) chooses a
+> distinct payload-relative byte offset divisible by eight from 0 to 120. Default offset is declaration index times eight. Padding is zeroed.","Use s
+>truct Header @layout { tag:u8, length:u32, next:i64 } to describe external memory. Its fields share the raw pointer widths (u8, u16, u32, i64). Each
+> starts at the next multiple of its width. @offset(N) may leave a larger aligned gap. Round the size up to the widest field. The optional @layout(16
+>,8) checks the resulting size and alignment in bytes. The size must fit positive i64.","Layout declarations have no length word, constructors or val
+>ue instances. They share the struct and field limits. sizeof(Header), alignof(Header) and offsetof(Header,length) give compile-time i64 byte counts
+> (16, 8 and 4 here), also as const initializers. inspect reports payloadBytes, alignmentBytes and field offsetBytes. Raw pointer use still requires
+> @unsafe.","Result holds either Ok(i64) or Err(str). Check is_ok(r) and read value_or(r,defaultNumber) or error_or(r,defaultText). Fallbacks evaluat
+>e eagerly. There is no unchecked payload access.","An optional @id(\"unique.name\") before fn remains stable across renames and moves. Follow it wit
+>h optional @intent(\"description\"). IDs are 1..128 ASCII identifier, dot or hyphen bytes. Intents are one-line UTF-8, 1..2048 bytes without control
+> characters, quotes or backslashes. Neither enters the executable string pool.","str_slice keeps 256 small cursor slots separate from eight random-a
+>ccess index pages. Short moves up to 16 scalars in either direction use the resident cursor. Larger jumps use checkpoints every eight scalars. Evict
+>ion can cause rescanning. A direct byte_len(str_slice(...)) or codepoint_count(str_slice(...)) checks the same range without materializing a tempora
+>ry. Other slices are immutable values.","Give each parameter its own type. Every function declares its result, including ->unit (S333). Use a braced
+> body and an explicit return for each value path. A unit function may fall through. Forward references and cycles use declared signatures.","Termina
+>te each simple statement with a semicolon. Newlines are whitespace. A block ends at its closing brace. List separators occur only between items.","x
+>s[i] = v is supported on var arrays. Evaluate the index then the value exactly once, check unsigned bounds, and update the private snapshot. The ord
+>ering and R007 trap match array_replace. Parameters and let bindings remain immutable.","Write fn add(a:i64,b:i64)->i64{return a+b;}. Contracted fun
+>ctions have the same signature and block rules. Use kernel for an expression kernel, asm for instructions and machine for a checked byte sequence.",
+>"Use = for updates. For an index with effects, bind it first. In let k=f(); a[k]=a[k]+g(); the old value is read before calling g(). A failed read p
+>revents the call. The final store checks the index again.","Declare vec v:T or map m:K,T inside a block. K is i64 or str. T can be i64, f64, bool, s
+>tr, fixed array, scalar-only struct or Result. Byte views cannot be elements. Use vec v:str and map counts:str,i64 for UTF-8 word counts. Keys compa
+>re exact bytes including embedded NUL. Parameters vec[T], map[K,T] and builder borrow a direct name or collection member until the call returns. Pre
+>fix a parameter type with mut to write. Multiple readers may share one owner. A writer must be its only borrower in the call. Arguments finish evalu
+>ating before callee borrows begin. Retrieved values are independent snapshots.","Ordinary hosted functions can return a private vec[T], map[K,T], ow
+>ning record or direct collection member. A fresh collection result initializes a writable owner. Match the key and element types exactly. Owners can
+>not be copied or rebound. Borrowed parameters cannot escape.","Construct a record containing vec[T] or map[K,T] fields directly in a binding or retu
+>rn. Fields store five-word descriptors inline. Move each local once in its declaring block or in a returning constructor. Use var to mutate or lend
+> a member for writing. Distinct members have independent loans. An owning record cannot use @offset or be a parameter, array element or collection e
+>lement.","Use vec_push(v,x) to append. Read v[i] or m[k] and write v[i]=x or m[k]=x. For a missing-key default, write m[k]=map_get_or(m,k,0)+delta.
+> The fallback is evaluated eagerly. Ordinary stores check after evaluating their operands. Out-of-range vector indices and empty pops trap R007. Mis
+>sing map reads trap R024.","Byte buffers and collections grow in separate, stable OS mappings. A call or proven temporary scope can rewind either cu
+>rsor independently. Vectors and maps double from 8 slots. Clear keeps capacity. String keys are copied on insertion. Text values retain their own li
+>fetime. Capacity arithmetic overflow traps R022. Invalid allocation sizes or unavailable storage trap R023. A timed second call starts with fresh cu
+>rsors.","An unbound _ on the left of _ = expr evaluates the value once and discards it. All effects and traps remain. A declared _ still names its b
+>inding.","Use the 0x prefix for hexadecimal integers. The same signed i64 limits apply as for decimal integers. Exponents, floating literals and com
+>mand line arguments stay decimal.","File-scope const accepts a signed i64, f64, character or a table of integer and character literals. const T = [4
+>2,-1]; stores i64 values. const LUT: []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its pa
+>yload to eight bytes. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward references an
+>d local shadowing are allowed.","Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [
+>Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A fiel
+>d store first checks its target. Recheck the target if the right side may move or remove it. A stable index or key can reuse one check or probe with
+>in a statement.","The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage
+> are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves i
+>ts backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.","Single quotes denote one Unicode scalar
+> as i64. Character escapes include \\', \\\", \\\\, \\n, \\r, \\t and \\0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No
+> implicit case folding or normalization.","Use @tailrec before fn for checked direct self calls. Return i64 or bool. Parameters can be i64, bool, st
+>r, []u8, vec[T], map[K,T] or builder. On a self call, forward each shared borrow in its original position by name. Include a base return. Every self
+> call must return directly (S340). Arguments evaluate once from left to right before simultaneous rebinding. This does not guarantee termination. Ot
+>her recursion retains the stack guard.","f64 uses nearest-even binary64 with gradual underflow and IEEE operations + - * / and sqrt_f64. Use 2.0 or
+> 2e0. No implicit integer conversion. Infinity or NaN can result from arithmetic, including division by zero. NaN compares unequal even to itself. A
+>ll ordered comparisons involving NaN are false. Literal overflow gives S110.","to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps
+> overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print
+>(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.","For fixed arrays, T is one scalar or scalar-only nominal struc
+>t and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_su
+>m adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.","Place @spec before an optional
+> @machine_contract. Separate fields with whitespace. Put each scalar range in @spec before result. Use @machine_contract alone for resource checks w
+>ithout a formula. The verifier decodes the entire exported symbol. Any failed or unavailable proof rejects all artifacts.","bytes(n) creates zero-fi
+>lled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. E
+>mpty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24
+> bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023.","GIR1 sizes its block, instruction, value and argument
+> tables from the input. Extra arguments use checked stack space. Compiled image offsets, host command lines, register allocation and stack space sti
+>ll constrain programs. See docs/target-v1.md. The frontend uses check_u8 for byte stores. A value outside 0..255 traps with R007 when reached. Expli
+>cit GIR1 to_u8 keeps the low byte.","Ordinary callers may invoke signed scalar contracts and byte kernels directly. A mutable byte view and a checke
+>d byte count supply the kernel arguments. R008 guards each scalar input whose containment in its declared range has not been established. Proof and
+> byte limits cover the exported symbol only. The external C ABI relies on its caller and offers a debug header.","Raw pointers, inline assembly and
+> calls to @unsafe functions require an @unsafe function. A checked signature cannot also opt in. An unsafe path owns alignment, validity, provenance
+>, aliasing, lifetime and device requirements. Raw operations are outside @spec and @machine_contract.","ptr(*mut u16,address) reinterprets address b
+>its. addr(local) reads the address held by a pointer or the first byte of a named byte view. No copy or lifetime extension is implied. Raw indexing
+> scales the signed i64 index by element width. Reads zero-extend narrow values. Writes keep the low bits. Ordinary byte views retain bounds, permiss
+>ion and range checks.","asm(isa,left,right){...} evaluates two i64 inputs in order and returns i64. x86_64 uses rax,rcx and scratch r10,r11. aarch64
+> uses x0,x1 and scratch x9,x10. riscv64 uses a0,a1 and scratch t0,t1. The first input register holds the result. Raw byte on x86 or word on the othe
+>r targets bypasses instruction validation. See docs/systems.md.","A bare image is position-independent code with main at offset zero unless @boot(st
+>ackTop) supplies the initial aligned stack and calls main. Without @boot the caller supplies a valid stack and return address. Use i64, bool, unit r
+>esults and raw pointers. Recursion needs available stack. Division by zero faults on the CPU. UEFI main takes two i64 values and returns a status wo
+>rd.","An @extern(\"library\",\"symbol\") declaration on hosted x86-64 adds a load-time import. Only unsafe code can call it. Use a fixed prototype,
+> a trusted library basename and its exact exported name. ABI-only i32 and u32 parameters pass the low 32 bits of an i64. Signed results sign-extend,
+> unsigned results zero-extend.","Use addr(name) inside @unsafe to pass an @callback function to a native API. Callbacks use integer and pointer oper
+>ations, other callbacks and compatible imports. They cannot use hosted services. Keep all referenced storage live through the final return and synch
+>ronize concurrent access. These declarations exclude timed and device builds. See docs/foreign.md."],"spans":{"offset":"zero-based physical UTF-8 by
+>te offset","line":"one-based","column":"one-based UTF-8 byte column, initial BOM excluded","span":"[start,end) physical UTF-8 bytes","origin":"Mappe
+>d file IDs are positive. Original [start,end) byte offsets use independent nonnegative i64 values. Runtime locations print file+1000:start:end.","fi
+>leIndex":"one-based for multiple files","argIndex":"one-based, null outside arguments","types":"S305 expected and actual are type strings","arity":"
+>S307 expected and actual are counts","message":"Source errors include a contextual message or the one from explain. Hints are optional. Sources stay
+> unchanged.","missingReturn":"S309 includes the function name in symbol and span. expected is the result type. insertAt is the UTF-8 byte offset of
+> the closing brace in the same file.","suggestions":"S303/S306 and unknown named fields on a known struct (S329) return distinct {name,distance,comp
+>atible} suggestions. Single edits include adjacent swaps. Order by expected result type then ASCII. Function suggestions use the declared result typ
+>e even when a body has an error. Compatibility is null for unresolved or unknown types. Multiple candidates are ambiguous. auto_fix is always false.
+>","recovery":"check and check-many with --json --fix-suggestions report up to 16 errors. Recover after an independent semicolon-delimited outer stat
+>ement or move to another body. Lexing and header errors stop recovery. complete:false on failure. No writes.","inspect":"Function, body and call spa
+>ns use physical UTF-8 byte offsets. The unsafe flag is true for each @unsafe declaration and absent otherwise. Functions have zero-based indices wit
+>h main at 0. Names, module, optional id and intent, declared signatures, fields, resolved call sites and selected image or object offsets come from
+> a complete check.","lifetimes":"machine.lifetimes reports static loop counts for text release, potentially retaining text writes and local owner re
+>lease. It has no runtime memory readings.","ir":"machine.ir reports per-function analysis and actual scheduling decisions. See docs/backend.md for c
+>ounters, scope and flags. Unscheduled operations keep ordinary checks."},"limits":{"sourceBytes":9223372036854775806,"sourceFiles":4194305,"tokensIn
+>cludingEOF":null,"functions":174763,"arguments":null,"activeSlots":null,"identifierBytes":128,"arrayElements":2048,"constantArrayPoolBytes":null,"st
+>ringLiteralPoolBytes":null,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,"bodyBytes":131072,"codeBytes":1073741824,"linkedI
+>mageBytes":2147483648,"textBytes":4294967295,"textArenaBytes":null,"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,"fields"
+>:16,"vectorElements":null,"mapEntries":null,"collectionArenaBytes":null,"constants":null,"recordArrayPayloadWords":2048},"cli":{"both":["--version",
+>"--help","spec --json","capabilities --json","context --budget N","stdlib --json","examples --compact","explain array","explain S305","check FILE [-
+>-json [--fix-suggestions]] [--target TARGET]","check --export FILE [--json] [--target linux-x64|windows-x64]","check --export FILE [--json] --target
+> bare-x64","check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]","build [--jobs N] FILE -o NEW [--timed] [--target TARGET] [--increme
+>ntal FILE]","build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]","object|header|proof FILE -o NEW [--target linu
+>x-x64|windows-x64]","proof FILE -o NEW --target bare-x64","ir-pack|ir-dump FILE -o NEW","rebuild -o NEW [--target OS] [--incremental FILE]","rebuild
+>-seed -o NEW [--target OS]","rebuild-history -o NEW.exe","inspect FILE ... [--symbols] [--json] [--target linux-x64|windows-x64]","query FILE ... --
+>function NAME|@ID","extract FILE ... --function NAME|@ID"],"windowsOnly":["run FILE [i64 ...]","run-text FILE [TEXT ...]","test FILE ..."],"notes":[
+>"Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Both hosts assemble their own platfo
+>rm sources.","For build, build-many and rebuild, append --incremental FILE last to use a private snapshot. Store it in a trusted directory, separate
+> from every input and output. See docs/incremental.md.","On Linux and Windows x64, build and build-many accept --jobs N immediately after the comman
+>d. N limits independent workers and defaults to 1. See docs/parallel.md for serial phases and output filesystem requirements.","--timed executes a s
+>ilent warmup then a measured invocation. The final output line is ticks and ticks per second.","context budgets are conservative UTF-8 byte ceilings
+> from 32 to 1000000. They are not observed GPT token counts.","Put --target last on inspect. With main, offsets refer to the selected executable and
+> default to the host. Without main, exports use ELF64 (linux-x64, default) or COFF (windows-x64). The top-level format and abi identify the object.
+> For each export, machine.offsetBasis is object and machine.leaf covers the verified body. COFF adds machine.entryOffset and machine.adapterBytes fo
+>r the public adapter. Private functions have null body, leaf and proof in an object. reservedWords and finalReserved count the emitted frame extensi
+>on in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equ
+>als frameLimit minus validationPeak.","query returns direct dependencies, direct callers and transitive impact including the selected function. extr
+>act emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors
+> fail with S509.","Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export
+> requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, inclu
+>ding checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings
+>. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.","OS is windows-x6
+>4 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare an
+>d UEFI images do not support --timed, GIR input, or contracted symbols.","Use --target bare-x64 with check, check --export or proof for standalone s
+>calar @spec functions. A successful arithmetic report covers the checked symbols only. This source profile has no build, object or header output.","
+>Run capabilities --json on gyeol-verify for hosted scalar proofs or on gyeol-recheck for scalar-io v1 rows. Both programs are built from public Gyeo
+>l sources. Neither accepts a bare report."]},"intrinsics":["assert(bool)->unit","print(i64|bool|str)->unit","min(i64,i64)->i64","max(i64,i64)->i64",
+>"byte_len(str)->i64","codepoint_count(str)->i64","codepoint_at(str,i64)->i64","array_len([T;N])->i64","array_replace([T;N],i64,T)->[T;N]","array_sum
+>([i64;N])->i64","array_contains([S;N],S)->bool","array_find([S;N],S)->i64","stdin_text()->str","str_concat(str,str)->str","str_slice(str,i64,i64)->s
+>tr","int_text(i64)->str","char_text(i64)->str","arg_count()->i64","arg_text(i64)->str","read_file(str)->str","write_file_new(str,str)->bool","read_l
+>ine()->str","has_sse2()->bool","has_sse41()->bool","has_avx2()->bool","append(builder,str)->unit","append_join(builder,str,str)->unit","finish(build
+>er)->str","str_join(str,str...)->str","write(str)->unit","Ok(i64)->Result","Err(str)->Result","is_ok(Result)->bool","value_or(Result,i64)->i64","err
+>or_or(Result,str)->str","vec_len(vec)->i64","vec_pop(vec)->T","vec_push(vec,T)->unit","vec_clear(vec)->unit","map_len(map)->i64","map_get_or(map,K,T
+>)->T","map_has(map,K)->bool","map_clear(map)->unit","to_f64(i64)->f64","trunc_i64(f64)->i64","f64_bits(f64)->i64","f64_from_bits(i64)->f64","sqrt_f6
+>4(f64)->f64","array_sum([f64;N])->f64","bytes(i64)->[]mut u8","array_len([]u8)->i64","array_len([]mut u8)->i64","read_bytes(str)->[]mut u8","write_b
+>ytes_new(str,[]u8)->bool","stdin_bytes()->[]mut u8","write_bytes([]u8)->unit","byte_slice([]u8,i64,i64)->[]u8","byte_slice([]mut u8,i64,i64)->[]mut
+> u8","bytes_text([]u8)->str","eprint(i64|bool|str)->unit","exit(i64)->unit (terminal statement)","sizeof(layoutName)->i64","alignof(layoutName)->i64
+>","offsetof(layoutName,fieldName)->i64","ptr(pointer,i64)->pointer","addr(pointer|byteView|callback)->i64","asm(isa,i64,i64){operations}->i64"],"mac
+>hine":{"ordinaryFunctions":"Scalar @spec and @machine_contract accept one to four explicit i64 inputs and an i64 result. With four inputs use exhaus
+>tive arithmetic. Polynomial proofs accept at most three inputs. Use immutable let bindings and returns with + - * & | ^, unary - or ~, min and max.
+> A standalone exhaustive scalar @spec also permits if, else if, else and early returns. Use one signed i64 comparison per condition. Each braced arm
+> must contain a return. Every path through the function must return. Check all arms, including those outside the input ranges. Other scalar profiles
+> require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavailable. Both application and ext
+>ernal entry points use the same checked bytes.","scalarSpec":"Use x0..x3 for declared inputs in order. Declare one inclusive i64 range per input, ra
+>nge0..range3 as needed, in @spec before result. With one input only x0 and range0 exist. Layout lane indices are separate. Without @spec, ranges in
+> @machine_contract are optional and give no arithmetic proof. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. Exh
+>austive checking covers the product of all inclusive range widths, including unused inputs, up to 65536 tuples. For integer add, sub and mul on up t
+>o three inputs, put proof: poly between the ranges and result to check the entire box using a degree grid of at most 65536 points. The reference mus
+>t have safe signed interval bounds. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof.
+> The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.","expressionKernels":"One module can i
+>nclude scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes
+> using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-b
+>yte loop and an element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects w
+>ithin a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the S
+>ystem V ABI. Register pressure that cannot be resolved without spilling reports S325.","arithmeticSpec":"Use @spec { layout: u8 each: bxor(x,255) }
+> or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes al
+>l dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets t
+>he limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object, header and proof def
+>ault to ELF64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signatu
+>re, contract and leaf bytes. Regenerate headers and objects together and recompile every caller. Generated headers bind C and C++ function names wit
+>hout macros. Native MSVC and range-checked debug calls use inline wrappers per translation unit. Use portable C identifiers outside the names of the
+> included standard headers. Windows exports also reject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset
+>. The adapter at entryOffset has its own structural checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut
+> u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.","scope":"proof covers the entire exported symbol t
+>hrough RET, including in-place guards, body and tails. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordin
+>ary inspect leaf metrics do not cover caller loops.","sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in orde
+>r, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.","u32":"Application leaves truncate two i64 parameters. Exports use two exp
+>licit u32 inputs. Both take EDI and ESI and return EAX. sub_sat(a,b) saturates to zero.","registers":"Register leaves use asm u16x8, asm u32 or mach
+>ine x86_64 without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are
+> checked and re-encoded.","operations":["psubusw","paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw","movdqa","psrlw","psraw","psllw"]
+>,"expressions":["sub_sat","add_sat","sub_wrap","add_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words","sar_words","shl_words"],"
+>constraints":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd","max_instructions"],"lowering"
+>:"In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumul
+>ator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.","imm
+>ediate":"Word kernels use literal shift counts (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right sh
+>ift. No masking to 4 bits. @spec formulas reject shifts (S357), including shl, sar, shr and kernel operations. Contracted scalar bodies reject <<, >
+>> and >>> (S350). For x << 1 use mul(x0,2) with x * 2 only if doubling fits i64 across the full declared range. Division truncates toward zero and c
+>annot generally replace a right shift.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instruction
+>s with S324. max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use
+> zero stack bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count
+> as two. The instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for ev
+>ery store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit
+> mask in constraints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat
+>(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is si
+>gned. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero.","systems":{"bare-x64"
+>:"x86-64 System V, six word arguments","bare-arm64":"AArch64 AAPCS64, eight word arguments","bare-rv64":"RV64IM integer calling convention, eight wo
+>rd arguments","uefi-x64":"PE32+ EFI application, Microsoft x64, four word arguments","bareScalar":"gyeol-bare-arithmetic-v1 reports checked-symbol e
+>vidence for a module of independent functions. Each function begins with a single scalar @spec. The existing ordinaryFunctions and scalarSpec rules
+> apply, including signed conditional results in exhaustive mode and straight-line bodies for proof:poly. Ranges are mathematical preconditions. This
+> report supplies no image or object.","scope":"Only hosted x86-64 supports the full language, ordinary runtime services and object-linked proofs. No
+> OS, language runtime or foreign dependencies are added to device targets."},"nativeCalls":{"targets":["linux-x64","windows-x64"],"from":"@unsafe, @
+>callback","arguments":"Fixed signatures, one word per argument. System V AMD64 on Linux, Microsoft x64 on Windows. No aggregate, vector or variadic
+> calls.","callbacks":"addr(name) takes a non-capturing native callback address. Integer and pointer ABI only. Native code owns lifetime, stack space
+> and synchronization.","scope":"Only @extern declarations create a loader dependency. The compiler and applications without imports keep the indepen
+>dent OS runtime. These functions have no decoded proof."},"scalarChecks":{"caseLimit":65536,"exhaustiveInputs":4,"polynomialInputs":3,"bareReport":"
+>gyeol-bare-arithmetic-v1","proofTool":"gyeol-verify","observationTool":"gyeol-recheck"}},"unsupported":["OS sandbox","WASM","escaping loans, owner c
+>opies, nested owners and overlapping mutable owner arguments","map deletion","hosted ARM64 and RISC-V","automatic raw pointer safety","device runtim
+>e services","variadic and aggregate foreign calls","hosted services inside native callbacks"],"examples":[{"source":"fn main()->i64{return 42;}","ou
+>tput":"42"},{"source":"fn main(n:i64)->i64{var s:i64=0;for i in 0..n{s=s+i;}return s;}","args":["5"],"output":"10"},{"source":"fn main()->unit{print
+>(codepoint_count(\"\uacb0\"));}","output":"1"},{"source":"fn main()->i64{let x:[i64;2]=[4,7];return array_replace(x,1,9)[1];}","output":"9"},{"sourc
+>e":"fn main()->unit{print(str_concat(\"input=\",stdin_text()));}","stdin":"hello","output":"input=hello"},{"source":"fn main(a:str,b:str)->i64{retur
+>n codepoint_count(a)+byte_len(b);}","args":["\uc11c\uc6b8","\uacb0"],"output":"5"},{"source":"fn main()->unit{print(arg_text(1));}","args":["one","t
+>wo"],"output":"two"},{"source":"fn main()->unit{builder b;append(b,\"a\");append_join(b,\",\",\"b\");write(finish(b));}","output":"a,b"},{"source":"
+>struct P{x:i64,y:i64} fn main()->i64{let p=P(3,4);return p.x+p.y;}","output":"7"},{"source":"struct Header @layout(16,8){tag:u8,length:u32,next:i64}
+> const L=offsetof(Header,length); fn main()->i64{return L;}","output":"4"},{"source":"fn main()->i64{let r=Ok(42);return value_or(r,0);}","output":"
+>42"},{"source":"fn main()->i64{var a=[1,2];let copy=a;a[0]=40;return a[0]+copy[1];}","output":"42"},{"source":"fn main()->i64{return inc(41);}fn inc
+>(n:i64)->i64{return n+1;}","output":"42"},{"source":"fn add(a:i64,b:i64)->i64{return a+b;}\nfn main()->i64{return add(17,25);}","output":"42"},{"sou
+>rce":"fn main()->i64{var a=[21];a[0]=a[0]*2;return a[0];}","output":"42"},{"source":"fn main()->i64{vec v:i64;vec_push(v,21);v[0]=42;return vec_pop(
+>v);}","output":"42"},{"source":"fn main()->i64{map m:i64,i64;m[-1]=42;return map_get_or(m,-1,0);}","output":"42"},{"source":"fn main()->i64{return (
+>5 << 3) | 2;}","output":"42"},{"source":"const MASK=255; fn main()->i64{return 298&MASK;}","output":"42"},{"source":"fn main()->i64{vec v:str;vec_pu
+>sh(v,\"\uacb0\");map m:str,i64;let k=v[0];m[k]=map_get_or(m,k,0)+42;return m[\"\uacb0\"];}","output":"42"},{"source":"struct Row{x:i64}\nfn main()->
+>i64{var v=[Row(1);2];v[1].x=v[1].x+41;return v[1].x;}","output":"42"},{"source":"fn main()->i64{return trunc_i64(sqrt_f64(1764.0));}","output":"42"}
+>,{"source":"fn main()->i64{var x=[0.5,1.5];x[0]=x[0]*5.0;return trunc_i64(array_sum(x));}","output":"4"},{"source":"@spec { range0: 0 31 range1: 0 3
+>1 range2: 0 63 result: add(mul(x0, x1), x2) }\n@machine_contract {\n    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0\n}\nfn affine(valu
+>e:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()->i64 {\n    return affine(12, 3,
+> 5);\n}","output":"41"},{"source":"@unsafe fn main()->i64{let b=bytes(8);let p=ptr(*mut u16,addr(b));p[1]=42;return p[1];}","output":"42"}],"exportG
+>rammar":["scalarContracts = scalarSpec,[\"@machine_contract\",\"{\",limitField,{limitField},\"}\"] | \"@machine_contract\",\"{\",scalarField,{scalar
+>Field},\"}\" ;","scalarField = limitField | inputRange ;","kernelContracts = \"@spec\",\"{\",\"layout\",\":\",laneSpec,\"}\",[contract] | contract ;
+>","export = scalarExport | kernelExport ;","scalarExport = scalarContracts,\"fn\",name,\"(\",scalarParam,[\",\",scalarParam,[\",\",scalarParam,[\",\
+>",scalarParam]]],\")\",\"->\",\"i64\",\"{\",scalarBody,\"}\" ;","scalarParam = name,\":\",\"i64\" ;","kernelExport = kernelContracts,\"fn\",name,\"(
+>\",[exportParam,{\",\",exportParam}],\")\",\"->\",exportType,\"{\",(mapKernel | kernel | bytesKernel),\"}\" ;","exportParam = name,\":\",exportType
+> ;","exportType = \"i64\" | \"u32\" | \"u16x8\" | \"[\",\"i64\",\";\",\"8\",\"]\" | \"*\",\"mut\",\"u8\" | \"usize\" | \"i32\" ;","scalarBody = {sca
+>larLet},(\"return\",scalarExpr,terminator | scalarIf,[scalarBody]) ;","scalarLet = \"let\",name,[\":\",\"i64\"],\"=\",scalarExpr,terminator ;","scal
+>arIf = \"if\",scalarTest,\"{\",scalarBody,\"}\",[\"else\",(scalarIf | \"{\",scalarBody,\"}\")] ;","scalarTest = scalarExpr,(\"==\" | \"!=\" | \"<\"
+> | \"<=\" | \">\" | \">=\"),scalarExpr | \"(\",scalarTest,\")\" ;","scalarExpr = scalarOperand,{(\"+\" | \"-\" | \"*\" | \"&\" | \"|\" | \"^\"),scal
+>arOperand} ;","scalarOperand = {\"-\" | \"~\"},(name | uint | layoutQuery | \"(\",scalarExpr,\")\" | (\"min\" | \"max\"),\"(\",scalarExpr,\",\",scal
+>arExpr,\")\") ;","mapKernel = \"kernel\",layout,\"{\",{\"let\",name,[\":\",layout],\"=\",expr,\";\"},\"return\",expr,\";\",\"}\" ;","layout = \"u8\"
+> | \"u8x2\" | \"u8x4\" | \"u16\" | \"u16x2\" | \"u16x4\" | \"i16\" | \"i16x2\" | \"i16x4\" ;","bytesKernel = \"asm\",\"bytes\",\"{\",[\"init\",\"{\"
+>,{instruction},\"}\"],\"loop\",uint,\"{\",{byteOp},\"}\",{\"loop\",uint,\"{\",{byteOp},\"}\"},\"ret\",\";\",\"}\" ;","byteOp = instruction | \"ld\",
+>width,name,\",\",name,\",\",uint,\";\" | \"st\",width,name,\",\",uint,\",\",name,\";\" ;","width = \"u8\" | \"u16\" | \"u32\" | \"v128\" ;","scalarS
+>pec = \"@spec\",\"{\",inputRange,[inputRange,[inputRange,[inputRange]]],[\"proof\",\":\",\"poly\"],\"result\",\":\",scalarFormula,\"}\" ;","scalarFo
+>rmula = \"x0\" | \"x1\" | \"x2\" | \"x3\" | bound | formulaOp,\"(\",scalarFormula,\",\",scalarFormula,\")\" ;","laneSpec = layout,[\"budget\",\":\",
+>(\"8\" | \"16\" | \"24\")],(\"each\",\":\",formula | \"lanes\",\":\",\"[\",formula,{\",\",formula},\"]\") | \"rgba8\",\"rgb\",\":\",formula,\"alpha\
+>",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound | formu
+>laOp,\"(\",formula,\",\",formula,\")\" ;","formulaOp = \"add\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"
+>bxor\" ;"]}
 line caps-json caps-json-end
->{"version":"0.2.0-preview.40-dev","targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"types":["i64","f64","bool","
->str","[i64;N]","[f64;N]","[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of T)
->","map (local owner of K to T)","vec[T], map[K,T] (owning results, fields and fresh bindings)","[]u8 (read-only byte view)","[]mut u8 (mutable byte
-> view)","vec[T], map[K,T], builder (borrow parameters, optional mut)","*T (raw read)","*mut T (raw read and write)"],"cli":{"both":["--version","--h
->elp","spec --json","capabilities --json","context --budget N","stdlib --json","examples --compact","explain array","explain S305","check FILE [--jso
->n [--fix-suggestions]] [--target TARGET]","check --export FILE [--json] [--target linux-x64|windows-x64]","check-many FILE ... [--json [--fix-sugges
->tions]] [--target TARGET]","build [--jobs N] FILE -o NEW [--timed] [--target TARGET] [--incremental FILE]","build-many [--jobs N] [--timed] -o NEW F
->ILE ... [--target TARGET] [--incremental FILE]","object|header|proof FILE -o NEW [--target linux-x64|windows-x64]","ir-pack|ir-dump FILE -o NEW","re
->build -o NEW [--target OS] [--incremental FILE]","rebuild-seed -o NEW [--target OS]","rebuild-history -o NEW.exe","inspect FILE ... [--symbols] [--j
->son] [--target linux-x64|windows-x64]","query FILE ... --function NAME|@ID","extract FILE ... --function NAME|@ID"],"windowsOnly":["run FILE [i64 ..
->.]","run-text FILE [TEXT ...]","test FILE ..."],"notes":["Windows output uses .exe. Never overwrite a build destination. Run rebuild from the compil
->er source directory. Both hosts assemble their own platform sources.","For build, build-many and rebuild, append --incremental FILE last to use a pr
->ivate snapshot. Store it in a trusted directory, separate from every input and output. See docs/incremental.md.","On Linux and Windows x64, build an
->d build-many accept --jobs N immediately after the command. N limits independent workers and defaults to 1. See docs/parallel.md for serial phases a
->nd output filesystem requirements.","--timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per secon
->d.","context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.","Put --target last on inspect
->. With main, offsets refer to the selected executable and default to the host. Without main, exports use ELF64 (linux-x64, default) or COFF (windows
->-x64). The top-level format and abi identify the object. For each export, machine.offsetBasis is object and machine.leaf covers the verified body. C
->OFF adds machine.entryOffset and machine.adapterBytes for the public adapter. Private functions have null body, leaf and proof in an object. reserve
->dWords and finalReserved count the emitted frame extension in words. validationPeak includes call staging before optimization. argumentStaging count
->s peak staged arguments. remainingBeforeOptimization equals frameLimit minus validationPeak.","query returns direct dependencies, direct callers and
-> transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a na
->med module or @id for a stable target. Unknown selectors fail with S509.","Mixed .gy modules share one symbol table. build needs main. object, heade
->r and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls
-> to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its rec
->ords. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1
->LINK. Plain GIB1 uses numeric calls.","OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sourc
->es. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols."]},"limits":{"sourceB
->ytes":9223372036854775806,"sourceFiles":4194305,"tokensIncludingEOF":null,"functions":174763,"arguments":null,"activeSlots":null,"identifierBytes":1
->28,"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":null,"computedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDep
->th":48,"bodyBytes":131072,"codeBytes":1073741824,"linkedImageBytes":2147483648,"textBytes":4294967295,"textArenaBytes":null,"commandLineArgs":64,"ma
->inArguments":4,"kernelArguments":4,"structs":128,"fields":16,"vectorElements":null,"mapEntries":null,"collectionArenaBytes":null,"constants":null,"r
->ecordArrayPayloadWords":2048},"unsupported":["OS sandbox","WASM","escaping loans, owner copies, nested owners and overlapping mutable owner argument
->s","map deletion","hosted ARM64 and RISC-V","automatic raw pointer safety","device runtime services","variadic and aggregate foreign calls","hosted
-> services inside native callbacks"],"machine":{"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Use immutable let bindin
->gs and returns with + - * & | ^, unary - or ~, min and max. A standalone exhaustive scalar @spec also permits if, else if, else and early returns. U
->se one signed i64 comparison per condition. Each braced arm must contain a return. Every path through the function must return. Check all arms, incl
->uding those outside the input ranges. Other scalar profiles require straight-line bodies. User-defined calls, loops, updates, division, remainder, s
->hifts and effects are unavailable. Both application and external entry points use the same checked bytes.","scalarSpec":"Use positional variables x0
->, x1 and x2. Declare inclusive i64 ranges once in @spec before result. A resource-only declaration can put ranges in @machine_contract. For example,
-> @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. Exhaustive checking allows at most 65536 tuples. For integer add, sub and mul
->, put proof: poly between the ranges and result to check the entire box using a degree grid of at most 65536 points. The reference must have safe si
->gned interval bounds. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder ev
->aluates actual register operations, including paired signed comparisons and conditional moves.","expressionKernels":"One module can include scalar f
->unctions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(da
->ta), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an
-> element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group.
-> The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. R
->egister pressure that cannot be resolved without spilling reports S325.","arithmeticSpec":"Use @spec { layout: u8 each: bxor(x,255) } or @spec { lay
->out: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies
-> of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The
-> compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object, header and proof default to ELF64
-> System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signature, contract
-> and leaf bytes. Regenerate headers and objects together and recompile every caller. Generated headers bind C and C++ function names without macros.
-> Native MSVC and range-checked debug calls use inline wrappers per translation unit. Use portable C identifiers outside the names of the included st
->andard headers. Windows exports also reject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset. The adapte
->r at entryOffset has its own structural checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)->
->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.","scope":"proof covers the entire exported symbol through RET,
-> including in-place guards, body and tails. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordinary inspect
-> leaf metrics do not cover caller loops.","sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 out
->put, XMM4..5 scratch. Only initialized registers may be read.","u32":"Application leaves truncate two i64 parameters. Exports use two explicit u32 i
->nputs. Both take EDI and ESI and return EAX. sub_sat(a,b) saturates to zero.","registers":"Register leaves use asm u16x8, asm u32 or machine x86_64
-> without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are checked an
->d re-encoded.","operations":["psubusw","paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw","movdqa","psrlw","psraw","psllw"],"expressio
->ns":["sub_sat","add_sat","sub_wrap","add_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words","sar_words","shl_words"],"constraints
->":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd","max_instructions"],"lowering":"In applic
->ations, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and re
->ad-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.","immediate":"Wo
->rd kernels use literal shift counts (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No mas
->king to 4 bits. @spec formulas reject shifts (S357), including shl, sar, shr and kernel operations. Contracted scalar bodies reject <<, >> and >>> (
->S350). For x << 1 use mul(x0,2) with x * 2 only if doubling fits i64 across the full declared range. Division truncates toward zero and cannot gener
->ally replace a right shift.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324
->. max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack
-> bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. Th
->e instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store o
->f each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in con
->straints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) f
->or raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formul
->as use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero.","systems":{"bare-x64":"x86-64 Sys
->tem V, six word arguments","bare-arm64":"AArch64 AAPCS64, eight word arguments","bare-rv64":"RV64IM integer calling convention, eight word arguments
->","uefi-x64":"PE32+ EFI application, Microsoft x64, four word arguments","scope":"Only hosted x86-64 supports the full language, ordinary runtime se
->rvices and proof exports. No OS, language runtime or foreign dependencies are added to device targets."},"nativeCalls":{"targets":["linux-x64","wind
->ows-x64"],"from":"@unsafe, @callback","arguments":"Fixed signatures, one word per argument. System V AMD64 on Linux, Microsoft x64 on Windows. No ag
->gregate, vector or variadic calls.","callbacks":"addr(name) takes a non-capturing native callback address. Integer and pointer ABI only. Native code
-> owns lifetime, stack space and synchronization.","scope":"Only @extern declarations create a loader dependency. The compiler and applications witho
->ut imports keep the independent OS runtime. These functions have no decoded proof."}}}
+>{"version":"0.2.0-preview.41.5-dev","targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"types":["i64","f64","bool"
+>,"str","[i64;N]","[f64;N]","[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec (local owner of
+> T)","map (local owner of K to T)","vec[T], map[K,T] (owning results, fields and fresh bindings)","[]u8 (read-only byte view)","[]mut u8 (mutable by
+>te view)","vec[T], map[K,T], builder (borrow parameters, optional mut)","*T (raw read)","*mut T (raw read and write)"],"cli":{"both":["--version","-
+>-help","spec --json","capabilities --json","context --budget N","stdlib --json","examples --compact","explain array","explain S305","check FILE [--j
+>son [--fix-suggestions]] [--target TARGET]","check --export FILE [--json] [--target linux-x64|windows-x64]","check --export FILE [--json] --target b
+>are-x64","check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]","build [--jobs N] FILE -o NEW [--timed] [--target TARGET] [--increment
+>al FILE]","build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]","object|header|proof FILE -o NEW [--target linux-
+>x64|windows-x64]","proof FILE -o NEW --target bare-x64","ir-pack|ir-dump FILE -o NEW","rebuild -o NEW [--target OS] [--incremental FILE]","rebuild-s
+>eed -o NEW [--target OS]","rebuild-history -o NEW.exe","inspect FILE ... [--symbols] [--json] [--target linux-x64|windows-x64]","query FILE ... --fu
+>nction NAME|@ID","extract FILE ... --function NAME|@ID"],"windowsOnly":["run FILE [i64 ...]","run-text FILE [TEXT ...]","test FILE ..."],"notes":["W
+>indows output uses .exe. Never overwrite a build destination. Run rebuild from the compiler source directory. Both hosts assemble their own platform
+> sources.","For build, build-many and rebuild, append --incremental FILE last to use a private snapshot. Store it in a trusted directory, separate f
+>rom every input and output. See docs/incremental.md.","On Linux and Windows x64, build and build-many accept --jobs N immediately after the command.
+> N limits independent workers and defaults to 1. See docs/parallel.md for serial phases and output filesystem requirements.","--timed executes a sil
+>ent warmup then a measured invocation. The final output line is ticks and ticks per second.","context budgets are conservative UTF-8 byte ceilings f
+>rom 32 to 1000000. They are not observed GPT token counts.","Put --target last on inspect. With main, offsets refer to the selected executable and d
+>efault to the host. Without main, exports use ELF64 (linux-x64, default) or COFF (windows-x64). The top-level format and abi identify the object. Fo
+>r each export, machine.offsetBasis is object and machine.leaf covers the verified body. COFF adds machine.entryOffset and machine.adapterBytes for t
+>he public adapter. Private functions have null body, leaf and proof in an object. reservedWords and finalReserved count the emitted frame extension
+> in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equal
+>s frameLimit minus validationPeak.","query returns direct dependencies, direct callers and transitive impact including the selected function. extrac
+>t emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors f
+>ail with S509.","Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export re
+>quires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, includin
+>g checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. U
+>se check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.","OS is windows-x64 o
+>r linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and U
+>EFI images do not support --timed, GIR input, or contracted symbols.","Use --target bare-x64 with check, check --export or proof for standalone scal
+>ar @spec functions. A successful arithmetic report covers the checked symbols only. This source profile has no build, object or header output.","Run
+> capabilities --json on gyeol-verify for hosted scalar proofs or on gyeol-recheck for scalar-io v1 rows. Both programs are built from public Gyeol s
+>ources. Neither accepts a bare report."]},"limits":{"sourceBytes":9223372036854775806,"sourceFiles":4194305,"tokensIncludingEOF":null,"functions":17
+>4763,"arguments":null,"activeSlots":null,"identifierBytes":128,"arrayElements":2048,"constantArrayPoolBytes":null,"stringLiteralPoolBytes":null,"com
+>putedArrayWordsPerFrame":4480,"expressionDepth":64,"blockDepth":48,"bodyBytes":131072,"codeBytes":1073741824,"linkedImageBytes":2147483648,"textByte
+>s":4294967295,"textArenaBytes":null,"commandLineArgs":64,"mainArguments":4,"kernelArguments":4,"structs":128,"fields":16,"vectorElements":null,"mapE
+>ntries":null,"collectionArenaBytes":null,"constants":null,"recordArrayPayloadWords":2048},"unsupported":["OS sandbox","WASM","escaping loans, owner
+> copies, nested owners and overlapping mutable owner arguments","map deletion","hosted ARM64 and RISC-V","automatic raw pointer safety","device runt
+>ime services","variadic and aggregate foreign calls","hosted services inside native callbacks"],"machine":{"ordinaryFunctions":"Scalar @spec and @ma
+>chine_contract accept one to four explicit i64 inputs and an i64 result. With four inputs use exhaustive arithmetic. Polynomial proofs accept at mos
+>t three inputs. Use immutable let bindings and returns with + - * & | ^, unary - or ~, min and max. A standalone exhaustive scalar @spec also permit
+>s if, else if, else and early returns. Use one signed i64 comparison per condition. Each braced arm must contain a return. Every path through the fu
+>nction must return. Check all arms, including those outside the input ranges. Other scalar profiles require straight-line bodies. User-defined calls
+>, loops, updates, division, remainder, shifts and effects are unavailable. Both application and external entry points use the same checked bytes.","
+>scalarSpec":"Use x0..x3 for declared inputs in order. Declare one inclusive i64 range per input, range0..range3 as needed, in @spec before result. W
+>ith one input only x0 and range0 exist. Layout lane indices are separate. Without @spec, ranges in @machine_contract are optional and give no arithm
+>etic proof. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. Exhaustive checking covers the product of all inclusi
+>ve range widths, including unused inputs, up to 65536 tuples. For integer add, sub and mul on up to three inputs, put proof: poly between the ranges
+> and result to check the entire box using a degree grid of at most 65536 points. The reference must have safe signed interval bounds. Scalar literal
+>s, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations,
+> including paired signed comparisons and conditional moves.","expressionKernels":"One module can include scalar functions, ordinary callers, registe
+>r leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use p
+>ack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.","mapOperation
+>s":"Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels s
+>hare the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be reso
+>lved without spilling reports S325.","arithmeticSpec":"Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formul
+>a may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula.
+> By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module wor
+>k. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object, header and proof default to ELF64 System V AMD64. Use --target windows-
+>x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signature, contract and leaf bytes. Regenerate headers and
+> objects together and recompile every caller. Generated headers bind C and C++ function names without macros. Native MSVC and range-checked debug ca
+>lls use inline wrappers per translation unit. Use portable C identifiers outside the names of the included standard headers. Windows exports also re
+>ject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset. The adapter at entryOffset has its own structural
+> checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns the storag
+>e. See docs/memory.md and docs/kernel-abi.md.","scope":"proof covers the entire exported symbol through RET, including in-place guards, body and tai
+>ls. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover caller loops.
+>","sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized r
+>egisters may be read.","u32":"Application leaves truncate two i64 parameters. Exports use two explicit u32 inputs. Both take EDI and ESI and return
+> EAX. sub_sat(a,b) saturates to zero.","registers":"Register leaves use asm u16x8, asm u32 or machine x86_64 without memory or branches. Exported as
+>m bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are checked and re-encoded.","operations":["psubusw","
+>paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw","movdqa","psrlw","psraw","psllw"],"expressions":["sub_sat","add_sat","sub_wrap","add
+>_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words","sar_words","shl_words"],"constraints":["target","max_bytes","max_stack","max
+>_branches","allow_heap","allow_calls","allow_spill","require_simd","max_instructions"],"lowering":"In applications, acyclic calls to validated SIMD
+> leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero i
+>terations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.","immediate":"Word kernels use literal shift counts (0.
+>.255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits. @spec formulas reject s
+>hifts (S357), including shl, sar, shr and kernel operations. Contracted scalar bodies reject <<, >> and >>> (S350). For x << 1 use mul(x0,2) with x
+> * 2 only if doubling fits i64 across the full declared range. Division truncates toward zero and cannot generally replace a right shift.","verifica
+>tion":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_instructions, max_stack and max_
+>branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, cal
+>ls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The instruction limit is optional. requir
+>e_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at lea
+>st one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first
+>.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_sat/sub
+>_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-bit sig
+>ned intermediates (nonnegative for rgba8). Division truncates toward zero.","systems":{"bare-x64":"x86-64 System V, six word arguments","bare-arm64"
+>:"AArch64 AAPCS64, eight word arguments","bare-rv64":"RV64IM integer calling convention, eight word arguments","uefi-x64":"PE32+ EFI application, Mi
+>crosoft x64, four word arguments","bareScalar":"gyeol-bare-arithmetic-v1 reports checked-symbol evidence for a module of independent functions. Each
+> function begins with a single scalar @spec. The existing ordinaryFunctions and scalarSpec rules apply, including signed conditional results in exha
+>ustive mode and straight-line bodies for proof:poly. Ranges are mathematical preconditions. This report supplies no image or object.","scope":"Only
+> hosted x86-64 supports the full language, ordinary runtime services and object-linked proofs. No OS, language runtime or foreign dependencies are a
+>dded to device targets."},"nativeCalls":{"targets":["linux-x64","windows-x64"],"from":"@unsafe, @callback","arguments":"Fixed signatures, one word p
+>er argument. System V AMD64 on Linux, Microsoft x64 on Windows. No aggregate, vector or variadic calls.","callbacks":"addr(name) takes a non-capturi
+>ng native callback address. Integer and pointer ABI only. Native code owns lifetime, stack space and synchronization.","scope":"Only @extern declara
+>tions create a loader dependency. The compiler and applications without imports keep the independent OS runtime. These functions have no decoded pro
+>of."},"scalarChecks":{"caseLimit":65536,"exhaustiveInputs":4,"polynomialInputs":3,"bareReport":"gyeol-bare-arithmetic-v1","proofTool":"gyeol-verify"
+>,"observationTool":"gyeol-recheck"}}}
 line stdlib-json stdlib-json-end
 >{"intrinsics":["assert(bool)->unit","print(i64|bool|str)->unit","min(i64,i64)->i64","max(i64,i64)->i64","byte_len(str)->i64","codepoint_count(str)->
 >i64","codepoint_at(str,i64)->i64","array_len([T;N])->i64","array_replace([T;N],i64,T)->[T;N]","array_sum([i64;N])->i64","array_contains([S;N],S)->bo
@@ -437,7 +462,7 @@ line examples-json examples-json-end
 >n\nfn main()->i64 {\n    return affine(12, 3, 5);\n}","output":"41"},{"source":"@unsafe fn main()->i64{let b=bytes(8);let p=ptr(*mut u16,addr(b));p[
 >1]=42;return p[1];}","output":"42"}]
 message guide guide-end
-|Gyeol 0.2.0-preview.40-dev
+|Gyeol 0.2.0-preview.41.5-dev
 |Use check FILE --json before build FILE -o NEW. Inspect the first diagnostic and its UTF-8 byte range.
 |Declare every parameter and result type. Use ->unit for procedures. Write blocks, explicit returns, semicolons and = updates.
 |Precedence, low to high, || / && / == != / < <= > >= / | / ^ / & / << >> >>> / + - / * / % / unary ! - ~ / index. Parenthesize mixed bit tests.
@@ -646,61 +671,68 @@ message guide guide-end
 > selected image or object offsets come from a complete check.","lifetimes":"machine.lifetimes reports static loop counts for text release, potential
 >ly retaining text writes and local owner release. It has no runtime memory readings.","ir":"machine.ir reports per-function analysis and actual sche
 |duling decisions. See docs/backend.md for counters, scope and flags. Unscheduled operations keep ordinary checks."}
->machine {"ordinaryFunctions":"Use one to three explicit i64 inputs and an i64 result. Use immutable let bindings and returns with + - * & | ^, unary
-> - or ~, min and max. A standalone exhaustive scalar @spec also permits if, else if, else and early returns. Use one signed i64 comparison per condi
->tion. Each braced arm must contain a return. Every path through the function must return. Check all arms, including those outside the input ranges.
-> Other scalar profiles require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavailable. Bo
->th application and external entry points use the same checked bytes.","scalarSpec":"Use positional variables x0, x1 and x2. Declare inclusive i64 ra
->nges once in @spec before result. A resource-only declaration can put ranges in @machine_contract. For example, @spec { range0: -8 8 result: max(x0,
->0) } needs no machine annotation. Exhaustive checking allows at most 65536 tuples. For integer add, sub and mul, put proof: poly between the ranges
-> and result to check the entire box using a degree grid of at most 65536 points. The reference must have safe signed interval bounds. Scalar literal
->s, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations,
-> including paired signed comparisons and conditional moves.","expressionKernels":"One module can include scalar functions, ordinary callers, registe
->r leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use p
->ack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.","mapOperation
->s":"Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels s
->hare the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be reso
->lved without spilling reports S325.","arithmeticSpec":"Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formul
->a may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula.
-> By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module wor
->k. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object, header and proof default to ELF64 System V AMD64. Use --target windows-
->x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signature, contract and leaf bytes. Regenerate headers and
-> objects together and recompile every caller. Generated headers bind C and C++ function names without macros. Native MSVC and range-checked debug ca
->lls use inline wrappers per translation unit. Use portable C identifiers outside the names of the included standard headers. Windows exports also re
->ject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset. The adapter at entryOffset has its own structural
-> checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns the storag
->e. See docs/memory.md and docs/kernel-abi.md.","scope":"proof covers the entire exported symbol through RET, including in-place guards, body and tai
->ls. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover caller loops.
->","sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized r
->egisters may be read.","u32":"Application leaves truncate two i64 parameters. Exports use two explicit u32 inputs. Both take EDI and ESI and return
-> EAX. sub_sat(a,b) saturates to zero.","registers":"Register leaves use asm u16x8, asm u32 or machine x86_64 without memory or branches. Exported as
->m bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are checked and re-encoded.","operations":["psubusw","
->paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw","movdqa","psrlw","psraw","psllw"],"expressions":["sub_sat","add_sat","sub_wrap","add
->_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words","sar_words","shl_words"],"constraints":["target","max_bytes","max_stack","max
->_branches","allow_heap","allow_calls","allow_spill","require_simd","max_instructions"],"lowering":"In applications, acyclic calls to validated SIMD
-> leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero i
->terations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.","immediate":"Word kernels use literal shift counts (0.
->.255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits. @spec formulas reject s
->hifts (S357), including shl, sar, shr and kernel operations. Contracted scalar bodies reject <<, >> and >>> (S350). For x << 1 use mul(x0,2) with x
-> * 2 only if doubling fits i64 across the full declared range. Division truncates toward zero and cannot generally replace a right shift.","verifica
->tion":"The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_instructions, max_stack and max_
->branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, cal
->ls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The instruction limit is optional. requir
->e_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at lea
->st one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first
->.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_sat/sub
->_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-bit sig
->ned intermediates (nonnegative for rgba8). Division truncates toward zero.","systems":{"bare-x64":"x86-64 System V, six word arguments","bare-arm64"
->:"AArch64 AAPCS64, eight word arguments","bare-rv64":"RV64IM integer calling convention, eight word arguments","uefi-x64":"PE32+ EFI application, Mi
->crosoft x64, four word arguments","scope":"Only hosted x86-64 supports the full language, ordinary runtime services and proof exports. No OS, langua
->ge runtime or foreign dependencies are added to device targets."},"nativeCalls":{"targets":["linux-x64","windows-x64"],"from":"@unsafe, @callback","
->arguments":"Fixed signatures, one word per argument. System V AMD64 on Linux, Microsoft x64 on Windows. No aggregate, vector or variadic calls.","ca
->llbacks":"addr(name) takes a non-capturing native callback address. Integer and pointer ABI only. Native code owns lifetime, stack space and synchro
->nization.","scope":"Only @extern declarations create a loader dependency. The compiler and applications without imports keep the independent OS runt
-|ime. These functions have no decoded proof."}}
+>machine {"ordinaryFunctions":"Scalar @spec and @machine_contract accept one to four explicit i64 inputs and an i64 result. With four inputs use exha
+>ustive arithmetic. Polynomial proofs accept at most three inputs. Use immutable let bindings and returns with + - * & | ^, unary - or ~, min and max
+>. A standalone exhaustive scalar @spec also permits if, else if, else and early returns. Use one signed i64 comparison per condition. Each braced ar
+>m must contain a return. Every path through the function must return. Check all arms, including those outside the input ranges. Other scalar profile
+>s require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavailable. Both application and ex
+>ternal entry points use the same checked bytes.","scalarSpec":"Use x0..x3 for declared inputs in order. Declare one inclusive i64 range per input, r
+>ange0..range3 as needed, in @spec before result. With one input only x0 and range0 exist. Layout lane indices are separate. Without @spec, ranges in
+> @machine_contract are optional and give no arithmetic proof. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. Exh
+>austive checking covers the product of all inclusive range widths, including unused inputs, up to 65536 tuples. For integer add, sub and mul on up t
+>o three inputs, put proof: poly between the ranges and result to check the entire box using a degree grid of at most 65536 points. The reference mus
+>t have safe signed interval bounds. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof.
+> The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.","expressionKernels":"One module can i
+>nclude scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes
+> using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-b
+>yte loop and an element-group tail.","mapOperations":"Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects w
+>ithin a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the S
+>ystem V ABI. Register pressure that cannot be resolved without spilling reports S325.","arithmeticSpec":"Use @spec { layout: u8 each: bxor(x,255) }
+> or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes al
+>l dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets t
+>he limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.","freestanding":"object, header and proof def
+>ault to ELF64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signatu
+>re, contract and leaf bytes. Regenerate headers and objects together and recompile every caller. Generated headers bind C and C++ function names wit
+>hout macros. Native MSVC and range-checked debug calls use inline wrappers per translation unit. Use portable C identifiers outside the names of the
+> included standard headers. Windows exports also reject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset
+>. The adapter at entryOffset has its own structural checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut
+> u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.","scope":"proof covers the entire exported symbol t
+>hrough RET, including in-place guards, body and tails. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordin
+>ary inspect leaf metrics do not cover caller loops.","sse2":"1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in orde
+>r, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.","u32":"Application leaves truncate two i64 parameters. Exports use two exp
+>licit u32 inputs. Both take EDI and ESI and return EAX. sub_sat(a,b) saturates to zero.","registers":"Register leaves use asm u16x8, asm u32 or mach
+>ine x86_64 without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are
+> checked and re-encoded.","operations":["psubusw","paddusw","psubw","paddw","pmullw","pand","por","pxor","pcmpeqw","movdqa","psrlw","psraw","psllw"]
+>,"expressions":["sub_sat","add_sat","sub_wrap","add_wrap","mul_lo","and_bits","or_bits","xor_bits","eq_words","shr_words","sar_words","shl_words"],"
+>constraints":["target","max_bytes","max_stack","max_branches","allow_heap","allow_calls","allow_spill","require_simd","max_instructions"],"lowering"
+>:"In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumul
+>ator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.","imm
+>ediate":"Word kernels use literal shift counts (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right sh
+>ift. No masking to 4 bits. @spec formulas reject shifts (S357), including shl, sar, shr and kernel operations. Contracted scalar bodies reject <<, >
+>> and >>> (S350). For x << 1 use mul(x0,2) with x * 2 only if doubling fits i64 across the full declared range. Division truncates toward zero and c
+>annot generally replace a right shift.","verification":"The decoder checks bytes through final RET and rejects unsupported or incomplete instruction
+>s with S324. max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use
+> zero stack bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count
+> as two. The instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for ev
+>ery store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit
+> mask in constraints order, least significant first.","wordMap":"kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat
+>(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is si
+>gned. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero.","systems":{"bare-x64"
+>:"x86-64 System V, six word arguments","bare-arm64":"AArch64 AAPCS64, eight word arguments","bare-rv64":"RV64IM integer calling convention, eight wo
+>rd arguments","uefi-x64":"PE32+ EFI application, Microsoft x64, four word arguments","bareScalar":"gyeol-bare-arithmetic-v1 reports checked-symbol e
+>vidence for a module of independent functions. Each function begins with a single scalar @spec. The existing ordinaryFunctions and scalarSpec rules
+> apply, including signed conditional results in exhaustive mode and straight-line bodies for proof:poly. Ranges are mathematical preconditions. This
+> report supplies no image or object.","scope":"Only hosted x86-64 supports the full language, ordinary runtime services and object-linked proofs. No
+> OS, language runtime or foreign dependencies are added to device targets."},"nativeCalls":{"targets":["linux-x64","windows-x64"],"from":"@unsafe, @
+>callback","arguments":"Fixed signatures, one word per argument. System V AMD64 on Linux, Microsoft x64 on Windows. No aggregate, vector or variadic
+> calls.","callbacks":"addr(name) takes a non-capturing native callback address. Integer and pointer ABI only. Native code owns lifetime, stack space
+> and synchronization.","scope":"Only @extern declarations create a loader dependency. The compiler and applications without imports keep the indepen
+>dent OS runtime. These functions have no decoded proof."},"scalarChecks":{"caseLimit":65536,"exhaustiveInputs":4,"polynomialInputs":3,"bareReport":"
+|gyeol-bare-arithmetic-v1","proofTool":"gyeol-verify","observationTool":"gyeol-recheck"}}
 |program = sourceUnit, {sourceUnit} ;
 |function = [identity], [intent], (ordinaryFunction | foreignDeclaration | callbackFunction) ;
-|ordinaryFunction = [boot], ("@unsafe" | ["@tailrec"], [contracts]), "fn", name, "(", [param,{",",param}], ")", "->",result, functionBody ;
+|ordinaryFunction = [boot], ("@unsafe",plainFunction | ["@tailrec"],(plainFunction | export)) ;
+|plainFunction = "fn",name,"(",[param,{",",param}],")","->",result,functionBody ;
 |foreignDeclaration = "@extern","(",string,",",string,")","fn",name,"(",[abiParam,{",",abiParam}],")","->",(abiType | "unit"),";" ;
 |abiParam = name,":",abiType ;
 |abiType = "i64" | "i32" | "u32" | "f64" | pointer ;
@@ -725,7 +757,8 @@ message guide guide-end
 |array = "[", [expr, ({",",expr} | ";",uint)], "]" ;
 |binop = "||" | "&&" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "|" | "^" | "&" | "<<" | ">>" | ">>>" | "+" | "-" | "*" | "/" | "%" ;
 |contract = "@machine_contract","{",field,{field},"}" ;
-|field = name,":",(uint | name | "true" | "false") | inputRange ;
+|field = limitField | inputRange ;
+|limitField = name,":",(uint | name | "true" | "false") ;
 |inputRange = ("range0" | "range1" | "range2" | "range3"),":",bound,bound ;
 >kernel = "kernel", ("u16x8","{",{"let",name,[":","u16x8"],"=",expr,";"},"return",expr,";","}" | "u32","{","return",expr,";","}") | "asm",lane,"{",{i
 |nstruction},"ret",";","}" | "machine","x86_64","{",{hexbyte},"C3","}" ;
@@ -769,8 +802,13 @@ message guide guide-end
 |isa = "x86_64" | "aarch64" | "riscv64" ;
 >operation = ("nop" | "pause" | "dmb" | "fence" | ("byte" | "word"),uint | "bswap",name | "mov",name,name | ("add" | "sub" | "mul" | "and" | "or" | "
 |xor"),name,name,[name]),";" ;
-|contracts = spec,[contract] | contract ;
-|export = contracts,"fn",name,"(",[exportParam,{",",exportParam}],")","->",exportType,"{",(mapKernel | kernel | bytesKernel | scalarBody),"}" ;
+|scalarContracts = scalarSpec,["@machine_contract","{",limitField,{limitField},"}"] | "@machine_contract","{",scalarField,{scalarField},"}" ;
+|scalarField = limitField | inputRange ;
+|kernelContracts = "@spec","{","layout",":",laneSpec,"}",[contract] | contract ;
+|export = scalarExport | kernelExport ;
+|scalarExport = scalarContracts,"fn",name,"(",scalarParam,[",",scalarParam,[",",scalarParam,[",",scalarParam]]],")","->","i64","{",scalarBody,"}" ;
+|scalarParam = name,":","i64" ;
+|kernelExport = kernelContracts,"fn",name,"(",[exportParam,{",",exportParam}],")","->",exportType,"{",(mapKernel | kernel | bytesKernel),"}" ;
 |exportParam = name,":",exportType ;
 |exportType = "i64" | "u32" | "u16x8" | "[","i64",";","8","]" | "*","mut","u8" | "usize" | "i32" ;
 |scalarBody = {scalarLet},("return",scalarExpr,terminator | scalarIf,[scalarBody]) ;
@@ -784,11 +822,12 @@ message guide guide-end
 |bytesKernel = "asm","bytes","{",["init","{",{instruction},"}"],"loop",uint,"{",{byteOp},"}",{"loop",uint,"{",{byteOp},"}"},"ret",";","}" ;
 |byteOp = instruction | "ld",width,name,",",name,",",uint,";" | "st",width,name,",",uint,",",name,";" ;
 |width = "u8" | "u16" | "u32" | "v128" ;
-|spec = "@spec","{",({inputRange},["proof",":","poly"],"result",":",formula | "layout",":",laneSpec),"}" ;
+|scalarSpec = "@spec","{",inputRange,[inputRange,[inputRange,[inputRange]]],["proof",":","poly"],"result",":",scalarFormula,"}" ;
+|scalarFormula = "x0" | "x1" | "x2" | "x3" | bound | formulaOp,"(",scalarFormula,",",scalarFormula,")" ;
 >laneSpec = layout,["budget",":",("8" | "16" | "24")],("each",":",formula | "lanes",":","[",formula,{",",formula},"]") | "rgba8","rgb",":",formula,"a
 |lpha",":",formula | "pcm16","sample",":",formula ;
->formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | bound | ("add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxo
-|r"),"(",formula,",",formula,")" ;
+|formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | bound | formulaOp,"(",formula,",",formula,")" ;
+|formulaOp = "add" | "sub" | "mul" | "div" | "min" | "max" | "mod" | "band" | "bor" | "bxor" ;
 # Optional diagnostic fields. Internal numbers preserve the external diagnostic code.
 # The 600 series describes a correction specific to the source form.
 message simple-types past-simple-types
@@ -858,11 +897,11 @@ message syntax-hints past-syntax-hints
 |350 ,"hint":"Use a supported kernel or pure i64 let bindings and returns. Only a standalone exhaustive scalar @spec allows if. Compare two i64 expressions once per condition and return on every path."
 |351 ,"hint":"Choose a nonreserved ASCII C identifier."
 |352 ,"hint":"Object layout, symbol bounds or artifact capacity check failed."
-|353 ,"hint":"Put each rangeN: LOW HIGH in @spec before result, using ordered signed i64 bounds."
+|353 ,"hint":"Match each scalar input to an inclusive rangeN: LOW HIGH in declaration order."
 |354 ,"hint":"Check the slice type, access width, displacement, read order and full store coverage."
 |355 ,"hint":"Use decreasing power-of-two loop strides followed by ret."
 |356 ,"hint":"Check the opcode and initialize each register before use. Preserve initializer registers."
-|357 ,"hint":"Use result: with x0..x2 for scalars, or a matching layout with each: x or lanes: [x1,x0]."
+|357 ,"hint":"Use result: with x0..x3 for scalars, or a matching layout with each: x or lanes: [x1,x0]."
 |358 ,"hint":"Use widen(slice) and pack_sat for bytes or load(slice) for words. Check the group size."
 |359 ,"hint":"Reduce the kernel to 128 names and 512 unique expression nodes."
 |360 ,"hint":"Declare the enclosing function @unsafe and review its raw pointer types and lifetime."
@@ -902,9 +941,32 @@ message syntax-hints past-syntax-hints
 |634 ,"message":"A kernel operation cannot be used as a reference function.","hint":"Use scalar operations in the formula. Put 16-bit word operations such as shl_words, sar_words or shr_words only in a kernel with a matching lane formula."
 |635 ,"message":"An @spec bound or budget requires an integer literal.","hint":"Use signed i64 integer literals for bounds. Precompute expressions such as the shift 1 << 3 as 8. Budgets must be 8, 16 or 24."
 |636 ,"message":"A reference operation needs two comma-separated arguments.","hint":"Write name(first,second) with both arguments and the closing parenthesis."
-|637 ,"message":"Invalid term in an @spec reference formula.","hint":"Use x0..x2 for declared scalar inputs, the appropriate lane name, an integer or a named binary operation such as add(a,b)."
+|637 ,"message":"Invalid term in an @spec reference formula.","hint":"Use x0..x3 for declared scalar inputs, the appropriate lane name, an integer or a named binary operation such as add(a,b)."
 |638 ,"message":"Invalid or duplicate byte offset in a value record.","hint":"Use distinct multiples of eight from 0 to 120. Check implicit offsets too."
 |639 ,"message":"The reference formula does not support this operation.","hint":"Use an equivalent arithmetic or bitwise formula over the declared range. Comparisons and logical operators are unavailable."
+|640 ,"message":"Scalar contracts accept at most four i64 parameters.","hint":"Use one to four i64 inputs for @spec or @machine_contract. Scalar positions are x0..x3 with matching range0..range3. Plain functions can take more parameters."
+|641 ,"message":"This range index exceeds the machine contract limit.","hint":"Use range0..range3 for declared inputs. Scalar contracts accept at most four i64 parameters."
+|642 ,"message":"A scalar contract needs at least one i64 parameter.","hint":"Declare an input such as a:i64. In @spec give it range0 and refer to it as x0."
+|643 ,"message":"This scalar contract parameter must have type i64.","hint":"Use name:i64 for each scalar input. Check that the declared ranges fit signed i64."
+|644 ,"message":"A scalar contract must return i64.","hint":"Write ->i64 and return a signed i64 expression."
+|645 ,"message":"This @spec input has no matching parameter.","hint":"Count parameters from x0 in declaration order. Only a fourth parameter has x3 and range3."
+|646 ,"message":"This input range has no matching scalar parameter.","hint":"Count parameters from range0 in declaration order. Use only the ranges of declared inputs."
+|648 ,"message":"This input range is declared twice.","hint":"Keep one rangeN: LOW HIGH per input. Number the inputs from range0."
+|649 ,"message":"The input range is missing its colon.","hint":"Write rangeN: LOW HIGH, for example range0: 0 6."
+|650 ,"message":"The lower bound exceeds the upper bound.","hint":"Use LOW <= HIGH. Put each rangeN: LOW HIGH in @spec before result, using ordered signed i64 bounds."
+|651 ,"message":"Malformed scalar input position in @spec.","hint":"Use x followed by a decimal index without leading zeros, starting at x0."
+|652 ,"message":"Malformed input range name.","hint":"Use range followed by a decimal index without leading zeros, for example range0: 0 6."
+|653 ,"message":"This @spec input is out of range. Scalar contracts accept at most four i64 parameters.","hint":"Use x0..x3 for declared inputs in order, with matching range0..range3."
+|654 ,"message":"This scalar range index is too large. Scalar contracts accept at most four i64 parameters.","hint":"Use range0..range3 for declared inputs in order, corresponding to x0..x3."
+|655 ,"message":"Unknown type in a contracted signature.","hint":"For an ordinary scalar contract write name:i64 for each parameter and ->i64 for the result."
+|656 ,"message":"A scalar @spec already owns the input ranges.","hint":"Declare each range once in @spec before result. Keep only static limits in the following @machine_contract."
+|657 ,"message":"An input range needs two integer bounds.","hint":"Write rangeN: LOW HIGH using two ordered integer literals, for example range0: 0 6."
+|658 ,"message":"Polynomial proofs accept at most three i64 inputs.","hint":"For four inputs use exhaustive @spec with range0 through range3 and at most 65536 tuples."
+|659 ,"message":"This scalar input lacks a declared range.","hint":"Match x0..x3 to declared parameters and provide their range0..range3 before result."
+|660 ,"message":"This scalar parameter has no @spec range.","hint":"Add range0: LOW HIGH before result. Use inclusive i64 bounds for x0."
+|661 ,"message":"This scalar parameter has no @spec range.","hint":"Add range1: LOW HIGH before result. Use inclusive i64 bounds for x1."
+|662 ,"message":"This scalar parameter has no @spec range.","hint":"Add range2: LOW HIGH before result. Use inclusive i64 bounds for x2."
+|663 ,"message":"This scalar parameter has no @spec range.","hint":"Add range3: LOW HIGH before result. Use inclusive i64 bounds for x3."
 message hint-entry past-hint-entry
 >,"hint":"Return i64 for decimal output or unit for explicit output. Use homogeneous i64 or str arguments, or main() with arg_count() and arg_text(i)."
 message hint-types past-hint-types
@@ -977,7 +1039,7 @@ message explain-table past-explain-table
 |S315 "continue must appear inside a for or while loop."
 |S316 "A function cannot span source files. Keep the full declaration and body in one file."
 |S317 "A unit call produces no value. Use value results in expressions. Only a unit procedure can use a bare return."
-|S320 "Kernel signature must use matching [i64; 8] or [i64; 2] vectors, or two i64 inputs and an i64 result for u32."
+|S320 "Scalar contracts require one to four i64 parameters and an i64 result. A register kernel signature must use matching [i64; 8] or [i64; 2] vectors, or two i64 inputs and an i64 result for u32."
 |S321 "Undefined, unavailable or uninitialized kernel register. Only xmm0 through xmm5 are volatile vector registers."
 |S322 "Expected a complete supported register-only x86-64 instruction or a final RET. Direct memory operands are not supported."
 |S323 "Invalid machine contract. Use one of the documented keys once with a valid value."
@@ -1005,14 +1067,14 @@ message explain-table past-explain-table
 |S347 "Invalid region allocation, memory operation or pointer conversion."
 |S348 "The GIR representation, generated image or stack frame exceeds available storage or its layout."
 |S349 "Check names, signatures and main. For named calls use one linked GIR1 entry or pack it as GIB1LINK."
-|S350 "Use a supported kernel or pure i64 bindings and returns. Branches require a standalone exhaustive scalar @spec with one signed comparison per if."
+|S350 "Use a supported kernel or a scalar contract with one to four i64 parameters and pure i64 bindings and returns. Branches require a standalone exhaustive scalar @spec with one signed comparison per if."
 |S351 "Choose a portable C export name. Avoid C and C++ keywords, header names and the gyeol_ prefix. Windows SDK macros can replace calls to min and max."
 |S352 "Invalid object layout, symbol range or output capacity. No artifact was published."
-|S353 "Declare an inclusive rangeN: LOW HIGH with ordered signed i64 endpoints for every scalar @spec argument."
+|S353 "Match ranges to inputs in declaration order. A scalar @spec needs one rangeN: LOW HIGH per parameter, from range0 through range3, with ordered inclusive i64 bounds."
 |S354 "Invalid slice access. Check byte width, displacement, load order, initialization and exact store coverage."
 |S355 "A bytes kernel needs decreasing power-of-two loops through its final element width and a final ret."
 |S356 "Unsupported bytes instruction or register. Only documented operations with defined operands can be certified."
-|S357 "Invalid @spec. Use result: with x0..x2 or a layout with each: x or lanes: [x1,x0]. Shifts are unsupported. For safe doubling use mul(x0,2)."
+|S357 "Use result: with declared x0..x3 for one to four i64 parameters. Four inputs require exhaustive checking. Use each: x or lanes: [x1,x0] for a layout. Shifts are unsupported. For safe doubling use mul(x0,2)."
 |S358 "Invalid map. Use u8 with widen and pack_sat, or u16/i16 with load. Optional x2 and x4 groups have matching local types."
 |S359 "Kernel expression storage exhausted. Use at most 128 names including vector arguments and 512 distinct expression nodes per function."
 |S360 "Raw memory and calls to unsafe functions require an @unsafe function. No verified declaration can use this annotation."
@@ -1339,6 +1401,10 @@ message phrase-link-decl past-link-decl
 > __asm__("
 message phrase-else past-else
 |#else
+message phrase-bare-scalar past-bare-scalar
+>{"format":"gyeol-bare-arithmetic-v1","target":"bare-x64","scope":"standalone-i64","basis":"checked-symbol","image":false
+message phrase-bare-ranges past-bare-ranges
+>","inputRanges":[
 message phrase-command past-command
 >GetCommandLineW
 message phrase-std-handle past-std-handle

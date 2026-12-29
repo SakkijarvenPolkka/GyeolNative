@@ -10,9 +10,18 @@ const SV_ALIGN = 40;
 const SV_SIGN = 48;
 const SV_NODES = 256;
 const SV_BUDGET = 256;
+// This fixed prefix also sets the degree count in each five-cell
+// polynomial row. A fourth exhaustive input is reserved separately.
 const SV_INPUTS = 3;
 const SV_PHYSICAL = 272;
 const SV_STORES = 20;
+
+// Preserve the three reserved slots and the full previous node budget
+// for packed proofs, polynomials and scalars with at most three inputs.
+fn sv_input_slots()->i64 {
+    if get(C_SPEC_STYLE) == SP_RESULT && get(C_SPEC_BINDINGS) == SC_FOUR_MASK { return SC_AXES; }
+    return SV_INPUTS;
+}
 
 // Final instruction expressions use a dedicated store with one
 // W_SPEC_NODES row. Fields are value, op, lhs, rhs, live, next, rebinding,
@@ -189,7 +198,7 @@ fn sv_make(op:i64,left:i64,right:i64)->i64 {
         }
     }
     let n:i64 = get(C_SPEC_TOP);
-    var i:i64 = SV_INPUTS;
+    var i:i64 = sv_input_slots();
     var limit:i64 = SV_NODES;
     if n >= SV_PHYSICAL {
         i = SV_PHYSICAL;
@@ -380,7 +389,8 @@ fn sv_schedule(row:i64)->i64 {
     var cost:i64 = count+1;
     var next:i64 = 0;
     var i:i64 = get(C_SPEC_TOP);
-    while i > SV_INPUTS {
+    let inputs:i64 = sv_input_slots();
+    while i > inputs {
         i = i-1;
         let p:i64 = sv_node(i);
         if get(p+4) != 0 {
@@ -417,6 +427,9 @@ fn sv_case(pair:i64,mask:i64)->i64 {
     }
     _ = put(C_SPEC_COLOR,get(sv_node(0)));
     _ = put(C_SPEC_ALPHA,get(sv_node(1)));
+    if sv_input_slots() == SC_AXES {
+        _ = put(C_SPEC_FOURTH,get(sv_node(3)));
+    }
     return put(C_SPEC_THIRD,get(sv_node(2)));
 }
 // Partition the checked scalar DAG by which input changes in the inner
@@ -500,10 +513,11 @@ fn sv_check(row:i64)->i64 {
     let plan:Sweep = sv_order(first,!scalar && cases > 65536);
     let outputs:i64 = sv_output(0);
     let end:i64 = outputs+get(C_SPEC_OUTPUTS)*W_SPEC_OUTPUTS;
+    let inputs:i64 = sv_input_slots();
     var pair:i64 = 0;
     while pair < cases {
         var p:i64 = plan.full;
-        if scalar { _ = sc_inputs(row,pair); }
+        if scalar { _ = sc_inputs(row,pair,inputs); }
         else {
             if words {
                 // Two views of one input. Physical instructions consume raw

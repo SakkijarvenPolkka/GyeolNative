@@ -104,7 +104,9 @@ fn sp_variable(row:i64,field:i64,key:i64)->i64 {
     // Recognize the implicit lane operand before checking its context.
     // A scalar result must still use an indexed input.
     if key == 120 { return SP_SELF; } // x
-    var inputs:i64 = SV_INPUTS;
+    // A scalar formula precedes its signature. Admit positional terms
+    // here, then match them to the actual parameters in sc_signature.
+    var inputs:i64 = SC_AXES;
     if style != SP_RESULT { inputs = km_lanes(get(row+SP_SHAPE)); }
     let index:i64 = key-KEY_x0;
     if index >= 0 && index < inputs { return -1-index; }
@@ -130,6 +132,11 @@ fn sp_unsupported(row:i64,code:i64,t:i64,op:i64)->i64 {
 }
 
 fn sp_invalid_term(row:i64,t:i64)->i64 {
+    if get(row+SP_STYLE) == SP_RESULT && tk(t+1) != 40 {
+        let issue:i64 = obj_index_issue(t,KEY_x0);
+        if issue > 0 { return syntax_detail(357,t,653); }
+        if issue < 0 { return syntax_detail(357,t,651); }
+    }
     if kind() == 1 && tk(t+1) == 40 {
         let kernel:i64 = kg_opcode(t);
         if kernel >= 0 {
@@ -201,8 +208,17 @@ fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
     }
     var groups:i64 = t-first;
     while groups > 0 && take(41) { groups = groups-1; }
-    if priority(kind()) > 0 { return sp_unsupported(row,357,here(),ir_operator(kind())); }
-    if value == SP_SELF && get(row+SP_STYLE) == SP_RESULT { return syntax_detail(357,t,637); }
+    if priority(kind()) > 0 {
+        // The left term and its infix operator can both be invalid.
+        // Report a positional input outside the declared domain first.
+        // With valid syntax, sc_signature can also locate missing ranges.
+        if get(row+SP_STYLE) == SP_RESULT && value < 0 && value >= -SC_AXES &&
+           (get(row+OBJ_RANGES) & (1 << (-1-value))) == 0 {
+            return syntax_detail(357,t,659);
+        }
+        return sp_unsupported(row,357,here(),ir_operator(kind()));
+    }
+    if value == SP_SELF && get(row+SP_STYLE) == SP_RESULT { return syntax_detail(357,t,651); }
     if first != t { return syntax_detail(357,first,631); }
     let slot:i64 = sp_program(row,field)+count/2;
     var packed:i64 = value & 4294967295;
@@ -294,6 +310,9 @@ fn sp_clause(row:i64)->i64 {
         if !take(125) { return fail_at(357,here()); }
         return 0;
     }
+    let issue:i64 = obj_index_issue(here(),KEY_range0);
+    if issue > 0 { return syntax_detail(353,here(),654); }
+    if issue < 0 { return syntax_detail(353,here(),652); }
     if domains { return fail_at(353,here()); }
     // layout
     if !obj_take(KEY_layout) || !take(58) { return fail_at(357,here()); }
