@@ -14,6 +14,9 @@ fn ka_file()->Region {
 fn ka_row(r:i64)->i64 { return region_row(ka_file(),r); }
 fn ka_capacity()->i64 {
     if get(kg_state()+KG_ROW) != 0 { return BUF_EAX; }
+    // Four scalar inputs plus the result and the same two temporaries.
+    // Preserve the register choices and pressure limit for smaller leaves.
+    if ka_return_reg() == SC_AXES { return SC_AXES+3; }
     return K_LEAF_XMM;
 }
 fn ka_origin(r:i64,site:i64)->i64 {
@@ -260,8 +263,10 @@ fn ka_issue(uniform:bool,n:i64)->i64 {
     return 0;
 }
 fn ka_return_reg()->i64 {
-    if get(get(kg_state()+KG_BASE)+2) == 1 { return SC_RETURN; }
-    return 0;
+    let base:i64 = get(kg_state()+KG_BASE);
+    if get(base+2) != IR_I64 { return 0; }
+    if get(base+1) == SC_AXES { return SC_AXES; }
+    return 3;
 }
 fn ka_leaf(base:i64)->i64 {
     return ka_schedule_leaf(base,kg_parse(base,0));

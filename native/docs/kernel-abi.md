@@ -238,8 +238,12 @@ another binding bypasses those header checks.
 ## Ordinary integer expressions
 
 See [affine](../examples/affine.gy) and [signed offset](../examples/signed_offset.gy).
-One to three i64 arguments use RDI, RSI and RDX on System V or RCX,
-RDX and R8 on Windows. Both return an i64 in RAX.
+Scalar `@spec` and `@machine_contract` each accept one to four explicit
+i64 arguments. A four-input arithmetic claim uses exhaustive checking.
+The `proof: poly` profile accepts one to three inputs.
+Inputs use RDI, RSI, RDX and RCX on
+System V or RCX, RDX, R8 and R9 on Windows, in order. Both return an i64
+in RAX.
 Use immutable `let` bindings and explicit returns. Supported operators are
 addition, subtraction, multiplication, bitwise AND/OR/XOR, unary minus,
 complement, signed `min` and `max`. User-defined calls, loops, updates,
@@ -275,9 +279,20 @@ fn distance(a:i64,b:i64)->i64 {
 }
 ~~~
 
-Give each `rangeN` once before `result` in `@spec`. Put the optional
-`@machine_contract` after it. Endpoints are inclusive
-signed i64 values. Scalar result formulas allow signed i64 constants.
+Give each `rangeN` once before `result` in `@spec`. Four inputs need
+`range0` through `range3`. The variables `x0` through `x3` refer to the parameters in signature
+order, regardless of the order of the range declarations. Every axis counts,
+even when the formula ignores one. The first axis varies fastest.
+The [grid delay](../examples/pop_delay.gy) checks 7 × 7 × 7 × 7 = 2,401
+tuples. Both opposite corners differ by twelve steps, so the delay is
+480 milliseconds. A mismatch reports all four input values in order.
+
+For a straight-line function, put the optional `@machine_contract` after
+`@spec`. For example, add `@machine_contract { target: x86_64 max_bytes: 64 }`
+just before the definition of `popDelayMs` to limit its code size as well.
+A machine contract without `@spec` may include ranges but makes no
+arithmetic claim. The independent scalar checker accepts only standalone
+arithmetic claims. Endpoints are inclusive signed i64 values. Scalar result formulas allow signed i64 constants.
 By default the range widths can multiply to at most 65,536. The compiler
 evaluates that exact Cartesian product by decoding the final x86-64 bytes.
 Reference intermediates and results must fit signed 64 bits. Overflow and

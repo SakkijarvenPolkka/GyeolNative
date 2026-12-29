@@ -7,7 +7,8 @@ const TXT_RESULT_END = 3;
 // Ordinary Gyeol expressions use the application's IR and the same live
 // graph, scheduler and register allocator as the SIMD operators. Only the
 // target register bank, instruction selection and ABI adaptation differ.
-const SC_RETURN = 3;
+const SC_AXES = 4;
+const SC_FOUR_MASK = 15;
 const SC_CASES = 65536;
 
 fn sc_operator(op:i64)->bool {
@@ -18,7 +19,7 @@ fn sc_signature(id:i64,row:i64)->i64 {
     let base:i64 = signature(id);
     let n:i64 = get(base+1);
     let first:i64 = get(base);
-    if n < 1 || n > SV_INPUTS || get(base+2) != 1 { return fail_at(350,first); }
+    if n < 1 || n > SC_AXES || get(base+2) != 1 { return fail_at(350,first); }
     var p:i64 = first+2;
     while p < get(base+3) {
         if (tk(p) == 58 || tk(p) == 256) && tk(p+1) != 309 { return fail_at(350,p+1); }
@@ -29,8 +30,14 @@ fn sc_signature(id:i64,row:i64)->i64 {
     _ = put(row+SP_STYLE,SP_RESULT);
     _ = put(row+OBJ_BODY,get(base+3));
     let ranges:i64 = get(row+OBJ_RANGES);
-    if spec != 0 && ranges != (1 << n)-1 { return fail_at(353,spec); }
     if spec == 0 { return 0; }
+    if n == SC_AXES {
+        let fourth:i64 = get(formal(base,3));
+        // Polynomial proofs retain their original three degree columns.
+        if polynomial(row) { return syntax_detail(357,fourth,650); }
+        if (ranges & 8) == 0 { return syntax_detail(353,fourth,651); }
+    }
+    if ranges != (1 << n)-1 { return fail_at(353,spec); }
     var i:i64 = 0;
     var cases:i64 = 1;
     while i < n {
@@ -54,10 +61,12 @@ fn sc_signature(id:i64,row:i64)->i64 {
 }
 
 fn sc_wrapper(id:i64)->i64 {
-    // The packed prologue placed the arguments in RBX, RSI, RDI.
-    // Copy in reverse order to enter the System V symbol without a spill.
-    if get(signature(id)+1) == 3 { _ = x64_rr(137,2,7); }
-    _ = x64_rr(137,7,3);
+    // Preserve argument two before argument zero takes its register.
+    var i:i64 = get(signature(id)+1);
+    while i > 0 {
+        i = i-1;
+        _ = move_word(sysv_arg(i),reg_home(i),true);
+    }
     return finish_wrapper(id,x64_branch(-2));
 }
 // A constant, byte read or nonnegative AND operand can establish a
@@ -360,14 +369,13 @@ fn sc_body(id:i64)->i64 {
     return 0;
 }
 
-// Logical registers 0..2 are the ABI inputs, 3 is the result, and
-// 4..5 are volatile scratch. The verifier checks physical registers.
+// Preserve the original RDI, RSI, RDX, RAX, R8, R9 assignment for
+// smaller signatures. Insert RCX before the result only at arity four.
 fn sc_register(r:i64)->i64 {
-    if r == 0 { return 7; }
-    if r == 1 { return 6; }
-    if r == 2 { return 2; }
-    if r == SC_RETURN { return 0; }
-    return r+4;
+    let result:i64 = ka_return_reg();
+    if r < result { return sysv_arg(r); }
+    if r == result { return 0; }
+    return 7+r-result;
 }
 fn sc_emit(op:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
     if op == IR_MOVE { return x64_rr(137,dst,src); }
@@ -389,10 +397,10 @@ fn sc_reset(id:i64)->i64 {
     let n:i64 = get(signature(id)+1);
     _ = put(C_SPEC_ELEMENT,KM_BYTE);
     _ = put(C_SPEC_STYLE,SP_RESULT);
-    _ = put(C_SPEC_TOP,SV_INPUTS);
     _ = put(C_SPEC_FULL,0);
     _ = put(C_SPEC_OUTPUTS,0);
     _ = put(C_SPEC_BINDINGS,(1 << n)-1);
+    _ = put(C_SPEC_TOP,sv_input_slots());
     var i:i64 = 0;
     while i < 16 {
         _ = put(sc_slot(i),-1);
@@ -402,6 +410,11 @@ fn sc_reset(id:i64)->i64 {
     _ = put(sc_slot(7),sv_node(0));
     if n >= 2 { _ = put(sc_slot(6),sv_node(1)); }
     if n >= 3 { _ = put(sc_slot(2),sv_node(2)); }
+    if n == SC_AXES {
+        // Slot 3 may have held a wide literal in the previous export.
+        _ = put(sv_node(3)+1,0);
+        _ = put(sc_slot(1),sv_node(3));
+    }
     return 0;
 }
 fn sc_literal(value:i64)->i64 {
@@ -416,6 +429,8 @@ fn sc_literal(value:i64)->i64 {
     return p;
 }
 fn sc_reg_allowed(r:i64)->bool {
+    // RCX is an input only at arity four. There are two scratch registers.
+    if r == 1 { return get(C_SPEC_BINDINGS) == SC_FOUR_MASK; }
     return r == 0 || r == 2 || r == 6 || r == 7 || r == 8 || r == 9;
 }
 fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
@@ -498,7 +513,7 @@ fn sc_inline(id:i64,root:i64)->i64 {
         i = i+1;
     }
     _ = put(base,count);
-    i = SV_INPUTS;
+    i = sv_input_slots();
     while i < get(C_SPEC_TOP) {
         let node:i64 = sv_node(i);
         let code:i64 = get(node+1);
@@ -522,10 +537,10 @@ fn sc_inline(id:i64,root:i64)->i64 {
     return 0;
 }
 
-fn sc_inputs(row:i64,pair:i64)->i64 {
+fn sc_inputs(row:i64,pair:i64,inputs:i64)->i64 {
     var k:i64 = pair;
     var i:i64 = 0;
-    while i < SV_INPUTS {
+    while i < inputs {
         let lo:i64 = get(row+OBJ_RANGE_LOW+i);
         var width:i64 = get(row+OBJ_RANGE_HIGH+i)-lo+1;
         if polynomial(row) { width = get(row+SP_MASKS+i); }

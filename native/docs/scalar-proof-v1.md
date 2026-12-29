@@ -1,5 +1,7 @@
 # Scalar proof manifest v1
 
+Use v1 for modules with one to three inputs per export. A module containing a standalone exhaustive four-input scalar uses [v2](scalar-proof-v2.md) for the whole manifest.
+
 A scalar proof manifest names every arithmetic claim in a checked module and binds two exact files, the original proof JSON and the complete object. Keep all three files together. Existing consumers can continue to read the two compiler products directly.
 
 ## From a source file

@@ -172,7 +172,7 @@ cc=./build/gyeol-linux-x64
 1. In a copy, change `return product + bias` to `return product - bias` and run `check` on that copy. The checker reports `S324 spec_mismatch` at the subtraction. For inputs `[0, 0, 1]` the reference returns 1 and the decoded code returns -1.
 2. Restore the addition. Change `max_bytes` to 10. The arithmetic is unchanged, but the emitted symbol occupies 11 bytes and the compiler rejects it.
 
-The signed argument ranges are inclusive. The default scalar `@spec` checks up to 65,536 tuples. The [polynomial profile](docs/kernel-abi.md#polynomial-scalar-proofs) proves larger domains for integer sums and products. A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Clamp offset](examples/clamp_offset.gy) exercises signed extrema and a domain crossing 2³². `max_instructions` bounds the physical instruction count, including RET.
+The signed argument ranges are inclusive. Scalar `@spec` and `@machine_contract` accept one to four i64 inputs. Exhaustive checks cover up to 65,536 tuples. The [grid delay](examples/pop_delay.gy) checks all 2,401 pairs of cells on a 7 × 7 board. A machine contract alone makes no arithmetic claim. The [polynomial profile](docs/kernel-abi.md#polynomial-scalar-proofs) proves larger domains for integer sums and products on up to three inputs. A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Clamp offset](examples/clamp_offset.gy) exercises signed extrema and a domain crossing 2³². `max_instructions` bounds the physical instruction count, including RET.
 
 ## Use the same code in an application and a library
 
@@ -222,6 +222,7 @@ The checker independently computes each exhaustive or polynomial result.
 It reads the indicated bytes and physical symbols without executing the
 object. Omit `--object` for inline evidence only. Add `--manifest FILE`
 with an object to check a separately trusted [v1 companion](docs/scalar-proof-v1.md).
+A standalone arithmetic proof containing a four-input export uses [v2](docs/scalar-proof-v2.md).
 Neither a digest nor a correct arithmetic result establishes provenance.
 Additional machine obligations remain outside this checker.
 See [target selection and static counts](docs/scalar-proof-targets.md)

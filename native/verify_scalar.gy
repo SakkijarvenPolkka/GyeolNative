@@ -2,7 +2,7 @@
 // external libraries, unsafe operations or execution of supplied bytes.
 // Build with "gyeol build verify_scalar.gy -o build/gyeol-verify".
 // Run "build/gyeol-verify proof.json --object file.o" from the input
-// directory. A trusted G49 v1 statement can also be supplied via --manifest.
+// directory. A trusted v1 or v2 statement can also be supplied via --manifest.
 // Success covers only the listed arithmetic in its declared input domain.
 const I64_LOW = -9223372036854775808;
 const I64_HIGH = 9223372036854775807;
@@ -318,7 +318,10 @@ fn shape(doc:vec[Json], index:i64, size:i64)->unit {
     }
 }
 
-// Shared storage with separate operator alphabets. Slots 0..2 are inputs.
+// Reserve the original three slots for arities 1..3 so the previous
+// node limit and the polynomial grid are unchanged. Exhaustive four-axis
+// proofs use one additional input slot in the same bounded node space.
+fn input_slots(arity:i64)->i64 { return max(3,arity); }
 // A small literal n uses the reference -1-n. Every wide literal consumes
 // a slot. Equality of two reference operations never implies equality to
 // the expression recovered from the inline bytes.
@@ -349,8 +352,8 @@ fn literal(nodes:mut vec[Node], value:i64)->i64 {
     if value>=0 && value<65536 { return -1-value; }
     return emit_node(nodes,Node(0,0,0,value,false));
 }
-fn operation(nodes:mut vec[Node], op:i64, a:i64, b:i64)->i64 {
-    for i in 3..vec_len(nodes) {
+fn operation(nodes:mut vec[Node], arity:i64, op:i64, a:i64, b:i64)->i64 {
+    for i in input_slots(arity)..vec_len(nodes) {
         let node=nodes[i];
         if node.op==op && node.left==a && node.right==b { return i; }
     }
@@ -394,7 +397,7 @@ fn expression(s:str, start:i64, arity:i64, depth:i64,
         p=p+1;
     }
     let name=str_slice(s,start,p);
-    if name=="x0" || name=="x1" || name=="x2" {
+    if name=="x0" || name=="x1" || name=="x2" || (arity==4 && name=="x3") {
         let axis=codepoint_at(name,1)-'0';
         if axis>=arity { pos_error("invalid_formula","Undeclared input.",start); }
         record(terms,-1-axis,0);
@@ -408,7 +411,7 @@ fn expression(s:str, start:i64, arity:i64, depth:i64,
     let b=expression(s,a.next+1,arity,depth+1,nodes,terms);
     punctuation(s,b.next,')');
     record(terms,-op,0);
-    return Expr(operation(nodes,op,a.root,b.root),b.next+1);
+    return Expr(operation(nodes,arity,op,a.root,b.root),b.next+1);
 }
 fn formula(s:str, arity:i64, nodes:mut vec[Node], terms:mut vec[Term])->i64 {
     let result=expression(s,0,arity,0,nodes,terms);
@@ -442,7 +445,8 @@ fn read_word(code:[]u8, p:i64, width:i64)->i64 {
     if width==4 { return (result << 32) >> 32; }
     return result;
 }
-fn register(r:i64)->bool {
+fn register(r:i64, arity:i64)->bool {
+    if r==1 { return arity==4; }
     return r==0 || r==2 || r==6 || r==7 || r==8 || r==9;
 }
 fn encoding(code:[]u8, start:i64)->Encoding {
@@ -490,7 +494,8 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->i64 {
     var regs=[UNDEFINED;10];
     regs[7]=0;
     if arity>=2 { regs[6]=1; }
-    if arity==3 { regs[2]=2; }
+    if arity>=3 { regs[2]=2; }
+    if arity==4 { regs[1]=3; }
     var p=0;
     while p<array_len(code) {
         if code[p]==0xc3 {
@@ -505,9 +510,9 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->i64 {
         let dst=instruction.dst;
         let src=instruction.src;
         var op=instruction.op;
-        if !register(dst) { leaf_error(start,"Unsupported destination."); }
+        if !register(dst,arity) { leaf_error(start,"Unsupported destination."); }
         if op==CONSTANT { regs[dst]=literal(nodes,src); continue; }
-        if !register(src) || regs[src]==UNDEFINED { leaf_error(start,"Undefined operand."); }
+        if !register(src,arity) || regs[src]==UNDEFINED { leaf_error(start,"Undefined operand."); }
         if op==MOVE { regs[dst]=regs[src]; continue; }
         if regs[dst]==UNDEFINED { leaf_error(start,"Undefined left operand."); }
         if op==SELECT_LESS || op==SELECT_GREATER { leaf_error(start,"Unpaired selection."); }
@@ -520,7 +525,7 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->i64 {
             op=select.op;
             p=select.next;
         }
-        regs[dst]=operation(nodes,op,regs[dst],regs[src]);
+        regs[dst]=operation(nodes,arity,op,regs[dst],regs[src]);
     }
     leaf_error(p,"Missing scalar result.");
     return UNDEFINED;
@@ -585,19 +590,19 @@ fn implementation(op:i64, a:i64, b:i64)->i64 {
 struct Axis { low:i64, high:i64 }
 struct Step { dest:i64, op:i64, left:i64, right:i64 }
 struct Bound { low:i64, high:i64, d0:i64, d1:i64, d2:i64 }
-fn schedule(nodes:mut vec[Node], ref:i64, body:i64, plan:mut vec[Step])->unit {
-    if ref>=3 { nodes[ref].live=true; }
-    if body>=3 { nodes[body].live=true; }
+fn schedule(nodes:mut vec[Node], slots:i64, ref:i64, body:i64, plan:mut vec[Step])->unit {
+    if ref>=slots { nodes[ref].live=true; }
+    if body>=slots { nodes[body].live=true; }
     var i=vec_len(nodes);
-    while i>3 {
+    while i>slots {
         i=i-1;
         let node=nodes[i];
         if node.live && node.op!=0 {
-            if node.left>=3 { nodes[node.left].live=true; }
-            if node.right>=3 { nodes[node.right].live=true; }
+            if node.left>=slots { nodes[node.left].live=true; }
+            if node.right>=slots { nodes[node.right].live=true; }
         }
     }
-    for j in 3..vec_len(nodes) {
+    for j in slots..vec_len(nodes) {
         let node=nodes[j];
         if node.live && node.op!=0 {
             vec_push(plan,Step(j,node.op,node.left,node.right));
@@ -660,21 +665,21 @@ fn polynomial(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64, where:str)->
     return [max(x.d0,y.d0)+1,max(x.d1,y.d1)+1,max(x.d2,y.d2)+1];
 }
 // Only the refusal diagnostic needs to print products larger than i64.
-// Seven base-10^9 digits hold every possible count through 2^192. Read
+// Nine base-10^9 digits hold every possible count through 2^256. Read
 // each unsigned width one byte at a time. Zero denotes a full 2^64 axis.
-fn count_text(widths:[i64;3])->str {
-    var parts=[0;7];
+fn count_text(widths:[i64;4])->str {
+    var parts=[0;9];
     parts[0]=1;
-    for axis in 0..3 {
+    for axis in 0..4 {
         let prior=parts;
-        parts=[0;7];
+        parts=[0;9];
         for i in 0..9 {
             var octet=0;
             if i==0 {
                 if widths[axis]==0 { octet=1; }
             } else { octet=(widths[axis] >>> (8*(8-i))) & 255; }
             var carry=0;
-            for j in 0..7 {
+            for j in 0..9 {
                 let n=parts[j]*256+prior[j]*octet+carry;
                 parts[j]=n%1000000000;
                 carry=n/1000000000;
@@ -683,8 +688,8 @@ fn count_text(widths:[i64;3])->str {
     }
     builder result;
     var started=false;
-    for k in 0..7 {
-        let v=parts[6-k];
+    for k in 0..9 {
+        let v=parts[8-k];
         if !started && v==0 { continue; }
         let part=int_text(v);
         if started { append(result,str_slice("000000000",byte_len(part),9)); }
@@ -694,9 +699,12 @@ fn count_text(widths:[i64;3])->str {
     return finish(result);
 }
 fn coverage(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64,
-            poly:bool, where:str)->[i64;3] {
-    var widths=[1;3];
-    if poly { widths=polynomial(nodes,ranges,ref,body,where); }
+            poly:bool, where:str)->[i64;4] {
+    var widths=[1;4];
+    if poly {
+        let grid=polynomial(nodes,ranges,ref,body,where);
+        for i in 0..3 { widths[i]=grid[i]; }
+    }
     for i in 0..vec_len(ranges) {
         // The inclusive width is an unsigned bit pattern. Non-positive
         // signed patterns represent widths of 2^63 through 2^64.
@@ -704,7 +712,7 @@ fn coverage(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64,
         if !poly || (width>0 && width<widths[i]) { widths[i]=width; }
     }
     var count=1;
-    for i in 0..3 {
+    for i in 0..4 {
         if widths[i]<=0 || widths[i]>CASE_LIMIT/count {
             over_limit("Coverage exceeds 65536 cases.",count_text(widths),CASE_LIMIT,where);
         }
@@ -712,7 +720,7 @@ fn coverage(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64,
     }
     return widths;
 }
-fn tuple_json(v:[i64;3], arity:i64)->str {
+fn tuple_json(v:[i64;4], arity:i64)->str {
     builder b;
     append(b,"[");
     for i in 0..arity {
@@ -722,12 +730,11 @@ fn tuple_json(v:[i64;3], arity:i64)->str {
     append(b,"]");
     return finish(b);
 }
-fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:[i64;3],
-          ref:i64, body:i64, where:str)->unit {
+fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:[i64;4],
+          cases:i64, ref:i64, body:i64, where:str)->unit {
     var values=[0;256];
-    for i in 3..vec_len(nodes) { values[i]=nodes[i].value; }
     let arity=vec_len(ranges);
-    let cases=widths[0]*widths[1]*widths[2];
+    for i in input_slots(arity)..vec_len(nodes) { values[i]=nodes[i].value; }
     for k in 0..cases {
         var q=k;
         for i in 0..arity {
@@ -742,7 +749,7 @@ fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:[i64;3],
             if step.right>=0 { b=values[step.right]; }
             if step.op>=ADD {
                 if !defined(step.op,a,b) {
-                    let inputs=tuple_json([values[0],values[1],values[2]],arity);
+                    let inputs=tuple_json([values[0],values[1],values[2],values[3]],arity);
                     var message="Reference overflow.";
                     if (step.op==DIV || step.op==MOD) && b==0 { message="Zero divisor."; }
                     refuse("spec_domain",message,
@@ -759,7 +766,7 @@ fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:[i64;3],
         if ref>=0 { expected=values[ref]; }
         if body>=0 { actual=values[body]; }
         if expected!=actual {
-            let inputs=tuple_json([values[0],values[1],values[2]],arity);
+            let inputs=tuple_json([values[0],values[1],values[2],values[3]],arity);
             refuse("spec_mismatch","The scalar results differ.",
                    str_join("",where,",\"inputs\":",inputs,",\"expected\":",int_text(expected),
                             ",\"actual\":",int_text(actual)));
@@ -778,7 +785,7 @@ fn word_hash(seed:i64, value:i64)->i64 {
     return h;
 }
 fn signature(abi:str, arity:i64)->str {
-    return str_join("","gyeol_v1_",abi,str_slice("iiii",0,arity+1),"_");
+    return str_join("","gyeol_v1_",abi,str_slice("iiiii",0,arity+1),"_");
 }
 fn binding(prefix:str, name:str, ranges:vec[Axis], poly:bool,
            terms:vec[Term], code:[]u8)->str {
@@ -900,7 +907,7 @@ fn header(doc:vec[Json])->str {
 fn intervals(doc:vec[Json], row:i64, ranges:mut vec[Axis])->unit {
     let list=field(doc,row,"inputRanges",ARRAY);
     let count=doc[list].value;
-    if count<1 || count>3 { refuse("invalid_range","Expected one to three input ranges.",""); }
+    if count<1 || count>4 { refuse("invalid_range","Expected one to four input ranges.",""); }
     var p=list+1;
     for i in 0..count {
         shape(doc,p,4);
@@ -929,6 +936,9 @@ fn claim(doc:vec[Json], row:i64, ranges:mut vec[Axis])->Claim {
     intervals(doc,row,ranges);
     var grid=-1;
     if method=="polynomial" {
+        if vec_len(ranges)>3 {
+            refuse("unsupported_profile","Polynomial proofs accept at most three inputs.",context(name));
+        }
         shape(doc,spec,5);
         grid=field(doc,spec,"grid",ARRAY);
         if doc[grid].value!=vec_len(ranges) {
@@ -953,10 +963,22 @@ fn claim(doc:vec[Json], row:i64, ranges:mut vec[Axis])->Claim {
 fn different()->unit {
     refuse("manifest_mismatch","The manifest and supplied artifacts disagree.","");
 }
+// Select the version from the supplied raw proof, before trusting the
+// companion. A v2 label on an old one-to-three-axis pair stays invalid.
+fn manifest_version(doc:vec[Json])->i64 {
+    let exports=field(doc,0,"exports",ARRAY);
+    var row=exports+1;
+    while row<doc[exports].past {
+        let axes=field(doc,row,"inputRanges",ARRAY);
+        if doc[axes].value==4 { return 2; }
+        row=doc[row].past;
+    }
+    return 1;
+}
 fn companion(doc:vec[Json], manifest:vec[Json], proof_hash:str, object_hash:str)->i64 {
     if !has(manifest,0,"schema",STRING) || !has(manifest,0,"version",NUMBER) ||
-       text(manifest,0,"schema")!="gyeol.scalar-proof" || number(manifest,0,"version")!=1 {
-        refuse("unsupported_version","Expected the gyeol.scalar-proof v1 manifest.","");
+       text(manifest,0,"schema")!="gyeol.scalar-proof" || number(manifest,0,"version")!=manifest_version(doc) {
+        refuse("unsupported_version","Expected gyeol.scalar-proof v2 for four-input proofs and v1 otherwise.","");
     }
     shape(manifest,0,8);
     if text(manifest,0,"format")!=text(doc,0,"format") ||
@@ -1043,13 +1065,14 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     vec nodes:Node;
     vec terms:Term;
     vec plan:Step;
-    for i in 0..3 { vec_push(nodes,Node(0,0,0,0,false)); }
+    let slots=input_slots(arity);
+    for i in 0..slots { vec_push(nodes,Node(0,0,0,0,false)); }
     let ref=formula(item.result,arity,nodes,terms);
     let body=decode(code,arity,nodes);
-    schedule(nodes,ref,body,plan);
+    schedule(nodes,slots,ref,body,plan);
     let poly=item.method=="polynomial";
     let widths=coverage(nodes,ranges,ref,body,poly,where);
-    let cases=widths[0]*widths[1]*widths[2];
+    let cases=widths[0]*widths[1]*widths[2]*widths[3];
     if cases!=item.cases {
         refuse("evidence_mismatch","Incorrect case count.",
                str_join("",where,",\"expected\":",int_text(cases)));
@@ -1067,7 +1090,7 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     }
     let work=previous.work+((2+vec_len(plan))*cases+CASE_LIMIT-1)/CASE_LIMIT;
     if work>WORK_LIMIT { over_limit("Module work limit exceeded.",int_text(work),WORK_LIMIT,where); }
-    replay(nodes,plan,ranges,widths,ref,body,where);
+    replay(nodes,plan,ranges,widths,cases,ref,body,where);
     if binding(prefix,item.name,ranges,poly,terms,code)!=item.link {
         refuse("binding_mismatch","The declaration or byte checksum differs.",where);
     }
