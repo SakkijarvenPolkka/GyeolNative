@@ -10,6 +10,8 @@ const TXT_RESULT_END = 3;
 const SC_AXES = 4;
 const SC_FOUR_MASK = 15;
 const SC_CASES = 65536;
+// One positional hint per input, in range order in host/program.gya.
+const SC_MISSING_RANGE_HINT = 660;
 
 fn sc_operator(op:i64)->bool {
     return ir_extreme(op) || op == IR_ADD || op == IR_SUB || op == IR_MUL ||
@@ -71,7 +73,10 @@ fn sc_signature(id:i64,row:i64)->i64 {
     var i:i64 = 0;
     if ranges != (1 << n)-1 {
         while i < n {
-            if (ranges & (1 << i)) == 0 { return syntax_detail(353,sc_related_site(spec,get(formal(base,i))),647); }
+            if (ranges & (1 << i)) == 0 {
+                let at:i64 = sc_related_site(spec,get(formal(base,i)));
+                return syntax_detail(353,at,SC_MISSING_RANGE_HINT+i);
+            }
             i = i+1;
         }
         return fail_at(353,spec);
