@@ -32,7 +32,11 @@ def check(work):
         assert b'capabilities --json' in raw(program, '--help')
         return json.loads(raw(program, 'capabilities', '--json'))
 
-    spec = capabilities(cc)['machine']['scalarChecks']
+    catalog = capabilities(cc)
+    # The full catalog version must reach stdout, including its line ending.
+    version = raw(cc, '--version')
+    assert version.replace(b'\r\n', b'\n') == catalog['version'].encode('ascii') + b'\n', version
+    spec = catalog['machine']['scalarChecks']
     assert spec['caseLimit'] == 65536 and spec['exhaustiveInputs'] == 4 and spec['polynomialInputs'] == 3
     verify = work / ('gyeol-verify' + suffix)
     recheck = work / ('gyeol-recheck' + suffix)

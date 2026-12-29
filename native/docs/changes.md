@@ -26,6 +26,9 @@ cc=./build/gyeol-linux-x64
 ./build/gyeol-recheck capabilities --json
 ~~~
 
+* Both Linux banners use their encoded length. The version command
+  prints the complete catalog version followed by a newline, including
+  versions with an extra numeric component.
 * [Issue 13](https://github.com/SakkijarvenPolkka/GyeolNative/issues/13)
   lets a scalar contract declare one to four i64 parameters. A static
   limit alone makes no arithmetic claim. The exhaustive limit is still
