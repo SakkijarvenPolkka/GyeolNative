@@ -29,9 +29,10 @@ for the first build. Both builds below produce an executable that prints
 
 Keep the input order and each option with its value. You can put options
 before, between or after input files. Invalid or repeated options give
-`S500`. Both hosts honor the exact application output path. Use an
-`.exe` suffix to run a Windows program. Use `./--target` for a file
-literally named `--target`.
+`S500`. Both hosts honor the exact application output path. On Windows,
+use `.exe` or omit the suffix when you omit `--target`. An explicit
+application target also accepts other suffixes. Use `./--target` for
+a file literally named `--target`.
 
 An existing output is protected by default (`S503`). Specify either
 `--overwrite` or `--force` once to replace it on success. Keep the
