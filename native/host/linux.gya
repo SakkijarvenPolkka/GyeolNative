@@ -10098,12 +10098,14 @@ frame output:status 0 1 rbx
   call output:stat
   test rax
   jne output:stat-end
-  ld32 rax rbx 24
+  # output:stat uses RDX for open flags. Read st_mode once from the
+  # saved stat buffer and test type and permissions on the same value.
+  ld32 rdx rbx 24
+  mov rax rdx
   andi rax 61440
   cmpi rax 32768
   jne output:not-regular
-  ld32 rax rdx 24
-  andi rax 146
+  andi rdx 146
   je output:not-regular
   imm rax 0
   jmp output:stat-end
