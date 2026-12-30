@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.42.5-dev · GPT
+# 결 / Gyeol 0.2.0-preview.43-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -138,7 +138,7 @@ test FILE ...
 
 Windows output uses .exe. Run rebuild from the compiler source directory with a new output path. Both hosts assemble their own platform sources.
 By default, -o requires a new path (S503). On build, build-many, object, header, proof, ir-pack and ir-dump, use --force or --overwrite once to replace an existing regular output after success. A failed build keeps the previous file. Keep inputs, output and cache separate. See docs/parallel.md.
-Place compiler options anywhere after the command. Keep each value immediately after its option. Give each option once. Input files retain their order. Write ./-data.gy for a path starting with a dash. An invalid option produces S500 with a message and usage.
+Place compiler options anywhere after the command. Keep each value immediately after its option. Give each option once. Input files retain their order. Write ./-data.gy for a path starting with a dash. Build and build-many use the exact output path. Choose .exe for a program you plan to launch on Windows. An invalid option produces S500 with a message and usage.
 For build, build-many and rebuild, pass --incremental FILE to use a private snapshot. Store it in a trusted directory, separate from every input and output. See docs/incremental.md.
 On Linux and Windows x64, build and build-many accept --jobs N. N limits independent workers and defaults to 1. The documented range is 1 to 9223372036854775807 (positive decimal, signed 64-bit). See docs/parallel.md for serial phases and output filesystem requirements.
 The nominal structs mentioned by explain array must have only scalar fields. A struct that owns a vec or map cannot be an array element.
