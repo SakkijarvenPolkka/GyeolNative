@@ -1,3 +1,84 @@
+# Preview 43 · Scalar contracts, vector loops and CLI outputs
+
+## Reuse the original scalar formula
+
+The saturating addition, grid distance and bowling score from
+[issue 18](https://github.com/SakkijarvenPolkka/GyeolNative/issues/18)
+all failed with `S325` on Preview 42.5. All three original sources now
+compile for both hosted targets. Their proof reports cover 65,280, 81
+and 14,641 input tuples respectively. Changing the result in each body
+still causes `S324` with a counterexample.
+
+The [allocator](backend.md) tries the existing schedule first. When it
+runs out of registers it can recompute a small shared expression at
+its last use. Retries are bounded. The decoder checks the emitted bytes
+under the same resource limits. Some valid expressions still get
+`S325`. See the [placement tests](../tests/scalar_placement.py).
+
+## Build again after an edit
+
+In the platform archive's `native` directory, choose a new output name
+for the first build. Both builds below produce an executable that prints
+`41` with the unmodified example.
+
+```sh
+./build/gyeol-linux-x64 build examples/affine.gy -o build/affine43
+./build/gyeol-linux-x64 build --overwrite -o build/affine43 examples/affine.gy
+./build/affine43
+```
+
+Keep the input order and each option with its value. You can put options
+before, between or after input files. Invalid or repeated options give
+`S500`. Both hosts honor the exact application output path. Use an
+`.exe` suffix to run a Windows program. Use `./--target` for a file
+literally named `--target`.
+
+An existing output is protected by default (`S503`). Specify either
+`--overwrite` or `--force` once to replace it on success. Keep the
+destination separate from inputs and caches and use a single writer.
+See [supported commands and filesystem limits](parallel.md#replacing-an-output).
+Compiler rebuilds still need fresh names.
+
+## Maze and loop measurements
+
+In a counted loop that appends invariant words to distinct vectors,
+the compiler can fill the spare capacity shared by all of them. Growth
+still goes through the original operations in source order. Separately,
+a scalar integer loop that computes both a quotient and a remainder
+may reuse one division when the operands have not changed. See the
+[vector tests](../tests/vector_fill.py) and [division tests](../tests/loop_divmod.py).
+
+The table uses the [unmodified maze and its phase controls](https://github.com/SakkijarvenPolkka/GyeolNative/issues/19)
+on one Windows x64 Ryzen 7 7735HS machine. Each entry is the median of
+nine runs per version, alternating which version ran first. Times include
+process startup. All printed fields matched. The full runs include both
+searches and path reconstruction. The individual modes include maze
+generation, so their times overlap.
+
+| Original program arguments | Work | 42.5 ms | 43 ms |
+|---|---|---:|---:|
+| `200 200 1 20` | Full | 545.9 | 422.5 |
+| `64 64 1 400` | Full | 1,118.8 | 852.2 |
+| `400 400 1 6` | Full | 706.2 | 551.5 |
+| `200 200 1 1000020` | Generate and checksum | 122.9 | 94.5 |
+| `200 200 1 2000020` | Generate and run A* | 424.8 | 321.5 |
+| `200 200 1 3000020` | Generate and run BFS | 245.7 | 191.6 |
+
+Adding division reuse left the maze executable byte-identical to the
+vector change alone. In separate programs, filling vectors took
+579.3 → 206.2 ms, computing paired quotients and remainders took
+329.3 → 177.0 ms, and the heap control stayed at 583.9 → 584.1 ms.
+Those runs measure each sample in isolation. They do not establish a
+general speed ratio for collections, machines or languages.
+
+The [callback performance issue](https://github.com/SakkijarvenPolkka/GyeolNative/issues/21)
+and [callback remainder issue](https://github.com/SakkijarvenPolkka/GyeolNative/issues/23)
+remain open in this version. In the reported callback shape, both
+`%` and `/` still fail with `S363`. The equivalent ordinary functions
+compile. The scalar loop changes do not change callback code generation.
+
+[Rebuild from Preview 42.5](selfhost.md#preview-425-to-43).
+
 # Preview 42.5 · Parallel builds of large modules
 
 A hosted parallel build could fail with `S501` after 65,536 functions

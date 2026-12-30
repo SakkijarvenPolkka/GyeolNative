@@ -1,6 +1,6 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.42.5-dev** · [Changes](docs/changes.md) · [Previous release · Preview 42](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42-dev) · [MIT](LICENSE)
+**0.2.0-preview.43-dev** · [Changes](docs/changes.md) · [Previous release · Preview 42.5](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42.5-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
@@ -17,7 +17,7 @@ standalone integer formulas for
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
 The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
 selects source, proof or observation checks and returns one JSON verdict.
-[Rebuild from Preview 42](docs/selfhost.md#preview-42-to-425).
+[Rebuild from Preview 42.5](docs/selfhost.md#preview-425-to-43).
 The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
 128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
 
@@ -123,7 +123,7 @@ retains its own grammar.
 
 ## Run your first program
 
-Extract the Windows x64 or Linux x64 archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted executable](docs/selfhost.md#from-source-only) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the Windows x64 or Linux x64 archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted executable](docs/selfhost.md#from-source-only) first. The examples use fresh output names. See [how to replace an output explicitly](docs/parallel.md#replacing-an-output) before repeating a command.
 
 **Windows x64 · PowerShell**
 
