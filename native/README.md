@@ -28,10 +28,25 @@ on Windows or `./build/gyeol-linux-x64 --help` on Linux. Both hosts
 can generate every target below. Pass the same `--target` to `check`
 and `build`, or to `check-many` and `build-many`.
 
-For [local incremental builds](docs/incremental.md), append
+Place compiler options anywhere after the command.
+Keep each option and its value together. Input files stay in their original
+order, including when an option separates them. For example,
+`check --json main.gy --target linux-x64` and
+`check main.gy --target linux-x64 --json` are equivalent.
+Specify each option once. For a path starting with a dash, use `./-data.gy`.
+An invalid option returns S500 with a message and usage.
+
+By default, an existing output is protected (S503). To replace it only
+after success, add `--force` or `--overwrite` once to `build`, `build-many`,
+`object`, `header`, `proof`, `ir-pack` or `ir-dump`. For example,
+`build main.gy -o answer.exe --overwrite` keeps the previous program if
+compilation fails. Use a new path for compiler rebuilds.
+See [output rules](docs/parallel.md#replacing-an-output).
+
+For [local incremental builds](docs/incremental.md), add
 `--incremental FILE` to `build`, `build-many` or `rebuild`. Keep the cache
-private and use a new executable path for every build. To limit parallel
-workers, put [`--jobs N`](docs/parallel.md) immediately after `build` or
+private and separate from every input and output. To limit parallel
+workers, use [`--jobs N`](docs/parallel.md) with `build` or
 `build-many`. The default is one. See the [two-build example](docs/changes.md#build-twice-then-edit).
 
 | Target | Program or image | Verified function export |

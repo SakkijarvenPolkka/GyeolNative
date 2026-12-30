@@ -64,8 +64,16 @@ label cli-banner
 label @4
   jmp usage
 label cli-more
-  # Consume --jobs N only in the build option position. Keep all file
-  # arguments ordered and let the normal target parser see the same tail.
+  mov rcx rbx
+  mov rdx rsi
+  call cli:order
+  test rax
+  jne cli:report
+  # On success RDX counts the consumed final w field (zero or one).
+  putrip rdx output-overwrite
+  sub rsi rdx
+  st rsi rsp 32
+  # Remove the normalized job limit before computing the incremental key.
   ld rcx rbx 16
   addr rdx job-option
   call same-string
@@ -84,24 +92,12 @@ label cli-more
 label job-option-value
   cmpi rsi 7
   jb usage
-  ld rcx rbx 24
-  call job-number
-  test rdx
-  jne usage
-  test rax
-  jle usage
-  putrip rax job-request
   ld rax rbx 8
   addi rbx 16
   st rax rbx 8
   st rbx rsp 40
   subi rsi 2
   st rsi rsp 32
-  ld rcx rbx 16
-  addr rdx job-option
-  call same-string
-  test rax
-  jne usage
 label job-options-end
   cmpi rsi 3
   jne @8
@@ -195,8 +191,9 @@ label @19
   call same-string
   test rax
   je @23
-  addr rcx @26
-  imm rdx 319
+  addr rcx array-help
+  addr rdx array-help-end
+  sub rdx rcx
   imm r8 1
   call write
   imm rdi 0
@@ -438,7 +435,7 @@ label self-win
   addr rdx @446
   call same-string
   test rax
-  je usage
+  je cli:bad-target
   imm rax 1
   st rax rsp 168
 label self-options
@@ -573,7 +570,7 @@ label target-arg
   call same-string
   test rax
   jne select-bare-arm64
-  jmp usage
+  jmp cli:bad-target
 label other-host
   getrip r14 ctx
   imm rax 1
@@ -635,52 +632,11 @@ label export-first
   st rax rsp 56
   jmp prepare
 label file-first
-  cmpi rsi 3
-  je program-check
-  ld rcx rbx 24
-  addr rdx @450
-  call same-string
-  test rax
-  je check-json
-  cmpi rsi 4
-  je check-export
-  ld rcx rbx 32
-  addr rdx @11
-  call same-string
-  test rax
-  je usage
-label check-export
-  getrip r14 ctx
-  imm rax 2
-  st rax r14 8521264
-  imm rax 2
-  st rax rsp 48
-  addi rax 1
-  st rax rsp 56
-  jmp prepare
-label check-json
-  ld rcx rbx 24
-  addr rdx @11
-  call same-string
-  test rax
-  je usage
-  cmpi rsi 4
-  je program-check
-  ld rcx rbx 32
-  addr rdx @451
-  call same-string
-  test rax
-  je maybe-export
+  # Only FILE --json --fix-suggestions has five normalized arguments.
+  cmpi rsi 5
+  jne program-check
   imm rax 1
   st rax rsp 176
-  jmp program-check
-label maybe-export
-  ld rcx rbx 32
-  addr rdx @450
-  call same-string
-  test rax
-  je usage
-  jmp check-export
 label program-check
   imm rax 2
   st rax rsp 48
@@ -1208,6 +1164,15 @@ label open-unit
   andi rax 61440
   cmpi rax 32768
   jne io
+  getrip rax output-overwrite
+  test rax
+  je output:distinct
+  ld rcx rsp 96
+  lea rdx rsp 368
+  call output:input
+  test rax
+  je exists
+label output:distinct
   ld r13 rsp 88
   mov rcx r13
   ld rdx rsp 416
@@ -6168,11 +6133,29 @@ label @1456
   imm rax 60
   syscall
   int3
+label cli:bad-target
+  addr rax cli:target
+  imm rdx 0
+label cli:report
+  mov rsi rax
+  mov rdi rdx
+  ld rcx rbx 8
+  addr rdx cli:syntax
+  call cli:find
+  test rax
+  je usage
+  mov rcx rsi
+  mov rdx rdi
+  mov r8 r10
+  call cli:detail
+  jmp cli:exit
 label usage
-  addr rcx @1459
-  imm rdx 27
+  addr rcx cli:usage
+  call ic:len
+  lea rdx rax -1
   imm r8 1
   call write
+label cli:exit
   imm rdi 1
   imm rax 60
   syscall
@@ -6556,7 +6539,401 @@ label eof
 label read-end
 end 1
 
-# Recognize an explicit final option pair only on commands with an output.
+# Match a native argument against the ASCII keys in host/program.gya.
+# Return the row after its space, or zero. R10 keeps the matched row
+# including the command name for diagnostics. Do not convert file names.
+frame cli:find 0 0
+label cli:row
+  mov r10 rdx
+  mov rax rcx
+label cli:letter
+  ld8 r8 rdx 0
+  test r8
+  je cli:unmatched
+  addi rdx 1
+  ld8 r9 rax 0
+  cmpi r8 32
+  je cli:key-end
+  cmp r8 r9
+  jne cli:skip
+  addi rax 1
+  jmp cli:letter
+label cli:key-end
+  test r9
+  je cli:matched
+label cli:skip
+  ld8 r8 rdx 0
+  addi rdx 1
+  cmpi r8 10
+  jne cli:skip
+  jmp cli:row
+label cli:unmatched
+  imm rdx 0
+label cli:matched
+  mov rax rdx
+end 1
+
+# Copy a fixed message or a single usage row. R9 is the next output byte,
+# R11 the limit, leaving room for the closing JSON and line terminator.
+frame cli:part 0 0
+label cli:next-byte
+  cmp r9 r11
+  jae cli:part-end
+  ld8 rax rcx 0
+  test rax
+  je cli:part-end
+  cmpi rax 10
+  je cli:part-end
+  st8 rax r9 0
+  addi rcx 1
+  addi r9 1
+  jmp cli:next-byte
+label cli:part-end
+end 1
+
+# RCX is a fixed reason, RDX an optional offending switch and R8 the
+# command row. Quote the switch as data. Reserve half the buffer for usage.
+frame cli:detail 128 3 rbx rsi rdi
+  mov rbx rcx
+  mov rsi rdx
+  mov rdi r8
+  lea r9 rsp 32
+  lea r11 rsp 544
+  addr rcx cli:prefix
+  call cli:part
+  mov rcx rbx
+  call cli:part
+  test rsi
+  je cli:syntax-row
+  imm rax 32
+  st8 rax r9 0
+  addi r9 1
+label cli:option-char
+  ld8 rax rsi 0
+  addi rsi 1
+  test rax
+  je cli:syntax-row
+  cmp r9 r11
+  jae cli:clip
+  cmpi rax 32
+  jb cli:escape
+  cmpi rax 34
+  je cli:escape
+  cmpi rax 92
+  je cli:escape
+  cmpi rax 127
+  jb cli:plain
+  # Linux argv contains bytes. Copy only complete UTF-8 sequences so
+  # truncation or a malformed argument cannot break the JSON response.
+  cmpi rax 194
+  jb cli:escape
+  cmpi rax 244
+  ja cli:escape
+  mov rdx rsi
+  imm rcx 1
+  cmpi rax 224
+  jb cli:continuation
+  addi rcx 1
+  ld8 r8 rsi 0
+  cmpi rax 224
+  jne cli:not-e0
+  cmpi r8 160
+  jb cli:escape
+label cli:not-e0
+  cmpi rax 237
+  jne cli:not-ed
+  cmpi r8 159
+  ja cli:escape
+label cli:not-ed
+  cmpi rax 240
+  jb cli:continuation
+  addi rcx 1
+  cmpi rax 240
+  jne cli:not-f0
+  cmpi r8 144
+  jb cli:escape
+label cli:not-f0
+  cmpi rax 244
+  jne cli:continuation
+  cmpi r8 143
+  ja cli:escape
+label cli:continuation
+  ld8 r8 rdx 0
+  cmpi r8 128
+  jb cli:escape
+  cmpi r8 191
+  ja cli:escape
+  addi rdx 1
+  subi rcx 1
+  jne cli:continuation
+label cli:sequence
+  st8 rax r9 0
+  addi r9 1
+  ld8 rax rsi 0
+  addi rsi 1
+  cmp rsi rdx
+  jb cli:sequence
+label cli:plain
+  st8 rax r9 0
+  addi r9 1
+  jmp cli:option-char
+label cli:escape
+  imm rdx 92
+  st8 rdx r9 0
+  imm rdx 117
+  st8 rdx r9 1
+  addi r9 6
+  mov r8 r9
+  imm rcx 4
+label cli:nibble
+  subi r8 1
+  mov rdx rax
+  andi rdx 15
+  addr r10 cli:hex
+  add r10 rdx
+  ld8 rdx r10 0
+  st8 rdx r8 0
+  shr rax 4
+  subi rcx 1
+  jne cli:nibble
+  jmp cli:option-char
+label cli:clip
+  imm rax 46
+  st8 rax r9 0
+  st8 rax r9 1
+  st8 rax r9 2
+  addi r9 3
+label cli:syntax-row
+  lea r11 rsp 1052
+  addr rcx cli:bridge
+  call cli:part
+  imm rax 32
+  st8 rax r9 0
+  addi r9 1
+  mov rcx rdi
+  call cli:part
+  imm rax 34
+  st8 rax r9 0
+  imm rax 125
+  st8 rax r9 1
+  imm rax 10
+  st8 rax r9 2
+  lea rcx rsp 32
+  lea rdx r9 3
+  sub rdx rcx
+  imm r8 1
+  call write
+end 1
+
+# Compact files in place, save the bounded option set, then fill argv
+# backwards. A suffix cannot overwrite unread files. Commands outside the
+# table retain their original arguments, including user program arguments.
+frame cli:order 16 7 rbx rsi rdi r12 r13 r14 r15
+  mov rbx rcx
+  mov rsi rdx
+  ld rcx rbx 8
+  addr rdx cli:commands
+  call cli:find
+  test rax
+  je cli:done
+  mov rdi rax
+  mov r14 rax
+  lea r15 rsp 32
+  imm r8 0
+  imm r9 0
+label cli:layout
+  ld8 rax r14 0
+  cmpi rax 10
+  je cli:start
+  cmpi r8 8
+  jae cli:bad-layout
+  stx r9 r15 r8
+  addi r8 1
+  addi r14 1
+  jmp cli:layout
+label cli:start
+  imm r12 2
+  imm r13 2
+label cli:take
+  cmp r12 rsi
+  jae cli:ready
+  ldx rcx rbx r12
+  ld8 rax rcx 0
+  test rax
+  je cli:bad-files
+  cmpi rax 45
+  je cli:switch
+  stx rcx rbx r13
+  addi r13 1
+  addi r12 1
+  jmp cli:take
+label cli:switch
+  addr rdx cli:options
+  call cli:find
+  test rax
+  je cli:bad-option
+  ld8 rdx rax 0
+  mov rcx rdi
+label cli:locate
+  cmp rcx r14
+  jae cli:bad-option
+  ld8 rax rcx 0
+  cmp rax rdx
+  je cli:save
+  addi rcx 1
+  jmp cli:locate
+label cli:save
+  sub rcx rdi
+  ldx rax r15 rcx
+  test rax
+  jne cli:repeated
+  ldx rax rbx r12
+  stx rax r15 rcx
+  addi r12 1
+  cmpi rdx 97
+  jae cli:take
+  cmp r12 rsi
+  jae cli:bad-value
+  ldx rax rbx r12
+  ld8 r8 rax 0
+  test r8
+  je cli:bad-value
+  cmpi r8 45
+  je cli:bad-value
+  lea r10 r15 64
+  stx rax r10 rcx
+  addi r12 1
+  # A non-number consumed by --jobs is an option error, even if this
+  # leaves no positional input. Use the host's existing decimal parser.
+  cmpi rdx 74
+  jne cli:take
+  mov rcx rax
+  call job-number
+  test rdx
+  jne cli:bad-jobs
+  test rax
+  jle cli:bad-jobs
+  putrip rax job-request
+  jmp cli:take
+label cli:ready
+  # Scanning is complete. Reuse its cursor for the pending consent bit.
+  imm r12 0
+label cli:emit
+  cmp r14 rdi
+  je cli:complete
+  subi r14 1
+  ld8 rdx r14 0
+  cmpi rdx 46
+  je cli:single
+  cmpi rdx 42
+  je cli:many
+  mov rcx r14
+  sub rcx rdi
+  ldx rax r15 rcx
+  test rax
+  je cli:absent
+  cmpi rdx 102
+  jne cli:pair
+  # f requires the preceding j slot and excludes the initial e slot.
+  lea r10 r15 -8
+  ldx r8 r10 rcx
+  test r8
+  je cli:bad-fix
+  ld8 r8 rdi 0
+  cmpi r8 101
+  jne cli:flag
+  ld r8 r15 0
+  test r8
+  jne cli:bad-fix
+label cli:pair
+  cmpi rdx 97
+  jae cli:flag
+  lea r10 r15 64
+  ldx r8 r10 rcx
+  subi rsi 1
+  stx r8 rbx rsi
+label cli:flag
+  # Only a supplied w occupies the final slot. Clear its pointer so the
+  # shortened argument vector retains its terminator.
+  cmpi rdx 119
+  jne cli:store
+  imm r12 1
+  imm rax 0
+label cli:store
+  subi rsi 1
+  stx rax rbx rsi
+  jmp cli:emit
+label cli:absent
+  cmpi rdx 79
+  je cli:need-output
+  cmpi rdx 70
+  je cli:need-selector
+  jmp cli:emit
+label cli:single
+  cmpi r13 3
+  jne cli:bad-files
+label cli:many
+  cmpi r13 3
+  jb cli:bad-files
+label cli:copy
+  cmpi r13 2
+  je cli:emit
+  subi r13 1
+  ldx rax rbx r13
+  subi rsi 1
+  stx rax rbx rsi
+  jmp cli:copy
+label cli:complete
+  cmpi rsi 2
+  jne cli:bad-files
+  mov rdx r12
+  imm rax 0
+  jmp cli:return
+label cli:bad-files
+  addr rax cli:files
+  jmp cli:done
+label cli:need-output
+  addr rax cli:output
+  jmp cli:done
+label cli:need-selector
+  addr rax cli:selector
+  jmp cli:done
+label cli:bad-layout
+  addr rax cli:unknown
+  jmp cli:done
+label cli:bad-option
+  addr rax cli:unknown
+  jmp cli:named
+label cli:repeated
+  addr rax cli:duplicate
+label cli:named
+  ldx rdx rbx r12
+  jmp cli:return
+label cli:bad-value
+  # Identify the option even when a following switch occupied its value.
+  cmpi rdx 79
+  je cli:need-output
+  cmpi rdx 70
+  je cli:need-selector
+  addr rax cli:jobs
+  cmpi rdx 74
+  je cli:done
+  addr rax cli:missing-target
+  cmpi rdx 84
+  je cli:done
+  addr rax cli:snapshot
+  jmp cli:done
+label cli:bad-jobs
+  addr rax cli:count
+  jmp cli:done
+label cli:bad-fix
+  addr rax cli:fix
+label cli:done
+  imm rdx 0
+label cli:return
+end 1
+
+# Consume the normalized final option pair on commands with an output.
 # Preserve ordered argument strings before the normal parser consumes them.
 # The output filename and snapshot path do not affect the image.
 frame ic:options 4 6 rbx rsi rdi r12 r13 r15
@@ -6722,6 +7099,7 @@ end 1
 frame ic:prepare 0 0
   st r12 r14 8524528
   st r13 r14 8524536
+  imm rcx 1
   call ic:compiler
   test rax
   je ic:prepare-end
@@ -6882,10 +7260,16 @@ frame ic:nonce 2 2 rsi rdi
   xor rax rdx
 end 1
 
+# RCX selects a path lookup (0) or a snapshot of this module (1).
+# Only the latter reads the executable into the cache key.
 frame ic:compiler 0 0
-  addr rcx ic:self
+  addr rax ic:self
+  test rcx
+  je ic:compiler-end
+  mov rcx rax
   lea rdx r14 8524480
   call ic:load
+label ic:compiler-end
 end 1
 
 frame ic:exact 0 1 rsi
@@ -9658,10 +10042,185 @@ frame os:memset 0 2 rsi rdi
   stosb
 end 1
 
-# Common no-replace output service for both linked and cached bytes.
+# Compare file identity rather than spelling. Each ordinary input has
+# already been opened and inspected by the reader.
+frame output:same 0 0
+  ld rax rcx 0
+  getrip rdx output-device
+  cmp rax rdx
+  jne output:different
+  ld rax rcx 8
+  getrip rdx output-inode
+  cmp rax rdx
+  set 4
+  jmp output:same-end
+label output:different
+  imm rax 0
+label output:same-end
+end 1
+
+# RDI and RSI hold a directory and a path. Read metadata through an
+# O_PATH handle without opening a device or blocking on a stream.
+# RCX selects final-link handling. RDX points to the stat record.
+frame output:stat 0 3 rbx rsi rdi
+  mov rbx rdx
+  mov rdx rcx
+  imm r10 0
+label output:stat-open
+  imm rax 257
+  syscall
+  cmpi rax -4
+  je output:stat-open
+  test rax
+  jl output:stat-done
+  mov rdi rax
+  mov rsi rbx
+label output:stat-read
+  imm rax 5
+  syscall
+  cmpi rax -4
+  je output:stat-read
+  mov rbx rax
+  imm rax 3
+  syscall
+  test rax
+  jne output:stat-done
+  mov rax rbx
+label output:stat-done
+end 1
+
+# Only a regular file with a write bit is eligible. A missing name
+# keeps the original exclusive commit. Never follow the destination.
+frame output:status 0 1 rbx
+  mov rbx rdx
+  # O_PATH | O_CLOEXEC | O_NOFOLLOW
+  imm rcx 2752512
+  call output:stat
+  test rax
+  jne output:stat-end
+  ld32 rax rbx 24
+  andi rax 61440
+  cmpi rax 32768
+  jne output:not-regular
+  ld32 rax rdx 24
+  andi rax 146
+  je output:not-regular
+  imm rax 0
+  jmp output:stat-end
+label output:not-regular
+  imm rax -1
+label output:stat-end
+end 1
+
+# The parser sets 1 only for explicit consent. Snapshot the existing
+# output once, screen the compiler and cache, then check every source.
+frame output:input 18 3 rsi rdi r12
+  mov r12 rdx
+  getrip rax output-overwrite
+  cmpi rax 2
+  je output:source
+  cmpi rax 1
+  jne output:reject
+  test rcx
+  je output:reject
+  mov rsi rcx
+  imm rdi -100
+  lea rdx rsp 32
+  call output:status
+  cmpi rax -2
+  je output:fresh
+  test rax
+  jne output:reject
+  ld rax rsp 32
+  putrip rax output-device
+  ld rax rsp 40
+  putrip rax output-inode
+  imm rcx 0
+  call ic:compiler
+  mov rsi rax
+  lea rdx rsp 32
+  # Follow the executable or cache name with O_PATH | O_CLOEXEC.
+  imm rcx 2621440
+  call output:stat
+  test rax
+  jne output:reject
+  lea rcx rsp 32
+  call output:same
+  test rax
+  jne output:reject
+  ld rsi r14 8524408
+  test rsi
+  je output:known
+  lea rdx rsp 32
+  # Follow the executable or cache name with O_PATH | O_CLOEXEC.
+  imm rcx 2621440
+  call output:stat
+  cmpi rax -2
+  je output:known
+  test rax
+  jne output:reject
+  lea rcx rsp 32
+  call output:same
+  test rax
+  jne output:reject
+label output:known
+  imm rax 2
+  putrip rax output-overwrite
+label output:source
+  mov rcx r12
+  call output:same
+  test rax
+  jne output:reject
+  jmp output:allow
+label output:fresh
+  imm rax 0
+  putrip rax output-overwrite
+label output:allow
+  imm rax 1
+  jmp output:checked
+label output:reject
+  imm rax 0
+label output:checked
+end 1
+
+# Both names are relative to the directory already held by the writer.
+# Only the sibling created by the successful exclusive link is disposable.
+frame output:replace 18 3 rbx rsi rdi
+  mov rdi rcx
+  mov rbx rdx
+  mov rsi r8
+  lea rdx rsp 32
+  call output:status
+  test rax
+  jne output:discard
+  lea rcx rsp 32
+  call output:same
+  test rax
+  je output:discard
+  mov r10 rsi
+  mov rsi rbx
+  mov rdx rdi
+  # The cache publisher uses the same renameat2 operation.
+  imm r8 0
+  imm rax 316
+  syscall
+  test rax
+  jne output:discard
+  imm rax 1
+  jmp output:replaced
+label output:discard
+  mov rsi rbx
+  imm rdx 0
+  imm rax 263
+  syscall
+  imm rax 0
+label output:replaced
+end 1
+
+# Common output service for both linked and cached bytes.
 # Arguments are path, bytes, length, mode. Return one on commit. Fail
 # through the ordinary output diagnostics. Pin the parent directory
-# once and never open or truncate a competing destination.
+# once and never open the destination for writing.
 frame publish-image 66 5 rbx rsi rdi r12 r13
   mov r12 rdx
   mov rbx r8
@@ -9739,7 +10298,20 @@ label publish-sync
   je publish-sync
   test rax
   jne io
+  # Once the directory is open the parent-path buffer is available.
+  # The descriptor fallback below uses its own suffix ending at rsp+112.
+  getrip rax output-overwrite
+  cmpi rax 2
+  jne output:link
+  st r13 rsp 48
+  mov rcx r13
+  call ic:temp
+  test rax
+  je io
+  mov r13 rax
+label output:link
   # AT_EMPTY_PATH links the complete anonymous inode exactly once.
+  ld rdi rsp 40
   addr rsi publish-dot
   addi rsi 1
   ld rdx rsp 32
@@ -9779,7 +10351,18 @@ label publish-digit
   test rax
   jne exists
 label publish-finished
-  # The link is the commit point. No further action can unpublish it.
+  # The exclusive link commits fresh outputs. A replacement commits only
+  # at the rename, after a second check of the original destination.
+  getrip rax output-overwrite
+  cmpi rax 2
+  jne output:committed
+  ld rcx rsp 32
+  mov rdx r13
+  ld r8 rsp 48
+  call output:replace
+  test rax
+  je exists
+label output:committed
   ld rdi rsp 40
   imm rax 3
   syscall
@@ -10034,9 +10617,8 @@ text @481 host/services.gya\00
 wordabi packed-prologue packed-epilogue
 bytes cli-version 0.2.0-preview.42.5-dev\0a
 text cli-version-end \00
-bytes @6 Gyeol\200.2.0-preview.42.5-dev\20Linux\20x64\0agyeol\20CMD\0a\20\20--version|--help\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\20\20check\20FILE\20[OPT]\0a\20\20check-many\20FILE\20...\20[OPT]\0a\20\20OPT\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20bare-x64,\20bare-arm64/AArch64,\20bare-rv64/RV64IM\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF\20Microsoft\20x64)\0a\20\20Standalone\20i64\20@spec\20only,\20no\20image\0a\20\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20Scalar\20@spec:\201..4\20i64\20inputs,\20poly\201..3,\20up\20to\2065536\20cases\0a\20\20Separate\20tools:\20gyeol-verify\20(hosted\20proofs),\20gyeol-recheck\20(observed\20rows)\0a\20\20Use\20capabilities\20--json\20on\20each\20tool\20for\20its\20limits.\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a
+bytes @6 Gyeol\200.2.0-preview.42.5-dev\20Linux\20x64\0agyeol\20CMD\0a\20\20--version|--help\0a\20\20Place\20compiler\20options\20anywhere\20after\20the\20command.\20Keep\20values\20adjacent\20and\20files\20in\20order.\20Use\20each\20option\20once\20and\20./-name\20for\20dash\20paths.\0a\20\20-o\20needs\20a\20new\20path\20(S503).\20To\20replace,\20use\20--force\20or\20--overwrite\20once\20on\20build,\20build-many,\20object,\20header,\20proof,\20ir-pack\20and\20ir-dump.\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\20\20check\20FILE\20[OPT]\0a\20\20check-many\20FILE\20...\20[OPT]\0a\20\20OPT\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20bare-x64,\20bare-arm64/AArch64,\20bare-rv64/RV64IM\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF\20Microsoft\20x64)\0a\20\20Standalone\20i64\20@spec\20only,\20no\20image\0a\20\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20Scalar\20@spec:\201..4\20i64\20inputs,\20poly\201..3,\20up\20to\2065536\20cases\0a\20\20Separate\20tools:\20gyeol-verify\20(hosted\20proofs),\20gyeol-recheck\20(observed\20rows)\0a\20\20Use\20capabilities\20--json\20on\20each\20tool\20for\20its\20limits.\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a
 text job-help-end \00
-bytes @26 Arrays\20hold\20N\20values\20of\20one\20scalar\20or\20nominal\20struct\20type\20and\20have\20value\20semantics.\20array_replace\20returns\20a\20new\20value.\20Negative\20or\20out-of-range\20indices\20stop\20with\20R007.\20A\20mutable\20local\20supports\20xs[i]=v\20with\20the\20same\20checks\20and\20private\20value\20semantics.\20fn\20main()->i64{let\20x:[i64;2]=[4,7];return\20array_replace(x,1,9)[1];}\0a
 bytes @115 \0a
 bytes @485 {"ok":false,"diagnostics":[
 bytes @486 {"ok":false,"code":"S
@@ -10581,7 +11163,6 @@ bytes @1454 ]}
 bytes @1455 ]}\0a
 bytes @1457 {"ok":true,"diagnostics":[]}\0a
 bytes @1458 {"ok":true}\0a
-bytes @1459 {"ok":false,"code":"S500"}\0a
 bytes @1460 {"ok":false,"code":"S501"}\0a
 bytes @1461 {"ok":false,"code":"S503"}\0a
 bytes @1462 {"ok":false,"code":"S504"}\0a
@@ -10611,6 +11192,10 @@ virtual job-size 36700480
 virtual job-request 36700488
 virtual job-cursor 36700496
 virtual path-buffer 36700504
+# 0 is exclusive, 1 is requested, 2 identifies an existing destination.
+virtual output-overwrite 36700512
+virtual output-device 36700520
+virtual output-inode 36700528
 virtual size 36700176
 virtual workspace 36700184
 virtual library-size 36700192

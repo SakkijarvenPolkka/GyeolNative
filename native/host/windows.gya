@@ -129,7 +129,7 @@ label @10
   call win:wide-different
   test rax
   jne @12
-  addr rdx @13
+  addr rdx array-help
   addr rcx @5
   call win:report
   imm rax 0
@@ -279,8 +279,15 @@ label not-explain
   invoke iat:ExitProcess
   int3
 label job-options
-  # Strip the same prefix as the Linux CLI before target selection and
-  # cache key construction. Leave every source and its ordering intact.
+  mov rcx rbx
+  mov rdx rsi
+  call cli:order
+  test rax
+  jne cli:report
+  # On success RDX counts the consumed final w field (zero or one).
+  putrip rdx output-overwrite
+  sub rsi rdx
+  # Remove the normalized job limit before computing the incremental key.
   cmpi rsi 3
   jb job-plain
   ld rcx rbx 16
@@ -301,20 +308,10 @@ label job-options
 label job-value
   cmpi rsi 7
   jb usage
-  ld rcx rbx 24
-  call job-number
-  test rax
-  je usage
-  putrip rax job-request
   ld rax rbx 8
   addi rbx 16
   st rax rbx 8
   subi rsi 2
-  ld rcx rbx 16
-  addr rdx job-option
-  call win:wide-different
-  test rax
-  je usage
   getrip rax job-request
   cmpi rax 2
   jb job-plain
@@ -451,12 +448,12 @@ label target-arg
   addr rdx W121
   call win:wide-different
   test rax
-  je usage
+  je cli:bad-target
   ld rcx rbx 8
   addr rdx cmd-seed
   call win:wide-different
   test rax
-  je usage
+  je cli:bad-target
   ld rax rsp 584
   ld rcx rax -8
   addr rdx name-bare-x64
@@ -481,7 +478,7 @@ label target-arg
   call win:wide-different
   test rax
   je select-bare-arm64
-  jmp usage
+  jmp cli:bad-target
 label windows-target
   imm rax 1
   st rax r14 8523984
@@ -1018,49 +1015,11 @@ label export-first
   st rax rsp 136
   jmp load
 label file-first
-  cmpi rsi 3
-  je program-check
-  ld rcx rbx 24
-  addr rdx W146
-  call win:wide-different
-  test rax
-  jne check-json
-  cmpi rsi 4
-  je check-export
-  ld rcx rbx 32
-  addr rdx W3
-  call win:wide-different
-  test rax
-  jne usage
-label check-export
-  imm rax 2
-  st rax r14 8521264
-  imm rax 2
-  st rax rsp 136
-  jmp load
-label check-json
-  ld rcx rbx 24
-  addr rdx W3
-  call win:wide-different
-  test rax
-  jne usage
-  cmpi rsi 4
-  je program-check
-  ld rcx rbx 32
-  addr rdx W142
-  call win:wide-different
-  test rax
-  jne maybe-export
+  # Only FILE --json --fix-suggestions has five normalized arguments.
+  cmpi rsi 5
+  jne program-check
   imm rax 1
   st rax r14 8520432
-  jmp program-check
-label maybe-export
-  ld rcx rbx 32
-  addr rdx W146
-  call win:wide-different
-  test rax
-  jne usage
-  jmp check-export
 label program-check
   imm rax 2
   st rax rsp 136
@@ -1220,6 +1179,15 @@ label open-unit
   invoke iat:GetFileType
   cmpi rax 1
   jne io
+  getrip rax output-overwrite
+  test rax
+  je output:next-input
+  ld rcx rsp 536
+  mov rdx rdi
+  call output:input
+  test rax
+  je output
+label output:next-input
   mov rcx rdi
   lea rdx rsp 96
   invoke iat:GetFileSizeEx
@@ -1377,6 +1345,15 @@ label load
   invoke iat:GetFileType
   cmpi rax 1
   jne io
+  getrip rax output-overwrite
+  test rax
+  je output:single-input
+  ld rcx rsp 536
+  mov rdx rdi
+  call output:input
+  test rax
+  je output
+label output:single-input
   mov rcx rdi
   lea rdx rsp 96
   invoke iat:GetFileSizeEx
@@ -3358,9 +3335,26 @@ label @570
   call win:report
   imm rax 1
   jmp finish
+label cli:bad-target
+  addr rax cli:target
+  imm rdx 0
+label cli:report
+  mov rsi rax
+  mov rdi rdx
+  ld rcx rbx 8
+  addr rdx cli:syntax
+  call cli:find
+  test rax
+  je usage
+  mov rcx rsi
+  mov rdx rdi
+  mov r8 r10
+  call cli:detail
+  jmp cli:exit
 label usage
-  addr rcx @578
+  addr rcx cli:usage
   call win:report
+label cli:exit
   imm rax 1
   jmp finish
 label io
@@ -5837,7 +5831,356 @@ label eof
 label read-end
 end 1
 
-# Recognize an explicit final option pair only on commands with an output.
+# Match a native argument against the ASCII keys in host/program.gya.
+# Return the row after its space, or zero. R10 keeps the matched row
+# including the command name for diagnostics. Do not convert file names.
+frame cli:find 0 0
+label cli:row
+  mov r10 rdx
+  mov rax rcx
+label cli:letter
+  ld8 r8 rdx 0
+  test r8
+  je cli:unmatched
+  addi rdx 1
+  ld16 r9 rax 0
+  cmpi r8 32
+  je cli:key-end
+  cmp r8 r9
+  jne cli:skip
+  addi rax 2
+  jmp cli:letter
+label cli:key-end
+  test r9
+  je cli:matched
+label cli:skip
+  ld8 r8 rdx 0
+  addi rdx 1
+  cmpi r8 10
+  jne cli:skip
+  jmp cli:row
+label cli:unmatched
+  imm rdx 0
+label cli:matched
+  mov rax rdx
+end 1
+
+# Copy a fixed message or a single usage row. R9 is the next output byte,
+# R11 the limit, leaving room for the closing JSON and line terminator.
+frame cli:part 0 0
+label cli:next-byte
+  cmp r9 r11
+  jae cli:part-end
+  ld8 rax rcx 0
+  test rax
+  je cli:part-end
+  cmpi rax 10
+  je cli:part-end
+  st8 rax r9 0
+  addi rcx 1
+  addi r9 1
+  jmp cli:next-byte
+label cli:part-end
+end 1
+
+# RCX is a fixed reason, RDX an optional offending switch and R8 the
+# command row. Quote the switch as data. Reserve half the buffer for usage.
+frame cli:detail 128 3 rbx rsi rdi
+  mov rbx rcx
+  mov rsi rdx
+  mov rdi r8
+  lea r9 rsp 32
+  lea r11 rsp 544
+  addr rcx cli:prefix
+  call cli:part
+  mov rcx rbx
+  call cli:part
+  test rsi
+  je cli:syntax-row
+  imm rax 32
+  st8 rax r9 0
+  addi r9 1
+label cli:option-char
+  ld16 rax rsi 0
+  addi rsi 2
+  test rax
+  je cli:syntax-row
+  cmp r9 r11
+  jae cli:clip
+  cmpi rax 32
+  jb cli:escape
+  cmpi rax 34
+  je cli:escape
+  cmpi rax 92
+  je cli:escape
+  cmpi rax 127
+  jb cli:plain
+  # JSON uses UTF-16 escapes. Do not clip between paired surrogates.
+  cmpi rax 55296
+  jb cli:escape
+  cmpi rax 56319
+  ja cli:escape
+  lea r8 r9 6
+  cmp r8 r11
+  jae cli:clip
+  jmp cli:escape
+label cli:plain
+  st8 rax r9 0
+  addi r9 1
+  jmp cli:option-char
+label cli:escape
+  imm rdx 92
+  st8 rdx r9 0
+  imm rdx 117
+  st8 rdx r9 1
+  addi r9 6
+  mov r8 r9
+  imm rcx 4
+label cli:nibble
+  subi r8 1
+  mov rdx rax
+  andi rdx 15
+  addr r10 cli:hex
+  add r10 rdx
+  ld8 rdx r10 0
+  st8 rdx r8 0
+  shr rax 4
+  subi rcx 1
+  jne cli:nibble
+  jmp cli:option-char
+label cli:clip
+  imm rax 46
+  st8 rax r9 0
+  st8 rax r9 1
+  st8 rax r9 2
+  addi r9 3
+label cli:syntax-row
+  lea r11 rsp 1052
+  addr rcx cli:bridge
+  call cli:part
+  imm rax 32
+  st8 rax r9 0
+  addi r9 1
+  mov rcx rdi
+  call cli:part
+  imm rax 34
+  st8 rax r9 0
+  imm rax 125
+  st8 rax r9 1
+  imm rax 0
+  st8 rax r9 2
+  lea rdx rsp 32
+  addr rcx @5
+  call win:report
+end 1
+
+# Compact files in place, save the bounded option set, then fill argv
+# backwards. A suffix cannot overwrite unread files. Commands outside the
+# table retain their original arguments, including user program arguments.
+frame cli:order 16 7 rbx rsi rdi r12 r13 r14 r15
+  mov rbx rcx
+  mov rsi rdx
+  ld rcx rbx 8
+  addr rdx cli:commands
+  call cli:find
+  test rax
+  je cli:done
+  mov rdi rax
+  mov r14 rax
+  lea r15 rsp 32
+  imm r8 0
+  imm r9 0
+label cli:layout
+  ld8 rax r14 0
+  cmpi rax 10
+  je cli:start
+  cmpi r8 8
+  jae cli:bad-layout
+  stx r9 r15 r8
+  addi r8 1
+  addi r14 1
+  jmp cli:layout
+label cli:start
+  imm r12 2
+  imm r13 2
+label cli:take
+  cmp r12 rsi
+  jae cli:ready
+  ldx rcx rbx r12
+  ld16 rax rcx 0
+  test rax
+  je cli:bad-files
+  cmpi rax 45
+  je cli:switch
+  stx rcx rbx r13
+  addi r13 1
+  addi r12 1
+  jmp cli:take
+label cli:switch
+  addr rdx cli:options
+  call cli:find
+  test rax
+  je cli:bad-option
+  ld8 rdx rax 0
+  mov rcx rdi
+label cli:locate
+  cmp rcx r14
+  jae cli:bad-option
+  ld8 rax rcx 0
+  cmp rax rdx
+  je cli:save
+  addi rcx 1
+  jmp cli:locate
+label cli:save
+  sub rcx rdi
+  ldx rax r15 rcx
+  test rax
+  jne cli:repeated
+  ldx rax rbx r12
+  stx rax r15 rcx
+  addi r12 1
+  cmpi rdx 97
+  jae cli:take
+  cmp r12 rsi
+  jae cli:bad-value
+  ldx rax rbx r12
+  ld16 r8 rax 0
+  test r8
+  je cli:bad-value
+  cmpi r8 45
+  je cli:bad-value
+  lea r10 r15 64
+  stx rax r10 rcx
+  addi r12 1
+  # A non-number consumed by --jobs is an option error, even if this
+  # leaves no positional input. Use the host's existing decimal parser.
+  cmpi rdx 74
+  jne cli:take
+  mov rcx rax
+  call job-number
+  test rax
+  je cli:bad-jobs
+  putrip rax job-request
+  jmp cli:take
+label cli:ready
+  # Scanning is complete. Reuse its cursor for the pending consent bit.
+  imm r12 0
+label cli:emit
+  cmp r14 rdi
+  je cli:complete
+  subi r14 1
+  ld8 rdx r14 0
+  cmpi rdx 46
+  je cli:single
+  cmpi rdx 42
+  je cli:many
+  mov rcx r14
+  sub rcx rdi
+  ldx rax r15 rcx
+  test rax
+  je cli:absent
+  cmpi rdx 102
+  jne cli:pair
+  # f requires the preceding j slot and excludes the initial e slot.
+  lea r10 r15 -8
+  ldx r8 r10 rcx
+  test r8
+  je cli:bad-fix
+  ld8 r8 rdi 0
+  cmpi r8 101
+  jne cli:flag
+  ld r8 r15 0
+  test r8
+  jne cli:bad-fix
+label cli:pair
+  cmpi rdx 97
+  jae cli:flag
+  lea r10 r15 64
+  ldx r8 r10 rcx
+  subi rsi 1
+  stx r8 rbx rsi
+label cli:flag
+  # Only a supplied w occupies the final slot. Clear its pointer so the
+  # shortened argument vector retains its terminator.
+  cmpi rdx 119
+  jne cli:store
+  imm r12 1
+  imm rax 0
+label cli:store
+  subi rsi 1
+  stx rax rbx rsi
+  jmp cli:emit
+label cli:absent
+  cmpi rdx 79
+  je cli:need-output
+  cmpi rdx 70
+  je cli:need-selector
+  jmp cli:emit
+label cli:single
+  cmpi r13 3
+  jne cli:bad-files
+label cli:many
+  cmpi r13 3
+  jb cli:bad-files
+label cli:copy
+  cmpi r13 2
+  je cli:emit
+  subi r13 1
+  ldx rax rbx r13
+  subi rsi 1
+  stx rax rbx rsi
+  jmp cli:copy
+label cli:complete
+  cmpi rsi 2
+  jne cli:bad-files
+  mov rdx r12
+  imm rax 0
+  jmp cli:return
+label cli:bad-files
+  addr rax cli:files
+  jmp cli:done
+label cli:need-output
+  addr rax cli:output
+  jmp cli:done
+label cli:need-selector
+  addr rax cli:selector
+  jmp cli:done
+label cli:bad-layout
+  addr rax cli:unknown
+  jmp cli:done
+label cli:bad-option
+  addr rax cli:unknown
+  jmp cli:named
+label cli:repeated
+  addr rax cli:duplicate
+label cli:named
+  ldx rdx rbx r12
+  jmp cli:return
+label cli:bad-value
+  # Identify the option even when a following switch occupied its value.
+  cmpi rdx 79
+  je cli:need-output
+  cmpi rdx 70
+  je cli:need-selector
+  addr rax cli:jobs
+  cmpi rdx 74
+  je cli:done
+  addr rax cli:missing-target
+  cmpi rdx 84
+  je cli:done
+  addr rax cli:snapshot
+  jmp cli:done
+label cli:bad-jobs
+  addr rax cli:count
+  jmp cli:done
+label cli:bad-fix
+  addr rax cli:fix
+label cli:done
+  imm rdx 0
+label cli:return
+end 1
+
+# Consume the normalized final option pair on commands with an output.
 # Preserve ordered argument strings before the normal parser consumes them.
 # The output filename and snapshot path do not affect the image.
 frame ic:options 4 6 rbx rsi rdi r12 r13 r15
@@ -6003,6 +6346,7 @@ end 1
 frame ic:prepare 0 0
   st r12 r14 8524528
   st r13 r14 8524536
+  imm rcx 1
   call ic:compiler
   test rax
   je ic:prepare-end
@@ -6154,7 +6498,10 @@ frame ic:nonce 0 1 rbx
   xor rax rbx
 end 1
 
-frame ic:compiler 1 0
+# RCX selects a path lookup (0) or a snapshot of this module (1).
+# Only the latter reads the executable into the cache key.
+frame ic:compiler 2 0
+  st rcx rsp 40
   imm rdx 65536
   call ic:alloc
   test rax
@@ -6168,7 +6515,11 @@ frame ic:compiler 1 0
   je ic:compiler-fail
   cmpi rax 32768
   jae ic:compiler-fail
-  ld rcx rsp 32
+  ld rax rsp 32
+  ld rcx rsp 40
+  test rcx
+  je ic:compiler-end
+  mov rcx rax
   lea rdx r14 8524480
   call ic:load
   jmp ic:compiler-end
@@ -9551,8 +9902,150 @@ label @897
 label @898
 end 1
 
-# Commit a fully written file by handle. No path lookup ever reopens or
-# overwrites a competing name. Keep delete disposition set during writes.
+# Query file information without opening the destination for writing.
+# Return 1 for a regular file, 2 for a missing name, 0 for other errors.
+frame output:info 0 3 rbx rsi rdi
+  mov rbx rdx
+  imm rdi 0
+  imm rdx 128
+  imm r8 7
+  call ic:existing
+  cmpi rax -1
+  jne output:opened
+  invoke iat:GetLastError
+  cmpi rax 2
+  jne output:info-end
+  imm rdi 2
+  jmp output:info-end
+label output:opened
+  mov rsi rax
+  mov rcx rsi
+  invoke iat:GetFileType
+  cmpi rax 1
+  jne output:close
+  mov rcx rsi
+  mov rdx rbx
+  invoke iat:GetFileInformationByHandle
+  test rax
+  je output:close
+  ld32 rax rbx 0
+  andi rax 1040
+  jne output:close
+  imm rdi 1
+label output:close
+  mov rcx rsi
+  invoke iat:CloseHandle
+label output:info-end
+  mov rax rdi
+end 1
+
+# The volume serial and file index identify the file across spellings.
+frame output:same 0 0
+  ld32 rax rcx 28
+  getrip rdx output-device
+  cmp rax rdx
+  jne output:different
+  ld rax rcx 44
+  getrip rdx output-inode
+  cmp rax rdx
+  set 4
+  jmp output:same-end
+label output:different
+  imm rax 0
+label output:same-end
+end 1
+
+frame output:input 7 1 rbx
+  mov rbx rdx
+  getrip rax output-overwrite
+  cmpi rax 2
+  je output:source
+  cmpi rax 1
+  jne output:reject
+  test rcx
+  je output:reject
+  lea rdx rsp 32
+  call output:info
+  cmpi rax 2
+  je output:fresh
+  test rax
+  je output:reject
+  ld32 rax rsp 32
+  andi rax 1
+  jne output:reject
+  ld32 rax rsp 60
+  putrip rax output-device
+  ld rax rsp 76
+  putrip rax output-inode
+  imm rcx 0
+  call ic:compiler
+  test rax
+  je output:reject
+  mov rcx rax
+  lea rdx rsp 32
+  call output:info
+  cmpi rax 1
+  jne output:reject
+  lea rcx rsp 32
+  call output:same
+  test rax
+  jne output:reject
+  ld rcx r14 8524408
+  test rcx
+  je output:known
+  lea rdx rsp 32
+  call output:info
+  cmpi rax 2
+  je output:known
+  test rax
+  je output:reject
+  lea rcx rsp 32
+  call output:same
+  test rax
+  jne output:reject
+label output:known
+  imm rax 2
+  putrip rax output-overwrite
+label output:source
+  mov rcx rbx
+  lea rdx rsp 32
+  invoke iat:GetFileInformationByHandle
+  test rax
+  je output:reject
+  lea rcx rsp 32
+  call output:same
+  test rax
+  jne output:reject
+  jmp output:allow
+label output:fresh
+  imm rax 0
+  putrip rax output-overwrite
+label output:allow
+  imm rax 1
+  jmp output:checked
+label output:reject
+  imm rax 0
+label output:checked
+end 1
+
+frame output:current 7 0
+  lea rdx rsp 32
+  call output:info
+  cmpi rax 1
+  jne output:changed
+  ld32 rax rsp 32
+  andi rax 1
+  jne output:changed
+  lea rcx rsp 32
+  call output:same
+  jmp output:current-end
+label output:changed
+  imm rax 0
+label output:current-end
+end 1
+
+# Commit a fully written file by handle. Keep delete disposition set
+# during writes. The final rename is the only possible replacement.
 # RCX = path, RDX = data, R8 = checked size. RAX = success. On failure
 # RDX distinguishes I/O (1) from a conflicting or invalid output name (0).
 frame win:publish-image 304 7 rbx rsi rdi r12 r13 r14 r15
@@ -9667,6 +10160,16 @@ label publish-ready
   invoke iat:FlushFileBuffers
   test rax
   je publish-stop
+  getrip rax output-overwrite
+  cmpi rax 2
+  jne output:exclusive
+  lea rcx r12 20
+  call output:current
+  test rax
+  je publish-conflict
+  imm rax 1
+  st8 rax r12 0
+label output:exclusive
   # A rename with deletion pending is rejected by Windows. Disarm it
   # only when all bytes have reached the filesystem. There is no interval
   # in which an incomplete executable has the requested name.
@@ -10269,7 +10772,6 @@ api lstrlenW iat:lstrlenW
 dll SHELL32.dll 1
 api CommandLineToArgvW iat:CommandLineToArgvW
 text @5 %s\0a\00
-text @13 Arrays\20hold\20N\20values\20of\20one\20scalar\20or\20nominal\20struct\20type\20and\20have\20value\20semantics.\20array_replace\20returns\20a\20new\20value.\20Negative\20or\20out-of-range\20indices\20stop\20with\20R007.\20A\20mutable\20local\20supports\20xs[i]=v\20with\20the\20same\20checks\20and\20private\20value\20semantics.\20fn\20main()->i64{let\20x:[i64;2]=[4,7];return\20array_replace(x,1,9)[1];}\00
 text @100 %b\0a\00
 text diagnostic-message ,"message":%b\00
 text explain-format {"ok":true,"code":"%b","message":%b}\0a\00
@@ -10347,7 +10849,6 @@ text @573 ],"limitReached":true\00
 text @575 ],"limitReached":false\00
 text @576 ,"recovery":"statement-or-function","complete":false}\0a\00
 text @577 }\0a\00
-text @578 {"ok":false,"code":"S500"}\0a\00
 text @579 {"ok":false,"code":"S501"}\0a\00
 text @580 {"ok":false,"code":"S503"}\0a\00
 text @581 {"ok":false,"code":"S504"}\0a\00
@@ -10356,7 +10857,7 @@ text @583 {"ok":false,"code":"S401"}\0a\00
 text @584 {"ok":false,"code":"S507"}\0a\00
 text @585 {"ok":false,"code":"S508"}\0a\00
 text @586 0.2.0-preview.42.5-dev\0a\00
-text @587 Gyeol\200.2.0-preview.42.5-dev\20for\20Windows\20x64\0agyeol\20COMMAND\0a\20\20--version|--help\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\0a\20\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20images\20\20bare-x64,\20bare-arm64\20(AArch64),\20bare-rv64\20(RV64IM)\0a\20\20uefi-x64\20builds\20a\20PE32+\20EFI\20application.\0a\20\20Use\20.gy\20sources\20without\20--timed\20for\20bare\20and\20UEFI\20targets.\0a\20\20build\20and\20build-many\20default\20to\20the\20host.\20Use\20.exe\20for\20Windows\20programs.\0a\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF,\20Microsoft\20x64)\0a\20\20Match\20object,\20header\20and\20proof\20targets.\20The\20filename\20never\20selects\20the\20ABI.\0a\0a\20\20Standalone\20i64\20@spec\20only,\20no\20image\0a\20\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20Scalar\20@spec:\201..4\20i64\20inputs,\20poly\201..3,\20up\20to\2065536\20cases\0a\20\20Separate\20tools:\20gyeol-verify\20(hosted\20proofs),\20gyeol-recheck\20(observed\20rows)\0a\20\20Use\20capabilities\20--json\20on\20each\20tool\20for\20its\20limits.\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20With\20main,\20inspect\20selects\20a\20program\20(host\20by\20default).\0a\20\20Without\20main,\20it\20selects\20an\20object\20(ELF64\20by\20default).\0a\20\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0aRun\20rebuild\20commands\20from\20native/.\20Choose\20a\20new\20output\20path\20for\20-o.\0aUse\20the\20seed\20for\20compiler\20rebuilds\20and\20the\20full\20compiler\20for\20user\20programs.\0aMany\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
+text @587 Gyeol\200.2.0-preview.42.5-dev\20for\20Windows\20x64\0agyeol\20COMMAND\0a\20\20--version|--help\0a\20\20Place\20compiler\20options\20anywhere\20after\20the\20command.\20Keep\20values\20adjacent\20and\20files\20in\20order.\20Use\20each\20option\20once\20and\20./-name\20for\20dash\20paths.\0a\20\20-o\20needs\20a\20new\20path\20(S503).\20To\20replace,\20use\20--force\20or\20--overwrite\20once\20on\20build,\20build-many,\20object,\20header,\20proof,\20ir-pack\20and\20ir-dump.\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\0a\20\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20images\20\20bare-x64,\20bare-arm64\20(AArch64),\20bare-rv64\20(RV64IM)\0a\20\20uefi-x64\20builds\20a\20PE32+\20EFI\20application.\0a\20\20Use\20.gy\20sources\20without\20--timed\20for\20bare\20and\20UEFI\20targets.\0a\20\20build\20and\20build-many\20default\20to\20the\20host.\20Use\20.exe\20for\20Windows\20programs.\0a\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF,\20Microsoft\20x64)\0a\20\20Match\20object,\20header\20and\20proof\20targets.\20The\20filename\20never\20selects\20the\20ABI.\0a\0a\20\20Standalone\20i64\20@spec\20only,\20no\20image\0a\20\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20Scalar\20@spec:\201..4\20i64\20inputs,\20poly\201..3,\20up\20to\2065536\20cases\0a\20\20Separate\20tools:\20gyeol-verify\20(hosted\20proofs),\20gyeol-recheck\20(observed\20rows)\0a\20\20Use\20capabilities\20--json\20on\20each\20tool\20for\20its\20limits.\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20With\20main,\20inspect\20selects\20a\20program\20(host\20by\20default).\0a\20\20Without\20main,\20it\20selects\20an\20object\20(ELF64\20by\20default).\0a\20\20run\20FILE.gy\20[i64\20...]\20\20\20\20\20\20\20\20\20\20(0\20to\204\20integers)\0a\20\20run-text\20FILE.gy\20[TEXT\20...]\20\20\20\20(up\20to\2064\20via\20arg_text)\0a\20\20test\20FILE.gy\20[FILE.gy\20...]\20\20\20\20\20(1\20to\2064\20no-argument\20programs)\0a\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0aRun\20rebuild\20commands\20from\20native/.\20Choose\20a\20new\20output\20path\20for\20-o.\0aUse\20the\20seed\20for\20compiler\20rebuilds\20and\20the\20full\20compiler\20for\20user\20programs.\0aMany\20commands\20share\20the\20input\20byte\20and\20token\20budgets.\20fileIndex\20starts\20at\201.\0aA\20failing\20assert(bool)\20stops\20that\20program\20with\20R008.\20Tests\20continue.\0astdin_text\20reads\20redirected\20UTF-8\20input\20once\20into\20a\20UTF-8\20string.\0aRun,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\00
 text @590 {"ok":true,"ir":{"version":1\00
 text @591 ,"functions":\00
 text @592 ,"blocks":\00
@@ -10597,6 +11098,10 @@ bss job-active 344
 bss job-next 352
 bss job-limit 360
 bss job-keeper 368
+# 0 is exclusive, 1 is requested, 2 identifies an existing destination.
+bss output-overwrite 376
+bss output-device 384
+bss output-inode 392
 entry entry internal-fault
 gate 1 gate:peek
 gate 2 gate:pattern

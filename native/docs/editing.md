@@ -136,8 +136,9 @@ See [error locations](../tests/contract_error_sites.py) and
 ## Inspect an object or a program
 
 Use `inspect FILE ... [--symbols] [--json] [--target linux-x64|windows-x64]`.
-Put `--target` last. The option applies to `inspect`. The `query` and
-`extract` commands still take a function selector.
+The option pairs and flags can appear before, between or after files.
+Use `--target` with `inspect`. The `query` and `extract` commands take
+`--function NAME` anywhere after the command.
 
 With `main`, inspect the executable for the selected target. The default
 is the host. For example, use `inspect examples/affine.gy --json --target
