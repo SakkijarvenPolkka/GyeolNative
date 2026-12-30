@@ -43,6 +43,11 @@ The Windows writer creates an exclusive sibling with a `.tmp` suffix. It request
 
 ### Replacing an output
 
+For `build` and `build-many`, both hosts use the exact path after `-o`. The target determines the file format.
+Use an `.exe` suffix when you plan to launch the file on Windows. For a file
+whose name starts with a dash, use a path such as `./--target`. A bare option
+in that position is an argument error (S500).
+
 To replace an existing regular output, pass either `--force` or `--overwrite` once to `build`, `build-many`, `object`, `header`, `proof`, `ir-pack` or `ir-dump`. Keep compiler rebuilds on new paths. Protect inputs and cache files by keeping their names separate from the output.
 
 From `native/`, choose a fresh name for the first build and use the same name after editing the source.

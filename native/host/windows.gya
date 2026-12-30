@@ -1053,14 +1053,21 @@ label ext
 label have-output
   st rax rsp 536
   mov rcx rax
-  # Only the hosted Windows program is required to end in .exe.
-  # Flat code and firmware images are named by the caller.
+  # A user build names its artifact exactly, independently of the target.
+  # Retain the launcher suffix check on native bootstrap and history tools.
   getrip rax linux
   test rax
   jne accepted-path
   ld rax r14 8523888
   test rax
   jne accepted-path
+  getrip rax self
+  test rax
+  jne tool-suffix
+  ld rax r14 8523720
+  cmpi rax 6
+  jne accepted-path
+label tool-suffix
   invoke iat:lstrlenW
   cmpi rax 5
   jb usage
