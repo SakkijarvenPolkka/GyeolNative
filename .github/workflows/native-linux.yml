@@ -577,6 +577,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S tests/parallel_large.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-large
       - name: Check G07 against Preview 42 on Windows
+        id: windows_g07
         if: ${{ !cancelled() && (steps.windows_large.outcome == 'success' || steps.windows_large.outcome == 'failure') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -588,3 +589,38 @@ jobs:
           if (!$tool) { throw 'Missing GNU objdump for independent disassembly' }
           & $tool --version
           python -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-g07 --objdump $tool
+      - name: Record observed Windows G07 completion times
+        if: ${{ !cancelled() && (steps.windows_g07.outcome == 'success' || steps.windows_g07.outcome == 'failure') }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          @'
+          # Read after G07 has exited. A failed or incomplete G07 still fails CI.
+          import hashlib, json
+          from pathlib import Path
+
+          path = Path('build/parallel-g07/report.json')
+          raw = path.read_bytes()
+          report = json.loads(raw)
+          print(json.dumps(dict(g07Report=hashlib.sha256(raw).hexdigest(),
+                                candidate=report['candidate'], reference=report['reference'],
+                                testFiles=report['testFiles'], summary=report['summary'])))
+          # Keep exact FILETIME words in decimal strings. Omit paths, commands,
+          # subprocess output and the contents of any source or binary file.
+          for row in report['cases']:
+              if not row.get('workers'):
+                  continue
+              workers = [dict(pid=w['pid'], start=str(w['start']), end=str(w['end']),
+                              exit=w['exit']) for w in row['workers']]
+              print(json.dumps(dict(g07Case=row['key'], status=row['status'],
+                                    orders=row.get('orders'), sha256=row.get('sha256'),
+                                    workers=workers)))
+          print(json.dumps(dict(g07ObservedChanges=report.get('orderChanges', []))))
+          '@ | python -I -B -S -
+      - name: Retain the original Windows G07 report
+        if: ${{ !cancelled() && (steps.windows_g07.outcome == 'success' || steps.windows_g07.outcome == 'failure') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: windows-g07-${{ github.run_id }}-${{ github.run_attempt }}
+          path: native/build/parallel-g07/report.json
+          if-no-files-found: error
+          retention-days: 7
