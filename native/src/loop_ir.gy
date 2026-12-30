@@ -278,6 +278,46 @@ fn loop_vector_step(i:i64,ins:IRInst,use:IRInfo,active:i64,vectors:i64)->i64 {
     return -1;
 }
 
+// In a straight-line counted loop, pushes of invariant words into
+// distinct vectors can be grouped while all have spare capacity.
+// A mutable vector argument is an exclusive loan. Projected fields,
+// repeated owners and induction-dependent reads stay in the checked loop.
+fn plan_fill(begin:i64, end:i64, key:i64, body:i64)->i64 {
+    let counter:i64 = ir_node(begin).data;
+    let aux:i64 = ir_loop_info(begin);
+    if get(aux+1) != counter+1 || get(aux+3) != counter+2 || ((end-begin-1) & 1) != 0 { return 0; }
+    var i:i64 = begin+1;
+    var next:i64 = key;
+    while i < end {
+        let push:IRInst = ir_node(i);
+        let arg:IRInst = ir_node(i+1);
+        let slot:i64 = push.data-1;
+        if push.op != IR_EFFECT || slot < 0 || slot >= counter { return 0; }
+        if ir_info(i).block != body || ir_info(i+1).block != body { return 0; }
+        if arg.op == IR_READ && arg.data >= counter { return 0; }
+        var seen:i64 = key;
+        while seen < next {
+            if get(frozen(seen)) == slot { return 0; }
+            seen = seen+1;
+        }
+        let row:i64 = frozen(next);
+        _ = put(row,slot);
+        _ = put(row+1,ir_info(i).site);
+        _ = put(row+2,arg.op);
+        _ = put(row+3,arg.data);
+        next = next+1;
+        i = i+2;
+    }
+    let plan:i64 = ir_lookup(ir_info(begin).site,PLAN_FILL,true);
+    if plan == 0 { return 0; }
+    _ = put(plan+4,key);
+    _ = put(plan+5,next);
+    _ = put(plan+6,counter);
+    _ = put(plan+7,get(aux+5));
+    _ = put(C_IR_SCHEDULE_TOP,next-1);
+    return put(C_WANT_OPTIMIZE,1);
+}
+
 fn ir_plan_loop(begin:i64)->i64 {
     let aux:i64 = ir_loop_info(begin);
     let end:i64 = get(aux+4);
@@ -299,6 +339,9 @@ fn ir_plan_loop(begin:i64)->i64 {
     let body:IRBlock = ir_block_info(header.yes);
     let latch:IRBlock = ir_block_info(ir_info(end).block);
     if body.first != begin+1 || latch.yes != info.block || latch.first != end { return 0; }
+    if form == 0 && loop_policy() && get(ir_addr(begin+1)) == IR_EFFECT {
+        return plan_fill(begin,end,key,header.yes);
+    }
     var branches:bool = false;
     var floating:bool = false;
     let active:i64 = get(aux+3);
@@ -496,13 +539,93 @@ fn replay_loop(key:i64)->i64 {
     return calls;
 }
 
+fn fill_operand(reg:i64,row:i64)->i64 {
+    if get(row+2) == IR_CONST { return x64_lit(reg,get(row+3)); }
+    return move_word(reg,local_place(get(row+3)),true);
+}
+
+// RDX holds the common count. Save the local home in RDI around REP
+// STOSQ, even when it contains the input word or the descriptor itself.
+fn fill_payload(row:i64)->i64 {
+    _ = owner_address(10,get(row),0);
+    _ = x64_address(KEY_ld,8,10,0,true);
+    _ = x64_address(KEY_ld,1,10,K_VEC_DATA,true);
+    _ = fill_operand(0,row);
+    _ = move_word(9,7,true);
+    _ = x64_scaled(KEY_lea,7,1,8,0,0,3);
+    _ = move_word(1,2,true);
+    _ = x64_le(0xab48f3,3);
+    _ = move_word(7,9,true);
+    _ = integer_rr(IR_ADD,8,2);
+    return x64_address(KEY_st,8,10,0,true);
+}
+
+fn emit_fill(site:i64)->i64 {
+    let plan:i64 = ir_lookup(site,PLAN_FILL,false);
+    if plan == 0 { return 0; }
+    let first:i64 = get(plan+4);
+    let end:i64 = get(plan+5);
+    let counter:i64 = get(plan+6);
+    if counter+2 != get(C_ACTIVE_LOCALS) || first >= end || get(plan+7) <= site { return fault(501,0); }
+    let again:i64 = pc();
+    _ = move_word(0,local_place(counter),true);
+    _ = move_word(2,local_place(counter+1),true);
+    _ = x64_rr(57,0,2);
+    let done:i64 = x64_branch(13);
+    // A positive signed range may span more than INT64_MAX elements.
+    // Compute its unsigned distance and reduce by each capacity minus length.
+    _ = integer_rr(IR_SUB,2,0);
+    var i:i64 = first;
+    while i < end {
+        _ = owner_address(10,get(frozen(i)),0);
+        _ = x64_address(KEY_ld,0,10,8,true);
+        _ = x64_address(KEY_ld,1,10,0,true);
+        _ = integer_rr(IR_SUB,0,1);
+        _ = x64_rr(57,2,0);
+        let keep:i64 = x64_branch(6);
+        _ = move_word(2,0,true);
+        _ = fix(keep,pc());
+        i = i+1;
+    }
+    _ = x64_rr(133,2,2);
+    let grow:i64 = x64_branch(4);
+    i = first;
+    while i < end {
+        _ = fill_payload(frozen(i));
+        i = i+1;
+    }
+    let advance:i64 = x64_branch(-1);
+    _ = fix(grow,pc());
+    // At a growth boundary run one full iteration in source order.
+    // The original service keeps the size checks, allocation and trap site.
+    i = first;
+    while i < end {
+        let row:i64 = frozen(i);
+        _ = owner_address(1,get(row),0);
+        _ = fill_operand(2,row);
+        _ = service_invoke(collection_service(K_WORD_VEC_PUSH),get(row+1));
+        i = i+1;
+    }
+    _ = x64_lit(2,1);
+    _ = fix(advance,pc());
+    _ = move_word(0,local_place(counter),true);
+    _ = integer_rr(IR_ADD,0,2);
+    _ = move_word(local_place(counter),0,true);
+    _ = fix(x64_branch(-1),again);
+    _ = fix(done,pc());
+    _ = put(C_TOKEN_CURSOR,get(plan+7));
+    _ = ir_note(2,1);
+    return 1;
+}
+
 // The preheader is guarded. Zero-trip loops must preserve all 64 bits of
 // an original lane. No checked instruction may observe a truncated value
 // unless the corresponding kernel really executed in the source.
 fn emit_schedule(site:i64)->i64 {
     if get(C_IR_MODE) != 2 { return 0; }
     let plan:i64 = ir_lookup(site,PLAN_LOOP,false);
-    if plan == 0 || get(plan+4) <= 0 { return 0; }
+    if plan == 0 { return emit_fill(site); }
+    if get(plan+4) <= 0 { return 0; }
     let calls:i64 = get(plan+5);
     let actual:i64 = replay_loop(get(plan+4));
     if actual < 0 { return 0; }

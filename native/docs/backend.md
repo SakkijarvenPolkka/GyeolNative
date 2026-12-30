@@ -113,6 +113,27 @@ sections describe the hosted compiler.
 
 ## Processing iterations in groups
 
+### Repeated vector appends
+
+A counted range can push invariant i64, bool or f64 words into distinct
+vectors. The [collection checker](../src/collections.gy) records the
+resolved owner and operand after type and loan checks. The
+[loop planner](../src/loop_ir.gy) requires a straight-line body made
+entirely of those pushes. It evaluates the range bounds once, compares
+them as signed values and uses the unsigned distance to the upper bound.
+
+When every vector has spare capacity, the smallest remaining capacity
+bounds a run of word stores. If any vector is full, one iteration runs
+the original pushes in source order with their original locations.
+Growth, allocation failures and capacity checks therefore stay at the
+same iteration. Repeated destinations, varying operands, aggregate
+elements and other effects use the ordinary path. The
+[execution test](../tests/vector_fill.py) covers cleared and borrowed
+vectors, different starting capacities, exact f64 bits and edits to
+the pushed value.
+
+### Byte lanes
+
 The [byte planner](../src/loop_bytes.gy) consumes the scalar schedule
 after call expansion. It tracks each definition, last use, exact byte
 range and active lanes. A signed mask ID stands for a predicate or its

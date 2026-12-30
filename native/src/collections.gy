@@ -256,6 +256,20 @@ fn collection_service(id:i64)->i64 {
     return 0;
 }
 
+// Attach the resolved descriptor to a whole push statement. Keep the
+// effect opaque to other passes. Only one typed, complete word operand
+// with no nested evaluation can be copied by the counted loop scheduler.
+fn mark_word_push(mark:i64, name:i64, local:i64, element:i64, start:i64)->i64 {
+    if get(C_IR_MODE) != 1 || get(C_IR_TRUNCATED) != 0 || get(C_IR_LOOP) == 0 { return 0; }
+    if mark == 0 || get(C_IR_LAST) != mark+1 || !loop_scalar_type(element) { return 0; }
+    if ir_node(mark).op != IR_EFFECT || ir_info(mark).site != name { return 0; }
+    let value:IRInst = ir_node(mark+1);
+    let span:IRInfo = ir_info(mark+1);
+    if value.ty != element || (value.op != IR_CONST && value.op != IR_READ) { return 0; }
+    if span.first != start || span.end != here() { return 0; }
+    return ir_write(ir_addr(mark),IRInst(IR_EFFECT,0,0,local+1,0));
+}
+
 fn collection_call(name:i64, level:i64, id:i64)->i64 {
     var count:i64 = 1;
     if id == K_WORD_VEC_PUSH || id == K_WORD_MAP_HAS { count = 2; }
@@ -285,8 +299,13 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
     // payload only after evaluating all operands from left to right.
     var second:i64 = types.key;
     if id == K_WORD_VEC_PUSH { second = types.element; }
+    let mark:i64 = get(C_IR_LAST);
+    let operand:i64 = here()+1;
     let args:i64 = builtin_operands(name,level,count,0,second,types.element);
     if args < 0 { return args; }
+    if id == K_WORD_VEC_PUSH && field == 0 {
+        _ = mark_word_push(mark,name,local,types.element,operand);
+    }
     if kind() == 44 { return arity_error(name,count); }
     if !take(41) { return missing(); }
     _ = pass_arguments(count,level,0);
