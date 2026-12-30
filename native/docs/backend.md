@@ -181,8 +181,24 @@ cost time when a call cannot stay inside a scheduled loop.
 [Strict scalar placement](../src/kernel_alloc.gy) compares legal schedules
 with two tie orders. An inexpensive lower bound can skip an alternative
 when no copies are needed. The cost includes any transfer to the return
-register. Instructions are decoded only after the selected schedule is
-emitted. The [GIR allocator](../src/gir_alloc.gy) retries without invariant
+register. A fitting schedule within the declared byte and instruction
+limits keeps its original encoding. If a limit would be exceeded and at
+least two copies remain, a pure i64 leaf can try the opposite traversal
+and recompute one twice-used sum, difference or bitwise operation on
+inputs. Each trial recomputes last uses. It must reduce the
+total instruction count, including the repeated operation, without raising
+peak register demand for that placement.
+
+If neither order fits, a bounded retry separates the last use of a shared
+literal in 0..65535 or a cheap operation on inputs and those literals.
+It uses the same register and graph limits. If this fails, the original
+graph is restored for S325. Its `requiredAtSite` describes only the
+failing operation in that schedule. The search gives no global minimum.
+The [placement tests](../tests/scalar_placement.py) check signed results
+on the host and byte and instruction limits on both hosted targets.
+Instructions are decoded only after the selected schedule is emitted.
+
+The [GIR allocator](../src/gir_alloc.gy) retries without invariant
 motion if moving definitions caused spills.
 It restores the original intervals before retrying and reports the
 selected schedule's counters.
