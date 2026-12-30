@@ -41,6 +41,39 @@ The Linux writer pins the destination directory, writes and syncs an anonymous i
 
 The Windows writer creates an exclusive sibling with a `.tmp` suffix. It requests deletion before writing the payload, flushes the completed file and publishes it by handle with replacement disabled. A kill before the deletion request or between clearing it and the rename can leave an empty or fully written temporary file. A partial write never uses the requested name. The publishing handle shares read access only. Once the rename succeeds, a reader that shares write and delete access can open the complete image before the publisher closes its handle. Other writers and deleters remain excluded until close. The Windows test `python -I -B -S tests/publish_readers.py --compiler build/gyeol.exe` pauses a private compiler copy at the rename and compares it with a no-sharing control.
 
+## Check parallel placement across 65,536 functions
+
+The [large-module test](../tests/parallel_large.py) builds a tree of
+70,000 reachable functions with the [released Preview 42 compiler](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42-dev)
+as the serial reference. It compares whole PE and ELF files at each job
+limit from one through four, runs the native programs and checks four
+answers using the binary path to each node. Use `--functions N` for a
+different tree size. Start each run with an unused output directory.
+
+The [G07 suite](../tests/parallel_codegen_g07.py) also compares diagnostics
+byte for byte. Use Preview 42 for this comparison. Earlier releases can
+report a different instruction for the same exceeded byte budget.
+The historical edit tests below still use their original references.
+
+~~~sh
+python3 -I -B -S tests/parallel_large.py --compiler build/gyeol-linux-x64 --reference /path/to/p42/gyeol-linux-x64 --out build/large
+python3 -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol-linux-x64 --reference /path/to/p42/gyeol-linux-x64 --out build/g07
+~~~
+
+~~~powershell
+python -I -B -S tests/parallel_large.py --compiler build/gyeol.exe --reference C:\p42\gyeol.exe --out build/large
+python -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol.exe --reference C:\p42\gyeol.exe --out build/g07
+~~~
+
+Both checks use the existing process observer. On Linux it needs
+`strace`. G07 also needs GNU `objdump` on either host. Allow at least four
+CPUs and enough memory and process slots for the coordinator and its
+workers. A lower job count can still produce correct bytes on a busy
+machine. It fails the strict observation check. Each round must contain
+the requested number of distinct, successfully terminated workers with
+a common live interval. This measures process lifetimes. It makes no
+claim about speed or the number of cores busy at once.
+
 ## Independent checks
 
 ### Compare an existing program before and after a patch
