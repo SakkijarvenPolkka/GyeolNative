@@ -318,6 +318,37 @@ fn plan_fill(begin:i64, end:i64, key:i64, body:i64)->i64 {
     return put(C_WANT_OPTIMIZE,1);
 }
 
+// The scheduler reserves RDX as scratch. A second division may consume
+// its other result across word copies only. These operations cannot use
+// RDX, modify either operand, trap or introduce another incoming edge.
+const DIV_BOTH = 1;
+const DIV_SAVED = 2;
+fn variable_word_division(q:IRInst)->bool {
+    return q.ty == IR_I64 && (q.op == IR_DIV || q.op == IR_REM) &&
+           ir_known(q.right).known == 0 && ir_node(q.left).op == IR_READ && ir_node(q.right).op == IR_READ;
+}
+
+fn division_partner(id:i64,end:i64)->i64 {
+    let first:IRInst = ir_node(id);
+    let left:i64 = ir_node(first.left).data;
+    let right:i64 = ir_node(first.right).data;
+    let block:i64 = ir_info(id).block;
+    var i:i64 = id+1;
+    while i < end {
+        let q:IRInst = ir_node(i);
+        if q.ty != IR_I64 || ir_info(i).block != block { return 0; }
+        if q.op == IR_BIND || q.op == IR_STORE {
+            if q.data == left || q.data == right { return 0; }
+        } else if q.op != IR_READ {
+            if q.op == first.op || !variable_word_division(q) || q.left <= id || q.right <= id { return 0; }
+            if ir_node(q.left).data != left || ir_node(q.right).data != right { return 0; }
+            return i;
+        }
+        i = i+1;
+    }
+    return 0;
+}
+
 fn ir_plan_loop(begin:i64)->i64 {
     let aux:i64 = ir_loop_info(begin);
     let end:i64 = get(aux+4);
@@ -343,6 +374,8 @@ fn ir_plan_loop(begin:i64)->i64 {
         return plan_fill(begin,end,key,header.yes);
     }
     var branches:bool = false;
+    var pairs:bool = false;
+    var views:bool = false;
     var floating:bool = false;
     let active:i64 = get(aux+3);
     var slots:i64 = active;
@@ -363,11 +396,15 @@ fn ir_plan_loop(begin:i64)->i64 {
         } else {
             if loop_descriptor(ins.ty) {
                 if !loop_view(ins,use,first,active) { return 0; }
+                views = true;
                 if loop_array(ins.ty) { floating = true; }
             } else {
                 if loop_scalar_type(ins.ty) {
                     if ins.ty == K_F64 || ins.op == IR_TO_F64 || ins.op == IR_FROMBITS { floating = true; }
-                    if !loop_scalar_step(i,ins,use) { return 0; }
+                    if !loop_scalar_step(i,ins,use) {
+                        if !divide_policy() || !variable_word_division(ins) { return 0; }
+                        pairs = true;
+                    }
                     if ins.op == IR_CALL { calls = calls+1; }
                     if ins.op == IR_BIND && ins.data >= slots { slots = ins.data+1; }
                 } else {
@@ -380,6 +417,7 @@ fn ir_plan_loop(begin:i64)->i64 {
         i = i+1;
     }
     if form == LOOP_PREDICATE && !floating { return 0; }
+    if pairs && (branches || views || floating || calls != 0 || vectors != 0) { return 0; }
     if vectors == 0 && !loop_policy() { return 0; }
     // The ABI-only and inline-only profiles are real independent controls.
     if vectors != 0 && (branches || floating || kernel_policy() < 2 || outputs == 0) { return 0; }
@@ -396,9 +434,20 @@ fn ir_plan_loop(begin:i64)->i64 {
     _ = put(at+7,loop_extent(head));
     _ = put(plan+6,vectors);
     _ = put(plan+7,body.depth);
+    var partner:i64 = 0;
     i = first+1;
     while i < end {
         if ir_freeze(i,first,key,end) < 0 { return 0; }
+        if pairs && variable_word_division(ir_node(i)) {
+            let word:i64 = frozen(key+i-first)+3;
+            if i == partner {
+                _ = put(word,DIV_SAVED);
+            } else {
+                partner = division_partner(i,end);
+                if partner == 0 { return 0; }
+                _ = put(word,DIV_BOTH);
+            }
+        }
         i = i+1;
     }
     _ = put(C_IR_SCHEDULE_TOP,key+length);

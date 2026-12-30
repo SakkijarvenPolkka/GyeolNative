@@ -76,8 +76,15 @@ sections describe the hosted compiler.
   quotient error is at most 1/d. The signed high product, arithmetic shift
   and correction for a negative dividend implement truncation toward zero.
   Powers of two, both signs of one and INT64_MIN are handled separately.
-  Remainder is x minus the truncated quotient times d. Dynamic and zero
-  divisors retain ordinary checked division, including R001.
+  Remainder is x minus the truncated quotient times d.
+* In a straight-line integer loop, a quotient and remainder can use both
+  outputs of one checked signed division. They must read the same pair of
+  bindings. Between them only plain word copies that leave both operands
+  intact are permitted. The first operator retains its zero check and
+  R001 position. An empty loop evaluates neither operator. A divisor of
+  −1 yields the wrapped negation and a zero remainder. Branches, calls,
+  views, mixed arithmetic and unpaired dynamic divisors retain ordinary
+  lowering. See the [two-result execution test](../tests/loop_divmod.py).
 * [Text accumulation](../src/accumulator.gy) proves exclusive use of an
   outer string along all observed paths in a for loop. Every use must
   feed an intrinsic concatenation stored into that same slot. A single
