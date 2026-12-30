@@ -1,3 +1,30 @@
+# Preview 42.5 · Parallel builds of large modules
+
+A hosted parallel build could fail with `S501` after 65,536 functions
+even when a serial build of the same module succeeded. The sizing pass
+mixed a worker's local code position with module-wide function IDs.
+Workers now return lengths. Only the coordinator fills the compact
+directory at the final positions. It still checks each resolved range.
+The serial layout, instruction encoding and size limits are unchanged.
+
+On Linux, a child waits for the coordinator to finish recording the
+workers in its round. The coordinator also releases and reaps a partial
+group if it cannot launch every worker. The shared launch word adds
+eight bytes to each mapping. Waiting can cost CPU time when process
+creation is slow. The Windows host keeps its existing launch protocol.
+
+Use the [large-module and G07 checks](parallel.md#check-parallel-placement-across-65536-functions)
+with a verified Preview 42 compiler. `--jobs` is a ceiling. The checks
+require enough capacity to observe every requested worker. A matching
+file alone cannot establish that a requested parallel schedule ran.
+
+The [language catalog](language.json) now describes integer mnemonics
+in scalar bodies, conditional depth in exhaustive specifications, indexing
+a fixed array read from a collection, attribute spacing, job counts and
+Windows test arguments. For arrays of records, use only scalar fields.
+The short `explain array` text still omits that qualification. See the
+[bootstrap procedure](selfhost.md#preview-42-to-425) to rebuild from 42.
+
 # Preview 42 · Read and update a binary packet
 
 [packet.gy](../examples/packet.gy) checks the length in a little-endian
