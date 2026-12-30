@@ -354,9 +354,21 @@ jobs:
             sudo apt-get install -y --no-install-recommends strace
           fi
           python3 -I -B -S tests/parallel_large.py --compiler build/gyeol-linux-x64 --reference build/p42 --out build/parallel-large
-      - name: Check G07 against Preview 42 on Linux
+      - name: Check original and balanced G07 against Preview 42 on Linux
+        id: linux_g07
         if: ${{ !cancelled() && (steps.linux_large.outcome == 'success' || steps.linux_large.outcome == 'failure') }}
-        run: python3 -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol-linux-x64 --reference build/p42 --out build/parallel-g07
+        run: python3 -I -B -S tests/parallel_balanced.py --compiler build/gyeol-linux-x64 --reference build/p42 --out build/parallel-g07
+      - name: Preserve Linux order reports
+        if: ${{ !cancelled() && (steps.linux_g07.outcome == 'success' || steps.linux_g07.outcome == 'failure') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: linux_g07-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            native/build/parallel-g07/report.json
+            native/build/parallel-g07/balanced.json
+            native/build/parallel-large/report.json
+          if-no-files-found: error
+          retention-days: 7
 
   windows:
     name: Native Windows x64 bootstrap and execution
@@ -576,7 +588,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S tests/parallel_large.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-large
-      - name: Check G07 against Preview 42 on Windows
+      - name: Check original and balanced G07 against Preview 42 on Windows
+        id: windows_g07
         if: ${{ !cancelled() && (steps.windows_large.outcome == 'success' || steps.windows_large.outcome == 'failure') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -587,4 +600,15 @@ jobs:
           }
           if (!$tool) { throw 'Missing GNU objdump for independent disassembly' }
           & $tool --version
-          python -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-g07 --objdump $tool
+          python -I -B -S tests/parallel_balanced.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-g07 --objdump $tool
+      - name: Preserve Windows order reports
+        if: ${{ !cancelled() && (steps.windows_g07.outcome == 'success' || steps.windows_g07.outcome == 'failure') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: windows_g07-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            native/build/parallel-g07/report.json
+            native/build/parallel-g07/balanced.json
+            native/build/parallel-large/report.json
+          if-no-files-found: error
+          retention-days: 7

@@ -74,6 +74,45 @@ the requested number of distinct, successfully terminated workers with
 a common live interval. This measures process lifetimes. It makes no
 claim about speed or the number of cores busy at once.
 
+### Observe completion order on balanced work
+
+[parallel_balanced.py](../tests/parallel_balanced.py) runs the original
+G07 command once, then checks a separate module. Use the same arguments
+as above with a new output directory.
+
+~~~sh
+python3 -I -B -S tests/parallel_balanced.py --compiler build/gyeol-linux-x64 --reference /path/to/p42/gyeol-linux-x64 --out build/order
+~~~
+
+~~~powershell
+python -I -B -S tests/parallel_balanced.py --compiler build/gyeol.exe --reference C:\p42\gyeol.exe --out build/order
+~~~
+
+The original `report.json` keeps its own status and observations. In
+[an earlier Windows run](https://github.com/SakkijarvenPolkka/GyeolNative/actions/runs/52672994147)
+all 103 cases matched. All 84 rounds were rankable, but none of the 36
+groups had two different exit orders. The original suite returned 2.
+That result stands.
+
+The combined check requires all original cases, worker counts, overlapping
+lifetimes, byte comparisons and in-flight publication checks. Only a missing
+change of exit order can be supplied by the additional input. Other gaps
+and all errors stop the check. The separate `balanced.json` records the
+original exit code, summary and report digest alongside the new results.
+
+The new module adds 8,192 weighted absolute distances in a binary tree.
+Leaf and sum functions alternate in source order. A flat sum checks five
+answers for each native image. For each target and each of two, three
+and four workers, the test builds the same source four times. Every
+file must match the serial Preview 42 file byte for byte. The observer
+checks the actual workers and both rounds of each build.
+
+The new input must itself exhibit at least two different exit orders
+within one target, worker count and round, even if the original inputs
+already did. A tie in creation or exit times supplies no permutation.
+The test never pools hosts, inputs, stages or separate invocations.
+If the new observation is missing, it returns 2 and CI fails.
+
 ## Independent checks
 
 ### Compare an existing program before and after a patch
