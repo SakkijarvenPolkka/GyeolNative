@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main]
+    branches: [native-next, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main, preview42-5-main]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -54,7 +54,7 @@ jobs:
           ref: 69c5103f7f6fdc58f55d59d47f17e680d681d947
           path: controls
           persist-credentials: false
-      - name: Recheck Previews 37 through 41.5 and bootstrap Preview 42 from both Linux issuers
+      - name: Recheck Previews 37 through 42 and bootstrap Preview 42.5 from both Linux issuers
         shell: bash
         run: |
           set -euo pipefail
@@ -197,7 +197,23 @@ jobs:
           cmp "$t/p415/full1" "$source415/build/gyeol-linux-x64"
           cmp "$t/p415/seed1" "$source415/build/gyeol-seed-linux-x64"
           install -m 755 "$source415/build/gyeol-linux-x64" build/p415
-          rebuild_hosts "$source415/build/gyeol-linux-x64" "$source415/build/gyeol-seed-linux-x64" "$t"
+          rel=Gyeol-0.2.0-preview.42-dev-linux-x64
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42-dev/$rel.zip" -o "$t/p42.zip"
+          echo '52b1c9806d8cf495853d8d87e462dc5d714a9734a5969a2164a7811c63f79efa  '"$t/p42.zip" | sha256sum --check
+          unzip -q "$t/p42.zip" -d "$t"
+          source42="$t/$rel/native"
+          echo '4bdec256c2ad9146a0e218d12b27f85a1c283862c29ea69b92211ab4281eef8d  '"$source42/build/gyeol-linux-x64" | sha256sum --check
+          echo 'e80bd213b5ea20dfbc5aa6c5a7b0ea25f37a349eb47977a82eb1564165ff5e00  '"$source42/build/gyeol-seed-linux-x64" | sha256sum --check
+          chmod u+x "$source42/build/gyeol-linux-x64" "$source42/build/gyeol-seed-linux-x64"
+          mkdir "$t/p42"
+          (cd "$source42" && rebuild_hosts "$source415/build/gyeol-linux-x64" "$source415/build/gyeol-seed-linux-x64" "$t/p42")
+          cmp "$t/p42/full1" "$t/p42/full2"
+          cmp "$t/p42/seed1" "$t/p42/seed2"
+          cmp "$t/p42/full1" "$source42/build/gyeol-linux-x64"
+          cmp "$t/p42/seed1" "$source42/build/gyeol-seed-linux-x64"
+          install -m 755 "$source42/build/gyeol-linux-x64" build/p42
+          rebuild_hosts "$source42/build/gyeol-linux-x64" "$source42/build/gyeol-seed-linux-x64" "$t"
           cmp "$t/full1" "$t/full2"
           cmp "$t/seed1" "$t/seed2"
           install -m 755 "$t/full2" build/gyeol-linux-x64
@@ -217,6 +233,7 @@ jobs:
           python3 -I -B -S tests/scalar_owner_builds.py --peer build/p40
           python3 -I -B -S tests/scalar_owner_builds.py --peer build/p41
           python3 -I -B -S tests/scalar_owner_builds.py --peer build/p415
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p42
           python3 -I -B -S tests/parallel_partition.py build/gyeol-linux-x64
           python3 -I -B -S tests/parallel_weights.py build/gyeol-linux-x64
           python3 -I -B -S tests/parallel_edits.py --compiler build/gyeol-linux-x64 --reference build/p38 --out build/parallel-edits --cache --steps 500
@@ -328,6 +345,18 @@ jobs:
         run: python3 -I -B -S bench/cursors.py --previous "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64" --repeat 21
       - name: Measure native SIMD against a separate independent reference
         run: python3 -I -B -S bench/feedback.py --cpp --repeat 21
+      - name: Observe 70,000 functions across both Linux worker rounds
+        id: linux_large
+        run: |
+          set -euo pipefail
+          if ! command -v strace >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends strace
+          fi
+          python3 -I -B -S tests/parallel_large.py --compiler build/gyeol-linux-x64 --reference build/p42 --out build/parallel-large
+      - name: Check G07 against Preview 42 on Linux
+        if: ${{ !cancelled() && (steps.linux_large.outcome == 'success' || steps.linux_large.outcome == 'failure') }}
+        run: python3 -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol-linux-x64 --reference build/p42 --out build/parallel-g07
 
   windows:
     name: Native Windows x64 bootstrap and execution
@@ -473,7 +502,23 @@ jobs:
           try { Test-WindowsRebuild $p41 $history415 } finally { Pop-Location }
           Confirm-FileHash "$history415/gyeol.exe" (Get-FileHash "$p415/gyeol.exe").Hash
           Confirm-FileHash "$history415/gyeol-seed.exe" (Get-FileHash "$p415/gyeol-seed.exe").Hash
-          Test-WindowsRebuild $p415 (Join-Path (Get-Location) 'build')
+          $rel = 'Gyeol-0.2.0-preview.42-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42-dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'p42.zip'
+          curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
+          Confirm-FileHash $archive '07f92c6bebe1af2578a37570f06e19589fbc944dd9a8f45cc7f4c841be9187a2'
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $source42 = Join-Path $env:RUNNER_TEMP "$rel/native"
+          $p42 = Join-Path $source42 'build'
+          Confirm-FileHash "$p42/gyeol.exe" '190018c377cba8c2ea3e3db3f84f774fbe49f2fe7e75e2ff7acc8e96764daab4'
+          Confirm-FileHash "$p42/gyeol-seed.exe" '9a35364fea98c10b059cf7d29cab7432558797d5691a69cf164495ea49094278'
+          $history42 = Join-Path $env:RUNNER_TEMP 'recheck42'
+          Push-Location -LiteralPath $source42
+          try { Test-WindowsRebuild $p415 $history42 } finally { Pop-Location }
+          Confirm-FileHash "$history42/gyeol.exe" (Get-FileHash "$p42/gyeol.exe").Hash
+          Confirm-FileHash "$history42/gyeol-seed.exe" (Get-FileHash "$p42/gyeol-seed.exe").Hash
+          Test-WindowsRebuild $p42 (Join-Path (Get-Location) 'build')
+          Copy-Item "$p42/gyeol.exe" build/p42.exe
           Copy-Item "$p415/gyeol.exe" build/p415.exe
           Copy-Item "$p41/gyeol.exe" build/p41.exe
           Copy-Item "$p40/gyeol.exe" build/p40.exe
@@ -493,6 +538,7 @@ jobs:
           python -I -B -S tests/scalar_owner_builds.py --peer build/p40.exe
           python -I -B -S tests/scalar_owner_builds.py --peer build/p41.exe
           python -I -B -S tests/scalar_owner_builds.py --peer build/p415.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p42.exe
           python -I -B -S tests/parallel_partition.py build/gyeol.exe
           python -I -B -S tests/parallel_weights.py build/gyeol.exe
           python -I -B -S tests/parallel_edits.py --compiler build/gyeol.exe --reference build/p38.exe --out build/parallel-edits --cache --steps 500
@@ -525,3 +571,20 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S tests/run.py --peer build/previous.exe
           python -I -B -S bootstrap/portable.py
+      - name: Observe 70,000 functions across both Windows worker rounds
+        id: windows_large
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B -S tests/parallel_large.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-large
+      - name: Check G07 against Preview 42 on Windows
+        if: ${{ !cancelled() && (steps.windows_large.outcome == 'success' || steps.windows_large.outcome == 'failure') }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tool = Get-Command objdump.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+          if (!$tool) {
+            $tool = 'C:\mingw64\bin\objdump.exe','C:\msys64\ucrt64\bin\objdump.exe','C:\msys64\usr\bin\objdump.exe' |
+              Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          }
+          if (!$tool) { throw 'Missing GNU objdump for independent disassembly' }
+          & $tool --version
+          python -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-g07 --objdump $tool
