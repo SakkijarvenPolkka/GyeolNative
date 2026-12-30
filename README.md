@@ -1,10 +1,24 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-preview.42.5-dev** · [변경 내역](native/docs/changes.md) · [Preview 42.5 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42.5-dev) · [MIT](LICENSE)
+**0.2.0-preview.43-dev** · [변경 내역](native/docs/changes.md) · [Preview 43 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.43-dev) · [MIT](LICENSE)
 
 **결**(Gyeol)은 Windows와 Linux의 x86-64 환경에서 실행되는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. 두 환경에서 모두 x86-64 실행 파일과 오브젝트, x86-64·AArch64·RV64IM용 보드 이미지, x64 UEFI 응용 프로그램을 만들 수 있습니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 *Gyeol (결) is a low-level language with a self-hosted compiler for Windows and Linux x86-64. It also emits flat images for x86-64, AArch64 and RV64IM. [Read this in English](native/README.md).*
+
+## Preview 43에서 달라진 점
+
+[`S325`가 났던 세 예제](https://github.com/SakkijarvenPolkka/GyeolNative/issues/18)의 포화 덧셈, 격자 거리, 볼링 점수는 원래 식 그대로 컴파일됩니다. 레지스터가 부족할 때 일부 짧은 계산을 마지막 사용 지점에서 다시 수행할 수 있게 했습니다. 검증 입력 수와 기계어 자원 상한은 그대로입니다.
+
+[미로 예제](https://github.com/SakkijarvenPolkka/GyeolNative/issues/19)처럼 여러 벡터를 정해진 값으로 채우는 반복문은 각 벡터에 남은 공간만큼 묶어서 처리합니다. [측정 결과와 적용 조건](native/docs/changes.md#preview-43--scalar-contracts-vector-loops-and-cli-outputs)을 확인하세요.
+
+컴파일러 옵션은 명령 뒤에서 입력 파일 앞뒤로 옮길 수 있습니다. 기본값은 기존 파일을 보존합니다. 아래 두 번째 명령처럼 [`--overwrite`를 명시](native/docs/parallel.md#replacing-an-output)하면 새 파일을 완성한 뒤 교체합니다. Windows용 ZIP의 `native` 폴더에서 처음에는 새 이름을 사용하세요.
+
+```powershell
+.\build\gyeol.exe build examples\affine.gy -o build\affine43.exe
+.\build\gyeol.exe build --overwrite -o build\affine43.exe examples\affine.gy
+.\build\affine43.exe
+```
 
 ## Preview 42.5에서 큰 프로그램 병렬 빌드하기
 
@@ -20,7 +34,7 @@
 
 ## 네 입력 검증하기
 
-[격자 지연 시간](native/examples/pop_delay.gy)은 두 점의 좌표 네 개를 받아 한 칸마다 40밀리초를 더합니다. 좌표가 각각 0부터 6까지여서 `@spec`은 2,401가지 조합을 전부 확인합니다. 두 점이 양끝에 있으면 실행 결과는 `480`입니다. `native`에서 [42.5를 빌드](native/docs/selfhost.md#preview-42-to-425)한 뒤 새 출력 이름으로 실행하세요.
+[격자 지연 시간](native/examples/pop_delay.gy)은 두 점의 좌표 네 개를 받아 한 칸마다 40밀리초를 더합니다. 좌표가 각각 0부터 6까지여서 `@spec`은 2,401가지 조합을 전부 확인합니다. 두 점이 양끝에 있으면 실행 결과는 `480`입니다. `native`에서 [43을 빌드](native/docs/selfhost.md#preview-425-to-43)한 뒤 새 출력 이름으로 실행하세요.
 
 ~~~powershell
 .\build\gyeol.exe check examples\pop_delay.gy --json
@@ -87,7 +101,7 @@ py -3 -I -B -S bootstrap/scalar.py recheck examples/scalar_io.json build/observe
 
 ## 증분·병렬 빌드
 
-[Preview 42 배포본으로 새 컴파일러를 빌드](native/docs/selfhost.md#preview-42-to-425)한 뒤 `native`에서 실행하세요. 아래 명령은 같은 입력을 작업자 수만 바꿔 두 번 빌드합니다. 처음에는 전용 캐시 파일을 만들고, 두 번째에는 완성된 실행 파일을 재사용합니다. 두 출력 파일은 내용이 같으며 실행 결과는 `41`입니다.
+[Preview 42.5 배포본으로 새 컴파일러를 빌드](native/docs/selfhost.md#preview-425-to-43)한 뒤 `native`에서 실행하세요. 아래 명령은 같은 입력을 작업자 수만 바꿔 두 번 빌드합니다. 처음에는 전용 캐시 파일을 만들고, 두 번째에는 완성된 실행 파일을 재사용합니다. 두 출력 파일은 내용이 같으며 실행 결과는 `41`입니다.
 
 ~~~powershell
 .\build\gyeol.exe build --jobs 2 examples\affine.gy -o build\a.exe --incremental build\affine.gic
@@ -104,13 +118,13 @@ cmp build/a build/b
 
 출력에는 새 파일 이름을 쓰세요. [증분 캐시](native/docs/incremental.md)에는 원본 코드와 실행 파일이 들어가므로 본인만 관리하는 디렉터리에 두세요. [병렬 빌드](native/docs/parallel.md)의 `--jobs` 값은 작업자 수의 상한입니다. 단일 함수나 장치용 코드는 직렬로 생성합니다. [`bare-x64` 예제](native/docs/changes.md#flat-x64-images)는 같은 알고리즘을 운영체제 없이 호출할 수 있는 코드로 만듭니다.
 
-## Preview 42.5 다운로드
+## Preview 43 다운로드
 
-Windows와 Linux용 ZIP에는 실행 파일과 결 소스가 들어 있습니다. 소스만 받는 경우 [Preview 42에서 다시 빌드하는 방법](native/docs/selfhost.md#preview-42-to-425)을 따르세요.
+Windows와 Linux용 ZIP에는 실행 파일과 결 소스가 들어 있습니다. 소스만 받는 경우 [Preview 42.5에서 다시 빌드하는 방법](native/docs/selfhost.md#preview-425-to-43)을 따르세요.
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/Gyeol-0.2.0-preview.42.5-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/Gyeol-0.2.0-preview.42.5-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/Gyeol-0.2.0-preview.42.5-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/Gyeol-0.2.0-preview.42.5-dev-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/Gyeol-0.2.0-preview.43-dev-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/Gyeol-0.2.0-preview.43-dev-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/Gyeol-0.2.0-preview.43-dev-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/Gyeol-0.2.0-preview.43-dev-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/Gyeol-0.2.0-preview.42.5-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/Gyeol-0.2.0-preview.42.5-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/Gyeol-0.2.0-preview.42.5-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.42.5-dev/SHA256SUMS)
+[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/Gyeol-0.2.0-preview.43-dev-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/Gyeol-0.2.0-preview.43-dev-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/Gyeol-0.2.0-preview.43-dev-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.43-dev/SHA256SUMS)
 
 ## 대상 선택하기
 
@@ -264,7 +278,7 @@ fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
 
 Windows·Linux용 ZIP에는 본 컴파일러와 [시드](native/src/seed.gy), 재빌드에 필요한 결 소스와 결 어셈블리가 들어 있습니다. **일반 프로그램은 본 컴파일러로 빌드하세요.** 시드는 컴파일러를 다시 만드는 용도입니다. 시드로 일반 프로그램을 검사하거나 빌드하면 `S507`이 발생할 수 있습니다.
 
-소스 ZIP과 저장소에는 실행 파일이 없습니다. [같은 버전의 플랫폼 ZIP에서 가져온 실행 파일 하나로 시작](native/docs/selfhost.md#from-source-only)하거나 [Preview 42에서 전환](native/docs/selfhost.md#preview-42-to-425)할 수 있습니다. 재빌드에는 Python, 외부 어셈블러, 링커가 필요하지 않습니다.
+소스 ZIP과 저장소에는 실행 파일이 없습니다. [같은 버전의 플랫폼 ZIP에서 가져온 실행 파일 하나로 시작](native/docs/selfhost.md#from-source-only)하거나 [Preview 42.5에서 전환](native/docs/selfhost.md#preview-425-to-43)할 수 있습니다. 재빌드에는 Python, 외부 어셈블러, 링커가 필요하지 않습니다.
 
 아래 명령은 플랫폼 ZIP의 `native`에서 실행하세요. 시드가 만든 `stage`는 본 컴파일러의 기능을 갖추고 있습니다. `stage`가 최적화기를 사용해 본 컴파일러를 다시 빌드하면 같은 버전의 배포본과 바이트 단위로 비교할 수 있습니다. 출력에는 새 파일 이름을 사용하세요.
 

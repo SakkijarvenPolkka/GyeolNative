@@ -76,8 +76,15 @@ sections describe the hosted compiler.
   quotient error is at most 1/d. The signed high product, arithmetic shift
   and correction for a negative dividend implement truncation toward zero.
   Powers of two, both signs of one and INT64_MIN are handled separately.
-  Remainder is x minus the truncated quotient times d. Dynamic and zero
-  divisors retain ordinary checked division, including R001.
+  Remainder is x minus the truncated quotient times d.
+* In a straight-line integer loop, a quotient and remainder can use both
+  outputs of one checked signed division. They must read the same pair of
+  bindings. Between them only plain word copies that leave both operands
+  intact are permitted. The first operator retains its zero check and
+  R001 position. An empty loop evaluates neither operator. A divisor of
+  −1 yields the wrapped negation and a zero remainder. Branches, calls,
+  views, mixed arithmetic and unpaired dynamic divisors retain ordinary
+  lowering. See the [two-result execution test](../tests/loop_divmod.py).
 * [Text accumulation](../src/accumulator.gy) proves exclusive use of an
   outer string along all observed paths in a for loop. Every use must
   feed an intrinsic concatenation stored into that same slot. A single
@@ -112,6 +119,27 @@ sections describe the hosted compiler.
   applies before scalar and packed code diverge.
 
 ## Processing iterations in groups
+
+### Repeated vector appends
+
+A counted range can push invariant i64, bool or f64 words into distinct
+vectors. The [collection checker](../src/collections.gy) records the
+resolved owner and operand after type and loan checks. The
+[loop planner](../src/loop_ir.gy) requires a straight-line body made
+entirely of those pushes. It evaluates the range bounds once, compares
+them as signed values and uses the unsigned distance to the upper bound.
+
+When every vector has spare capacity, the smallest remaining capacity
+bounds a run of word stores. If any vector is full, one iteration runs
+the original pushes in source order with their original locations.
+Growth, allocation failures and capacity checks therefore stay at the
+same iteration. Repeated destinations, varying operands, aggregate
+elements and other effects use the ordinary path. The
+[execution test](../tests/vector_fill.py) covers cleared and borrowed
+vectors, different starting capacities, exact f64 bits and edits to
+the pushed value.
+
+### Byte lanes
 
 The [byte planner](../src/loop_bytes.gy) consumes the scalar schedule
 after call expansion. It tracks each definition, last use, exact byte
@@ -181,8 +209,24 @@ cost time when a call cannot stay inside a scheduled loop.
 [Strict scalar placement](../src/kernel_alloc.gy) compares legal schedules
 with two tie orders. An inexpensive lower bound can skip an alternative
 when no copies are needed. The cost includes any transfer to the return
-register. Instructions are decoded only after the selected schedule is
-emitted. The [GIR allocator](../src/gir_alloc.gy) retries without invariant
+register. A fitting schedule within the declared byte and instruction
+limits keeps its original encoding. If a limit would be exceeded and at
+least two copies remain, a pure i64 leaf can try the opposite traversal
+and recompute one twice-used sum, difference or bitwise operation on
+inputs. Each trial recomputes last uses. It must reduce the
+total instruction count, including the repeated operation, without raising
+peak register demand for that placement.
+
+If neither order fits, a bounded retry separates the last use of a shared
+literal in 0..65535 or a cheap operation on inputs and those literals.
+It uses the same register and graph limits. If this fails, the original
+graph is restored for S325. Its `requiredAtSite` describes only the
+failing operation in that schedule. The search gives no global minimum.
+The [placement tests](../tests/scalar_placement.py) check signed results
+on the host and byte and instruction limits on both hosted targets.
+Instructions are decoded only after the selected schedule is emitted.
+
+The [GIR allocator](../src/gir_alloc.gy) retries without invariant
 motion if moving definitions caused spills.
 It restores the original intervals before retrying and reports the
 selected schedule's counters.

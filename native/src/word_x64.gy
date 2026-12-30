@@ -114,10 +114,16 @@ fn x64_shift_group(op:i64)->i64 {
     if op == IR_SHR { return 5; }
     return -1;
 }
+// Internal result selection. Only the paired form promises both words.
+const X64_DIVMOD = -1;
 fn x64_divide(op:i64)->i64 {
     _ = x64_alu(7,10,-1);
     let normal:i64 = x64_branch(5);
-    if op == IR_DIV { _ = integer_rr(IR_NEG,0,0); } else { _ = x64_lit(0,0); }
+    if op == IR_REM { _ = x64_lit(0,0); }
+    else {
+        _ = integer_rr(IR_NEG,0,0);
+        if op == X64_DIVMOD { _ = x64_lit(2,0); }
+    }
     let done:i64 = x64_branch(-1);
     _ = x64_patch(normal,x64_pc());
     _ = x64_byte(72);

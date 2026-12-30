@@ -1,6 +1,6 @@
 # Parallel builds on x64
 
-The Linux and Windows compilers accept a positive decimal job limit immediately after `build` or `build-many`.
+The Linux and Windows compilers accept a positive decimal job limit on `build` or `build-many`. Keep `--jobs` and the count together.
 
 ```sh
 build/gyeol-linux-x64 build --jobs 4 examples/affine.gy -o result
@@ -9,7 +9,7 @@ build/gyeol.exe build --jobs 2 main.gy -o program.exe --target windows-x64
 build/gyeol.exe build-many --jobs 4 -o program main.gy helpers.gy --target linux-x64
 ```
 
-Add [`--incremental FILE`](incremental.md) last to combine the two options. A whole-image hit launches no workers.
+Add [`--incremental FILE`](incremental.md) before or after `--jobs N` to combine the two options. A whole-image hit launches no workers.
 
 The default is one. The request must fit in a signed 64-bit integer. The actual worker count also depends on the number of functions, CPU affinity and available memory. The compiler checks resources before each round. A request that admits fewer than two workers takes the ordinary path before launch. Multiple builds have separate budgets. The operating system can impose tighter limits, particularly inside containers or nested Windows jobs.
 
@@ -35,11 +35,31 @@ The budget checks allowed processors, physical and commit headroom, peak process
 
 ## Output
 
-A competing destination is preserved. Only one successful writer can publish the same name. The loser receives S503. A complete file can survive interruption after commit. Neither host promises directory durability across a power loss.
+By default a competing destination is preserved. Only one successful writer can create the same name. The loser receives S503. A complete file can survive interruption after commit. Neither host promises directory durability across a power loss.
 
 The Linux writer pins the destination directory, writes and syncs an anonymous inode and creates the public name in one exclusive link. The filesystem must support `O_TMPFILE` and linking that inode. On older kernels an unprivileged process may need `/proc/self/fd`. An unsupported filesystem can reject a build before publication.
 
 The Windows writer creates an exclusive sibling with a `.tmp` suffix. It requests deletion before writing the payload, flushes the completed file and publishes it by handle with replacement disabled. A kill before the deletion request or between clearing it and the rename can leave an empty or fully written temporary file. A partial write never uses the requested name. The publishing handle shares read access only. Once the rename succeeds, a reader that shares write and delete access can open the complete image before the publisher closes its handle. Other writers and deleters remain excluded until close. The Windows test `python -I -B -S tests/publish_readers.py --compiler build/gyeol.exe` pauses a private compiler copy at the rename and compares it with a no-sharing control.
+
+### Replacing an output
+
+For `build` and `build-many`, both hosts use the exact path after `-o`. The target determines the file format.
+Use an `.exe` suffix when you plan to launch the file on Windows. For a file
+whose name starts with a dash, use a path such as `./--target`. A bare option
+in that position is an argument error (S500).
+
+To replace an existing regular output, pass either `--force` or `--overwrite` once to `build`, `build-many`, `object`, `header`, `proof`, `ir-pack` or `ir-dump`. Keep compiler rebuilds on new paths. Protect inputs and cache files by keeping their names separate from the output.
+
+From `native/`, choose a fresh name for the first build and use the same name after editing the source.
+
+```sh
+./build/gyeol-linux-x64 build examples/sum.gy -o build/answer
+./build/gyeol-linux-x64 build examples/sum.gy -o build/answer --overwrite
+```
+
+On Windows use `build/gyeol.exe` and an output such as `build/answer.exe`. A compile or write failure preserves the previous file. A successful replacement installs a complete new file with the usual output permissions. Its identity and metadata can change. A cache hit follows the same output rules.
+
+The writer checks an existing destination's identity when reading inputs and again before replacement. Linux also needs access to `/proc/self/exe`. It links the completed inode under a separate name and renames it in the destination directory. Windows enables replacement for the final rename by handle. A sharing conflict can prevent the rename. Keep one writer per destination because another process can change the name between the last check and the rename. A name missing at the first check retains exclusive creation.
 
 ## Check parallel placement across 65,536 functions
 

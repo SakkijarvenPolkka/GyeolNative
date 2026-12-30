@@ -271,13 +271,16 @@ fn ka_return_reg()->i64 {
 fn ka_leaf(base:i64)->i64 {
     return ka_schedule_leaf(base,kg_parse(base,0));
 }
-// The instruction multiset is fixed after interning. On a scalar leaf
-// every extra two-address copy and return-register move costs three bytes.
+// For a fixed graph, every extra two-address copy and return-register
+// move on a scalar leaf costs three bytes.
 // Compare complete placements before emitting a single instruction.
 fn ka_place_leaf(base:i64,result:i64,inputs:bool,required:bool)->i64 {
-    var x:i64 = kg_mark(result,inputs);
+    _ = kg_mark(result,inputs);
     if !ka_fit(result,false) && !required { return N_IR_INSTRUCTIONS; }
-    x = alloc_clear(ka_file());
+    return ka_scan_leaf(base,result);
+}
+fn ka_scan_leaf(base:i64,result:i64)->i64 {
+    var x:i64 = alloc_clear(ka_file());
     // Every used input arrives live at function entry, including one
     // whose first use appears late in the schedule.
     var arg:i64 = 0;
@@ -304,6 +307,152 @@ fn ka_place_leaf(base:i64,result:i64,inputs:bool,required:bool)->i64 {
     }
     return copies;
 }
+fn ka_small_literal(q:IRInst)->bool {
+    return q.op == IR_CONST && q.data >= 0 && q.data < 65536;
+}
+fn ka_cheap_input(id:i64,pressure:bool)->bool {
+    return get(ir_addr(id)) == IR_ARG || (pressure && ka_small_literal(ir_node(id)));
+}
+// Find a final consumer that can be split from earlier uses. The normal
+// cost trial repeats one three-byte operation on immutable inputs. Under
+// pressure, small literals can be materialized without a new proof node.
+fn ka_repeat_edge(pressure:bool)->i64 {
+    if get(C_IR_COUNT) >= K_REGION_VALUES { return 0; }
+    let n:i64 = get(kg_state()+KG_LENGTH);
+    var i:i64 = 1;
+    var span:i64 = 0;
+    var edge:i64 = 0;
+    while i <= n {
+        let id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
+        let q:IRInst = ir_node(id);
+        let uses:i64 = ir_info(id).uses;
+        let literal:bool = pressure && ka_small_literal(q);
+        let simple:bool = (q.op == IR_ADD || q.op == IR_SUB || q.op == IR_AND || q.op == IR_OR || q.op == IR_XOR) &&
+                          ka_cheap_input(q.left,pressure) && ka_cheap_input(q.right,pressure);
+        if (literal || simple) && uses >= 2 && (pressure || uses == 2) {
+            let last:i64 = ir_info(id).last;
+            let user:i64 = ir_addr(get(ir_batch(last)+IR_BATCH_HEAD));
+            var width:i64 = last-i;
+            // A literal has no inputs whose lifetimes can be extended.
+            if literal { width = width+n; }
+            if width > span && get(user+1) != get(user+2) {
+                span = width;
+                edge = user+1;
+                if get(edge) != id { edge = user+2; }
+            }
+        }
+        i = i+1;
+    }
+    return edge;
+}
+// Both unchanged orders failed. Split the longest cheap range first.
+// The expired rank weight of each new node records its original value ID.
+fn ka_recover_scalar(root:i64)->i64 {
+    let n:i64 = get(C_IR_COUNT);
+    var edge:i64 = ka_repeat_edge(true);
+    if edge == 0 { return 0; }
+    while edge != 0 {
+        let old:i64 = get(edge);
+        let fresh:i64 = kg_value(ir_node(old),ir_info(old).site);
+        if fresh < 0 { return fresh; }
+        var original:i64 = old;
+        if old > n { original = get(ir_value(old)+IR_VALUE_WEIGHT); }
+        _ = put(ir_value(fresh)+IR_VALUE_WEIGHT,original);
+        _ = put(edge,fresh);
+        _ = kg_reorder(root,0);
+        if ka_required(false) <= ka_capacity() { return 1; }
+        edge = ka_repeat_edge(true);
+        // Limit the quadratic subtree search to the first and final cuts.
+        // For intermediate cuts try just the two whole traversals.
+        if fresh == n+1 && edge != 0 && ka_fit(root,false) { return 1; }
+        _ = kg_reorder(root,-1);
+        if ka_required(false) <= ka_capacity() { return 1; }
+    }
+    if ka_fit(root,false) { return 1; }
+    // Restore the original graph for the ordinary pressure diagnostic.
+    var i:i64 = 1;
+    while i <= n {
+        let at:i64 = ir_addr(i);
+        let q:IRInst = ir_node(i);
+        if q.left > n { _ = put(at+1,get(ir_value(q.left)+IR_VALUE_WEIGHT)); }
+        if q.right > n { _ = put(at+2,get(ir_value(q.right)+IR_VALUE_WEIGHT)); }
+        i = i+1;
+    }
+    _ = put(C_IR_COUNT,n);
+    return 0;
+}
+// Keep a successful placement byte-for-byte. Only retry a fitting graph
+// when its copies put a declared size or instruction limit out of reach.
+// This is a scheduling cost only. The decoder still checks the final bytes.
+fn ka_over_budget(copies:i64)->bool {
+    let row:i64 = obj_meta(get(C_ACTIVE_FN));
+    if get(row+OBJ_MASK) == CONTRACT_SPEC_ONLY { return false; }
+    var bytes:i64 = 1+3*copies;
+    var ops:i64 = 1+copies;
+    var i:i64 = get(kg_state()+KG_LENGTH);
+    while i > 0 {
+        let q:IRInst = ir_node(get(ir_batch(i)+IR_BATCH_HEAD));
+        if q.op != IR_ARG {
+            bytes = bytes+3;
+            ops = ops+1;
+            if q.op == IR_MUL { bytes = bytes+1; }
+            if ir_extreme(q.op) { bytes = bytes+4; ops = ops+1; }
+            if q.op == IR_CONST {
+                bytes = bytes+4;
+                if !x64_wide(q.data) { bytes = bytes+3; }
+            }
+        }
+        i = i-1;
+    }
+    return bytes > get(row+OBJ_LIMIT) || ops > get(row+OBJ_OP_LIMIT);
+}
+// The two usual tie orders can both fit but retain an operand past its
+// first destructive use. Try the opposite postorder without swapping
+// operands. Rebuild all lifetimes before comparing complete placements.
+fn ka_refine_scalar(base:i64,result:i64,copies:i64)->i64 {
+    var peak:i64 = ka_required(false);
+    let edge:i64 = ka_repeat_edge(false);
+    var best:i64 = copies;
+    var flip:i64 = 0;
+    _ = kg_reorder(result,-1);
+    let reverse:i64 = ka_required(false);
+    if reverse <= peak {
+        let cost:i64 = ka_scan_leaf(base,result);
+        if cost < 0 { return cost; }
+        if cost < best {
+            if cost < 2 || edge == 0 { return cost; }
+            best = cost;
+            flip = -1;
+            peak = reverse;
+        }
+    }
+    if edge != 0 {
+        let old:i64 = get(edge);
+        let count:i64 = get(C_IR_COUNT);
+        let q:IRInst = ir_node(old);
+        let fresh:i64 = kg_value(q,ir_info(old).site);
+        if fresh < 0 { return fresh; }
+        _ = put(edge,fresh);
+        _ = kg_reorder(result,flip);
+        var cost:i64 = N_IR_INSTRUCTIONS;
+        if ka_required(false) <= peak {
+            cost = ka_scan_leaf(base,result);
+            // Charge the extra instruction. Keep the same ordered operands
+            // so the arithmetic proof can intern both uses as one node.
+            let rhs:i64 = ir_place(q.right);
+            if cost >= 0 && cost+1 < best &&
+               (q.left == q.right || (ir_place(old) == rhs) == (ir_place(fresh) == rhs)) { return cost+1; }
+        }
+        _ = put(edge,old);
+        _ = put(C_IR_COUNT,count);
+        if cost < 0 { return cost; }
+    }
+    // A rejected trial overwrote the birth buckets and register assignments.
+    // Recover the original fit, including any pressure-driven subtree flip.
+    _ = kg_reorder(result,flip);
+    _ = ka_fit(result,false);
+    return ka_scan_leaf(base,result);
+}
 fn ka_schedule_leaf(base:i64,result:i64)->i64 {
     if result < 0 { return result; }
     let scalar:bool = get(base+2) == IR_I64;
@@ -312,9 +461,25 @@ fn ka_schedule_leaf(base:i64,result:i64)->i64 {
     if scalar && first != 0 {
         let second:i64 = ka_place_leaf(base,result,true,false);
         if second < 0 { return second; }
-        if second >= first {
-            let restore:i64 = ka_place_leaf(base,result,false,true);
-            if restore < 0 { return restore; }
+        var copies:i64 = first;
+        if second < first { copies = second; }
+        var recovered:i64 = 0;
+        if copies == N_IR_INSTRUCTIONS {
+            recovered = ka_recover_scalar(result);
+            if recovered < 0 { return recovered; }
+        }
+        if recovered != 0 {
+            let fit:i64 = ka_scan_leaf(base,result);
+            if fit < 0 { return fit; }
+        } else {
+            if second >= first {
+                let restore:i64 = ka_place_leaf(base,result,false,true);
+                if restore < 0 { return restore; }
+            }
+            if copies >= 2 && copies != N_IR_INSTRUCTIONS && ka_over_budget(copies) {
+                let refined:i64 = ka_refine_scalar(base,result,copies);
+                if refined < 0 { return refined; }
+            }
         }
     }
     let status:i64 = ka_issue(false,get(kg_state()+KG_LENGTH));

@@ -1,8 +1,10 @@
 # Local incremental builds
 
 Use the full native compiler on Windows or Linux. Add `--incremental FILE`
-as the last pair on `build`, `build-many` or `rebuild`. Use a new output
-path each time. Name a private cache file in an existing writable directory.
+to `build`, `build-many` or `rebuild`. Use a new output path by default.
+On `build` and `build-many`, add either `--force` or `--overwrite` once
+to replace a previous output on success, including a cache hit.
+Use a new path on `rebuild`. Name a private cache file in an existing writable directory.
 The compiler reads the usual source files on every invocation.
 
 Run these commands from `native/` after bootstrapping the compiler.
@@ -20,10 +22,10 @@ Run these commands from `native/` after bootstrapping the compiler.
 ```
 
 The example prints `5050`. Omit the flag to force an ordinary build.
-Include every module in the desired order on `build-many`. Place any
-`--target` selection before `--incremental`. On `build` and `build-many`,
-place [`--jobs N`](parallel.md) immediately after the command. Changing
-only this limit preserves a matching snapshot. The seed remains a
+Include every module in the desired order on `build-many`. Moving
+`--target`, `--incremental` or [`--jobs N`](parallel.md) with its value
+preserves a matching snapshot. Changing only the job limit also preserves
+the snapshot. The seed remains a
 bootstrap tool. Use the full compiler for incremental self-rebuilds.
 
 ## What the response means
@@ -44,10 +46,11 @@ nothing about the speed of a build.
 ## Invalidation and proof checks
 
 * Cache identity covers the producing compiler itself, its fingerprint,
-  the command, target, ordered paths and options, every input byte in
+  the command, target, ordered paths and normalized options, every input byte in
   the joined source, file boundaries and BOM flags. Self-rebuilds also
   bind the source manifest and platform inputs. Output and cache names
-  select destinations and have no effect on machine bytes.
+  select destinations and have no effect on machine bytes. The output
+  replacement option changes neither the key nor the cache write rules.
 * A whole-image hit requires byte equality for the compiler and all the
   keyed inputs. Edits return through ordinary declaration collection.
   Signatures, imports, exported contracts, constants and structure layouts
@@ -107,8 +110,8 @@ separate paths, distinct from all inputs. The [executable](parallel.md#output)
 is published first. A snapshot uses an exclusive temporary sibling in
 the cache directory. Multiple writers can safely populate
 one cache with different artifacts. The next reader checks whichever
-complete generation it opened. Two writers requesting the same output
-cannot both create it.
+complete generation it opened. Only one writer can create a new output
+name. Serialize replacements of an existing output.
 
 On Windows a reader may keep its current generation open during replacement
 if it shares delete and the filesystem supports the extended rename operation.

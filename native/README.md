@@ -1,6 +1,6 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.42.5-dev** · [Changes](docs/changes.md) · [Previous release · Preview 42](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42-dev) · [MIT](LICENSE)
+**0.2.0-preview.43-dev** · [Changes](docs/changes.md) · [Previous release · Preview 42.5](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42.5-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
@@ -17,7 +17,7 @@ standalone integer formulas for
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
 The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
 selects source, proof or observation checks and returns one JSON verdict.
-[Rebuild from Preview 42](docs/selfhost.md#preview-42-to-425).
+[Rebuild from Preview 42.5](docs/selfhost.md#preview-425-to-43).
 The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
 128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
 
@@ -28,10 +28,25 @@ on Windows or `./build/gyeol-linux-x64 --help` on Linux. Both hosts
 can generate every target below. Pass the same `--target` to `check`
 and `build`, or to `check-many` and `build-many`.
 
-For [local incremental builds](docs/incremental.md), append
+Place compiler options anywhere after the command.
+Keep each option and its value together. Input files stay in their original
+order, including when an option separates them. For example,
+`check --json main.gy --target linux-x64` and
+`check main.gy --target linux-x64 --json` are equivalent.
+Specify each option once. For a path starting with a dash, use `./-data.gy`.
+An invalid option returns S500 with a message and usage.
+
+By default, an existing output is protected (S503). To replace it only
+after success, add `--force` or `--overwrite` once to `build`, `build-many`,
+`object`, `header`, `proof`, `ir-pack` or `ir-dump`. For example,
+`build main.gy -o answer.exe --overwrite` keeps the previous program if
+compilation fails. Use a new path for compiler rebuilds.
+See [output rules](docs/parallel.md#replacing-an-output).
+
+For [local incremental builds](docs/incremental.md), add
 `--incremental FILE` to `build`, `build-many` or `rebuild`. Keep the cache
-private and use a new executable path for every build. To limit parallel
-workers, put [`--jobs N`](docs/parallel.md) immediately after `build` or
+private and separate from every input and output. To limit parallel
+workers, use [`--jobs N`](docs/parallel.md) with `build` or
 `build-many`. The default is one. See the [two-build example](docs/changes.md#build-twice-then-edit).
 
 | Target | Program or image | Verified function export |
@@ -108,7 +123,7 @@ retains its own grammar.
 
 ## Run your first program
 
-Extract the Windows x64 or Linux x64 archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted executable](docs/selfhost.md#from-source-only) first. The CLI creates new files only. Use fresh output names when repeating commands.
+Extract the Windows x64 or Linux x64 archive and open its `native` directory. For a repository checkout or a source archive, [start with a trusted executable](docs/selfhost.md#from-source-only) first. The examples use fresh output names. See [how to replace an output explicitly](docs/parallel.md#replacing-an-output) before repeating a command.
 
 **Windows x64 · PowerShell**
 

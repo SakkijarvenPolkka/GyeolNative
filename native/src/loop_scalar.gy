@@ -276,6 +276,19 @@ fn real_literals(count:i64)->i64 {
     return 0;
 }
 
+// Emit the checked instruction at the first operator, even for a pair of
+// loop-invariant inputs. The range may be empty and earlier code can trap.
+fn scalar_div_pair(id:i64,q:IRInst,out:i64)->i64 {
+    if q.data == DIV_SAVED { return loop_move(out,2,0); }
+    _ = loop_move(0,ir_place(q.left),ir_node(q.left).data);
+    _ = loop_move(10,ir_place(q.right),ir_node(q.right).data);
+    _ = x64_checked_divide(X64_DIVMOD,ir_info(id).site);
+    // IDIV gives quotient in RAX and remainder in RDX. Keep the later
+    // result in RDX in either source order.
+    if q.op == IR_REM { _ = x64_rr(135,0,2); }
+    return loop_move(out,0,0);
+}
+
 fn scalar_inst(id:i64)->i64 {
     let ins:IRInst = ir_node(id);
     if ins.op == IR_READ || ins.op == IR_CONST { return 0; }
@@ -284,6 +297,7 @@ fn scalar_inst(id:i64)->i64 {
         return x64_real(ins.op,out,loop_real(ins.left),loop_real(ins.right));
     }
     if ir_compare(ins.op) || ins.op == IR_NOT { return loop_compare(ins,out); }
+    if (ins.op == IR_DIV || ins.op == IR_REM) && ins.data != 0 { return scalar_div_pair(id,ins,out); }
     let lhs:i64 = ir_place(ins.left);
     // A register source can narrow directly into its assigned home.
     // Both operands have already been evaluated. Keep the normal move
