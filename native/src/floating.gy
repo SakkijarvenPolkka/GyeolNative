@@ -113,18 +113,32 @@ fn x64_real_lanes(op:i64,ty:i64,out:i64,left:RealSource,right:RealSource,paired:
     if paired && (ty != K_F64 || !f64_op(op) || !xmm_place(out) || !xmm_place(left.place) || !xmm_place(right.place)) {
         return x64_byte(-1);
     }
-    // Copies of a single have a zero high dword, even in an XMM home.
-    // A narrowing instruction preserves part of its old destination.
-    // MOVD clears that part before the ordinary word transfer.
-    if op == IR_FROM32 || op == IR_TO_F32 {
-        if op == IR_FROM32 || ty == IR_I64 {
-            _ = loop_move(0,left.place,left.bits);
-            if op == IR_FROM32 { _ = x64_zero_extend32(0,0); }
-            else { _ = x64_ext(243,72,42,192); } // cvtsi2ss xmm0,rax
-        } else {
-            _ = x64_ext(242,0,90,192+real_operand(left,0)); // cvtsd2ss
+    if op == IR_FROM32 {
+        _ = loop_move(0,left.place,left.bits);
+        _ = x64_zero_extend32(0,0);
+        return loop_move(out,0,0);
+    }
+    if op == IR_TO_F32 {
+        // CVT*2SS leaves the high dword unchanged. Clear it in an XMM
+        // destination before converting. If allocation reuses an expiring
+        // source, convert in the other scratch register before copying.
+        var src:i64 = 0;
+        if ty == IR_I64 { _ = loop_move(0,left.place,left.bits); }
+        else { src = real_operand(left,0); }
+        var dst:i64 = 0;
+        if xmm_place(out) {
+            dst = out-IR_XMM;
+            if ty != IR_I64 && dst == src {
+                dst = 0;
+                if src == 0 { dst = 1; }
+            }
+            _ = x64_ext(102,0,239,192+dst*9);
         }
-        if op == IR_TO_F32 { _ = x64_ext(102,0,126,192); }
+        if ty == IR_I64 { _ = x64_ext(243,72,42,192+(dst << 3)); }
+        else { _ = x64_ext(242,0,90,192+(dst << 3)+src); }
+        if xmm_place(out) { return f64_copy(out-IR_XMM,dst); }
+        // An ordinary word result still uses MOVD to zero-extend to i64.
+        _ = x64_ext(102,0,126,192);
         return loop_move(out,0,0);
     }
     if op == IR_TO_F64 && ty == K_F32 {

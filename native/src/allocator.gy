@@ -253,7 +253,10 @@ fn choose_bindings(slots:i64)->i64 {
 
 fn loop_invariant(id:i64)->bool {
     let ins:IRInst = ir_node(id);
-    if ins.ty != 1 { return false; }
+    // Move the conversion, not host-rounded bits. Both source widths
+    // retain the exact same scalar instruction as the checked path.
+    if ins.op == IR_TO_F32 { return ins.left > 0 && ir_node(ins.left).op == IR_CONST; }
+    if ins.ty != IR_I64 { return false; }
     if ins.op == IR_CONST { return true; }
     if ins.op == IR_READ { return get(alloc_slot(ins.data)+LOOP_WRITTEN) == 0; }
     if !ir_arithmetic(ins.op) || ins.left == 0 { return false; }
@@ -419,7 +422,8 @@ fn coalesce_real(last:i64,dst:i64)->i64 {
         if !real_type(q.ty) || (!f64_op(q.op) && q.op != IR_NEG && q.op != IR_SQRT) { return 0; }
         if q.right != 0 && ir_place(q.right) == dst { return 0; }
         let left:i64 = q.left;
-        if left <= 0 || ir_place(left) != 0 || ir_info(left).uses != 1 || !immediate_real(left,i) { return 0; }
+        if left <= 0 || ir_place(left) != 0 || (loop_flags(left) & LOOP_PREHEADER) != 0 ||
+           ir_info(left).uses != 1 || !immediate_real(left,i) { return 0; }
         _ = ir_assign(left,dst);
         i = left;
     }
@@ -450,7 +454,7 @@ fn allocate_loop(header:LoopHeader)->bool {
             if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { _ = ir_assign(i,slot_place(q.data)); }
             if hoist_policy() && loop_invariant(i) {
                 _ = put(flags,LOOP_INVARIANT);
-                if ir_arithmetic(q.op) {
+                if ir_arithmetic(q.op) || q.op == IR_TO_F32 {
                     _ = put(flags,LOOP_INVARIANT | LOOP_PREHEADER);
                     _ = put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
                 }
@@ -487,7 +491,9 @@ fn allocate_loop(header:LoopHeader)->bool {
                 }
             }
             var weight:i64 = use.uses;
-            if ir_place(i) == 0 && use.uses == 1 && use.last <= end && real_type(ir_node_result(q)) &&
+            // A preheader result must survive the backedge. XMM0 is scratch.
+            if (loop_flags(i) & LOOP_PREHEADER) == 0 && ir_place(i) == 0 &&
+               use.uses == 1 && use.last <= end && real_type(ir_node_result(q)) &&
                immediate_real(i,use.last) {
                 // Prefer the expiring left register on a chain. Forward
                 // a right operand in XMM0 unless the operation itself
