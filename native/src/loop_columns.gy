@@ -1,0 +1,379 @@
+// Unroll-and-jam independent adjacent reductions. Only the outer
+// counter advances on the new path. All other bindings are either
+// invariant or private to one reduction. A prefix can fall through to
+// the original range loop at any column boundary, including the start.
+const PLAN_COLUMNS = 8;
+
+// A leaf outside the two induction variables, saved by slot or value.
+// An absent offset denotes zero. Frozen rows survive function replay.
+fn column_term(at:i64,id:i64,outer:i64)->bool {
+    if id == 0 {
+        _ = put(at,IR_CONST);
+        _ = put(at+1,0);
+        return true;
+    }
+    if id < 0 { return false; }
+    let q:IRInst = ir_node(id);
+    if q.ty != IR_I64 || (q.op != IR_CONST && (q.op != IR_READ || q.data < 0 || q.data >= outer)) {
+        return false;
+    }
+    _ = put(at,q.op);
+    _ = put(at+1,q.data);
+    return true;
+}
+fn column_read(id:i64,slot:i64)->bool {
+    if id <= 0 { return false; }
+    let q:IRInst = ir_node(id);
+    return q.op == IR_READ && q.data == slot;
+}
+// Split i + offset, accepting either operand order. Only integer
+// indices commute. Preserve the source operands of every f64 operation.
+fn column_offset(id:i64,slot:i64)->i64 {
+    if column_read(id,slot) { return 0; }
+    let q:IRInst = ir_node(id);
+    if q.op != IR_ADD || q.ty != IR_I64 { return -1; }
+    if column_read(q.left,slot) { return q.right; }
+    if column_read(q.right,slot) { return q.left; }
+    return -1;
+}
+fn column_base(at:i64,id:i64,outer:i64)->bool {
+    if id < 0 { return false; }
+    if id > 0 {
+        let q:IRInst = ir_node(id);
+        if q.ty == IR_I64 && (q.op == IR_ADD || q.op == IR_MUL || q.op == IR_SUB) {
+            _ = put(at,q.op);
+            return column_term(at+1,q.left,outer) && column_term(at+3,q.right,outer);
+        }
+    }
+    _ = put(at,0);
+    return column_term(at+1,id,outer);
+}
+fn column_stride(id:i64,outer:i64,inner:i64)->i64 {
+    let offset:i64 = column_offset(id,outer);
+    if offset <= 0 { return 0; }
+    let q:IRInst = ir_node(offset);
+    if q.op != IR_MUL || q.ty != IR_I64 { return 0; }
+    if column_read(q.left,inner) { return q.right; }
+    if column_read(q.right,inner) { return q.left; }
+    return 0;
+}
+fn column_owner(id:i64,outer:i64)->bool {
+    if id <= 0 { return false; }
+    let q:IRInst = ir_node(id);
+    return q.op == IR_READ && q.ty == K_VEC && q.data >= 0 && q.data < outer;
+}
+
+// Each pure tree ends in the next binding, inner header, accumulator
+// assignment or output store. Require a single forward use up to that
+// root. Reject effects, extra loads, branching and escaped values.
+fn column_tree(first:i64,root:i64,block:i64)->bool {
+    if first >= root { return false; }
+    var i:i64 = first;
+    while i < root {
+        let q:IRInst = ir_node(i);
+        let use:IRInfo = ir_info(i);
+        if use.block != block || use.uses != 1 || use.last <= i || use.last > root { return false; }
+        if q.op != IR_READ && q.op != IR_CONST {
+            if q.op != IR_ADD && q.op != IR_SUB && q.op != IR_MUL && q.op != IR_LD { return false; }
+            if q.left < first || q.right < first { return false; }
+        }
+        i = i+1;
+    }
+    return true;
+}
+
+// Match acc = acc + x[base+k] * y[j+k*step], with either product
+// order. The y step and both row bases are invariant in the nest.
+fn column_inputs(key:i64,product:IRInst,outer:i64,inner:i64,ty:i64)->bool {
+    let left:IRInst = ir_node(product.left);
+    let right:IRInst = ir_node(product.right);
+    if left.op != IR_LD || right.op != IR_LD || left.data != 0 || right.data != 0 ||
+       left.ty != ty || right.ty != ty || !column_owner(left.left,outer) || !column_owner(right.left,outer) {
+        return false;
+    }
+    var unit:i64 = product.left;
+    var walk:i64 = product.right;
+    var stride:i64 = column_stride(right.right,outer,inner);
+    if stride == 0 {
+        unit = product.right;
+        walk = product.left;
+        stride = column_stride(left.right,outer,inner);
+    }
+    let x:IRInst = ir_node(unit);
+    let y:IRInst = ir_node(walk);
+    if stride == 0 || !column_term(frozen(key+1)+2,stride,outer) ||
+       !column_base(frozen(key+2),column_offset(x.right,inner),outer) { return false; }
+    let at:i64 = frozen(key);
+    _ = put(at+1,ir_node(x.left).data);
+    _ = put(at+2,ir_node(y.left).data);
+    _ = put(at+5,0);
+    if walk == product.left { _ = put(at+5,1); }
+    return true;
+}
+
+// Frozen rows hold the counter, three owners, element type and
+// product order, then the count and stride, then the two row terms.
+fn plan_columns(begin:i64,end:i64,key:i64,body:i64)->bool {
+    let head:IRInst = ir_node(begin);
+    let outer:i64 = head.data;
+    let aux:i64 = ir_loop_info(begin);
+    if outer < 0 || outer+1 >= K_HOME_WORDS || get(aux+1) != outer+1 || get(aux+3) != outer+2 ||
+       key+3 >= N_IR_SCHEDULE { return false; }
+    let out:IRInst = ir_node(end-1);
+    if out.op != IR_ST || !word_vec_access(out.ty) || !column_owner(out.left,outer) { return false; }
+    var ty:i64 = IR_I64;
+    if out.ty == IR_VEC_F64 { ty = K_F64; }
+    let acc:i64 = outer+2;
+    if !column_read(out.data,acc) { return false; }
+    var bind:i64 = begin+1;
+    while bind < end && ir_node(bind).op != IR_BIND { bind = bind+1; }
+    if bind >= end || !column_tree(begin+1,bind,body) { return false; }
+    let init:IRInst = ir_node(bind);
+    if ir_info(bind).block != body || init.data != acc || init.ty != ty || init.left <= begin { return false; }
+    let seed:IRInst = ir_node(init.left);
+    if seed.op != IR_CONST || seed.ty != ty || seed.data != 0 { return false; }
+    var start:i64 = bind+1;
+    while start < end && ir_node(start).op != IR_LOOP { start = start+1; }
+    if start >= end || !column_tree(bind+1,start,body) { return false; }
+    let child:IRInst = ir_node(start);
+    let sub:i64 = ir_loop_info(start);
+    let inner:i64 = child.data;
+    let stop:i64 = get(sub+4);
+    if get(sub) != begin || get(sub+2) != 0 || inner != acc+1 || get(sub+1) != inner+1 ||
+       get(sub+3) != inner+2 || stop <= start+1 || stop >= end-1 ||
+       child.left <= bind || child.right <= bind { return false; }
+    let lo:IRInst = ir_node(child.left);
+    if lo.op != IR_CONST || lo.data != 0 || !column_term(frozen(key+1),child.right,outer) { return false; }
+    let middle:i64 = ir_info(start).block;
+    let inside:i64 = ir_successor(middle,0);
+    let after:i64 = ir_successor(middle,1);
+    let latch:i64 = ir_info(stop).block;
+    if ir_successor(body,0) != middle || ir_successor(inside,0) != latch ||
+       ir_successor(latch,0) != middle || ir_successor(after,0) != ir_info(end).block ||
+       ir_info(stop-1).block != inside || ir_info(end-1).block != after ||
+       !column_tree(start+1,stop-1,inside) || !column_tree(stop+1,end-1,after) { return false; }
+    let update:IRInst = ir_node(stop-1);
+    if update.op != IR_STORE || update.data != acc || update.ty != ty || update.left <= start { return false; }
+    let sum:IRInst = ir_node(update.left);
+    if sum.op != IR_ADD || sum.ty != ty || !column_read(sum.left,acc) { return false; }
+    let product:IRInst = ir_node(sum.right);
+    if product.op != IR_MUL || product.ty != ty ||
+       !column_inputs(key,product,outer,inner,out.ty) ||
+       !column_base(frozen(key+3),column_offset(out.right,outer),outer) { return false; }
+    let plan:i64 = ir_lookup(ir_info(begin).site,PLAN_COLUMNS,true);
+    if plan == 0 { return false; }
+    let at:i64 = frozen(key);
+    _ = put(at,outer);
+    _ = put(at+3,ir_node(out.left).data);
+    _ = put(at+4,ty);
+    _ = put(C_IR_SCHEDULE_TOP,key+3);
+    _ = put(plan+4,key);
+    return true;
+}
+
+fn column_value(at:i64,dst:i64)->i64 {
+    if get(at) == IR_CONST { return x64_literal(dst,get(at+1)); }
+    return move_word(dst,local_place(get(at+1)),true);
+}
+fn column_row(at:i64)->i64 {
+    _ = column_value(at+1,0);
+    if get(at) == 0 { return 0; }
+    _ = column_value(at+3,1);
+    return integer_rr(get(at),0,1);
+}
+
+// Eight words cover one cache line. Four independent binary64
+// pairs fit in XMM2..5, leaving XMM0..1 for inputs on both ABIs.
+// The integer loop saves the six extra accumulator registers and
+// the end pointer once per prefix, after the last possible bailout.
+// Staging uses the ordinary expression temporaries between statements.
+// Slots 0..5 hold the next column, x bounds, y cursor and output bounds.
+// Slots 6..12 save the seven nonvolatile homes.
+const COLUMN_WIDTH = 8;
+fn column_sum(i:i64)->i64 {
+    if i < 2 { return 8+i; }
+    return reg_home(i-2);
+}
+fn column_saves(save:bool)->i64 {
+    var i:i64 = 0;
+    while i < 7 {
+        if save { _ = move_word(temp_place(6+i),reg_home(i),true); }
+        else { _ = move_word(reg_home(i),temp_place(6+i),true); }
+        i = i+1;
+    }
+    return 0;
+}
+fn column_step(real:bool,reverse:bool)->i64 {
+    var i:i64 = 0;
+    if real {
+        while i < COLUMN_WIDTH {
+            let offset:i64 = i*8;
+            // MULPD overwrites its left input. Reload the broadcast
+            // only when it was the left operand. Never swap NaNs.
+            if !reverse || i == 0 {
+                _ = x64_scaled(X64_LD_Q,0,1,-1,0,0,0);
+                _ = x64_ext(102,0,20,192);
+            }
+            _ = x64_scaled(X64_LD_128,1,2,-1,offset,x64_index_mode(2,offset),0);
+            var product:i64 = 0;
+            if reverse { product = 1; }
+            _ = real_arithmetic(IR_MUL,K_F64,product,1-product,true);
+            _ = real_arithmetic(IR_ADD,K_F64,2+i/2,product,true);
+            i = i+2;
+        }
+    } else {
+        _ = x64_displaced(KEY_ld,10,1,0,0);
+        while i < COLUMN_WIDTH {
+            _ = x64_displaced(KEY_ld,0,2,8*i,x64_index_mode(2,8*i));
+            _ = integer_rr(IR_MUL,0,10);
+            _ = integer_rr(IR_ADD,column_sum(i),0);
+            i = i+1;
+        }
+    }
+    return 0;
+}
+fn column_groups(real:bool,reverse:bool)->i64 {
+    var limit:i64 = 8;
+    if !real { _ = column_saves(true); limit = reg_home(6); }
+    _ = move_word(limit,temp_place(2),true);
+    let group:i64 = pc();
+    _ = move_word(1,temp_place(1),true);
+    _ = move_word(2,temp_place(3),true);
+    var i:i64 = 0;
+    while i < COLUMN_WIDTH {
+        if real {
+            _ = x64_ext(102,0,239,192+9*(2+i/2));
+            i = i+2;
+        } else {
+            _ = x64_literal(column_sum(i),0);
+            i = i+1;
+        }
+    }
+    let entry:i64 = pc();
+    _ = column_step(real,reverse);
+    _ = integer_imm(IR_ADD,1,8);
+    _ = integer_rr(IR_ADD,2,11);
+    _ = x64_rr(57,1,limit);
+    _ = fix(x64_branch(2),entry);
+    _ = move_word(10,temp_place(4),true);
+    i = 0;
+    while i < COLUMN_WIDTH {
+        let offset:i64 = i*8;
+        let mode:i64 = x64_index_mode(10,offset);
+        if real {
+            _ = x64_scaled(X64_ST_128,2+i/2,10,-1,offset,mode,0);
+            i = i+2;
+        } else {
+            _ = x64_displaced(KEY_st,column_sum(i),10,offset,mode);
+            i = i+1;
+        }
+    }
+    _ = integer_imm(IR_ADD,10,COLUMN_WIDTH*8);
+    _ = move_word(temp_place(4),10,true);
+    _ = move_word(0,temp_place(3),true);
+    _ = integer_imm(IR_ADD,0,COLUMN_WIDTH*8);
+    _ = move_word(temp_place(3),0,true);
+    _ = frame_op(KEY_cmp,10,temp_place(5),true);
+    _ = fix(x64_branch(2),group);
+    if !real { _ = column_saves(false); }
+    return 0;
+}
+
+// Stage a complete prefix while ordinary homes are still live. No
+// guard failure can commit a store or advance either source counter.
+// R11 is the positive stride in words, R10 the inner count, R9 the
+// first column and R8 the number of complete adjacent columns.
+fn emit_columns(site:i64)->i64 {
+    let plan:i64 = ir_lookup(site,PLAN_COLUMNS,false);
+    if plan == 0 || get(plan+4) == 0 { return 0; }
+    let key:i64 = get(plan+4);
+    let at:i64 = frozen(key);
+    let counter:i64 = get(at);
+    if get(C_ACTIVE_LOCALS) != counter+2 { return 0; }
+    let dest:i64 = local_place(get(at+3));
+    _ = column_value(frozen(key+1)+2,11);
+    // When consecutive rows overlap a strip, keep the old schedule.
+    _ = x64_alu(7,11,COLUMN_WIDTH);
+    let narrow:i64 = x64_branch(12);
+    _ = column_value(frozen(key+1),10);
+    _ = x64_alu(7,10,1);
+    let short:i64 = x64_branch(12);
+    _ = move_word(9,local_place(counter),true);
+    _ = x64_alu(7,9,0);
+    let negative:i64 = x64_branch(12);
+    _ = move_word(8,local_place(counter+1),true);
+    _ = x64_rr(57,8,9);
+    let empty:i64 = x64_branch(14);
+    _ = integer_rr(IR_SUB,8,9);
+    _ = integer_imm(IR_AND,8,0-COLUMN_WIDTH);
+    let tail:i64 = x64_branch(4);
+    _ = x64_scaled(KEY_lea,0,9,8,0,0,0);
+    _ = move_word(temp_place(0),0,true);
+
+    // Y covers [j, (count-1)*step + prefixEnd). Nonnegative terms
+    // fit a word unsigned once the signed multiply is proved exact.
+    _ = x64_address(KEY_lea,1,10,-1,true);
+    _ = integer_rr(IR_MUL,1,11);
+    let overflow:i64 = x64_branch(0);
+    _ = integer_rr(IR_ADD,1,0);
+    _ = move_word(2,local_place(get(at+2)),true);
+    _ = x64_address(KEY_cmp,1,2,0,true);
+    let past_y:i64 = x64_branch(7);
+    _ = x64_address(KEY_ld,2,2,K_VEC_DATA,true);
+    _ = move_word(1,dest,true);
+    _ = x64_address(KEY_cmp,2,1,K_VEC_DATA,true);
+    let aliases_y:i64 = x64_branch(4);
+    _ = x64_scaled(KEY_lea,2,2,9,0,0,3);
+    _ = move_word(temp_place(3),2,true);
+
+    // Row expressions wrap as in source i64. Reject a carry on the
+    // exclusive end and any unsigned end above the owner's length.
+    _ = column_row(frozen(key+2));
+    _ = integer_rr(IR_ADD,10,0);
+    let wrap_x:i64 = x64_branch(2);
+    _ = move_word(2,local_place(get(at+1)),true);
+    _ = x64_address(KEY_cmp,10,2,0,true);
+    let past_x:i64 = x64_branch(7);
+    _ = x64_address(KEY_ld,2,2,K_VEC_DATA,true);
+    _ = move_word(1,dest,true);
+    _ = x64_address(KEY_cmp,2,1,K_VEC_DATA,true);
+    let aliases_x:i64 = x64_branch(4);
+    _ = x64_scaled(KEY_lea,0,2,0,0,0,3);
+    _ = x64_scaled(KEY_lea,10,2,10,0,0,3);
+    _ = move_word(temp_place(1),0,true);
+    _ = move_word(temp_place(2),10,true);
+    _ = column_row(frozen(key+3));
+    _ = integer_rr(IR_ADD,0,9);
+    _ = integer_rr(IR_ADD,8,0);
+    let wrap_z:i64 = x64_branch(2);
+    _ = move_word(2,dest,true);
+    _ = x64_address(KEY_cmp,8,2,0,true);
+    let past_z:i64 = x64_branch(7);
+    _ = x64_address(KEY_ld,2,2,K_VEC_DATA,true);
+    _ = x64_scaled(KEY_lea,0,2,0,0,0,3);
+    _ = x64_scaled(KEY_lea,8,2,8,0,0,3);
+    _ = move_word(temp_place(4),0,true);
+    _ = move_word(temp_place(5),8,true);
+    _ = x64_shift(11,4,3);
+    let real:bool = get(at+4) == K_F64;
+    _ = column_groups(real,get(at+5) != 0);
+    _ = move_word(local_place(counter),temp_place(0),true);
+
+    _ = fix(narrow,pc());
+    _ = fix(short,pc());
+    _ = fix(negative,pc());
+    _ = fix(empty,pc());
+    _ = fix(tail,pc());
+    _ = fix(overflow,pc());
+    _ = fix(past_y,pc());
+    _ = fix(aliases_y,pc());
+    _ = fix(wrap_x,pc());
+    _ = fix(past_x,pc());
+    _ = fix(aliases_x,pc());
+    _ = fix(wrap_z,pc());
+    _ = fix(past_z,pc());
+    let flags:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
+    if real { _ = put(flags,get(flags) | 4); }
+    _ = put(flags,get(flags) | 8);
+    return ir_note(2,1);
+}

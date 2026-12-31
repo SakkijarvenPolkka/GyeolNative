@@ -156,7 +156,7 @@ fn common_element(comma:i64)->i64 {
         if negative { i = i+1; }
         let item:i64 = peer_atom(i);
         if !scalar_type(item) && !is_record(item) { return -1; }
-        if negative && item != 1 && item != K_F64 { return -1; }
+        if negative && item != 1 && !real_type(item) { return -1; }
         if ty >= 0 && ty != item { return -1; }
         ty = item;
         i = i+1;
@@ -234,7 +234,7 @@ fn expected_name(token:i64,first:i64)->i64 {
         if tk(value) == 5 { return K_F64; }
         if tk(value) == 1 && tk(value+1) != 40 && tk(value+1) != 46 && tk(value+1) != 91 {
             let other:i64 = find_local(value);
-            if other >= 0 && get(binding(other)+1) == K_F64 { return K_F64; }
+            if other >= 0 && real_type(get(binding(other)+1)) { return get(binding(other)+1); }
             if other < 0 {
                 let named:i64 = lookup_constant(value);
                 if named >= 0 && constant_type(named) == K_F64 { return K_F64; }
@@ -345,7 +345,7 @@ fn call_context_error(name:i64, statement:bool)->i64 {
         if procedure && !statement { return syntax_help(317,name,620); }
         if !procedure && statement { return syntax_help(317,name,621); }
     }
-    if statement && byte_builtin(name) != 0 { return syntax_help(317,name,621); }
+    if statement && (byte_builtin(name) != 0 || real_builtin(name,obj_key(name)) >= 0) { return syntax_help(317,name,621); }
     return fail_at(306,name);
 }
 

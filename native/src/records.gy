@@ -5,9 +5,7 @@
 // holds its token, type and slot. See read_struct in source.gy.
 
 // Both value records and layout records require at least one field.
-fn is_nominal(ty:i64)->bool { return ty >= K_NOMINAL_BASE && ty < K_NOMINAL_BASE + get(C_STRUCT_COUNT); }
-fn is_record(ty:i64)->bool { return is_nominal(ty) && get(row(ty)+1) != 0; }
-fn is_distinct(ty:i64)->bool { return is_nominal(ty) && get(row(ty)+1) == 0; }
+fn is_record(ty:i64)->bool { return is_nominal(ty) && get(row(ty)+1) > 0; }
 fn owning_record(ty:i64)->bool { return is_record(ty) && get(row(ty)+6) != 0; }
 
 // Only consulted on a diagnostic path. A module without a distinct
@@ -88,7 +86,8 @@ fn aggregate_words(ty:i64)->i64 {
     if record_array(ty) { return record_count(ty) * record_stride(ty); }
     if ty == 4097 { return 2; }
     if is_record(ty) { return get(row(ty) + 2); }
-    if array_kind(ty) { return array_words(ty); }
+    if single_array(ty) { return (array_count(ty)+1)/2; }
+    if array_kind(ty) { return array_count(ty); }
     return -1;
 }
 
@@ -139,7 +138,17 @@ fn checked_layout_view(base:i64,site:i64)->i64 {
     return bounds_unless(4,site);
 }
 
+fn layout_scalar(storage:i64)->i64 {
+    if is_distinct(storage) { return storage; }
+    return IR_I64;
+}
 fn layout_lane(storage:i64)->i64 {
+    if is_distinct(storage) {
+        let width:i64 = get(row(storage)+2);
+        var lane:i64 = 0;
+        while (1 << lane) < width { lane = lane+1; }
+        return lane;
+    }
     if storage == IR_I64 { return 3; }
     return storage-LAYOUT_U8;
 }
@@ -182,8 +191,9 @@ fn layout_read(name:i64,level:i64)->i64 {
     _ = ir_effect(name);
     _ = layout_load(base,at,name);
     if temporary { _ = view_rewind(temp_place(level)); }
-    _ = ir_opaque(name,IR_I64);
-    return IR_I64;
+    let result:i64 = layout_scalar(get(at+1));
+    _ = ir_opaque(name,result);
+    return result;
 }
 
 // store_field(Layout,field,view,value) is a hosted statement. As with
@@ -208,7 +218,7 @@ fn layout_store(name:i64)->i64 {
     _ = checked_layout_view(base,name);
     if kind() == 41 { return arity_error(name,4); }
     if !take(44) { return missing(); }
-    let value:i64 = checked_argument(1,1,name,4);
+    let value:i64 = checked_argument(layout_scalar(get(at+1)),1,name,4);
     if value < 0 { return value; }
     if kind() == 44 { return arity_error(name,4); }
     if !take(41) { return missing(); }
@@ -229,7 +239,6 @@ fn layout_store(name:i64)->i64 {
 // width in bytes. It never needs a payload header or a frame allocation.
 fn read_distinct()->i64 {
     let keyword:i64 = here();
-    if get(C_SYSTEM_TARGET) != 0 { return fail_at(362,keyword); }
     if get(C_GIR_INPUT_END) != 0 { return fail_at(349,keyword); }
     _ = advance();
     let name:i64 = here();
@@ -258,7 +267,7 @@ fn read_layouts()->i64 {
     while kind() != 0 {
         if depth == 0 && tk(here()+1) == 1 && (word_is(here(),103) || word_is(here(),129) || obj_key(here()) == KEY_distinct) {
             var status:i64 = 0;
-            if word_is(here(),103) { status = read_struct(); }
+            if word_is(here(),103) { status = reserve_struct(); }
             else if obj_key(here()) == KEY_distinct { status = read_distinct(); }
             else {
                 let keyword:i64 = here();
@@ -275,6 +284,17 @@ fn read_layouts()->i64 {
             if kind() == 125 { depth = depth - 1; }
             _ = advance();
         }
+    }
+    // Resolve fields after every nominal name and integer width is
+    // available. This also covers later files and explicit byte offsets.
+    var ty:i64 = K_NOMINAL_BASE;
+    while is_nominal(ty) {
+        let base:i64 = row(ty);
+        if get(base+1) < 0 {
+            let fields:i64 = read_struct(base);
+            if fields < 0 { return fields; }
+        }
+        ty = ty+1;
     }
     let layouts:i64 = owner_layouts();
     if layouts < 0 { return layouts; }
@@ -357,7 +377,7 @@ fn edit_field(ty:i64, level:i64, owner_site:i64, table:bool)->i64 {
         // A call in the RHS can resize, clear or replace either collection.
         // Resolve the same saved index or key again without evaluating it twice.
         _ = save_temp(level);
-        _ = owner_fetch(0,owner_site,table);
+        _ = owner_fetch(0,owner_site,table,ty);
         _ = restore_temp(level);
         _ = x64_mem(137,0,10,delta);
     } else {

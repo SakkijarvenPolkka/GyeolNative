@@ -1,0 +1,43 @@
+// Synthetic row-major [N,K] weights and one K-element input.
+// Alternate the first input sign after each round and observe every row.
+fn project(x:vec[f32],w:vec[f32],y:mut vec[f32],k:i64)->unit {
+    for j in 0..vec_len(y) {
+        let base=j*k;
+        var acc=to_f32(0);
+        for i in 0..vec_len(x) {
+            acc=acc+x[i]*w[base+i];
+        }
+        y[j]=acc;
+    }
+}
+
+fn main(k:i64,n:i64,rounds:i64,seed:i64)->unit {
+    assert(k>=0 && k<=65536 && n>=0 && n<=65536);
+    assert(rounds!=0 && rounds>=-2147483647 && rounds<=2147483647);
+    assert(seed>=0 && seed<=4294967295);
+    // Negative counts suppress the final row dump in timing runs.
+    var count=rounds;
+    if rounds<0 {count=-rounds;}
+    vec x:f32;
+    vec w:f32;
+    vec y:f32;
+    var state=seed;
+    for i in 0..k {
+        state=(1664525*state+1013904223)&4294967295;
+        vec_push(x,to_f32((state>>>16)-32768)/to_f32(32767));
+    }
+    for i in 0..n*k {
+        state=(1664525*state+1013904223)&4294967295;
+        vec_push(w,to_f32((state>>>16)-32768)/to_f32(1048573));
+    }
+    let zero=to_f32(0);
+    for i in 0..n {vec_push(y,zero);}
+    var digest=1469598103934665603;
+    for r in 0..count {
+        project(x,w,y,k);
+        for j in 0..n {digest=(digest^f32_bits(y[j]))*1099511628211;}
+        if k>0 {x[0]=-x[0];}
+    }
+    print(digest);
+    if rounds>0 {for j in 0..n {print(f32_bits(y[j]));}}
+}

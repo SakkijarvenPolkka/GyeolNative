@@ -1,6 +1,23 @@
-// Scalar binary64 uses the ordinary bit-preserving word ABI for locals,
+// Both IEEE widths use the ordinary bit-preserving word ABI for locals,
 // calls and returns on both hosts. XMM0 through XMM5 are volatile on Win64.
 // Keep these instructions out of integer constant folding and reassociation.
+fn real_type(ty:i64)->bool { return ty == K_F64 || ty == K_F32; }
+fn real_prefix(ty:i64)->i64 {
+    if ty == K_F32 { return 243; }
+    return 242;
+}
+fn unordered_prefix(ty:i64)->i64 {
+    if ty == K_F32 { return 0; }
+    return 102;
+}
+fn real_sign(ty:i64)->i64 {
+    if ty == K_F32 { return 1 << 31; }
+    return 1 << 63;
+}
+fn real_constructor(op:i64)->bool {
+    return op == IR_TO_F64 || op == IR_FROMBITS || op == IR_TO_F32 || op == IR_FROM32;
+}
+fn real_step(op:i64,ty:i64)->bool { return real_type(ty) || real_constructor(op); }
 fn f64_op(op:i64)->bool {
     return op >= IR_ADD && op <= IR_DIV;
 }
@@ -11,12 +28,12 @@ fn f64_condition(op:i64)->i64 {
     if op == IR_LE || op == IR_GE { return 3; }
     return 7;
 }
-fn f64_compare(op:i64,left:i64,right:i64,out:i64)->i64 {
+fn real_compare(op:i64,ty:i64,left:i64,right:i64,out:i64)->i64 {
     // Unordered sets ZF, PF and CF. Swapping the operands for < and <=
     // lets both directions use the ordered above / above-or-equal test.
     var order:i64 = 192+(left << 3)+right;
     if op == IR_LT || op == IR_LE { order = 192+(right << 3)+left; }
-    _ = x64_ext(102,0,46,order);
+    _ = x64_ext(unordered_prefix(ty),0,46,order);
     if out == LOOP_FLAGS { return x64_pc(); }
     if op == IR_EQ || op == IR_NE {
         if op == IR_EQ {
@@ -43,24 +60,29 @@ fn f64_relative(prefix:i64,op:i64,dst:i64,place:i64)->i64 {
     _ = x64_ext(prefix,0,op,5+(dst << 3));
     return x64_relative(offset);
 }
-fn f64_arithmetic(op:i64,dst:i64,src:i64)->i64 {
+fn real_arithmetic(op:i64,ty:i64,dst:i64,src:i64,paired:bool)->i64 {
     var byte:i64 = 88;
     if op == IR_SUB { byte = 92; }
     if op == IR_MUL { byte = 89; }
     if op == IR_DIV { byte = 94; }
     if !f64_op(op) { return x64_byte(-1); }
-    if src >= IR_LITERAL_BASE { return f64_relative(242,byte,dst,src); }
-    return x64_ext(242,0,byte,192+(dst << 3)+src);
+    if paired {
+        if ty != K_F64 || src >= K_LEAF_XMM { return x64_byte(-1); }
+        return x64_ext(102,0,byte,192+(dst << 3)+src);
+    }
+    if src >= IR_LITERAL_BASE { return f64_relative(real_prefix(ty),byte,dst,src); }
+    return x64_ext(real_prefix(ty),0,byte,192+(dst << 3)+src);
 }
-// CVTTSD2SI returns INT64_MIN for out-of-range operands. Keep that value
+// CVTTSS2SI or CVTTSD2SI returns INT64_MIN for out-of-range operands. Keep that value
 // below -2^63. Above or equal to +2^63 select INT64_MAX. NaN selects 0.
 // MOVABS between the two CMOVs preserves the unordered condition.
-fn f64_truncate(src:i64)->i64 {
-    let threshold:i64 = 1086 << 52;
+fn real_truncate(ty:i64,src:i64)->i64 {
+    var threshold:i64 = 1086 << 52;
+    if ty == K_F32 { threshold = 190 << 23; }
     _ = x64_movabs(10,threshold);
     _ = x64_ext(102,73,110,202);
-    _ = x64_ext(242,72,44,192+src);
-    _ = x64_ext(102,0,46,193+(src << 3));
+    _ = x64_ext(real_prefix(ty),72,44,192+src);
+    _ = x64_ext(unordered_prefix(ty),0,46,193+(src << 3));
     _ = x64_movabs(10,9223372036854775807);
     _ = x64_ext(0,73,67,194);
     _ = x64_movabs(10,0);
@@ -84,12 +106,42 @@ fn real_operand(value:RealSource,scratch:i64)->i64 {
 
 // Use an assigned XMM destination directly unless it still contains the
 // right operand. Neither noncommutative operations nor NaNs permit swapping.
-fn x64_real(op:i64,out:i64,left:RealSource,right:RealSource)->i64 {
+fn x64_real(op:i64,ty:i64,out:i64,left:RealSource,right:RealSource)->i64 {
+    return x64_real_lanes(op,ty,out,left,right,false);
+}
+fn x64_real_lanes(op:i64,ty:i64,out:i64,left:RealSource,right:RealSource,paired:bool)->i64 {
+    if paired && (ty != K_F64 || !f64_op(op) || !xmm_place(out) || !xmm_place(left.place) || !xmm_place(right.place)) {
+        return x64_byte(-1);
+    }
+    // Copies of a single have a zero high dword, even in an XMM home.
+    // A narrowing instruction preserves part of its old destination.
+    // MOVD clears that part before the ordinary word transfer.
+    if op == IR_FROM32 || op == IR_TO_F32 {
+        if op == IR_FROM32 || ty == IR_I64 {
+            _ = loop_move(0,left.place,left.bits);
+            if op == IR_FROM32 { _ = x64_zero_extend32(0,0); }
+            else { _ = x64_ext(243,72,42,192); } // cvtsi2ss xmm0,rax
+        } else {
+            _ = x64_ext(242,0,90,192+real_operand(left,0)); // cvtsd2ss
+        }
+        if op == IR_TO_F32 { _ = x64_ext(102,0,126,192); }
+        return loop_move(out,0,0);
+    }
+    if op == IR_TO_F64 && ty == K_F32 {
+        // Legacy CVTSS2SD preserves the upper half of its destination.
+        // Convert in the result home after copying the scalar there.
+        // A shared XMM0 would serialize unrelated products across iterations.
+        var home:i64 = 0;
+        if xmm_place(out) { home = out-IR_XMM; }
+        _ = f64_read(home,left.place,left.bits,false);
+        _ = x64_ext(243,0,90,192+home*9);
+        return f64_write(out,home);
+    }
     if op == IR_BIND || op == IR_STORE || op == IR_BITS || op == IR_FROMBITS {
         return loop_move(out,left.place,left.bits);
     }
     if op == IR_TO_I64 {
-        _ = f64_truncate(real_operand(left,0));
+        _ = real_truncate(ty,real_operand(left,0));
         return move_word(out,0,true);
     }
     // A forwarded right operand can already occupy XMM0.
@@ -97,44 +149,66 @@ fn x64_real(op:i64,out:i64,left:RealSource,right:RealSource)->i64 {
     if right.place == IR_XMM && left.place != IR_XMM { dst = 1; }
     if ir_compare(op) {
         let a:i64 = real_operand(left,dst);
-        return f64_compare(op,a,real_operand(right,1),out);
+        return real_compare(op,ty,a,real_operand(right,1),out);
     }
     if xmm_place(out) && (out != right.place || out == left.place) { dst = out-IR_XMM; }
     if op == IR_SQRT {
-        _ = x64_ext(242,0,81,192+(dst << 3)+real_operand(left,dst));
+        var source:i64 = real_operand(left,dst);
+        if ty == K_F32 && source != dst {
+            _ = f64_copy(dst,source);
+            source = dst;
+        }
+        _ = x64_ext(real_prefix(ty),0,81,192+(dst << 3)+source);
     } else {
         _ = f64_read(dst,left.place,left.bits,op == IR_TO_F64);
         if op == IR_NEG {
-            _ = f64_read(1,IR_IMMEDIATE,1 << 63,false);
+            _ = f64_read(1,IR_IMMEDIATE,real_sign(ty),false);
             _ = x64_ext(102,0,87,193+(dst << 3));
         } else {
             if op != IR_TO_F64 {
                 var src:i64 = right.place;
                 if src < IR_LITERAL_BASE { src = real_operand(right,1); }
-                _ = f64_arithmetic(op,dst,src);
+                _ = real_arithmetic(op,ty,dst,src,paired);
             }
         }
     }
     return f64_write(out,dst);
 }
 
-fn f64_call(name:i64, level:i64, id:i64)->i64 {
+// The compiler and its seed share the fixed P43 keyword table. Longer
+// identifiers use complete ASCII spans, including the final "_bits".
+fn real_builtin(name:i64,key:i64)->i64 {
+    if key == KEY_to_f32 || key == KEY_sqrt_f32 || key == KEY_f32_bits { return key; }
+    let start:i64 = pos(name);
+    let end:i64 = token_end(name);
+    if end-start == 13 && ascii_key(start,start+8) == KEY_f32_from &&
+       ascii_key(start+8,end) == KEY__bits { return KEY_f32_from; }
+    return word_range(name,K_WORD_TO_F64,K_WORD_SQRT);
+}
+
+// These three argument sets appear only in diagnostics and checking.
+// The IR always records the concrete domain that passed validation.
+const TO_SINGLE_INPUT = 4123;
+const TO_DOUBLE_INPUT = 4124;
+const TRUNCATE_INPUT = 4125;
+fn real_call(name:i64,level:i64,id:i64)->i64 {
     _ = put(C_TOKEN_CURSOR,name+2);
     if kind() == 41 { return arity_error(name,1); }
-    _ = here();
     var input:i64 = K_F64;
-    if id == K_WORD_TO_F64 || id == K_WORD_FROM_BITS { input = 1; }
+    var op:i64 = IR_BITS;
+    if id == K_WORD_TO_F64 { input = TO_DOUBLE_INPUT; op = IR_TO_F64; }
+    if id == KEY_to_f32 { input = TO_SINGLE_INPUT; op = IR_TO_F32; }
+    if id == K_WORD_TRUNC { input = TRUNCATE_INPUT; op = IR_TO_I64; }
+    if id == K_WORD_FROM_BITS { input = IR_I64; op = IR_FROMBITS; }
+    if id == KEY_f32_from { input = IR_I64; op = IR_FROM32; }
+    if id == KEY_f32_bits || id == KEY_sqrt_f32 { input = K_F32; }
+    if id == KEY_sqrt_f32 || id == K_WORD_SQRT { op = IR_SQRT; }
     let actual:i64 = checked_argument(input,level+1,name,1);
     if actual < 0 { return actual; }
     if kind() == 44 { return arity_error(name,1); }
     if !take(41) { return missing(); }
-    var op:i64 = IR_FROMBITS;
-    if id == K_WORD_TO_F64 { op = IR_TO_F64; }
-    if id == K_WORD_TRUNC { op = IR_TO_I64; }
-    if id == K_WORD_SQRT { op = IR_SQRT; }
-    if id == K_WORD_BITS { op = IR_BITS; }
-    _ = ir_unary(op,name,input);
-    return ir_result_type(op,input,2);
+    _ = ir_unary(op,name,actual);
+    return ir_result_type(op,actual,2);
 }
 
 // A checked expression is a postfix stream. Keep its live
@@ -370,7 +444,7 @@ fn f64_emit(plan:i64,homes:i64,base:i64)->i64 {
             if remaining >= 3 && get(next+4) == op && get(next+5) == get(p+5) &&
                f64_op(get(get(next+7)+4)) {
                 p = get(next+7);
-                _ = f64_arithmetic(get(p+4),top,top);
+                _ = real_arithmetic(get(p+4),K_F64,top,top,false);
                 remaining = remaining-2;
             }
         } else {
@@ -387,13 +461,13 @@ fn f64_emit(plan:i64,homes:i64,base:i64)->i64 {
                 top = first;
             }
             if f64_op(op) {
-                _ = f64_arithmetic(op,top-1,top);
+                _ = real_arithmetic(op,K_F64,top-1,top,false);
                 top = top-1;
             }
-            if ir_compare(op) { _ = f64_compare(op,0,1,0); }
+            if ir_compare(op) { _ = real_compare(op,K_F64,0,1,0); }
             // A terminal conversion consumes the single remaining value in
             // XMM0. Only the result word crosses the expression boundary.
-            if op == IR_TO_I64 { _ = f64_truncate(0); }
+            if op == IR_TO_I64 { _ = real_truncate(K_F64,0); }
             if op == IR_SQRT { _ = x64_ext(242,0,81,192+top*9); }
             if op == IR_NEG {
                 _ = f64_load(top+1,IR_CONST,1 << 63,false,homes);

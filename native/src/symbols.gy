@@ -16,6 +16,10 @@ fn type_name() -> i64 {
         var ty:i64 = nominal(here());
         if ty != 0 && get(row(ty)+7) != 0 { return fail_at(370,here()); }
         if word_is(here(),K_WORD_F64) { ty = K_F64; }
+        if f32_name(here()) {
+            if get(C_SYSTEM_TARGET) != 0 { return fail_at(362,here()); }
+            ty = K_F32;
+        }
         if word_is(here(), 104) { ty = 4097; }
         if ty != 0 {
             _ = advance();
@@ -140,7 +144,8 @@ fn collect_body(id:i64,contract:i64,result_type:i64,name:i64)->i64 {
     if kernel_mode(here()) != 0 || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
         let registered:i64 = module_kernel(id);
         if registered < 0 { return registered; }
-        if result_type >= 4 && result_type != K_BYTE_STATUS {
+        let physical:i64 = get(signature(id)+2);
+        if physical >= 4 && physical != K_BYTE_STATUS {
             _ = put(C_HAS_FRAME_STORAGE, 1);
         }
     } else {

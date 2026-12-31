@@ -96,11 +96,12 @@ fn ir_vector_proof(index:i64, active:i64)->bool {
     }
     return args == 0;
 }
-// Only read-only operations on stable descriptors enter a schedule.
-// Growth, writes to a collection and opaque calls are explicit barriers.
-fn loop_array(ty:i64)->bool { return ty >= K_FLOAT_ARRAY && ty < K_STR_ARRAY && array_kind(ty); }
-fn loop_descriptor(ty:i64)->bool { return byte_slice(ty) || ty == K_VEC || loop_array(ty); }
-fn loop_scalar_type(ty:i64)->bool { return loop_word(ty) || ty == K_F64; }
+// Only operations on stable descriptors enter a schedule. An indexed
+// numeric replacement leaves length and payload intact. Growth, removal,
+// aggregate updates and opaque calls remain barriers.
+fn loop_array(ty:i64)->bool { return single_array(ty) || (ty >= K_FLOAT_ARRAY && ty < K_STR_ARRAY && array_kind(ty)); }
+fn loop_descriptor(ty:i64)->bool { return byte_slice(ty) || vec_access(ty) || loop_array(ty); }
+fn loop_scalar_type(ty:i64)->bool { return loop_word(ty) || real_type(ty); }
 fn loop_slot_type(ty:i64)->bool { return loop_scalar_type(ty) || loop_descriptor(ty); }
 fn loop_word(ty:i64)->bool { return ty == IR_I64 || ty == 2; }
 fn loop_edge(op:i64)->bool { return op == IR_TEST || op == IR_BR || op == IR_JMP; }
@@ -150,12 +151,14 @@ fn loop_view(q:IRInst,use:IRInfo,begin:i64,active:i64)->bool {
     }
     if q.left <= begin { return false; }
     let ref:IRInst = ir_node(q.left);
-    if ref.op != IR_READ || ref.ty != q.ty { return false; }
+    if ref.op != IR_READ || (ref.ty != q.ty && !(ref.ty == K_VEC && vec_access(q.ty))) { return false; }
     if q.op == IR_LENGTH { return true; }
     if q.right <= begin || ir_value_info(q.right).ty != IR_I64 { return false; }
     if q.op == IR_LD { return true; }
     if q.op != IR_ST || q.data <= begin { return false; }
-    if loop_array(q.ty) { return ir_value_info(q.data).ty == K_F64; }
+    if loop_array(q.ty) { return ir_value_info(q.data).ty == element_type(q.ty); }
+    if q.ty == IR_VEC_F64 { return ir_value_info(q.data).ty == K_F64; }
+    if q.ty == K_VEC { return ir_value_info(q.data).ty == IR_I64; }
     return q.ty == K_MUT_BYTES && ir_value_info(q.data).ty == IR_I64;
 }
 
@@ -212,7 +215,7 @@ fn ir_freeze(index:i64,begin:i64,key:i64,end:i64)->i64 {
         let prev:i64 = frozen(key+index-begin-1);
         let input:IRInst = ir_at(prev);
         // Negating an ordered float comparison also accepts unordered.
-        if q.op == IR_NOT && q.left == index-1 && input.ty != K_F64 && ir_compare(input.op) {
+        if q.op == IR_NOT && q.left == index-1 && !real_type(input.ty) && ir_compare(input.op) {
             var inv:i64 = IR_LT+IR_GE-input.op;
             if input.op <= IR_NE { inv = input.op ^ 1; }
             _ = put(prev,0);
@@ -251,12 +254,13 @@ fn loop_scalar_step(i:i64,ins:IRInst,use:IRInfo)->bool {
         let next:IRInst = ir_node(use.last);
         return loop_scalar_type(next.ty) && (next.op == IR_ARG || next.op == IR_CALL);
     }
-    if ins.ty == K_F64 {
+    if real_constructor(ins.op) { return true; }
+    if real_type(ins.ty) {
         return ins.op == IR_CONST || ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE ||
                ins.op == IR_NEG || f64_op(ins.op) || ir_compare(ins.op) || ins.op == IR_SQRT ||
                ins.op == IR_BITS || ins.op == IR_TO_I64;
     }
-    return ins.op == IR_TO_F64 || ins.op == IR_FROMBITS || ir_scalar_proof(ins);
+    return ir_scalar_proof(ins);
 }
 
 // The result counts distinct live vector bindings. No slot is allocated
@@ -305,6 +309,7 @@ fn plan_fill(begin:i64, end:i64, key:i64, body:i64)->i64 {
         _ = put(row+1,ir_info(i).site);
         _ = put(row+2,arg.op);
         _ = put(row+3,arg.data);
+        _ = put(row+4,arg.ty);
         next = next+1;
         i = i+2;
     }
@@ -373,6 +378,9 @@ fn ir_plan_loop(begin:i64)->i64 {
     if form == 0 && loop_policy() && get(ir_addr(begin+1)) == IR_EFFECT {
         return plan_fill(begin,end,key,header.yes);
     }
+    if form == 0 && loop_policy() && hoist_policy() && plan_columns(begin,end,key,header.yes) {
+        return put(C_WANT_OPTIMIZE,1);
+    }
     var branches:bool = false;
     var pairs:bool = false;
     var views:bool = false;
@@ -397,10 +405,10 @@ fn ir_plan_loop(begin:i64)->i64 {
             if loop_descriptor(ins.ty) {
                 if !loop_view(ins,use,first,active) { return 0; }
                 views = true;
-                if loop_array(ins.ty) { floating = true; }
+                if loop_array(ins.ty) || ins.ty == IR_VEC_F64 || ins.ty == IR_VEC_F32 { floating = true; }
             } else {
                 if loop_scalar_type(ins.ty) {
-                    if ins.ty == K_F64 || ins.op == IR_TO_F64 || ins.op == IR_FROMBITS { floating = true; }
+                    if real_step(ins.op,ins.ty) { floating = true; }
                     if !loop_scalar_step(i,ins,use) {
                         if !divide_policy() || !variable_word_division(ins) { return 0; }
                         pairs = true;
@@ -488,7 +496,7 @@ fn loop_temporaries(key:i64,count:i64,active:i64)->i64 {
     return 0;
 }
 fn loop_definition(q:IRInst,value:i64,active:i64)->i64 {
-    if q.data < active || q.ty != K_F64 || (q.op != IR_BIND && q.op != IR_READ) { return 0; }
+    if q.data < active || !real_type(q.ty) || (q.op != IR_BIND && q.op != IR_READ) { return 0; }
     let mark:i64 = alloc_slot(q.data)+4;
     if get(mark) < 0 { return 0; }
     if q.op == IR_BIND {
@@ -502,7 +510,7 @@ fn loop_definition(q:IRInst,value:i64,active:i64)->i64 {
 // scalar call. Outgoing register writes must not overtake a nested call.
 // Foreign, contracted, aggregate and extended calls keep normal lowering.
 fn replay_real_call(key:i64,q:IRInst,site:i64)->i64 {
-    if q.ty != K_F64 || get(C_GRAPH_READY) == 0 || q.data == get(C_ACTIVE_FN) ||
+    if !real_type(q.ty) || get(C_GRAPH_READY) == 0 || q.data == get(C_ACTIVE_FN) ||
        raw_signature(q.data) || get(C_SYSTEM_TARGET) != 0 { return -1; }
     let base:i64 = signature(q.data);
     var n:i64 = get(base+1);
@@ -561,7 +569,7 @@ fn replay_loop(key:i64)->i64 {
                 var data:i64 = q.data;
                 if q.op == IR_ST { data = get(frozen(key+data)+6); }
                 if q.op == IR_LD && byte_slice(q.ty) { id = stored_byte(store,a,b); }
-                if q.ty == K_F64 { id = loop_definition(q,a,active); }
+                if real_type(q.ty) { id = loop_definition(q,a,active); }
                 if q.op == IR_JOIN && q.ty == 2 { id = b; }
                 if id == 0 { id = replay_value(IRInst(q.op,a,b,data,q.ty),site); }
                 if q.op == IR_ST {
@@ -594,16 +602,17 @@ fn fill_operand(reg:i64,row:i64)->i64 {
 }
 
 // RDX holds the common count. Save the local home in RDI around REP
-// STOSQ, even when it contains the input word or the descriptor itself.
+// STOSD/STOSQ, even when it contains the input word or the descriptor itself.
 fn fill_payload(row:i64)->i64 {
     _ = owner_address(10,get(row),0);
     _ = x64_address(KEY_ld,8,10,0,true);
     _ = x64_address(KEY_ld,1,10,K_VEC_DATA,true);
     _ = fill_operand(0,row);
     _ = move_word(9,7,true);
-    _ = x64_scaled(KEY_lea,7,1,8,0,0,3);
+    _ = x64_scaled(KEY_lea,7,1,8,0,0,x64_scale(scalar_store(get(row+4))));
     _ = move_word(1,2,true);
-    _ = x64_le(0xab48f3,3);
+    if get(row+4) == K_F32 { _ = x64_le(0xabf3,2); }
+    else { _ = x64_le(0xab48f3,3); }
     _ = move_word(7,9,true);
     _ = integer_rr(IR_ADD,8,2);
     return x64_address(KEY_st,8,10,0,true);
@@ -652,7 +661,7 @@ fn emit_fill(site:i64)->i64 {
         let row:i64 = frozen(i);
         _ = owner_address(1,get(row),0);
         _ = fill_operand(2,row);
-        _ = service_invoke(collection_service(K_WORD_VEC_PUSH),get(row+1));
+        _ = vector_push(get(row+1),get(row),0,get(row+4));
         i = i+1;
     }
     _ = x64_lit(2,1);
@@ -673,7 +682,10 @@ fn emit_fill(site:i64)->i64 {
 fn emit_schedule(site:i64)->i64 {
     if get(C_IR_MODE) != 2 { return 0; }
     let plan:i64 = ir_lookup(site,PLAN_LOOP,false);
-    if plan == 0 { return emit_fill(site); }
+    if plan == 0 {
+        _ = emit_columns(site);
+        return emit_fill(site);
+    }
     if get(plan+4) <= 0 { return 0; }
     let calls:i64 = get(plan+5);
     let actual:i64 = replay_loop(get(plan+4));
@@ -686,14 +698,16 @@ fn emit_schedule(site:i64)->i64 {
     if preload < 0 { return preload; }
     _ = loop_homes(header,true);
     var memory:bool = false;
+    var numeric:bool = false;
     var packable:bool = header.vectors == 0 && header.advance && actual == 0;
     var i:i64 = 1;
     while i <= header.count {
         let q:IRInst = ir_node(i);
-        if q.ty == K_F64 && actual == 0 && hoist_policy() { _ = preload_real(i,q); }
+        if real_type(q.ty) && actual == 0 && hoist_policy() { _ = preload_real(i,q); }
         if loop_array(q.ty) { packable = false; }
         if loop_access(q.op) {
             memory = true;
+            if vec_access(q.ty) { numeric = true; }
             if header.vectors == 0 && hoist_policy() && !loop_array(q.ty) { _ = preload_payload(q,header.active); }
         }
         if (loop_flags(i) & LOOP_PREHEADER) != 0 { _ = scalar_inst(i); }
@@ -701,7 +715,16 @@ fn emit_schedule(site:i64)->i64 {
     }
     if header.vectors == 0 && hoist_policy() { _ = real_literals(header.count); }
     var complete:i64 = 0;
-    if memory && packable { complete = packed_prefix(header); }
+    var packed:bool = header.vectors != 0;
+    if memory && packable {
+        if numeric {
+            if affine_plan(header) != 0 {
+                packed = affine_pairable(header);
+                complete = affine_prefix(header,packed);
+            }
+        }
+        else { complete = packed_prefix(header); packed = complete > 0; }
+    }
     let status:i64 = loop_body_code(header);
     if status < 0 { return status; }
     if complete > 0 { _ = fix(complete,pc()); }
@@ -713,7 +736,7 @@ fn emit_schedule(site:i64)->i64 {
     _ = ir_note(5,calls-actual);
     _ = ir_note(4,get(C_IR_MAX_SPILL));
     let flags:i64 = ir_metrics(get(C_ACTIVE_FN))+7;
-    if header.vectors != 0 || complete > 0 { _ = put(flags,get(flags) | 4); }
+    if packed { _ = put(flags,get(flags) | 4); }
     if get(C_IR_LIFTED) != 0 { _ = put(flags,get(flags) | 8); }
     return 1;
 }

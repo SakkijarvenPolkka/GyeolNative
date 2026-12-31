@@ -84,7 +84,11 @@ caller has to supply a valid extent. Use the same two source files with
 
 Use an `@layout` declaration for a fixed prefix supplied by a device or
 firmware. A layout describes bytes. It has no allocation or length header.
-Only the raw storage widths `u8`, `u16`, `u32` and `i64` are supported.
+A field can use `u8`, `u16`, `u32`, `i64` or a [distinct integer](distinct.md#freestanding-code)
+with one of these bases. A distinct field has the same storage width and
+alignment as its base. Freestanding locals and function parameters
+carry that identity as a word. The entry ABI and raw pointer rules
+remain unchanged.
 
 ~~~gy
 struct Header @layout(16,8) { tag:u8, flags:u16, length:u32, next:i64 }

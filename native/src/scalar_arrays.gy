@@ -1,8 +1,8 @@
-// Scalar arrays have one eight-byte word per element. Preserve the old
+// The header always counts elements, including packed f32. Preserve the old
 // i64 encoding, including [] as [i64;0]. Each additional tag reserves a
 // separate 12-bit count, outside all scalar, owner and record type ranges.
 fn scalar_type(ty:i64)->bool {
-    return ty == 1 || ty == 2 || ty == 3 || ty == K_F64;
+    return ty == 1 || ty == 2 || ty == 3 || real_type(ty);
 }
 fn word_table(ty:i64)->bool {
     return ty > K_WORD_TABLE+2048 && ty < K_WORD_TABLE+table_capacity();
@@ -10,23 +10,36 @@ fn word_table(ty:i64)->bool {
 fn array_kind(ty:i64)->bool {
     if word_table(ty) { return true; }
     if ty >= 4 && ty <= 2052 { return true; }
-    if ty < K_BOOL_ARRAY || ty > K_STR_ARRAY+2048 { return false; }
+    if lane_array(ty) { return true; }
+    if ty < K_BOOL_ARRAY || ty > K_F32_ARRAY+2048 { return false; }
     return (ty & K_SCALAR_ARRAY_MASK) <= 2048;
 }
-fn array_words(ty:i64)->i64 {
+fn single_array(ty:i64)->bool { return ty >= K_F32_ARRAY && ty <= K_F32_ARRAY+2048; }
+fn scalar_load(ty:i64)->i64 {
+    if ty == K_F32 { return KEY_ld32; }
+    return KEY_ld;
+}
+fn scalar_store(ty:i64)->i64 {
+    if ty == K_F32 { return KEY_st32; }
+    return KEY_st;
+}
+fn array_count(ty:i64)->i64 {
     if word_table(ty) { return ty-K_WORD_TABLE; }
+    if lane_array(ty) { return record_count(ty); }
     if ty < K_BOOL_ARRAY { return ty-4; }
     return ty & K_SCALAR_ARRAY_MASK;
 }
 fn element_type(ty:i64)->i64 {
     // Both normal indexing and diagnostics must report the viewed scalar.
+    if ty == READ_F32 || ty == WRITE_F32 { return K_F32; }
     if word_view(ty) {
         let n:i64 = (ty-READ_WORDS) & 3;
         if n == 3 { return K_F64; }
         return n+1;
     }
     if word_table(ty) { return 1; }
-    if record_array(ty) { return record_type(ty); }
+    if record_array(ty) || lane_array(ty) { return record_type(ty); }
+    if single_array(ty) { return K_F32; }
     if ty >= K_STR_ARRAY { return 3; }
     if ty >= K_FLOAT_ARRAY { return K_F64; }
     if ty >= K_BOOL_ARRAY { return 2; }
@@ -36,6 +49,7 @@ fn array_of_scalar(ty:i64, n:i64)->i64 {
     if ty == 1 { return 4+n; }
     if ty == 2 { return K_BOOL_ARRAY+n; }
     if ty == K_F64 { return K_FLOAT_ARRAY+n; }
+    if ty == K_F32 { return K_F32_ARRAY+n; }
     if ty == 3 { return K_STR_ARRAY+n; }
     return fault(501,0);
 }
@@ -88,15 +102,17 @@ fn sum_words(n:i64,fast:bool)->i64 {
 
 // A single dependency chain preserves every rounding step, including
 // addition to +0.0. Only the pointer update and branch are shared.
-fn add_f64_terms(count:i64)->i64 {
+fn add_real_terms(count:i64,ty:i64,step:i64)->i64 {
     var i:i64 = 0;
     while i < count {
-        _ = x64_lane(242,88,0,0,8+8*i); // addsd xmm0,[rax+8+8*i]
+        _ = x64_lane(real_prefix(ty),88,0,0,8+step*i);
         i = i+1;
     }
     return pc();
 }
-fn sum_f64(n:i64)->i64 {
+fn sum_real(n:i64,ty:i64)->i64 {
+    var step:i64 = 8;
+    if ty == K_F32 { step = 4; }
     _ = x64_ext(102,0,239,192);
     var width:i64 = 1;
     if n >= 2 && fast_pass() { width = 4; }
@@ -104,13 +120,13 @@ fn sum_f64(n:i64)->i64 {
     if n >= 2*width {
         _ = x64_movabs(10,n/width);
         let top:i64 = pc();
-        _ = add_f64_terms(width);
-        _ = integer_imm(IR_ADD,0,8*width);
+        _ = add_real_terms(width,ty,step);
+        _ = integer_imm(IR_ADD,0,step*width);
         _ = integer_imm(IR_SUB,10,1);
         _ = fix(x64_branch(5),top);
         tail = n % width;
     }
-    _ = add_f64_terms(tail);
+    _ = add_real_terms(tail,ty,step);
     return f64_result();
 }
 
@@ -150,7 +166,7 @@ fn find_f64(n:i64)->i64 {
 // A pointer comparison of str would fail on independently allocated text.
 // R11 holds i, R10 the sought word. Both comparators preserve them.
 fn find_scalar(ty:i64, level:i64)->i64 {
-    let n:i64 = array_words(ty);
+    let n:i64 = array_count(ty);
     if n == 0 { return x64_movabs(0,-1); }
     if n >= 2 && element_type(ty) == K_F64 && fast_pass() { return find_f64(n); }
     let offset:i64 = K_FRAME_TEMP_BASE+8*level;
@@ -158,7 +174,7 @@ fn find_scalar(ty:i64, level:i64)->i64 {
     _ = x64_literal(11,0);
     let top:i64 = pc();
     _ = x64_mem(139,0,4,offset);
-    _ = x64_indexed(KEY_ld,0,0,11,8);
+    _ = x64_indexed(scalar_load(element_type(ty)),0,0,11,8);
     if element_type(ty) == 3 { _ = x64_utf8_order(IR_EQ); }
     else { _ = x64_select(IRInst(IR_EQ,0,0,0,element_type(ty)),0,10,0,0); }
     let found:i64 = x64_test_branch(5);

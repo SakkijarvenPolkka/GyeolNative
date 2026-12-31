@@ -156,7 +156,7 @@ fn return_operand(want:i64)->i64 {
         _ = move_word(0,local_place(slot),true);
         return want;
     }
-    return expression(1,0);
+    return typed_expression(1,0,want);
 }
 
 fn capture_call_result(ty:i64,name:i64)->i64 {
@@ -257,7 +257,7 @@ fn collection_service(id:i64)->i64 {
 }
 
 // Attach the resolved descriptor to a whole push statement. Keep the
-// effect opaque to other passes. Only one typed, complete word operand
+// effect opaque to other passes. Only one typed, complete scalar operand
 // with no nested evaluation can be copied by the counted loop scheduler.
 fn mark_word_push(mark:i64, name:i64, local:i64, element:i64, start:i64)->i64 {
     if get(C_IR_MODE) != 1 || get(C_IR_TRUNCATED) != 0 || get(C_IR_LOOP) == 0 { return 0; }
@@ -268,6 +268,48 @@ fn mark_word_push(mark:i64, name:i64, local:i64, element:i64, start:i64)->i64 {
     if value.ty != element || (value.op != IR_CONST && value.op != IR_READ) { return 0; }
     if span.first != start || span.end != here() { return 0; }
     return ir_write(ir_addr(mark),IRInst(IR_EFFECT,0,0,local+1,0));
+}
+
+// The descriptor always counts f32 values outside the growth service.
+// At capacity its length is even. Lend complete pairs to the ordinary
+// checked word allocator, which copies exactly the occupied bytes and
+// appends one zero-extended word. No user code can observe the temporary
+// counts. Restore the element capacity and exclude the unfilled high
+// dword of the last pair. Service failure terminates at the push site.
+// RCX points at the stable descriptor and RDX holds the evaluated value.
+fn single_push(site:i64,slot:i64,field:i64)->i64 {
+    _ = x64_address(KEY_ld,0,1,0,true);
+    _ = x64_address(KEY_cmp,0,1,8,true);
+    let full:i64 = x64_branch(3);
+    _ = x64_address(KEY_ld,10,1,K_VEC_DATA,true);
+    _ = x64_indexed(KEY_st32,2,10,0,0);
+    _ = x64_alu(0,0,1);
+    _ = x64_address(KEY_st,0,1,0,true);
+    let done:i64 = x64_branch(-1);
+    _ = fix(full,pc());
+    _ = x64_shift(0,5,1);
+    _ = x64_address(KEY_st,0,1,0,true);
+    _ = x64_address(KEY_st,0,1,8,true);
+    _ = service_invoke(collection_service(K_WORD_VEC_PUSH),site);
+    _ = owner_address(1,slot,field);
+    _ = x64_address(KEY_ld,0,1,8,true);
+    _ = integer_rr(IR_ADD,0,0);
+    _ = x64_address(KEY_st,0,1,8,true);
+    _ = x64_address(KEY_ld,0,1,0,true);
+    _ = x64_scaled(KEY_lea,0,0,0,-1,1,0);
+    _ = x64_address(KEY_st,0,1,0,true);
+    return fix(done,pc());
+}
+fn single_pop(site:i64)->i64 {
+    // The ordinary unsigned index guard rejects -1 on an empty vector.
+    _ = x64_address(KEY_ld,2,1,0,true);
+    _ = x64_alu(5,2,1);
+    _ = vector_access(site,false,K_F32);
+    return x64_address(KEY_st,2,1,0,true);
+}
+fn vector_push(site:i64,slot:i64,field:i64,element:i64)->i64 {
+    if element == K_F32 { return single_push(site,slot,field); }
+    return service_invoke(collection_service(K_WORD_VEC_PUSH),site);
 }
 
 fn collection_call(name:i64, level:i64, id:i64)->i64 {
@@ -317,9 +359,16 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
         _ = x64_address(KEY_ld,0,1,0,true);
         return 1;
     }
-    let service:i64 = collection_service(id);
-    if service == 0 { return fault(501,0); }
-    _ = service_invoke(service,name);
+    if id == K_WORD_VEC_PUSH {
+        _ = vector_push(name,local,field,types.element);
+        return builtin_result(id);
+    }
+    if id == K_WORD_VEC_POP && types.element == K_F32 { _ = single_pop(name); }
+    else {
+        let service:i64 = collection_service(id);
+        if service == 0 { return fault(501,0); }
+        _ = service_invoke(service,name);
+    }
     if field == 0 && id == K_WORD_MAP_GET_OR && edit_matches(start,start+2,44) {
         _ = remember_probe();
     }
@@ -380,19 +429,19 @@ fn owner_subscript(slot:i64,field:i64,level:i64,expected:i64,retain:bool)->i64 {
 }
 // The descriptor is stable across an argument call, the payload may have
 // moved. Aggregate writes still need the deep-copy service.
-fn vector_access(site:i64,write:bool)->i64 {
+fn vector_access(site:i64,write:bool,element:i64)->i64 {
     if !write || !edit_checked() { _ = checked_index(1,2,site); }
     _ = x64_address(KEY_ld,0,1,K_VEC_DATA,true);
-    if write { return x64_indexed(KEY_st,8,0,2,0); }
-    return x64_indexed(KEY_ld,0,0,2,0);
+    if write { return x64_indexed(scalar_store(element),8,0,2,0); }
+    return x64_indexed(scalar_load(element),0,0,2,0);
 }
-fn owner_fetch(level:i64, site:i64, table:bool)->i64 {
+fn owner_fetch(level:i64,site:i64,table:bool,element:i64)->i64 {
     _ = move_word(1,temp_place(level),false);
     _ = move_word(2,temp_place(level+1),false);
-    return owner_load(site,table);
+    return owner_load(site,table,element);
 }
-fn owner_load(site:i64,table:bool)->i64 {
-    if !table { return vector_access(site,false); }
+fn owner_load(site:i64,table:bool,element:i64)->i64 {
+    if !table { return vector_access(site,false,element); }
     return service_invoke(20,site);
 }
 // An immediately selected field is read before any call can change
@@ -423,7 +472,7 @@ fn owner_read(slot:i64, level:i64)->i64 {
     if matched && get(C_EDIT_CHECK) == 2 {
         _ = move_word(0,temp_place(2),false);
     } else {
-        _ = owner_load(site,types.table);
+        _ = owner_load(site,types.table,types.element);
         if matched {
             if types.table { _ = remember_probe(); }
             else { _ = edit_mark(); }
@@ -438,9 +487,8 @@ fn owner_read(slot:i64, level:i64)->i64 {
         field = field_info(member_at).word+1;
         element = read_field(member_at);
     }
-    if projection == 0 && (element == IR_I64 || element == K_F64) {
-        let id:i64 = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),field,K_VEC),first,site);
-        if id > 0 { _ = put(ir_value(id)+2,element); }
+    if projection == 0 && (element == IR_I64 || real_type(element)) {
+        _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),field,vec_domain(element)),first,site);
     }
     return capture_result(element,site);
 }
@@ -453,18 +501,28 @@ fn owner_update(slot:i64, name:i64)->i64 {
     let types:OwnerTypes = projected_types(slot,field);
     let site:i64 = here() + 1;
     if tk(site) != 91 { return fail_at(334,name); }
+    // A numeric element replacement cannot resize or rebind its owner.
+    // Keep maps, aggregate copies and projections as opaque effects.
+    var base:i64 = 0;
+    if field == 0 && !types.table && (types.element == IR_I64 || types.element == K_F64) {
+        base = ir_read(name,slot);
+    } else { _ = ir_effect(name); }
     let status:i64 = owner_subscript(slot,field,0,types.key,true);
     if status < 0 { return status; }
+    let index:i64 = get(C_IR_LAST);
     // The direct-name edit cache cannot distinguish member projections.
     if field == 0 { _ = edit_begin(slot,name); }
     if kind() == 46 {
-        _ = owner_fetch(0,site,types.table);
+        _ = owner_fetch(0,site,types.table,types.element);
         if get(C_EDIT_SLOT) != 0 { _ = put(C_EDIT_CHECK,2); }
         return edit_field(types.element,2,site,types.table);
     }
     if types.table && compound_at(here()) { return compound_help(312,here(),603); }
     let value:i64 = store_operand(types.element,2);
     if value < 0 { return value; }
+    if base > 0 {
+        _ = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),vec_domain(types.element)),name,site);
+    }
     _ = move_word(8,0,false);
     _ = owner_address(1,slot,field);
     _ = move_word(2,temp_place(1),false);
@@ -475,7 +533,7 @@ fn owner_update(slot:i64, name:i64)->i64 {
         } else { _ = service_invoke(23,site); }
     } else {
         if scalar_type(types.element) {
-            _ = vector_access(site,true);
+            _ = vector_access(site,true,types.element);
         } else {
             _ = service_invoke(17,site);
         }
@@ -487,9 +545,14 @@ fn owner_update(slot:i64, name:i64)->i64 {
 // length and initialized payload, not the resizable vector descriptor.
 fn byte_slice(ty:i64)->bool { return ty == K_MUT_BYTES || ty == K_READ_BYTES; }
 fn argument_fits(want:i64,actual:i64)->bool {
+    if want == TO_SINGLE_INPUT { return actual == IR_I64 || actual == K_F64; }
+    if want == TO_DOUBLE_INPUT { return actual == IR_I64 || actual == K_F32; }
+    if want == TRUNCATE_INPUT { return real_type(actual); }
     if want == K_BYTE_COUNT { return actual == 1; }
     if want == K_READ_BYTES { return byte_slice(actual); }
-    if word_view(want) && want < WRITE_WORDS && actual == want+4 { return true; }
+    if word_view(want) && !mutable_view(want) && word_view(actual) {
+        return element_type(want) == element_type(actual);
+    }
     return want == actual;
 }
 fn byte_builtin(name:i64)->i64 {
@@ -577,7 +640,7 @@ fn view_store(slot:i64,name:i64,view:i64)->i64 {
     if bytes { _ = ir_emit(IRInst(IR_ST,base,index,get(C_IR_LAST),view),name,bracket); }
     else { _ = ir_effect(bracket); }
     if !edit_checked() { _ = checked_index(1,2,bracket); }
-    var store:i64 = KEY_st;
+    var store:i64 = scalar_store(element_type(view));
     if bytes {
         _ = checked_byte(8,bracket);
         store = KEY_st8;

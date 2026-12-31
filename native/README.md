@@ -1,8 +1,14 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.43-dev** · [Changes](docs/changes.md) · [Previous release · Preview 42.5](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42.5-dev) · [MIT](LICENSE)
+**0.2.0-preview.44-dev** · [Changes](docs/changes.md) · [Previous release · Preview 43](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.43-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
+
+[Try the f32 example](docs/changes.md#store-and-compute-with-f32) or
+use [distinct integer fields](docs/distinct.md#value-records-and-byte-layouts)
+to keep identifiers apart. Preview 44 also groups independent matrix
+columns in eligible x64 loops. When a requested output is refused,
+[look up the reason](docs/parallel.md#why-an-output-was-refused).
 
 [Build the packet example](docs/changes.md#preview-42--read-and-update-a-binary-packet) to read a byte layout, check the
 header length and update two fields. Use a [slice](examples/packet.gy) to
@@ -17,7 +23,7 @@ standalone integer formulas for
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
 The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
 selects source, proof or observation checks and returns one JSON verdict.
-[Rebuild from Preview 42.5](docs/selfhost.md#preview-425-to-43).
+[Rebuild from Preview 43](docs/selfhost.md#preview-43-to-44).
 The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
 128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
 
@@ -41,7 +47,13 @@ after success, add `--force` or `--overwrite` once to `build`, `build-many`,
 `object`, `header`, `proof`, `ir-pack` or `ir-dump`. For example,
 `build main.gy -o answer.exe --overwrite` keeps the previous program if
 compilation fails. Use a new path for compiler rebuilds.
-See [output rules](docs/parallel.md#replacing-an-output).
+For `S503`, check `outputReason` and `message`. OS failures also identify
+the operation in `outputStage` and give the native error in the
+[output diagnostic](docs/parallel.md#why-an-output-was-refused).
+
+[Distinct integers](docs/distinct.md) let you distinguish a length from
+an offset in records, fixed layouts, freestanding word code and SIMD
+kernel signatures. The named vector example produces `42`.
 
 For [local incremental builds](docs/incremental.md), add
 `--incremental FILE` to `build`, `build-many` or `rebuild`. Keep the cache

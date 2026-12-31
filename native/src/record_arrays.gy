@@ -8,11 +8,29 @@ fn record_array(ty:i64)->bool {
 fn record_count(ty:i64)->i64 { return ty & K_RECORD_ARRAY_MASK; }
 fn record_type(ty:i64)->i64 { return K_NOMINAL_BASE + ((ty-K_RECORD_ARRAY_TAG) >>> K_RECORD_ARRAY_SHIFT); }
 fn record_stride(ty:i64)->i64 { return get(row(record_type(ty))+2)+1; }
+// SIMD lanes have the existing value-vector shape and one word per
+// element. Sharing the nominal row tag retains the lane identity without
+// confusing it with a record, whose inline elements have headers.
+fn named_lanes(element:i64,n:i64)->bool {
+    if !is_distinct(element) { return false; }
+    // A result must retain every bit the chosen representation writes.
+    // The packed form returns two words, the expanded form eight u16s.
+    let width:i64 = get(row(element)+2);
+    if n == OBJ_PACKED_VEC-4 { return width == 8; }
+    return n == OBJ_VEC-4 && width >= 2;
+}
+fn lane_array(ty:i64)->bool {
+    return ty >= K_RECORD_ARRAY_TAG && ty < K_BOOL_ARRAY && named_lanes(record_type(ty),record_count(ty));
+}
 fn array_shape(element:i64, n:i64, site:i64)->i64 {
-    if !is_record(element) { return array_of_scalar(element,n); }
-    if owning_record(element) { return fail_at(334,site); }
-    if n < 0 || n > K_RECORD_ARRAY_MASK || n*(get(row(element)+2)+1) > 2048 {
-        return fail_at(409,site);
+    // The source count must fit its tag even when two elements fit a word.
+    if n < 0 || n > 2048 { return fail_at(409,site); }
+    if !named_lanes(element,n) {
+        if !is_record(element) { return array_of_scalar(element,n); }
+        if owning_record(element) { return fail_at(334,site); }
+        if n > K_RECORD_ARRAY_MASK || n*(get(row(element)+2)+1) > 2048 {
+            return fail_at(409,site);
+        }
     }
     return K_RECORD_ARRAY_TAG + ((element-K_NOMINAL_BASE) << K_RECORD_ARRAY_SHIFT) + n;
 }

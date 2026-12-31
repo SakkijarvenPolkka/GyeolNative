@@ -8,11 +8,26 @@ const IR_MOVE = 57;
 const IR_LENGTH = 58;
 const IR_MIN = 59;
 const IR_MAX = 60;
+// Hosted source conversions only. GIR1 keeps its original wire domain.
+const IR_TO_F32 = 62;
+const IR_FROM32 = 63;
 const IR_VECTOR = 64;
 const IR_V128 = 4106;
 const IR_I64 = 1;
 const IR_U8 = 4104;
 const IR_PTR = 4105;
+// A checked vec access carries the element domain through freeze/replay.
+// The owner itself is always a K_VEC descriptor, including vec[record].
+const IR_VEC_F64 = 4107;
+const IR_VEC_F32 = 4108;
+fn vec_domain(element:i64)->i64 {
+    if element == K_F64 { return IR_VEC_F64; }
+    if element == K_F32 { return IR_VEC_F32; }
+    return K_VEC;
+}
+// Affine cursors and column groups advance by whole 64-bit words.
+fn word_vec_access(ty:i64)->bool { return ty == K_VEC || ty == IR_VEC_F64; }
+fn vec_access(ty:i64)->bool { return word_vec_access(ty) || ty == IR_VEC_F32; }
 
 fn ir_extreme(op:i64)->bool { return op == IR_MIN || op == IR_MAX; }
 fn ir_arithmetic(op:i64)->bool {
@@ -24,15 +39,19 @@ fn ir_arithmetic(op:i64)->bool {
 fn ir_result_type(op:i64,ty:i64,truth:i64)->i64 {
     if ir_compare(op) { return truth; }
     if op == IR_RAW_LOAD { return IR_I64; }
-    if op == IR_LD && loop_array(ty) { return K_F64; }
+    if op == IR_LD && loop_array(ty) { return element_type(ty); }
+    if op == IR_LD && ty == IR_VEC_F64 { return K_F64; }
+    if op == IR_LD && ty == IR_VEC_F32 { return K_F32; }
     if op == IR_LENGTH || (op == IR_LD && loop_descriptor(ty)) { return IR_I64; }
     if op == IR_TO_I64 || op == IR_BITS { return IR_I64; }
     if op == IR_TO_F64 || op == IR_FROMBITS { return K_F64; }
+    if op == IR_TO_F32 || op == IR_FROM32 { return K_F32; }
     if op == IR_TO_U8 || op == IR_CHECK_U8 { return IR_U8; }
     return ty;
 }
 
 struct IRInst { op:i64, left:i64, right:i64, data:i64, ty:i64 }
+fn ir_node_result(q:IRInst)->i64 { return ir_result_type(q.op,q.ty,2); }
 struct IRInfo { first:i64, end:i64, site:i64, block:i64, uses:i64, last:i64, dest:i64 }
 struct IRConst { known:i64, value:i64 }
 
@@ -230,7 +249,7 @@ fn ir_append(ins:IRInst,first:i64,end:i64,site:i64,block:i64)->i64 {
     if !ir_room(id,N_IR_INSTRUCTIONS) || ins.left >= id || ins.right >= id { return ir_give_up(); }
     if (ins.op == IR_ST || ins.op == IR_RAW_STORE) && (ins.data <= 0 || ins.data >= id) { return ir_give_up(); }
     _ = ir_record(id,ins,first,end,site,block,id);
-    _ = ir_define(id,ir_result_type(ins.op,ins.ty,2),block,id);
+    _ = ir_define(id,ir_node_result(ins),block,id);
     _ = ir_use(ins.left,id);
     _ = ir_use(ins.right,id);
     if ins.op == IR_ST || ins.op == IR_RAW_STORE { _ = ir_use(ins.data,id); }

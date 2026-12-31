@@ -1,0 +1,61 @@
+// Scalar calls use the ordinary word ABI, including the fifth argument.
+fn relay(n:i64,a:f32,b:f64,c:i64,d:f32,e:bool)->f32 {
+    if n>0 {return relay(n-1,d,b,c,a,e);}
+    if e {return a;}
+    return d;
+}
+fn run(a:i64,b:i64,c:i64,n:i64,q:i64)->unit {
+    let x=f32_from_bits(a);
+    let y=f32_from_bits(b);
+    let z=f32_from_bits(c);
+    print(f32_bits(x));
+    print(f32_bits(-x));
+    print(f32_bits(relay(3,y,1.0,n,x,true)));
+    print(f32_bits(to_f32(n)));
+    print(f32_bits(to_f32(f64_from_bits(q))));
+    print(f64_bits(to_f64(x)));
+    print(trunc_i64(x));
+    print(f32_bits(x+y));
+    print(f32_bits(x-y));
+    print(f32_bits(x*y));
+    print(f32_bits(x/y));
+    print(f32_bits(sqrt_f32(x)));
+    print(f32_bits(x*y+z));
+    let product=x*y;
+    print(f32_bits(product+z));
+    print(f32_bits((x+y)-z));
+    var flags=0;
+    if x==y {flags=flags+1;}
+    if x!=y {flags=flags+2;}
+    if x<y {flags=flags+4;}
+    if x<=y {flags=flags+8;}
+    if x>y {flags=flags+16;}
+    if x>=y {flags=flags+32;}
+    print(flags);
+    var u=x;
+    var v=z;
+    var k=0;
+    for j in 0..4 {
+        if !(u>=v) {k=k+1;}
+        let prev=u;
+        u=u*y+v;
+        v=v-prev;
+    }
+    print(f32_bits(u));
+    print(f32_bits(v));
+    print(k);
+}
+
+fn main()->unit {
+    let bytes=stdin_bytes();
+    assert(array_len(bytes)%40==0);
+    for i in 0..(array_len(bytes)/40) {
+        var w=[0;5];
+        for k in 0..5 {
+            var x=0;
+            for j in 0..8 {x=(x<<8)|bytes[i*40+k*8+7-j];}
+            w[k]=x;
+        }
+        run(w[0],w[1],w[2],w[3],w[4]);
+    }
+}

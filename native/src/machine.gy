@@ -274,7 +274,6 @@ fn obj_input_range()->i64 {
 // checks names, punctuation and source boundaries for both writers.
 fn module_type(contract:i64)->i64 {
     if contract != 0 {
-        if kind() == 1 && is_distinct(nominal(here())) { return fail_at(350,here()); }
         if take(42) {
             if !take_word(K_WORD_MUT) || !obj_take(KEY_u8) { return fail_at(354,here()); }
             return K_MUT_BYTES;
@@ -320,21 +319,77 @@ fn module_contract(id:i64)->i64 {
     if kind() == 64 { return fail_at(357,here()); }
     return contract;
 }
+// Only the public source boundary carries names. For a kernel the colon
+// of each formal and the final result token are outside the body and
+// retain their source types. All lowerers, adapters, and the independent
+// decoder continue to consume the same physical signature.
+fn source_kernel(base:i64)->bool {
+    let body:i64 = get(base+3);
+    return body > 0 && tk(body) == 123 && kernel_mode(body+1) == 1;
+}
+fn source_parameter(base:i64,pair:i64)->i64 {
+    if source_kernel(base) { return get(auxiliary(get(pair)+1)); }
+    return get(pair+1);
+}
+fn source_result(base:i64)->i64 {
+    if source_kernel(base) { return get(auxiliary(get(base+3)-1)); }
+    return get(base+2);
+}
+fn kernel_signature(base:i64)->i64 {
+    let n:i64 = get(base+1);
+    let result:i64 = get(base+2);
+    var abi:i64 = result;
+    if lane_array(result) { abi = array_of_scalar(IR_I64,array_count(result)); }
+    if is_distinct(result) {
+        if km_shape(obj_key(here()+1)) != 0 {
+            // Both checked buffer exits and the descriptor guard return
+            // either zero or one. Every integer base preserves both.
+            abi = K_BYTE_STATUS;
+        } else {
+            // Only a full u32 domain can represent every register result.
+            if get(row(result)+2) < 4 { return fail_at(350,get(base+3)-1); }
+            abi = OBJ_REG;
+        }
+    }
+    _ = put(auxiliary(get(base+3)-1),result);
+    var i:i64 = 0;
+    while i < n {
+        let pair:i64 = formal(base,i);
+        let ty:i64 = get(pair+1);
+        _ = put(auxiliary(get(pair)+1),ty);
+        if abi == K_BYTE_STATUS {
+            // Counts already occupy an entire word, including values
+            // zero-extended at construction. Keep the checked slice ABI.
+            if i == 1 && is_distinct(ty) { _ = put(pair+1,K_BYTE_COUNT); }
+        } else {
+            if ty != result { return fail_at(320,get(pair)); }
+            _ = put(pair+1,abi);
+        }
+        i = i+1;
+    }
+    _ = put(base+2,abi);
+    return 0;
+}
+
 fn module_kernel(id:i64)->i64 {
     let base:i64 = signature(id);
     let row:i64 = obj_meta(id);
     let count:i64 = get(base+1);
-    let ty:i64 = get(base+2);
+    let mode:i64 = kernel_mode(here());
     let at:i64 = get(base);
-    if kernel_mode(here()) == 0 {
+    if mode == 0 {
         let valid:i64 = sc_signature(id,row);
         if valid < 0 { return valid; }
     } else {
         if count == 0 || count > 4 { return fail_at(320,at); }
-        if get(row+SP_STYLE) == SP_RESULT || (get(row+SP_TOKEN) != 0 && ty != K_BYTE_STATUS) {
-            return fail_at(357,get(row+SP_TOKEN));
+        if get(row+SP_STYLE) == SP_RESULT { return fail_at(357,get(row+SP_TOKEN)); }
+        if mode == 1 {
+            let lowered:i64 = kernel_signature(base);
+            if lowered < 0 { return lowered; }
         }
+        if get(row+SP_TOKEN) != 0 && get(base+2) != K_BYTE_STATUS { return fail_at(357,get(row+SP_TOKEN)); }
     }
+    let ty:i64 = get(base+2);
     let ranges:i64 = get(row+OBJ_RANGES);
     if ranges >= (1 << count) { return fail_at(353,at); }
     if ty == K_BYTE_STATUS {

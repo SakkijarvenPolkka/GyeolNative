@@ -122,7 +122,7 @@ sections describe the hosted compiler.
 
 ### Repeated vector appends
 
-A counted range can push invariant i64, bool or f64 words into distinct
+A counted range can push invariant i64, bool, f32 or f64 values into distinct
 vectors. The [collection checker](../src/collections.gy) records the
 resolved owner and operand after type and loan checks. The
 [loop planner](../src/loop_ir.gy) requires a straight-line body made
@@ -130,7 +130,8 @@ entirely of those pushes. It evaluates the range bounds once, compares
 them as signed values and uses the unsigned distance to the upper bound.
 
 When every vector has spare capacity, the smallest remaining capacity
-bounds a run of word stores. If any vector is full, one iteration runs
+bounds a run of REP STOSD for f32 and REP STOSQ for the other types.
+If any vector is full, one iteration runs
 the original pushes in source order with their original locations.
 Growth, allocation failures and capacity checks therefore stay at the
 same iteration. Repeated destinations, varying operands, aggregate
@@ -231,21 +232,94 @@ motion if moving definitions caused spills.
 It restores the original intervals before retrying and reports the
 selected schedule's counters.
 
-### Binary64 loops on x86-64
+### Binary32 and binary64 loops on x86-64
 
 The [loop reader](../src/loop_ir.gy) follows scalar operations across
-eligible counted loops and loop predicates. Repeated `f64` bindings can
+eligible counted loops and loop predicates. Repeated `f32` and `f64` bindings can
 stay in XMM2–XMM5. XMM0 and XMM1 handle reloads and instructions that
-overwrite one of their operands. A slot reused for another type keeps
+overwrite one of their operands. A slot shared with a non-floating type keeps
 a word-sized home. Live values across an eligible call have stack space.
 The emitter saves and restores the pinned registers at the call and
 commits modified bindings when the loop exits.
+
+For an `i64` or `f64` vector loop the [interval pass](../src/loop_affine.gy)
+recognizes an invariant offset plus a unit or scaled counter. It runs
+after the zero-trip test. An unsigned end check and a wrap check cover
+unit strides. For another stride the pass computes the first index
+with ordinary wrapping arithmetic and checks the signed span and both
+endpoints. A failed guard enters the original checked loop before any
+iteration executes. This retains source locations and trap order.
+As an x86-64 cost heuristic, a nonzero stride revisiting at most two
+offsets within a 4 KiB page selects the checked loop for scalar XMM
+reads above 32 iterations. Counting reads keeps short walks eligible
+even when the first and last words are far apart. Integer reads keep
+the checked path above a span of 64 pages at one offset. Repeated reads
+of a single word still qualify for the cursor path. This choice cannot
+prove safety. Every cursor still needs both range and overflow checks.
+
+For nested counted loops, the [column pass](../src/loop_columns.gy)
+can group eight independent outputs of a strided sum of products.
+The checked graph must start each private accumulator at positive zero,
+visit the inner range from zero, and finish with one adjacent store.
+The row terms and stride must be invariant. Extra effects, projections
+or escaping values keep the ordinary schedule.
+
+A full strip requires eight remaining outputs, a positive inner count
+and a stride of at least eight words. The preheader checks both input
+ranges, the output interval, multiplication overflow and owner payload
+identity. Only direct owning vectors qualify. The output allocation
+must be distinct from both input allocations. No store or counter
+advance precedes the last guard. Any tail or rejected prefix runs the
+original loop from the first unprocessed output.
+
+Four SSE2 pairs accumulate independent binary64 results. Each output
+keeps its multiplication operands, rounding steps and addition order.
+There is no horizontal reduction. Integer lanes use low-word IMUL and
+ADD, saving and restoring borrowed homes around the entire prefix.
+The original inner schedule also remains available in the scalar tail.
+The [column tests](../tests/vec_column_loops.py) compare both targets
+and exercise the generated program on the host.
+
+Both passes use eight-byte elements. A packed binary32 vector or array
+keeps its four-byte stride on the checked path. A record projection
+still reads a field from a record with word-sized slots. Only binary64
+operations can request paired arithmetic.
+
+The [bit comparison](../tests/matrix_bits.py) examines six products and
+both target formats. It checks the two original inner loops and requires
+an additional eight-column prefix only in the i-j-k order. It compares
+every output word under four compiler profiles. Run it from the native
+directory with GNU objdump and a path to the P43 compiler. Optionally
+supply the two-loop matrix compiler for a direct code comparison.
+
+~~~sh
+python3 -I -B -S tests/matrix_bits.py "$p43" --previous "$previous"
+~~~
+
+An independent unit-stride f64 expression ending in a single vector
+store can use SSE2 pairs. A pointer comparison excludes a store feeding
+the next lane's load. Pairs execute in order. The checked scalar loop
+handles the residual element. Reductions always keep the scalar order,
+including when two contiguous inputs have valid intervals.
 
 For `x = x * gain + bias;`, preserve multiplication followed by addition
 and the operand order of both. Rounding still occurs twice. Constant
 operands may reside next to the instructions. The verifier for
 [`@machine_contract`](kernel-abi.md) covers its own leaf range. Ordinary
 loops rely on the implementation and independent numerical checks.
+
+The [hosted binary32 tests](../tests/f32_scalar.py) compare exact
+rational results at every exponent and the [mixed loop checks](../tests/f32_loops.py)
+exercise spills, conversions and ordinary calls. MOVSS addresses a
+four-byte payload in a fixed f32 array or vector. The high 32 bits of
+a returned scalar word are zero, including after a narrowing conversion.
+CVTSI2SS rounds an integer directly. CVTSD2SS narrows an f64, including
+an already rounded decimal literal. CVTSS2SD widens an f32. SQRTSS,
+MULSS, ADDSS, SUBSS and DIVSS each operate at binary32 precision under
+the hosted default floating-point environment. No fused or reassociated
+operation is selected. The standalone binary64 expression fast path
+remains specific to binary64 trees. Mixed trees retain ordinary checked
+lowering outside the loop scheduler.
 
 When a checked expression ends in `trunc_i64`, the compiler can convert
 its last floating-point value directly from XMM0. The result crosses
@@ -287,7 +361,7 @@ Flags are a bit mask.
 |---|---|
 | 1 | A per-function IR limit stopped analysis |
 | 2 | A loop uses the proved text builder |
-| 4 | A loop has resident vector values or a packed byte prefix |
+| 4 | A loop has resident vector values, a packed byte prefix or an independent f64 pair prefix |
 | 8 | Invariant arithmetic was hoisted |
 
 The ordinary function workspace has 4,095 usable instruction IDs and 511 block

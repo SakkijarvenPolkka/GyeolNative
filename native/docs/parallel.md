@@ -65,6 +65,44 @@ On Windows use `build/gyeol.exe` and an output such as `build/answer.exe`. A com
 
 The writer checks an existing destination's identity when reading inputs and again before replacement. Linux also needs access to `/proc/self/exe`. It links the completed inode under a separate name and renames it in the destination directory. Windows enables replacement for the final rename by handle. A sharing conflict can prevent the rename. Keep one writer per destination because another process can change the name between the last check and the rename. A name missing at the first check retains exclusive creation.
 
+### Why an output was refused
+
+On failure, read `code` first. An invalid option combination or invalid
+CLI output form can stop at `S500`. After a valid request reaches the
+writer, `S503` reports the first refusal in `outputReason` with a
+human-readable `message`. Use the code for automation. A failed OS
+operation also supplies its positive `win32` or `errno` value when
+available. In that case, `outputStage` identifies the operation.
+For instance, a Windows denial during `commit_output` means the final
+rename failed. The OS may use error 5 for both permissions and an open
+destination. The error code alone cannot distinguish these cases. A successful
+identity check that discovers an input alias has no OS error.
+The command exits with status 1.
+
+| `outputStage` | What failed |
+| --- | --- |
+| `resolve_path`, `open_parent` | Resolve the destination or open its parent directory. |
+| `inspect_file`, `recheck_identity` | Inspect file metadata or confirm the destination still names the same file. |
+| `create_temporary`, `commit_output` | Create the temporary output or publish it under the final name. |
+
+| `outputReason` | What to do |
+| --- | --- |
+| `destination_exists` | Choose a fresh path or request replacement once if appropriate. |
+| `input_alias`, `compiler_alias`, `cache_alias` | Choose a different file. A hard link still identifies the protected file. |
+| `directory`, `link`, `not_regular`, `read_only` | Use a writable regular output file. |
+| `parent_not_found`, `parent_not_directory`, `invalid_path`, `path_too_long`, `link_loop` | Check each path component. The compiler does not create parent directories. |
+| `access_denied`, `file_in_use`, `read_only_filesystem`, `no_space` | Check directory permissions, locks and storage. |
+| `destination_changed`, `temporary_conflict` | Check for a concurrent writer and use independent output paths. |
+| `inspection_failed`, `input_identity_failed`, `compiler_identity_failed`, `cache_identity_failed` | Verify that the compiler can inspect the named file and compare identities. |
+| `parent_open_failed`, `path_resolution_failed`, `temporary_creation_failed`, `publication_failed` | Check the reported step and native error on that host. |
+
+For example, in a fresh test directory containing a disposable `main.gy`,
+`gyeol build main.gy -o main.gy --target linux-x64 --force`
+reports `input_alias`. The explicit target keeps the example independent
+of host-specific executable suffix checks. See the
+[refusal tests](../tests/cli_output_reasons.py) for both spellings,
+cache hits and file identity checks.
+
 ## Check parallel placement across 65,536 functions
 
 The [large-module test](../tests/parallel_large.py) builds a tree of
