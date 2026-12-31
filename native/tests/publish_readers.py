@@ -39,16 +39,17 @@ def probe(issuer, work, mutant):
         original = substitute(original, '  imm rdx 1073807360\n  imm r8 1\n',
                               '  imm rdx 1073807360\n  imm r8 0\n')
     original = substitute(original, 'wide job-option ', 'bytes reader-marker R\nwide job-option ')
-    location = '  je publish-conflict\n  mov rcx r15\n'
-    changed = substitute(original, location, """  je publish-conflict
-  imm rcx 2
+    # Pause at the successful rename's final close. The failure branch
+    # can report different OS errors without moving this observation.
+    close = ('  mov rcx r15\n  invoke iat:CloseHandle\n'
+             '  imm rax 1\n  jmp publish-done\n')
+    changed = substitute(original, close, """  imm rcx 2
   addr rdx reader-marker
   imm r8 1
   call win:write
   imm rcx 1500
   invoke iat:Sleep
-  mov rcx r15
-""")
+""" + close)
     source.write_bytes(changed.encode('ascii'))
     result = folder/'probe.exe'
     invoke([issuer, 'rebuild', '-o', result], folder, timeout=240)
