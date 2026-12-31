@@ -1,6 +1,24 @@
-# Compiler milestones
+# Work after Preview 44.1
 
-The [packet pipeline](changes.md) combines layout checks, distinct
+1. Check [matrix loop eligibility](backend.md#binary32-and-binary64-loops-on-x86-64)
+   under independent bindings, equivalent index expressions and submatrix
+   offsets. Compare arithmetic order and error sites as well as throughput.
+   Add a width only after its tail and overlap rules have an independent test.
+2. Separate call overhead from arithmetic in small record functions
+   ([#25](https://github.com/SakkijarvenPolkka/GyeolNative/issues/25))
+   and measure frame use ([#28](https://github.com/SakkijarvenPolkka/GyeolNative/issues/28)).
+   Preserve cross-host ABI, unwind and recursion behavior.
+3. Exercise [distinct integers](distinct.md) with runtime data. A checked
+   narrowing interface needs a specified failure mode. Track nominal
+   record layouts ([#31](https://github.com/SakkijarvenPolkka/GyeolNative/issues/31))
+   separately from the binary32 vector layout.
+4. Keep independent arithmetic and resource evidence for every verified
+   scope. Exercise unsupported cases explicitly. Look for shared CLI and
+   diagnostic code that both compiler bootstrap routes can compile.
+
+## Continuing checks
+
+The [packet pipeline](changes.md#preview-42--read-and-update-a-binary-packet) combines layout checks, distinct
 integer types, borrowed ranges and endian reads. Keep checking payload
 preservation, malformed counts and edits across inputs.
 Caching and worker count remain independent

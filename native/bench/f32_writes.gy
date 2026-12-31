@@ -1,0 +1,48 @@
+// End-to-end vector benchmark. Each run initializes the same vectors
+// and consumes every output word, including the tail.
+fn axpy(a:f32,x:vec[f32],y:mut vec[f32])->unit {
+    for i in 0..vec_len(x) {y[i]=a*x[i]+y[i];}
+}
+
+fn scaled(x:vec[f32],y:mut vec[f32])->unit {
+    for i in 0..vec_len(x) {y[i]=x[i]*to_f32(2.5);}
+}
+
+fn product(x:vec[f32],w:vec[f32],y:mut vec[f32])->unit {
+    for i in 0..vec_len(x) {y[i]=x[i]*w[i]+x[i];}
+}
+
+fn narrow(x:vec[f64],y:mut vec[f32])->unit {
+    for i in 0..vec_len(x) {y[i]=to_f32(x[i]);}
+}
+
+fn from_int(x:vec[i64],y:mut vec[f32])->unit {
+    for i in 0..vec_len(x) {y[i]=to_f32(x[i]);}
+}
+
+fn main(n:i64,rounds:i64,mode:i64)->unit {
+    assert(n>=0 && n<=1048576 && rounds>0 && mode>=0 && mode<5);
+    vec x:f32;
+    vec w:f32;
+    vec y:f32;
+    vec d:f64;
+    vec v:i64;
+    for i in 0..n {
+        let t=(i%37)-18;
+        vec_push(x,to_f32(t));
+        vec_push(w,to_f32(i%11));
+        vec_push(y,to_f32(1));
+        vec_push(d,to_f64(t)/3.0);
+        vec_push(v,t);
+    }
+    for k in 0..rounds {
+        if mode==0 {axpy(to_f32(0.25),x,y);}
+        if mode==1 {scaled(x,y);}
+        if mode==2 {product(x,w,y);}
+        if mode==3 {narrow(d,y);}
+        if mode==4 {from_int(v,y);}
+    }
+    var digest=0;
+    for i in 0..vec_len(y) {digest=digest*31+f32_bits(y[i]);}
+    print(digest);
+}

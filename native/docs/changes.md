@@ -1,3 +1,65 @@
+# Preview 44.1 · Checked binary32 vector writes
+
+A direct replacement of an element in a hosted `vec[f32]` now reaches
+the numeric loop scheduler. The following update uses a four-byte stride.
+
+~~~gy
+fn axpy(a:f32,x:vec[f32],y:mut vec[f32])->unit {
+    for i in 0..vec_len(x) { y[i]=a*x[i]+y[i]; }
+}
+~~~
+
+The [interval pass](backend.md#binary32-and-binary64-loops-on-x86-64)
+can group four independent elements. It keeps the original multiply
+and add separate. Offsets, bounds and forward dependencies are checked
+before the first group. An invalid range goes through the checked loop
+with its original diagnostic positions. A reduction such as a dot
+product keeps scalar order. The eight-column matrix optimization still
+requires `i64` or `f64`.
+
+When a narrowing result stays in an XMM register, the compiler clears
+the destination before conversion. A literal conversion in an eligible
+loop executes in the preheader. Decimal literals still have type `f64`.
+Use `f32_from_bits` when a specific binary32 encoding matters.
+See [the cross-profile checks](../tests/f32_stores.py).
+
+## Reproduce the vector comparison
+
+With the matching tools overlay in `native`, choose an unused report path.
+
+~~~sh
+python3 -I -B -S bench/f32_writes.py --baseline /path/to/44/gyeol-linux-x64 --earlier /path/to/43/gyeol-linux-x64 --out build/paired.json
+~~~
+
+~~~powershell
+python -I -B -S bench/f32_writes.py --baseline C:\p44\native\build\gyeol.exe --earlier C:\p43\native\build\gyeol.exe --out build\paired.json
+~~~
+
+The [driver](../bench/f32_writes.py) alternates execution order, checks
+the digest of every output and records individual wall times. The table
+shows median milliseconds for 12 process launches per binary after one
+warmup on one Windows x64 laptop. Each vector run initializes the same
+five buffers, performs 200 passes over 100,000 elements, then hashes the
+output. Startup and initialization are included. Other work on the host
+can affect these numbers.
+
+| Operation | Preview 44 | Preview 44.1 |
+| --- | ---: | ---: |
+| `y[i]=a*x[i]+y[i]` | 78.3 | 33.4 |
+| `y[i]=x[i]*to_f32(2.5)` | 71.1 | 31.3 |
+| `y[i]=x[i]*w[i]+x[i]` | 98.8 | 54.5 |
+| Narrow from `f64` | 58.2 | 49.4 |
+| Convert from `i64` | 51.4 | 42.4 |
+
+The separate `f64` control ran four 192 × 192 × 192 products per launch
+in i-j-k order. Preview 43 took 68.4 ms, Preview 44 took 29.4 ms and
+Preview 44.1 took 29.3 ms. The last two executables were byte-identical.
+This measurement covers one source form and does not compare against C++.
+
+`explain S202` lists `f32`, and the guide includes `array_sum` on
+`f32` arrays. For protected outputs, use [the S503 guide](parallel.md#why-an-output-was-refused).
+[Rebuild from Preview 44](selfhost.md#preview-44-to-441).
+
 # Preview 44 · Single precision, matrix loops, distinct integers and output diagnostics
 
 ## Store and compute with f32

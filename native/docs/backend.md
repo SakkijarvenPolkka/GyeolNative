@@ -242,7 +242,7 @@ a word-sized home. Live values across an eligible call have stack space.
 The emitter saves and restores the pinned registers at the call and
 commits modified bindings when the loop exits.
 
-For an `i64` or `f64` vector loop the [interval pass](../src/loop_affine.gy)
+For an `i64`, `f32` or `f64` vector loop the [interval pass](../src/loop_affine.gy)
 recognizes an invariant offset plus a unit or scaled counter. It runs
 after the zero-trip test. An unsigned end check and a wrap check cover
 unit strides. For another stride the pass computes the first index
@@ -280,10 +280,10 @@ The original inner schedule also remains available in the scalar tail.
 The [column tests](../tests/vec_column_loops.py) compare both targets
 and exercise the generated program on the host.
 
-Both passes use eight-byte elements. A packed binary32 vector or array
-keeps its four-byte stride on the checked path. A record projection
-still reads a field from a record with word-sized slots. Only binary64
-operations can request paired arithmetic.
+The column pass requires eight-byte elements. The interval pass also
+accepts binary32 vectors and scales offsets and strides by four bytes.
+Fixed binary32 arrays keep the checked four-byte path. Record fields
+still occupy word-sized slots.
 
 The [bit comparison](../tests/matrix_bits.py) examines six products and
 both target formats. It checks the two original inner loops and requires
@@ -296,11 +296,21 @@ supply the two-loop matrix compiler for a direct code comparison.
 python3 -I -B -S tests/matrix_bits.py "$p43" --previous "$previous"
 ~~~
 
-An independent unit-stride f64 expression ending in a single vector
-store can use SSE2 pairs. A pointer comparison excludes a store feeding
-the next lane's load. Pairs execute in order. The checked scalar loop
-handles the residual element. Reductions always keep the scalar order,
-including when two contiguous inputs have valid intervals.
+A pointwise unit-stride expression ending in a single vector store
+can use four binary32 lanes or two binary64 lanes. Every memory
+access must have the same width. A store feeding a later load within
+the group prevents grouping. For singles, forward distances of 4, 8
+and 12 bytes all require the scalar loop. Equal addresses are safe
+because all reads of a group precede its store. Groups execute in
+order. The checked loop handles the remaining elements. Reductions
+always keep scalar order, including for contiguous inputs.
+
+A conversion of an integer or binary64 literal to binary32 can run
+once before the backedge. The allocator keeps that result live across
+all iterations. Narrowing into an XMM home clears the upper bits first.
+When the input shares that home, a scratch register preserves the input
+until conversion. The [vector tests](../tests/f32_stores.py) compare
+checked and scheduled execution, including overlap and failing offsets.
 
 For `x = x * gain + bias;`, preserve multiplication followed by addition
 and the operand order of both. Rounding still occurs twice. Constant

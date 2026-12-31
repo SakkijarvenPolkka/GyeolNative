@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.44-dev · GPT
+# 결 / Gyeol 0.2.0-preview.44.1-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -70,7 +70,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - An unbound _ on the left of _ = expr evaluates the value once and discards it. All effects and traps remain. A declared _ still names its binding.
 - Use the 0x prefix for hexadecimal integers. The same signed i64 limits apply as for decimal integers. Exponents, floating literals and command line arguments stay decimal.
 - File-scope const accepts a signed i64, f64, character or a table of integer and character literals. const T = [42,-1]; stores i64 values. const LUT: []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward references and local shadowing are allowed.
-- Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64 or f64 arrays. A field store first checks its target. Recheck the target if the right side may move or remove it. A stable index or key can reuse one check or probe within a statement.
+- Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64, f32 or f64 arrays. A field store first checks its target. Recheck the target if the right side may move or remove it. A stable index or key can reuse one check or probe within a statement.
 - The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.
 - Single quotes denote one Unicode scalar as i64. Character escapes include \', \", \\, \n, \r, \t and \0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.
 - Use @tailrec before fn for checked direct self calls. Return i64 or bool. Parameters can be i64, bool, str, []u8, vec[T], map[K,T] or builder. On a self call, forward each shared borrow in its original position by name. Include a base return. Every self call must return directly (S340). Arguments evaluate once from left to right before simultaneous rebinding. This does not guarantee termination. Other recursion retains the stack guard.

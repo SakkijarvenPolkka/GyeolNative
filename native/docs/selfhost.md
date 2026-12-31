@@ -216,6 +216,16 @@ with the self-compiled Gyeol seed. A change in accepted source or host input syn
 an explicit intermediate compiler. Publish the intermediates separately
 and verify both host results before publishing the new release.
 
+### Preview 44 to 44.1
+
+Verify the [Preview 44 platform archive](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev)
+for your host. Use its extracted `native` directory as `old` and run the
+[two native sequences](#preview-38-to-39) from the Preview 44.1 source
+tree. For release verification, repeat both routes for four generations
+and check every generation against the first. Compare the optimized
+compiler from the seed route with the direct build. The two hosts must
+produce the same pair of compilers, pair of seeds and Windows history tool.
+
 ### Preview 43 to 44
 
 Download the [Preview 43 platform archive](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.43-dev)
