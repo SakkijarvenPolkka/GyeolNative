@@ -72,8 +72,15 @@ with TemporaryDirectory(prefix='refuse-', dir=root/'build') as tmp:
     invoke([compiler, 'build', 'main.gy', '-o', 'first.exe', '--target', host,
             '--incremental', 'build.gic'], work)
     os.link(work/'build.gic', work/'cache-alias.exe')
-    refused('old.exe', 'destination_exists', native=(80, 183) if windows else (17,),
-            expected_stage='commit_output')
+    # The default occupied-name response is a stable CLI protocol.
+    before = snapshot(work)
+    occupied = invoke([compiler, 'build', 'main.gy', '-o', old.name, '--target', host], work, 1)
+    newline = b'\r\n' if windows else b'\n'
+    assert not occupied.stderr and occupied.stdout == b'{"ok":false,"code":"S503"}' + newline
+    assert before == snapshot(work)
+    checks += 1
+    # Other OS failures still carry the stage and native code without a flag.
+    refused('missing/app.exe', 'parent_not_found', native=(3,) if windows else (2,))
     try:
         ro.chmod(0o444)
         for switch in ('--force', '--overwrite'):

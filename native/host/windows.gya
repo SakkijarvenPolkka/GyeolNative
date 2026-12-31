@@ -286,6 +286,7 @@ label job-options
   jne cli:report
   # On success RDX counts the consumed final w field (zero or one).
   putrip rdx output-overwrite
+  putrip rdx output-request
   sub rsi rdx
   # Remove the normalized job limit before computing the incremental key.
   cmpi rsi 3
@@ -3304,7 +3305,17 @@ label io
   imm rax 1
   jmp finish
 label output
+  # Plain exclusive collisions keep the original short CLI record.
   getrip rdx output-reason
+  getrip rax output-request
+  test rax
+  jne output:details
+  addr rcx deny:exists
+  cmp rdx rcx
+  jne output:details
+  addr rcx output:occupied
+  jmp output:print
+label output:details
   getrip r8 output-error
   addr rcx @580
   test r8
@@ -11157,6 +11168,8 @@ bss output-inode 392
 bss output-reason 400
 bss output-error 408
 bss output-stage 416
+# Explicit consent survives the transition to exclusive creation for a fresh name.
+bss output-request 424
 entry entry internal-fault
 gate 1 gate:peek
 gate 2 gate:pattern

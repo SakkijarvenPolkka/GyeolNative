@@ -71,6 +71,7 @@ label cli-more
   jne cli:report
   # On success RDX counts the consumed final w field (zero or one).
   putrip rdx output-overwrite
+  putrip rdx output-request
   sub rsi rdx
   st rsi rsp 32
   # Remove the normalized job limit before computing the incremental key.
@@ -5802,6 +5803,18 @@ label io
   syscall
   int3
 label exists
+  # Plain exclusive collisions keep the original short CLI record.
+  getrip rax output-request
+  test rax
+  jne output:details
+  getrip rax output-reason
+  addr rcx deny:exists
+  cmp rax rcx
+  jne output:details
+  addr rcx output:occupied
+  call output:part
+  jmp output:exit
+label output:details
   addr rcx @1461
   call output:part
   getrip rcx output-reason
@@ -5825,6 +5838,7 @@ label output:end-json
   imm rdx 2
   imm r8 1
   call write
+label output:exit
   imm rdi 1
   imm rax 60
   syscall
@@ -10968,6 +10982,8 @@ virtual output-inode 36700528
 virtual output-reason 36700536
 virtual output-error 36700544
 virtual output-stage 36700552
+# Explicit consent survives the transition to exclusive creation for a fresh name.
+virtual output-request 36700560
 virtual size 36700176
 virtual workspace 36700184
 virtual library-size 36700192

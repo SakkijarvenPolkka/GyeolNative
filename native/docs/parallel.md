@@ -68,8 +68,12 @@ The writer checks an existing destination's identity when reading inputs and aga
 ### Why an output was refused
 
 On failure, read `code` first. An invalid option combination or invalid
-CLI output form can stop at `S500`. After a valid request reaches the
-writer, `S503` reports the first refusal in `outputReason` with a
+CLI output form can stop at `S500`. When a file already exists and
+replacement was not requested, the compiler keeps the compact
+`{"ok":false,"code":"S503"}` response for compatibility. Use a new path.
+With `--force` or `--overwrite`, even a concurrent creation after
+the initial check reports a detailed refusal. In detailed records,
+`S503` reports the first refusal in `outputReason` with a
 human-readable `message`. Use the code for automation. A failed OS
 operation also supplies its positive `win32` or `errno` value when
 available. In that case, `outputStage` identifies the operation.

@@ -64,6 +64,7 @@ For example, a destination that aliases an input reports `S503` and
 `outputReason` set to `input_alias`. The `message` explains the refusal.
 A failed OS operation can also include `outputStage` and its `win32`
 or `errno` code. An OS code may cover more than one underlying cause.
+Without a replacement flag, an occupied name keeps its original compact response.
 See the [reason table](parallel.md#why-an-output-was-refused) and
 [replacement checks](../tests/cli_output_reasons.py).
 
