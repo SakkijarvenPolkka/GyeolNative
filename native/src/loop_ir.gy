@@ -156,10 +156,10 @@ fn loop_view(q:IRInst,use:IRInfo,begin:i64,active:i64)->bool {
     if q.right <= begin || ir_value_info(q.right).ty != IR_I64 { return false; }
     if q.op == IR_LD { return true; }
     if q.op != IR_ST || q.data <= begin { return false; }
-    if loop_array(q.ty) { return ir_value_info(q.data).ty == element_type(q.ty); }
-    if q.ty == IR_VEC_F64 { return ir_value_info(q.data).ty == K_F64; }
-    if q.ty == K_VEC { return ir_value_info(q.data).ty == IR_I64; }
-    return q.ty == K_MUT_BYTES && ir_value_info(q.data).ty == IR_I64;
+    // A replacement takes exactly the value domain of a load, including
+    // packed singles. Read-only byte views never admit a store.
+    if !loop_array(q.ty) && !vec_access(q.ty) && q.ty != K_MUT_BYTES { return false; }
+    return ir_value_info(q.data).ty == ir_result_type(IR_LD,q.ty,2);
 }
 
 fn arm_start(i:i64,dir:i64)->i64 {

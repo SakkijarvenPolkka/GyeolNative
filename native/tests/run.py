@@ -57,7 +57,7 @@ def main():
         'distinct','distinct_edges','distinct_usage','static_assert','static_assert_oracle',
         'distinct_assertions','domain_boundaries','layout_constants_cli',
         'typed_layout','typed_layout_boundaries','layout_error_context','os_layout','language16','scalar_arrays','floats',
-        'f32_scalar','f32_storage','f32_loops','f32_abi','f32_timing',
+        'f32_scalar','f32_storage','f32_stores','f32_loops','f32_abi','f32_timing',
         'f64_scalar_codegen','f64_equivalence','f64_rounding_oracle','xmm_loop_residency','f64_scans','practical','ir','loops','state_layout','arena_capacity_g03','branch_links_g03',
         'integer_instructions','integer_instruction_review','integer_instruction_diagnostics','integer_oracle',
         'endian','endian_views','packet',
