@@ -128,11 +128,11 @@ def layout(text):
     array_base=fields['K_RECORD_ARRAY_TAG']+(fields['N_STRUCTS']<<fields['K_RECORD_ARRAY_SHIFT'])
     array_mask=fields['K_SCALAR_ARRAY_MASK']
     if array_mask!=4095 or any(fields['K_'+name+'_ARRAY']!=array_base+i*(array_mask+1)
-                               for i,name in enumerate(('BOOL','FLOAT','STR'))):
+                               for i,name in enumerate(('BOOL','FLOAT','STR','F32'))):
         raise ValueError('overlapping scalar or record array tags')
     if fields['K_EXTRA_WORDS']!=EXTRA_WORDS or fields['N_SUGGESTIONS']<fields['N_FUNCTIONS']+fields['N_STRUCTS']:
         raise ValueError('invalid paged storage or diagnostic capacity')
-    if (fields['K_F64']!=4095 or fields['N_DECIMAL_WORK']!=2 or
+    if (fields['K_F32']!=4094 or fields['K_F64']!=4095 or fields['N_DECIMAL_WORK']!=2 or
         fields['W_DECIMAL_WORK']<125):
         raise ValueError('invalid decimal scratch')
     if (fields['K_TEXT_CURSOR_OFFSET']!=524288+144 or fields['K_OWNER_CURSOR_OFFSET']!=524288+232 or

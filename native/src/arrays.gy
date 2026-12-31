@@ -1,10 +1,15 @@
 // Fixed arrays share checked indexing and a length word across scalar types.
 // Unlike a by-value array, a borrowed view never carries a static count.
-// Each scalar takes one word. Adjacent groups differ only in permission.
+// Keep the original view tags. Binary32 views have a four-byte stride.
 const READ_WORDS = 4130;
 const WRITE_WORDS = 4134;
 const WRITE_TEXT_VIEW = 4136;
-fn word_view(ty:i64)->bool { return ty >= READ_WORDS && ty < WRITE_WORDS+4; }
+const READ_F32 = 4138;
+const WRITE_F32 = 4139;
+fn word_view(ty:i64)->bool { return ty >= READ_WORDS && ty <= WRITE_F32; }
+fn mutable_view(ty:i64)->bool {
+    return ty == K_MUT_BYTES || (ty >= WRITE_WORDS && ty < READ_F32) || ty == WRITE_F32;
+}
 fn borrowed_view(ty:i64)->bool { return byte_slice(ty) || word_view(ty); }
 fn reject_view_result(site:i64,ty:i64)->i64 {
     if byte_slice(ty) { return syntax_help(334,site,673); }
@@ -12,6 +17,10 @@ fn reject_view_result(site:i64,ty:i64)->i64 {
 }
 
 fn word_view_type(element:i64,write:bool)->i64 {
+    if element == K_F32 {
+        if write { return WRITE_F32; }
+        return READ_F32;
+    }
     var base:i64 = READ_WORDS;
     if write { base = WRITE_WORDS; }
     if element == K_F64 { return base+3; }
@@ -64,10 +73,11 @@ fn array_type() -> i64 {
     if kind() == 91 { return fail_at(202,at); }
     let element:i64 = type_name();
     if element < 0 { return element; }
-    if !scalar_type(element) && !is_record(element) { return fail_at(202,at); }
+    if !scalar_type(element) && !is_record(element) && !is_distinct(element) { return fail_at(202,at); }
     let length:i64 = here()+1;
     let n:i64 = repeat_count();
     if n < 0 { return n; }
+    if is_distinct(element) && !named_lanes(element,n) { return fail_at(202,at); }
     return array_shape(element,n,length);
 }
 
@@ -113,15 +123,15 @@ fn index_guard(text:bool)->i64 {
     return x64_branch(2);
 }
 
-fn index_read(text:bool)->i64 {
-    if text {
+fn index_read(ty:i64)->i64 {
+    if ty == 3 {
         _ = x64_address(KEY_ld32,11,0,0,true);
         _ = x64_rr(1,0,11);
         _ = x64_alu(-1,10,4);
         _ = x64_rr(1,0,10);
         return x64_address(KEY_ld32,0,0,8,true);
     }
-    return x64_indexed(KEY_ld,0,0,10,8);
+    return x64_indexed(scalar_load(element_type(ty)),0,0,10,8);
 }
 
 fn bounds_unless(cond:i64,site:i64)->i64 {
@@ -173,7 +183,7 @@ fn word_subview(ty:i64,start:i64,bracket:i64)->i64 {
         _ = x64_address(KEY_lea,1,1,8,true);
     }
     _ = x64_rr(41,8,2);
-    _ = x64_scaled(KEY_lea,1,1,2,0,0,3);
+    _ = x64_scaled(KEY_lea,1,1,2,0,0,x64_scale(scalar_load(element_type(ty))));
     _ = x64_frame(frame);
     _ = x64_address(KEY_st,8,11,0,true);
     _ = x64_address(KEY_st,1,11,K_VIEW_DATA,true);
@@ -185,7 +195,7 @@ fn word_subview(ty:i64,start:i64,bracket:i64)->i64 {
 // registers, allocation checkpoint and service as byte_slice(v,lo,hi).
 fn subview(ty:i64,start:i64,bracket:i64,level:i64,temporary:bool)->i64 {
     if get(C_SYSTEM_TARGET) != 0 { return fail_at(362,bracket); }
-    if !array_kind(ty) && !borrowed_view(ty) { return mismatch(bracket,-1,ty); }
+    if lane_array(ty) || (!array_kind(ty) && !borrowed_view(ty)) { return mismatch(bracket,-1,ty); }
     _ = save_temp(level+1);
     if kind() == 93 {
         _ = move_word(0,temp_place(level),false);
@@ -207,9 +217,9 @@ fn subview(ty:i64,start:i64,bracket:i64,level:i64,temporary:bool)->i64 {
     return word_subview(ty,start,bracket);
 }
 
-fn postfix(level: i64) -> i64 {
+fn postfix(level:i64,expected:i64)->i64 {
     let start:i64 = here();
-    var ty:i64 = atom(level);
+    var ty:i64 = atom(level,expected);
     if ty < 0 || ir_capture() { return ty; }
     if kind() == 46 { return member(ty); }
     while take(91) {
@@ -246,7 +256,7 @@ fn indexed_value(ty:i64,start:i64,bracket:i64,level:i64,base:i64,temporary:bool)
     }
     if bracket == start+1 && edit_matches(start,start+2,93) { _ = edit_mark(); }
     if borrowed_view(ty) {
-        var load:i64 = KEY_ld;
+        var load:i64 = scalar_load(element_type(ty));
         if byte_slice(ty) {
             if get(C_IMAGE_LAYOUT) != 2 { return -591; }
             _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket);
@@ -267,6 +277,6 @@ fn indexed_value(ty:i64,start:i64,bracket:i64,level:i64,base:i64,temporary:bool)
     // Unsigned comparison rejects negative indices and i >= N before
     // scaling, pointer addition or an element load. Empty arrays always fail.
     _ = checked_index(0,10,bracket);
-    _ = index_read(false);
+    _ = index_read(ty);
     return element_type(ty);
 }

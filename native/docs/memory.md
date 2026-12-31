@@ -60,10 +60,11 @@ Omit either endpoint to use zero or the parent length. The expression
 `a[1..][..2]` selects elements 1 and 2. A range may be empty even at the
 end. Negative, reversed or excessive bounds stop with R007.
 
-For fixed arrays of `i64`, `bool`, `str` or `f64`, slicing a `var` name
+For fixed arrays of `i64`, `bool`, `str`, `f32` or `f64`, slicing a `var` name
 creates a writable view. Parentheses around the name preserve permission.
 Other array values lend a read-only view.
 A view uses two activation words for the element count and data address.
+The element stride is four bytes for `f32` and eight for other scalars.
 It can be passed to a synchronous helper or sliced again. A read-only
 binding or parameter of type `[]i64` can accept `[]mut i64`. The reverse
 conversion fails. Write through a named writable view, even if the
@@ -160,7 +161,9 @@ and tests the starting address for the declared alignment before reading
 any field. Even `.tag` requires 16 bytes and an 8-byte aligned start here.
 Both failures use the existing R007 bounds trap at `layout`.
 
-Reads use little-endian order. The resulting `i64` preserves a signed
+Reads use little-endian order. A [distinct field](distinct.md#value-records-and-byte-layouts)
+returns its declared type and requires that same type for a store.
+A plain field produces an `i64`. The underlying word preserves a signed
 64-bit field or zero-extends a narrower unsigned field. Only the selected
 bytes are read. Using `byte_slice` selects another start within a larger
 buffer. An offset aligned within a parent is sufficient only if the parent
@@ -250,6 +253,15 @@ function can borrow it for one synchronous call. The matching parameter
 types are `vec[T]`, `map[K,T]` and `builder`. Add `mut` for permission to
 update. Pass the owner's name or a direct collection member such as
 `index.rows`. The caller retains ownership across a loan.
+
+`vec[f32]` grows in units of four-byte values. Length and capacity count
+elements. When the vector is full, each pair of elements occupies
+one whole word. The existing word allocator copies these values and
+adds one word containing the new element. The caller restores the
+four-byte element count before the next source operation. A record
+containing an `f32` still uses one word for that field.
+A scalar `f32` map value and an ordinary argument or result likewise use
+the low 32 bits of a word and clear the upper 32 bits.
 
 ~~~gy
 fn record(names:mut vec[str], ids:mut map[str,i64], out:mut builder, name:str)->unit {
@@ -395,7 +407,10 @@ checks that the final pages stay within signed x86-64 displacement reach.
 S407 and S408 report an unreachable literal or table. Available memory
 and the combined source size can limit an input earlier.
 
-By-value arrays hold at most 2,048 payload words. Larger integer tables
+By-value arrays hold at most 2,048 elements and 2,048 payload words.
+A fixed `[f32;N]` has a length word and `ceil(N/2)` payload words.
+The padding after an odd last element is inaccessible to a subscript.
+Larger integer tables
 support immutable bindings, indexing, length, summation and search.
 A packed constant supplies a read-only byte view, including when sliced.
 See [the BMP filter](../examples/bmp.gy) and [tests](../tests/binary.py).

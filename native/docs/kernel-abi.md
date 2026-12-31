@@ -235,6 +235,16 @@ input. Each bound has two integer literals. The header provides validation
 functions and a `GYEOL_DEBUG` wrapper. Calling the exported symbol from
 another binding bypasses those header checks.
 
+### Distinct names in kernel signatures
+
+A Gyeol caller must match the declared [integer identities](distinct.md#hosted-x64-kernels).
+For example, replace `byte_len:usize` by `byte_len:Count` after declaring
+`distinct Count=i64;`. A named status can replace `i32` independently.
+The public header still uses `size_t` and the original status type.
+Register vectors preserve the checked packed or expanded form.
+Names affect Gyeol call checking and inspection. The same physical
+signature and contract produce the same exported leaf and header.
+
 ## Ordinary integer expressions
 
 See [affine](../examples/affine.gy) and [signed offset](../examples/signed_offset.gy).

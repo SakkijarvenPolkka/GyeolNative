@@ -173,7 +173,7 @@ fn weight_bindings(header:LoopHeader)->i64 {
                 // Lexical retirement may reuse a slot with another type.
                 // Keep mixed homes in the bit-preserving word bank.
                 let tag:i64 = alloc_slot(ins.data)+4;
-                if ins.ty != K_F64 { _ = put(tag,-1); }
+                if !real_type(ins.ty) { _ = put(tag,-1); }
                 else { if get(tag) == 0 { _ = put(tag,-2); } }
             }
         }
@@ -282,7 +282,7 @@ fn assign_value(id:i64,v:IRValue,loop:bool,allow:i64)->i64 {
     if loop && v.last > v.born { end = v.last; }
     let span:LiveSpan = LiveSpan(v.born,end,v.weight,ir_value(id)+IR_VALUE_PLACE);
     var r:i64 = -1;
-    if v.ty == K_F64 {
+    if real_type(v.ty) {
         // Crossing any real call requires a frame home on both hosts.
         if v.last > v.born && get(ir_batch(v.last-1)+IR_BATCH_CALLS) > get(ir_batch(v.born)+IR_BATCH_CALLS) { return 0; }
         r = alloc_pick(xmm_file(),scalar_xmm_mask(),span);
@@ -392,14 +392,14 @@ fn scan_values(first:i64,last:i64,policy:RegisterPolicy)->i64 {
 
 fn scheduled_result(op:i64)->bool {
     return ir_arithmetic(op) || ir_compare(op) || op == IR_NOT || op == IR_LD || op == IR_LENGTH ||
-           op == IR_CALL || op == IR_SQRT || op == IR_TO_F64 || op == IR_TO_I64 || op == IR_BITS || op == IR_FROMBITS;
+           op == IR_CALL || op == IR_SQRT || op == IR_TO_I64 || op == IR_BITS || real_constructor(op);
 }
 
 // XMM0 can carry a computed operand straight to its next instruction.
 // Only unmaterialized reads and literals may lie in between. No branch,
 // join, call, conversion, reload or other emitter is allowed to intervene.
 fn immediate_real(id:i64,last:i64)->bool {
-    if last <= id || ir_node(last).ty != K_F64 { return false; }
+    if last <= id || !real_type(ir_node(last).ty) { return false; }
     var i:i64 = id+1;
     while i < last {
         let op:i64 = ir_node(i).op;
@@ -416,7 +416,7 @@ fn coalesce_real(last:i64,dst:i64)->i64 {
     var i:i64 = last;
     while i > 1 {
         let q:IRInst = ir_node(i);
-        if q.ty != K_F64 || (!f64_op(q.op) && q.op != IR_NEG && q.op != IR_SQRT) { return 0; }
+        if !real_type(q.ty) || (!f64_op(q.op) && q.op != IR_NEG && q.op != IR_SQRT) { return 0; }
         if q.right != 0 && ir_place(q.right) == dst { return 0; }
         let left:i64 = q.left;
         if left <= 0 || ir_place(left) != 0 || ir_info(left).uses != 1 || !immediate_real(left,i) { return 0; }
@@ -476,7 +476,7 @@ fn allocate_loop(header:LoopHeader)->bool {
                     let consumer:IRInst = ir_node(i+1);
                     // A sole, adjacent branch can consume the flags directly.
                     if (consumer.op == IR_TEST || consumer.op == IR_BR) && (ir_compare(q.op) || q.op == IR_NOT) &&
-                       (q.ty != K_F64 || q.op >= IR_LT) {
+                       (!real_type(q.ty) || q.op >= IR_LT) {
                         _ = ir_assign(i,LOOP_FLAGS);
                     }
                     if (consumer.op == IR_BIND || consumer.op == IR_STORE) && consumer.left == i {
@@ -487,12 +487,20 @@ fn allocate_loop(header:LoopHeader)->bool {
                 }
             }
             var weight:i64 = use.uses;
-            if ir_place(i) == 0 && use.uses == 1 && use.last <= end && ir_result_type(q.op,q.ty,2) == K_F64 &&
+            if ir_place(i) == 0 && use.uses == 1 && use.last <= end && real_type(ir_node_result(q)) &&
                immediate_real(i,use.last) {
-                // Prefer the expiring left register on a chain. A right
-                // operand can use XMM0 without evicting another interval.
+                // Prefer the expiring left register on a chain. Forward
+                // a right operand in XMM0 unless the operation itself
+                // still needs that register as its second input. In
+                // that case a free register avoids two MOVAPDs. Weight
+                // zero still permits the scratch path under pressure.
                 weight = 0;
-                if ir_node(use.last).right == i { _ = ir_assign(i,IR_XMM); }
+                // Narrowing and widening results can reuse an expiring
+                // register. Avoid XMM0 when the producer still reads it.
+                if ir_node(use.last).right == i && ir_node_result(q) != K_F32 && q.ty != K_F32 &&
+                   !(q.ty == K_F64 && f64_op(q.op) && ir_place(q.right) == IR_XMM) {
+                    _ = ir_assign(i,IR_XMM);
+                }
             }
             _ = put(ir_value(i)+IR_VALUE_BORN,birth);
             _ = put(ir_value(i)+IR_VALUE_LAST,death);

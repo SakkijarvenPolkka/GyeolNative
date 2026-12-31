@@ -1,3 +1,75 @@
+# Preview 44 · Single precision, matrix loops, distinct integers and output diagnostics
+
+## Store and compute with f32
+
+On Windows and Linux x86-64, use `to_f32` for an explicit conversion.
+Arithmetic on two f32 values rounds at binary32 precision. The following
+program prints 42. Save it as `answer44.gy` in the extracted `native`
+directory and build it with a new output name.
+
+~~~gy
+fn main()->i64 {
+    vec samples:f32;
+    vec_push(samples, to_f32(10));
+    vec_push(samples, to_f32(11));
+    let total = samples[0] + samples[1];
+    return trunc_i64(total * to_f32(2));
+}
+~~~
+
+~~~sh
+./build/gyeol-linux-x64 build answer44.gy -o build/answer44
+./build/answer44
+~~~
+
+~~~powershell
+.\build\gyeol.exe build answer44.gy -o build\answer44.exe
+.\build\answer44.exe
+~~~
+
+Fixed arrays and vectors store each element in four bytes.
+Ordinary record slots still occupy a word. Use `f32_bits` and
+`f32_from_bits` for the bit representation and `to_f64` for widening.
+See the [memory rules](memory.md) and [floating-point tests](../tests/f32_scalar.py).
+
+## Process independent matrix columns together
+
+For eligible nested loops over owning `vec[i64]` or `vec[f64]` inputs,
+the [x86-64 backend](backend.md#binary32-and-binary64-loops-on-x86-64)
+can accumulate eight adjacent output columns at once. Each output keeps
+its original order of multiplication and addition. The checked path
+handles the final partial group and any range or overlap that cannot
+use the grouped path. The packed f32 layout uses its own four-byte
+stride. [Matrix tests](../tests/matrix_bits.py) compare the output
+words for different loop orders and build profiles.
+
+## Keep distinct names at the type boundary
+
+Two identifiers can share a storage width and still denote different
+types. [Value records and byte layouts](distinct.md#value-records-and-byte-layouts)
+now preserve field identities, including names declared in a later
+input file. The four [freestanding targets](distinct.md#freestanding-code)
+accept named integer words for parameters, locals and results. Passing
+whole records by value there remains unsupported.
+
+The [hosted x64 kernel examples](distinct.md#hosted-x64-kernels) show
+which named lanes, packed words, lengths and result codes each profile
+accepts. The existing machine representation, caller ABI, register
+limits and proof domains still apply.
+
+## Understand rejected outputs
+
+`--force` and `--overwrite` still protect the source, compiler and cache.
+For example, a destination that aliases an input reports `S503` and
+`outputReason` set to `input_alias`. The `message` explains the refusal.
+A failed OS operation can also include `outputStage` and its `win32`
+or `errno` code. An OS code may cover more than one underlying cause.
+Without a replacement flag, an occupied name keeps its original compact response.
+See the [reason table](parallel.md#why-an-output-was-refused) and
+[replacement checks](../tests/cli_output_reasons.py).
+
+[Rebuild from Preview 43](selfhost.md#preview-43-to-44).
+
 # Preview 43 · Scalar contracts, vector loops and CLI outputs
 
 ## Reuse the original scalar formula

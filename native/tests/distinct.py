@@ -153,7 +153,6 @@ def check_errors():
         ('fn main()->unit{vec v:Port;}', 'S334'),
         ('fn main()->unit{let a=[Port(2)];}', 'S305'),
         ('fn main()->unit{let a:[Port;1]=[1];}', 'S202'),
-        ('struct R{p:Port}'+end, 'S328'),
         ('@extern("libc.so.6","foo") fn foo(n:Sector)->i64;'+end, 'S363'),
         ('@callback fn cb(n:Sector)->unit{}'+end, 'S363'),
         ('distinct Unchecked = Sector;'+end, 'S202'),
@@ -164,6 +163,7 @@ def check_errors():
         ('const Port=1;'+end, 'S335'),
     ):
         compile_one(decl+body, 'build', code)
+    compile_one(decl+'struct R{p:Port}'+end, 'build')
     names = ''.join(f'distinct N{i}=i64;' for i in range(128))
     compile_one(names+end, 'check')
     compile_one(names+'struct Extra{x:i64}'+end, 'build', 'S328')

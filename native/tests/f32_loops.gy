@@ -1,0 +1,110 @@
+// Exercise ordinary scalar calls, mixed XMM lifetimes and packed arrays.
+struct Row { count:i64, x:f32, y:f64 }
+
+fn choose(i:i64,x:f32,y:f32,t:f64,a:f32,b:i64,c:f32)->f32 {
+    if (i&1)==0 {return a*x+c;}
+    return to_f32(t+to_f64(b))*y-c;
+}
+
+fn mixed(n:i64,x:f32,y:f32)->unit {
+    var a=x;
+    var b=y;
+    var d=0.5;
+    var m=0;
+    var flags=0;
+    var s=f32_from_bits(0x80000000);
+    for i in 0..n {
+        let was=a;
+        let z=to_f32(d);
+        a=choose(i,b,z,d,a,i,y);
+        d=d+to_f64(z);
+        b=was-b;
+        if !(was<b) {flags=flags+1;}
+        if was>=b {flags=flags+2;}
+        if !(was==b) {flags=flags+4;}
+        if was!=b {flags=flags+8;}
+        if was<=b {flags=flags+16;}
+        if was>b {flags=flags+32;}
+        let bits=f32_bits(a);
+        m=m^trunc_i64(b);
+        if a==a {m=m^bits;}
+        s=sqrt_f32(s);
+    }
+    print(f32_bits(a));
+    print(f32_bits(b));
+    print(f64_bits(d));
+    print(m);
+    print(flags);
+    print(f32_bits(s));
+}
+
+fn packed(n:i64,x:f32,y:f32)->unit {
+    var a=[x;23];
+    let b=[y;23];
+    for i in 0..n {a[i]=a[i]*b[i]+to_f32(i);}
+    for i in 1..n {a[i]=a[i]-a[i-1];}
+    for i in 0..23 {print(f32_bits(a[i]));}
+}
+
+fn dot(v:vec[f32],w:vec[f32],k:i64)->f32 {
+    var acc=to_f32(0);
+    for i in 0..vec_len(v) {acc=acc+v[i]*w[k+i];}
+    return acc;
+}
+
+fn through_record(v:vec[Row])->f32 {
+    var acc=to_f32(0);
+    for i in 0..vec_len(v) {acc=acc+v[i].x*to_f32(v[i].y);}
+    return acc;
+}
+
+fn pressure(n:i64,x:f32,y:f32)->unit {
+    var a=x;
+    var b=y;
+    var c=to_f32(1);
+    var d=to_f32(-1);
+    var e=to_f64(x);
+    var f=to_f64(y);
+    var g=x;
+    var h=y;
+    var k=0;
+    while k<n {
+        let u=(a+b)*(c-d);
+        let v=(d+g)*(c-h);
+        let w=(b+c)*(d-a);
+        let t=(b+g)*(h-a);
+        a=(g-c)/(b+h);
+        b=choose(k,a,b,e,d,k,c);
+        c=d-sqrt_f32(c);
+        d=(u+v)-(w+t);
+        e=to_f64(d)+f;
+        f=e-f;
+        g=f32_from_bits(f32_bits(g)^(-2147483648));
+        h=to_f32(f)+g;
+        k=k+1;
+    }
+    print(f32_bits(a));
+    print(f32_bits(b));
+    print(f32_bits(c));
+    print(f32_bits(d));
+    print(f64_bits(e));
+    print(f64_bits(f));
+    print(f32_bits(g));
+    print(f32_bits(h));
+}
+
+fn main(n:i64,v:i64,w:i64)->unit {
+    let x=f32_from_bits(v);
+    let y=f32_from_bits(w);
+    mixed(n,x,y);
+    packed(n,x,y);
+    vec a:f32;
+    vec b:f32;
+    vec r:Row;
+    vec_push(b,to_f32(0));
+    for i in 0..n {vec_push(a,x);vec_push(b,y);}
+    for i in 0..n {vec_push(r,Row(i,x,to_f64(y)));}
+    print(f32_bits(dot(a,b,1)));
+    print(f32_bits(through_record(r)));
+    pressure(n,x,y);
+}

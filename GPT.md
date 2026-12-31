@@ -1,6 +1,6 @@
 > Run these commands from the native directory.
 
-# 결 / Gyeol 0.2.0-preview.43-dev · GPT
+# 결 / Gyeol 0.2.0-preview.44-dev · GPT
 
 Generated from [language.json](native/docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.
 
@@ -38,7 +38,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.
 - Ranges ascend and exclude the upper bound. Both bounds evaluate once. The induction variable is immutable. In an ordinary function without a contract, adding else if arms to a flat chain does not increase block depth. A final else is optional. In a standalone exhaustive scalar @spec, each decision counts toward the depth limit. Test conditions once in order until the first true one. Each arm has its own braced scope.
 - UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream. bytes_text(view) copies the exact view into a UTF-8 str, preserving embedded zeroes and rejecting malformed input with R013.
-- Arrays hold N values of one scalar or scalar-only nominal struct type and have value semantics. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
+- Fixed arrays have value semantics. Use one scalar or scalar-only record type, or a supported named lane vector. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
 - A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.
 - check-many and build-many only read explicitly listed files. A file can start with module M; then import N; declarations. Qualify imported calls as N.f(). Unnamed files share the entry namespace. Exactly one main there is the entry. Structs remain global. A qualified assert stays protected.
 - File APIs accept ordinary relative paths below the working directory, with / or backslash separators. Existing directories and leading dots are allowed. Reject absolute paths, empty components, parent traversal, device names, and links during lookup. read_file checks UTF-8. read_bytes returns raw mutable bytes. write_file_new and write_bytes_new never overwrite and return false on a name collision. Invalid paths raise R018 and failed operations R019. This is not an OS sandbox.
@@ -62,7 +62,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - xs[i] = v is supported on var arrays. Evaluate the index then the value exactly once, check unsigned bounds, and update the private snapshot. The ordering and R007 trap match array_replace. Parameters and let bindings remain immutable.
 - Write fn add(a:i64,b:i64)->i64{return a+b;}. Contracted functions have the same signature and block rules. Use kernel for an expression kernel, asm for instructions and machine for a checked byte sequence.
 - Use = for updates. For an index with effects, bind it first. In let k=f(); a[k]=a[k]+g(); the old value is read before calling g(). A failed read prevents the call. The final store checks the index again.
-- Declare vec v:T or map m:K,T inside a block. K is i64 or str. T can be i64, f64, bool, str, fixed array, scalar-only struct or Result. Byte views cannot be elements. Use vec v:str and map counts:str,i64 for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Parameters vec[T], map[K,T] and builder borrow a direct name or collection member until the call returns. Prefix a parameter type with mut to write. Multiple readers may share one owner. A writer must be its only borrower in the call. Arguments finish evaluating before callee borrows begin. Retrieved values are independent snapshots. In collectionRead, the name or member must denote a vec or map. Index a fixed-array result directly, as in m["key"][1]. Slicing a fixed-array result as in v[0][1..][0] requires scalar elements. For a writable vec of [i64;2], use v[0]=array_replace(v[0],1,42). Direct assignment to v[0][1] is invalid.
+- Declare vec v:T or map m:K,T inside a block. K is i64 or str. T can be i64, f64, f32, bool, str, fixed array, scalar-only struct or Result. Byte views cannot be elements. Use vec v:str and map counts:str,i64 for UTF-8 word counts. Keys compare exact bytes including embedded NUL. Parameters vec[T], map[K,T] and builder borrow a direct name or collection member until the call returns. Prefix a parameter type with mut to write. Multiple readers may share one owner. A writer must be its only borrower in the call. Arguments finish evaluating before callee borrows begin. Retrieved values are independent snapshots. In collectionRead, the name or member must denote a vec or map. Index a fixed-array result directly, as in m["key"][1]. Slicing a fixed-array result as in v[0][1..][0] requires scalar elements. For a writable vec of [i64;2], use v[0]=array_replace(v[0],1,42). Direct assignment to v[0][1] is invalid.
 - Ordinary hosted functions can return a private vec[T], map[K,T], owning record or direct collection member. A fresh collection result initializes a writable owner. Match the key and element types exactly. Owners cannot be copied or rebound. Borrowed parameters cannot escape.
 - Construct a record containing vec[T] or map[K,T] fields directly in a binding or return. Fields store five-word descriptors inline. Move each local once in its declaring block or in a returning constructor. Use var to mutate or lend a member for writing. Distinct members have independent loans. An owning record cannot use @offset or be a parameter, array element or collection element.
 - Use vec_push(v,x) to append. Read v[i] or m[k] and write v[i]=x or m[k]=x. For a missing-key default, write m[k]=map_get_or(m,k,0)+delta. The fallback is evaluated eagerly. Ordinary stores check after evaluating their operands. Out-of-range vector indices and empty pops trap R007. Missing map reads trap R024.
@@ -76,7 +76,10 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Use @tailrec before fn for checked direct self calls. Return i64 or bool. Parameters can be i64, bool, str, []u8, vec[T], map[K,T] or builder. On a self call, forward each shared borrow in its original position by name. Include a base return. Every self call must return directly (S340). Arguments evaluate once from left to right before simultaneous rebinding. This does not guarantee termination. Other recursion retains the stack guard.
 - f64 uses nearest-even binary64 with gradual underflow and IEEE operations + - * / and sqrt_f64. Use 2.0 or 2e0. No implicit integer conversion. Infinity or NaN can result from arithmetic, including division by zero. NaN compares unequal even to itself. All ordered comparisons involving NaN are false. Literal overflow gives S110.
 - to_f64 rounds a signed i64. trunc_i64 truncates towards zero, clamps overflows and returns 0 on NaN. f64_bits and f64_from_bits preserve all 64 bits. Arithmetic NaN payloads are unspecified. Use import real and print(real.text(x)) with stdlib/real.gy for output. main retains its i64 or unit result.
-- For fixed arrays, T is one scalar or scalar-only nominal struct and S is a scalar. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64 or f64. Only i64 supports remainder.
+- Hosted f32 uses IEEE binary32 with gradual underflow and nearest-even rounding after each + - * / or sqrt_f32. Preserve source order and signed zero. Negation flips the sign bit. NaN compares unequal to every value and all ordered comparisons with NaN are false. Arithmetic and numeric conversions can quiet NaNs and leave their payloads unspecified.
+- Use to_f32 on i64 or f64 and to_f64 on f32. Integer conversion rounds directly to the selected precision. Decimal literals remain f64, so to_f32(0.1) narrows a binary64 value. Mixed arithmetic and comparisons require explicit conversions. trunc_i64 has the same saturation and NaN rules at either width. f32_bits returns 0..4294967295 and f32_from_bits copies the low 32 bits. Use real.text(to_f64(x)) to display the widened value.
+- Ordinary hosted f32 parameters, returns, map values and record fields use a word with zero high bits. Fixed f32 arrays, their views and vec[f32] have a four-byte payload stride. Global constants, entry signatures, foreign interfaces, scalar proofs, GIR1 and device targets retain their existing type restrictions. A proof of a separate integer export covers only that export.
+- In general array signatures, T is a scalar or scalar-only nominal struct and S is a scalar. Named lane vectors have separate shape rules. [] is [i64;0]. Use [value;0] for other empty arrays. array_find and array_contains use scalar equality. Floating-point array_sum adds left to right starting with +0.0. Array arithmetic updates require i64, f64 or f32. Only i64 supports remainder.
 - Place @spec before an optional @machine_contract. Separate fields with whitespace. Put each scalar range in @spec before result. Use @machine_contract alone for resource checks without a formula. The verifier decodes the entire exported symbol. Any failed or unavailable proof rejects all artifacts.
 - bytes(n) creates zero-filled storage. Use array_len(v) and v[i]. byte_slice(v,start,end) borrows [start,end) without copying and preserves mutability. Overlap is allowed. Empty views are valid. R007 rejects invalid bounds, indices and byte values outside 0..255. Views cannot escape their owner. Each descriptor uses 24 bytes. Payloads round up to 8 bytes in stable storage. Allocation failure stops with R023.
 - GIR1 sizes its block, instruction, value and argument tables from the input. Extra arguments use checked stack space. Compiled image offsets, host command lines, register allocation and stack space still constrain programs. See docs/target-v1.md. The frontend uses check_u8 for byte stores. A value outside 0..255 traps with R007 when reached. Explicit GIR1 to_u8 keeps the low byte.
@@ -87,10 +90,11 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - A bare image is position-independent code with main at offset zero unless @boot(stackTop) supplies the initial aligned stack and calls main. Without @boot the caller supplies a valid stack and return address. Use i64, bool, unit results and raw pointers. Recursion needs available stack. Division by zero faults on the CPU. UEFI main takes two i64 values and returns a status word.
 - An @extern("library","symbol") declaration on hosted x86-64 adds a load-time import. Only unsafe code can call it. Use a fixed prototype, a trusted library basename and its exact exported name. ABI-only i32 and u32 parameters pass the low 32 bits of an i64. Signed results sign-extend, unsigned results zero-extend.
 - Use addr(name) inside @unsafe to pass an @callback function to a native API. Callbacks use integer and pointer operations, other callbacks and compatible imports. They cannot use hosted services. Keep all referenced storage live through the final return and synchronize concurrent access. These declarations exclude timed and device builds. See docs/foreign.md.
-- In ordinary hosted functions, layout(Header,view).length evaluates a []u8 or []mut u8 view once. R007 stops a read if the view is shorter than sizeof(Header) or its start is misaligned for alignof(Header). Read the declared field in little-endian order as i64, zero-extending u8, u16 and u32. The field is read-only. The view cannot be an integer or raw pointer.
-- In a hosted statement, store_field(Header,length,view,value) writes one little-endian field of a mutable byte view. The view must cover sizeof(Header) bytes from its start and its data address must satisfy alignof(Header). Check both before evaluating the i64 value. Unsigned fields require 0 through 2^width - 1. Invalid extents, alignment and values trap R007. The store preserves all other bytes, including padding.
-- On x64 hosts, distinct Sector = i64; introduces a new integer type. Construct Sector(n) from any i64 expression and recover the integer with i64(s). A u8, u16 or u32 base accepts one in-range unsigned decimal or hexadecimal literal, as in distinct Port = u16; and Port(0x1f0).
-- Only identical distinct types match on assignment, calls, returns, == and !=. Convert explicitly before arithmetic or a change of type. A distinct value occupies one host word. Use it in locals and ordinary internal signatures. Keep main, contracts, foreign signatures, aggregates and raw storage in their existing types.
+- In ordinary hosted functions, layout(Header,view).length evaluates a []u8 or []mut u8 view once. R007 stops a read if the view is shorter than sizeof(Header) or its start is misaligned for alignof(Header). Read little-endian data, zero-extending unsigned fields. FieldValue is the declared distinct type for a named integer and i64 for a plain field. The field is read-only. The view cannot be an integer or raw pointer.
+- In a hosted statement, store_field(Header,length,view,value) writes one little-endian field of a mutable byte view. The view must cover sizeof(Header) bytes from its start and its data address must satisfy alignof(Header). Check both before evaluating the value. A named field requires its exact distinct type. A plain field takes i64. Unsigned fields require 0 through 2^width - 1. Invalid extents, alignment and values trap R007. The store preserves all other bytes, including padding.
+- On hosted and freestanding targets, distinct Sector = i64; introduces a new integer type. Construct Sector(n) from any i64 expression and recover the integer with i64(s). A u8, u16 or u32 base accepts one in-range unsigned decimal or hexadecimal literal, as in distinct Port = u16; and Port(0x1f0).
+- Only identical distinct types match on assignment, calls, returns, == and !=. Convert explicitly before arithmetic or a change of type. A distinct value occupies one word in locals, ordinary signatures and value record fields. A named @layout field uses its underlying byte width. Bare and UEFI functions accept named words and static layout queries. Existing entry, foreign, pointer and scalar contract rules still apply.
+- In kernel signatures use one matching name for u32 inputs and result (base u32 or i64). For u16x8 use matching [Lane;8] with a u16, u32 or i64 base, or [Packed;2] with an i64 base. Eight-lane arguments supply the low 16 bits. The packed form preserves two complete words and requires a declared vector context for literals. Byte kernels can name the length and status separately. The byte view remains mutable. These names are checked in Gyeol before ABI lowering.
 - Structs, layouts and distinct declarations share 128 names across input files. inspect includes distinctTypes only for modules with such declarations. Function type strings and S305 diagnostics preserve declared names.
 - At file scope, static_assert(offsetof(Header,length) == 4); requires a compile-time bool. It emits no instructions. Use integer, character and bool literals, i64 const names and layout queries, including declarations in later source files. Here sizeof, alignof and offsetof refer directly to layouts. Use ordinary i64 and bool operators, precedence and short-circuit rules. Both sides must type-check and exclude function calls and runtime values. False conditions stop compilation with S380, unsupported operands with S381, evaluated zero divisors with S382 and type errors with S383.
 - i64.add(a,b), i64.sub(a,b), i64.and(a,b) and i64.or(a,b) mean a+b, a-b, a&b and a|b. Each takes two i64 expressions and returns i64. Operands run once from left to right. The compiler chooses registers and instructions. An unqualified call such as add(a,b) still resolves a user function.
@@ -137,7 +141,7 @@ test FILE ...
 ~~~
 
 Windows compiler rebuilds require .exe. Run rebuild from the compiler source directory with a new output path. Both hosts assemble their own platform sources.
-By default, -o requires a new path (S503). On build, build-many, object, header, proof, ir-pack and ir-dump, use --force or --overwrite once to replace an existing regular output after success. A failed build keeps the previous file. Keep inputs, output and cache separate. See docs/parallel.md.
+By default, -o requires a new path (S503). On build, build-many, object, header, proof, ir-pack and ir-dump, use --force or --overwrite once to replace an existing regular output after success. A failed build keeps the previous file. Keep inputs, output and cache separate. A plain name collision keeps the compact S503 response. With --force or --overwrite, S503 includes outputReason and message. OS failures can include outputStage and the native errno or win32 error. See docs/parallel.md.
 Place compiler options anywhere after the command. Keep each value immediately after its option. Give each option once. Input files retain their order. Write ./-data.gy for a path starting with a dash. Build and build-many use the exact output path. On Windows without --target, use .exe or omit the suffix. An explicit application target accepts other suffixes. An invalid option produces S500 with a message and usage.
 For build, build-many and rebuild, pass --incremental FILE to use a private snapshot. Store it in a trusted directory, separate from every input and output. See docs/incremental.md.
 On Linux and Windows x64, build and build-many accept --jobs N. N limits independent workers and defaults to 1. The documented range is 1 to 9223372036854775807 (positive decimal, signed 64-bit). See docs/parallel.md for serial phases and output filesystem requirements.
@@ -220,7 +224,7 @@ abiType = "i64" | "i32" | "u32" | "f64" | pointer ;
 callbackFunction = "@callback","fn",name,"(",[callbackParam,{",",callbackParam}],")","->",("i64" | pointer | "unit"),block ;
 callbackParam = name,":",("i64" | pointer) ;
 param = name,":",(type | distinctName | borrow) ;
-type = scalar | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView | wordView | pointer ;
+type = scalar | laneVector | "[", (scalar | structName), ";", uint, "]" | structName | "Result" | byteView | wordView | pointer ;
 ownerType = "vec","[",type,"]" | "map","[",("i64" | "str"),",",type,"]" ;
 result = type | distinctName | ownerType | "unit" ;
 block = "{", {stmt}, "}" ;
@@ -247,11 +251,11 @@ digits = digit,{digit} ;
 uint = digits | "0x",hexDigit,{hexDigit} ;
 hexbyte = hexDigit,hexDigit ;
 string = doubleQuote,{utf8ScalarOrEscape},doubleQuote ;
-scalar = "i64" | "f64" | "bool" | "str" ;
+scalar = "i64" | "f64" | "f32" | "bool" | "str" ;
 struct = "struct",structName,("{",member,{",",member},"}" | "@layout",["(",uint,",",uint,")"],"{",storageField,{",",storageField},"}") ;
 structName = name ;
-member = name,":",(scalar,["@offset","(",uint,")"] | ownerType) ;
-storageField = name,":",storageType,["@offset","(",uint,")"] ;
+member = name,":",((scalar | distinctName),["@offset","(",uint,")"] | ownerType) ;
+storageField = name,":",(storageType | distinctName),["@offset","(",uint,")"] ;
 storageType = "u8" | "u16" | "u32" | "i64" ;
 layoutQuery = ("sizeof" | "alignof"),"(",structName,")" | "offsetof","(",structName,",",name,")" ;
 layoutRead = "layout","(",structName,",",expr,")",".",name ;
@@ -282,6 +286,7 @@ isa = "x86_64" | "aarch64" | "riscv64" ;
 operation = ("nop" | "pause" | "dmb" | "fence" | ("byte" | "word"),uint | "bswap",name | "mov",name,name | ("add" | "sub" | "mul" | "and" | "or" | "xor"),name,name,[name]),";" ;
 distinctDecl = "distinct",distinctName,"=",storageType,";" ;
 distinctName = name ;
+laneVector = "[",distinctName,";",uint,"]" ;
 distinctCast = (distinctName | "i64"),"(",expr,")" ;
 staticAssertion = "static_assert","(",staticExpr,")",terminator ;
 staticExpr = staticOperand,{binop,staticOperand} ;
@@ -305,7 +310,7 @@ scalarExport = scalarContracts,"fn",name,"(",scalarParam,[",",scalarParam,[",",s
 scalarParam = name,":","i64" ;
 kernelExport = kernelContracts,"fn",name,"(",[exportParam,{",",exportParam}],")","->",exportType,"{",(mapKernel | kernel | bytesKernel),"}" ;
 exportParam = name,":",exportType ;
-exportType = "i64" | "u32" | "u16x8" | "[","i64",";","8","]" | "*","mut","u8" | "usize" | "i32" ;
+exportType = distinctName | laneVector | "i64" | "u32" | "u16x8" | "[","i64",";","8","]" | "*","mut","u8" | "usize" | "i32" ;
 scalarBody = {scalarLet},("return",scalarExpr,terminator | scalarIf,[scalarBody]) ;
 scalarLet = "let",name,[":","i64"],"=",scalarExpr,terminator ;
 scalarIf = "if",scalarTest,"{",scalarBody,"}",["else",(scalarIf | "{",scalarBody,"}")] ;
@@ -376,6 +381,14 @@ f64_bits(f64)->i64
 f64_from_bits(i64)->f64
 sqrt_f64(f64)->f64
 array_sum([f64;N])->f64
+to_f32(i64)->f32
+to_f32(f64)->f32
+to_f64(f32)->f64
+trunc_i64(f32)->i64
+f32_bits(f32)->i64
+f32_from_bits(i64)->f32
+sqrt_f32(f32)->f32
+array_sum([f32;N])->f32
 bytes(i64)->[]mut u8
 array_len([]u8)->i64
 array_len([]mut u8)->i64
@@ -394,8 +407,8 @@ offsetof(layoutName,fieldName)->i64
 ptr(pointer,i64)->pointer
 addr(pointer|byteView|callback)->i64
 asm(isa,i64,i64){operations}->i64
-layout(layoutName,byteView).fieldName->i64
-store_field(layoutName,fieldName,[]mut u8,i64)->unit
+layout(layoutName,byteView).fieldName->FieldValue
+store_field(layoutName,fieldName,[]mut u8,FieldValue)->unit
 array_len([]S)->i64
 array_len([]mut S)->i64
 ~~~
@@ -501,9 +514,9 @@ text_count(s: str, part: str) -> i64
   "expressionKernels": "One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.",
   "mapOperations": "Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be resolved without spilling reports S325.",
   "arithmeticSpec": "Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.",
-  "freestanding": "object, header and proof default to ELF64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signature, contract and leaf bytes. Regenerate headers and objects together and recompile every caller. Generated headers bind C and C++ function names without macros. Native MSVC and range-checked debug calls use inline wrappers per translation unit. Use portable C identifiers outside the names of the included standard headers. Windows exports also reject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset. The adapter at entryOffset has its own structural checks. Other functions in the module are checked and stay private. A byte kernel has type (*mut u8,usize)->i32. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.",
+  "freestanding": "object, header and proof default to ELF64 System V AMD64. Use --target windows-x64 for COFF and Microsoft x64 entry points. C uses symbol. The linkSymbol binds the ABI, signature, contract and leaf bytes. Regenerate headers and objects together and recompile every caller. Generated headers bind C and C++ function names without macros. Native MSVC and range-checked debug calls use inline wrappers per translation unit. Use portable C identifiers outside the names of the included standard headers. Windows exports also reject min and max because SDK macros can replace calls. The proof covers the shared leaf at offset. The adapter at entryOffset has its own structural checks. Other functions in the module are checked and stay private. The physical byte kernel signature is (*mut u8,usize)->i32, including for named length or status types. An external caller owns the storage. See docs/memory.md and docs/kernel-abi.md.",
   "scope": "proof covers the entire exported symbol through RET, including in-place guards, body and tails. Implicit return-address access, call adapters and work outside the symbol are excluded. Ordinary inspect leaf metrics do not cover caller loops.",
-  "sse2": "1..4 matching [i64;8] low-16-bit lanes or [i64;2] packed little endian. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.",
+  "sse2": "1..4 matching vectors of eight low-16-bit lanes or two packed little-endian words. The kernel accepts compatible named lane vectors with the same physical representation. XMM0..3 in order, XMM0 output, XMM4..5 scratch. Only initialized registers may be read.",
   "u32": "Application leaves truncate two i64 parameters. Exports use two explicit u32 inputs. Both take EDI and ESI and return EAX. sub_sat(a,b) saturates to zero.",
   "registers": "Register leaves use asm u16x8, asm u32 or machine x86_64 without memory or branches. Exported asm bytes kernels support a borrowed slice, fixed-stride loops, eax and xmm0..7. Machine tokens are checked and re-encoded.",
   "operations": [
@@ -685,6 +698,11 @@ fn main()->i64{vec v:str;vec_push(v,"결");map m:str,i64;let k=v[0];m[k]=map_get
 ~~~text
 struct Row{x:i64}
 fn main()->i64{var v=[Row(1);2];v[1].x=v[1].x+41;return v[1].x;}
+~~~
+{"output":"42"}
+
+~~~text
+fn main()->i64{let x=[to_f32(1.5),to_f32(2)];return trunc_i64(array_sum(x)*to_f32(12));}
 ~~~
 {"output":"42"}
 

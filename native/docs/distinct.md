@@ -1,4 +1,4 @@
-# Hosted distinct integers
+# Distinct integers
 
 The [sample](../examples/distinct.gy) models a disk request without accessing a device.
 It prints 42. Interchanging the sector
@@ -44,20 +44,114 @@ ownership, lifetime or access rights. Raw operations still need `@unsafe`.
   between values of the same identity. Unwrap before ordering, arithmetic,
   bit operations, indexing, printing or forming a pointer. For example,
   `PhysAddr(virt)`, `Sector(3) == 3` and `ptr(*u8,pid)` all fail.
-* Use distinct values in ordinary internal x64 functions and local variables.
-  Keep the existing rules for entry points, tail-call signatures, FFI,
-  callback signatures, exports and arithmetic contracts. Reject distinct
-  fields, array/collection elements, pointees, layout queries and
-  bare/UEFI programs. A module can still export a plain i64 helper.
+* Keep the existing entry, tail-call, callback, foreign function and
+  scalar proof signatures. A raw pointer still names its storage width.
+  Collection elements can be records that contain distinct fields.
+  A distinct integer on its own is not a general-purpose collection
+  element, scalar view element or layout name.
+
+## Value records and byte layouts
+
+~~~gy
+struct Request { port:Port, size:Size }
+struct Header @layout(8,4) { port:Port, size:Size }
+distinct Port = u16;
+distinct Size = u32;
+
+fn main()->i64 {
+    let r=Request(Port(80),Size(42));
+    let bytes_out=bytes(sizeof(Header));
+    store_field(Header,port,bytes_out,r.port);
+    store_field(Header,size,bytes_out,r.size);
+    let size:Size=layout(Header,bytes_out).size;
+    return i64(size);
+}
+~~~
+
+The result is 42. A `Request` has two eight-byte payload slots. In
+`Header`, the port occupies bytes 0 and 1 and the size occupies bytes
+4 through 7. Both forms require exactly the declared identity. A third
+name with the same width cannot replace either argument. A field can
+refer to a later declaration, including one in another input file.
+Use [layout reads and writes](memory.md#writing-a-fixed-layout-field)
+on hosted byte views. Their extent and alignment checks still apply.
+
+## Freestanding code
+
+~~~gy
+distinct Offset = i64;
+distinct Length = i64;
+fn advance(at:Offset, n:Length)->Offset {
+    return Offset(i64(at)+i64(n));
+}
+fn main(x:i64, y:i64)->i64 {
+    return i64(advance(Offset(x),Length(y)));
+}
+~~~
+
+Use `check` and `build` with `--target bare-x64`, `bare-arm64`,
+`bare-rv64` or `uefi-x64`. The four targets support distinct words
+in locals and function interfaces. The EFI entry still takes two
+i64 arguments and returns i64. The example illustrates arithmetic and
+must not be used as a firmware application. Static layout queries
+preserve field widths. These targets have no hosted byte view runtime
+or record-by-value ABI. See [calling conventions](systems.md).
+
+## Hosted x64 kernels
+
+~~~gy
+distinct Level = u16;
+@machine_contract {
+    target: x86_64 max_bytes: 9 max_stack: 0 max_branches: 0
+    allow_heap: false allow_calls: false allow_spill: false require_simd: true
+}
+fn reduce(a:[Level;8], b:[Level;8], c:[Level;8])->[Level;8] {
+    kernel u16x8 { return sub_sat(sub_sat(a,b),c); }
+}
+fn main()->i64 {
+    let lanes=reduce([Level(51);8],[Level(1);8],[Level(8);8]);
+    return i64(lanes[0]);
+}
+~~~
+
+The first lane is 42. The kernel operation still follows its physical
+register profile. Its signature uses the same name in every argument
+and result position.
+
+| Profile | Source representation | Physical operation |
+| --- | --- | --- |
+| `kernel u16x8` | `[Level;8]`, base u16, u32 or i64 | Take each low 16 bits and return eight zero-extended lanes |
+| `kernel u16x8` | `[Packed;2]`, base i64 | Pack two complete little-endian words in one vector |
+| `kernel u32` | Two arguments and a result with base u32 or i64 | Take each low 32 bits and return a zero-extended word |
+| Byte or word map | `data:*mut u8, n:Count` and result `Status` | Keep the checked mutable view, byte count and 0 or 1 status |
+
+A packed pair needs a declared vector context. Write
+`let v:[Packed;2]=[Packed(0),Packed(1)];` or supply the literal as
+an argument or return value with that type. An untyped pair of integers
+does not select the packed interpretation. A vector supports indexing
+and value copies. It cannot be sliced into an untyped scalar view.
+
+For maps, either the length or the status or both can use a distinct
+integer. The length counts bytes, even for a signed word map. The
+other positions retain `usize` and `i32` when unnamed. A length tag
+never substitutes for the byte view. Out-of-range counts and partial
+groups still return 1 without changing data. Unwrap a named status
+before printing it.
+
+`inspect --symbols` and `query` retain the declared types. Object
+files, C headers and proofs retain the [physical ABI](kernel-abi.md).
+The name check ends at the Gyeol call boundary. An external caller is
+responsible for the arguments. These forms introduce no new SIMD
+instructions, assembly contracts or scalar proof domains.
 
 ## Representation and checking
 
 | Stage | Invariant |
 | --- | --- |
-| `lex.gy`, `records.gy`, `source.gy` | Predeclare one bounded nominal row. Source starts and ends belong to one physical file. Both record forms require at least one field, so count zero identifies a distinct integer. Extent is the base width in bytes, alignment is zero and the existing name coordinates stay intact. The shared limit is 128 records, layouts and distinct declarations combined. |
-| `symbols.gy`, `expression.gy`, `statements.gy` | Keep `K_NOMINAL_BASE + row index` as the checked type in the formal pair, result and local binding. The first four and extra formals share the same checks. Direct local reads, nested expressions and staged calls all reach `argument_fits`. The declaration identity survives return checking. |
-| `records.gy`, `record_arrays.gy`, `builder.gy` | Exclude distinct rows from value records and array snapshots. A declared width of two never requests two words of payload. Scalar-array encoding and collection element descriptors have no new tags. |
-| `expression.gy`, `ir.gy` | Conversion changes the semantic type of one evaluated operand. The existing IR coverage check treats the outer cast as opaque. The backend keeps its word in the original location without a wrapper, descriptor, tag or conversion call. Inlining and folding can be more conservative. Byte identity for a tested pair does not establish identical code in general. |
+| `lex.gy`, `records.gy`, `source.gy` | Reserve rows in source order and resolve record fields once integer bases are known. A pending record has a negative field count. Source starts and ends belong to one physical file. Both record forms require at least one field, so count zero identifies a distinct integer. Extent is the base width in bytes, alignment is zero and the existing name coordinates stay intact. The shared limit is 128 records, layouts and distinct declarations combined. |
+| `symbols.gy`, `expression.gy`, `statements.gy` | Use `K_NOMINAL_BASE + row index` as the checked type. Kernel signatures keep source types separately from physical formals. The first four and extra formals share the same checks. Direct local reads, nested expressions and staged calls all reach `argument_fits`. The declaration identity survives return checking. |
+| `records.gy`, `record_arrays.gy`, `builder.gy` | Distinguish nominal integers from value records. A named vector uses the nominal array tag and one payload word per element. It carries no per-element record header. |
+| `expression.gy`, `ir.gy` | Conversion changes the semantic type of one evaluated operand. Hosted IR treats the outer cast as opaque. The freestanding IR records a word cast. The backend keeps its word in the original location without a wrapper, descriptor, tag or conversion call. Inlining and folding can be more conservative. Byte identity for a tested pair does not establish identical code in general. |
 
 The zero-field discriminator depends on rejecting empty structs. Review it
 before adding empty records. A second type table or an expanded arena is
@@ -92,4 +186,4 @@ Only the full compiler accepts the new application syntax.
   lowering. Arithmetic reports here cover only the exported plain i64
   helper, leaving the conversion and its caller outside the proof.
 
-See [the type tests](../tests/distinct.py) and [the boundary cases](../tests/distinct_edges.py).
+See [the type tests](../tests/distinct.py), [the boundary cases](../tests/distinct_edges.py) and [record, target and kernel checks](../tests/distinct_usage.py).

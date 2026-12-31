@@ -109,7 +109,7 @@ fn string_call(name: i64, level: i64) -> i64 {
         _ = move_word(1,0,false);
         _ = fix(x64_branch(-2), address(10));
         _ = fix(in_range, pc());
-        _ = index_read(true);
+        _ = index_read(3);
     } else {
         _ = x64_address(KEY_ld32,0,0,(id-13)*4,true);
     }
@@ -124,7 +124,7 @@ fn checked_argument(expected:i64,level:i64,name:i64,argument:i64)->i64 {
     let first:i64 = here();
     _ = expect_at(first,expected);
     if byte_slice(expected) { _ = put(C_FRESH_VIEW,0); }
-    let actual:i64 = expression(1,level);
+    let actual:i64 = typed_expression(1,level,expected);
     if actual < 0 { return actual; }
     if !argument_fits(expected,actual) {
         if argument == 0 { return mismatch(first,expected,actual); }
@@ -206,17 +206,19 @@ fn cast_error(code:i64,first:i64,reason:i64)->i64 {
     return err;
 }
 
-// Conversions have no runtime representation of their own. Keep the
-// operand's single evaluation and let ir_result mark the changed type
-// opaque. The optimizer may not reuse a plan for the inner expression.
+// All nominal integers occupy one word outside a storage layout. Retain
+// the checked operand and the type change in the freestanding word IR.
+// Hosted code keeps its opaque boundary for optimizer planning.
 fn distinct_cast(name:i64,level:i64,target:i64)->i64 {
     _ = put(C_TOKEN_CURSOR,name+2);
     if kind() == 41 { return arity_error(name,1); }
     let first:i64 = here();
+    var from_type:i64 = 1;
     if target == 1 {
         let actual:i64 = expression(1,level+1);
         if actual < 0 { return actual; }
         if !is_distinct(actual) { return cast_error(204,first,666); }
+        from_type = actual;
     } else {
         let source:i64 = checked_argument(1,level+1,name,1);
         if source < 0 { return source; }
@@ -233,6 +235,9 @@ fn distinct_cast(name:i64,level:i64,target:i64)->i64 {
     }
     if kind() == 44 { return arity_error(name,1); }
     if !take(41) { return missing(); }
+    if get(C_SYSTEM_TARGET) != 0 {
+        _ = ir_emit(IRInst(IR_CAST,get(C_IR_LAST),0,from_type,target),name,name);
+    }
     return target;
 }
 
@@ -254,8 +259,8 @@ fn call_expression(level: i64) -> i64 {
         let view:i64 = byte_builtin(name);
         if view == K_WRITE_BYTES || output_builtin(name) != 0 || layout_store_name(name) { return fail_at(317,name); }
         if view != 0 { return byte_call(name,level,view); }
-        let float_op:i64 = word_range(name,K_WORD_TO_F64,K_WORD_SQRT);
-        if float_op >= 0 { return f64_call(name,level,float_op); }
+        let real:i64 = real_builtin(name,raw);
+        if real >= 0 { return real_call(name,level,real); }
         let result_op:i64 = word_range(name, 105, 109);
         if result_op >= 0 { return result_call(name, level, result_op); }
         if keyword_at(pos(name), token_end(name), 16) { return array_length(name, level); }
@@ -303,7 +308,7 @@ fn call_expression(level: i64) -> i64 {
             if i >= count { return arity_error(name, count); }
             let first: i64 = here();
             let pair:i64 = formal(fn_data,i);
-            let want:i64 = get(pair+1);
+            let want:i64 = source_parameter(fn_data,pair);
             // Only the identical incoming read-only loan can outlive
             // the transfer's rewind. Compare resolved slots, not spelling.
             if recur && want != 1 && want != 2 {
@@ -329,7 +334,7 @@ fn call_expression(level: i64) -> i64 {
                 if owner_type(want) {
                     ty = borrow_argument(pair,loans);
                     loans = first;
-                } else { ty = expression(1,depth); }
+                } else { ty = typed_expression(1,depth,want); }
                 if ty < 0 { return ty; }
                 if array_kind(ty) && ty == want {
                     let frozen:i64 = freeze_argument(first,ty);
@@ -366,7 +371,7 @@ fn call_expression(level: i64) -> i64 {
     if !take(41) { return missing(); }
     if i != count { return arity_error(name, count); }
     if staged != 0 { _ = put(C_ARG_WORDS,get(C_ARG_WORDS)-count); }
-    var result:i64 = get(fn_data+2);
+    var result:i64 = source_result(fn_data);
     if result == K_BYTE_STATUS { result = 1; }
     _ = ir_call(name,target,args,result);
     if inline_real {
@@ -396,7 +401,9 @@ fn call_expression(level: i64) -> i64 {
     }
     if !direct { _ = pass_arguments(count,level,staged); }
     if get(C_OPTIMIZE_PASS) == 1 && shallow_caller() && get(fn_data + 12) < 0 {
-        return inline_vector(target, name);
+        let lowered:i64 = inline_vector(target, name);
+        if lowered < 0 { return lowered; }
+        return result;
     }
     _ = checked_user_call(target);
     if temporary != 0 { _ = view_rewind(temporary); }
@@ -441,7 +448,7 @@ fn checked_integer_opcode(name:i64)->i64 {
     return op;
 }
 
-fn atom(level: i64) -> i64 {
+fn atom(level:i64,expected:i64)->i64 {
     let token: i64 = here();
     let tag:i64 = tk(token);
     if tag == 309 && tk(token+1) == 46 { return utility_call(token,level,0); }
@@ -468,7 +475,7 @@ fn atom(level: i64) -> i64 {
         if tag != 2 && tag != 40 && tag != 45 && tag != 126 { return fail_at(350,token); }
     }
     if tag == 309 && tk(token+1) == 40 { return distinct_cast(token,level,1); }
-    if tag == 91 { return array_literal(level); }
+    if tag == 91 { return array_literal(level,expected); }
     if tag == 2 { return literal(false, 0); }
     if tag == 5 {
         _ = advance();
@@ -519,7 +526,7 @@ fn atom(level: i64) -> i64 {
         if get(C_TAIL_ENABLED) != 0 && get(C_TAIL_PENDING) == token {
             _ = put(C_TAIL_PENDING,here());
         }
-        let nested: i64 = expression(1, level + 1);
+        let nested:i64 = typed_expression(1,level+1,expected);
         if nested < 0 { return nested; }
         if !take(41) { return missing(); }
         _ = ir_parent(token);
@@ -530,7 +537,7 @@ fn atom(level: i64) -> i64 {
         if kind() == 2 { return literal(true, 0); }
         let inner: i64 = expression(11, level + 1);
         if inner < 0 { return inner; }
-        if inner != 1 && inner != K_F64 { return mismatch(token + 1, 1, inner); }
+        if inner != 1 && !real_type(inner) { return mismatch(token + 1, 1, inner); }
         _ = ir_unary(IR_NEG,token,inner);
         return inner;
     }
@@ -575,6 +582,11 @@ fn right_value(prio: i64, level: i64) -> i64 {
 }
 
 fn expression(minimum: i64, level: i64) -> i64 {
+    return typed_expression(minimum,level,0);
+}
+// Keep declared context separate from suggestion hints. It can select
+// the representation of an initializer, never convert an operand.
+fn typed_expression(minimum:i64,level:i64,expected:i64)->i64 {
     if level > 64 { return fail_at(402, here()); }
     let start: i64 = here();
     let base:i64 = get(C_IR_COUNT);
@@ -585,7 +597,7 @@ fn expression(minimum: i64, level: i64) -> i64 {
             return real;
         }
     }
-    var ty: i64 = postfix(level);
+    var ty:i64 = postfix(level,expected);
     if ty < 0 { return ty; }
     _ = ir_result(start,ty);
     var op_site:i64 = here();
@@ -602,7 +614,7 @@ fn expression(minimum: i64, level: i64) -> i64 {
         } else {
             if is_distinct(ty) {
                 if prio != 3 { return mismatch(start,1,ty); }
-            } else if ty == K_F64 {
+            } else if real_type(ty) {
                 if prio > 4 && !f64_op(op) { return mismatch(start,1,ty); }
             } else {
                 if ty >= 4 { return mismatch(start, -2, ty); }

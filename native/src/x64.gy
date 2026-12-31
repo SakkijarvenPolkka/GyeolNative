@@ -63,8 +63,11 @@ fn x64_field(offset:i64, value:i64)->i64 {
 
 // Pack verified aggregate copy size and logical header separately. A
 // nominal array's length is its element count, not its physical word count.
-fn x64_shape(words:i64, header:i64)->i64 {
-    if words < 1 || words > 2049 || header < 0 || header >= words { return x64_byte(-1); }
+fn x64_shape(words:i64,header:i64,packed:bool)->i64 {
+    if words < 1 || words > 2049 || header < 0 || header > 2048 { return x64_byte(-1); }
+    if packed {
+        if (header+1)/2 != words-1 { return x64_byte(-1); }
+    } else { if header >= words { return x64_byte(-1); } }
     _ = x64_movabs(10,words | (header << 32));
     return x64_mem(137,10,0,32);
 }

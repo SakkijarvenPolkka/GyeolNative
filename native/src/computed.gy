@@ -139,7 +139,7 @@ fn table_ref(start:i64,ty:i64,site:i64)->i64 {
     let at:i64 = table_word(start);
     let n:i64 = get(at);
     if n < 0 || n > (end-start-1)*8 || start+1+table_payload(n,packed) > end ||
-       (!packed && n != array_words(ty)) { return fault(501,0); }
+       (!packed && n != array_count(ty)) { return fault(501,0); }
     if packed && get(C_IMAGE_LAYOUT) != 2 { return -591; }
     _ = emit(K_LITERAL_REF,start);
     if packed {
@@ -157,7 +157,7 @@ fn table_ref(start:i64,ty:i64,site:i64)->i64 {
     }
     return ty;
 }
-fn array_literal(level:i64)->i64 {
+fn array_literal(level:i64,expected:i64)->i64 {
     let first:i64 = here();
     var n:i64 = initializer_shape(first);
     if n > 0 && constant_tokens(first) {
@@ -174,19 +174,37 @@ fn array_literal(level:i64)->i64 {
     _ = expect_at(start,0);
     let head:i64 = expression(1,level+1);
     if head < 0 { return head; }
+    let end_head:i64 = here();
     let record:bool = is_record(head);
-    if !record && !scalar_type(head) { return mismatch(start,1,head); }
+    if !record && !scalar_type(head) && !is_distinct(head) { return mismatch(start,1,head); }
     if repeat {
         n = repeat_count();
         if n < 0 { return n; }
+    }
+    // Two unrelated words do not imply packed lanes. Only an explicit
+    // vector type can request that interpretation of a pair.
+    let packed:bool = n == OBJ_PACKED_VEC-4;
+    let context:bool = lane_array(expected) && array_count(expected) == n;
+    if is_distinct(head) && (!named_lanes(head,n) || (packed && !context)) {
+        // The repeat count is part of the shape, outside the operand span.
+        _ = put(C_TOKEN_CURSOR,end_head);
+        return mismatch(start,1,head);
     }
     let ty:i64 = array_shape(head,n,first);
     if ty < 0 { return ty; }
     var width:i64 = 1;
     if record { width = record_stride(ty); }
-    let out:i64 = reserve_array(width*n,first);
+    let out:i64 = reserve_array(aggregate_words(ty),first);
     if out < 0 { return out; }
-    if repeat { _ = repeat_value(out,n,width,record); }
+    if repeat && head == K_F32 {
+        // Pair two copies of the one evaluated value. The header and
+        // unobservable odd padding are distinct from the word fill count.
+        _ = move_word(10,0,false);
+        _ = x64_shift(10,4,32);
+        _ = integer_rr(IR_OR,0,10);
+        _ = repeat_value(out,aggregate_words(ty),1,false);
+        if n % 2 != 0 { _ = x64_address(KEY_st32,10,11,4,true); }
+    } else if repeat { _ = repeat_value(out,n,width,record); }
     else {
         var i:i64 = 0;
         while i < n {
@@ -196,15 +214,22 @@ fn array_literal(level:i64)->i64 {
                 if next < 0 { return next; }
             }
             // Recreate the destination after any calls in this element.
-            _ = x64_frame(out+1+width*i);
-            if record { _ = fill_words(width,true); }
-            else { _ = x64_address(KEY_st,0,11,0,true); }
+            if head == K_F32 {
+                _ = x64_frame(out+1+i/2);
+                // The even store also zeroes the high half of an odd tail.
+                if i % 2 == 0 { _ = x64_address(KEY_st,0,11,0,true); }
+                else { _ = x64_address(KEY_st32,0,11,4,true); }
+            } else {
+                _ = x64_frame(out+1+width*i);
+                if record { _ = fill_words(width,true); }
+                else { _ = x64_address(KEY_st,0,11,0,true); }
+            }
             i = i+1;
         }
         if !take(93) { return missing(); }
     }
-    // Scalar repeats already installed the length as part of their fill.
-    if !repeat || record {
+    // Only full-word scalar repeats installed the logical length above.
+    if !repeat || record || head == K_F32 {
         _ = x64_movabs(0,n);
         _ = x64_frame(out);
         _ = seal_value();

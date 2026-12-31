@@ -101,12 +101,12 @@ fn x64_checked_divide(op:i64,site:i64)->i64 {
 fn x64_select(ins:IRInst,dst:i64,src:i64,imm:i64,site:i64)->i64 {
     let op:i64 = ins.op;
     let ty:i64 = ins.ty;
-    if ty == K_F64 || op == IR_FROMBITS || op == IR_TO_F64 {
+    if real_step(op,ty) {
         if op == IR_NEG {
-            _ = x64_movabs(10,1 << 63);
+            _ = x64_movabs(10,real_sign(ty));
             return integer_rr(IR_XOR,0,10);
         }
-        return x64_real(op,0,RealSource(0,0),RealSource(10,0));
+        return x64_real(op,ty,0,RealSource(0,0),RealSource(10,0));
     }
     if op == IR_TO_I64 { return x64_pc(); }
     if op == IR_TO_U8 { return integer_imm(IR_AND,0,255); }
@@ -161,10 +161,10 @@ fn loop_index(id:i64,h:LoopHeader)->bool {
     return sub.op == IR_READ && sub.data == h.counter;
 }
 // After allocation choose only registers unused over the complete
-// schedule. A payload is stable because collection mutation is excluded.
+// schedule. Operations that could move the payload are excluded.
 // Descriptor lengths and the original trap sites are still available.
 fn payload_offset(ty:i64)->i64 {
-    if ty == K_VEC { return K_VEC_DATA; }
+    if vec_access(ty) { return K_VEC_DATA; }
     return K_VIEW_DATA;
 }
 fn preload_payload(q:IRInst,active:i64)->i64 {
@@ -182,6 +182,43 @@ fn payload_register(q:IRInst,base:i64)->i64 {
     _ = x64_address(KEY_ld,11,base,payload_offset(q.ty),true);
     return 11;
 }
+// Shared word/XMM access for fixed arrays, checked vec descriptors
+// (disp < 0), and cursors with a proven range. Stage a store operand
+// before loading the payload since an extended frame reload uses R11.
+fn numeric_access(id:i64,q:IRInst,base:i64,index:i64,disp:i64)->i64 {
+    let out:i64 = ir_place(id);
+    let real:bool = q.ty != K_VEC;
+    var reg:i64 = out;
+    if real {
+        reg = 0;
+        if xmm_place(out) { reg = out-IR_XMM; }
+        if q.op == IR_ST { reg = real_operand(loop_real(q.data),0); }
+    } else {
+        if out < 0 { reg = 0; }
+        if q.op == IR_ST { reg = loop_operand(q.data,10); }
+    }
+    var data:i64 = base;
+    var offset:i64 = disp;
+    if disp < 0 { data = payload_register(q,base); offset = 0; }
+    let mode:i64 = x64_index_mode(data,offset);
+    // Packed singles have a four-byte stride. Fields of a record
+    // stay on the separate word-addressed projection path.
+    if q.ty == IR_VEC_F32 || single_array(q.ty) {
+        if q.op == IR_ST { return x64_scaled(X64_ST_S,reg,data,index,offset,mode,2); }
+        _ = x64_scaled(X64_LD_S,reg,data,index,offset,mode,2);
+        return f64_write(out,reg);
+    }
+    if q.op == IR_ST {
+        if real { return x64_scaled(X64_ST_Q,reg,data,index,offset,mode,3); }
+        return x64_scaled(KEY_st,reg,data,index,offset,mode,3);
+    }
+    if real {
+        _ = x64_scaled(X64_LD_Q,reg,data,index,offset,mode,3);
+        return f64_write(out,reg);
+    }
+    _ = x64_scaled(KEY_ld,reg,data,index,offset,mode,3);
+    return loop_move(out,reg,0);
+}
 fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
     if q.op == IR_READ { return 0; }
     let base:i64 = loop_operand(q.left,1);
@@ -197,28 +234,17 @@ fn view_inst(id:i64,q:IRInst,h:LoopHeader)->i64 {
         if ir_node(q.left).data != h.extent || !loop_index(q.right,h) {
             _ = checked_index(base,index,site);
         }
-        // Fixed scalar arrays keep their words immediately after the
-        // length. Complete the checked subscript before touching a lane.
-        if loop_array(q.ty) {
-            let mode:i64 = x64_index_mode(base,8);
-            if q.op == IR_ST {
-                let value:i64 = real_operand(loop_real(q.data),0);
-                return x64_scaled(X64_ST_Q,value,base,index,8,mode,3);
-            }
-            var reg:i64 = 0;
-            if xmm_place(out) { reg = out-IR_XMM; }
-            _ = x64_scaled(X64_LD_Q,reg,base,index,8,mode,3);
-            return f64_write(out,reg);
-        }
+        if loop_array(q.ty) { return numeric_access(id,q,base,index,8); }
+        if vec_access(q.ty) && (q.op == IR_ST || q.data == 0) { return numeric_access(id,q,base,index,-1); }
         if q.op == IR_ST {
             let value:i64 = loop_operand(q.data,10);
             if !fits_byte(q.data) { _ = checked_byte(value,site); }
             return x64_indexed(KEY_st8,value,payload_register(q,base),index,0);
         }
         let data:i64 = payload_register(q,base);
-        if q.ty == K_VEC {
+        if vec_access(q.ty) {
             _ = x64_indexed(KEY_ld,dst,data,index,0);
-            if q.data > 0 { _ = x64_address(KEY_ld,dst,dst,q.data*8,true); }
+            _ = x64_address(KEY_ld,dst,dst,q.data*8,true);
         } else { _ = x64_indexed(KEY_ld8,dst,data,index,0); }
     }
     return loop_move(out,dst,0);
@@ -293,8 +319,8 @@ fn scalar_inst(id:i64)->i64 {
     let ins:IRInst = ir_node(id);
     if ins.op == IR_READ || ins.op == IR_CONST { return 0; }
     let out:i64 = ir_place(id);
-    if ins.ty == K_F64 || ins.op == IR_TO_F64 || ins.op == IR_FROMBITS {
-        return x64_real(ins.op,out,loop_real(ins.left),loop_real(ins.right));
+    if real_step(ins.op,ins.ty) {
+        return x64_real(ins.op,ins.ty,out,loop_real(ins.left),loop_real(ins.right));
     }
     if ir_compare(ins.op) || ins.op == IR_NOT { return loop_compare(ins,out); }
     if (ins.op == IR_DIV || ins.op == IR_REM) && ins.data != 0 { return scalar_div_pair(id,ins,out); }
@@ -313,6 +339,12 @@ fn scalar_inst(id:i64)->i64 {
     }
     let data:i64 = get(ir_addr(ins.left)+3);
     if ins.op == IR_STORE || ins.op == IR_BIND { return loop_move(out,lhs,data); }
+    // Both operands are available. A wrapping sum or product can keep
+    // an expiring right operand in place. Never swap floating inputs.
+    if ins.ty == IR_I64 && (ins.op == IR_ADD || ins.op == IR_MUL) &&
+       out > 0 && out < IR_XMM && out == ir_place(ins.right) {
+        return x64_select(ins,out,lhs,data,ir_info(id).site);
+    }
     var dst:i64 = out;
     // x = y - x needs the original right operand up to the subtraction,
     // even if the allocator can expire it at this instruction.
@@ -400,7 +432,7 @@ fn loop_jump_code(q:IRInst,taken:bool)->i64 {
     var cc:i64 = 5;
     if ir_place(q.left) == LOOP_FLAGS {
         let test:IRInst = ir_node(q.left);
-        if test.ty == K_F64 { cc = f64_condition(test.op); }
+        if real_type(test.ty) { cc = f64_condition(test.op); }
         else { cc = x64_condition(test.op); }
     }
     else {
@@ -442,7 +474,7 @@ fn loop_step(i:i64,q:IRInst,h:LoopHeader)->i64 {
         } else {
             if q.op == IR_ARG && loop_scalar_type(q.ty) { return loop_argument(q); }
             if q.op == IR_CALL {
-                if q.ty != K_F64 { return loop_kernel(q,ir_info(i).site); }
+                if !real_type(q.ty) { return loop_kernel(q,ir_info(i).site); }
                 _ = record_call(q.data,ir_info(i).site);
                 _ = call_reals(X64_ST_Q);
                 _ = checked_user_call(q.data);

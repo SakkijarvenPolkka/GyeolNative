@@ -312,6 +312,8 @@ const X64_LD_128 = -1;
 const X64_ST_128 = -2;
 const X64_LD_Q = -3;
 const X64_ST_Q = -4;
+const X64_LD_S = -5;
+const X64_ST_S = -6;
 // Log2 of the addressed integer width is the x64 SIB scale.
 fn x64_scale(k:i64)->i64 {
     if k == KEY_ld || k == KEY_st { return 3; }
@@ -324,7 +326,7 @@ fn x64_memory(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64)->i64 {
     var scale:i64 = x64_scale(k);
     // Existing packed operations have byte indices. A scalar array
     // supplies its word scale explicitly to the common memory encoder.
-    if k >= X64_ST_Q && k <= X64_LD_128 { scale = 0; }
+    if k >= X64_ST_S && k <= X64_LD_128 { scale = 0; }
     return x64_scaled(k,r,b,index,d,mode,scale);
 }
 fn x64_scaled(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64,shift:i64)->i64 {
@@ -332,7 +334,7 @@ fn x64_scaled(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64,shift:i64)->i64 {
     if r < 0 || r > 15 || b < 0 || b > 15 || !x64_wide(d) || mode < 0 || mode > 2 { return x64_byte(-1); }
     if mode == 0 && (d != 0 || (b & 7) == 5) { return x64_byte(-1); }
     if mode == 1 && !x64_small(d) { return x64_byte(-1); }
-    let packed:bool = k >= X64_ST_Q && k <= X64_LD_128;
+    let packed:bool = k >= X64_ST_S && k <= X64_LD_128;
     if k == KEY_st16 || k == X64_ST_Q { _ = x64_byte(102); }
     else { if packed { _ = x64_byte(243); } }
     var rex:i64 = 64 | ((r >> 3) << 2) | (b >> 3);
@@ -350,6 +352,8 @@ fn x64_scaled(k:i64,r:i64,b:i64,index:i64,d:i64,mode:i64,shift:i64)->i64 {
         if k == X64_ST_128 { op = 0x7f; }
         if k == X64_LD_Q { op = 0x7e; }
         if k == X64_ST_Q { op = 0xd6; }
+        if k == X64_LD_S { op = 0x10; }
+        if k == X64_ST_S { op = 0x11; }
     }
     if k == KEY_ld8 || k == KEY_ld16 {
         _ = x64_byte(15);

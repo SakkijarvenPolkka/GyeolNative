@@ -125,7 +125,7 @@ fn declaration(mutable: i64) -> i64 {
     _ = expect_at(first, ty);
     _ = put(C_FRESH_STORAGE, 0);
     _ = put(C_FRESH_VIEW,0);
-    let value: i64 = expression(1, 0);
+    let value:i64 = typed_expression(1,0,ty);
     _ = put(C_INITIALIZER, 0);
     if value < 0 { return value; }
     if ty == 0 { ty = value; }
@@ -212,7 +212,6 @@ fn assignment() -> i64 {
         return compound_help(201,name+1,600);
     }
     if collection_owner(get(binding(slot)+1)) || indexed_member(get(binding(slot)+1),name) {
-        _ = ir_effect(name);
         return owner_update(slot,name);
     }
     if owning_record(get(binding(slot)+1)) && tk(name+1) != 46 { return fail_at(334,name); }
@@ -222,7 +221,7 @@ fn assignment() -> i64 {
     }
     let ty:i64 = get(binding(slot)+1);
     if borrowed_view(ty) {
-        if (ty != K_MUT_BYTES && ty < WRITE_WORDS) || tk(name+1) != 91 {
+        if !mutable_view(ty) || tk(name+1) != 91 {
             if byte_slice(ty) { return syntax_help(304,name,616); }
             return syntax_help(304,name,670);
         }
