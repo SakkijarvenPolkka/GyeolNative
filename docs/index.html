@@ -99,6 +99,12 @@ nav a:first-child { font: 700 1.4rem Hahmlet, serif; margin-right: auto; }
 .sliders label { font-family: var(--mono); display: grid; }
 input[type=range] { width: 100%; height: 44px; margin: 0; accent-color: var(--hot); cursor: pointer; }
 
+/* 그림 */
+.art { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px 20px; }
+.art figure { margin: 0; }
+.art img, .art video { display: block; width: 100%; height: auto; aspect-ratio: 8 / 5; object-fit: cover; }
+.art figcaption { font: 700 1.25rem Hahmlet, serif; margin-top: 10px; }
+
 /* 기계어 */
 .bytes { display: grid; grid-template-columns: repeat(11, 1fr); font: 500 clamp(1rem, 3.7vw, 3.25rem)/1 var(--mono); letter-spacing: -.04em; }
 .bytes div { display: grid; gap: 16px; border-left: 2px solid var(--red); padding: 0 0 6px clamp(4px, .8vw, 12px); }
@@ -176,6 +182,7 @@ footer { padding-block: 56px; display: grid; gap: 20px; }
   .intro { max-width: 48%; margin-bottom: auto; padding: 0 0 72px max(5vw, 18px, calc(50vw - 600px)); }
 }
 @media (max-width: 899px) { .hero { min-height: max(100svh, 720px); max-height: 1040px; } .map { max-width: 620px; } }
+@media (max-width: 899px) { .art { grid-template-columns: 1fr 1fr; gap: 18px 12px; } .art figure:first-child { grid-column: 1 / -1; } }
 @media (max-width: 480px) { nav { gap: 0 15px; font-size: .9375rem; } .intro .btn { flex: 1 1 100%; justify-content: center; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .bar i { transition: none; } }
 </style>
@@ -217,7 +224,22 @@ inputs [0,1]  expected 1  actual -1</code></pre><p id="why">a가 b보다 작으�
 </figure>
 </div>
 </section>
-<section class="light" id="machine">
+<section class="light" id="art">
+<div class="head"><h2>결로 그린 아홉 가지 결</h2><p>그림 계산부터 PNG와 GIF 파일을 쓰는 일까지 모두 결 프로그램이 했습니다. 여기에는 용량을 줄여 실었습니다.</p></div>
+<div class="art">
+<figure><img src="art/grain.webp" width="800" height="500" loading="lazy" alt="나뭇결 무늬로 그린 글자 결"><figcaption>나뭇결</figcaption></figure>
+<figure><img src="art/water.webp" width="800" height="500" loading="lazy" alt="물결 무늬로 그린 글자 결"><figcaption>물결</figcaption></figure>
+<figure><img src="art/silk.webp" width="800" height="500" loading="lazy" alt="비단결 무늬로 그린 글자 결"><figcaption>비단결</figcaption></figure>
+<figure><video src="art/breath.mp4" poster="art/breath.webp" width="800" height="500" muted loop playsinline preload="none" aria-label="숨결 무늬로 그린 글자 결, 움직이는 그림"></video><figcaption>숨결</figcaption></figure>
+<figure><video src="art/wind.mp4" poster="art/wind.webp" width="800" height="500" muted loop playsinline preload="none" aria-label="바람결 무늬로 그린 글자 결, 움직이는 그림"></video><figcaption>바람결</figcaption></figure>
+<figure><img src="art/stone.webp" width="800" height="500" loading="lazy" alt="돌결 무늬로 그린 글자 결"><figcaption>돌결</figcaption></figure>
+<figure><video src="art/skin.mp4" poster="art/skin.webp" width="800" height="500" muted loop playsinline preload="none" aria-label="살결 무늬로 그린 글자 결, 움직이는 그림"></video><figcaption>살결</figcaption></figure>
+<figure><video src="art/fire.mp4" poster="art/fire.webp" width="800" height="500" muted loop playsinline preload="none" aria-label="불결 무늬로 그린 글자 결, 움직이는 그림"></video><figcaption>불결</figcaption></figure>
+<figure><img src="art/dream.webp" width="800" height="500" loading="lazy" alt="꿈결 무늬로 그린 글자 결"><figcaption>꿈결</figcaption></figure>
+</div>
+</section>
+
+<section class="light joined" id="machine">
 <div class="head">
 <h2>기계어 몇 바이트까지 쓸지도 정해 둡니다</h2>
 <p><code>value * factor + bias</code>를 계산하는 <a href="https://github.com/SakkijarvenPolkka/GyeolNative/blob/v0.2.0-preview.43-dev/native/examples/affine.gy">affine 함수</a>는 명령어 4개, 11바이트가 됩니다. 스택과 분기는 쓰지 않습니다.</p>
@@ -492,6 +514,11 @@ const pick = e => {
 $('map').addEventListener('click', pick);
 $('map').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') pick(e); });
 drawMap(); point();
+
+// 움직이는 그림은 화면에 보일 때만 재생한다
+const reel = new IntersectionObserver(list => { for (const { target: v, isIntersecting } of list) isIntersecting ? v.play().catch(() => {}) : v.pause(); });
+if (!still) for (const v of document.querySelectorAll('.art video')) reel.observe(v);
+else for (const v of document.querySelectorAll('.art video')) v.controls = true;
 
 // 크기 상한
 $('max').addEventListener('input', () => {
