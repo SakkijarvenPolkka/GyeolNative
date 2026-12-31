@@ -67,8 +67,8 @@ fn real_arithmetic(op:i64,ty:i64,dst:i64,src:i64,paired:bool)->i64 {
     if op == IR_DIV { byte = 94; }
     if !f64_op(op) { return x64_byte(-1); }
     if paired {
-        if ty != K_F64 || src >= K_LEAF_XMM { return x64_byte(-1); }
-        return x64_ext(102,0,byte,192+(dst << 3)+src);
+        if !real_type(ty) || src >= K_LEAF_XMM { return x64_byte(-1); }
+        return x64_ext(unordered_prefix(ty),0,byte,192+(dst << 3)+src);
     }
     if src >= IR_LITERAL_BASE { return f64_relative(real_prefix(ty),byte,dst,src); }
     return x64_ext(real_prefix(ty),0,byte,192+(dst << 3)+src);
@@ -110,7 +110,7 @@ fn x64_real(op:i64,ty:i64,out:i64,left:RealSource,right:RealSource)->i64 {
     return x64_real_lanes(op,ty,out,left,right,false);
 }
 fn x64_real_lanes(op:i64,ty:i64,out:i64,left:RealSource,right:RealSource,paired:bool)->i64 {
-    if paired && (ty != K_F64 || !f64_op(op) || !xmm_place(out) || !xmm_place(left.place) || !xmm_place(right.place)) {
+    if paired && (!real_type(ty) || !f64_op(op) || !xmm_place(out) || !xmm_place(left.place) || !xmm_place(right.place)) {
         return x64_byte(-1);
     }
     if op == IR_FROM32 {

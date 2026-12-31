@@ -1,6 +1,7 @@
 // Version a straight-line counted loop when all its numeric vec accesses
-// have the form offset + counter * stride. Only pure integer expressions
-// move. The checked scalar schedule still owns every error edge and site.
+// have the form offset + counter * stride. Prove intervals in elements,
+// then scale each cursor by its own element width. The checked scalar
+// schedule still owns every error edge and site.
 // RCX, RDX and R11 are outside the allocator. Exclude users of those
 // scratch registers (calls, predicates, shifts, division, extended homes).
 // The same retired buckets as the packed-byte pass are available here.
@@ -68,6 +69,10 @@ fn affine_index(row:i64,id:i64,h:LoopHeader)->bool {
     _ = put(lane_aux(scaled)+AFFINE_BASE,-1);
     return true;
 }
+fn affine_scale(ty:i64)->i64 {
+    if ty == IR_VEC_F32 { return 2; }
+    return 3;
+}
 fn affine_plan(h:LoopHeader)->i64 {
     if !hoist_policy() || !h.advance || h.sized || h.calls != 0 || h.slots > K_HOME_WORDS ||
        h.count > 64 || slot_place(h.counter) < 0 || slot_place(h.limit) < 0 { return 0; }
@@ -79,7 +84,7 @@ fn affine_plan(h:LoopHeader)->i64 {
         let row:i64 = lane_aux(i);
         _ = put(row+AFFINE_BASE,0);
         if loop_access(q.op) {
-            if !word_vec_access(q.ty) || ir_place(q.left) < 0 || (q.op == IR_LD && q.data != 0) { return 0; }
+            if !vec_access(q.ty) || ir_place(q.left) < 0 || (q.op == IR_LD && q.data != 0) { return 0; }
             if !affine_index(row,q.right,h) { return 0; }
             count = count+1;
             if get(row+AFFINE_STRIDE) != 0 {
@@ -100,7 +105,8 @@ fn affine_plan(h:LoopHeader)->i64 {
             _ = put(row+AFFINE_BASE,base);
         } else {
             if q.op != IR_READ && q.op != IR_CONST && q.op != IR_STORE && q.op != IR_BIND &&
-               q.op != IR_ADD && q.op != IR_SUB && q.op != IR_MUL && !(q.ty == K_F64 && q.op == IR_DIV) {
+               q.op != IR_ADD && q.op != IR_SUB && q.op != IR_MUL && !(real_type(q.ty) && q.op == IR_DIV) &&
+               !(q.op == IR_TO_F32 && (loop_flags(i) & LOOP_PREHEADER) != 0) {
                 return 0;
             }
         }
@@ -113,7 +119,8 @@ fn affine_plan(h:LoopHeader)->i64 {
 // Unsigned end < start detects wrap of the entire unit-stride interval,
 // even for a negative lower bound. Requiring end <= length then proves
 // every access. The adjusted base is only dereferenced with the counter.
-fn affine_unit(h:LoopHeader,ptr:i64,base:i64,offset:i64,patch:i64)->i64 {
+fn affine_unit(h:LoopHeader,ptr:i64,base:i64,offset:i64,id:i64)->i64 {
+    let patch:i64 = ir_batch(id);
     var start:i64 = slot_place(h.counter);
     var end:i64 = slot_place(h.limit);
     if offset != 0 {
@@ -131,7 +138,7 @@ fn affine_unit(h:LoopHeader,ptr:i64,base:i64,offset:i64,patch:i64)->i64 {
     _ = put(patch+1,x64_branch(7));
     if offset == 0 { return x64_address(KEY_ld,ptr,base,K_VEC_DATA,true); }
     _ = x64_address(KEY_ld,0,base,K_VEC_DATA,true);
-    return x64_scaled(KEY_lea,ptr,0,ptr,0,0,3);
+    return x64_scaled(KEY_lea,ptr,0,ptr,0,0,affine_scale(ir_node(id).ty));
 }
 
 // A cost choice, never a range proof. Long sparse loads can run more
@@ -141,14 +148,14 @@ fn affine_unit(h:LoopHeader,ptr:i64,base:i64,offset:i64,patch:i64)->i64 {
 // For word reads at one offset, RAX already holds the signed span.
 // An unsigned comparison of span + reach covers both signs.
 fn sparse_read(ty:i64)->i64 {
-    let page_words:i64 = 4096/8;
+    let page_words:i64 = 4096 >> affine_scale(ty);
     var period:i64 = page_words;
-    if ty == IR_VEC_F64 { period = page_words/2; }
+    if ty != K_VEC { period = page_words/2; }
     _ = move_word(10,11,true);
     _ = integer_imm(IR_AND,10,period-1);
     let diverse:i64 = x64_branch(5);
     var fixed:i64 = 0;
-    if ty == IR_VEC_F64 {
+    if ty != K_VEC {
         _ = x64_alu(7,11,0);
         fixed = x64_branch(4);
         _ = x64_alu(7,0,32-1);
@@ -184,40 +191,47 @@ fn affine_strided(h:LoopHeader,ptr:i64,base:i64,id:i64)->i64 {
     _ = integer_imm(IR_SUB,0,1);
     var skip:i64 = 0;
     let q:IRInst = ir_node(id);
-    if q.op == IR_LD && q.ty == IR_VEC_F64 { skip = sparse_read(q.ty); }
+    if q.op == IR_LD && q.ty != K_VEC { skip = sparse_read(q.ty); }
     _ = integer_rr(IR_MUL,0,11);
     _ = put(patch+2,x64_branch(0));
     if q.op == IR_LD && q.ty == K_VEC { skip = sparse_read(q.ty); }
     _ = integer_rr(IR_ADD,0,ptr);
     _ = x64_address(KEY_cmp,0,base,0,true);
     _ = put(row+AFFINE_LAST,x64_branch(3));
-    _ = x64_shift(11,4,3);
+    let scale:i64 = affine_scale(q.ty);
+    _ = x64_shift(11,4,scale);
     _ = x64_address(KEY_ld,0,base,K_VEC_DATA,true);
-    _ = x64_scaled(KEY_lea,ptr,0,ptr,0,0,3);
+    _ = x64_scaled(KEY_lea,ptr,0,ptr,0,0,scale);
     return skip;
 }
 
-// Two binary64 lanes can share an instruction only for a pointwise
-// operation ending in one store. Reject reductions, spills, scalar
-// writes, mixed accesses and non-unit strides. Every input is either a
-// checked contiguous pair, or the low word of a stable XMM register.
-fn affine_pairable(h:LoopHeader)->bool {
-    if ir_node(h.count).op != IR_ST { return false; }
+// One store at the end. Every operation is pointwise at a single
+// precision. Reads are checked contiguous groups or stable XMM scalars.
+// A reduction, a spill or a scalar write always keeps scalar order.
+fn affine_broadcast(i:i64,q:IRInst,ty:i64)->bool {
+    if q.op == IR_TO_F32 { return ty == K_F32 && (loop_flags(i) & LOOP_PREHEADER) != 0; }
+    return q.ty == ty && (q.op == IR_READ || q.op == IR_CONST);
+}
+fn affine_packable(h:LoopHeader)->bool {
+    let out:IRInst = ir_node(h.count);
+    if out.op != IR_ST || out.ty == K_VEC { return false; }
+    let ty:i64 = ir_result_type(IR_LD,out.ty,2);
     var i:i64 = 1;
     while i <= h.count {
         let q:IRInst = ir_node(i);
         let row:i64 = lane_aux(i);
         if loop_access(q.op) {
-            if q.ty != IR_VEC_F64 || get(row+AFFINE_STRIDE) != 0 { return false; }
+            if q.ty != out.ty || get(row+AFFINE_STRIDE) != 0 { return false; }
             if q.op == IR_ST {
                 if i != h.count || !xmm_place(ir_place(q.data)) { return false; }
             } else { if !xmm_place(ir_place(i)) { return false; } }
         } else {
-            if q.op == IR_READ || q.op == IR_CONST {
-                if q.ty == K_F64 && !xmm_place(ir_place(i)) { return false; }
+            if affine_broadcast(i,q,ty) {
+                if !xmm_place(ir_place(i)) { return false; }
             } else {
-                if get(row+AFFINE_BASE) == 0 && (loop_flags(i) & LOOP_PREHEADER) == 0 &&
-                   (q.ty != K_F64 || !f64_op(q.op) || !xmm_place(ir_place(i))) { return false; }
+                if q.op != IR_READ && q.op != IR_CONST && get(row+AFFINE_BASE) == 0 &&
+                   (loop_flags(i) & LOOP_PREHEADER) == 0 &&
+                   (q.ty != ty || !f64_op(q.op) || !xmm_place(ir_place(i))) { return false; }
             }
         }
         i = i+1;
@@ -225,30 +239,58 @@ fn affine_pairable(h:LoopHeader)->bool {
     return true;
 }
 
-// The only reordered dependence is a store at i feeding a load at i+1.
-// Test actual byte addresses, even for two references to the same vec.
-// Distinct pairs stay ordered. A rejected pair or one remaining element
-// enters the original checked scalar loop with the current counter.
-fn affine_pairs(h:LoopHeader)->i64 {
+// A store may feed a later load in the same 16-byte group. Test
+// addresses, not owner names. A failed guard or a short tail resumes
+// the checked loop at the first unprocessed element.
+fn affine_groups(h:LoopHeader)->i64 {
     let counter:i64 = slot_place(h.counter);
     let limit:i64 = slot_place(h.limit);
     let dest:i64 = get(lane_aux(h.count)+AFFINE_BASE);
-    // A signed non-empty interval cannot end at the minimum i64.
-    _ = x64_address(KEY_lea,10,limit,-1,true);
-    _ = x64_rr(57,counter,10);
-    let short:i64 = x64_branch(13);
+    let domain:i64 = ir_node(h.count).ty;
+    let scale:i64 = affine_scale(domain);
+    let lanes:i64 = 16 >> scale;
+    let ty:i64 = ir_result_type(IR_LD,domain,2);
+    var short:i64 = 0;
+    if ty == K_F32 {
+        // The bounds checks prove that the unsigned distance fits. Test
+        // it before forming limit-3, even when the range starts at MIN.
+        _ = move_word(10,limit,true);
+        _ = integer_rr(IR_SUB,10,counter);
+        _ = x64_alu(7,10,lanes);
+        short = x64_branch(2);
+        _ = x64_address(KEY_lea,10,limit,1-lanes,true);
+    } else {
+        _ = x64_address(KEY_lea,10,limit,-1,true);
+        _ = x64_rr(57,counter,10);
+        short = x64_branch(13);
+    }
     var i:i64 = 1;
     while i < h.count {
         let q:IRInst = ir_node(i);
-        if q.op == IR_LD && get(lane_aux(i)+AFFINE_BASE) != dest {
-            _ = x64_address(KEY_lea,0,get(lane_aux(i)+AFFINE_BASE),8,true);
-            _ = x64_rr(57,dest,0);
-            _ = put(lane_aux(i)+AFFINE_LAST,x64_branch(4));
+        let row:i64 = lane_aux(i);
+        let src:i64 = get(row+AFFINE_BASE);
+        if q.op == IR_LD && src != dest {
+            if ty == K_F32 {
+                // 0 <= dest - src - 1 < 12 covers forward distances
+                // 4, 8 and 12. Equal addresses and backward reads are safe.
+                _ = x64_address(KEY_lea,0,dest,-1,true);
+                _ = integer_rr(IR_SUB,0,src);
+                _ = x64_alu(7,0,12);
+                _ = put(row+AFFINE_LAST,x64_branch(2));
+            } else {
+                _ = x64_address(KEY_lea,0,src,8,true);
+                _ = x64_rr(57,dest,0);
+                _ = put(row+AFFINE_LAST,x64_branch(4));
+            }
         }
-        if q.ty == K_F64 && (q.op == IR_READ || q.op == IR_CONST) {
-            // UNPCKLPD preserves the scalar home for the residual path.
+        if affine_broadcast(i,q,ty) {
+            // The store only observes the low lane in the checked tail.
+            // Broadcast homes are read-only and never written back.
             let r:i64 = ir_place(i)-IR_XMM;
-            _ = x64_ext(102,0,20,192+9*r);
+            if ty == K_F32 {
+                _ = x64_ext(102,0,112,192+9*r);
+                _ = x64_byte(0);
+            } else { _ = x64_ext(102,0,20,192+9*r); }
         }
         i = i+1;
     }
@@ -257,15 +299,15 @@ fn affine_pairs(h:LoopHeader)->i64 {
     while i <= h.count {
         let q:IRInst = ir_node(i);
         if q.op == IR_LD {
-            _ = x64_scaled(X64_LD_128,ir_place(i)-IR_XMM,get(lane_aux(i)+AFFINE_BASE),counter,0,0,3);
+            _ = x64_scaled(X64_LD_128,ir_place(i)-IR_XMM,get(lane_aux(i)+AFFINE_BASE),counter,0,0,scale);
         }
-        if q.op == IR_ST { _ = x64_scaled(X64_ST_128,ir_place(q.data)-IR_XMM,dest,counter,0,0,3); }
-        if q.ty == K_F64 && f64_op(q.op) {
+        if q.op == IR_ST { _ = x64_scaled(X64_ST_128,ir_place(q.data)-IR_XMM,dest,counter,0,0,scale); }
+        if q.ty == ty && f64_op(q.op) {
             _ = x64_real_lanes(q.op,q.ty,ir_place(i),loop_real(q.left),loop_real(q.right),true);
         }
         i = i+1;
     }
-    _ = integer_imm(IR_ADD,counter,2);
+    _ = integer_imm(IR_ADD,counter,lanes);
     _ = x64_rr(57,counter,10);
     _ = fix(x64_branch(12),entry);
     _ = x64_rr(57,counter,limit);
@@ -291,7 +333,7 @@ fn affine_prefix(h:LoopHeader,paired:bool)->i64 {
         if ptr > 0 && get(row+AFFINE_OFFSET) >= 0 {
             let base:i64 = ir_place(ir_node(i).left);
             if get(row+AFFINE_STRIDE) == 0 {
-                _ = affine_unit(h,ptr,base,get(row+AFFINE_OFFSET),ir_batch(i));
+                _ = affine_unit(h,ptr,base,get(row+AFFINE_OFFSET),i);
             } else {
                 stride_ptr = ptr;
                 sparse = affine_strided(h,ptr,base,i);
@@ -300,7 +342,7 @@ fn affine_prefix(h:LoopHeader,paired:bool)->i64 {
         i = i+1;
     }
     var done:i64 = 0;
-    if paired { done = affine_pairs(h); }
+    if paired { done = affine_groups(h); }
     else { done = affine_scalar(h,stride_ptr); }
     if sparse != 0 { _ = fix(sparse,pc()); }
     i = 1;

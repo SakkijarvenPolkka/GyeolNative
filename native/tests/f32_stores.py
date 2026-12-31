@@ -81,6 +81,91 @@ fn main(bits:i64)->unit {
         suite.compare([0, n, 0, 0], y)
 
 
+def grouped(loops, ir):
+    scheduled(loops, ir)
+    assert ir['flags'] & 4 and len(loops) == 2, (ir, [b.hex() for b in loops])
+    packed, tail = loops
+    assert re.search(rb'\xf3[\x40-\x4f]?\x0f\x6f', packed)
+    assert re.search(rb'\xf3[\x40-\x4f]?\x0f\x7f', packed)
+    assert b'\x0f\x82' not in packed and b'\x0f\x82' in tail
+    assert any(b'\x0f'+op in packed and b'\xf3\x0f'+op in tail
+               for op in (b'\x58', b'\x59', b'\x5c', b'\x5e'))
+
+
+def intervals(suite):
+    # Both offsets wrap. limit-3 is not representable for the first two
+    # nonempty ranges at MIN. Leave the signed scalar tail in control.
+    suite.module('wrap', """fn calc(x:vec[f32],y:mut vec[f32],lo:i64,hi:i64,off:i64)->unit {
+    for i in lo..hi { y[i+off]=x[off+i]/to_f32(2); }
+}
+fn main(lo:i64,hi:i64,off:i64)->unit {
+    vec x:f32;
+    vec y:f32;
+    for i in 0..15 {vec_push(x,to_f32(3*i-7));vec_push(y,f32_from_bits(1));}
+    calc(x,y,lo,hi,off);
+    for i in 0..15 {print(f32_bits(y[i]));}
+}""", grouped)
+    for lo in (MIN, -13, 0, MAX-16):
+        for n in (0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16):
+            expected = [fp.encode(Fraction(3*i-7, 2)) if i < n else 1 for i in range(15)]
+            suite.compare((lo, lo+n, word(-lo)), expected if n <= 15 else None)
+
+    # The range proof and the data pointer stride are independent. A
+    # reduction may omit repeated bounds checks but may not group terms.
+    def ordered(loops, ir):
+        assert len(loops) == 2 and not ir['flags'] & 4, ir
+        assert all(b'\xf3\x0f\x59' in loop and b'\xf3\x0f\x58' in loop for loop in loops)
+
+    suite.module('dot', """fn calc(x:vec[f32],w:vec[f32],off:i64,step:i64,n:i64)->f32 {
+    var acc=to_f32(0);
+    for i in 0..n {acc=acc+x[i]*w[off+i*step];}
+    return acc;
+}
+fn main(off:i64,step:i64,n:i64)->i64 {
+    vec x:f32;
+    vec w:f32;
+    for i in 0..17 {
+        vec_push(x,f32_from_bits(0x3f000013+i*971));
+        vec_push(w,f32_from_bits(0x3f800011-i*727));
+    }
+    return f32_bits(calc(x,w,off,step,n));
+}""", ordered)
+    for off, step in [(0, 1), (16, -1), (0, 2), (16, -2), (5, 0), (-1, 1), (1, MIN), (0, MAX)]:
+        for n in (0, 1, 2, 5, 9, 17, 18):
+            total = 0
+            for i in range(n):
+                j = word(off + i*step)
+                if i >= 17 or not 0 <= j < 17:
+                    total = None
+                    break
+                total = fp.add(total, fp.product(0x3f000013+i*971, 0x3f800011-j*727))
+            suite.compare((off, step, n), None if total is None else [total])
+
+
+def ieee(suite):
+    # Copy/check raw words separately from arithmetic, where the host
+    # chooses a quiet NaN payload. All compiler profiles must agree.
+    initial = [0, fp.SIGN, 1, fp.SIGN | 1, fp.ONE+1, fp.INF-1, fp.INF,
+               fp.SIGN | fp.INF, fp.NAN+5, fp.INF+21, fp.ONE-1, fp.SIGN | fp.ONE]
+    data = ''.join(f'vec_push(x,f32_from_bits({v}));' for v in initial)
+    source = """fn calc(x:vec[f32],y:mut vec[f32],a:f32)->unit {
+    for i in 0..vec_len(x) {y[i]=x[i]*a+y[i];}
+}
+fn main(bits:i64)->unit {
+    vec x:f32;
+    vec y:f32;
+    """ + data + """
+    for i in 0..vec_len(x) {vec_push(y,f32_from_bits(0x80000000));}
+    calc(x,y,f32_from_bits(bits));
+    for i in 0..vec_len(y) {print(f32_bits(y[i]));}
+}"""
+    suite.module('ieee', source, grouped)
+    for a in initial:
+        suite.compare((a,), 'differential')
+    suite.module('copy', source.replace('x[i]*a+y[i]', 'x[i]'), scheduled)
+    suite.compare((0,), initial)
+
+
 def result(kind, lo, hi, off, a):
     x = [0x3e800013+i*7919 for i in range(17)]
     y = [0xbe000007+i*9973 for i in range(19)]
@@ -104,13 +189,18 @@ def result(kind, lo, hi, off, a):
     return y
 
 
+def grouped_literal(loops, ir):
+    constant(loops, ir)
+    grouped(loops, ir)
+
+
 def run(folder):
     suite = Suite(folder, None)
     for kind, body in (
             ('axpy', 'y[off+i]=a*x[i]+y[off+i];'),
             ('literal', 'y[off+i]=x[i]*to_f32(2.5);'),
             ('shift', 'y[off+i]=y[i]+a;')):
-        suite.module(kind, program(body), constant if kind == 'literal' else scheduled)
+        suite.module(kind, program(body), grouped_literal if kind == 'literal' else grouped)
         for n in (0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 18, 19, 20):
             for a in (0x80000000, 1, 0x3f800001, 0xc0200000):
                 args = (0, n, 0, a)
@@ -121,6 +211,8 @@ def run(folder):
             args = (lo, hi, off, 0x3f100007)
             suite.compare(args, result(kind, *args))
     conversions(suite)
+    intervals(suite)
+    ieee(suite)
     suite.reject(program('y[i]=to_f64(x[i]);'))
     suite.reject(program('y[i]=f32_bits(x[i]);'))
     return suite.counts
