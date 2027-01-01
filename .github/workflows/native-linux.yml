@@ -1,7 +1,7 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main, preview42-5-main, preview43-main, preview44-main, preview44-1-main]
+    branches: [native-next, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main, preview42-5-main, preview43-main, preview44-main, preview44-1-main, rc1-main]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
 permissions:
@@ -10,7 +10,7 @@ jobs:
   linux:
     name: Native compiler, ELF execution and PE parity
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: native
@@ -261,7 +261,23 @@ jobs:
           cmp "$t/p44/full1" "$source44/build/gyeol-linux-x64"
           cmp "$t/p44/seed1" "$source44/build/gyeol-seed-linux-x64"
           install -m 755 "$source44/build/gyeol-linux-x64" build/p44
-          rebuild_hosts "$source44/build/gyeol-linux-x64" "$source44/build/gyeol-seed-linux-x64" "$t"
+          rel=Gyeol-0.2.0-preview.44.1-dev-linux-x64
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.44.1-dev/$rel.zip" -o "$t/p441.zip"
+          echo '33bb3f25859e8df155aa358db0f9afc3e96c70a3d0c8f988b5bc4eb4b27ac573  '"$t/p441.zip" | sha256sum --check
+          unzip -q "$t/p441.zip" -d "$t"
+          source441="$t/$rel/native"
+          echo 'ca4e6e0c9798924e2f40a1d4a669adf823088c04c0818c96a6324fe95ac04e35  '"$source441/build/gyeol-linux-x64" | sha256sum --check
+          echo '784b9b34cc639ceb2d5afccb6b84b6fc2de5daed2c9a56c3299076cef4f4e84c  '"$source441/build/gyeol-seed-linux-x64" | sha256sum --check
+          chmod u+x "$source441/build/gyeol-linux-x64" "$source441/build/gyeol-seed-linux-x64"
+          mkdir "$t/p441"
+          (cd "$source441" && rebuild_hosts "$source44/build/gyeol-linux-x64" "$source44/build/gyeol-seed-linux-x64" "$t/p441")
+          cmp "$t/p441/full1" "$t/p441/full2"
+          cmp "$t/p441/seed1" "$t/p441/seed2"
+          cmp "$t/p441/full1" "$source441/build/gyeol-linux-x64"
+          cmp "$t/p441/seed1" "$source441/build/gyeol-seed-linux-x64"
+          install -m 755 "$source441/build/gyeol-linux-x64" build/p441
+          rebuild_hosts "$source441/build/gyeol-linux-x64" "$source441/build/gyeol-seed-linux-x64" "$t"
           cmp "$t/full1" "$t/full2"
           cmp "$t/seed1" "$t/seed2"
           install -m 755 "$t/full2" build/gyeol-linux-x64
@@ -285,6 +301,7 @@ jobs:
           python3 -I -B -S tests/scalar_owner_builds.py --peer build/p425
           python3 -I -B -S tests/scalar_owner_builds.py --peer build/p43
           python3 -I -B -S tests/scalar_owner_builds.py --peer build/p44
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p441
           python3 -I -B -S tests/parallel_partition.py build/gyeol-linux-x64
           python3 -I -B -S tests/parallel_weights.py build/gyeol-linux-x64
           python3 -I -B -S tests/parallel_edits.py --compiler build/gyeol-linux-x64 --reference build/p38 --out build/parallel-edits --cache --steps 500
@@ -397,6 +414,15 @@ jobs:
           python3 -I -B -S bench/replay.py --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
       - name: Run regressions, matched sources, portable archives and rebuilds
         run: python3 -I -B -S tests/run.py --pre-fix "$GITHUB_WORKSPACE/baseline/native/build/gyeol-linux-x64" --peer build/prev
+      - name: Recheck scalar objects, physical limits and hosted images independently
+        run: |
+          ./build/gyeol-linux-x64 build verify_scalar.gy -o build/gyeol-verify
+          sha256sum build/gyeol-linux-x64 build/first build/gyeol-verify
+          python3 -I -B -S tests/scalar_symbolic.py --compiler ./build/gyeol-linux-x64 --verifier build/gyeol-verify --seed 726301 --report build/scalar_symbolic.json
+          python3 -I -B -S tests/scalar_pieces.py --compiler ./build/gyeol-linux-x64 --verifier build/gyeol-verify --seed 726301 --report build/scalar_pieces.json
+          python3 -I -B -S tests/leaf_resources.py --compiler ./build/gyeol-linux-x64 --verifier build/gyeol-verify --seed 726301 --report build/leaf_resources.json
+          python3 -I -B -S tests/decoded_evidence.py --compiler ./build/gyeol-linux-x64 --verifier build/gyeol-verify --seed 726301 --report build/decoded_evidence.json
+          python3 -I -B -S tests/scalar_image.py examples/scalar_proof.gy --compiler ./build/gyeol-linux-x64 --verifier build/gyeol-verify -o build/rc1-image
       - name: Check vector and column equivalence and reject isolated source mutations
         run: |
           python3 -I -B -S tests/metamorphic_mutations.py --expect both --out build/mutation-checks
@@ -440,7 +466,7 @@ jobs:
   windows:
     name: Native Windows x64 bootstrap and execution
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: native
@@ -641,7 +667,23 @@ jobs:
           try { Test-WindowsRebuild $p43 $history44 } finally { Pop-Location }
           Confirm-FileHash "$history44/gyeol.exe" (Get-FileHash "$p44/gyeol.exe").Hash
           Confirm-FileHash "$history44/gyeol-seed.exe" (Get-FileHash "$p44/gyeol-seed.exe").Hash
-          Test-WindowsRebuild $p44 (Join-Path (Get-Location) 'build')
+          $rel = 'Gyeol-0.2.0-preview.44.1-dev-win64'
+          $url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-preview.44.1-dev'
+          $archive = Join-Path $env:RUNNER_TEMP 'p441.zip'
+          curl.exe --fail --location --silent --show-error --retry 3 "$url/$rel.zip" -o $archive
+          Confirm-FileHash $archive '747145cb6940be9bddbceaf14820d6e0c812064ec00ee6aaf6ed7b9f4fea79b5'
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $source441 = Join-Path $env:RUNNER_TEMP "$rel/native"
+          $p441 = Join-Path $source441 'build'
+          Confirm-FileHash "$p441/gyeol.exe" '4764690a179c79f8f83a5ca8fd4fd53bd9db0509e3193aa2c5647c2ec321f447'
+          Confirm-FileHash "$p441/gyeol-seed.exe" 'f594fe6d56d199089a9293178c55b4967952f0860dff51a2a80545dc682f2a75'
+          $history441 = Join-Path $env:RUNNER_TEMP 'recheck441'
+          Push-Location -LiteralPath $source441
+          try { Test-WindowsRebuild $p44 $history441 } finally { Pop-Location }
+          Confirm-FileHash "$history441/gyeol.exe" (Get-FileHash "$p441/gyeol.exe").Hash
+          Confirm-FileHash "$history441/gyeol-seed.exe" (Get-FileHash "$p441/gyeol-seed.exe").Hash
+          Test-WindowsRebuild $p441 (Join-Path (Get-Location) 'build')
+          Copy-Item "$p441/gyeol.exe" build/p441.exe
           Copy-Item "$p44/gyeol.exe" build/p44.exe
           Copy-Item "$p43/gyeol.exe" build/p43.exe
           Copy-Item "$p425/gyeol.exe" build/p425.exe
@@ -669,6 +711,7 @@ jobs:
           python -I -B -S tests/scalar_owner_builds.py --peer build/p425.exe
           python -I -B -S tests/scalar_owner_builds.py --peer build/p43.exe
           python -I -B -S tests/scalar_owner_builds.py --peer build/p44.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p441.exe
           python -I -B -S tests/parallel_partition.py build/gyeol.exe
           python -I -B -S tests/parallel_weights.py build/gyeol.exe
           python -I -B -S tests/parallel_edits.py --compiler build/gyeol.exe --reference build/p38.exe --out build/parallel-edits --cache --steps 500
@@ -711,6 +754,16 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S tests/run.py --peer build/previous.exe
           python -I -B -S bootstrap/portable.py
+      - name: Recheck scalar objects, physical limits and hosted images independently
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./build/gyeol.exe build verify_scalar.gy -o build/gyeol-verify.exe
+          Get-FileHash build/gyeol.exe,build/gyeol-seed.exe,build/gyeol-verify.exe | ForEach-Object { Write-Output ($_.Hash + '  ' + (Split-Path -Leaf $_.Path)) }
+          python -I -B -S tests/scalar_symbolic.py --compiler ./build/gyeol.exe --verifier build/gyeol-verify.exe --seed 726301 --report build/scalar_symbolic.json
+          python -I -B -S tests/scalar_pieces.py --compiler ./build/gyeol.exe --verifier build/gyeol-verify.exe --seed 726301 --report build/scalar_pieces.json
+          python -I -B -S tests/leaf_resources.py --compiler ./build/gyeol.exe --verifier build/gyeol-verify.exe --seed 726301 --report build/leaf_resources.json
+          python -I -B -S tests/decoded_evidence.py --compiler ./build/gyeol.exe --verifier build/gyeol-verify.exe --seed 726301 --report build/decoded_evidence.json
+          python -I -B -S tests/scalar_image.py examples/scalar_proof.gy --compiler ./build/gyeol.exe --verifier build/gyeol-verify.exe -o build/rc1-image
       - name: Check vector and column equivalence and reject isolated source mutations
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
