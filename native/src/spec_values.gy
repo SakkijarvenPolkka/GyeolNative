@@ -237,15 +237,20 @@ fn sv_formula(row:i64,lane:i64,mask:i64)->i64 {
             if get(row+SP_STYLE) != SP_RESULT { return -1; }
             v = sc_literal(get(sp_literal_cell(row,i)));
         } else {
-            if v <= -SP_ADD {
+            if sp_tag(v) == SP_OPERATOR {
                 if top < 2 { return -1; }
                 top = top-2;
-                v = sv_make(-v,get(sv_temp(top)),get(sv_temp(top+1)));
+                v = sv_make(sp_operand(v),get(sv_temp(top)),get(sv_temp(top+1)));
             } else {
-                if v < 0 {
-                    var slot:i64 = sv_slot(mask,sp_var_lane(v,lane));
+                if sp_tag(v) == SP_POSITION || v == SP_CURRENT {
+                    let axis:i64 = sp_var_lane(v,lane);
+                    if (mask & (1 << axis)) == 0 { return -1; }
+                    var slot:i64 = sv_slot(mask,axis);
                     if get(C_SPEC_ELEMENT) % KM_FIELDS == KM_SIGNED { slot = 1; }
+                    if slot >= sv_input_slots() { return -1; }
                     v = sv_node(slot);
+                } else {
+                    if v < 0 || v >= SP_LITERAL_LIMIT { return -1; }
                 }
             }
         }

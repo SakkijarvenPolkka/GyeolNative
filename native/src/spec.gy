@@ -20,7 +20,7 @@ const TXT_SIMD_END = 20;
 // All syntax lowers to a layout and up to four scalar reference programs.
 // Only syntax and JSON presentation know the legacy RGBA and PCM names.
 // Metadata lives in one checked export row. Cells 48..111 hold four
-// programs of 32 signed 32-bit tokens. Output masks use cells 112..116.
+// programs of 32 tagged 32-bit terms. Output masks use cells 112..116.
 const SP_TOKEN = 38;
 const SP_LAYOUT = 39;
 const SP_STYLE = 40;
@@ -30,7 +30,15 @@ const SP_ELEMENT = 46;
 const SP_SHAPE = 47;
 const SP_PROGRAMS = 48;
 const SP_TERMS = 32;
-const SP_WIDE_LITERAL = 65536;
+// The expression kind occupies a separate high byte. A position is never
+// an opcode, an implicit packed lane or a literal. The expression parser
+// checks the supported signature before lowering to an evaluation slot.
+const SP_PAYLOAD = 16777215;
+const SP_POSITION = 16777216;
+const SP_CURRENT = 33554432;
+const SP_OPERATOR = 50331648;
+const SP_WIDE_LITERAL = 67108864;
+const SP_LITERAL_LIMIT = 65536;
 const SP_MASKS = 112;
 const SP_BITS = 125;
 const SP_MAX_BITS = 126;
@@ -39,7 +47,6 @@ const SP_PCM = 2;
 const SP_EACH = 3;
 const SP_LANES = 4;
 const SP_RESULT = 5;
-const SP_SELF = -5;
 const SP_ADD = 64;
 const SP_SUB = 65;
 const SP_MUL = 66;
@@ -78,6 +85,8 @@ fn sp_program(row:i64,field:i64)->i64 {
 // A scalar result has a single formula. Its unused lane storage
 // holds full-width literals, indexed by postfix term position.
 fn sp_literal_cell(row:i64,i:i64)->i64 { return sp_program(row,1)+i; }
+fn sp_tag(term:i64)->i64 { return term & ~SP_PAYLOAD; }
+fn sp_operand(term:i64)->i64 { return term & SP_PAYLOAD; }
 fn sp_term(base:i64,i:i64)->i64 {
     let pair:i64 = get(base+i/2);
     if (i & 1) == 0 { return (pair << 32) >> 32; }
@@ -93,23 +102,23 @@ fn sp_allowed(row:i64,lane:i64)->i64 { return get(row+SP_FIELDS+lane) >>> 56; }
 fn sp_variable(row:i64,field:i64,key:i64)->i64 {
     let style:i64 = get(row+SP_STYLE);
     if style == SP_RGBA {
-        if key == 97 { return -4; } // a
-        if key == 99 && field == 0 { return SP_SELF; } // c
+        if key == 97 { return SP_POSITION | 3; } // alpha is the last RGBA channel
+        if key == 99 && field == 0 { return SP_CURRENT; } // c
         return 0;
     }
     if style == SP_PCM {
-        if key == 115 { return SP_SELF; } // s
+        if key == 115 { return SP_CURRENT; } // s
         return 0;
     }
     // Recognize the implicit lane operand before checking its context.
     // A scalar result must still use an indexed input.
-    if key == 120 { return SP_SELF; } // x
+    if key == 120 { return SP_CURRENT; } // x
     // A scalar formula precedes its signature. Admit positional terms
     // here, then match them to the actual parameters in sc_signature.
     var inputs:i64 = SC_AXES;
     if style != SP_RESULT { inputs = km_lanes(get(row+SP_SHAPE)); }
     let index:i64 = key-KEY_x0;
-    if index >= 0 && index < inputs { return -1-index; }
+    if index >= 0 && index < inputs { return SP_POSITION | index; }
     return 0;
 }
 // The parser owns the failure site. No diagnostic reads ahead to find an
@@ -184,7 +193,7 @@ fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
         let status:i64 = obj_signed(357);
         if status < 0 { return status; }
         value = get(C_PARSED_INTEGER);
-        if value < 0 || value >= SP_WIDE_LITERAL {
+        if value < 0 || value >= SP_LITERAL_LIMIT {
             if get(row+SP_STYLE) != SP_RESULT { return fail_at(357,t); }
             _ = put(sp_literal_cell(row,count),value);
             value = SP_WIDE_LITERAL;
@@ -203,7 +212,7 @@ fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
             if count < 0 { return count; }
             if !take(41) { return syntax_detail(357,here(),636); }
             if count >= SP_TERMS { return fail_at(357,t); }
-            value = -op;
+            value = SP_OPERATOR | op;
         }
     }
     var groups:i64 = t-first;
@@ -212,13 +221,13 @@ fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
         // The left term and its infix operator can both be invalid.
         // Report a positional input outside the declared domain first.
         // With valid syntax, sc_signature can also locate missing ranges.
-        if get(row+SP_STYLE) == SP_RESULT && value < 0 && value >= -SC_AXES &&
-           (get(row+OBJ_RANGES) & (1 << (-1-value))) == 0 {
+        if get(row+SP_STYLE) == SP_RESULT && sp_tag(value) == SP_POSITION &&
+           (get(row+OBJ_RANGES) & (1 << sp_operand(value))) == 0 {
             return syntax_detail(357,t,659);
         }
         return sp_unsupported(row,357,here(),ir_operator(kind()));
     }
-    if value == SP_SELF && get(row+SP_STYLE) == SP_RESULT { return syntax_detail(357,t,651); }
+    if value == SP_CURRENT && get(row+SP_STYLE) == SP_RESULT { return syntax_detail(357,t,651); }
     if first != t { return syntax_detail(357,first,631); }
     let slot:i64 = sp_program(row,field)+count/2;
     var packed:i64 = value & 4294967295;
@@ -235,8 +244,8 @@ fn sp_parse_field(row:i64,field:i64)->i64 {
     return 0;
 }
 fn sp_var_lane(token:i64,lane:i64)->i64 {
-    if token == SP_SELF { return lane; }
-    return -token-1;
+    if token == SP_CURRENT { return lane; }
+    return sp_operand(token);
 }
 fn sp_population(mask:i64)->i64 {
     var n:i64 = mask;
@@ -267,7 +276,9 @@ fn sp_expand(row:i64)->i64 {
         var i:i64 = 0;
         while i < sp_count(info) {
             let t:i64 = sp_term(sp_program(row,lane),i);
-            if t < 0 && t > -SP_ADD { mask = mask | (1 << sp_var_lane(t,lane)); }
+            if sp_tag(t) == SP_POSITION || t == SP_CURRENT {
+                mask = mask | (1 << sp_var_lane(t,lane));
+            }
             i = i+1;
         }
         // Preview 18 allowed all inputs named in the legacy signature,

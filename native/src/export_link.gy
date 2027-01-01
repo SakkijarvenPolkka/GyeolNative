@@ -10,6 +10,17 @@ const TXT_ELSE = 121;
 const LINK_BASIS = -3750763034362895579;
 const LINK_PRIME = 1099511628211;
 
+// Version-one link identities commit to the historical signed token
+// convention, independent of the internal tag layout. This encoding is
+// for existing profiles only. An extended ABI needs its own version.
+fn link_v1_term(term:i64)->i64 {
+    if sp_tag(term) == SP_POSITION { return -1-sp_operand(term); }
+    if term == SP_CURRENT { return -5; }
+    if sp_tag(term) == SP_OPERATOR { return -sp_operand(term); }
+    if term == SP_WIDE_LITERAL { return 65536; }
+    return term;
+}
+
 // Feed full little-endian words from checked metadata. A change in
 // formatting, field order, source offsets or numeric radix is immaterial.
 fn link_word(state:i64,value:i64)->i64 {
@@ -59,7 +70,7 @@ fn link_contract(id:i64)->i64 {
         i = 0;
         while i < count {
             let term:i64 = sp_term(sp_program(row,lane),i);
-            h = link_word(h,term);
+            h = link_word(h,link_v1_term(term));
             if term == SP_WIDE_LITERAL { h = link_word(h,get(sp_literal_cell(row,i))); }
             i = i+1;
         }
