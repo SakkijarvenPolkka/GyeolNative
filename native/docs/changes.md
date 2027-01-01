@@ -1,3 +1,49 @@
+# 0.2.0 RC1 · No More Hardcoding
+
+RC1 compares the results of equivalent programs and checks optional
+properties of the final machine code. These checks have different scopes.
+A formula can be wrong for the application even when every input agrees.
+A function can meet a literal budget and still contain special cases.
+
+## Try the RC1 checks
+
+Use the platform archive and start in `native/` with fresh output names.
+On Windows use `.\build\gyeol.exe` and add `.exe` to the verifier name.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build verify_scalar.gy -o build/gyeol-verify
+"$cc" check examples/scalar_proof.gy --json
+"$cc" proof examples/scalar_proof.gy -o build/demo.json
+"$cc" object examples/scalar_proof.gy -o build/demo.o
+./build/gyeol-verify build/demo.json --object build/demo.o
+~~~
+
+* The [default sweep](scalar-proof-v1.md) still visits at most 65,536
+  tuples and varies the first input fastest. [Auto](scalar-symbolic.md)
+  tries a sweep, a complete polynomial grid, then a bounded exact
+  bitvector decision for eligible inputs. `proof: symbolic` requests the
+  last method explicitly. Its zero sweep count denotes a symbolic result.
+  [Piecewise polynomials](scalar-pieces.md) require `proof: pieces`.
+  A missing proof or exhausted budget fails the check.
+* Declare [physical limits](leaf-resources.md) for immediate loads,
+  referenced read-only bytes and control transfers. A branchless leaf can
+  use conditional moves. Register-only leaves cannot load a lookup table,
+  even with a positive data allowance. Ordinary code can still use tables.
+* [Independent replay](decoded-evidence.md) checks supported decoded
+  counts. [Image replay](scalar-image.md) binds the arithmetic object to
+  symbols and a separately trusted rebuild of a hosted x64 executable.
+  It does not authenticate the producer or verify unrelated code.
+* [Loop regressions](generalization-review.md) distinguish lost optimization
+  from wrong values. They vary local bindings, compare repeated reads with
+  named values and exercise overlapping ranges and scalar tails. A changed
+  index or an intervening write can invalidate reuse.
+* File-scope integer constants can use static expressions. For example,
+  `const WIDTH = 2 * (3 + 1);` evaluates to 8. A missing separator remains
+  a syntax error. [Rebuild RC1 from Preview 44.1](selfhost.md#preview-441-to-rc1).
+
+Measurements below belong to the versions named in their sections.
+
 # Preview 44.1 · Checked binary32 vector writes
 
 A direct replacement of an element in a hosted `vec[f32]` now reaches

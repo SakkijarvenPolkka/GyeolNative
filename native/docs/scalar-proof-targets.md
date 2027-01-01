@@ -1,10 +1,16 @@
 # Targets for the scalar proof manifest
 
-The checker accepts the unversioned proof alone, the proof with its object, or
+For the original arithmetic profiles, the checker accepts the unversioned
+proof alone, the proof with its object, or
 both files with a manifest. A four-input export selects [v2](scalar-proof-v2.md)
 for the whole manifest. Other supported modules use [v1](scalar-proof-v1.md).
 Run `gyeol-verify capabilities --json` to inspect the input limits and formats.
 The proof and manifest identify a supported profile using the fields below.
+
+[Bitvector](scalar-symbolic.md) and [piecewise](scalar-pieces.md) reports
+require raw proof replay without a v1 or v2 manifest. The
+[extended resource profile](leaf-resources.md) also requires an object.
+For a linked executable, follow the [image replay procedure](scalar-image.md).
 
 | Compiler target | Proof and manifest `format` | Proof and manifest `abi` | Scalar replay |
 | --- | --- | --- | --- |

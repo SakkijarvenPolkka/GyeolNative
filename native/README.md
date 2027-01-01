@@ -1,8 +1,14 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-preview.44.1-dev** · [Changes](docs/changes.md) · [Preview 44.1 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44.1-dev) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
+**0.2.0-rc.1** · [Changes](docs/changes.md) · [0.2.0 RC1 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.1) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
+
+**0.2.0 RC1 introduces No More Hardcoding.** Try the
+[arithmetic and resource checks](docs/changes.md#try-the-rc1-checks)
+and the [offline image comparison](docs/scalar-image.md).
+[Source variants](docs/generalization-review.md) exercise vector and matrix
+loops. They check numerical results separately from optimization coverage.
 
 Preview 44.1 schedules [binary32 vector writes](docs/changes.md#reproduce-the-vector-comparison)
 and can process four independent elements in one instruction.
@@ -25,7 +31,7 @@ standalone integer formulas for
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
 The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
 selects source, proof or observation checks and returns one JSON verdict.
-[Rebuild from Preview 44](docs/selfhost.md#preview-44-to-441).
+[Rebuild from Preview 44.1](docs/selfhost.md#preview-441-to-rc1).
 The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
 128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
 
@@ -260,14 +266,18 @@ cc=./build/gyeol-linux-x64
 ./build/gyeol-verify build/scalar.json --object build/scalar.o
 ~~~
 
-The checker independently computes each exhaustive or polynomial result.
+The checker independently replays the supported arithmetic method.
+[Symbolic](docs/scalar-symbolic.md) and [piecewise](docs/scalar-pieces.md)
+proofs use the raw report without a v1 or v2 manifest.
 It reads the indicated bytes and physical symbols without executing the
 object. Omit `--object` for inline evidence only. Add `--manifest FILE`
 with an object to check a separately trusted manifest. Use
 [v2](docs/scalar-proof-v2.md) when any export has four inputs and
 [v1](docs/scalar-proof-v1.md) otherwise.
 Neither a digest nor a correct arithmetic result establishes provenance.
-Additional machine obligations remain outside this checker.
+The [extended resource profile](docs/leaf-resources.md) requires an
+object and checks only its listed fields. Other machine obligations and
+buffer kernels remain outside the independent arithmetic checker.
 See [target selection and static counts](docs/scalar-proof-targets.md)
 and the separate [bare-x64 arithmetic report](docs/bare-scalar.md).
 

@@ -1,4 +1,4 @@
-# Work after Preview 44.1
+# Work after 0.2.0 RC1
 
 1. Check [matrix loop eligibility](backend.md#binary32-and-binary64-loops-on-x86-64)
    under independent bindings, equivalent index expressions and submatrix

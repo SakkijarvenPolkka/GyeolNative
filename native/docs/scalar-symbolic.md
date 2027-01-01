@@ -1,4 +1,4 @@
-# Exact scalar arithmetic in the local candidate
+# Exact scalar arithmetic in RC1
 
 A standalone `@spec` on an ordinary i64 leaf may ask for a bounded
 symbolic proof. The existing input limit is four inclusive signed ranges.

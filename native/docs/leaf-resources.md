@@ -1,6 +1,6 @@
 # No More Hardcoding — physical leaf limits
 
-This private candidate adds three optional fields to a hosted
+RC1 adds three optional fields to a hosted
 `@machine_contract`. Declare the existing `target: x86_64` and
 `max_bytes` alongside them. A field omitted in source is absent from
 the physical declaration. Zero and false are explicit values. Duplicate
