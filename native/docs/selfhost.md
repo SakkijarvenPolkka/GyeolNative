@@ -189,15 +189,22 @@ bytes if spare capacity would exceed the address quota. Linux first uses
 allocate a replacement and copy the live prefix before releasing its
 predecessor. These paths can require space for both mappings during growth.
 
-When a sealed application outgrows the ELF workspace, the linker can
-reuse its code allocation. It moves text from the end towards the start
-in non-overlapping chunks, installs the runtime prefix and appends the
-tables. Partial moves during compiler rebuilds retain their input.
-Fresh builds still use contiguous mappings for generated code, the
-linker workspace and the compiler path list.
-The [startup test](../tests/workspace_startup.py) compares the bytes
-and execution of fresh builds under Linux address quotas and checks
-that a smaller quota leaves no output.
+When serial ELF compilation outgrows its initial code window, both
+hosts extend the raw code with independent pages. Instructions, 32-bit
+displacements and 64-bit immediates can cross page boundaries. The ELF
+linker records where the sealed code belongs. Publication walks the
+runtime prefix, sealed text, padding and read-only tables in file order.
+The output writer can seek over untouched code pages inside a new file.
+The incremental writer includes every zero byte in its checksum.
+
+The compiler rebuild path list, PE code, compiler self-link and explicit
+parallel worker exchange still use contiguous mappings. These paths can
+run out of address space before the logical offset range is exhausted.
+The [startup test](../tests/workspace_startup.py) exercises fresh builds
+under Linux address quotas, including an actual allocation failure. The
+[stream test](../tests/incremental_stream.py) accepts `--wide-text` on a
+sparse Linux filesystem. A private build adds an alignment gap placing
+live code above 4 GiB, then checks the ELF segments and executes the file.
 
 The Linux host maps its compilation windows after handling simple CLI
 requests. The ELF writable segment covers the fixed core and a control

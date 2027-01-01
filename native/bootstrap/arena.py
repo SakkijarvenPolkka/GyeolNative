@@ -181,13 +181,14 @@ def layout(text):
     for first,group in ((16,'ARRAY_POOL_TOP'),
                         (46,'PAGE_ROOT PAGE_LIST GIR_BOUND SOURCE_BASE SOURCE_CAPACITY TABLE_FILE_SIZE'),
                         (60,'ARTIFACT_BASE ARTIFACT_CAPACITY'),
-                        (623,'SOURCE_ROOT'),
+                        (622,'ARTIFACT_ROOT SOURCE_ROOT'),
                         (531,'BX_SCAN BX_ACTIVE BX_SAVES BX_MOVED'),
                         (540,'DIAGNOSTIC_OFFSET DIAGNOSTIC_COLUMN'),
                         (550,'CODE_BASE CODE_CAPACITY CODE_LARGE DISCARD_MODE'),
                         (560,'LINK_DELTA LINK_STATUS PAR_JOBS PAR_REJECTION PAR_RANK'),
                         (565,'SPEC_VALUES'),
                         (571,'SPEC_COUNT DETAIL_CURSOR'),
+                        (573,'CODE_ROOT CODE_DIRECT CODE_ZERO SEGMENT_START SEGMENT_INPUT SEGMENT_BYTES SEGMENT_END'),
                         (580,'MANIFEST_BASE MANIFEST_BYTES H_SYMBOL_COUNT'),
                         (583,'IC_PATH IC_COMMAND IC_PHASE IC_ROLE IC_FROM IC_LENGTH IC_WORD'),
                         (590,'IC_OLD IC_OLD_BYTES IC_EXE IC_EXE_BYTES IC_ARGS IC_ARGS_BYTES '
@@ -285,7 +286,7 @@ def host_buffers(state,text):
     frames=[]
     for name,keys in [('source-space','SOURCE_CAPACITY SOURCE_BASE SOURCE_CAPACITY SOURCE_BASE'),
                       ('artifact-space','GIR_BOUND SYSTEM_TARGET ARTIFACT_CAPACITY ARTIFACT_BASE ARTIFACT_CAPACITY ARTIFACT_BASE'),
-                      ('append-tables','TABLE_FILE_SIZE ARRAY_POOL_TOP ARTIFACT_BASE ARTIFACT_CAPACITY ARTIFACT_BASE TABLE_FILE_SIZE')]:
+                      ('append-tables','TABLE_FILE_SIZE ARRAY_POOL_TOP ARTIFACT_BASE ARTIFACT_CAPACITY SEGMENT_BYTES SEGMENT_END ARTIFACT_BASE SEGMENT_END SEGMENT_BYTES TABLE_FILE_SIZE')]:
         body=frame(name)
         expected=[8519744+8*getattr(state,'C_'+key) for key in keys.split()]
         if name=='source-space': expected.insert(1,26849088)  # initial input window
@@ -301,16 +302,20 @@ def host_buffers(state,text):
     # 18-bit byte index. Verify the same root and shifts on both hosts.
     source=frame('byte-slice')
     offsets=[int(v) for v in re.findall(r'^  shr rcx (\d+)$',source,re.M)]
-    if (offsets != [48,33,18] or source.count('  call sparse-page')!=4 or
+    if (offsets != [48,33,18] or source.split('label byte-absent')[0].count('  call sparse-page')!=4 or
         '  lea r10 r14 '+str(8519744+8*state.C_SOURCE_ROOT)+'\n' not in frame('source-slice') or
         '  lea r10 r14 '+str(8519744+8*state.C_ARTIFACT_ROOT)+'\n' not in frame('artifact-slice') or
+        '  lea r10 r14 '+str(8519744+8*state.C_CODE_ROOT)+'\n' not in frame('code-slice') or
+        '  lea rcx r14 '+str(8519744+8*state.C_CODE_ZERO)+'\n' not in source or
+        '  call image-slice' not in frame('artifact-transfer') or
         '  call artifact-transfer' not in frame('ic:writer') or
         '  call source-slice' not in frame('fn:peek') or
         '  call source-emit' not in frame('ic:writer')):
         raise ValueError('invalid paged source addressing')
-    for name in ('byte-slice','artifact-slice','artifact-view','artifact-word','artifact-transfer',
+    for name in ('code-grow','code-slice','code-bytes','code-store','code-fetch','code-reference','image-slice',
+                 'byte-slice','artifact-slice','artifact-view','artifact-word','artifact-transfer',
                  'source-fill','source-slice','source-bom','source-emit','source-compare','fn:peek'):
-        frames.append(frame(name).replace('win:copy','host:copy').replace('os:memcpy','host:copy'))
+        frames.append(frame(name).replace('win:fill','host:fill').replace('os:memset','host:fill').replace('win:copy','host:copy').replace('os:memcpy','host:copy'))
     # The bootstrap manifests contain independently assembled hosts.
     # Shared snapshot views, publication order and range checks must agree.
     for name in ('ic:io','ic:prepare','ic:publish','ic:manifest','ic:envelope','ic:writer',

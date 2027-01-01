@@ -7602,14 +7602,14 @@ label source-tail
   mov rcx r10
   call sparse-page
   test rax
-  je source-hole
+  je byte-absent
   mov rcx rbx
   shr rcx 48
   muli rcx 8
   add rcx rax
   call sparse-page
   test rax
-  je source-hole
+  je byte-absent
   mov rcx rbx
   shr rcx 33
   andi rcx 32767
@@ -7617,7 +7617,7 @@ label source-tail
   add rcx rax
   call sparse-page
   test rax
-  je source-hole
+  je byte-absent
   mov rcx rbx
   shr rcx 18
   andi rcx 32767
@@ -7625,7 +7625,17 @@ label source-tail
   add rcx rax
   call sparse-page
   test rax
+  je byte-absent
+  jmp byte-leaf
+label byte-absent
+  cmpi rdi 2
+  jne source-hole
+  imm rdi 1
+  lea rcx r14 8524344
+  call sparse-page
+  test rax
   je source-hole
+label byte-leaf
   andi rbx 262143
   add rax rbx
   imm rdx 262144
@@ -7895,10 +7905,13 @@ frame artifact-transfer 0 5 rbx rdi rsi r12 r13
   imm r12 0
   ld rax r14 8524720
   test rax
+  jne artifact-next
+  ld rax r14 8524368
+  test rax
   je artifact-block
 label artifact-next
   mov rcx r12
-  call artifact-slice
+  call image-slice
   test rax
   je artifact-closed
   mov r8 rsi
@@ -7913,6 +7926,21 @@ label artifact-block
   add r12 r8
   test rdi
   jne artifact-cache
+  # Only seek inside a new output, never in a cache checksum stream.
+  # The last span must be written even if it is all zero.
+  cmp r12 rsi
+  jae artifact-write
+  ld rax r14 8524344
+  test rax
+  je artifact-write
+  mov r13 rdx
+  sub r13 rax
+  cmpi r13 262144
+  jae artifact-write
+  mov rdx r8
+  call image-skip
+  jmp artifact-status
+label artifact-write
   call ic:transfer
   jmp artifact-status
 label artifact-cache
@@ -7923,6 +7951,15 @@ label artifact-status
   cmp r12 rsi
   jb artifact-next
 label artifact-closed
+end 1
+
+
+# Only regular temporary files opened by the image publisher reach
+# this path. The following write extends the zero-filled gap.
+frame image-skip 0 0
+  imm r8 0
+  imm r9 1
+  invoke iat:SetFilePointerEx
 end 1
 
 # A link starts with the ABI payload workspace. An exported module
@@ -8138,15 +8175,15 @@ label sparse-invalid
 label sparse-exit
 end 1
 
-# RDI is the write flag. The slot is installed only after successful
+# RDI = 1 requests a writable page. The slot is installed only after successful
 # allocation of a zero-filled page. Preserve every nonvolatile register.
 frame sparse-page 0 3 rbx rsi rdi
   mov rbx rcx
   ld rax rbx 0
   test rax
   jne sparse-ready
-  test rdi
-  je sparse-ready
+  cmpi rdi 1
+  jne sparse-ready
   imm rdx 262152
   call win:reserve
   test rax
@@ -8218,6 +8255,186 @@ label sparse-1
 label R_L4
 end 1
 
+# On an ELF link the typed core passes offsets, never writable pointers.
+# The worker exchange remains a single independently measured region.
+# Paged growth keeps the original template window and returns its base.
+# Only the extent is rounded up. Unwritten gaps need no physical pages.
+frame code-grow 0 1 rbx
+  mov rbx rcx
+  ld rax r14 8524152
+  cmp rdx rax
+  ja code-grow-bad
+  cmp rbx rax
+  jbe code-grow-done
+  ld r11 r14 8524336
+  test r11
+  jne code-growing
+  st rax r14 8524336
+label code-growing
+  subi rcx 1
+  imm r8 1
+  call code-slice
+  test rax
+  je code-grow-bad
+  subi rdx 1
+  add rdx rbx
+  test rdx
+  jge code-growth
+  mov rdx rbx
+label code-growth
+  st rdx r14 8524152
+label code-grow-done
+  ld rax r14 8524144
+  jmp code-grown
+label code-grow-bad
+  imm rax 0
+label code-grown
+end 1
+
+# Checked one-page view of code. The last page may be shorter than
+# the physical slice. Read mode 2 maps gaps to a shared zero page.
+frame code-slice 0 0
+  ld r9 r14 8524144
+  ld rdx r14 8524336
+  test rdx
+  jne code-part
+  ld rdx r14 8524152
+  cmp rcx rdx
+  jae code-outside
+label code-part
+  lea r10 r14 8524328
+  call byte-slice
+  jmp code-found
+label code-outside
+  imm rax 0
+  imm rdx 0
+label code-found
+end 1
+
+# RCX = offset, RDX = local bytes, R8 = count.
+# R9 = read (0), write (1) or fill with the x86 NOP byte (2).
+frame code-bytes 0 5 rbx rsi rdi r12 r13
+  ld rax r14 8524152
+  cmp rcx rax
+  ja code-invalid
+  sub rax rcx
+  cmp r8 rax
+  ja code-invalid
+  mov rbx rcx
+  mov rsi rdx
+  mov rdi r8
+  mov r12 r9
+label code-bytes-next
+  test rdi
+  je code-complete
+  mov rcx rbx
+  imm r8 1
+  test r12
+  jne code-write-view
+  imm r8 2
+label code-write-view
+  call code-slice
+  test rax
+  je code-invalid
+  mov r13 rdi
+  cmp r13 rdx
+  jbe code-bounded
+  mov r13 rdx
+label code-bounded
+  mov r8 r13
+  mov rcx rax
+  mov rdx rsi
+  cmpi r12 2
+  je code-padding
+  test r12
+  jne code-copy
+  mov rcx rsi
+  mov rdx rax
+label code-copy
+  call win:copy
+  add rsi r13
+  jmp code-advance
+label code-padding
+  imm rdx 144
+  call win:fill
+label code-advance
+  add rbx r13
+  sub rdi r13
+  jmp code-bytes-next
+label code-invalid
+  imm rax -1
+  st rax r14 48
+  jmp code-moved
+label code-complete
+  imm rax 0
+label code-moved
+end 1
+
+# Patch bytes at a logical offset. A local copy also covers unaligned
+# rel32 and i64 fields spanning two independently allocated pages.
+frame code-store 1 0
+  st rdx rsp 32
+  lea rdx rsp 32
+  imm r9 1
+  call code-bytes
+end 1
+
+frame code-fetch 1 0
+  lea rdx rsp 32
+  imm r8 4
+  imm r9 0
+  call code-bytes
+  test rax
+  jne code-fetch-end
+  ld32 rax rsp 32
+label code-fetch-end
+end 1
+
+frame code-reference 1 0
+  imm rax 363848
+  st32 rax rsp 32
+  st32 rdx rsp 35
+  lea rdx rsp 32
+  imm r8 7
+  imm r9 1
+  call code-bytes
+end 1
+
+# A sealed ELF is runtime prefix, measured code, alignment padding,
+# then read-only words. Return a single span from this logical view.
+frame image-slice 0 1 rbx
+  ld rbx r14 8524368
+  test rbx
+  je image-suffix
+  ld rax r14 8524352
+  cmp rcx rax
+  jb image-prefix
+  mov rdx rcx
+  sub rdx rax
+  cmp rdx rbx
+  jae image-suffix
+  sub rbx rdx
+  ld rcx r14 8524360
+  add rcx rdx
+  imm r8 2
+  call code-slice
+  jmp image-cut
+label image-prefix
+  mov rdx rax
+  sub rdx rcx
+  getrip rax workspace
+  add rax rcx
+  jmp image-valid
+label image-cut
+  cmp rdx rbx
+  jbe image-valid
+  mov rdx rbx
+  jmp image-valid
+label image-suffix
+  call artifact-slice
+label image-valid
+end 1
+
 # A growable application buffer holds machine code across compiler
 # passes. Its initial window precedes the immutable template metadata.
 # RCX is the requested extent, RDX the initialized prefix. No interior
@@ -8236,8 +8453,21 @@ frame code-space 0 0
 label code-ordinary
   test rcx
   jl code-space-bad
+  ld rax r14 8523664
+  test rax
+  jne flat-code
+  ld rax r14 8520056
+  test rax
+  je flat-code
+  ld rax r14 8524240
+  cmpi rax 1
+  ja flat-code
+  call code-grow
+  jmp code-checked
+label flat-code
   lea r8 r14 8524144
   call buffer-space
+label code-checked
   test rax
   jne code-space-done
   # Stop further writes on this pass. A later retry may reset the
@@ -8315,6 +8545,9 @@ frame fn:open_image 0 3 rbx rsi rdi
   je code-inline
   cmp rax rdx
   jne code-initialized
+  ld rax r14 8524336
+  test rax
+  jne code-initialized
 label code-inline
   # The borrowed prefix includes the 1024-byte file header. Do not
   # overwrite the immutable data template during the emission passes.
@@ -8355,7 +8588,7 @@ label prefix-pe
 label prefix-ready
 end 1
 
-frame append-tables 0 5 rbx rsi rdi r12 r13
+frame append-tables 0 6 rbx rsi rdi r12 r13 r15
   mov r12 rcx
   mov r13 rdx
   ld rbx r14 8520152
@@ -8378,6 +8611,15 @@ frame append-tables 0 5 rbx rsi rdi r12 r13
   ja table-failed
   st r12 r14 8520224
   st rax r14 8520232
+  ld rax r14 8524368
+  test rax
+  je table-flat
+  ld rax r14 8524376
+  cmp r13 rax
+  jne table-failed
+  imm r15 0
+  jmp table-begin
+label table-flat
   mov rdx r13
   mov rcx rbx
   lea r8 r14 8520224
@@ -8387,10 +8629,30 @@ frame append-tables 0 5 rbx rsi rdi r12 r13
   mov r12 rax
   mov rdi rax
   add rdi r13
+  mov r15 rsi
+label table-begin
   imm r13 0
 label table-next
   cmp r13 rsi
   jae table-pad
+  cmp r13 r15
+  jb table-available
+  # A table starts on a page boundary. Refresh the physical cursor
+  # only when the preceding span has no complete word left.
+  mov rcx r13
+  muli rcx 8
+  ld rax r14 8524376
+  add rcx rax
+  call artifact-slice
+  test rax
+  je table-failed
+  mov rdi rax
+  shr rdx 3
+  test rdx
+  je table-failed
+  mov r15 r13
+  add r15 rdx
+label table-available
   cmpi r13 524288
   jae table-extended
   lea rcx r13 88375296
@@ -8400,17 +8662,22 @@ label table-extended
   add rcx r13
 label table-copy
   call fn:get
-  stx rax rdi r13
+  st rax rdi 0
+  addi rdi 8
   addi r13 1
   jmp table-next
 label table-pad
+  # Paged table storage is fresh. Gaps after its live words read zero.
+  ld rax r14 8524368
+  test rax
+  jne table-check
   ld r8 r14 8520152
   muli r13 8
-  add rdi r13
   sub r8 r13
   mov rcx rdi
   imm rdx 0
   call win:fill
+label table-check
   ld rax r14 48
   test rax
   jne table-failed
@@ -9953,15 +10220,19 @@ label body-has-space
   sub r8 rdx
   cmpi r8 31
   ja R_L19
-  add rcx rdx
-  imm rdx 144
-  call win:fill
+  mov rcx rdx
+  imm r9 2
+  call code-bytes
+  test rax
+  jne R_L19
 label code-prefix-ready
-  ld rcx r14 8524144
-  add rcx rbx
+  mov rcx rbx
   addr rdx packed-prologue
   imm r8 29
-  call win:copy
+  imm r9 1
+  call code-bytes
+  test rax
+  jne R_L19
   addi rbx 29
   st rbx r14 40
   st rbx r14 0
@@ -10024,11 +10295,13 @@ label body-directory-ready
   test rax
   je R_L22
 label body-end-space
-  mov rcx rax
-  add rcx rbx
+  mov rcx rbx
   addr rdx packed-epilogue
   imm r8 18
-  call win:copy
+  imm r9 1
+  call code-bytes
+  test rax
+  jne R_L22
   mov rax rbx
   addi rax 18
   st rax r14 0
@@ -10174,9 +10447,10 @@ label seal-grow
   sub r8 rcx
   cmpi r8 511
   ja R_L24
-  add rcx r13
-  imm rdx 144
-  call win:fill
+  imm r9 2
+  call code-bytes
+  test rax
+  jne R_L24
   test rdi
   je directory-ready
   mov rax rbx
@@ -10335,9 +10609,25 @@ frame fn:emit 0 3 rbx rsi rdi
   ld rax r14 0
   mov rdx rdi
 label emit-store-byte
+  ld rbx r14 8524336
+  test rbx
+  je emit-flat
+  cmp rax rbx
+  jb emit-flat
+  mov rdi rdx
+  mov rcx rax
+  imm r8 1
+  call code-slice
+  test rax
+  je R_L28
+  st8 rdi rax 0
+  ld rax r14 0
+  jmp emit-advance
+label emit-flat
   ld rbx r14 8524144
   add rbx rax
   st8 rdx rbx 0
+label emit-advance
   addi rax 1
   st rax r14 0
   jmp R_L29
@@ -10350,9 +10640,12 @@ label emit-other
   ld rax r14 0
   cmp rdx rax
   jae R_L28
-  ld rbx r14 8524144
-  add rbx rdx
-  ld8 rax rbx 0
+  mov rcx rdx
+  imm r8 2
+  call code-slice
+  test rax
+  je R_L28
+  ld8 rax rax 0
   jmp R_L29
 label emit-field
   imm r10 4294967296
@@ -10381,9 +10674,10 @@ label emit-field
   cmp rcx r11
   jb R_L28
 label field-ready
-  add rbx rcx
-  st32 rdx rbx 0
-  imm rax 0
+  imm r8 4
+  call code-store
+  test rax
+  jne R_L28
   jmp R_L29
 label emit-reference
   mov rsi rcx
@@ -10439,10 +10733,12 @@ label patch-address
   test rax
   je R_L28
 label reference-ready
-  add rax rsi
-  imm rdx 363848
-  st32 rdx rax -7
-  st32 rdi rax -4
+  mov rcx rsi
+  subi rcx 7
+  mov rdx rdi
+  call code-reference
+  test rax
+  jne R_L28
   st rsi r14 0
   mov rax rsi
   jmp R_L29
@@ -10474,6 +10770,16 @@ frame fn:fix 0 0
   jl R_L30
   cmpi rdx 2147483647
   jg R_L30
+  ld r10 r14 8524336
+  test r10
+  je fix-flat-4
+  subi rcx 4
+  imm r8 4
+  call code-store
+  test rax
+  jne R_L30
+  jmp fix-success
+label fix-flat-4
   ld r10 r14 8524144
   add rcx r10
   st32 rdx rcx -4
@@ -10491,6 +10797,16 @@ label fix-immediate
   ld rax r14 0
   cmp rcx rax
   ja R_L30
+  ld r10 r14 8524336
+  test r10
+  je fix-flat-8
+  subi rcx 8
+  imm r8 8
+  call code-store
+  test rax
+  jne R_L30
+  jmp fix-success
+label fix-flat-8
   ld r10 r14 8524144
   add rcx r10
   st rdx rcx -8
@@ -10634,6 +10950,15 @@ frame fn:object_at 0 0
   subi r10 4
   cmp rcx r10
   ja @891
+  ld r11 r14 8524336
+  test r11
+  je object-flat
+  ld r11 r14 8
+  cmpi r11 1
+  jne object-flat
+  call code-fetch
+  jmp @892
+label object-flat
   ld r11 r14 56
   add rcx r11
   ld32 rax rcx 0
@@ -10774,6 +11099,28 @@ frame fn:move_code 0 5 rbx rsi rdi r12 r13
   ld rax r14 8
   cmpi rax 1
   jne move-copy
+  ld rax r14 8524336
+  test rax
+  je move-contiguous
+  # Keep the runtime prefix and the sealed code in separate buffers.
+  # The rounded end is a logical limit for later table placement.
+  ld rax r14 8520232
+  cmp rbx rax
+  ja @897
+  mov r12 rbx
+  add r12 rdi
+  addi r12 4095
+  test r12
+  jl @897
+  andi r12 -4096
+  st rbx r14 8524352
+  st rsi r14 8524360
+  st rdi r14 8524368
+  st r12 r14 8524376
+  st r12 r14 8520232
+  imm rax 0
+  jmp @898
+label move-contiguous
   ld rax r14 8524144
   lea r11 r14 64
   cmp rax r11
@@ -10854,12 +11201,23 @@ label move-span
   st rax r14 16
   jmp @898
 label move-copy
+  # A partial copy retains its input even if it crosses code pages.
   add rcx r8
   call artifact-space
   test rax
   je @897
   mov rcx rax
   add rcx rbx
+  ld rdx r14 8524336
+  test rdx
+  je move-direct
+  mov rdx rcx
+  mov rcx rsi
+  mov r8 rdi
+  imm r9 0
+  call code-bytes
+  jmp @898
+label move-direct
   ld rdx r14 8524144
   test rdx
   je @897
@@ -11224,7 +11582,10 @@ end 1
 # during writes. The final rename is the only possible replacement.
 # RCX = path, RDX = data, R8 = checked size. RAX = success. On failure
 # RDX distinguishes I/O (1) from a conflicting or invalid output name (0).
-frame win:publish-image 304 7 rbx rsi rdi r12 r13 r14 r15
+# R14 must remain the compiler context for artifact-transfer.
+# R15 holds the path capacity and prefix until CreateFileW returns
+# the temporary file handle, at which point the path is complete.
+frame win:publish-image 304 6 rbx rsi rdi r12 r13 r15
   mov rbx rcx
   mov rsi rdx
   mov rdi r8
@@ -11234,22 +11595,22 @@ frame win:publish-image 304 7 rbx rsi rdi r12 r13 r14 r15
   # required UTF-16 capacity including NUL for a longer path.
   lea r12 rsp 80
   lea r13 rsp 1152
-  imm r14 512
+  imm r15 512
 label publish-resolve
   mov rcx rbx
-  mov rdx r14
+  mov rdx r15
   lea r8 r12 20
   lea r9 rsp 56
   invoke iat:GetFullPathNameW
   test rax
   je publish-resolve-error
-  cmp rax r14
+  cmp rax r15
   jb publish-ready
-  cmpi r14 512
+  cmpi r15 512
   jne publish-long
   cmpi rax 32768
   ja publish-long
-  mov r14 rax
+  mov r15 rax
   mov rdx rax
   muli rdx 4
   addi rdx 192
@@ -11257,7 +11618,7 @@ label publish-resolve
   test rax
   je publish-io
   mov r12 rax
-  mov r13 r14
+  mov r13 r15
   muli r13 2
   add r13 rax
   addi r13 32
@@ -11269,20 +11630,20 @@ label publish-ready
   st r10 r12 0
   st r10 r12 8
   st32 rax r12 16
-  ld r14 rsp 56
+  ld r15 rsp 56
   lea rdx r12 20
-  sub r14 rdx
-  cmp r14 rax
+  sub r15 rdx
+  cmp r15 rax
   jae publish-invalid
   mov rcx r13
-  mov r8 r14
+  mov r8 r15
   call win:copy
   invoke iat:GetTickCount64
   st rax rsp 32
   invoke iat:GetCurrentProcessId
   mov r9 rax
   mov rcx r13
-  add rcx r14
+  add rcx r15
   imm rdx 64
   addr r8 job-temp
   call win:path

@@ -52,11 +52,13 @@ def answer(n, steps):
     return n*3+1+y
 
 
-def run_build(compiler, folder, cache=True, limit=None):
+def run_build(compiler, folder, cache=True, limit=None, file_limit=None):
     import resource
 
     def restrict():
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        if file_limit is not None:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
 
     cmd = [compiler, 'build', 'unit.gy', '-o', 'out']
     if cache:
@@ -249,7 +251,7 @@ def trial(compiler, folder, expect_contiguous):
     pad = b' '*((-3-prefix-len(large)) % boundary)
     src.write_bytes(large+pad)
     expected, _ = build('fresh', steps, None)
-    cold, _ = build('stored', steps, 'written')
+    cold, _ = build('stored', steps, 'written', None if expect_contiguous else cap)
     q, table = header(cache)
     assert cold == expected and q[16] > cap and table % boundary == boundary-3
     with cache.open('rb') as f:
@@ -265,14 +267,15 @@ def trial(compiler, folder, expect_contiguous):
     report = dict(compiler=digest(compiler), compilerLoadQuota=cap, artifactBytes=q[16],
                   cacheBytes=q[1], artifactHash=expected, tableOffset=table,
                   leafOffset=leaf, bodyOffset=body, checks=checks)
-    failure = run_build(probe, folder, cache=False, limit=cap)
-    assert failure.get('code') == 'S501' and not out.exists(), failure
-    checks.append('freshTooLarge')
     if expect_contiguous:
+        failure = run_build(probe, folder, cache=False, limit=cap)
+        assert failure.get('code') == 'S501' and not out.exists(), failure
+        checks.append('freshTooLarge')
         failure = run_build(probe, folder, limit=cap)
         assert failure.get('code') == 'S501' and not out.exists(), failure
         assert digest(cache) == before
         return dict(report, oldReaderFailure=failure, passed=len(checks)+1)
+    assert build('boundedFresh',steps,None,cap)[0] == expected
     hit, _ = build('boundedHit', steps, 'hit', cap, report)
     if 'hitReadBytes' in report:
         # Reads include the original source and repeated boundary windows.
@@ -291,12 +294,13 @@ def trial(compiler, folder, expect_contiguous):
         f.write(bytes([original[0] ^ 1]))
     bad = digest(cache)
     assert bad != before
-    # The fresh build cannot fit this quota. No partial output may leak.
-    failure = run_build(probe, folder, limit=cap)
+    # The fresh build now fits in RAM. Reject publication one byte
+    # short of the required output and preserve the damaged snapshot.
+    failure = run_build(probe, folder, limit=cap, file_limit=q[16]-1)
     assert failure.get('code') == 'S501' and not out.exists(), failure
     assert digest(cache) == bad
     checks.append('damagedHitNoOutput')
-    rebuilt, stats = build('damagedHitBypass', steps, 'bypass')
+    rebuilt, stats = build('damagedHitBypass', steps, 'bypass', cap)
     assert rebuilt == expected and digest(cache) == bad
     assert stats['reusedBodies'] == stats['reusedProofs'] == 0
     with cache.open('r+b') as f:
@@ -329,6 +333,40 @@ def trial(compiler, folder, expect_contiguous):
     return dict(report, edit=stats, passed=len(checks))
 
 
+def wide_text(compiler, folder, bits):
+    """Place actual checked code beyond 32-bit raw offsets on a sparse filesystem."""
+    cap = address_limit(compiler,folder)
+    boundary = 1 << bits
+    assert boundary > cap
+    unit, out = folder/'unit.gy', folder/'out'
+    probe = gap_compiler(compiler,folder,boundary+PAGE)
+    steps = PAGE // 8
+    unit.write_bytes(program(steps))
+    result = run_build(probe,folder,False,cap)
+    assert result['ok'], result
+    info = out.stat()
+    with out.open('rb') as f:
+        assert f.read(6) == b'\x7fELF\x02\x01'
+        f.seek(64+56)
+        text = struct.unpack('<II6Q',f.read(56))
+        assert text[0] == 1 and text[1] & 1
+        end = text[2]+text[5]
+        assert boundary < end < info.st_size, text
+        f.seek(64+3*56)
+        data = struct.unpack('<II6Q',f.read(56))
+        assert data[2] >= end and data[2]+data[5] == info.st_size, data
+        f.seek(boundary-PAGE)
+        assert f.read(PAGE) == bytes(PAGE)
+        f.seek(boundary)
+        assert any(f.read(end-boundary))
+    blocks = info.st_blocks*512
+    assert blocks < cap, (blocks,cap)
+    for x in (0, 7, 91):
+        assert int(invoke([out,str(x)],folder).stdout) == answer(x,steps)
+    return dict(compilerQuota=cap,bytes=info.st_size,allocated=blocks,
+                textEnd=end,dataOffset=data[2],executions=3,passed=7)
+
+
 if __name__ == '__main__':
     if sys.platform != 'linux' or not __debug__:
         raise SystemExit('Linux x64 and enabled assertions are required.')
@@ -336,6 +374,8 @@ if __name__ == '__main__':
     parser.add_argument('--compiler', type=Path, default=cc)
     parser.add_argument('--work', type=Path, default=root/'build')
     parser.add_argument('--expect-contiguous', action='store_true')
+    parser.add_argument('--wide-text', action='store_true',
+                        help='also place a real ELF text body beyond 4 GiB on a sparse filesystem')
     args = parser.parse_args()
     with TemporaryDirectory(prefix='ic-stream-', dir=args.work.resolve()) as tmp:
         result = trial(args.compiler.resolve(), Path(tmp), args.expect_contiguous)
@@ -343,4 +383,8 @@ if __name__ == '__main__':
         with TemporaryDirectory(prefix='ic-producer-', dir=args.work.resolve()) as tmp:
             result['producer'] = producer_trial(args.compiler.resolve(), Path(tmp))
             result['passed'] += result['producer']['passed']
+    if args.wide_text:
+        with TemporaryDirectory(prefix='ic-wide-', dir=args.work.resolve()) as tmp:
+            result['wideText'] = wide_text(args.compiler.resolve(),Path(tmp),32)
+            result['passed'] += result['wideText']['passed']
     print(json.dumps(result))

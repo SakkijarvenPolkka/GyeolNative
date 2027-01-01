@@ -45,7 +45,7 @@ def growth(compiler, folder, control_mib):
     """A fresh build has space for one final arena plus the working set."""
     from incremental_stream import PAGE, answer, digest, gap_compiler, program, run_build
 
-    # Reading a second large unit must preserve the first after a remap.
+    # Reading a second large unit must preserve already populated pages.
     # Derive both sizes from the successful small-build quota below.
     left, right, out = [folder/p for p in ('left.gy','right.gy','out')]
     piece = control_mib // 3
@@ -82,9 +82,11 @@ def growth(compiler, folder, control_mib):
         assert int(invoke([out, str(x)], folder).stdout) == answer(x, steps)
     out.unlink()
     result = run_build(probe, folder, cache=False, limit=half)
-    assert result.get('code') == 'S501' and not out.exists(), result
+    assert result['ok'] and digest(out) == expected and size > half, result
+    assert int(invoke([out,'91'],folder).stdout) == answer(91,steps)
+    out.unlink()
     return dict(sourceBytes=left.stat().st_size + right.stat().st_size,
-                sourceQuota=allowed*MiB, imageBytes=size, imageQuota=half*2,
+                sourceQuota=allowed*MiB, imageBytes=size, imageQuota=half,
                 imageSHA256=expected, passed=4)
 
 
