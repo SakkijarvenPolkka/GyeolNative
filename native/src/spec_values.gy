@@ -409,9 +409,10 @@ fn sv_schedule(row:i64)->i64 {
             cost = cost+1;
         }
     }
-    if polynomial(row) {
-        let status:i64 = poly_grid(row,next);
+    if get(C_SPEC_STYLE) == SP_RESULT && get(row+SP_LAYOUT) != 0 {
+        let status:i64 = sc_plan(row,next,cost);
         if status < 0 { return status; }
+        if sc_symbolic(row) { return next; }
     }
     // A work unit represents one operation on a full 16-bit domain.
     // Charge for the actual smaller Cartesian product, rounded up.
@@ -506,7 +507,14 @@ fn sv_order(first:i64,extended:bool)->Sweep {
 fn sv_check(row:i64)->i64 {
     let first:i64 = sv_schedule(row);
     if first < 0 { return first; }
-    if get(C_IC_VALID) != 0 && ic_proven(row,sv_cases(row)) {
+    // A proof with no enumerated inputs must be established again on
+    // every build. A symbolic witness goes through the real evaluator.
+    let symbolic:bool = sc_symbolic(row);
+    if symbolic && sv_cases(row) == 0 {
+        if get(row+SP_CHECKED) != 0 { return sp_reject(SP_PATH,get(row+OBJ_BODY),0,0); }
+        return 0;
+    }
+    if !symbolic && get(C_IC_VALID) != 0 && ic_proven(row,sv_cases(row)) {
         _ = put(row+SP_CHECKED,sv_cases(row));
         return 0;
     }
@@ -533,7 +541,9 @@ fn sv_check(row:i64)->i64 {
     var pair:i64 = 0;
     while pair < cases {
         var p:i64 = plan.full;
-        if scalar { _ = sc_inputs(row,pair,inputs); }
+        if scalar {
+            if !symbolic { _ = sc_inputs(row,pair,inputs); }
+        }
         else {
             if words {
                 // Two views of one input. Physical instructions consume raw
@@ -598,6 +608,8 @@ fn sv_check(row:i64)->i64 {
         }
         pair = pair+1;
     }
+    // A candidate witness that cannot be reproduced is a failed proof.
+    if symbolic { return sp_reject(SP_PATH,get(row+OBJ_BODY),0,0); }
     _ = put(row+SP_CHECKED,pair);
     if get(C_IC_TRACK) != 0 { _ = put(ic_node(get(C_ACTIVE_FN))+IC_SWEEP,pair); }
     return 0;

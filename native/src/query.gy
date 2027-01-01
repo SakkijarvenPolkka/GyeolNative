@@ -25,8 +25,9 @@ fn query_code(raw:i64)->i64 {
 }
 
 // Nonzero query symbols carry the method used by the checked row.
-// Both host reporters use the same tag. Zero cases still mean unverified.
+// A bitvector proof is explicitly tagged even though it has no concrete cases.
 const QUERY_POLYNOMIAL = 2;
+const QUERY_BITVECTOR = 3;
 fn query_function(id:i64)->i64 {
     let base:i64 = signature(id);
     let meta:FunctionMeta = function_meta(id);
@@ -57,6 +58,7 @@ fn query_function(id:i64)->i64 {
         if fn_info.result == K_BYTE_STATUS || get(row+SP_STYLE) == SP_RESULT || get(C_QUERY_FIRST) != 0 {
             var symbol:i64 = 1;
             if polynomial(row) { symbol = QUERY_POLYNOMIAL; }
+            if sc_symbolic(row) && get(row+SP_CHECKED) == 0 { symbol = QUERY_BITVECTOR; }
             _ = put(C_QUERY_SYMBOL,symbol);
         }
     }

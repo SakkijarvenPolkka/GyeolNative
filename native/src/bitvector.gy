@@ -1,0 +1,414 @@
+// Exact reduced ordered binary decision diagrams. IDs 0 and 1 are
+// terminals. Order variables by descending significance, interleaving
+// arguments. A bucket collision must compare the entire key. The memo
+// table can forget results, but the unique table must retain every node.
+// The unique-table and memo domains each have 2^16 buckets. A chain
+// ends at an exact triple comparison. Keep node words bounded to 8 MiB.
+// The other sparse payloads are <= 3.5 MiB plus 128-word bit rows.
+const BV_BUCKETS = 65536;
+const BV_NODE_LIMIT = 262144;
+fn bv_row(id:i64)->i64 {
+    return paged_row(Region(0,0,4),id,K_PAGE_BV_NODES);
+}
+fn bv_word(index:i64)->i64 {
+    return paged_row(Region(0,0,128),index,K_PAGE_BV_BITS);
+}
+fn bv_hash(a:i64,b:i64,c:i64)->i64 {
+    let x:i64 = ((a*1000003+b)*1000003+c)*LINK_PRIME;
+    return (x ^ (x >>> 23) ^ (x >>> 42)) & (BV_BUCKETS-1);
+}
+fn bv_pay()->bool {
+    let left:i64 = get(C_BV_FUEL);
+    if left <= 0 { return false; }
+    _ = put(C_BV_FUEL,left-1);
+    return true;
+}
+// Allocate by demand in sparse storage. The generation lives with the
+// tables so reusing compiler scratch never revives an earlier proof.
+fn bv_begin()->i64 {
+    let cell:i64 = paged_row(Region(0,0,2),BV_BUCKETS,K_PAGE_BV_TABLE);
+    _ = put(cell,get(cell)+1);
+    _ = put(C_BV_EPOCH,get(cell));
+    return put(C_BV_NEXT,2);
+}
+fn bv_make(rank:i64,low:i64,high:i64)->i64 {
+    if low == high { return low; }
+    let bucket:i64 = paged_row(Region(0,0,2),bv_hash(rank,low,high),K_PAGE_BV_TABLE);
+    let epoch:i64 = get(C_BV_EPOCH);
+    var head:i64 = 0;
+    if get(bucket) == epoch { head = get(bucket+1); }
+    var id:i64 = head;
+    while id != 0 {
+        if !bv_pay() { return 0; }
+        let p:i64 = bv_row(id);
+        if get(p) == rank && get(p+1) == low && get(p+2) == high { return id; }
+        id = get(p+3);
+    }
+    if !bv_pay() { return 0; }
+    id = get(C_BV_NEXT);
+    if id >= BV_NODE_LIMIT { _ = put(C_BV_FUEL,0); return 0; }
+    _ = put(C_BV_NEXT,id+1);
+    let out:i64 = bv_row(id);
+    _ = put(out,rank);
+    _ = put(out+1,low);
+    _ = put(out+2,high);
+    _ = put(out+3,head);
+    _ = put(bucket,epoch);
+    _ = put(bucket+1,id);
+    return id;
+}
+fn bv_rank(id:i64)->i64 {
+    if id < 2 { return 64*get(C_BV_AXES); }
+    return get(bv_row(id));
+}
+fn bv_child(id:i64,rank:i64,edge:i64)->i64 {
+    if id < 2 { return id; }
+    let p:i64 = bv_row(id);
+    if get(p) != rank { return id; }
+    return get(p+edge);
+}
+// Shannon expansion. Every recursive step eliminates the top variable.
+fn bv_ite(test:i64,yes:i64,no:i64)->i64 {
+    if !bv_pay() { return 0; }
+    if test == 0 || yes == no { return no; }
+    if test == 1 { return yes; }
+    if yes == 1 && no == 0 { return test; }
+    let memo:i64 = paged_row(Region(0,0,5),bv_hash(test,yes,no),K_PAGE_BV_MEMO);
+    if get(memo) == get(C_BV_EPOCH) && get(memo+1) == test &&
+       get(memo+2) == yes && get(memo+3) == no { return get(memo+4); }
+    var rank:i64 = bv_rank(test);
+    let y:i64 = bv_rank(yes);
+    let n:i64 = bv_rank(no);
+    if y < rank { rank = y; }
+    if n < rank { rank = n; }
+    let lo:i64 = bv_ite(bv_child(test,rank,1),bv_child(yes,rank,1),bv_child(no,rank,1));
+    let hi:i64 = bv_ite(bv_child(test,rank,2),bv_child(yes,rank,2),bv_child(no,rank,2));
+    let result:i64 = bv_make(rank,lo,hi);
+    _ = put(memo,get(C_BV_EPOCH));
+    _ = put(memo+1,test);
+    _ = put(memo+2,yes);
+    _ = put(memo+3,no);
+    _ = put(memo+4,result);
+    return result;
+}
+fn bv_not(a:i64)->i64 { return bv_ite(a,0,1); }
+fn bv_xor(a:i64,b:i64)->i64 {
+    if a == b { return 0; }
+    return bv_ite(a,bv_not(b),b);
+}
+fn bv_or(a:i64,b:i64)->i64 { return bv_ite(a,1,b); }
+fn bv_and(a:i64,b:i64)->i64 { return bv_ite(a,b,0); }
+fn bv_const(out:i64,value:i64)->i64 {
+    var i:i64 = 0;
+    while i < 64 {
+        _ = put(out+i,(value >>> i) & 1);
+        i = i+1;
+    }
+    return out;
+}
+fn bv_ref(id:i64,temp:i64)->i64 {
+    if bv_literal(id) { return bv_const(bv_word(SV_NODES+temp),sv_get(id)); }
+    return bv_word((id-sv_node(0))/W_SPEC_NODES);
+}
+// Lower bit positions break ties. Reverse the ordering at the sign bit.
+fn bv_lt(a:i64,b:i64)->i64 {
+    var less:i64 = 0;
+    var i:i64 = 0;
+    while i < 64 {
+        let x:i64 = get(a+i);
+        let y:i64 = get(b+i);
+        var take:i64 = y;
+        if i == 63 { take = x; }
+        less = bv_ite(bv_xor(x,y),take,less);
+        i = i+1;
+    }
+    return less;
+}
+// Compress only bits fixed by the endpoints or equal to the sign bit
+// throughout the interval. Conjoin both exact interval predicates.
+fn bv_axis(row:i64,index:i64)->i64 {
+    let lo:i64 = get(row+OBJ_RANGE_LOW+index);
+    let hi:i64 = get(row+OBJ_RANGE_HIGH+index);
+    let out:i64 = bv_word(index);
+    var i:i64 = 63;
+    while i >= 0 {
+        let x:i64 = lo >> i;
+        let y:i64 = hi >> i;
+        var bit:i64 = x & 1;
+        if x != y {
+            if i < 63 && x == -1 && y == 0 { bit = get(out+63); }
+            else { bit = bv_make((63-i)*get(C_BV_AXES)+index,0,1); }
+        }
+        _ = put(out+i,bit);
+        i = i-1;
+    }
+    let below:i64 = bv_lt(out,bv_const(bv_word(SV_NODES),lo));
+    let above:i64 = bv_lt(bv_const(bv_word(SV_NODES),hi),out);
+    return bv_not(bv_or(below,above));
+}
+// Ripple carry for addition or two's-complement subtraction. Signed
+// overflow is carry into the sign position XOR carry out of it.
+fn bv_sum(out:i64,a:i64,b:i64,subtract:bool)->i64 {
+    var carry:i64 = 0;
+    if subtract { carry = 1; }
+    var prior:i64 = 0;
+    var i:i64 = 0;
+    while i < 64 {
+        let x:i64 = get(a+i);
+        var y:i64 = get(b+i);
+        if subtract { y = bv_not(y); }
+        let delta:i64 = bv_xor(x,y);
+        _ = put(out+i,bv_xor(delta,carry));
+        prior = carry;
+        carry = bv_ite(delta,carry,x);
+        i = i+1;
+    }
+    return bv_xor(prior,carry);
+}
+// Multiply sign-extended operands modulo 2^128 for the reference, or
+// modulo 2^64 for machine IMUL. A signed 64x64 product fits in 128 bits.
+fn bv_product(out:i64,a:i64,b:i64,checked:bool)->i64 {
+    var width:i64 = 64;
+    if checked { width = 128; }
+    var i:i64 = 0;
+    while i < width { _ = put(out+i,0); i = i+1; }
+    i = 0;
+    while i < width && get(C_BV_FUEL) > 0 {
+        var scale:i64 = get(b+63);
+        if i < 64 { scale = get(b+i); }
+        if scale != 0 {
+            var carry:i64 = 0;
+            var j:i64 = 0;
+            while i+j < width {
+                var bit:i64 = get(a+63);
+                if j < 64 { bit = get(a+j); }
+                let x:i64 = get(out+i+j);
+                let delta:i64 = bv_xor(x,bv_and(bit,scale));
+                _ = put(out+i+j,bv_xor(delta,carry));
+                carry = bv_ite(delta,carry,x);
+                j = j+1;
+            }
+        }
+        i = i+1;
+    }
+    var bad:i64 = 0;
+    i = 64;
+    while i < width {
+        bad = bv_or(bad,bv_xor(get(out+i),get(out+63)));
+        i = i+1;
+    }
+    return bad;
+}
+// Correspondence to decoder semantics, without reading source IR.
+// Every reference intermediate contributes its own failure predicate.
+// Translate a decoded word operation to its bitvector interpretation.
+// The source expression uses checked signed arithmetic. Only the machine
+// side can wrap, so equal bit patterns alone do not establish a proof.
+fn bv_kind(op:i64)->i64 {
+    if op < MD_WIDE { return op; }
+    if op == MD_WIDE+MD_ADD { return SP_ADD; }
+    if op == MD_WIDE+MD_SUB { return SP_SUB; }
+    if op == MD_WIDE+MD_MUL { return SP_MUL; }
+    if op == MD_WIDE+MD_AND { return SP_AND; }
+    if op == MD_WIDE+MD_OR { return SP_OR; }
+    if op == MD_WIDE+MD_XOR { return SP_XOR; }
+    if op == MD_WIDE+MD_CMOVG { return SP_MIN; }
+    if op == MD_WIDE+MD_CMOVL { return SP_MAX; }
+    return -1;
+}
+fn bv_literal(v:i64)->bool { return v < SP_LITERAL_LIMIT || get(v+1) == SC_LITERAL; }
+fn bv_same(a:i64,b:i64)->bool {
+    if !bv_pay() { return false; }
+    if a == b { return true; }
+    if bv_literal(a) || bv_literal(b) {
+        return bv_literal(a) && bv_literal(b) && sv_get(a) == sv_get(b);
+    }
+    let op:i64 = bv_kind(get(a+1));
+    if op < SP_ADD || op > SP_XOR || op == SP_DIV || op == SP_MOD ||
+       op != bv_kind(get(b+1)) { return false; }
+    let left:i64 = get(a+2);
+    let right:i64 = get(a+3);
+    if bv_same(left,get(b+2)) && bv_same(right,get(b+3)) { return true; }
+    // No reassociation, cancellation, distributivity or guessed ranges.
+    return op != SP_SUB && bv_same(left,get(b+3)) && bv_same(right,get(b+2));
+}
+// Congruence is an exact word-level reduction before Shannon expansion.
+// Every checked operation must first be defined on the entire signed box.
+// Bounds are independent of polynomial degrees. Overlap of subexpressions
+// can make them too loose, in which case fall through to exact bit logic.
+fn bv_congruent(row:i64,first:i64,count:i64)->bool {
+    let roots:i64 = sv_output(0);
+    if !bv_same(get(roots),get(roots+1)) { return false; }
+    var i:i64 = 0;
+    while i < count {
+        let cell:i64 = poly_cell(sv_node(i));
+        _ = put(cell,get(row+OBJ_RANGE_LOW+i));
+        _ = put(cell+1,get(row+OBJ_RANGE_HIGH+i));
+        i = i+1;
+    }
+    var p:i64 = first;
+    while p != 0 {
+        if !bv_pay() { return false; }
+        let op:i64 = get(p+1);
+        if op < MD_WIDE {
+            let out:i64 = poly_cell(p);
+            if op == SP_AND || op == SP_OR || op == SP_XOR {
+                _ = put(out,1 << 63);
+                _ = put(out+1,9223372036854775807);
+            } else {
+                if op != SP_ADD && op != SP_SUB && op != SP_MUL &&
+                   op != SP_MIN && op != SP_MAX { return false; }
+                if !poly_bounds(out,op,get(p+2),get(p+3)) { return false; }
+            }
+        }
+        p = get(p+5);
+    }
+    return get(C_BV_FUEL) > 0;
+}
+fn bv_eval(node:i64)->i64 {
+    let op:i64 = bv_kind(get(node+1));
+    let a:i64 = bv_ref(get(node+2),0);
+    let b:i64 = bv_ref(get(node+3),1);
+    let out:i64 = bv_ref(node,2);
+    let checked:bool = get(node+1) < MD_WIDE;
+    if op == SP_ADD || op == SP_SUB {
+        let overflow:i64 = bv_sum(out,a,b,op == SP_SUB);
+        if checked { return overflow; }
+        return 0;
+    }
+    if op == SP_MUL { return bv_product(out,a,b,checked); }
+    var choose:i64 = -1;
+    if op == SP_MIN { choose = bv_lt(a,b); }
+    if op == SP_MAX { choose = bv_lt(b,a); }
+    var i:i64 = 0;
+    while i < 64 {
+        let x:i64 = get(a+i);
+        let y:i64 = get(b+i);
+        var bit:i64 = -1;
+        if choose >= 0 { bit = bv_ite(choose,x,y); }
+        if op == SP_AND { bit = bv_and(x,y); }
+        if op == SP_OR { bit = bv_or(x,y); }
+        if op == SP_XOR { bit = bv_xor(x,y); }
+        if bit < 0 { return -1; }
+        _ = put(out+i,bit);
+        i = i+1;
+    }
+    return 0;
+}
+// Select a satisfying assignment by the signed order of the concrete
+// sweep. Axis zero varies fastest, regardless of the BDD variable order.
+// Restrict the violation set one bit at a time. The sign prefers one,
+// lower bits prefer zero. If that choice is empty, all remaining values
+// have the other bit. No fixed-size path or repeated sign-bit assumption.
+fn bv_witness(row:i64,root:i64,count:i64)->i64 {
+    var remaining:i64 = root;
+    var axis:i64 = count;
+    while axis > 0 {
+        axis = axis-1;
+        let word:i64 = bv_word(axis);
+        var value:i64 = 0;
+        var bit:i64 = 64;
+        while bit > 0 {
+            bit = bit-1;
+            var want:i64 = get(word+bit);
+            var digit:i64 = 1;
+            if bit < 63 { want = bv_not(want); digit = 0; }
+            let subset:i64 = bv_and(remaining,want);
+            if get(C_BV_FUEL) <= 0 { return -1; }
+            if subset == 0 { digit = 1-digit; }
+            else { remaining = subset; }
+            value = value | (digit << bit);
+        }
+        if value < get(row+OBJ_RANGE_LOW+axis) || value > get(row+OBJ_RANGE_HIGH+axis) { return -1; }
+        _ = put(sv_node(axis),value);
+    }
+    if remaining == 0 { return -1; }
+    return 1;
+}
+// -1 is unavailable, 0 is a proof, 1 requests one concrete replay.
+// No partially constructed result is observable on budget exhaustion.
+fn bv_prove(row:i64,first:i64,fuel:i64)->i64 {
+    _ = put(C_BV_FUEL,fuel);
+    if fuel <= 0 { return -1; }
+    var node:i64 = first;
+    while node != 0 {
+        if get(node+1) == SP_DIV || get(node+1) == SP_MOD { return -1; }
+        node = get(node+5);
+    }
+    let count:i64 = sv_scalar_axes();
+    if count < 1 || count > SC_AXES || get(C_SPEC_BINDINGS) != (1 << count)-1 { return -1; }
+    _ = put(C_BV_AXES,count);
+    _ = bv_begin();
+    if get(C_BV_EPOCH) == 0 { return -1; }
+    if bv_congruent(row,first,count) { return 0; }
+    if get(C_BV_FUEL) <= 0 { return -1; }
+    var domain:i64 = 1;
+    var i:i64 = 0;
+    while i < count {
+        domain = bv_and(domain,bv_axis(row,i));
+        i = i+1;
+    }
+    if domain == 0 || get(C_BV_FUEL) <= 0 { return -1; }
+    var bad:i64 = 0;
+    node = first;
+    while node != 0 {
+        let overflow:i64 = bv_eval(node);
+        if overflow < 0 || get(C_BV_FUEL) <= 0 { return -1; }
+        bad = bv_or(bad,overflow);
+        node = get(node+5);
+    }
+    let pair:i64 = sv_output(0);
+    let a:i64 = bv_ref(get(pair),0);
+    let b:i64 = bv_ref(get(pair+1),1);
+    i = 0;
+    while i < 64 {
+        bad = bv_or(bad,bv_xor(get(a+i),get(b+i)));
+        i = i+1;
+    }
+    let violation:i64 = bv_and(domain,bad);
+    if get(C_BV_FUEL) <= 0 { return -1; }
+    if violation == 0 { return 0; }
+    return bv_witness(row,violation,count);
+}
+
+// Decide only after the final bytes have supplied a live arithmetic DAG.
+// Existing sweeps and explicit polynomial proofs retain their old bounds.
+// A partial grid is never evidence for a symbolic decision.
+fn sc_plan(row:i64,first:i64,cost:i64)->i64 {
+    let at:i64 = get(row+OBJ_BODY);
+    let automatic:bool = sc_pending(row);
+    if automatic || polynomial(row) {
+        let grid:i64 = poly_grid(row,first);
+        if grid > 0 && grid <= SC_CASES {
+            _ = put(row+SP_LAYOUT,SC_POLY);
+            _ = put(row+SP_ELEMENT,grid);
+            return 0;
+        }
+        if !automatic {
+            if grid == 0 { return sp_reject(SP_PATH,at,0,0); }
+            return sp_reject(SP_BUDGET,at,grid,SC_CASES);
+        }
+    }
+    if !automatic && !sc_symbolic(row) { return sp_reject(SP_PATH,at,0,0); }
+    let used:i64 = get(C_SPEC_WORK);
+    if used >= SV_BUDGET { return sp_reject(SP_BUDGET,at,used+1,SV_BUDGET); }
+    let fund:i64 = (SV_BUDGET-used)*SC_CASES;
+    let result:i64 = bv_prove(row,first,fund);
+    let left:i64 = get(C_BV_FUEL);
+    if left <= 0 {
+        if get(C_BV_NEXT) >= BV_NODE_LIMIT {
+            return sp_reject(SP_BUDGET,at,BV_NODE_LIMIT+1,BV_NODE_LIMIT);
+        }
+        return sp_reject(SP_BUDGET,at,fund+1,fund);
+    }
+    if result < 0 || result > 1 { return sp_reject(SP_PATH,at,0,0); }
+    let work:i64 = fund-left+result*cost;
+    if work > fund { return sp_reject(SP_BUDGET,at,work,fund); }
+    _ = put(C_SPEC_WORK,used+(work+SC_CASES-1)/SC_CASES);
+    _ = put(row+SP_LAYOUT,SC_BITVECTOR);
+    // Zero is a completed proof. One requires concrete validation of a
+    // candidate violation and can never become a published success.
+    _ = put(row+SP_ELEMENT,result);
+    if result == 0 { _ = put(row+SP_CHECKED,0); }
+    return 0;
+}

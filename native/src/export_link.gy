@@ -32,7 +32,7 @@ fn link_word(state:i64,value:i64)->i64 {
     }
     return h;
 }
-fn link_contract(id:i64)->i64 {
+fn link_declared(id:i64,method:i64)->i64 {
     let row:i64 = obj_meta(id);
     var h:i64 = link_word(LINK_BASIS,get(row+OBJ_MASK));
     h = link_word(h,get(row+OBJ_LIMIT));
@@ -56,8 +56,7 @@ fn link_contract(id:i64)->i64 {
     h = link_word(h,get(row+SP_STYLE));
     var lanes:i64 = 1;
     if get(row+SP_STYLE) == SP_RESULT {
-        if polynomial(row) { h = link_word(h,1); }
-        else { h = link_word(h,0); }
+        h = link_word(h,method);
     } else {
         h = link_word(h,get(row+SP_SHAPE));
         h = link_word(h,get(row+SP_MAX_BITS));
@@ -77,6 +76,9 @@ fn link_contract(id:i64)->i64 {
         lane = lane+1;
     }
     return h;
+}
+fn link_contract(id:i64)->i64 {
+    return link_declared(id,get(obj_meta(id)+SP_LAYOUT));
 }
 fn link_leaf(id:i64)->i64 {
     let code:CodeRange = code_range(id);
@@ -173,6 +175,36 @@ fn link_check(id:i64)->bool {
         p = p+1;
     }
     return p == token_end(f.name);
+}
+// Only a large automatic declaration has a provisional method. Validate
+// that field, rewrite its 16 digits, then subject the entire symbol to the
+// same readback as every other export. Code offsets and bytes stay fixed.
+fn link_method(id:i64,strings:i64)->bool {
+    let f:FunctionInfo = function_info(id);
+    let symbol:i64 = get(obj_meta(id)+OBJ_SYMBOL);
+    if symbol < strings || !arena_fits(symbol,link_size(id),1,obj_at()) { return false; }
+    let at:i64 = symbol+12+f.arity;
+    let code:CodeRange = code_range(id);
+    if at < code.limit || at+16 >= obj_at() { return false; }
+    let row:i64 = obj_meta(id);
+    if (!sc_symbolic(row) && !polynomial(row)) ||
+       !link_check_hex(at,link_declared(id,SC_AUTO)) { return false; }
+    let value:i64 = link_contract(id);
+    var i:i64 = 0;
+    while i < 16 {
+        var word:i64 = 0;
+        var j:i64 = 0;
+        while j < 4 {
+            let digit:i64 = (value >>> (60-4*(i+j))) & 15;
+            var ch:i64 = digit+48;
+            if digit >= 10 { ch = digit+87; }
+            word = word | (ch << (8*j));
+            j = j+1;
+        }
+        if obj_put32(at+i,word) < 0 { return false; }
+        i = i+4;
+    }
+    return true;
 }
 // Both textual outputs quote the name that actually passed readback.
 fn link_reference(id:i64)->i64 {

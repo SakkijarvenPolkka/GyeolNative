@@ -128,7 +128,7 @@ fn sp_unsupported(row:i64,code:i64,t:i64,op:i64)->i64 {
     if get(row+SP_TOKEN) == 0 { return syntax_detail(code,t,632); }
     if get(row+SP_STYLE) == SP_RESULT {
         if op == IR_SHL { return syntax_detail(code,t,op); }
-        if get(row+SP_LAYOUT) != 0 { return syntax_detail(code,t,633); }
+        if polynomial(row) { return syntax_detail(code,t,633); }
         if code == 350 { return syntax_detail(code,t,632); }
         if lane_shift(op) { return syntax_detail(code,t,op); }
     } else {
@@ -309,8 +309,19 @@ fn sp_clause(row:i64)->i64 {
         if x < 0 { return x; }
     }
     if domains && obj_take(KEY_proof) {
-        if !take(58) || !obj_take(KEY_poly) { return fail_at(357,here()); }
-        x = put(row+SP_LAYOUT,here()-1);
+        if !take(58) { return fail_at(357,here()); }
+        var request:i64 = SC_POLY;
+        if !obj_take(KEY_poly) {
+            if obj_take(KEY_auto) { request = SC_AUTO; }
+            else {
+                if !obj_take(KEY_symbolic) { return fail_at(357,here()); }
+                request = SC_BITVECTOR;
+            }
+        }
+        // Scalar rows have no packed shape. Keep the requested strategy
+        // apart from the selected method used for the link and proof.
+        x = put(row+SP_SHAPE,request);
+        x = put(row+SP_LAYOUT,request);
     }
     if obj_take(KEY_result) {
         // A scalar result shares the reference expression parser.

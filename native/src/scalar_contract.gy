@@ -9,6 +9,16 @@ const TXT_RESULT_END = 3;
 // target register bank, instruction selection and ABI adaptation differ.
 const SC_AXES = 4;
 const SC_CASES = 65536;
+const SC_POLY = 1;
+const SC_BITVECTOR = 2;
+const SC_AUTO = 3;
+const TXT_BITVECTOR = 133;
+fn sc_symbolic(row:i64)->bool {
+    return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_BITVECTOR;
+}
+fn sc_pending(row:i64)->bool {
+    return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_AUTO;
+}
 // One positional hint per input, in range order in host/program.gya.
 const SC_MISSING_RANGE_HINT = 660;
 
@@ -108,6 +118,10 @@ fn sc_signature(id:i64,row:i64)->i64 {
         }
         i = i+1;
     }
+    // Small automatic domains use the historical signed sweep, including
+    // its first-counterexample order. Larger ones need an exact method.
+    if get(row+SP_SHAPE) == SC_AUTO && cases <= SC_CASES { _ = put(row+SP_LAYOUT,0); }
+    if sc_pending(row) || sc_symbolic(row) { _ = put(row+SP_CHECKED,-1); }
     return put(row+SP_ELEMENT,cases);
 }
 
@@ -524,7 +538,7 @@ fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
 }
 fn sc_verify(row:i64,at:i64)->i64 {
     let cases:i64 = get(row+SP_ELEMENT);
-    if cases > SC_CASES && !polynomial(row) { return sp_reject(SP_BUDGET,at,cases,SC_CASES); }
+    if cases > SC_CASES && get(row+SP_LAYOUT) == 0 { return sp_reject(SP_BUDGET,at,cases,SC_CASES); }
     let actual:i64 = get(sc_slot(0));
     let expected:i64 = sv_formula(row,0,get(C_SPEC_BINDINGS));
     if expected < 0 || get(C_SPEC_FULL) != 0 { return sp_reject(SP_BUDGET,at,SV_NODES+1,SV_NODES); }
@@ -615,10 +629,14 @@ fn sc_inputs(row:i64,pair:i64,inputs:i64)->i64 {
 }
 fn sc_report(row:i64,inputs:i64)->i64 {
     let cases:i64 = get(row+SP_CHECKED);
-    if cases <= 0 || cases > SC_CASES || cases != get(row+SP_ELEMENT) { return obj_abort(); }
+    if cases < 0 || cases > SC_CASES || cases != get(row+SP_ELEMENT) ||
+       (cases == 0) != sc_symbolic(row) || sc_pending(row) { return obj_abort(); }
     var x:i64 = 0;
-    if polynomial(row) { x = image_text(TXT_POLYNOMIAL); }
-    else { x = image_text(TXT_RESULT); }
+    if sc_symbolic(row) { x = image_text(TXT_BITVECTOR); }
+    else {
+        if polynomial(row) { x = image_text(TXT_POLYNOMIAL); }
+        else { x = image_text(TXT_RESULT); }
+    }
     x = sp_spelling(row,0);
     x = image_text(TXT_CASES);
     x = obj_num(cases);

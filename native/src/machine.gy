@@ -542,8 +542,10 @@ fn module_sections()->i64 {
     while i < n {
         let id:i64 = export_id(i);
         if object_output() && !coff && !obj_check_symbol(id,table+(i+1)*24,strings) { return fail_at(352,get(signature(id))); }
+        let pending:bool = sc_pending(obj_meta(id));
         let proof:i64 = obj_verify(id);
         if proof < 0 { return proof; }
+        if pending && object_output() && !link_method(id,strings) { return fail_at(352,get(signature(id))); }
         if object_output() && !link_check(id) { return fail_at(352,get(signature(id))); }
         i = i+1;
     }

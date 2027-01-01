@@ -12,7 +12,7 @@ const TXT_GRID = 106;
 const POLY_BOUNDS = 2;
 fn poly_capacity()->i64 { return W_POLYNOMIAL-POLY_BOUNDS; }
 fn polynomial(row:i64)->bool {
-    return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) != 0;
+    return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_POLY;
 }
 fn poly_cell(node:i64)->i64 {
     let id:i64 = (node-sv_node(0))/W_SPEC_NODES;
@@ -74,10 +74,12 @@ fn poly_node(node:i64,axes:i64)->bool {
     return true;
 }
 
+// Return zero when the whole graph is not in the polynomial profile.
+// The caller owns the decision and the diagnostic. Never report a grid
+// until every required axis has been checked.
 fn poly_grid(row:i64,first:i64)->i64 {
-    let at:i64 = get(row+OBJ_BODY);
     let axes:i64 = sv_scalar_axes();
-    if axes < 1 || axes > poly_capacity() { return sp_reject(SP_PATH,at,0,0); }
+    if axes < 1 || axes > poly_capacity() { return 0; }
     var i:i64 = 0;
     while i < axes {
         let input:i64 = poly_cell(sv_node(i));
@@ -94,7 +96,7 @@ fn poly_grid(row:i64,first:i64)->i64 {
     }
     var node:i64 = first;
     while node != 0 {
-        if !poly_node(node,axes) { return sp_reject(SP_PATH,at,0,0); }
+        if !poly_node(node,axes) { return 0; }
         node = get(node+5);
     }
     let root:i64 = sv_output(0);
@@ -107,10 +109,9 @@ fn poly_grid(row:i64,first:i64)->i64 {
         let span:i64 = get(row+OBJ_RANGE_HIGH+i)-get(row+OBJ_RANGE_LOW+i);
         if span >= 0 && span < width { width = span+1; }
         cases = cases*width;
-        if cases > SC_CASES { return sp_reject(SP_BUDGET,at,cases,SC_CASES); }
+        if cases > SC_CASES { return cases; }
         _ = put(row+SP_MASKS+i,width);
         i = i+1;
     }
-    _ = put(row+SP_ELEMENT,cases);
-    return 0;
+    return cases;
 }
