@@ -35,6 +35,26 @@ fn piece_precedes(a:i64,b:i64,axes:i64)->bool {
     return false;
 }
 
+// Return the first congruent predecessor. Both compiler issuers parse
+// an ordinary early return. The current node represents a new class.
+fn piece_representative(first:i64,p:i64)->i64 {
+    let op:i64 = bv_kind(get(p+1));
+    let a:i64 = get(p+2);
+    let b:i64 = get(p+3);
+    let commute:bool = op == SP_ADD || op == SP_MUL || op == SP_MIN || op == SP_MAX;
+    var q:i64 = first;
+    while q != p {
+        if bv_kind(get(q+1)) == op {
+            let c:i64 = get(q+2);
+            let d:i64 = get(q+3);
+            if (piece_equal(a,c) && piece_equal(b,d)) ||
+               (commute && piece_equal(a,d) && piece_equal(b,c)) { return q; }
+        }
+        q = get(q+5);
+    }
+    return p;
+}
+
 // The live nodes are in dependency order. Record an exact representative
 // in the temporary rebinding cell before the inline pass reuses it.
 // Avoid repeated recursive comparison of shared subgraphs. Inputs retain
@@ -54,21 +74,7 @@ fn piece_classes(first:i64,axes:i64)->i64 {
     }
     var p:i64 = first;
     while p != 0 {
-        let op:i64 = bv_kind(get(p+1));
-        let a:i64 = get(p+2);
-        let b:i64 = get(p+3);
-        let commute:bool = op == SP_ADD || op == SP_MUL || op == SP_MIN || op == SP_MAX;
-        var q:i64 = first;
-        while q != p {
-            if bv_kind(get(q+1)) == op {
-                let c:i64 = get(q+2);
-                let d:i64 = get(q+3);
-                if (piece_equal(a,c) && piece_equal(b,d)) ||
-                   (commute && piece_equal(a,d) && piece_equal(b,c)) { break; }
-            }
-            q = get(q+5);
-        }
-        _ = put(p+6,q);
+        _ = put(p+6,piece_representative(first,p));
         p = get(p+5);
     }
     return 0;
