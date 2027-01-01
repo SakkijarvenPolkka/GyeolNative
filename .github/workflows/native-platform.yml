@@ -64,7 +64,18 @@ jobs:
               stage = build/('stage.exe' if win else 'stage')
               current = build/name
               for src,dest in [(previous,stage),(stage,current)]:
-                  subprocess.run([src,'rebuild','-o',dest],env=env,check=True)
+                  print('Rebuilding',dest.name,'using',src.name,flush=True)
+                  run = subprocess.run([src,'rebuild','-o',dest],env=env)
+                  if run.returncode and win:
+                      for args in (['--version'],['check','examples/scalar_expand.gy','--json'],
+                                   ['rebuild-seed','-o',build/'probe-seed.exe'],
+                                   ['rebuild','--target','linux-x64','-o',build/'probe-linux']):
+                          probe = subprocess.run([src,*args],env=env,timeout=60)
+                          print('Diagnostic',args[0],hex(probe.returncode),flush=True)
+                  run.check_returncode()
+                  stamp = dict(stage=dest.name,sha256=sha256(dest.read_bytes()).hexdigest())
+                  print(stamp,flush=True)
+                  (build/(dest.name+'.json')).write_text(json.dumps(stamp),encoding='ascii')
               version = subprocess.check_output([current,'--version'],env=env).decode().strip()
               if version != json.loads(Path('docs/language.json').read_bytes())['version']:
                   raise SystemExit('unexpected compiler version')
@@ -131,6 +142,17 @@ jobs:
           print(summary)
           (build/'summary.json').write_text(json.dumps(summary),encoding='utf8')
           run.check_returncode()
+      - name: Report the compiler fault location on a failed Windows build
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $events = Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=(Get-Date).AddMinutes(-90)} -ErrorAction SilentlyContinue
+          foreach ($event in $events) {
+            $data = $event.Properties.Value
+            if ($data[0] -in @('stage.exe','gyeol.exe','gyeol-seed.exe','gyeol-verify.exe')) {
+              Write-Output ($data[0,3,6,7] -join ' ')
+            }
+          }
       - name: Save platform reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
