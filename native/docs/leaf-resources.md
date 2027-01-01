@@ -78,3 +78,20 @@ Other mixed contracts, machine-only arithmetic claims and v1/v2 companion
 projections of these new fields remain unsupported. The accepted format
 cannot authenticate the original source. Keep trusted inputs and exact
 build provenance.
+
+## Reproduce
+
+Build the verifier independently from the same checkout. From native/
+pass a writable new report path. Use the Windows compiler and .exe suffix
+on a Windows host. Both object formats run in a single invocation.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+"$cc" build verify_scalar.gy -o build/gyeol-verify
+python3 -I -B -S tests/leaf_resources.py --compiler "$cc" --verifier build/gyeol-verify --seed 91863242431 --report build/resource-replay.json
+~~~
+
+This probe records each positive and negative CLI outcome separately.
+For an independent image check produce the map with inspect --symbols
+on the same trusted source and compiler as the fresh reference. The
+arithmetic verifier requires known objects. It does not run the images.
