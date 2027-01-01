@@ -18,7 +18,7 @@ PROBES = [
      'if access.op == IR_LD { return 0; }'),
     ('invariants', 'allocator.gy',
      'let arg:IRInst = ir_node(ins.left);',
-     'if arg.op == IR_READ && arg.data == h.counter { return true; }'),
+     'if arg.op == IR_READ { return true; }'),
 ]
 
 

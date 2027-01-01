@@ -318,7 +318,9 @@ arithmetic when the operation is private to that address.
 The compiler can lift an integer or binary64 conversion to binary32
 and a raw binary32 constructor from a stable scalar. It checks for
 writes and rebinding across the entire loop, including the induction
-variable. A sign change feeding the conversion can move with it.
+variable. The body must run unconditionally after a nonempty-range
+guard to lift argument conversions. A sign change feeding the conversion
+can move with it.
 A single contiguous store can fill several elements from an immutable
 scalar in a dedicated register. Conversions of vector elements stay
 in the checked scalar loop. A potentially failing division keeps its

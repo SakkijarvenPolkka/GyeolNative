@@ -156,7 +156,11 @@ fn weight_use(slot:i64, count:i64, at:i64)->i64 {
     return put(base+3,at);
 }
 
-fn weight_bindings(header:LoopHeader)->i64 {
+// Discover all writes and control effects while counting uses. Only
+// an unconditional body behind a nonempty-range guard can move a
+// conversion of a runtime argument into the loop entry sequence.
+fn weight_bindings(header:LoopHeader)->bool {
+    var straight:bool = header.advance && header.counter >= 0 && header.calls == 0;
     let scale:i64 = 1+header.depth*header.depth;
     if header.counter >= 0 {
         _ = weight_use(header.counter,scale*4,0);
@@ -166,6 +170,7 @@ fn weight_bindings(header:LoopHeader)->i64 {
     var i:i64 = 1;
     while i <= header.count {
         let ins:IRInst = ir_node(i);
+        if loop_control(ins.op) { straight = false; }
         if ins.op == IR_BIND || ins.op == IR_STORE { _ = put(alloc_slot(ins.data)+LOOP_WRITTEN,1); }
         if loop_slot_type(ins.ty) {
             if ins.op == IR_READ || ins.op == IR_BIND || ins.op == IR_STORE {
@@ -179,7 +184,7 @@ fn weight_bindings(header:LoopHeader)->i64 {
         }
         i = i+1;
     }
-    return 0;
+    return straight;
 }
 
 // Negative tags are unselected. A mixed slot is never a float home.
@@ -261,7 +266,7 @@ fn loop_stable_source(id:i64,active:i64)->bool {
            get(alloc_slot(q.data)+LOOP_WRITTEN) == 0);
 }
 
-fn loop_invariant(id:i64,h:LoopHeader)->bool {
+fn loop_invariant(id:i64,active:i64,end:i64,straight:bool)->bool {
     let ins:IRInst = ir_node(id);
     // Move the conversion, not host-rounded bits. Both source widths
     // retain the exact same scalar instruction as the checked path.
@@ -269,15 +274,15 @@ fn loop_invariant(id:i64,h:LoopHeader)->bool {
         if ins.left <= 0 { return false; }
         let arg:IRInst = ir_node(ins.left);
         if ins.op == IR_TO_F32 && arg.op == IR_CONST { return true; }
-        if h.calls != 0 { return false; }
-        if loop_stable_source(ins.left,h.active) { return true; }
+        if !straight { return false; }
+        if loop_stable_source(ins.left,active) { return true; }
         return arg.op == IR_NEG && (loop_flags(ins.left) & LOOP_PREHEADER) != 0 &&
-               loop_stable_source(arg.left,h.active);
+               loop_stable_source(arg.left,active);
     }
-    if ins.op == IR_NEG && ins.ty == K_F64 && h.calls == 0 {
+    if ins.op == IR_NEG && ins.ty == K_F64 && straight {
         let use:IRInfo = ir_info(id);
-        return use.uses == 1 && use.last > id && use.last <= h.count &&
-               ir_node(use.last).op == IR_TO_F32 && loop_stable_source(ins.left,h.active);
+        return use.uses == 1 && use.last > id && use.last <= end &&
+               ir_node(use.last).op == IR_TO_F32 && loop_stable_source(ins.left,active);
     }
     if ins.ty != IR_I64 { return false; }
     if ins.op == IR_CONST { return true; }
@@ -456,7 +461,7 @@ fn coalesce_real(last:i64,dst:i64)->i64 {
 fn allocate_loop(header:LoopHeader)->bool {
     if header.slots > K_HOME_WORDS && reserve_high(header.slots-K_HOME_WORDS,header.resume) < 0 { return false; }
     _ = reset_allocation(header.slots);
-    _ = weight_bindings(header);
+    let straight:bool = weight_bindings(header);
     let pinned:i64 = pin_reals(header);
     if choose_bindings(header.slots) != 0 { return false; }
     if header.calls != 0 {
@@ -475,7 +480,7 @@ fn allocate_loop(header:LoopHeader)->bool {
         if loop_slot_type(q.ty) {
             if q.op == IR_CONST { _ = ir_assign(i,IR_IMMEDIATE); }
             if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { _ = ir_assign(i,slot_place(q.data)); }
-            if hoist_policy() && loop_invariant(i,header) {
+            if hoist_policy() && loop_invariant(i,header.active,end,straight) {
                 _ = put(flags,LOOP_INVARIANT);
                 if ir_arithmetic(q.op) || q.op == IR_TO_F32 || q.op == IR_FROM32 {
                     _ = put(flags,LOOP_INVARIANT | LOOP_PREHEADER);
