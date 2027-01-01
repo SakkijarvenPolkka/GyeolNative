@@ -110,25 +110,44 @@ cache hits and file identity checks.
 ## Check parallel placement across 65,536 functions
 
 The [large-module test](../tests/parallel_large.py) builds a tree of
-70,000 reachable functions with the [released Preview 42 compiler](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42-dev)
-as the serial reference. It compares whole PE and ELF files at each job
+70,000 reachable functions. Check both release generations. RC1 uses the
+[released Preview 42 compiler](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.42-dev)
+as the serial reference. RC2 uses the unoptimized compiler built directly
+by the fourth generation of the Gyeol seed. The Stream runtime changed
+hosted image bytes even for serial builds. The test compares the complete
+PE and ELF files within each generation at each job
 limit from one through four, runs the native programs and checks four
 answers using the binary path to each node. Use `--functions N` for a
 different tree size. Start each run with an unused output directory.
 
 The [G07 suite](../tests/parallel_codegen_g07.py) also compares diagnostics
-byte for byte. Use Preview 42 for this comparison. Earlier releases can
-report a different instruction for the same exceeded byte budget.
-The historical edit tests below still use their original references.
+byte for byte. The original RC1 harness retains its size rejection. In
+the supplied RC2 harness the oversized body has a local serial control.
+The 70,000-function test always uses the independent serial issuer.
+The edit workload keeps the original Preview 38 reference for RC1 and
+uses the independent seed-built compiler for RC2. Each run must pass.
+
+From the native directory, run the bootstrap script after building the
+compiler. Check out RC1 commit a3e2e4a4d34d2035a4d0306c9f21f74fa45ac6ca
+under historical-rc1 at the repository root for its original tests. The
+bootstrap script checks the release archive and both issuers by SHA-256, builds
+four generations of each and requires the seed-built compiler to reproduce
+the optimized compiler. Use a clean output directory for each replay.
 
 ~~~sh
-python3 -I -B -S tests/parallel_large.py --compiler build/gyeol-linux-x64 --reference /path/to/p42/gyeol-linux-x64 --out build/large
-python3 -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol-linux-x64 --reference /path/to/p42/gyeol-linux-x64 --out build/g07
+python3 -I -B -S ../.github/scripts/rc2_bootstrap.py
+python3 -I -B -S ../historical-rc1/native/tests/parallel_large.py --compiler build/compare/rc1 --reference /path/to/p42/gyeol-linux-x64 --out build/rc1-large
+python3 -I -B -S tests/parallel_large.py --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/large
+python3 -I -B -S ../historical-rc1/native/tests/parallel_codegen_g07.py --compiler build/compare/rc1 --reference /path/to/p42/gyeol-linux-x64 --out build/rc1-g07
+python3 -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/g07
 ~~~
 
 ~~~powershell
-python -I -B -S tests/parallel_large.py --compiler build/gyeol.exe --reference C:\p42\gyeol.exe --out build/large
-python -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol.exe --reference C:\p42\gyeol.exe --out build/g07
+python -I -B -S ../.github/scripts/rc2_bootstrap.py
+python -I -B -S ../historical-rc1/native/tests/parallel_large.py --compiler build/compare/rc1.exe --reference C:\p42\gyeol.exe --out build/rc1-large
+python -I -B -S tests/parallel_large.py --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/large
+python -I -B -S ../historical-rc1/native/tests/parallel_codegen_g07.py --compiler build/compare/rc1.exe --reference C:\p42\gyeol.exe --out build/rc1-g07
+python -I -B -S tests/parallel_codegen_g07.py --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/g07
 ~~~
 
 Both checks use the existing process observer. On Linux it needs
@@ -147,11 +166,13 @@ G07 command once, then checks a separate module. Use the same arguments
 as above with a new output directory.
 
 ~~~sh
-python3 -I -B -S tests/parallel_balanced.py --compiler build/gyeol-linux-x64 --reference /path/to/p42/gyeol-linux-x64 --out build/order
+python3 -I -B -S ../historical-rc1/native/tests/parallel_balanced.py --compiler build/compare/rc1 --reference /path/to/p42/gyeol-linux-x64 --out build/rc1-order
+python3 -I -B -S tests/parallel_balanced.py --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/order
 ~~~
 
 ~~~powershell
-python -I -B -S tests/parallel_balanced.py --compiler build/gyeol.exe --reference C:\p42\gyeol.exe --out build/order
+python -I -B -S ../historical-rc1/native/tests/parallel_balanced.py --compiler build/compare/rc1.exe --reference C:\p42\gyeol.exe --out build/rc1-order
+python -I -B -S tests/parallel_balanced.py --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/order
 ~~~
 
 The original `report.json` keeps its own status and observations. In
@@ -170,7 +191,7 @@ The new module adds 8,192 weighted absolute distances in a binary tree.
 Leaf and sum functions alternate in source order. A flat sum checks five
 answers for each native image. For each target and each of two, three
 and four workers, the test builds the same source four times. Every
-file must match the serial Preview 42 file byte for byte. The observer
+file must match its generation’s serial file byte for byte. The observer
 checks the actual workers and both rounds of each build.
 
 The new input must itself exhibit at least two different exit orders

@@ -2,8 +2,8 @@ name: Native cache and firmware evidence
 on:
   workflow_dispatch:
   push:
-    branches: [rc2-main]
-    paths: ['native/**', '.github/workflows/native-platform.yml']
+    branches: [rc2-main, rc2-verified-8f53100, native-next]
+    paths: ['native/**', '.github/generalization-reviews/**', '.github/workflows/native-platform.yml']
 
 permissions:
   contents: read
@@ -120,6 +120,8 @@ jobs:
           for name in ('scalar_symbolic','scalar_pieces','leaf_resources','decoded_evidence'):
               test(name,*common,'--seed','726301','--report',build/(name+'.json'))
           test('scalar_image','examples/scalar_proof.gy',*common,'-o',build/'images')
+          test('rc2_cache_contract', '--native', '.', *common, '--out', build/'rc2-cache')
+          test('rc2_stream_app', '--compiler', cc, '--out', build/'rc2-stream', '--seed', os.environ['GITHUB_RUN_ID'])
           test('unit_pages')
           test('function_pages')
           with (build/'suites.jsonl').open('wb') as output:
@@ -137,4 +139,6 @@ jobs:
           path: |
             native/build/*.json
             native/build/*.jsonl
+            native/build/rc2-cache/cache-contract.json
+            native/build/rc2-stream/parcel.json
           retention-days: 7

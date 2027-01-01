@@ -1,8 +1,8 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [native-next, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main, preview42-5-main, preview43-main, preview44-main, preview44-1-main, rc1-main]
-    paths: ['native/**', '.github/workflows/native-linux.yml']
+    branches: [native-next, rc2-verified-8f53100, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main, preview42-5-main, preview43-main, preview44-main, preview44-1-main, rc1-main]
+    paths: ['native/**', '.github/generalization-reviews/**', '.github/workflows/native-linux.yml', '.github/scripts/rc2_bootstrap.py']
   workflow_dispatch:
     inputs:
       windows_large_data:
@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          persist-credentials: false
+      - name: Check out the original RC1 regression harness and compiler sources
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a3e2e4a4d34d2035a4d0306c9f21f74fa45ac6ca
+          path: historical-rc1
           persist-credentials: false
       - name: Get the exact public pre-fix sources for the boundary regression
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -293,6 +299,10 @@ jobs:
           install -D -m 644 tests/transition_37_38.py "$source38/tests/transition_37_38.py"
           python3 -I -B -S "$source38/tests/transition_37_38.py" --issuer "$old/build" --stages "$t/p38"
           install -m 755 "$source38/build/gyeol-linux-x64" build/p38
+      - name: Rebuild both RC2 issuers four times from RC1 on Linux
+        run: |
+          set -euo pipefail
+          python3 -I -B -S ../.github/scripts/rc2_bootstrap.py
       - name: Check native dependencies, edited builds and bare-x64 output on Linux
         run: |
           python3 -I -B -S tests/native_integrity.py --standalone
@@ -310,7 +320,8 @@ jobs:
           python3 -I -B -S tests/scalar_owner_builds.py --peer build/p441
           python3 -I -B -S tests/parallel_partition.py build/gyeol-linux-x64
           python3 -I -B -S tests/parallel_weights.py build/gyeol-linux-x64
-          python3 -I -B -S tests/parallel_edits.py --compiler build/gyeol-linux-x64 --reference build/p38 --out build/parallel-edits --cache --steps 500
+          python3 -I -B -S ../historical-rc1/native/tests/parallel_edits.py --compiler build/compare/rc1 --reference build/p38 --out build/rc1-parallel-edits --cache --steps 500
+          python3 -I -B -S tests/parallel_edits.py --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/parallel-edits --cache --steps 500
           python3 -I -B -S tests/bare_x64_plans.py
       - name: Check CLI, arithmetic placement and integer loops on Linux
         run: |
@@ -452,11 +463,15 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends strace
           fi
-          python3 -I -B -S tests/parallel_large.py --compiler build/gyeol-linux-x64 --reference build/p42 --out build/parallel-large
-      - name: Check original and balanced G07 against Preview 42 on Linux
+          python3 -I -B -S ../historical-rc1/native/tests/parallel_large.py --compiler build/compare/rc1 --reference build/p42 --out build/rc1-parallel-large
+          python3 -I -B -S tests/parallel_large.py --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/parallel-large
+      - name: Check original and balanced G07 for RC1 and RC2 on Linux
         id: linux_g07
         if: ${{ !cancelled() && (steps.linux_large.outcome == 'success' || steps.linux_large.outcome == 'failure') }}
-        run: python3 -I -B -S tests/parallel_balanced.py --compiler build/gyeol-linux-x64 --reference build/p42 --out build/parallel-g07
+        run: |
+          set -euo pipefail
+          python3 -I -B -S ../historical-rc1/native/tests/parallel_balanced.py --compiler build/compare/rc1 --reference build/p42 --out build/rc1-parallel-g07
+          python3 -I -B -S tests/parallel_balanced.py --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/parallel-g07
       - name: Preserve Linux order reports
         if: ${{ !cancelled() && (steps.linux_g07.outcome == 'success' || steps.linux_g07.outcome == 'failure') }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -466,6 +481,10 @@ jobs:
             native/build/parallel-g07/report.json
             native/build/parallel-g07/balanced.json
             native/build/parallel-large/report.json
+            native/build/rc1-parallel-large/report.json
+            native/build/rc1-parallel-g07/report.json
+            native/build/rc1-parallel-g07/balanced.json
+            native/build/compare/bootstrap.json
           if-no-files-found: error
           retention-days: 7
 
@@ -480,6 +499,12 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          persist-credentials: false
+      - name: Check out the original RC1 regression harness and compiler sources
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a3e2e4a4d34d2035a4d0306c9f21f74fa45ac6ca
+          path: historical-rc1
           persist-credentials: false
       - name: Verify the Windows issuers and compare all four generations
         run: |
@@ -717,6 +742,10 @@ jobs:
           path: native/build/native-cache-replay.json
           if-no-files-found: error
           retention-days: 7
+      - name: Rebuild both RC2 issuers four times from RC1 on Windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B -S ../.github/scripts/rc2_bootstrap.py
       - name: Check native dependencies, edited builds and bare-x64 output on Windows
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -736,7 +765,8 @@ jobs:
           python -I -B -S tests/scalar_owner_builds.py --peer build/p441.exe
           python -I -B -S tests/parallel_partition.py build/gyeol.exe
           python -I -B -S tests/parallel_weights.py build/gyeol.exe
-          python -I -B -S tests/parallel_edits.py --compiler build/gyeol.exe --reference build/p38.exe --out build/parallel-edits --cache --steps 500
+          python -I -B -S ../historical-rc1/native/tests/parallel_edits.py --compiler build/compare/rc1.exe --reference build/p38.exe --out build/rc1-parallel-edits --cache --steps 500
+          python -I -B -S tests/parallel_edits.py --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/parallel-edits --cache --steps 500
           python -I -B -S tests/bare_x64_plans.py
       - name: Check CLI, arithmetic placement and integer loops on Windows
         run: |
@@ -802,8 +832,9 @@ jobs:
         id: windows_large
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python -I -B -S tests/parallel_large.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-large
-      - name: Check original and balanced G07 against Preview 42 on Windows
+          python -I -B -S ../historical-rc1/native/tests/parallel_large.py --compiler build/compare/rc1.exe --reference build/p42.exe --out build/rc1-parallel-large
+          python -I -B -S tests/parallel_large.py --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/parallel-large
+      - name: Check original and balanced G07 for RC1 and RC2 on Windows
         id: windows_g07
         if: ${{ !cancelled() && (steps.windows_large.outcome == 'success' || steps.windows_large.outcome == 'failure') }}
         run: |
@@ -815,7 +846,8 @@ jobs:
           }
           if (!$tool) { throw 'Missing GNU objdump for independent disassembly' }
           & $tool --version
-          python -I -B -S tests/parallel_balanced.py --compiler build/gyeol.exe --reference build/p42.exe --out build/parallel-g07 --objdump $tool
+          python -I -B -S ../historical-rc1/native/tests/parallel_balanced.py --compiler build/compare/rc1.exe --reference build/p42.exe --out build/rc1-parallel-g07 --objdump $tool
+          python -I -B -S tests/parallel_balanced.py --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/parallel-g07 --objdump $tool
       - name: Preserve Windows order reports
         if: ${{ !cancelled() && (steps.windows_g07.outcome == 'success' || steps.windows_g07.outcome == 'failure') }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -825,5 +857,9 @@ jobs:
             native/build/parallel-g07/report.json
             native/build/parallel-g07/balanced.json
             native/build/parallel-large/report.json
+            native/build/rc1-parallel-large/report.json
+            native/build/rc1-parallel-g07/report.json
+            native/build/rc1-parallel-g07/balanced.json
+            native/build/compare/bootstrap.json
           if-no-files-found: error
           retention-days: 7
