@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [rc2-main, rc2-verified-8f53100, native-next]
-    paths: ['native/**', '.github/generalization-reviews/**', '.github/workflows/native-platform.yml']
+    paths: ['native/**', '.github/generalization-reviews/**', '.github/workflows/native-platform.yml', '.github/scripts/rc2_cli.py']
 
 permissions:
   contents: read
@@ -114,6 +114,8 @@ jobs:
           cc = build/('gyeol.exe' if win else 'gyeol-linux-x64')
           verifier = build/('gyeol-verify.exe' if win else 'gyeol-verify')
           subprocess.run([cc,'build','verify_scalar.gy','-o',verifier],check=True)
+          subprocess.run([sys.executable, '-IBS', '../.github/scripts/rc2_cli.py',
+                          '--report', build/'cli-profile.json'], check=True)
           def test(name,*args):
               subprocess.run([sys.executable,'-IBS','tests/'+name+'.py',*args],check=True)
           common = ['--compiler',cc,'--verifier',verifier]
