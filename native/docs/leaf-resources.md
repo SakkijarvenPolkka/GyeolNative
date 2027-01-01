@@ -71,7 +71,7 @@ signature. Keep the matching map from the trusted fresh build.
 
 The physical profile is opt-in even with an explicit zero limit or false.
 An extended ordinary arithmetic leaf may use the same signed conditional
-selects as standalone exhaustive and symbolic claims. Explicit polynomial
+selects as standalone exhaustive, piecewise and symbolic claims. Explicit polynomial
 mode and legacy mixed declarations keep their existing restrictions.
 
 Other mixed contracts, machine-only arithmetic claims and v1/v2 companion

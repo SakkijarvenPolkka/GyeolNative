@@ -55,9 +55,10 @@ succeed when the full corresponding axis fits the remaining allowance.
 The union of these local decisions covers the declared domain. The
 report contains the number of final boxes as `pieces` and their **total**
 number of concrete points as `cases`. Both are independently recomputed.
-The whole export shares the original 65,536-point limit. Count the cost
-of each visited box, including rejected subdivisions, as well as replay
-against the module budget. Every split has two nonempty children.
+The whole export shares the original 65,536-point limit. Let c be two plus the number of live operation nodes. Charge c squared
+for class comparisons, c times (4 + arity) for each visited box and c
+for each grid point. Round the sum up in units of 65,536 against the
+existing shared module budget. Every split has two nonempty children.
 Insufficient work, missing coverage, unknown operations, invalid evidence
 or an unproved signed range cannot produce a successful claim.
 
