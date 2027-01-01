@@ -22,6 +22,12 @@ fn resolve_initializer(root:i64)->i64 {
         var next:i64 = 0;
         while at < end && next == 0 {
             if tk(at) == 1 {
+                // Only an unqualified scalar name denotes an edge.
+                // Reject member/index expressions before interpreting
+                // their identifiers as declarations in the value graph.
+                if tk(at+1) == 46 || tk(at+1) == 91 || tk(at-1) == 46 {
+                    return syntax_detail(335,at,679);
+                }
                 if tk(at+1) == 40 {
                     // Query operands are type and field names, not values.
                     let after:i64 = after_name(at);
