@@ -1136,12 +1136,10 @@ label unit
   je ordinary-unit
   cmpi rsi 5
   jne compiler-units
-  # Read the list directly into the otherwise idle text scratch area.
-  # source-space grows it normally. Never reuse it for the joined input.
-  lea r10 r14 64
-  st r10 r14 8520136
-  imm r10 4194304
-  st r10 r14 8520144
+  # The manifest uses the source tree with no borrowed prefix. Its
+  # bytes must outlive the scratch, including during cache publication.
+  imm r10 -1
+  st r10 r14 8523664
   jmp ordinary-unit
 label compiler-units
   ld rax rsp 136
@@ -1171,31 +1169,12 @@ label compiler-unit-path
   mov rcx rax
   call source-row
   call fn:get
-  ld rdx r14 8524392
-  cmp rax rdx
-  jae abi-error
-  sub rdx rax
-  ld r9 r14 8524384
-  add r9 rax
-  lea rcx r14 26324800
-  mov r8 rcx
-  imm r10 4096
-label compiler-path-char
-  test rdx
-  je compiler-path-end
-  subi rdx 1
-  ld8 rax r9 0
-  cmpi rax 13
-  jbe compiler-path-end
-  st16 rax r8 0
-  addi r8 2
-  addi r9 1
-  subi r10 1
-  jne compiler-path-char
-  jmp abi-error
-label compiler-path-end
-  imm rax 0
-  st16 rax r8 0
+  mov rcx rax
+  imm r8 2
+  call manifest-path
+  test rax
+  je abi-error
+  mov rcx rax
 label compiler-path-ready
   jmp open-unit
 label ordinary-unit
@@ -1308,9 +1287,6 @@ label joined
   je parse
   cmpi rsi 5
   jne parse
-  imm rax -1
-  st rax r14 8523664
-  call ic:manifest
   call fn:parse_program
   getrip r11 arena-oom
   test r11
@@ -1321,10 +1297,10 @@ label joined
   ld rax r14 48
   test rax
   jne io
-  # Freeze the validated list and start a separate joined source buffer.
-  st r12 r14 8524384
-  st r13 r14 8524392
+  # Detach the validated list before reading the joined source.
+  call ic:manifest
   imm rax 0
+  st rax r14 8524728
   st rax r14 8520136
   st rax r14 8520144
   addi rsi 4
@@ -1422,16 +1398,6 @@ label gir-ready
   getrip rax self
   test rax
   je ordinary-source
-  ld rcx r14 8524384
-  lea rax r14 64
-  cmp rcx rax
-  je manifest-consumed
-  imm rdx 0
-  imm r8 32768
-  invoke iat:VirtualFree
-  test rax
-  je io
-label manifest-consumed
   imm rcx 1
   call source-row
   call fn:get
@@ -1705,7 +1671,8 @@ label output:run-ready
   lea rdx r14 64
 label run-bytes
   ld r8 r14 16
-  call win:write-all
+  imm r9 0
+  call artifact-transfer
   test rax
   je io
   mov rcx rdi
@@ -1767,6 +1734,20 @@ label run-bytes
   ld rax r14 16
   cmp rax r13
   jne runner
+  ld rax r14 8524368
+  test rax
+  je compare-flat
+  # The candidate is locked against writers. Check every span against
+  # the sealed image before allowing the process to start.
+  mov rcx rdi
+  mov rdx r13
+  call win:check-image
+  test rax
+  jl io
+  je runner
+  ld r12 r14 8520136
+  jmp compare-complete
+label compare-flat
   mov rcx r13
   imm rdx 0
   call source-space
@@ -1789,6 +1770,7 @@ label compare-bytes
   call win:different
   test rax
   jne runner
+label compare-complete
   ld rax rsp 544
   test rax
   je spawn
@@ -5705,22 +5687,14 @@ label ic:args-invalid
 label ic:args-done
 end 1
 
-# Keep the original manifest in addition to the joined compiler sources.
+# Freeze the sparse root for path extraction. Incremental comparison
+# and publication can share the same bytes without another allocation.
 frame ic:manifest 0 0
-  ld rax r14 8524408
-  test rax
-  je ic:no-manifest
-  mov rdx r13
-  call ic:alloc
-  test rax
-  je ic:no-manifest
+  ld rax r14 8524728
+  st rax r14 8524384
+  st r13 r14 8524392
   st rax r14 8524512
   st r13 r14 8524520
-  mov rcx rax
-  mov rdx r12
-  mov r8 r13
-  call win:copy
-label ic:no-manifest
 end 1
 
 frame ic:prepare 0 0
@@ -6585,9 +6559,9 @@ label ic:writer-producer
   test rax
   je ic:writer-fail
   mov rcx rbx
-  ld rdx r14 8524512
+  imm r9 596
   ld r8 r14 8524520
-  call ic:emit
+  call source-emit
   test rax
   je ic:writer-fail
   ld r13 rdi 80
@@ -6599,7 +6573,7 @@ label ic:writer-producer
   test rax
   je ic:writer-fail
   mov rcx rbx
-  ld rdx r14 8524528
+  imm r9 598
   ld r8 r14 8524536
   call source-emit
   test rax
@@ -7147,8 +7121,11 @@ frame ic:io 1 5 rbx rsi rdi r12 r13
   je ic:producer-role
   cmpi rbx 1026
   jne ic:bad
+  cmpi rax 596
+  je ic:paged-role
   cmpi rax 598
   jne ic:flat-role
+label ic:paged-role
   mov rsi r10
   jmp ic:compare
 label ic:flat-role
@@ -7214,8 +7191,12 @@ label ic:compare-next
   mov rdx r12
 label ic:compare-span
   ld rbx r14 8524432
+  cmpi rbx 596
+  je ic:paged-compare
   cmpi rbx 598
   jne ic:flat-compare
+label ic:paged-compare
+  mov r9 rbx
   mov rbx rdx
   mov rcx rsi
   mov rdx rax
@@ -7525,9 +7506,8 @@ label extent-invalid
 label extent-end
 end 1
 
-# Initialize the input prefix. Only the temporary rebuild path list
-# and the Windows image comparison need a contiguous resizable span.
-# Joined source bytes beyond this window instead live in source-slice.
+# Initialize the direct source window. Windows image comparison can
+# also request a contiguous view. Source tails always use source-slice.
 frame source-space 0 0
   ld rax r14 8520144
   test rax
@@ -7541,25 +7521,17 @@ label source-current
   call buffer-space
 end 1
 
-# RCX = logical extent estimate, RDX = bytes already read. Return
-# RAX = first writable byte, RDX = contiguous bytes available there.
-# Manifest paths remain frozen while the joined input grows one page
-# at a time, independent of file size hints.
+# RDX = bytes already read. Return RAX = first writable byte and
+# RDX = contiguous bytes available. During hs_sources the zero-length
+# prefix puts even the first manifest byte in independently owned pages.
 frame source-fill 0 1 rbx
   mov rbx rdx
+  ld rax r14 8523664
+  cmpi rax -1
+  je source-paged
   ld rax r14 8520136
   test rax
-  je source-fresh
-  lea r11 r14 26849088
-  cmp rax r11
-  je source-paged
-  call source-space
-  test rax
-  je source-filled
-  add rax rbx
-  sub rdx rbx
-  jmp source-filled
-label source-fresh
+  jne source-paged
   imm rcx 0
   imm rdx 0
   call source-space
@@ -7581,6 +7553,76 @@ frame source-slice 0 0
   ld r9 r14 8520136
   lea r10 r14 8524728
   call byte-slice
+end 1
+
+# The manifest has no direct prefix and owns the detached source root.
+frame manifest-slice 0 0
+  imm rdx 0
+  imm r8 0
+  imm r9 0
+  lea r10 r14 8524384
+  call byte-slice
+end 1
+
+# Materialize only the current path. hs_sources has checked the simple
+# ASCII grammar. Write one byte per character on Linux or one UTF-16
+# code unit on Windows. Leave space for a terminator before the joined
+# input window. A span can split a component or a CRLF terminator.
+frame manifest-path 0 5 rbx rsi rdi r12 r13
+  mov rbx rcx
+  mov r12 r8
+  ld rsi r14 8524392
+  cmp rbx rsi
+  jae manifest-bad
+  sub rsi rbx
+  lea rdi r14 26324800
+  lea r13 r14 26849088
+  subi r13 2
+label manifest-next
+  mov rcx rbx
+  call manifest-slice
+  test rax
+  je manifest-bad
+  cmp rdx rsi
+  jbe manifest-span
+  mov rdx rsi
+label manifest-span
+  add rbx rdx
+  sub rsi rdx
+label manifest-char
+  ld8 r10 rax 0
+  cmpi r10 13
+  jbe manifest-end
+  cmp rdi r13
+  jae manifest-bad
+  st16 r10 rdi 0
+  add rdi r12
+  addi rax 1
+  subi rdx 1
+  jne manifest-char
+  test rsi
+  jne manifest-next
+label manifest-end
+  imm rax 0
+  st16 rax rdi 0
+  lea rax r14 26324800
+  jmp manifest-done
+label manifest-bad
+  imm rax 0
+label manifest-done
+end 1
+
+# Both cache roles are sequences of byte windows, including when the
+# key offset, input offset and physical page boundaries disagree.
+frame input-slice 0 0
+  cmpi r9 596
+  je input-manifest
+  imm r8 0
+  call source-slice
+  jmp input-found
+label input-manifest
+  call manifest-slice
+label input-found
 end 1
 
 # RCX = byte offset, RDX = direct capacity, R8 = allocate,
@@ -7733,7 +7775,8 @@ end 1
 
 # GIC2 owns the order and checksum carry of the emitted bytes. Pass
 # the actual source pieces without materializing the joined input.
-frame source-emit 0 4 rbx rsi rdi r12
+frame source-emit 0 5 rbx rsi rdi r12 r13
+  mov r13 r9
   mov rbx rcx
   imm rsi 0
   mov rdi r8
@@ -7741,8 +7784,8 @@ label source-emit-next
   test rdi
   je source-emit-ok
   mov rcx rsi
-  imm r8 0
-  call source-slice
+  mov r9 r13
+  call input-slice
   test rax
   je source-emitted
   mov r12 rdx
@@ -7766,7 +7809,8 @@ end 1
 
 # Compare one contiguous cache window against a source range. The
 # independent boundaries may split at different offsets.
-frame source-compare 0 4 rbx rsi rdi r12
+frame source-compare 0 5 rbx rsi rdi r12 r13
+  mov r13 r9
   mov rbx rcx
   mov rdi rdx
   mov r12 r8
@@ -7774,8 +7818,8 @@ label source-compare-next
   test r12
   je source-equal
   mov rcx rbx
-  imm r8 0
-  call source-slice
+  mov r9 r13
+  call input-slice
   test rax
   je source-compared
   cmp rdx r12
@@ -8255,7 +8299,7 @@ label sparse-1
 label R_L4
 end 1
 
-# On an ELF link the typed core passes offsets, never writable pointers.
+# The typed core passes offsets, never writable pointers.
 # The worker exchange remains a single independently measured region.
 # Paged growth keeps the original template window and returns its base.
 # Only the extent is rounded up. Unwritten gaps need no physical pages.
@@ -8312,7 +8356,7 @@ label code-found
 end 1
 
 # RCX = offset, RDX = local bytes, R8 = count.
-# R9 = read (0), write (1) or fill with the x86 NOP byte (2).
+# R9 = read (0), write (1) or fill (2) with the low byte of RDX.
 frame code-bytes 0 5 rbx rsi rdi r12 r13
   ld rax r14 8524152
   cmp rcx rax
@@ -8355,7 +8399,6 @@ label code-copy
   add rsi r13
   jmp code-advance
 label code-padding
-  imm rdx 144
   call win:fill
 label code-advance
   add rbx r13
@@ -8400,12 +8443,23 @@ frame code-reference 1 0
   call code-bytes
 end 1
 
-# A sealed ELF is runtime prefix, measured code, alignment padding,
-# then read-only words. Return a single span from this logical view.
+# Final tables have their own pages. PE uses the code prefix for
+# its headers and does not allocate a separate linker workspace.
+frame table-slice 0 0
+  imm rdx 0
+  imm r8 1
+  imm r9 0
+  lea r10 r14 8524720
+  call byte-slice
+end 1
+
+# ELF has a separate runtime prefix. PE keeps the image headers,
+# code, unwind records and relocation section in the same byte tree.
+# Both finish with read-only tables. Return a span in file order.
 frame image-slice 0 1 rbx
   ld rbx r14 8524368
   test rbx
-  je image-suffix
+  je image-auxiliary
   ld rax r14 8524352
   cmp rcx rax
   jb image-prefix
@@ -8431,6 +8485,9 @@ label image-cut
   mov rdx rbx
   jmp image-valid
 label image-suffix
+  call table-slice
+  jmp image-valid
+label image-auxiliary
   call artifact-slice
 label image-valid
 end 1
@@ -8456,9 +8513,6 @@ label code-ordinary
   ld rax r14 8523664
   test rax
   jne flat-code
-  ld rax r14 8520056
-  test rax
-  je flat-code
   ld rax r14 8524240
   cmpi rax 1
   ja flat-code
@@ -8637,13 +8691,13 @@ label table-next
   jae table-pad
   cmp r13 r15
   jb table-available
-  # A table starts on a page boundary. Refresh the physical cursor
+  # Tables start on a word boundary. Refresh the physical cursor
   # only when the preceding span has no complete word left.
   mov rcx r13
   muli rcx 8
   ld rax r14 8524376
   add rcx rax
-  call artifact-slice
+  call table-slice
   test rax
   je table-failed
   mov rdi rax
@@ -10221,6 +10275,7 @@ label body-has-space
   cmpi r8 31
   ja R_L19
   mov rcx rdx
+  imm rdx 144
   imm r9 2
   call code-bytes
   test rax
@@ -10427,8 +10482,11 @@ label seal-extent
   ld rax r14 8520152
   cmp rax r11
   ja R_L24
-  # Once sealing starts the private immutable template is read
-  # from layout. The entire original inline payload is then available.
+  # A paged image retains its original direct capacity. Only a flat
+  # image can reclaim the contiguous template bytes during sealing.
+  ld rax r14 8524336
+  test rax
+  jne seal-grow
   lea rax r14 64
   ld r11 r14 8524144
   cmp rax r11
@@ -10447,6 +10505,7 @@ label seal-grow
   sub r8 rcx
   cmpi r8 511
   ja R_L24
+  imm rdx 144
   imm r9 2
   call code-bytes
   test rax
@@ -10468,29 +10527,36 @@ label seal-grow
   subi rax 512
   st32 rax r13 532
   st32 r12 r13 612
-  mov rcx r13
-  add rcx rbx
+  # File-relative section offsets remain valid across page boundaries.
+  mov rcx rbx
   lea rdx rdi 25600
   ld32 r8 rdi 448
   ld32 rax rdi 488
   add r8 rax
-  call win:copy
+  imm r9 1
+  call code-bytes
+  test rax
+  jne R_L24
   ld32 rcx r13 492
-  add rcx r13
   ld32 rax rdi 488
   add rcx rax
   mov r8 rsi
   sub r8 rax
   imm rdx 0
-  call win:fill
+  imm r9 2
+  call code-bytes
+  test rax
+  jne R_L24
   ld32 rcx r13 532
-  add rcx r13
   ld32 rdx rdi 532
   subi rdx 4195328
   add rdx rdi
   addi rdx 25600
   imm r8 512
-  call win:copy
+  imm r9 1
+  call code-bytes
+  test rax
+  jne R_L24
   mov rax r12
   sub rax rbx
   ld r11 r14 8520152
@@ -10543,25 +10609,37 @@ label imports-ready
   cmpi rsi 65536
   ja R_L24
   ld32 rcx r13 492
-  add rcx r13
   ld32 rax r13 292
   add rcx rax
   mov rax rsi
   muli rax 12
   sub rcx rax
-  ld32 r11 rcx 8
-  lea r10 r14 26324800
-label compact-unwind
-  ld32 rax r10 0
-  st32 rax rcx 0
-  ld32 rax r10 4
-  st32 rax rcx 4
-  st32 r11 rcx 8
-  addi r10 8
-  addi rcx 12
-  subi rsi 1
-  jne compact-unwind
+  mov rdx rsi
+  call compact-unwind
+  test rax
+  jne R_L24
 label directory-ready
+  test rdi
+  je directory-sealed
+  ld rax r14 8524336
+  test rax
+  jne directory-paged
+  # A short text section may be followed by a large table. The PE
+  # raw-size check above already validated the combined extent.
+  ld rax r14 8520152
+  add rax r12
+  ld r11 r14 8524152
+  cmp rax r11
+  jbe directory-sealed
+label directory-paged
+  # PE is already at its final file origin. Preserve the sealed
+  # offsets for later patches and append the table as a separate span.
+  imm rax 0
+  st rax r14 8524352
+  st rax r14 8524360
+  st r12 r14 8524368
+  st r12 r14 8524376
+label directory-sealed
   st r13 r14 56
   st r12 r14 16
   # State at +8 is zero on open, an exclusive body limit during
@@ -10574,6 +10652,35 @@ label R_L24
   imm rax -1
   st rax r14 48
 label R_L25
+end 1
+
+# RCX = first application unwind record, RDX = checked entry count.
+# The template supplies the shared unwind RVA. Each RUNTIME_FUNCTION
+# holds two measured DWORDs followed by that same RVA.
+frame compact-unwind 2 3 rbx rdi rsi
+  mov rbx rcx
+  mov rsi rdx
+  addi rcx 8
+  call code-fetch
+  test rax
+  jl compact-end
+  st32 rax rsp 40
+  lea rdi r14 26324800
+label compact-next
+  ld rax rdi 0
+  st rax rsp 32
+  mov rcx rbx
+  lea rdx rsp 32
+  imm r8 12
+  imm r9 1
+  call code-bytes
+  test rax
+  jne compact-end
+  addi rdi 8
+  addi rbx 12
+  subi rsi 1
+  jne compact-next
+label compact-end
 end 1
 
 frame fn:pc 0 0
@@ -12140,6 +12247,57 @@ label numbered-missing
 label numbered-found
   sub rdx rcx
 label numbered-done
+end 1
+
+# Compare a reopened executable against the same spans used to write it.
+# Reuse the source prefix only after the compilation has completed.
+frame win:check-image 0 6 rbx rdi rsi r12 r13 r15
+  mov rdi rcx
+  mov rsi rdx
+  imm rbx 0
+  ld r12 r14 8520136
+label check-image-next
+  mov rcx rbx
+  call image-slice
+  test rax
+  je check-image-error
+  mov r13 rax
+  mov r15 rsi
+  sub r15 rbx
+  cmp r15 rdx
+  jbe check-image-bounded
+  mov r15 rdx
+label check-image-bounded
+  ld rax r14 8520144
+  cmp r15 rax
+  jbe check-image-read
+  mov r15 rax
+label check-image-read
+  test r15
+  je check-image-error
+  mov rcx rdi
+  mov rdx r12
+  mov r8 r15
+  call read-exact
+  test rax
+  je check-image-error
+  mov rcx r12
+  mov rdx r13
+  mov r8 r15
+  call win:different
+  test rax
+  jne check-image-different
+  add rbx r15
+  cmp rbx rsi
+  jb check-image-next
+  imm rax 1
+  jmp check-image-end
+label check-image-different
+  imm rax 0
+  jmp check-image-end
+label check-image-error
+  imm rax -1
+label check-image-end
 end 1
 
 # Shared Win32 services. The compiler assembles this suffix directly.

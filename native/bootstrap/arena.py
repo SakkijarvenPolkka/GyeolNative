@@ -189,7 +189,7 @@ def layout(text):
                         (565,'SPEC_VALUES'),
                         (571,'SPEC_COUNT DETAIL_CURSOR'),
                         (573,'CODE_ROOT CODE_DIRECT CODE_ZERO SEGMENT_START SEGMENT_INPUT SEGMENT_BYTES SEGMENT_END'),
-                        (580,'MANIFEST_BASE MANIFEST_BYTES H_SYMBOL_COUNT'),
+                        (580,'MANIFEST_ROOT MANIFEST_BYTES H_SYMBOL_COUNT'),
                         (583,'IC_PATH IC_COMMAND IC_PHASE IC_ROLE IC_FROM IC_LENGTH IC_WORD'),
                         (590,'IC_OLD IC_OLD_BYTES IC_EXE IC_EXE_BYTES IC_ARGS IC_ARGS_BYTES '
                              'IC_MANIFEST IC_MANIFEST_BYTES IC_INPUT IC_INPUT_BYTES '
@@ -303,6 +303,7 @@ def host_buffers(state,text):
     source=frame('byte-slice')
     offsets=[int(v) for v in re.findall(r'^  shr rcx (\d+)$',source,re.M)]
     if (offsets != [48,33,18] or source.split('label byte-absent')[0].count('  call sparse-page')!=4 or
+        '  lea r10 r14 '+str(8519744+8*state.C_MANIFEST_ROOT)+'\n' not in frame('manifest-slice') or
         '  lea r10 r14 '+str(8519744+8*state.C_SOURCE_ROOT)+'\n' not in frame('source-slice') or
         '  lea r10 r14 '+str(8519744+8*state.C_ARTIFACT_ROOT)+'\n' not in frame('artifact-slice') or
         '  lea r10 r14 '+str(8519744+8*state.C_CODE_ROOT)+'\n' not in frame('code-slice') or
@@ -312,9 +313,9 @@ def host_buffers(state,text):
         '  call source-slice' not in frame('fn:peek') or
         '  call source-emit' not in frame('ic:writer')):
         raise ValueError('invalid paged source addressing')
-    for name in ('code-grow','code-slice','code-bytes','code-store','code-fetch','code-reference','image-slice',
+    for name in ('code-grow','code-slice','code-bytes','code-store','code-fetch','code-reference','compact-unwind','table-slice','image-slice',
                  'byte-slice','artifact-slice','artifact-view','artifact-word','artifact-transfer',
-                 'source-fill','source-slice','source-bom','source-emit','source-compare','fn:peek'):
+                 'manifest-path','manifest-slice','input-slice','source-fill','source-slice','source-bom','source-emit','source-compare','fn:peek'):
         frames.append(frame(name).replace('win:fill','host:fill').replace('os:memset','host:fill').replace('win:copy','host:copy').replace('os:memcpy','host:copy'))
     # The bootstrap manifests contain independently assembled hosts.
     # Shared snapshot views, publication order and range checks must agree.
@@ -332,10 +333,12 @@ def host_buffers(state,text):
             raise ValueError('unsafe snapshot read failure path')
     for name,keys in [('ic:prepare','INPUT INPUT_BYTES PATH OLD'),
                       ('ic:publish','PHASE PHASE OUTPUT OUTPUT_BYTES PHASE PHASE PHASE PATH NEW NEW_BYTES REPLACE PHASE'),
-                      ('ic:manifest','PATH MANIFEST MANIFEST_BYTES'),
-                      ('ic:writer','EXE ARGS ARGS_BYTES MANIFEST MANIFEST_BYTES INPUT INPUT_BYTES OUTPUT OUTPUT_BYTES'),
+                      ('ic:manifest','MANIFEST MANIFEST_BYTES'),
+                      ('ic:writer','EXE ARGS ARGS_BYTES MANIFEST_BYTES INPUT_BYTES OUTPUT OUTPUT_BYTES'),
                       ('ic:scan-key','EXE'),('ic:load','OLD'),('ic:compiler','EXE')]:
         slots=[8519744+8*getattr(state,'C_IC_'+key) for key in keys.split()]
+        if name=='ic:manifest':
+            slots[:0]=[8519744+8*cell for cell in (state.C_SOURCE_ROOT,state.C_MANIFEST_ROOT,state.C_MANIFEST_BYTES)]
         found=[int(x) for x in re.findall(r'^  (?:ld|st|lea) \w+ r14 (\d+)$',frame(name),re.M)
                if int(x)>=8519744]
         if found!=slots: raise ValueError('snapshot state references in '+name)

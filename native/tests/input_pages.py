@@ -16,6 +16,62 @@ from variants import cc, copy_compiler, host, invoke, suffix
 BOM = b'\xef\xbb\xbf'
 
 
+def manifest_pages(work, compiler, expected, width):
+    """A path, a CRLF and an un-terminated last name cross distinct windows."""
+    listing = work/'platform/sources.txt'
+    original = listing.read_bytes()
+    contents = bytearray(original.rstrip(b'\r\n')+b'\n')
+    cache = work/'paths.gic'
+    dest = work/('rebuilt'+suffix)
+    # Empty units leave the compiler code unchanged. The manifest is
+    # part of the key, so an equal-length path change must still miss.
+    def name(length):
+        row = 'src/' + 'm'*(length-7) + '.gy'
+        (work/row).touch()
+        return row.encode()
+
+    def align(position):
+        line = name(96)+b'\n'
+        n, tail = divmod(position-len(contents), len(line))
+        contents.extend(line*(n-1))
+        contents.extend(name(len(line)+tail-1)+b'\n')
+        assert len(contents) == position
+
+    align(width-6)
+    split = name(24)
+    contents.extend(split+b'\n')
+    align(2*width-1-len(split))
+    contents.extend(split+b'\r\n')
+    assert contents[2*width-1:2*width+1] == b'\r\n'
+    contents.extend(split)
+    replacement = split.replace(b'm', b'n')
+    (work/replacement.decode()).touch()
+
+    def rebuild(state):
+        args = [compiler,'rebuild','-o',dest.name,'--incremental',cache.name]
+        data = json.loads(invoke(args, work, timeout=240).stdout)
+        assert data['incremental']['cache'] == state, data
+        assert dest.read_bytes() == expected
+        dest.unlink()
+
+    try:
+        listing.write_bytes(contents)
+        rebuild('written')
+        rebuild('hit')
+        contents[-len(split):] = replacement
+        listing.write_bytes(contents)
+        rebuild('written')
+        old = sha256(cache.read_bytes()).digest()
+        contents[width] = ord('/')
+        listing.write_bytes(contents)
+        bad = [compiler,'rebuild','-o',dest.name,'--incremental',cache.name]
+        failure = json.loads(invoke(bad,work,1).stdout)
+        assert failure['code'] == 'S507' and not dest.exists(), failure
+        assert sha256(cache.read_bytes()).digest() == old
+    finally:
+        listing.write_bytes(original)
+
+
 def check(work, seed):
     rng = Random(seed)
     copy_compiler(work)
@@ -54,7 +110,8 @@ def check(work, seed):
     cache = work/'cache.gic'
     out = work/('run'+suffix)
     files = [left.name, right.name]
-    counts = dict(self=1, diagnostics=0, inspection=0, executions=0, hits=0, changed=0)
+    manifest_pages(work, probe, replay.read_bytes(), width)
+    counts = dict(self=1, manifest=4, diagnostics=0, inspection=0, executions=0, hits=0, changed=0)
 
     def compile(tool, value, cached=None, parallel=False):
         parallel = ['--jobs','3'] if parallel else []

@@ -333,6 +333,68 @@ def trial(compiler, folder, expect_contiguous):
     return dict(report, edit=stats, passed=len(checks))
 
 
+def pe_trial(compiler, folder):
+    """Publish PE with code, .pdata and .reloc beyond the loader quota."""
+    cap = address_limit(compiler, folder)
+    probe = gap_compiler(compiler, folder, cap+PAGE)
+    # The worker exchange still has a flat code store. Route this
+    # otherwise identical, isolated build through that allocator.
+    host = folder/'host/linux.gya'
+    code = host.read_text('ascii')
+    assert code.count('  call code-grow\n') == 1
+    host.write_text(code.replace('  call code-grow\n','  jmp flat-code\n'),'ascii')
+    flat = folder/'flat'
+    invoke([compiler,'rebuild','-o',flat],folder,timeout=180)
+    src, out, cache = [folder/name for name in ('unit.gy', 'out.exe', 'state.gic')]
+    src.write_bytes(program(PAGE//8))
+    target = ['build', src, '-o', out, '--target', 'windows-x64']
+    invoke([flat,*target],folder)
+    expected = digest(out)
+    size = out.stat().st_size
+    assert size > cap
+    out.unlink()
+    import resource
+    def restricted(tool,extra=()):
+        def apply_limit():
+            resource.setrlimit(resource.RLIMIT_AS, (cap,cap))
+        p = subprocess.run([tool,*target,*extra],cwd=folder,env={'PATH':''},
+                           capture_output=True,timeout=100,preexec_fn=apply_limit)
+        assert p.returncode in (0,1) and not p.stderr, p
+        result = json.loads(p.stdout)
+        assert result['ok'] == (p.returncode == 0), p
+        return result
+
+    failure = restricted(flat)
+    assert failure.get('code') == 'S501' and not out.exists(), failure
+    fresh = restricted(probe)
+    assert fresh['ok'] and out.stat().st_size == size and digest(out) == expected, fresh
+    # Read offsets from the PE header itself and check real section bytes.
+    with out.open('rb') as f:
+        head = f.read(PAGE)
+        pe, = struct.unpack_from('<I',head,60)
+        assert head[pe:pe+4] == b'PE\x00\x00'
+        machine,count,width = struct.unpack_from('<HH12xH',head,pe+4)
+        assert machine == 0x8664
+        sections = {}
+        for i in range(count):
+            at = pe+24+width+40*i
+            name, length, off = struct.unpack_from('<8s8xII',head,at)
+            if length:
+                assert 0 < off <= size-length
+                sections[name.rstrip(b'\0').decode()] = (off,length)
+        for label in ('.pdata','.reloc'):
+            pos, length = sections[label]
+            assert pos > cap, sections
+            f.seek(pos)
+            assert any(f.read(length)), label
+    out.unlink()
+    for mode in ('written','hit'):
+        stats = restricted(probe,['--incremental',cache])
+        assert stats['incremental']['cache'] == mode and digest(out)==expected,stats
+        out.unlink()
+    return dict(quota=cap,bytes=size,sections=sections,sha256=expected,passed=6)
+
+
 def wide_text(compiler, folder, bits):
     """Place actual checked code beyond 32-bit raw offsets on a sparse filesystem."""
     cap = address_limit(compiler,folder)
@@ -374,6 +436,8 @@ if __name__ == '__main__':
     parser.add_argument('--compiler', type=Path, default=cc)
     parser.add_argument('--work', type=Path, default=root/'build')
     parser.add_argument('--expect-contiguous', action='store_true')
+    parser.add_argument('--pe', action='store_true',
+                        help='also compare paged PE output with a flat compiler under an address quota')
     parser.add_argument('--wide-text', action='store_true',
                         help='also place a real ELF text body beyond 4 GiB on a sparse filesystem')
     args = parser.parse_args()
@@ -383,6 +447,10 @@ if __name__ == '__main__':
         with TemporaryDirectory(prefix='ic-producer-', dir=args.work.resolve()) as tmp:
             result['producer'] = producer_trial(args.compiler.resolve(), Path(tmp))
             result['passed'] += result['producer']['passed']
+    if args.pe:
+        with TemporaryDirectory(prefix='ic-pe-', dir=args.work.resolve()) as tmp:
+            result['pe'] = pe_trial(args.compiler.resolve(), Path(tmp))
+            result['passed'] += result['pe']['passed']
     if args.wide_text:
         with TemporaryDirectory(prefix='ic-wide-', dir=args.work.resolve()) as tmp:
             result['wideText'] = wide_text(args.compiler.resolve(),Path(tmp),32)
