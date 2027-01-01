@@ -107,6 +107,8 @@ const OBJ_DECL_EFFECTS = 23;
 // Scalar-only fact measured during the accepted physical decode.
 const OBJ_LITERAL_COUNT = 24;
 const OBJ_BR_SITE = 25;
+// A zero-initialized row never establishes the operand domain of a leaf.
+const OBJ_DIRECT_OPS = 26;
 // Logical element size for generated slice kernels only. The proof
 // decodes its stride again from the final function.
 const OBJ_ELEMENT = 27;
@@ -425,10 +427,10 @@ fn obj_physical(id:i64,row:i64,metrics:i64)->i64 {
     if get(row+SP_STYLE) == SP_RESULT {
         _ = image_text(TXT_IMMEDIATE_LOADS);
         _ = obj_num(get(row+OBJ_LITERAL_COUNT));
-        // The register-only decoder admits no memory operand or data
-        // relocation. Buffer metrics deliberately make no such claim.
+        let data:i64 = sc_data_bytes(row,get(metrics+1));
+        if data < 0 { return obj_abort(); }
         _ = image_text(TXT_RODATA_BYTES);
-        _ = obj_num(0);
+        _ = obj_num(data);
     }
     _ = image_text(TXT_BRANCHLESS);
     return obj_boolean(get(metrics+3) == 0);

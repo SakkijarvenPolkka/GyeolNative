@@ -87,7 +87,11 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
     if scalar && resource_requested(row,CONTRACT_LITERALS) {
         allowance = get(resource_cell(id,CONTRACT_LITERALS));
     }
-    if scalar { _ = sc_reset(id); }
+    var direct:i64 = 0;
+    if scalar {
+        _ = put(row+OBJ_DIRECT_OPS,0);
+        _ = sc_reset(id);
+    }
     var live:i64 = (1 << info.arity)-1;
     var carry:bool = false;
     var eax:bool = false;
@@ -107,15 +111,25 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
             }
             let sel:Decoded = bd_read(count);
             let select:bool = sel.kind == MD_WIDE+MD_CMOVL || sel.kind == MD_WIDE+MD_CMOVG;
-            if compare != select || sel.dst != v.dst || sel.src != v.src ||
-               !sc_accept(sel,bd_at(count),arithmetic) { return leaf_reject(id,bd_at(count),count); }
-            // The accepted scalar grammar is register-only. Any instruction
-            // with a memory operand fails the decoder. Count the final
-            // immediate loads, including repeated values and dead writes.
-            if op == MD_WIDE+MD_IMM {
+            if compare != select || sel.dst != v.dst || sel.src != v.src {
+                return leaf_reject(id,bd_at(count),count);
+            }
+            let source:i64 = sc_accept(sel,bd_at(count),arithmetic);
+            if source == SC_LITERAL_SOURCE {
                 if literals == allowance { excess = at; }
                 literals = literals+1;
+            } else {
+                if source != SC_REGISTER_SOURCE && source != SC_PAIR_SOURCE {
+                    return leaf_reject(id,bd_at(count),count);
+                }
             }
+            // Selection consumes the very same pair as the preceding CMP.
+            // Charge both physical instructions before any DAG sharing.
+            if compare {
+                if source != SC_PAIR_SOURCE { return leaf_reject(id,at,count-1); }
+                direct = direct+1;
+            }
+            direct = direct+1;
             eax = get(sc_slot(0)) >= 0;
         } else {
             if info.result == 1 {
@@ -138,7 +152,8 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
         count = count+1;
     }
     if info.result == 1 && !eax { return leaf_undefined(id,bd_at(stop),count); }
-    let fact:LeafProof = LeafProof(end-first,count+1,0,0,0,0,0,vectors);
+    // md_decode returns the actual edge count before normalization.
+    let fact:LeafProof = LeafProof(end-first,count+1,0,decoded,0,0,0,vectors);
     var mask:i64 = 0;
     if contract != 0 {
         if !meets_limits(current_limits(),fact) {
@@ -146,6 +161,17 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
         }
         mask = get(C_CONTRACT_FLAGS);
         if scalar && (mask & resource_mask()) != 0 {
+            // The final RET was checked above. Do not publish an incomplete
+            // census or reuse an arithmetic proof before checking resources.
+            _ = put(row+OBJ_DIRECT_OPS,direct+1);
+            let data:i64 = sc_data_bytes(row,fact.ops);
+            if data < 0 { return leaf_reject(id,bd_at(stop),stop); }
+            if resource_requested(row,CONTRACT_RODATA) && data > get(resource_cell(id,CONTRACT_RODATA)) {
+                return leaf_reject(id,bd_at(stop),stop);
+            }
+            if requires_branchless(id) && fact.branches != 0 {
+                return budget_reject(id,contract,CONTRACT_BRANCHLESS,16,get(row+OBJ_BR_SITE),fact.branches,0);
+            }
             if literals > allowance {
                 return budget_reject(id,contract,CONTRACT_LITERALS,15,excess,literals,allowance);
             }

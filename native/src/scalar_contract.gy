@@ -513,31 +513,50 @@ fn sc_reg_allowed(r:i64)->bool {
     let axis:i64 = sc_input_axis(r);
     return axis >= 0 && axis < sv_input_slots();
 }
-fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
-    if !sc_reg_allowed(v.dst) { return false; }
+// The accepted input classes describe actual machine operands. Record
+// every definition, even if a later instruction kills the destination.
+// Only the register decoder can produce wide immediates and RR forms.
+const SC_LITERAL_SOURCE = 1;
+const SC_REGISTER_SOURCE = 2;
+const SC_PAIR_SOURCE = 3;
+
+fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->i64 {
+    if !sc_reg_allowed(v.dst) { return -1; }
     var value:i64 = 0;
     var origin:i64 = at;
+    var source:i64 = SC_LITERAL_SOURCE;
     if v.kind == MD_WIDE+MD_IMM {
         if arithmetic { value = sc_literal(v.imm); }
     } else {
-        if !sc_reg_allowed(v.src) { return false; }
+        if !sc_reg_allowed(v.src) { return -1; }
         let rhs:i64 = get(sc_slot(v.src));
-        if rhs < 0 { return false; }
+        if rhs < 0 { return -1; }
         if v.kind == MD_WIDE+MD_MOV {
+            source = SC_REGISTER_SOURCE;
             value = rhs;
             let prior:i64 = get(sc_slot(v.src)+1);
             if prior >= 0 { origin = prior; }
         } else {
-            if (v.kind < MD_WIDE+MD_ADD || v.kind > MD_WIDE+MD_XOR) &&
-               v.kind != MD_WIDE+MD_CMOVL && v.kind != MD_WIDE+MD_CMOVG { return false; }
+            let op:i64 = v.kind-MD_WIDE;
+            if op != MD_ADD && op != MD_SUB && op != MD_MUL && op != MD_AND &&
+               op != MD_OR && op != MD_XOR && op != MD_CMOVL && op != MD_CMOVG { return -1; }
             let lhs:i64 = get(sc_slot(v.dst));
-            if lhs < 0 { return false; }
+            if lhs < 0 { return -1; }
+            source = SC_PAIR_SOURCE;
             if arithmetic { value = sv_make(v.kind,lhs,rhs); }
         }
     }
     _ = put(sc_slot(v.dst),value);
     _ = put(sc_slot(v.dst)+1,origin);
-    return true;
+    return source;
+}
+
+// Immediate bytes are in the instruction. Register-only operands
+// reference no external storage. A gap is unknown, even for a zero
+// limit. Any future data operand needs interval and relocation analysis.
+fn sc_data_bytes(row:i64,ops:i64)->i64 {
+    if ops < 1 || get(row+OBJ_DIRECT_OPS) != ops { return -1; }
+    return 0;
 }
 fn sc_verify(row:i64,at:i64)->i64 {
     let cases:i64 = get(row+SP_ELEMENT);
