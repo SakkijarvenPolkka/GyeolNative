@@ -580,7 +580,7 @@ fn diff(x:i64,y:i64)->i64{return x-y;}
     swap=bytes.maketrans(b'67',b'76')
     for label,sites in [
         ('emit',(args,)),
-        ('both',(b'put(sc_slot(7),sv_node(0))',b'put(sc_slot(6),sv_node(1))'))]:
+        ('both',(b'if reg == 7 { return 0; } // RDI',b'if reg == 6 { return 1; } // RSI'))]:
         for site in sites:
             check(text.count(site)==1,site)
             text=text.replace(site,reversed_args if label=='emit' else site.translate(swap))
