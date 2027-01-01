@@ -1,6 +1,6 @@
 # Offline checks of linked scalar arithmetic
 
-A verifier built from [verify_scalar.gy](../verify_scalar.gy) can now match an ordinary hosted program against a fresh trusted build, the native symbol map and the same module's checked scalar object. The existing [v1](scalar-proof-v1.md) and [v2](scalar-proof-v2.md) manifests remain optional. This mode is an extension of arithmetic replay. The [observation checker](scalar-io.md) handles a different kind of evidence.
+A verifier built from [verify_scalar.gy](../verify_scalar.gy) can now match an ordinary hosted program against a fresh trusted build, the native symbol map and the same module's checked scalar object. The existing [v1](scalar-proof-v1.md) and [v2](scalar-proof-v2.md) manifests remain optional for exhaustive and polynomial modules. For [symbolic arithmetic](scalar-symbolic.md), provide the raw proof without a v1 or v2 manifest. This mode is an extension of arithmetic replay. The [observation checker](scalar-io.md) handles a different kind of evidence.
 
 ## Replay from source
 
