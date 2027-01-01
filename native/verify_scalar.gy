@@ -320,10 +320,10 @@ fn shape(doc:vec[Json], index:i64, size:i64)->unit {
     }
 }
 
-// Reserve the original three slots for arities 1..3 so the previous
-// node limit and the polynomial grid are unchanged. Exhaustive four-axis
-// proofs use one additional input slot in the same bounded node space.
-fn input_slots(arity:i64)->i64 { return max(POLYNOMIAL_INPUTS,arity); }
+// V1 reserved this much DAG space even for unary functions. Preserve
+// its node budget independently of the proof method and active axes.
+const LEGACY_PREFIX = 3;
+fn input_slots(arity:i64)->i64 { return max(LEGACY_PREFIX,arity); }
 // A small literal n uses the reference -1-n. Every wide literal consumes
 // a slot. Equality of two reference operations never implies equality to
 // the expression recovered from the inline bytes.
@@ -399,7 +399,9 @@ fn expression(s:str, start:i64, arity:i64, depth:i64,
         p=p+1;
     }
     let name=str_slice(s,start,p);
-    if name=="x0" || name=="x1" || name=="x2" || (arity==4 && name=="x3") {
+    // Retain v1 diagnostics for an undeclared input in its reserved prefix.
+    if byte_len(name)==2 && codepoint_at(name,0)=='x' && digit(codepoint_at(name,1)) &&
+       codepoint_at(name,1)-'0'<input_slots(arity) {
         let axis=codepoint_at(name,1)-'0';
         if axis>=arity { pos_error("invalid_formula","Undeclared input.",start); }
         record(terms,-1-axis,0);
@@ -451,9 +453,13 @@ fn read_word(code:[]u8, p:i64, width:i64)->i64 {
     if width==4 { return (result << 32) >> 32; }
     return result;
 }
+// Physical input order for the standalone x64 leaf. The encoded object
+// wrapper and the compiler's choice of registers are not trusted here.
+const LEAF_ARGS = [7,6,2,1];
 fn register(r:i64, arity:i64)->bool {
-    if r==1 { return arity==4; }
-    return r==0 || r==2 || r==6 || r==7 || r==8 || r==9;
+    if r==0 || r==8 || r==9 { return true; }
+    for i in 0..input_slots(arity) { if r==LEAF_ARGS[i] { return true; } }
+    return false;
 }
 fn encoding(code:[]u8, start:i64)->Encoding {
     if start+3>array_len(code) { leaf_error(start,"Incomplete arithmetic encoding."); }
@@ -501,10 +507,8 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->Decoded {
     var count=0;
     var loads=0;
     var regs=[UNDEFINED;10];
-    regs[7]=0;
-    if arity>=2 { regs[6]=1; }
-    if arity>=3 { regs[2]=2; }
-    if arity==4 { regs[1]=3; }
+    if input_slots(arity)>array_len(LEAF_ARGS) { leaf_error(0,"Unknown argument register."); }
+    for i in 0..arity { regs[LEAF_ARGS[i]]=i; }
     var p=0;
     while p<array_len(code) {
         count=count+1;
@@ -600,7 +604,7 @@ fn implementation(op:i64, a:i64, b:i64)->i64 {
 }
 struct Axis { low:i64, high:i64 }
 struct Step { dest:i64, op:i64, left:i64, right:i64 }
-struct Bound { low:i64, high:i64, d0:i64, d1:i64, d2:i64 }
+struct Bound { low:i64, high:i64 }
 fn schedule(nodes:mut vec[Node], slots:i64, ref:i64, body:i64, plan:mut vec[Step])->unit {
     if ref>=slots { nodes[ref].live=true; }
     if body>=slots { nodes[body].live=true; }
@@ -621,7 +625,7 @@ fn schedule(nodes:mut vec[Node], slots:i64, ref:i64, body:i64, plan:mut vec[Step
     }
 }
 fn bound_at(bounds:vec[Bound], id:i64)->Bound {
-    if id<0 { return Bound(-1-id,-1-id,0,0,0); }
+    if id<0 { return Bound(-1-id,-1-id); }
     return bounds[id];
 }
 fn degree(op:i64, a:i64, b:i64)->i64 {
@@ -649,48 +653,68 @@ fn combine(op:i64, a:Bound, b:Bound, where:str)->Bound {
     } else if op!=WORD_ADD && op!=WORD_SUB && op!=WORD_MUL {
         refuse("spec_path","Polynomial claims allow only add, sub and mul.",where);
     }
-    return Bound(lo,hi,degree(op,a.d0,b.d0),degree(op,a.d1,b.d1),degree(op,a.d2,b.d2));
+    return Bound(lo,hi);
 }
-fn polynomial(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64, where:str)->[i64;3] {
+// Bounds are per node. Compute polynomial degree independently for each
+// declared variable, reusing one column of scratch across all axes.
+fn degree_of(degrees:vec[i64], node:i64)->i64 {
+    if node<0 { return 0; }
+    return degrees[node];
+}
+fn polynomial(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64,
+              where:str, grid:mut vec[i64])->unit {
+    let arity=vec_len(ranges);
+    let slots=input_slots(arity);
     vec bounds:Bound;
-    for i in 0..3 {
-        var lo=0; var hi=0;
-        if i<vec_len(ranges) { lo=ranges[i].low; hi=ranges[i].high; }
-        var d=[0;3];
-        d[i]=1;
-        vec_push(bounds,Bound(lo,hi,d[0],d[1],d[2]));
+    for i in 0..slots {
+        if i<arity { vec_push(bounds,Bound(ranges[i].low,ranges[i].high)); }
+        else { vec_push(bounds,Bound(0,0)); }
     }
-    for i in 3..vec_len(nodes) {
+    for i in slots..vec_len(nodes) {
         let node=nodes[i];
-        if node.op==0 { vec_push(bounds,Bound(node.value,node.value,0,0,0)); }
+        if node.op==0 { vec_push(bounds,Bound(node.value,node.value)); }
         else {
             let a=bound_at(bounds,node.left);
             let b=bound_at(bounds,node.right);
             vec_push(bounds,combine(node.op,a,b,where));
         }
     }
-    let x=bound_at(bounds,ref);
-    let y=bound_at(bounds,body);
-    // Consecutive agreement through degree d determines the remaining
-    // values by finite differences in Z/(2^64), separately on each axis.
-    return [max(x.d0,y.d0)+1,max(x.d1,y.d1)+1,max(x.d2,y.d2)+1];
+    vec degrees:i64;
+    for i in 0..vec_len(nodes) { vec_push(degrees,0); }
+    // For each axis d+1 consecutive points suffice over Z/(2^64).
+    // Later coverage clips to the complete interval when it is shorter.
+    for axis in 0..arity {
+        degrees[axis]=1;
+        for i in slots..vec_len(nodes) {
+            let node=nodes[i];
+            if node.op!=0 {
+                let a=degree_of(degrees,node.left);
+                let b=degree_of(degrees,node.right);
+                degrees[i]=degree(node.op,a,b);
+            }
+        }
+        let width=max(degree_of(degrees,ref),degree_of(degrees,body))+1;
+        vec_push(grid,width);
+        degrees[axis]=0;
+    }
 }
-// Only the refusal diagnostic needs to print products larger than i64.
-// Nine base-10^9 digits hold every possible count through 2^256. Read
-// each unsigned width one byte at a time. Zero denotes a full 2^64 axis.
-fn count_text(widths:[i64;4])->str {
-    var parts=[0;9];
+// An unsigned i64 axis needs at most 20 decimal digits. The extra
+// high byte represents exactly 2^64 when the inclusive width wraps to 0.
+fn count_text(widths:vec[i64])->str {
+    let limbs=(20*vec_len(widths)+8)/9;
+    vec parts:i64;
+    vec prior:i64;
+    for i in 0..limbs { vec_push(parts,0); vec_push(prior,0); }
     parts[0]=1;
-    for axis in 0..4 {
-        let prior=parts;
-        parts=[0;9];
+    for axis in 0..vec_len(widths) {
+        for k in 0..limbs { prior[k]=parts[k]; parts[k]=0; }
         for i in 0..9 {
             var octet=0;
             if i==0 {
                 if widths[axis]==0 { octet=1; }
             } else { octet=(widths[axis] >>> (8*(8-i))) & 255; }
             var carry=0;
-            for j in 0..9 {
+            for j in 0..limbs {
                 let n=parts[j]*256+prior[j]*octet+carry;
                 parts[j]=n%1000000000;
                 carry=n/1000000000;
@@ -699,8 +723,8 @@ fn count_text(widths:[i64;4])->str {
     }
     builder result;
     var started=false;
-    for k in 0..9 {
-        let v=parts[8-k];
+    for k in 0..limbs {
+        let v=parts[limbs-1-k];
         if !started && v==0 { continue; }
         let part=int_text(v);
         if started { append(result,str_slice("000000000",byte_len(part),9)); }
@@ -710,28 +734,23 @@ fn count_text(widths:[i64;4])->str {
     return finish(result);
 }
 fn coverage(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64,
-            poly:bool, where:str)->[i64;4] {
-    var widths=[1;4];
-    if poly {
-        let grid=polynomial(nodes,ranges,ref,body,where);
-        for i in 0..3 { widths[i]=grid[i]; }
-    }
+            poly:bool, where:str, widths:mut vec[i64])->i64 {
+    if poly { polynomial(nodes,ranges,ref,body,where,widths); }
     for i in 0..vec_len(ranges) {
-        // The inclusive width is an unsigned bit pattern. Non-positive
-        // signed patterns represent widths of 2^63 through 2^64.
         let width=ranges[i].high-ranges[i].low+1;
-        if !poly || (width>0 && width<widths[i]) { widths[i]=width; }
+        if !poly { vec_push(widths,width); }
+        else if width>0 && width<widths[i] { widths[i]=width; }
     }
     var count=1;
-    for i in 0..4 {
+    for i in 0..vec_len(widths) {
         if widths[i]<=0 || widths[i]>CASE_LIMIT/count {
             over_limit("Coverage exceeds 65536 cases.",count_text(widths),CASE_LIMIT,where);
         }
         count=count*widths[i];
     }
-    return widths;
+    return count;
 }
-fn tuple_json(v:[i64;4], arity:i64)->str {
+fn tuple_json(v:vec[i64], arity:i64)->str {
     builder b;
     append(b,"[");
     for i in 0..arity {
@@ -741,11 +760,11 @@ fn tuple_json(v:[i64;4], arity:i64)->str {
     append(b,"]");
     return finish(b);
 }
-fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:[i64;4],
+fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:vec[i64],
           cases:i64, ref:i64, body:i64, where:str)->unit {
-    var values=[0;256];
+    vec values:i64;
     let arity=vec_len(ranges);
-    for i in input_slots(arity)..vec_len(nodes) { values[i]=nodes[i].value; }
+    for i in 0..vec_len(nodes) { vec_push(values,nodes[i].value); }
     for k in 0..cases {
         var q=k;
         for i in 0..arity {
@@ -760,7 +779,7 @@ fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:[i64;4],
             if step.right>=0 { b=values[step.right]; }
             if step.op>=ADD {
                 if !defined(step.op,a,b) {
-                    let inputs=tuple_json([values[0],values[1],values[2],values[3]],arity);
+                    let inputs=tuple_json(values,arity);
                     var message="Reference overflow.";
                     if (step.op==DIV || step.op==MOD) && b==0 { message="Zero divisor."; }
                     refuse("spec_domain",message,
@@ -777,7 +796,7 @@ fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:[i64;4],
         if ref>=0 { expected=values[ref]; }
         if body>=0 { actual=values[body]; }
         if expected!=actual {
-            let inputs=tuple_json([values[0],values[1],values[2],values[3]],arity);
+            let inputs=tuple_json(values,arity);
             refuse("spec_mismatch","The scalar results differ.",
                    str_join("",where,",\"inputs\":",inputs,",\"expected\":",int_text(expected),
                             ",\"actual\":",int_text(actual)));
@@ -1201,8 +1220,8 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     let body=decoded.value;
     schedule(nodes,slots,ref,body,plan);
     let poly=item.method=="polynomial";
-    let widths=coverage(nodes,ranges,ref,body,poly,where);
-    let cases=widths[0]*widths[1]*widths[2]*widths[3];
+    vec widths:i64;
+    let cases=coverage(nodes,ranges,ref,body,poly,where,widths);
     if cases!=item.cases {
         refuse("evidence_mismatch","Incorrect case count.",
                str_join("",where,",\"expected\":",int_text(cases)));
