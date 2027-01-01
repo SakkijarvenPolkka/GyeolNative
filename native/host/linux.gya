@@ -4099,6 +4099,7 @@ label @1017
   ld rcx r14 8521104
   imm r8 1
   call decimal
+  call write-declaration
   addr rcx @1033
   imm rdx 1
   imm r8 1
@@ -5354,6 +5355,7 @@ label @1325
   ld rcx r14 8521104
   imm r8 1
   call decimal
+  call write-declaration
   addr rcx @1341
   imm rdx 1
   imm r8 1
@@ -10308,6 +10310,24 @@ label callback-form
   call write
 label form-ready
 end 1
+# Serialize the signed binding as a string to preserve all i64 bits.
+frame write-declaration 0 0
+  ld rax r14 8523472
+  test rax
+  je declaration-done
+  addr rcx declaration-word
+  imm rdx 20
+  imm r8 1
+  call write
+  ld rcx r14 8523608
+  imm r8 1
+  call decimal
+  addr rcx end-declaration-word
+  imm rdx 1
+  imm r8 1
+  call write
+label declaration-done
+end 1
 frame write-parameters 0 0
   ld rax r14 8520864
   test rax
@@ -10768,6 +10788,8 @@ bytes @1028 ,"heapAllocations":
 bytes @1029 ,"calls":
 bytes @1030 ,"spills":
 bytes @1031 ,"simdInstructions":
+bytes declaration-word ,"declarationWord":"
+bytes end-declaration-word "
 bytes @1032 ,"checkedFields":
 bytes @1033 }
 bytes @1034 null

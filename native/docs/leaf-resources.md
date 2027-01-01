@@ -62,6 +62,18 @@ instruction count or maximum branch count. It requires the actual object
 for this extended profile. It checks the declared mask, values, decoded
 resources, byte interval and binding. Image mode additionally compares
 the trusted rebuilt program, symbols, mapped interval and arithmetic code.
+A trusted inspection of an extended profile includes the signed i64
+declaration binding in decimal string form as declarationWord. The verifier
+recomputes this word from the parsed declaration and compares it with
+both the object's link symbol and the map. A declaration change can leave
+executable bytes identical. The word is a consistency check, not a digital
+signature. Keep the matching map from the trusted fresh build.
+
+The physical profile is opt-in even with an explicit zero limit or false.
+An extended ordinary arithmetic leaf may use the same signed conditional
+selects as standalone exhaustive and symbolic claims. Explicit polynomial
+mode and legacy mixed declarations keep their existing restrictions.
+
 Other mixed contracts, machine-only arithmetic claims and v1/v2 companion
 projections of these new fields remain unsupported. The accepted format
 cannot authenticate the original source. Keep trusted inputs and exact

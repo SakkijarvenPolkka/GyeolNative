@@ -1,9 +1,9 @@
-// Offline replay of standalone scalar @spec proofs. No compiler services,
+// Offline replay of scalar @spec and supported resource bounds. No compiler services,
 // external libraries, unsafe operations or execution of supplied bytes.
 // Build with "gyeol build verify_scalar.gy -o build/gyeol-verify".
 // Run "build/gyeol-verify proof.json --object file.o" from the input
 // directory. A trusted v1 or v2 statement can also be supplied via --manifest.
-// Success covers only the listed arithmetic in its declared input domain.
+// Success covers only listed arithmetic and explicitly replayed leaf bounds.
 const I64_LOW = -9223372036854775808;
 const I64_HIGH = 9223372036854775807;
 const CASE_LIMIT = 65536;
@@ -1183,11 +1183,129 @@ fn word_hash(seed:i64, value:i64)->i64 {
 fn signature(abi:str, arity:i64)->str {
     return str_join("","gyeol_v1_",abi,str_slice("iiiii",0,arity+1),"_");
 }
-fn binding(prefix:str, name:str, ranges:vec[Axis], method:str,
-           terms:vec[Term], code:[]u8)->str {
-    let defaults=[512,65536,I64_HIGH,65536,0,0,0,0];
-    var h=FNV_OFFSET;
-    for i in 0..8 { h=word_hash(h,defaults[i]); }
+// Optional leaf evidence. No operation or value is imported from the
+// compiler. The wire mask determines which bounds were actually written.
+// A missing bound (-1) differs from an explicit zero or false.
+const DECLARATION = 3;
+const JUMPS = 8;
+const OPERATIONS = 256;
+const SPEC_ALONE = 512;
+const LITERALS = 1024;
+const DATA_BYTES = 2048;
+const BRANCHLESS = 4096;
+struct Policy {
+    mask:i64, maxCode:i64, maxOps:i64, maxJumps:i64,
+    maxLoads:i64, maxData:i64, noJumps:i64
+}
+fn supported_mask(mask:i64)->bool {
+    let resource=LITERALS|DATA_BYTES|BRANCHLESS;
+    let allowed=DECLARATION|JUMPS|OPERATIONS|resource;
+    return (mask & DECLARATION)==DECLARATION && (mask & resource)!=0 && (mask & allowed)==mask;
+}
+fn boolean(doc:vec[Json], row:i64, key:str)->i64 {
+    let value=doc[field(doc,row,key,OTHER)].text;
+    if value=="true" { return 1; }
+    if value!="false" { field_error("Expected a boolean."); }
+    return 0;
+}
+fn nonnegative(doc:vec[Json], row:i64, key:str)->i64 {
+    let value=number(doc,row,key);
+    if value<0 { field_error("Negative resource bound."); }
+    return value;
+}
+fn policy(doc:vec[Json], row:i64, compare:bool)->Policy {
+    if find(doc,row,"checkedFields")<0 {
+        var p=row+1;
+        while p<doc[row].past {
+            if !report_key(doc[p].key) {
+                refuse("unsupported_profile","Expected standalone @spec or explicit supported resource evidence.","");
+            }
+            p=doc[p].past;
+        }
+        return Policy(SPEC_ALONE,LEAF_LIMIT,I64_HIGH,LEAF_LIMIT,-1,-1,-1);
+    }
+    let mask=number(doc,row,"checkedFields");
+    if !supported_mask(mask) {
+        refuse("unsupported_profile","Unsupported machine field set.","");
+    }
+    if !compare {
+        refuse("unsupported_profile","Resource replay requires --object and the matching object.","");
+    }
+    let size=nonnegative(doc,row,"maxBytes");
+    let jumps=nonnegative(doc,row,"maxBranches");
+    if ((mask & JUMPS)==0 && jumps!=0) || boolean(doc,row,"requireSimd")!=0 {
+        field_error("Unexpected branch or SIMD claim.");
+    }
+    var ops=I64_HIGH;
+    var loads=-1;
+    var data=-1;
+    var control=-1;
+    // Nine measured fields, three standard limits, the mask and three observations.
+    var count=9+3+1+3;
+    if (mask & OPERATIONS)!=0 { ops=nonnegative(doc,row,"maxInstructions"); count=count+1; }
+    if (mask & LITERALS)!=0 { loads=nonnegative(doc,row,"maxLiterals"); count=count+1; }
+    if (mask & DATA_BYTES)!=0 { data=nonnegative(doc,row,"maxRodataBytes"); count=count+1; }
+    if (mask & BRANCHLESS)!=0 { control=boolean(doc,row,"requireBranchless"); count=count+1; }
+    // Check every mandatory field by name and type in policy and in
+    // replay_limits. The exact shape also excludes undeclared fields.
+    shape(doc,row,count);
+    return Policy(mask,size,ops,jumps,loads,data,control);
+}
+
+// All incoming observations are from decode(), not the producer's JSON.
+// It admits only register arithmetic and immediate moves, no memory
+// addresses, calls or jumps. The object reader checks the section and
+// relocation tables before a verdict can leave this process.
+fn fixed_metrics(doc:vec[Json],row:i64,n:i64,instructions:i64)->bool {
+    return number(doc,row,"bytes")==n && number(doc,row,"instructions")==instructions &&
+           number(doc,row,"stackBytes")==0 && number(doc,row,"branches")==0 &&
+           number(doc,row,"heapAllocations")==0 && number(doc,row,"calls")==0 &&
+           number(doc,row,"spills")==0 && number(doc,row,"simdInstructions")==0;
+}
+fn check_bound(key:str, bound:i64, actual:i64, where:str)->unit {
+    if bound>=0 && actual>bound {
+        refuse("resource_limit","Decoded resource exceeds the declaration.",
+            str_join("",where,",\"field\":\"",key,"\",\"actual\":",int_text(actual),",\"limit\":",int_text(bound)));
+    }
+}
+fn replay_limits(doc:vec[Json],row:i64,rule:Policy,n:i64,decoded:Decoded,where:str)->str {
+    if rule.mask==SPEC_ALONE { return ""; }
+    if !fixed_metrics(doc,row,n,decoded.instructions) ||
+       number(doc,row,"immediateLoads")!=decoded.literals || number(doc,row,"rodataBytes")!=0 ||
+       boolean(doc,row,"branchless")!=1 {
+        refuse("resource_mismatch","Reported metrics differ from the decoded register leaf.",where);
+    }
+    check_bound("max_bytes",rule.maxCode,n,where);
+    check_bound("max_instructions",rule.maxOps,decoded.instructions,where);
+    check_bound("max_literals",rule.maxLoads,decoded.literals,where);
+    // Jump count and the referenced data set must already be empty
+    // by the closed decoder grammar. Bounds are always nonnegative.
+    let counts=str_join("",",\"resources\":{\"checkedFields\":",int_text(rule.mask),
+        ",\"bytes\":",int_text(n),",\"instructions\":",int_text(decoded.instructions),
+        ",\"immediateLoads\":",int_text(decoded.literals),",\"rodataBytes\":0,\"branchless\":true");
+    builder fields;
+    append(fields,counts);
+    append(fields,str_concat(",\"maxBytes\":",int_text(rule.maxCode)));
+    if (rule.mask & OPERATIONS)!=0 { append(fields,str_concat(",\"maxInstructions\":",int_text(rule.maxOps))); }
+    if (rule.mask & JUMPS)!=0 { append(fields,str_concat(",\"maxBranches\":",int_text(rule.maxJumps))); }
+    if rule.maxLoads>=0 { append(fields,str_concat(",\"maxLiterals\":",int_text(rule.maxLoads))); }
+    if rule.maxData>=0 { append(fields,str_concat(",\"maxRodataBytes\":",int_text(rule.maxData))); }
+    if rule.noJumps==1 { append(fields,",\"requireBranchless\":true"); }
+    if rule.noJumps==0 { append(fields,",\"requireBranchless\":false"); }
+    append(fields,"}");
+    return finish(fields);
+}
+
+fn declaration_word(ranges:vec[Axis], method:str, terms:vec[Term], rule:Policy)->i64 {
+    var h=word_hash(FNV_OFFSET,rule.mask);
+    h=word_hash(h,rule.maxCode);
+    h=word_hash(h,rule.maxOps);
+    h=word_hash(h,rule.maxJumps);
+    // SIMD, stack, side effects and buffer layout are absent in this profile.
+    for i in 0..4 { h=word_hash(h,0); }
+    if rule.maxLoads>=0 { h=word_hash(h,rule.maxLoads); }
+    if rule.maxData>=0 { h=word_hash(h,rule.maxData); }
+    if rule.noJumps>=0 { h=word_hash(h,rule.noJumps); }
     h=word_hash(h,(1 << vec_len(ranges))-1);
     for i in 0..vec_len(ranges) {
         h=word_hash(word_hash(h,ranges[i].low),ranges[i].high);
@@ -1201,6 +1319,9 @@ fn binding(prefix:str, name:str, ranges:vec[Axis], method:str,
         h=word_hash(h,term.word);
         if term.word==65536 { h=word_hash(h,term.extra); }
     }
+    return h;
+}
+fn binding(prefix:str, name:str, h:i64, code:[]u8)->str {
     var body=FNV_OFFSET;
     for i in 0..array_len(code) { body=(body ^ code[i])*FNV_PRIME; }
     return str_join("",prefix,hexadecimal(h,16),"_",hexadecimal(body,16),"_",name);
@@ -1486,6 +1607,9 @@ fn manifest_version(doc:vec[Json])->i64 {
     var row=exports+1;
     var version=1;
     while row<doc[exports].past {
+        if find(doc,field(doc,row,"proof",OBJECT),"checkedFields")>=0 {
+            refuse("unsupported_version","Resource contracts cannot use a v1 or v2 companion.","");
+        }
         if text(doc,row,"arithmetic")=="bitvector" {
             refuse("unsupported_version","Symbolic claims cannot use a v1 or v2 companion.","");
         }
@@ -1525,17 +1649,15 @@ fn same_claim(doc:vec[Json], raw:Claim, ranges:vec[Axis],
     }
 }
 
-struct Progress { past:i64, work:i64, verdict:str, instructions:i64, literals:i64 }
+struct Progress { past:i64, work:i64, verdict:str, instructions:i64, literals:i64, declaration:i64 }
 fn report_key(key:str)->bool {
-    // This is a wire vocabulary only. Values other than scope and bytes
-    // remain opaque and are never evidence for an arithmetic verdict.
+    // Old standalone reports never grant a physical resource verdict.
     return key=="scope" || key=="bytes" || key=="instructions" ||
            key=="stackBytes" || key=="branches" || key=="heapAllocations" ||
            key=="calls" || key=="spills" || key=="simdInstructions";
 }
-fn standalone(doc:vec[Json], row:i64, abi:str)->i64 {
+fn report_row(doc:vec[Json], row:i64, abi:str)->i64 {
     // Check Windows entry metadata against the object only when supplied.
-    // Additional contractual obligations remain outside standalone @spec.
     if abi=="w" {
         shape(doc,row,11);
         if find(doc,row,"entryOffset")<0 || find(doc,row,"adapterBytes")<0 {
@@ -1545,14 +1667,7 @@ fn standalone(doc:vec[Json], row:i64, abi:str)->i64 {
     if find(doc,row,"performance")<0 { field_error("Missing report metadata."); }
     let proof=field(doc,row,"proof",OBJECT);
     if text(doc,proof,"scope")!="function" { field_error("Expected a function report."); }
-    var p=proof+1;
-    while p<doc[proof].past {
-        if !report_key(doc[p].key) {
-            refuse("unsupported_profile","Only standalone scalar @spec is supported.","");
-        }
-        p=doc[p].past;
-    }
-    return number(doc,proof,"bytes");
+    return proof;
 }
 fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[Axis],
              object:[]u8, compare:bool, previous:Progress)->Progress {
@@ -1562,7 +1677,9 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     if !starts(item.link,prefix) {
         refuse("binding_mismatch","Expected a v1 i64 identifier with this arity.",where);
     }
-    let size=standalone(doc,row,abi);
+    let metrics=report_row(doc,row,abi);
+    let rule=policy(doc,metrics,compare);
+    let size=number(doc,metrics,"bytes");
     if !has(doc,row,"hex",STRING) { leaf_error(0,"Expected hexadecimal arithmetic bytes."); }
     let hex=text(doc,row,"hex");
     if byte_len(hex)==0 || byte_len(hex)>2*LEAF_LIMIT || byte_len(hex)%2!=0 {
@@ -1588,6 +1705,7 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     for i in 0..slots { vec_push(nodes,Node(0,0,0,0,false)); }
     let ref=formula(item.result,arity,nodes,terms);
     let decoded=decode(code,arity,nodes);
+    let physical=replay_limits(doc,metrics,rule,size,decoded,where);
     let body=decoded.value;
     schedule(nodes,slots,ref,body,plan);
     let poly=item.method=="polynomial";
@@ -1618,12 +1736,13 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
         if work>WORK_LIMIT { over_limit("Module work limit exceeded.",int_text(work),WORK_LIMIT,where); }
         replay(nodes,plan,ranges,widths,cases,ref,body,where);
     }
-    if binding(prefix,item.name,ranges,item.method,terms,code)!=item.link {
+    let declaration=declaration_word(ranges,item.method,terms,rule);
+    if binding(prefix,item.name,declaration,code)!=item.link {
         refuse("binding_mismatch","The declaration or byte checksum differs.",where);
     }
     let verdict=str_join("","{\"symbol\":\"",item.name,"\",\"arithmetic\":\"",item.method,
-                         "\",\"cases\":",int_text(cases),grid,"}");
-    return Progress(offset+size,work,verdict,decoded.instructions,decoded.literals);
+                         "\",\"cases\":",int_text(cases),grid,physical,"}");
+    return Progress(offset+size,work,verdict,decoded.instructions,decoded.literals,declaration);
 }
 // PE/ELF mapping checks adapted from the supplied Native Image checker.
 // This path binds existing standalone integer leaves, not portable VM plans.
@@ -1799,7 +1918,7 @@ fn pi_pe(x:[]u8)->PiLayout {
 // The reference build and its symbol map are caller-supplied trust inputs.
 // No candidate, object, or reference is ever executed by this verifier.
 struct ImagePaths { image:str, reference:str, symbols:str, certificate:str }
-struct Census { instructions:i64, literals:i64 }
+struct Census { instructions:i64, literals:i64, declaration:i64 }
 
 fn linked_interval(doc:vec[Json],r:i64,first:i64,end:i64)->Part {
     shape(doc,r,2);
@@ -1834,15 +1953,16 @@ fn linked_index(doc:vec[Json],layout:PiLayout,entries:mut map[str,i64])->i64 {
             let leaf=linked_interval(doc,part,previous,limit);
             previous=leaf.past;
             if map_has(entries,name) || !identifier(name) || text(doc,row,"result")!="i64" ||
-               doc[proof].kind!=OBJECT || text(doc,proof,"scope")!="function" ||
-               number(doc,proof,"checkedFields")!=0 {
-                pi_bad("Expected a unique standalone scalar leaf.");
+               doc[proof].kind!=OBJECT || text(doc,proof,"scope")!="function" {
+                pi_bad("Expected a unique scalar leaf.");
             }
+            let mask=number(doc,proof,"checkedFields");
+            if mask!=0 && !supported_mask(mask) { pi_bad("Unsupported executable contract."); }
             entries[name]=row;
             count=count+1;
         } else if doc[part].kind!=OTHER || doc[part].text!="null" ||
                   doc[proof].kind!=OTHER || doc[proof].text!="null" {
-            pi_bad("Expected a matched standalone leaf and arithmetic proof.");
+            pi_bad("Expected a matched leaf and arithmetic proof.");
         }
         row=doc[row].past;
         i=i+1;
@@ -1854,10 +1974,7 @@ fn linked_index(doc:vec[Json],layout:PiLayout,entries:mut map[str,i64])->i64 {
 // moves, conditional selection, and a final return. No memory operands,
 // spills, frame allocation, calls, SIMD or branch opcodes are accepted.
 fn linked_metrics(doc:vec[Json],row:i64,n:i64,decoded:Census)->unit {
-    if number(doc,row,"bytes")!=n || number(doc,row,"instructions")!=decoded.instructions ||
-       number(doc,row,"stackBytes")!=0 || number(doc,row,"branches")!=0 ||
-       number(doc,row,"heapAllocations")!=0 || number(doc,row,"calls")!=0 ||
-       number(doc,row,"spills")!=0 || number(doc,row,"simdInstructions")!=0 {
+    if !fixed_metrics(doc,row,n,decoded.instructions) {
         pi_bad("Resource fields differ from the independently decoded scalar leaf.");
     }
 }
@@ -1942,7 +2059,18 @@ fn linked_one(x:[]u8,object:[]u8,proof:vec[Json],row:i64,
         a=symbols[a].past;
     }
     linked_metrics(symbols,report,n,census);
-    linked_metrics(proof,field(proof,row,"proof",OBJECT),n,census);
+    let fields=field(proof,row,"proof",OBJECT);
+    var declared=0;
+    if find(proof,fields,"checkedFields")>=0 { declared=number(proof,fields,"checkedFields"); }
+    if declared!=number(symbols,report,"checkedFields") { pi_bad("Resource declarations differ."); }
+    if declared!=0 {
+        if text(symbols,report,"declarationWord")!=int_text(census.declaration) {
+            pi_bad("Executable declaration binding differs.");
+        }
+    } else if find(symbols,report,"declarationWord")>=0 {
+        pi_bad("Unexpected resource binding on a standalone leaf.");
+    }
+    linked_metrics(proof,fields,n,census);
     pi_check(inside(0,array_len(x),first,n) && inside(0,array_len(object),off,n));
     for i in 0..n {
         if x[first+i]!=object[off+i] { pi_bad("Linked leaf bytes differ from the checked object."); }
@@ -2032,7 +2160,7 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePat
     map seen:str,bool;
     builder results;
     vec metrics:Census;
-    var previous=Progress(0,0,"",0,0);
+    var previous=Progress(0,0,"",0,0,0);
     var row=list+1;
     for index in 0..count {
         vec ranges:Axis;
@@ -2045,7 +2173,7 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePat
         }
         previous=check_one(doc,row,index,abi,item,ranges,object,compare,previous);
         if index!=0 { append(results,","); }
-        if paths.image!="" { vec_push(metrics,Census(previous.instructions,previous.literals)); }
+        if paths.image!="" { vec_push(metrics,Census(previous.instructions,previous.literals,previous.declaration)); }
         append(results,previous.verdict);
         row=doc[row].past;
     }
@@ -2076,6 +2204,8 @@ fn main()->unit {
         print("Only the arithmetic leaves are verified. Pass matching hosted targets and new relative paths.");
         print("gyeol-verify capabilities --json");
         print("Replay a standalone ELF64 or COFF scalar @spec proof. Use relative paths.");
+        print("Scalar max_literals, max_rodata_bytes and branchless replay requires --object without a manifest.");
+        print("This checks register-only leaves. Tables, buffer loops and other mixed profiles are unsupported.");
         print("Exhaustive checking takes 1..4 inputs. Polynomial checking takes 1..3. Limit 65536 cases per export.");
         print("Bitvector replay covers 1..4 i64 inputs with bounded work. Use the raw proof without a companion manifest.");
         print("An exhaustive or polynomial manifest requires --object. Use v2 if any export has four inputs and v1 otherwise.");
@@ -2091,7 +2221,7 @@ fn main()->unit {
     if argc==2 && arg_text(0)=="capabilities" && arg_text(1)=="--json" {
         print(str_join("","{\"tool\":\"gyeol-verify\",\"scope\":\"scalar-arithmetic\",\"caseLimit\":",int_text(CASE_LIMIT),
                        ",\"exhaustiveInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"polynomialInputs\":",int_text(POLYNOMIAL_INPUTS),
-                       ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bitvectorInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"bitvectorManifest\":false,\"bareReport\":false,\"image\":{\"scope\":\"scalar-image\",\"version\":1,\"targets\":[\"windows-x64\",\"linux-x64\"]}}"));
+                       ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bitvectorInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"bitvectorManifest\":false,\"leafResources\":{\"fields\":[\"max_literals\",\"max_rodata_bytes\",\"branchless\"],\"objectRequired\":true,\"manifest\":false},\"bareReport\":false,\"image\":{\"scope\":\"scalar-image\",\"version\":1,\"targets\":[\"windows-x64\",\"linux-x64\"]}}"));
         return;
     }
     if argc<1 || argc%2==0 { usage(); }
