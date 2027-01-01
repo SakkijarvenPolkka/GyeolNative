@@ -681,6 +681,10 @@ fn polynomial(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64,
             vec_push(bounds,combine(node.op,a,b,where));
         }
     }
+    polynomial_widths(nodes,arity,ref,body,grid);
+}
+fn polynomial_widths(nodes:vec[Node],arity:i64,ref:i64,body:i64,grid:mut vec[i64])->unit {
+    let slots=input_slots(arity);
     vec degrees:i64;
     for i in 0..vec_len(nodes) { vec_push(degrees,0); }
     // For each axis d+1 consecutive points suffice over Z/(2^64).
@@ -762,6 +766,40 @@ fn tuple_json(v:vec[i64], arity:i64)->str {
     append(b,"]");
     return finish(b);
 }
+struct Observed { actual:i64, expected:i64 }
+fn observe(plan:vec[Step],values:mut vec[i64],arity:i64,ref:i64,body:i64,where:str)->Observed {
+    for i in 0..vec_len(plan) {
+        let step=plan[i];
+        var a=-1-step.left;
+        var b=-1-step.right;
+        if step.left>=0 { a=values[step.left]; }
+        if step.right>=0 { b=values[step.right]; }
+        if step.op>=ADD {
+            if !defined(step.op,a,b) {
+                let inputs=tuple_json(values,arity);
+                var message="Reference overflow.";
+                if (step.op==DIV || step.op==MOD) && b==0 { message="Zero divisor."; }
+                refuse("spec_domain",message,
+                       str_join("",where,",\"inputs\":",inputs,",\"operation\":\"",
+                                operator_name(step.op),"\""));
+            }
+            values[step.dest]=reference(step.op,a,b);
+        } else {
+            values[step.dest]=implementation(step.op,a,b);
+        }
+    }
+    var expected=-1-ref;
+    var actual=-1-body;
+    if ref>=0 { expected=values[ref]; }
+    if body>=0 { actual=values[body]; }
+    return Observed(actual,expected);
+}
+fn mismatch(where:str,values:vec[i64],arity:i64,result:Observed)->unit {
+    let inputs=tuple_json(values,arity);
+    refuse("spec_mismatch","The scalar results differ.",
+           str_join("",where,",\"inputs\":",inputs,",\"expected\":",int_text(result.expected),
+                    ",\"actual\":",int_text(result.actual)));
+}
 fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:vec[i64],
           cases:i64, ref:i64, body:i64, where:str)->unit {
     vec values:i64;
@@ -773,36 +811,8 @@ fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:vec[i64],
             values[i]=ranges[i].low+q%widths[i];
             q=q/widths[i];
         }
-        for i in 0..vec_len(plan) {
-            let step=plan[i];
-            var a=-1-step.left;
-            var b=-1-step.right;
-            if step.left>=0 { a=values[step.left]; }
-            if step.right>=0 { b=values[step.right]; }
-            if step.op>=ADD {
-                if !defined(step.op,a,b) {
-                    let inputs=tuple_json(values,arity);
-                    var message="Reference overflow.";
-                    if (step.op==DIV || step.op==MOD) && b==0 { message="Zero divisor."; }
-                    refuse("spec_domain",message,
-                           str_join("",where,",\"inputs\":",inputs,",\"operation\":\"",
-                                    operator_name(step.op),"\""));
-                }
-                values[step.dest]=reference(step.op,a,b);
-            } else {
-                values[step.dest]=implementation(step.op,a,b);
-            }
-        }
-        var expected=-1-ref;
-        var actual=-1-body;
-        if ref>=0 { expected=values[ref]; }
-        if body>=0 { actual=values[body]; }
-        if expected!=actual {
-            let inputs=tuple_json(values,arity);
-            refuse("spec_mismatch","The scalar results differ.",
-                   str_join("",where,",\"inputs\":",inputs,",\"expected\":",int_text(expected),
-                            ",\"actual\":",int_text(actual)));
-        }
+        let result=observe(plan,values,arity,ref,body,where);
+        if result.actual!=result.expected { mismatch(where,values,arity,result); }
     }
 }
 
@@ -852,24 +862,17 @@ fn interval_step(op:i64,a:Bound,b:Bound)->Bound {
     }
     return Bound(1,0);
 }
-fn word_reduction(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64)->bool {
-    let arity=vec_len(ranges);
+fn build_classes(nodes:vec[Node],arity:i64,keys:mut vec[ValueClass])->unit {
     let slots=input_slots(arity);
-    vec bounds:Bound;
-    vec keys:ValueClass;
     for i in 0..slots {
         vec_push(keys,ValueClass(-1,i,0,i));
-        if i<arity { vec_push(bounds,Bound(ranges[i].low,ranges[i].high)); }
-        else { vec_push(bounds,Bound(0,0)); }
     }
     for i in slots..vec_len(nodes) {
         let term=nodes[i];
         let op=class_kind(term.op);
         var left=term.value;
         var right=0;
-        var bound=Bound(term.value,term.value);
         if op!=0 {
-            if op<ADD || op>BXOR || op==DIV || op==MOD { return false; }
             left=class_of(keys,term.left);
             right=class_of(keys,term.right);
             if op!=SUB && right<left {
@@ -877,10 +880,6 @@ fn word_reduction(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64)->bool {
                 right=left;
                 left=saved;
             }
-            if term.op>=ADD {
-                bound=interval_step(op,bound_at(bounds,term.left),bound_at(bounds,term.right));
-                if bound.low>bound.high { return false; }
-            } else { bound=Bound(I64_LOW,I64_HIGH); }
         }
         var value=i;
         var j=slots;
@@ -893,8 +892,185 @@ fn word_reduction(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64)->bool {
             j=j+1;
         }
         vec_push(keys,ValueClass(op,left,right,value));
+    }
+}
+// Derive the subdivision from a local decode. Do not import producer
+// bounds, its traversal order, partitions or sampled values. The degree
+// upper bound takes both children even after resolving a choice, so the
+// uncut widths and dependency sets are constant across subdivisions.
+struct Partition { points:i64, leaves:i64, work:i64 }
+fn dependency(bits:vec[i64], v:i64)->i64 {
+    if v<0 { return 0; }
+    return bits[v];
+}
+fn choose_split(plan:vec[Step], deps:vec[i64], classes:vec[ValueClass], ranges:mut vec[Bound], arity:i64, where:str)->i64 {
+    var changes=0;
+    for k in 0..vec_len(plan) {
+        let s=plan[k];
+        let op=class_kind(s.op);
+        let a=bound_at(ranges,s.left);
+        let b=bound_at(ranges,s.right);
+        if op==MINIMUM || op==MAXIMUM {
+            if class_of(classes,s.left)!=class_of(classes,s.right) &&
+               !(a.high<=b.low || b.high<=a.low) { changes=changes | deps[s.dest]; }
+        } else if op!=ADD && op!=SUB && op!=MUL {
+            refuse("spec_path","Operation outside the piecewise polynomial profile.",where);
+        }
+        let enclosure=interval_step(op,a,b);
+        if enclosure.high<enclosure.low {
+            refuse("spec_path","Cannot enclose every live operation in signed i64.",where);
+        }
+        ranges[s.dest]=enclosure;
+    }
+    if changes==0 { return -1; }
+    var best=-1;
+    var size=I64_LOW;
+    for j in 0..arity {
+        let i=arity-1-j;
+        let x=ranges[i];
+        let ordered=(x.high-x.low) ^ I64_LOW;
+        if (changes & (1<<i))!=0 && ordered>size {
+            best=i;
+            size=ordered;
+        }
+    }
+    if best<0 { refuse("spec_path","Cannot finish the partition.",where); }
+    return best;
+}
+fn push_right(frontier:mut vec[Bound], arity:i64, axis:i64)->unit {
+    // The upper subdomain is examined first. The midpoint is the
+    // bitwise floor average, including for opposite signed endpoints.
+    let off=vec_len(frontier)-arity;
+    let cut=frontier[off+axis];
+    let mid=(cut.low & cut.high)+((cut.low ^ cut.high)>>1);
+    if mid<cut.low || mid>=cut.high { field_error("Invalid partition cut."); }
+    frontier[off+axis]=Bound(cut.low,mid);
+    for k in 0..arity {
+        let keep=frontier[off+k];
+        if k==axis { vec_push(frontier,Bound(mid+1,cut.high)); }
+        else { vec_push(frontier,keep); }
+    }
+}
+fn piece_size(box:vec[Bound], widths:vec[i64], spare:i64)->i64 {
+    var count=1;
+    for i in 0..vec_len(widths) {
+        let span=box[i].high-box[i].low;
+        var n=widths[i];
+        if span>=0 && span<n { n=span+1; }
+        if n<1 || n>spare/count { budget("Partition exceeds the total point limit."); }
+        count=count*n;
+    }
+    return count;
+}
+fn earlier_point(candidate:vec[i64], saved:vec[i64], arity:i64)->bool {
+    var earlier=false;
+    for i in 0..arity {
+        if candidate[i]!=saved[i] { earlier=candidate[i]<saved[i]; }
+    }
+    return earlier;
+}
+fn replay_pieces(nodes:vec[Node],plan:vec[Step],domain:vec[Axis],ref:i64,body:i64,
+                 where:str,allowance:i64)->Partition {
+    let n=vec_len(domain);
+    if n<1 || n>POLYNOMIAL_INPUTS { field_error("Unsupported polynomial dimension."); }
+    vec frontier:Bound;
+    vec box:Bound;
+    vec masks:i64;
+    vec widths:i64;
+    vec values:i64;
+    vec sample:i64;
+    vec classes:ValueClass;
+    build_classes(nodes,n,classes);
+    polynomial_widths(nodes,n,ref,body,widths);
+    for i in 0..vec_len(nodes) {
+        let v=nodes[i].value;
+        vec_push(box,Bound(v,v));
+        vec_push(masks,0);
+        vec_push(values,v);
+    }
+    for i in 0..n {
+        vec_push(frontier,Bound(domain[i].low,domain[i].high));
+        vec_push(sample,0);
+        masks[i]=1<<i;
+    }
+    for i in 0..vec_len(plan) {
+        let x=plan[i];
+        let mask=dependency(masks,x.left) | dependency(masks,x.right);
+        masks[x.dest]=mask;
+    }
+    let stepCost=2+vec_len(plan);
+    var used=stepCost*stepCost;
+    var points=0;
+    var leaves=0;
+    var first=Observed(0,0);
+    while vec_len(frontier)>0 {
+        let remaining=vec_len(frontier)/n;
+        if remaining>64*n+1 || remaining>CASE_LIMIT-points {
+            budget("Too many unresolved subdomains.");
+        }
+        let off=vec_len(frontier)-n;
+        for i in 0..n { box[i]=frontier[off+i]; }
+        used=used+stepCost*(4+n);
+        if used>allowance { budget("Partition work exhausted."); }
+        let split=choose_split(plan,masks,classes,box,n,where);
+        if split>=0 {
+            push_right(frontier,n,split);
+            continue;
+        }
+        let count=piece_size(box,widths,CASE_LIMIT-points-remaining+1);
+        used=used+stepCost*count;
+        if used>allowance { budget("Piecewise replay work exhausted."); }
+        points=points+count;
+        leaves=leaves+1;
+        for i in 0..n {
+            _=vec_pop(frontier);
+            values[i]=box[i].low;
+        }
+        for k in 0..count {
+            let found=observe(plan,values,n,ref,body,where);
+            if found.actual!=found.expected &&
+               (first.actual==first.expected || earlier_point(values,sample,n)) {
+                first=found;
+                for i in 0..n { sample[i]=values[i]; }
+            }
+            // Mixed-radix increment without relying on the producer's
+            // coordinate generator or signed addition beyond INT64_MAX.
+            for i in 0..n {
+                if values[i]<box[i].high && values[i]-box[i].low+1<widths[i] {
+                    values[i]=values[i]+1;
+                    break;
+                }
+                values[i]=box[i].low;
+            }
+        }
+    }
+    if first.actual!=first.expected { mismatch(where,sample,n,first); }
+    return Partition(points,leaves,(used+CASE_LIMIT-1)/CASE_LIMIT);
+}
+
+fn word_reduction(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64)->bool {
+    let arity=vec_len(ranges);
+    let slots=input_slots(arity);
+    vec bounds:Bound;
+    vec keys:ValueClass;
+    for i in 0..slots {
+        if i<arity { vec_push(bounds,Bound(ranges[i].low,ranges[i].high)); }
+        else { vec_push(bounds,Bound(0,0)); }
+    }
+    for i in slots..vec_len(nodes) {
+        let term=nodes[i];
+        let op=class_kind(term.op);
+        var bound=Bound(term.value,term.value);
+        if op!=0 {
+            if op<ADD || op>BXOR || op==DIV || op==MOD { return false; }
+            if term.op>=ADD {
+                bound=interval_step(op,bound_at(bounds,term.left),bound_at(bounds,term.right));
+                if bound.low>bound.high { return false; }
+            } else { bound=Bound(I64_LOW,I64_HIGH); }
+        }
         vec_push(bounds,bound);
     }
+    build_classes(nodes,arity,keys);
     return class_of(keys,ref)==class_of(keys,body);
 }
 
@@ -1313,6 +1489,7 @@ fn declaration_word(ranges:vec[Axis], method:str, terms:vec[Term], rule:Policy)-
     var flag=0;
     if method=="polynomial" { flag=1; }
     if method=="bitvector" { flag=2; }
+    if method=="piecewise" { flag=4; }
     h=word_hash(word_hash(word_hash(h,5),flag),vec_len(terms));
     for i in 0..vec_len(terms) {
         let term=terms[i];
@@ -1558,13 +1735,13 @@ fn intervals(doc:vec[Json], row:i64, ranges:mut vec[Axis])->unit {
         p=doc[p].past;
     }
 }
-struct Claim { name:str, link:str, method:str, result:str, cases:i64, grid:i64 }
+struct Claim { name:str, link:str, method:str, result:str, cases:i64, grid:i64, pieces:i64 }
 fn claim(doc:vec[Json], row:i64, ranges:mut vec[Axis])->Claim {
     let name=text(doc,row,"symbol");
     if !identifier(name) { field_error("Expected an ASCII scalar export name."); }
     let method=text(doc,row,"arithmetic");
     let spec=find(doc,row,"spec");
-    if (method!="exhaustive" && method!="polynomial" && method!="bitvector") || spec<0 ||
+    if (method!="exhaustive" && method!="polynomial" && method!="bitvector" && method!="piecewise") || spec<0 ||
        doc[spec].kind!=OBJECT || !has(doc,spec,"result",STRING) ||
        !has(doc,spec,"evidence",STRING) || text(doc,spec,"evidence")!="decoded-x86-64" ||
        !has(doc,spec,"domain",STRING) || text(doc,spec,"domain")!="inputRanges" {
@@ -1572,6 +1749,7 @@ fn claim(doc:vec[Json], row:i64, ranges:mut vec[Axis])->Claim {
     }
     intervals(doc,row,ranges);
     var grid=-1;
+    var pieces=0;
     if method=="polynomial" {
         if vec_len(ranges)>POLYNOMIAL_INPUTS {
             refuse("unsupported_profile","Polynomial proofs accept at most three inputs.",context(name));
@@ -1587,12 +1765,21 @@ fn claim(doc:vec[Json], row:i64, ranges:mut vec[Axis])->Claim {
                 refuse("evidence_mismatch","Expected positive integer grid widths.",context(name));
             }
         }
+    } else if method=="piecewise" {
+        if vec_len(ranges)>POLYNOMIAL_INPUTS {
+            refuse("unsupported_profile","Piecewise proofs accept at most three inputs.",context(name));
+        }
+        shape(doc,spec,5);
+        pieces=number(doc,spec,"pieces");
+        if pieces<1 || pieces>CASE_LIMIT {
+            refuse("evidence_mismatch","Invalid number of pieces.",context(name));
+        }
     } else { shape(doc,spec,4); }
     if !has(doc,spec,"cases",NUMBER) {
         refuse("evidence_mismatch","Expected an integer case count.",context(name));
     }
     return Claim(name,text(doc,row,"linkSymbol"),method,text(doc,spec,"result"),
-                 number(doc,spec,"cases"),grid);
+                 number(doc,spec,"cases"),grid,pieces);
 }
 
 // Optional closed G49 companion. Require both exact digests, the complete
@@ -1609,6 +1796,9 @@ fn manifest_version(doc:vec[Json])->i64 {
     while row<doc[exports].past {
         if find(doc,field(doc,row,"proof",OBJECT),"checkedFields")>=0 {
             refuse("unsupported_version","Resource contracts cannot use a v1 or v2 companion.","");
+        }
+        if text(doc,row,"arithmetic")=="piecewise" {
+            refuse("unsupported_version","Piecewise claims cannot use a v1 or v2 companion.","");
         }
         if text(doc,row,"arithmetic")=="bitvector" {
             refuse("unsupported_version","Symbolic claims cannot use a v1 or v2 companion.","");
@@ -1711,8 +1901,18 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     let poly=item.method=="polynomial";
     vec widths:i64;
     let symbolic=item.method=="bitvector";
+    let piecewise=item.method=="piecewise";
+    var work=previous.work;
     var cases=0;
-    if !symbolic { cases=coverage(nodes,ranges,ref,body,poly,where,widths); }
+    if piecewise {
+        let result=replay_pieces(nodes,plan,ranges,ref,body,where,(WORK_LIMIT-work)*CASE_LIMIT);
+        if result.leaves!=item.pieces {
+            refuse("evidence_mismatch","Incorrect number of pieces.",
+                   str_join("",where,",\"expected\":",int_text(result.leaves)));
+        }
+        cases=result.points;
+        work=work+result.work;
+    } else if !symbolic { cases=coverage(nodes,ranges,ref,body,poly,where,widths); }
     if cases!=item.cases {
         refuse("evidence_mismatch","Incorrect case count.",
                str_join("",where,",\"expected\":",int_text(cases)));
@@ -1728,8 +1928,8 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
         }
         grid=str_concat(",\"grid\":",expected);
     }
-    var work=previous.work;
-    if symbolic {
+    if piecewise { grid=str_concat(",\"pieces\":",int_text(item.pieces)); }
+    else if symbolic {
         work=work+symbolic_replay(nodes,plan,ranges,ref,body,where,WORK_LIMIT-work);
     } else {
         work=work+((2+vec_len(plan))*cases+CASE_LIMIT-1)/CASE_LIMIT;
@@ -2207,6 +2407,7 @@ fn main()->unit {
         print("Scalar max_literals, max_rodata_bytes and branchless replay requires --object without a manifest.");
         print("This checks register-only leaves. Tables, buffer loops and other mixed profiles are unsupported.");
         print("Exhaustive checking takes 1..4 inputs. Polynomial checking takes 1..3. Limit 65536 cases per export.");
+        print("Piecewise replay covers 1..3 i64 inputs and 65536 total points. Use raw proof without a companion.");
         print("Bitvector replay covers 1..4 i64 inputs with bounded work. Use the raw proof without a companion manifest.");
         print("An exhaustive or polynomial manifest requires --object. Use v2 if any export has four inputs and v1 otherwise.");
         print("Arithmetic replay uses scalar-arithmetic. Image success uses scalar-image and emits a canonical JSON certificate.");
@@ -2221,7 +2422,7 @@ fn main()->unit {
     if argc==2 && arg_text(0)=="capabilities" && arg_text(1)=="--json" {
         print(str_join("","{\"tool\":\"gyeol-verify\",\"scope\":\"scalar-arithmetic\",\"caseLimit\":",int_text(CASE_LIMIT),
                        ",\"exhaustiveInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"polynomialInputs\":",int_text(POLYNOMIAL_INPUTS),
-                       ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bitvectorInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"bitvectorManifest\":false,\"leafResources\":{\"fields\":[\"max_literals\",\"max_rodata_bytes\",\"branchless\"],\"objectRequired\":true,\"manifest\":false},\"bareReport\":false,\"image\":{\"scope\":\"scalar-image\",\"version\":1,\"targets\":[\"windows-x64\",\"linux-x64\"]}}"));
+                       ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bitvectorInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"bitvectorManifest\":false,\"piecewiseInputs\":",int_text(POLYNOMIAL_INPUTS),",\"piecewiseManifest\":false,\"leafResources\":{\"fields\":[\"max_literals\",\"max_rodata_bytes\",\"branchless\"],\"objectRequired\":true,\"manifest\":false},\"bareReport\":false,\"image\":{\"scope\":\"scalar-image\",\"version\":1,\"targets\":[\"windows-x64\",\"linux-x64\"]}}"));
         return;
     }
     if argc<1 || argc%2==0 { usage(); }
