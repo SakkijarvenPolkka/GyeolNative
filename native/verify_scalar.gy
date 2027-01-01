@@ -400,12 +400,14 @@ fn expression(s:str, start:i64, arity:i64, depth:i64,
     }
     let name=str_slice(s,start,p);
     // Retain v1 diagnostics for an undeclared input in its reserved prefix.
-    if byte_len(name)==2 && codepoint_at(name,0)=='x' && digit(codepoint_at(name,1)) &&
-       codepoint_at(name,1)-'0'<input_slots(arity) {
-        let axis=codepoint_at(name,1)-'0';
-        if axis>=arity { pos_error("invalid_formula","Undeclared input.",start); }
-        record(terms,-1-axis,0);
-        return Expr(axis,p);
+    if codepoint_at(name,0)=='x' {
+        for axis in 0..input_slots(arity) {
+            if name==str_concat("x",int_text(axis)) {
+                if axis>=arity { pos_error("invalid_formula","Undeclared input.",start); }
+                record(terms,-1-axis,0);
+                return Expr(axis,p);
+            }
+        }
     }
     let op=token_op(name);
     if op==0 { pos_error("unsupported_formula","Unknown scalar operator or input.",start); }

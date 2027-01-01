@@ -427,19 +427,24 @@ fn sv_get(ref:i64)->i64 {
     if ref < 65536 { return ref; }
     return get(ref);
 }
+fn sv_argument_value(axis:i64,capacity:i64)->i64 {
+    if axis >= capacity { return 0; }
+    return get(sv_node(axis));
+}
 fn sv_case(pair:i64,mask:i64)->i64 {
     _ = put(C_SPEC_BINDINGS,mask);
     if get(C_SPEC_STYLE) != SP_RESULT && km_size(get(C_SPEC_ELEMENT)) == 2 {
         if get(C_SPEC_ELEMENT) % KM_FIELDS == KM_SIGNED { return put(C_SPEC_COLOR,sv_signed(pair)); }
         return put(C_SPEC_COLOR,pair);
     }
-    _ = put(C_SPEC_COLOR,get(sv_node(0)));
-    _ = put(C_SPEC_ALPHA,get(sv_node(1)));
-    // The diagnostic ABI uses separately named cells, unlike the DAG.
-    if get(C_SPEC_STYLE) == SP_RESULT && sv_scalar_axes() > 3 {
-        _ = put(C_SPEC_FOURTH,get(sv_node(3)));
-    }
-    return put(C_SPEC_THIRD,get(sv_node(2)));
+    // Only the diagnostic ABI knows these discontiguous cells. Do not
+    // sample padding or leave values from a previous export in the tuple.
+    var count:i64 = SV_SWEEP_WORDS;
+    if get(C_SPEC_STYLE) == SP_RESULT { count = sv_scalar_axes(); }
+    _ = put(C_SPEC_COLOR,sv_argument_value(0,count));
+    _ = put(C_SPEC_ALPHA,sv_argument_value(1,count));
+    _ = put(C_SPEC_THIRD,sv_argument_value(2,count));
+    return put(C_SPEC_FOURTH,sv_argument_value(3,count));
 }
 // Partition the checked scalar DAG by which input changes in the inner
 // byte loop. Neither graph construction nor this pass consults the IR.
