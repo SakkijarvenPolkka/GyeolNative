@@ -17,8 +17,13 @@ fn bv_hash(a:i64,b:i64,c:i64)->i64 {
     let x:i64 = ((a*1000003+b)*1000003+c)*LINK_PRIME;
     return (x ^ (x >>> 23) ^ (x >>> 42)) & (BV_BUCKETS-1);
 }
+// The last paid operation is legal. Preserve the first failed request
+// independently of table occupancy. A diagram can end exactly at capacity.
+const BV_WORK_EXHAUSTED = -1;
+const BV_NODES_EXHAUSTED = -2;
 fn bv_pay()->bool {
     let left:i64 = get(C_BV_FUEL);
+    if left == 0 { _ = put(C_BV_FUEL,BV_WORK_EXHAUSTED); }
     if left <= 0 { return false; }
     _ = put(C_BV_FUEL,left-1);
     return true;
@@ -46,7 +51,7 @@ fn bv_make(rank:i64,low:i64,high:i64)->i64 {
     }
     if !bv_pay() { return 0; }
     id = get(C_BV_NEXT);
-    if id >= BV_NODE_LIMIT { _ = put(C_BV_FUEL,0); return 0; }
+    if id >= BV_NODE_LIMIT { _ = put(C_BV_FUEL,BV_NODES_EXHAUSTED); return 0; }
     _ = put(C_BV_NEXT,id+1);
     let out:i64 = bv_row(id);
     _ = put(out,rank);
@@ -165,25 +170,47 @@ fn bv_sum(out:i64,a:i64,b:i64,subtract:bool)->i64 {
     }
     return bv_xor(prior,carry);
 }
-// Multiply sign-extended operands modulo 2^128 for the reference, or
-// modulo 2^64 for machine IMUL. A signed 64x64 product fits in 128 bits.
-fn bv_product(out:i64,a:i64,b:i64,checked:bool)->i64 {
+// If a sign bit repeats down to k, its total contribution is
+// -2^k. This follows from the two's-complement place weights, even
+// when the shared bit is a non-constant Boolean function. The form is
+// valid at either width. A signed 64 by 64 product fits in 128 bits.
+fn bv_sign_position(x:i64)->i64 {
+    var i:i64 = 63;
+    while i > 0 && get(x+i-1) == get(x+63) { i = i-1; }
+    return i;
+}
+fn bv_terms(x:i64)->i64 {
+    var i:i64 = bv_sign_position(x);
+    var count:i64 = 0;
+    while i >= 0 {
+        if get(x+i) != 0 { count = count+1; }
+        i = i-1;
+    }
+    return count;
+}
+fn bv_product(out:i64,lhs:i64,rhs:i64,checked:bool)->i64 {
+    var a:i64 = lhs;
+    var b:i64 = rhs;
+    if bv_terms(a) < bv_terms(b) { a = rhs; b = lhs; }
+    let sign:i64 = bv_sign_position(b);
     var width:i64 = 64;
     if checked { width = 128; }
     var i:i64 = 0;
     while i < width { _ = put(out+i,0); i = i+1; }
     i = 0;
-    while i < width && get(C_BV_FUEL) > 0 {
-        var scale:i64 = get(b+63);
-        if i < 64 { scale = get(b+i); }
+    while i <= sign && get(C_BV_FUEL) >= 0 {
+        let scale:i64 = get(b+i);
         if scale != 0 {
             var carry:i64 = 0;
+            if i == sign { carry = 1; }
             var j:i64 = 0;
             while i+j < width {
                 var bit:i64 = get(a+63);
                 if j < 64 { bit = get(a+j); }
+                var term:i64 = bv_and(bit,scale);
+                if i == sign { term = bv_not(term); }
                 let x:i64 = get(out+i+j);
-                let delta:i64 = bv_xor(x,bv_and(bit,scale));
+                let delta:i64 = bv_xor(x,term);
                 _ = put(out+i+j,bv_xor(delta,carry));
                 carry = bv_ite(delta,carry,x);
                 j = j+1;
@@ -263,7 +290,7 @@ fn bv_congruent(row:i64,first:i64,count:i64)->bool {
         }
         p = get(p+5);
     }
-    return get(C_BV_FUEL) > 0;
+    return get(C_BV_FUEL) >= 0;
 }
 fn bv_eval(node:i64)->i64 {
     let op:i64 = bv_kind(get(node+1));
@@ -314,7 +341,7 @@ fn bv_witness(row:i64,root:i64,count:i64)->i64 {
             var digit:i64 = 1;
             if bit < 63 { want = bv_not(want); digit = 0; }
             let subset:i64 = bv_and(remaining,want);
-            if get(C_BV_FUEL) <= 0 { return -1; }
+            if get(C_BV_FUEL) < 0 { return -1; }
             if subset == 0 { digit = 1-digit; }
             else { remaining = subset; }
             value = value | (digit << bit);
@@ -341,19 +368,19 @@ fn bv_prove(row:i64,first:i64,fuel:i64)->i64 {
     _ = bv_begin();
     if get(C_BV_EPOCH) == 0 { return -1; }
     if bv_congruent(row,first,count) { return 0; }
-    if get(C_BV_FUEL) <= 0 { return -1; }
+    if get(C_BV_FUEL) < 0 { return -1; }
     var domain:i64 = 1;
     var i:i64 = 0;
     while i < count {
         domain = bv_and(domain,bv_axis(row,i));
         i = i+1;
     }
-    if domain == 0 || get(C_BV_FUEL) <= 0 { return -1; }
+    if domain == 0 || get(C_BV_FUEL) < 0 { return -1; }
     var bad:i64 = 0;
     node = first;
     while node != 0 {
         let overflow:i64 = bv_eval(node);
-        if overflow < 0 || get(C_BV_FUEL) <= 0 { return -1; }
+        if overflow < 0 || get(C_BV_FUEL) < 0 { return -1; }
         bad = bv_or(bad,overflow);
         node = get(node+5);
     }
@@ -366,7 +393,7 @@ fn bv_prove(row:i64,first:i64,fuel:i64)->i64 {
         i = i+1;
     }
     let violation:i64 = bv_and(domain,bad);
-    if get(C_BV_FUEL) <= 0 { return -1; }
+    if get(C_BV_FUEL) < 0 { return -1; }
     if violation == 0 { return 0; }
     return bv_witness(row,violation,count);
 }
@@ -395,8 +422,8 @@ fn sc_plan(row:i64,first:i64,cost:i64)->i64 {
     let fund:i64 = (SV_BUDGET-used)*SC_CASES;
     let result:i64 = bv_prove(row,first,fund);
     let left:i64 = get(C_BV_FUEL);
-    if left <= 0 {
-        if get(C_BV_NEXT) >= BV_NODE_LIMIT {
+    if left < 0 {
+        if left == BV_NODES_EXHAUSTED {
             return sp_reject(SP_BUDGET,at,BV_NODE_LIMIT+1,BV_NODE_LIMIT);
         }
         return sp_reject(SP_BUDGET,at,fund+1,fund);
