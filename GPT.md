@@ -614,6 +614,7 @@ text_count(s: str, part: str) -> i64
       "max_bytes"
     ],
     "scope": "Count decoded immediate loads including repeats and the union of referenced read-only bytes. The supported ordinary i64 grammar is register-only. Table reads are unsupported. branchless:true forbids actual branch instructions but allows CMOV and the final RET. Only the branchless field also applies to checked byte loops.",
+    "inspection": "For a resource-extended scalar, inspect --symbols reports immediateLoads and rodataBytes together. A legacy inspection may omit the pair. Replay checks any supplied physical measurements against the decoded range.",
     "replay": "Supply the object with the raw scalar proof. A verified arithmetic leaf may declare these fields with target, max_bytes, optional max_instructions and optional max_branches. Existing v1 and v2 manifests cannot represent these bounds. The arithmetic verifier does not replay byte loops or machine-only contracts."
   }
 }

@@ -353,54 +353,56 @@ line spec-json spec-json-end
 >est":false,"image":{"scope":"scalar-image","version":1,"requires":["object","image","reference","symbols"]}},"leafResources":{"bits":{"max_literals"
 >:10,"max_rodata_bytes":11,"branchless":12},"requires":["target","max_bytes"],"scope":"Count decoded immediate loads including repeats and the union
 > of referenced read-only bytes. The supported ordinary i64 grammar is register-only. Table reads are unsupported. branchless:true forbids actual bra
->nch instructions but allows CMOV and the final RET. Only the branchless field also applies to checked byte loops.","replay":"Supply the object with
-> the raw scalar proof. A verified arithmetic leaf may declare these fields with target, max_bytes, optional max_instructions and optional max_branch
->es. Existing v1 and v2 manifests cannot represent these bounds. The arithmetic verifier does not replay byte loops or machine-only contracts."}},"un
->supported":["OS sandbox","WASM","escaping loans, owner copies, nested owners and overlapping mutable owner arguments","map deletion","hosted ARM64 a
->nd RISC-V","automatic raw pointer safety","device runtime services","variadic and aggregate foreign calls","hosted services inside native callbacks"
->],"examples":[{"source":"fn main()->i64{return 42;}","output":"42"},{"source":"fn main(n:i64)->i64{var s:i64=0;for i in 0..n{s=s+i;}return s;}","arg
->s":["5"],"output":"10"},{"source":"fn main()->unit{print(codepoint_count(\"\uacb0\"));}","output":"1"},{"source":"fn main()->i64{let x:[i64;2]=[4,7]
->;return array_replace(x,1,9)[1];}","output":"9"},{"source":"fn main()->unit{print(str_concat(\"input=\",stdin_text()));}","stdin":"hello","output":"
->input=hello"},{"source":"fn main(a:str,b:str)->i64{return codepoint_count(a)+byte_len(b);}","args":["\uc11c\uc6b8","\uacb0"],"output":"5"},{"source"
->:"fn main()->unit{print(arg_text(1));}","args":["one","two"],"output":"two"},{"source":"fn main()->unit{builder b;append(b,\"a\");append_join(b,\",\
->",\"b\");write(finish(b));}","output":"a,b"},{"source":"struct P{x:i64,y:i64} fn main()->i64{let p=P(3,4);return p.x+p.y;}","output":"7"},{"source":
->"struct Header @layout(16,8){tag:u8,length:u32,next:i64} const L=offsetof(Header,length); fn main()->i64{return L;}","output":"4"},{"source":"fn mai
->n()->i64{let r=Ok(42);return value_or(r,0);}","output":"42"},{"source":"fn main()->i64{var a=[1,2];let copy=a;a[0]=40;return a[0]+copy[1];}","output
->":"42"},{"source":"fn main()->i64{return inc(41);}fn inc(n:i64)->i64{return n+1;}","output":"42"},{"source":"fn add(a:i64,b:i64)->i64{return a+b;}\n
->fn main()->i64{return add(17,25);}","output":"42"},{"source":"fn main()->i64{var a=[21];a[0]=a[0]*2;return a[0];}","output":"42"},{"source":"fn main
->()->i64{vec v:i64;vec_push(v,21);v[0]=42;return vec_pop(v);}","output":"42"},{"source":"fn main()->i64{map m:i64,i64;m[-1]=42;return map_get_or(m,-1
->,0);}","output":"42"},{"source":"fn main()->i64{return (5 << 3) | 2;}","output":"42"},{"source":"const MASK=255; fn main()->i64{return 298&MASK;}","
->output":"42"},{"source":"fn main()->i64{vec v:str;vec_push(v,\"\uacb0\");map m:str,i64;let k=v[0];m[k]=map_get_or(m,k,0)+42;return m[\"\uacb0\"];}",
->"output":"42"},{"source":"struct Row{x:i64}\nfn main()->i64{var v=[Row(1);2];v[1].x=v[1].x+41;return v[1].x;}","output":"42"},{"source":"fn main()->
->i64{let x=[to_f32(1.5),to_f32(2)];return trunc_i64(array_sum(x)*to_f32(12));}","output":"42"},{"source":"fn main()->i64{return trunc_i64(sqrt_f64(17
->64.0));}","output":"42"},{"source":"fn main()->i64{var x=[0.5,1.5];x[0]=x[0]*5.0;return trunc_i64(array_sum(x));}","output":"4"},{"source":"@spec {
-> range0: 0 31 range1: 0 31 range2: 0 63 result: add(mul(x0, x1), x2) }\n@machine_contract {\n    target: x86_64 max_bytes: 32 max_stack: 0 max_branc
->hes: 0\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    let product = value * factor;\n    return product + bias;\n}\n\nfn main()->i64 {\n
->    return affine(12, 3, 5);\n}","output":"41"},{"source":"@unsafe fn main()->i64{let b=bytes(8);let p=ptr(*mut u16,addr(b));p[1]=42;return p[1];}",
->"output":"42"},{"source":"struct Pair @layout(4,2){tag:u8,count:u16} const data:[]u8=[1,0,42,0]; fn main()->i64{return layout(Pair,data).count;}","o
->utput":"42"},{"source":"struct Header @layout {tag:u8,length:u32} fn main()->i64{let b=bytes(sizeof(Header));store_field(Header,length,b,42);return
-> b[offsetof(Header,length)];}","output":"42"},{"source":"struct SavedFrame @layout {rip:i64 @offset(120),cs:i64,flags:i64,rsp:i64,ss:i64} static_ass
->ert(sizeof(SavedFrame)==160 && alignof(SavedFrame)==8); static_assert(offsetof(SavedFrame,rip)==120); fn main()->i64{return sizeof(SavedFrame)-offse
->tof(SavedFrame,rip);}","output":"40"}],"exportGrammar":["scalarContracts = scalarSpec,[\"@machine_contract\",\"{\",limitField,{limitField},\"}\"] |
-> \"@machine_contract\",\"{\",scalarField,{scalarField},\"}\" ;","scalarField = limitField | inputRange ;","kernelContracts = \"@spec\",\"{\",\"layou
->t\",\":\",laneSpec,\"}\",[contract] | contract ;","export = scalarExport | kernelExport ;","scalarExport = scalarContracts,\"fn\",name,\"(\",scalarP
->aram,[\",\",scalarParam,[\",\",scalarParam,[\",\",scalarParam]]],\")\",\"->\",\"i64\",\"{\",scalarBody,\"}\" ;","scalarParam = name,\":\",\"i64\" ;"
->,"kernelExport = kernelContracts,\"fn\",name,\"(\",[exportParam,{\",\",exportParam}],\")\",\"->\",exportType,\"{\",(mapKernel | kernel | bytesKernel
->),\"}\" ;","exportParam = name,\":\",exportType ;","exportType = distinctName | laneVector | \"i64\" | \"u32\" | \"u16x8\" | \"[\",\"i64\",\";\",\"8
->\",\"]\" | \"*\",\"mut\",\"u8\" | \"usize\" | \"i32\" ;","scalarBody = {scalarLet},(\"return\",scalarExpr,terminator | scalarIf,[scalarBody]) ;","sc
->alarLet = \"let\",name,[\":\",\"i64\"],\"=\",scalarExpr,terminator ;","scalarIf = \"if\",scalarTest,\"{\",scalarBody,\"}\",[\"else\",(scalarIf | \"{
->\",scalarBody,\"}\")] ;","scalarTest = scalarExpr,(\"==\" | \"!=\" | \"<\" | \"<=\" | \">\" | \">=\"),scalarExpr | \"(\",scalarTest,\")\" ;","scalar
->Expr = scalarOperand,{(\"+\" | \"-\" | \"*\" | \"&\" | \"|\" | \"^\"),scalarOperand} ;","scalarOperand = {\"-\" | \"~\"},(name | uint | layoutQuery
-> | \"(\",scalarExpr,\")\" | (\"min\" | \"max\" | integerMnemonic),\"(\",scalarExpr,\",\",scalarExpr,\")\") ;","mapKernel = \"kernel\",layout,\"{\",{
->\"let\",name,[\":\",layout],\"=\",expr,\";\"},\"return\",expr,\";\",\"}\" ;","layout = \"u8\" | \"u8x2\" | \"u8x4\" | \"u16\" | \"u16x2\" | \"u16x4\
->" | \"i16\" | \"i16x2\" | \"i16x4\" ;","bytesKernel = \"asm\",\"bytes\",\"{\",[\"init\",\"{\",{instruction},\"}\"],\"loop\",uint,\"{\",{byteOp},\"}\
->",{\"loop\",uint,\"{\",{byteOp},\"}\"},\"ret\",\";\",\"}\" ;","byteOp = instruction | \"ld\",width,name,\",\",name,\",\",uint,\";\" | \"st\",width,n
->ame,\",\",uint,\",\",name,\";\" ;","width = \"u8\" | \"u16\" | \"u32\" | \"v128\" ;","scalarSpec = \"@spec\",\"{\",inputRange,[inputRange,[inputRang
->e,[inputRange]]],[\"proof\",\":\",(\"poly\" | \"auto\" | \"symbolic\" | \"pieces\")],\"result\",\":\",scalarFormula,\"}\" ;","scalarFormula = \"x0\"
-> | \"x1\" | \"x2\" | \"x3\" | bound | formulaOp,\"(\",scalarFormula,\",\",scalarFormula,\")\" ;","laneSpec = layout,[\"budget\",\":\",(\"8\" | \"16\
->" | \"24\")],(\"each\",\":\",formula | \"lanes\",\":\",\"[\",formula,{\",\",formula},\"]\") | \"rgba8\",\"rgb\",\":\",formula,\"alpha\",\":\",formul
->a | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" | \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound | formulaOp,\"(\",for
->mula,\",\",formula,\")\" ;","formulaOp = \"add\" | \"sub\" | \"mul\" | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\" ;"]}
+>nch instructions but allows CMOV and the final RET. Only the branchless field also applies to checked byte loops.","inspection":"For a resource-exte
+>nded scalar, inspect --symbols reports immediateLoads and rodataBytes together. A legacy inspection may omit the pair. Replay checks any supplied ph
+>ysical measurements against the decoded range.","replay":"Supply the object with the raw scalar proof. A verified arithmetic leaf may declare these
+> fields with target, max_bytes, optional max_instructions and optional max_branches. Existing v1 and v2 manifests cannot represent these bounds. The
+> arithmetic verifier does not replay byte loops or machine-only contracts."}},"unsupported":["OS sandbox","WASM","escaping loans, owner copies, nest
+>ed owners and overlapping mutable owner arguments","map deletion","hosted ARM64 and RISC-V","automatic raw pointer safety","device runtime services"
+>,"variadic and aggregate foreign calls","hosted services inside native callbacks"],"examples":[{"source":"fn main()->i64{return 42;}","output":"42"}
+>,{"source":"fn main(n:i64)->i64{var s:i64=0;for i in 0..n{s=s+i;}return s;}","args":["5"],"output":"10"},{"source":"fn main()->unit{print(codepoint_
+>count(\"\uacb0\"));}","output":"1"},{"source":"fn main()->i64{let x:[i64;2]=[4,7];return array_replace(x,1,9)[1];}","output":"9"},{"source":"fn main
+>()->unit{print(str_concat(\"input=\",stdin_text()));}","stdin":"hello","output":"input=hello"},{"source":"fn main(a:str,b:str)->i64{return codepoint
+>_count(a)+byte_len(b);}","args":["\uc11c\uc6b8","\uacb0"],"output":"5"},{"source":"fn main()->unit{print(arg_text(1));}","args":["one","two"],"outpu
+>t":"two"},{"source":"fn main()->unit{builder b;append(b,\"a\");append_join(b,\",\",\"b\");write(finish(b));}","output":"a,b"},{"source":"struct P{x:
+>i64,y:i64} fn main()->i64{let p=P(3,4);return p.x+p.y;}","output":"7"},{"source":"struct Header @layout(16,8){tag:u8,length:u32,next:i64} const L=of
+>fsetof(Header,length); fn main()->i64{return L;}","output":"4"},{"source":"fn main()->i64{let r=Ok(42);return value_or(r,0);}","output":"42"},{"sour
+>ce":"fn main()->i64{var a=[1,2];let copy=a;a[0]=40;return a[0]+copy[1];}","output":"42"},{"source":"fn main()->i64{return inc(41);}fn inc(n:i64)->i6
+>4{return n+1;}","output":"42"},{"source":"fn add(a:i64,b:i64)->i64{return a+b;}\nfn main()->i64{return add(17,25);}","output":"42"},{"source":"fn ma
+>in()->i64{var a=[21];a[0]=a[0]*2;return a[0];}","output":"42"},{"source":"fn main()->i64{vec v:i64;vec_push(v,21);v[0]=42;return vec_pop(v);}","outp
+>ut":"42"},{"source":"fn main()->i64{map m:i64,i64;m[-1]=42;return map_get_or(m,-1,0);}","output":"42"},{"source":"fn main()->i64{return (5 << 3) | 2
+>;}","output":"42"},{"source":"const MASK=255; fn main()->i64{return 298&MASK;}","output":"42"},{"source":"fn main()->i64{vec v:str;vec_push(v,\"\uac
+>b0\");map m:str,i64;let k=v[0];m[k]=map_get_or(m,k,0)+42;return m[\"\uacb0\"];}","output":"42"},{"source":"struct Row{x:i64}\nfn main()->i64{var v=[
+>Row(1);2];v[1].x=v[1].x+41;return v[1].x;}","output":"42"},{"source":"fn main()->i64{let x=[to_f32(1.5),to_f32(2)];return trunc_i64(array_sum(x)*to_
+>f32(12));}","output":"42"},{"source":"fn main()->i64{return trunc_i64(sqrt_f64(1764.0));}","output":"42"},{"source":"fn main()->i64{var x=[0.5,1.5];
+>x[0]=x[0]*5.0;return trunc_i64(array_sum(x));}","output":"4"},{"source":"@spec { range0: 0 31 range1: 0 31 range2: 0 63 result: add(mul(x0, x1), x2)
+> }\n@machine_contract {\n    target: x86_64 max_bytes: 32 max_stack: 0 max_branches: 0\n}\nfn affine(value:i64, factor:i64, bias:i64)->i64 {\n    le
+>t product = value * factor;\n    return product + bias;\n}\n\nfn main()->i64 {\n    return affine(12, 3, 5);\n}","output":"41"},{"source":"@unsafe f
+>n main()->i64{let b=bytes(8);let p=ptr(*mut u16,addr(b));p[1]=42;return p[1];}","output":"42"},{"source":"struct Pair @layout(4,2){tag:u8,count:u16}
+> const data:[]u8=[1,0,42,0]; fn main()->i64{return layout(Pair,data).count;}","output":"42"},{"source":"struct Header @layout {tag:u8,length:u32} fn
+> main()->i64{let b=bytes(sizeof(Header));store_field(Header,length,b,42);return b[offsetof(Header,length)];}","output":"42"},{"source":"struct Saved
+>Frame @layout {rip:i64 @offset(120),cs:i64,flags:i64,rsp:i64,ss:i64} static_assert(sizeof(SavedFrame)==160 && alignof(SavedFrame)==8); static_assert
+>(offsetof(SavedFrame,rip)==120); fn main()->i64{return sizeof(SavedFrame)-offsetof(SavedFrame,rip);}","output":"40"}],"exportGrammar":["scalarContra
+>cts = scalarSpec,[\"@machine_contract\",\"{\",limitField,{limitField},\"}\"] | \"@machine_contract\",\"{\",scalarField,{scalarField},\"}\" ;","scala
+>rField = limitField | inputRange ;","kernelContracts = \"@spec\",\"{\",\"layout\",\":\",laneSpec,\"}\",[contract] | contract ;","export = scalarExpo
+>rt | kernelExport ;","scalarExport = scalarContracts,\"fn\",name,\"(\",scalarParam,[\",\",scalarParam,[\",\",scalarParam,[\",\",scalarParam]]],\")\"
+>,\"->\",\"i64\",\"{\",scalarBody,\"}\" ;","scalarParam = name,\":\",\"i64\" ;","kernelExport = kernelContracts,\"fn\",name,\"(\",[exportParam,{\",\"
+>,exportParam}],\")\",\"->\",exportType,\"{\",(mapKernel | kernel | bytesKernel),\"}\" ;","exportParam = name,\":\",exportType ;","exportType = disti
+>nctName | laneVector | \"i64\" | \"u32\" | \"u16x8\" | \"[\",\"i64\",\";\",\"8\",\"]\" | \"*\",\"mut\",\"u8\" | \"usize\" | \"i32\" ;","scalarBody =
+> {scalarLet},(\"return\",scalarExpr,terminator | scalarIf,[scalarBody]) ;","scalarLet = \"let\",name,[\":\",\"i64\"],\"=\",scalarExpr,terminator ;",
+>"scalarIf = \"if\",scalarTest,\"{\",scalarBody,\"}\",[\"else\",(scalarIf | \"{\",scalarBody,\"}\")] ;","scalarTest = scalarExpr,(\"==\" | \"!=\" | \
+>"<\" | \"<=\" | \">\" | \">=\"),scalarExpr | \"(\",scalarTest,\")\" ;","scalarExpr = scalarOperand,{(\"+\" | \"-\" | \"*\" | \"&\" | \"|\" | \"^\"),
+>scalarOperand} ;","scalarOperand = {\"-\" | \"~\"},(name | uint | layoutQuery | \"(\",scalarExpr,\")\" | (\"min\" | \"max\" | integerMnemonic),\"(\"
+>,scalarExpr,\",\",scalarExpr,\")\") ;","mapKernel = \"kernel\",layout,\"{\",{\"let\",name,[\":\",layout],\"=\",expr,\";\"},\"return\",expr,\";\",\"}
+>\" ;","layout = \"u8\" | \"u8x2\" | \"u8x4\" | \"u16\" | \"u16x2\" | \"u16x4\" | \"i16\" | \"i16x2\" | \"i16x4\" ;","bytesKernel = \"asm\",\"bytes\"
+>,\"{\",[\"init\",\"{\",{instruction},\"}\"],\"loop\",uint,\"{\",{byteOp},\"}\",{\"loop\",uint,\"{\",{byteOp},\"}\"},\"ret\",\";\",\"}\" ;","byteOp =
+> instruction | \"ld\",width,name,\",\",name,\",\",uint,\";\" | \"st\",width,name,\",\",uint,\",\",name,\";\" ;","width = \"u8\" | \"u16\" | \"u32\"
+> | \"v128\" ;","scalarSpec = \"@spec\",\"{\",inputRange,[inputRange,[inputRange,[inputRange]]],[\"proof\",\":\",(\"poly\" | \"auto\" | \"symbolic\"
+> | \"pieces\")],\"result\",\":\",scalarFormula,\"}\" ;","scalarFormula = \"x0\" | \"x1\" | \"x2\" | \"x3\" | bound | formulaOp,\"(\",scalarFormula,\
+>",\",scalarFormula,\")\" ;","laneSpec = layout,[\"budget\",\":\",(\"8\" | \"16\" | \"24\")],(\"each\",\":\",formula | \"lanes\",\":\",\"[\",formula,
+>{\",\",formula},\"]\") | \"rgba8\",\"rgb\",\":\",formula,\"alpha\",\":\",formula | \"pcm16\",\"sample\",\":\",formula ;","formula = \"x\" | \"x0\" |
+> \"x1\" | \"x2\" | \"x3\" | \"c\" | \"a\" | \"s\" | bound | formulaOp,\"(\",formula,\",\",formula,\")\" ;","formulaOp = \"add\" | \"sub\" | \"mul\"
+> | \"div\" | \"min\" | \"max\" | \"mod\" | \"band\" | \"bor\" | \"bxor\" ;"]}
 line caps-json caps-json-end
 >{"version":"0.2.0-preview.44.1-dev","targets":["windows-x64","linux-x64","bare-x64","bare-rv64","bare-arm64","uefi-x64"],"types":["i64","f64","f32",
 >"bool","str","[i64;N]","[f64;N]","[f32;N]","[bool;N]","[str;N]","[Record;N]","nominal struct","Result (i64 or str error)","unit (result only)","vec
@@ -519,9 +521,11 @@ line caps-json caps-json-end
 >version":1,"requires":["object","image","reference","symbols"]}},"leafResources":{"bits":{"max_literals":10,"max_rodata_bytes":11,"branchless":12},"
 >requires":["target","max_bytes"],"scope":"Count decoded immediate loads including repeats and the union of referenced read-only bytes. The supported
 > ordinary i64 grammar is register-only. Table reads are unsupported. branchless:true forbids actual branch instructions but allows CMOV and the fina
->l RET. Only the branchless field also applies to checked byte loops.","replay":"Supply the object with the raw scalar proof. A verified arithmetic l
->eaf may declare these fields with target, max_bytes, optional max_instructions and optional max_branches. Existing v1 and v2 manifests cannot repres
->ent these bounds. The arithmetic verifier does not replay byte loops or machine-only contracts."}}}
+>l RET. Only the branchless field also applies to checked byte loops.","inspection":"For a resource-extended scalar, inspect --symbols reports immedi
+>ateLoads and rodataBytes together. A legacy inspection may omit the pair. Replay checks any supplied physical measurements against the decoded range
+>.","replay":"Supply the object with the raw scalar proof. A verified arithmetic leaf may declare these fields with target, max_bytes, optional max_i
+>nstructions and optional max_branches. Existing v1 and v2 manifests cannot represent these bounds. The arithmetic verifier does not replay byte loop
+>s or machine-only contracts."}}}
 line stdlib-json stdlib-json-end
 >{"intrinsics":["assert(bool)->unit","print(i64|bool|str)->unit","min(i64,i64)->i64","max(i64,i64)->i64","byte_len(str)->i64","codepoint_count(str)->
 >i64","codepoint_at(str,i64)->i64","array_len([T;N])->i64","array_replace([T;N],i64,T)->[T;N]","array_sum([i64;N])->i64","array_contains([S;N],S)->bo
@@ -909,10 +913,11 @@ message guide guide-end
 >eInputs":3,"piecewiseManifest":false,"image":{"scope":"scalar-image","version":1,"requires":["object","image","reference","symbols"]}},"leafResource
 >s":{"bits":{"max_literals":10,"max_rodata_bytes":11,"branchless":12},"requires":["target","max_bytes"],"scope":"Count decoded immediate loads includ
 >ing repeats and the union of referenced read-only bytes. The supported ordinary i64 grammar is register-only. Table reads are unsupported. branchles
->s:true forbids actual branch instructions but allows CMOV and the final RET. Only the branchless field also applies to checked byte loops.","replay"
->:"Supply the object with the raw scalar proof. A verified arithmetic leaf may declare these fields with target, max_bytes, optional max_instructions
-> and optional max_branches. Existing v1 and v2 manifests cannot represent these bounds. The arithmetic verifier does not replay byte loops or machin
-|e-only contracts."}}
+>s:true forbids actual branch instructions but allows CMOV and the final RET. Only the branchless field also applies to checked byte loops.","inspect
+>ion":"For a resource-extended scalar, inspect --symbols reports immediateLoads and rodataBytes together. A legacy inspection may omit the pair. Repl
+>ay checks any supplied physical measurements against the decoded range.","replay":"Supply the object with the raw scalar proof. A verified arithmeti
+>c leaf may declare these fields with target, max_bytes, optional max_instructions and optional max_branches. Existing v1 and v2 manifests cannot rep
+|resent these bounds. The arithmetic verifier does not replay byte loops or machine-only contracts."}}
 |program = sourceUnit, {sourceUnit} ;
 |function = [identity], [intent], (ordinaryFunction | foreignDeclaration | callbackFunction) ;
 |ordinaryFunction = [boot], ("@unsafe",plainFunction | ["@tailrec"],(plainFunction | export)) ;

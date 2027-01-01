@@ -504,10 +504,12 @@ fn encoding(code:[]u8, start:i64)->Encoding {
     leaf_error(start,"Unsupported scalar arithmetic operation.");
     return Encoding(0,0,0,0);
 }
-struct Decoded { value:i64, instructions:i64, literals:i64 }
+struct Decoded { value:i64, instructions:i64, literals:i64, dataBytes:i64, jumps:i64 }
 fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->Decoded {
     var count=0;
     var loads=0;
+    var immediateBytes=0;
+    var registerBytes=0;
     var regs=[UNDEFINED;10];
     if input_slots(arity)>array_len(LEAF_ARGS) { leaf_error(0,"Unknown argument register."); }
     for i in 0..arity { regs[LEAF_ARGS[i]]=i; }
@@ -518,7 +520,13 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->Decoded {
             if p+1!=array_len(code) || regs[0]==UNDEFINED {
                 leaf_error(p,"Expected one final defined scalar result.");
             }
-            return Decoded(regs[0],count,loads);
+            // Before the one final return, every instruction must have
+            // been fully accounted for by immediate or register forms.
+            // Only then are both the external read set and edge set empty.
+            if immediateBytes+registerBytes!=p {
+                leaf_error(p,"Incomplete accounting of arithmetic operands.");
+            }
+            return Decoded(regs[0],count,loads,0,0);
         }
         let start=p;
         let instruction=encoding(code,p);
@@ -527,9 +535,18 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->Decoded {
         let src=instruction.src;
         var op=instruction.op;
         if !register(dst,arity) { leaf_error(start,"Unsupported destination."); }
-        if op==CONSTANT { loads=loads+1; regs[dst]=literal(nodes,src); continue; }
+        if op==CONSTANT {
+            immediateBytes=immediateBytes+(p-start);
+            loads=loads+1;
+            regs[dst]=literal(nodes,src);
+            continue;
+        }
         if !register(src,arity) || regs[src]==UNDEFINED { leaf_error(start,"Undefined operand."); }
-        if op==MOVE { regs[dst]=regs[src]; continue; }
+        if op==MOVE {
+            registerBytes=registerBytes+(p-start);
+            regs[dst]=regs[src];
+            continue;
+        }
         if regs[dst]==UNDEFINED { leaf_error(start,"Undefined left operand."); }
         if op==SELECT_LESS || op==SELECT_GREATER { leaf_error(start,"Unpaired selection."); }
         if op==COMPARE {
@@ -541,11 +558,16 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->Decoded {
             count=count+1;
             op=select.op;
             p=select.next;
+        } else if op!=WORD_ADD && op!=WORD_SUB && op!=WORD_MUL &&
+                  op!=WORD_AND && op!=WORD_OR && op!=WORD_XOR {
+            leaf_error(start,"Unclassified arithmetic effect.");
         }
+        // For a selection this spans the compare and its matching move.
+        registerBytes=registerBytes+(p-start);
         regs[dst]=operation(nodes,arity,op,regs[dst],regs[src]);
     }
     leaf_error(p,"Missing scalar result.");
-    return Decoded(UNDEFINED,0,0);
+    return Decoded(UNDEFINED,0,0,-1,-1);
 }
 
 // Signed reference intermediates have to exist in i64. Test inequalities
@@ -1439,9 +1461,9 @@ fn observed(doc:vec[Json],row:i64,key:str,actual:i64,required:bool)->bool {
     return number(doc,row,key)==actual;
 }
 
-fn fixed_metrics(doc:vec[Json],row:i64,n:i64,instructions:i64,required:bool)->bool {
+fn fixed_metrics(doc:vec[Json],row:i64,n:i64,instructions:i64,jumps:i64,required:bool)->bool {
     return number(doc,row,"bytes")==n && observed(doc,row,"instructions",instructions,required) &&
-           observed(doc,row,"stackBytes",0,required) && observed(doc,row,"branches",0,required) &&
+           observed(doc,row,"stackBytes",0,required) && observed(doc,row,"branches",jumps,required) &&
            observed(doc,row,"heapAllocations",0,required) && observed(doc,row,"calls",0,required) &&
            observed(doc,row,"spills",0,required) && observed(doc,row,"simdInstructions",0,required);
 }
@@ -1451,21 +1473,31 @@ fn check_bound(key:str, bound:i64, actual:i64, where:str)->unit {
             str_join("",where,",\"field\":\"",key,"\",\"actual\":",int_text(actual),",\"limit\":",int_text(bound)));
     }
 }
+fn branch_free(count:i64)->str {
+    if count==0 { return "true"; }
+    return "false";
+}
+
 fn replay_limits(doc:vec[Json],row:i64,rule:Policy,n:i64,decoded:Decoded,where:str)->str {
+    if decoded.dataBytes<0 || decoded.jumps<0 {
+        refuse("unsupported_profile","Operand or control effects could not be established.",where);
+    }
     if rule.mask==SPEC_ALONE { return ""; }
-    if !fixed_metrics(doc,row,n,decoded.instructions,true) ||
-       number(doc,row,"immediateLoads")!=decoded.literals || number(doc,row,"rodataBytes")!=0 ||
-       boolean(doc,row,"branchless")!=1 {
+    if !fixed_metrics(doc,row,n,decoded.instructions,decoded.jumps,true) ||
+       number(doc,row,"immediateLoads")!=decoded.literals || number(doc,row,"rodataBytes")!=decoded.dataBytes ||
+       (boolean(doc,row,"branchless")==1)!=(decoded.jumps==0) {
         refuse("resource_mismatch","Reported metrics differ from the decoded register leaf.",where);
     }
     check_bound("max_bytes",rule.maxCode,n,where);
     check_bound("max_instructions",rule.maxOps,decoded.instructions,where);
     check_bound("max_literals",rule.maxLoads,decoded.literals,where);
-    // Jump count and the referenced data set must already be empty
-    // by the closed decoder grammar. Bounds are always nonnegative.
+    check_bound("max_rodata_bytes",rule.maxData,decoded.dataBytes,where);
+    if (rule.mask & JUMPS)!=0 { check_bound("max_branches",rule.maxJumps,decoded.jumps,where); }
+    if rule.noJumps==1 { check_bound("branchless",0,decoded.jumps,where); }
     let counts=str_join("",",\"resources\":{\"checkedFields\":",int_text(rule.mask),
         ",\"bytes\":",int_text(n),",\"instructions\":",int_text(decoded.instructions),
-        ",\"immediateLoads\":",int_text(decoded.literals),",\"rodataBytes\":0,\"branchless\":true");
+        ",\"immediateLoads\":",int_text(decoded.literals),",\"rodataBytes\":",int_text(decoded.dataBytes),
+        ",\"branchless\":",branch_free(decoded.jumps));
     builder fields;
     append(fields,counts);
     append(fields,str_concat(",\"maxBytes\":",int_text(rule.maxCode)));
@@ -1846,7 +1878,7 @@ fn same_claim(doc:vec[Json], raw:Claim, ranges:vec[Axis],
     }
 }
 
-struct Progress { past:i64, work:i64, verdict:str, instructions:i64, literals:i64, declaration:i64 }
+struct Progress { past:i64, work:i64, verdict:str, instructions:i64, literals:i64, declaration:i64, dataBytes:i64, jumps:i64 }
 fn report_key(key:str)->bool {
     // Old standalone reports never grant a physical resource verdict.
     return key=="scope" || key=="bytes" || key=="instructions" ||
@@ -1949,7 +1981,7 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     }
     let verdict=str_join("","{\"symbol\":\"",item.name,"\",\"arithmetic\":\"",item.method,
                          "\",\"cases\":",int_text(cases),grid,physical,"}");
-    return Progress(offset+size,work,verdict,decoded.instructions,decoded.literals,declaration);
+    return Progress(offset+size,work,verdict,decoded.instructions,decoded.literals,declaration,decoded.dataBytes,decoded.jumps);
 }
 // PE/ELF mapping checks adapted from the supplied Native Image checker.
 // This path binds existing standalone integer leaves, not portable VM plans.
@@ -2125,7 +2157,7 @@ fn pi_pe(x:[]u8)->PiLayout {
 // The reference build and its symbol map are caller-supplied trust inputs.
 // No candidate, object, or reference is ever executed by this verifier.
 struct ImagePaths { image:str, reference:str, symbols:str, certificate:str }
-struct Census { instructions:i64, literals:i64, declaration:i64 }
+struct Census { instructions:i64, literals:i64, declaration:i64, dataBytes:i64, jumps:i64 }
 
 fn linked_interval(doc:vec[Json],r:i64,first:i64,end:i64)->Part {
     shape(doc,r,2);
@@ -2181,7 +2213,7 @@ fn linked_index(doc:vec[Json],layout:PiLayout,entries:mut map[str,i64])->i64 {
 // moves, conditional selection, and a final return. No memory operands,
 // spills, frame allocation, calls, SIMD or branch opcodes are accepted.
 fn linked_metrics(doc:vec[Json],row:i64,n:i64,decoded:Census)->unit {
-    if !fixed_metrics(doc,row,n,decoded.instructions,true) {
+    if !fixed_metrics(doc,row,n,decoded.instructions,decoded.jumps,true) {
         pi_bad("Resource fields differ from the independently decoded scalar leaf.");
     }
 }
@@ -2277,6 +2309,18 @@ fn linked_one(x:[]u8,object:[]u8,proof:vec[Json],row:i64,
     } else if find(symbols,report,"declarationWord")>=0 {
         pi_bad("Unexpected resource binding on a standalone leaf.");
     }
+    // Earlier maps had neither of these fields. Their complete raw
+    // measures and declaration binding are still checked above. Never
+    // trust a partial or inconsistent observation in a supplied map.
+    let reportsLoads=find(symbols,report,"immediateLoads")>=0;
+    let reportsData=find(symbols,report,"rodataBytes")>=0;
+    if reportsLoads || reportsData {
+        if declared==0 || !reportsLoads || !reportsData ||
+           number(symbols,report,"immediateLoads")!=census.literals ||
+           number(symbols,report,"rodataBytes")!=census.dataBytes {
+            pi_bad("Inspected operand counts differ from the decoded leaf.");
+        }
+    }
     linked_metrics(proof,fields,n,census);
     pi_check(inside(0,array_len(x),first,n) && inside(0,array_len(object),off,n));
     for i in 0..n {
@@ -2287,7 +2331,8 @@ fn linked_one(x:[]u8,object:[]u8,proof:vec[Json],row:i64,
     return str_join("","{\"symbol\":\"",name,"\",\"linkSymbol\":\"",abi,"\",\"objectOffset\":",
                     int_text(off),",\"start\":",int_text(first),",\"end\":",int_text(past),
                     ",\"instructions\":",int_text(census.instructions),",\"immediateLoads\":",
-                    int_text(census.literals),",\"branchless\":true,\"rodataBytes\":0,\"inputRanges\":",
+                    int_text(census.literals),",\"branchless\":",branch_free(census.jumps),
+                    ",\"rodataBytes\":",int_text(census.dataBytes),",\"inputRanges\":",
                     image_domain(proof,axes),"}");
 }
 
@@ -2344,7 +2389,7 @@ fn standalone_observations(doc:vec[Json],list:i64,counts:vec[Census])->unit {
         let facts=field(doc,row,"proof",OBJECT);
         if find(doc,facts,"checkedFields")<0 {
             let size=byte_len(text(doc,row,"hex"))/2;
-            if !fixed_metrics(doc,facts,size,counts[i].instructions,false) {
+            if !fixed_metrics(doc,facts,size,counts[i].instructions,counts[i].jumps,false) {
                 let where=str_join("",context(text(doc,row,"symbol")),",\"exportIndex\":",int_text(i));
                 refuse("resource_mismatch","Standalone observations differ from the decoded arithmetic leaf.",where);
             }
@@ -2385,7 +2430,7 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePat
     map seen:str,bool;
     builder results;
     vec metrics:Census;
-    var previous=Progress(0,0,"",0,0,0);
+    var previous=Progress(0,0,"",0,0,0,-1,-1);
     var row=list+1;
     for index in 0..count {
         vec ranges:Axis;
@@ -2398,7 +2443,7 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePat
         }
         previous=check_one(doc,row,index,abi,item,ranges,object,compare,previous);
         if index!=0 { append(results,","); }
-        vec_push(metrics,Census(previous.instructions,previous.literals,previous.declaration));
+        vec_push(metrics,Census(previous.instructions,previous.literals,previous.declaration,previous.dataBytes,previous.jumps));
         append(results,previous.verdict);
         row=doc[row].past;
     }

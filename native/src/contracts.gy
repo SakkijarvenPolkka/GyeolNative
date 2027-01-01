@@ -45,6 +45,15 @@ fn proof_query(id:i64)->i64 {
     if (get(m+8) & resource_mask()) != 0 {
         _ = put(C_QUERY_DECLARATION,link_contract(id));
         _ = put(C_QUERY_HAS_DECLARATION,1);
+        // A buffer has a branch census but no scalar operand census.
+        _ = put(C_QUERY_LOADS,-1);
+        let row:i64 = obj_meta(id);
+        if get(row+SP_STYLE) == SP_RESULT {
+            let data:i64 = sc_data_bytes(row,get(m+1));
+            if data < 0 { return fail_at(352,get(signature(id))); }
+            _ = put(C_QUERY_LOADS,get(row+OBJ_LITERAL_COUNT));
+            _ = put(C_QUERY_RODATA,data);
+        }
     }
     return 0;
 }

@@ -106,7 +106,10 @@ fn query_function(id:i64)->i64 {
     }
     _ = put(C_QUERY_IR_FLAGS,get(metrics+7) | get(metrics+8));
     _ = put(C_QUERY_IR_MISSES,get(metrics+9)-get(metrics+2));
-    if get(C_QUERY_LEAF) > 0 { _ = proof_query(id); }
+    if get(C_QUERY_LEAF) > 0 {
+        let measured:i64 = proof_query(id);
+        if measured < 0 { return measured; }
+    }
     let lifetime:i64 = life_stats(id);
     _ = put(C_QUERY_REGIONS,get(lifetime));
     _ = put(C_QUERY_RETAINED,get(lifetime+1));

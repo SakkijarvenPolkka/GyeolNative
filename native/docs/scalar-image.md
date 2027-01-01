@@ -44,4 +44,12 @@ The successful JSON document has `scope` equal to `scalar-image`, schema `gyeol.
 
 The caller supplies an independently trusted fresh build and the corresponding compiler symbol map. Different path strings alone cannot establish independent provenance. The certificate is unsigned. A matching digest cannot authenticate its issuer, the compiler, original source or the map. It does not prove control flow from the entry point to a particular leaf, enforce input preconditions in callers, prove adapter behavior or cover unrelated functions. An arithmetic claim can be true while the application returns a wrong answer.
 
+For an extended scalar inspection, immediateLoads and rodataBytes must
+either both match the decoded facts or both be absent in an earlier map.
+A missing pair does not remove the physical checks on the proof and
+object. A partial pair or disagreement is an image mismatch. For
+standalone legacy arithmetic the compact proof with just scope and bytes
+is still supported. Supplied instruction or effect counts must be exact.
+See [decoded evidence](decoded-evidence.md) for the replay boundary.
+
 Exit 0 means replay succeeded. Exit 1 covers mismatches including `image_mismatch` and `certificate_mismatch`. Exit 2 covers usage, unsupported profiles, budgets and file errors. Earlier arithmetic failures retain their original diagnostics. A missing optional input explicitly requested by the caller is an error. Neither portable plans nor floating-point or recursive claims are supported by this mode.

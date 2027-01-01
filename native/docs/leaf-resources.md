@@ -79,6 +79,16 @@ projections of these new fields remain unsupported. The accepted format
 cannot authenticate the original source. Keep trusted inputs and exact
 build provenance.
 
+## Reading the evidence
+
+For an extended scalar, inspect --symbols reports immediateLoads and
+rodataBytes together alongside branches and the declaration word.
+The [operand check](decoded-evidence.md) establishes the complete set of
+read operands first. A scalar receipt covers that leaf alone. An unrelated
+table or a branch in the caller remains legal. A bound on literal count
+cannot detect an incorrect result and a correct formula cannot waive the
+bound. Keep both requirements when both matter.
+
 ## Reproduce
 
 Build the verifier independently from the same checkout. From native/
@@ -89,6 +99,7 @@ on a Windows host. Both object formats run in a single invocation.
 cc=./build/gyeol-linux-x64
 "$cc" build verify_scalar.gy -o build/gyeol-verify
 python3 -I -B -S tests/leaf_resources.py --compiler "$cc" --verifier build/gyeol-verify --seed 91863242431 --report build/resource-replay.json
+python3 -I -B -S tests/decoded_evidence.py --compiler "$cc" --verifier build/gyeol-verify --seed 917451187 --report build/decoded-evidence.json
 ~~~
 
 This probe records each positive and negative CLI outcome separately.
