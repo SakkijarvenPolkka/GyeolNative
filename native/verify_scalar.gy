@@ -1401,7 +1401,7 @@ fn pi_pe(x:[]u8)->PiLayout {
 // Final-image binding for the ordinary, standalone i64 proof profile.
 // The reference build and its symbol map are caller-supplied trust inputs.
 // No candidate, object, or reference is ever executed by this verifier.
-struct ImagePaths { image:str, reference:str, symbols:str }
+struct ImagePaths { image:str, reference:str, symbols:str, certificate:str }
 struct Census { instructions:i64, literals:i64 }
 
 fn linked_interval(doc:vec[Json],r:i64,first:i64,end:i64)->Part {
@@ -1465,6 +1465,63 @@ fn linked_metrics(doc:vec[Json],row:i64,n:i64,decoded:Census)->unit {
     }
 }
 
+
+// Canonical scalar-image certificate, version 1. Only validated numeric values
+// and ASCII symbol names enter the output. Full-width endpoints stay decimal
+// strings so even consumers with binary64 JSON numbers can recover them.
+fn image_domain(proof:vec[Json], axes:i64)->str {
+    builder ranges;
+    append(ranges,"[");
+    var row=axes+1;
+    while row<proof[axes].past {
+        if row!=axes+1 { append(ranges,","); }
+        append(ranges,str_join("","[\"",int_text(number(proof,row,"min")),"\",\"",
+                               int_text(number(proof,row,"max")),"\"]"));
+        row=proof[row].past;
+    }
+    append(ranges,"]");
+    return finish(ranges);
+}
+
+// compare_object already checked all section bounds and every relocation.
+// ELF has no relocation sections. Each COFF .pdata entry has three checked
+// IMAGE_REL_AMD64_ADDR32NB records, none of them in the arithmetic leaf.
+fn image_objects(object:[]u8, abi:str, count:i64)->str {
+    if abi=="s" {
+        return ",\"objectFormat\":\"ELF64\",\"relocations\":{\"count\":0,\"leafCount\":0}";
+    }
+    let symtab=word(object,8,4);
+    let records=3*count;
+    let off=symtab-10*records;
+    return str_join("",",\"objectFormat\":\"COFF\",\"relocations\":{\"count\":",
+                    int_text(records),",\"leafCount\":0,\"section\":\".pdata\",\"fileStart\":",int_text(off),
+                    ",\"fileEnd\":",int_text(symtab),
+                    ",\"kind\":\"IMAGE_REL_AMD64_ADDR32NB\",\"targetsPerExport\":[\".text\",\".text\",\".xdata\"]}");
+}
+
+fn wrong_certificate()->unit {
+    print("{\"ok\":false,\"scope\":\"scalar-image\",\"reason\":\"certificate_mismatch\",\"message\":\"Certificate differs from independent replay.\"}");
+    exit(1);
+}
+
+// Compare the full output of an independent replay, without trusting fields
+// in the supplied certificate. Only the trailing CLI newline is optional.
+fn compare_certificate(path:str,s:str)->unit {
+    let bytes_in=read_bytes(path);
+    var n=array_len(bytes_in);
+    if n>byte_len(s)+2 || n<byte_len(s) { wrong_certificate(); }
+    for i in 0..n {
+        if bytes_in[i]>127 || bytes_in[i]==0 { wrong_certificate(); }
+    }
+    if n>0 && bytes_in[n-1]==10 {
+        n=n-1;
+        if n>0 && bytes_in[n-1]==13 { n=n-1; }
+    }
+    if n!=byte_len(s) { wrong_certificate(); }
+    let full=bytes_text(bytes_in);
+    if str_slice(full,0,n)!=s { wrong_certificate(); }
+}
+
 fn linked_one(x:[]u8,object:[]u8,proof:vec[Json],row:i64,
               symbols:vec[Json],entry:i64,census:Census)->str {
     let machine=field(symbols,entry,"machine",OBJECT);
@@ -1498,7 +1555,8 @@ fn linked_one(x:[]u8,object:[]u8,proof:vec[Json],row:i64,
     return str_join("","{\"symbol\":\"",name,"\",\"linkSymbol\":\"",abi,"\",\"objectOffset\":",
                     int_text(off),",\"start\":",int_text(first),",\"end\":",int_text(past),
                     ",\"instructions\":",int_text(census.instructions),",\"immediateLoads\":",
-                    int_text(census.literals),",\"branchless\":true,\"rodataBytes\":0}");
+                    int_text(census.literals),",\"branchless\":true,\"rodataBytes\":0,\"inputRanges\":",
+                    image_domain(proof,axes),"}");
 }
 
 fn compare_image(paths:ImagePaths,object:[]u8,doc:vec[Json],abi:str,
@@ -1565,11 +1623,13 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePat
     }
     vec manifest:Json;
     var wanted=0;
+    var companion_hash="null";
     var compared="false";
     if manifest_path!="" {
         let companion_bytes=read_bytes(manifest_path);
         read_json(companion_bytes,MANIFEST_LIMIT,manifest);
         wanted=companion(doc,manifest,proof_hash,object_hash);
+        if paths.image!="" { companion_hash=str_join("","\"",file_digest(companion_bytes),"\""); }
         compared="true";
     }
     map seen:str,bool;
@@ -1597,27 +1657,33 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePat
     var scope="scalar-arithmetic";
     if paths.image!="" {
         scope="scalar-image";
-        linked=compare_image(paths,object,doc,abi,metrics);
+        let binding=compare_image(paths,object,doc,abi,metrics);
+        linked=str_join("",",\"schema\":\"gyeol.scalar-image\",\"version\":1,\"manifestSha256\":",
+                        companion_hash,image_objects(object,abi,count),binding);
     }
-    print(str_join("","{\"ok\":true,\"scope\":\"",scope,"\",\"proofSha256\":\"",
-                   proof_hash,"\"",binding_info,",\"manifestCompared\":",compared,
-                   linked,",\"exports\":[",finish(results),"]}"));
+    let verdict=str_join("","{\"ok\":true,\"scope\":\"",scope,"\",\"proofSha256\":\"",
+                         proof_hash,"\"",binding_info,",\"manifestCompared\":",compared,
+                         linked,",\"exports\":[",finish(results),"]}");
+    if paths.certificate!="" { compare_certificate(paths.certificate,verdict); }
+    print(verdict);
 }
 fn usage()->unit {
-    refuse("usage","gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]]","");
+    refuse("usage","gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json] [--image EXE --reference FRESH --symbols MAP.json [--certificate FILE]]]","");
 }
 fn main()->unit {
     let argc=arg_count();
     if argc==1 && arg_text(0)=="--help" {
         print("gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]]");
-        print("gyeol-verify PROOF.json --object OBJ [--manifest JSON] --image EXE --reference FRESH --symbols MAP.json");
+        print("gyeol-verify PROOF.json --object OBJ [--manifest JSON] --image EXE --reference FRESH --symbols MAP.json [--certificate FILE]");
         print("Image mode compares the whole file with a trusted build, then binds the decoded i64 leaves to its inspect --symbols report.");
         print("Only the arithmetic leaves are verified. Pass matching hosted targets and new relative paths.");
         print("gyeol-verify capabilities --json");
         print("Replay a standalone ELF64 or COFF scalar @spec proof. Use relative paths.");
         print("Exhaustive checking takes 1..4 inputs. Polynomial checking takes 1..3. Limit 65536 cases per export.");
         print("A manifest requires --object. Use v2 if any export has four inputs and v1 otherwise.");
-        print("JSON scope scalar-arithmetic. Successful replay reports which files were compared.");
+        print("Arithmetic replay uses scalar-arithmetic. Image success uses scalar-image and emits a canonical JSON certificate.");
+        print("Supply --certificate to compare a previous certificate after replay. Keep the reference and matching map trusted.");
+        print("This does not authenticate builds, verify wrapper calls or check the rest of the program.");
         print("Exit 0 match, 1 invalid data or mismatch, 2 usage, budget, unsupported profile or file error.");
         print("Unavailable files report a runtime error on stderr. No comparison is optional once requested.");
         print("gyeol-verify build/delay.json --object build/delay.o");
@@ -1627,16 +1693,17 @@ fn main()->unit {
     if argc==2 && arg_text(0)=="capabilities" && arg_text(1)=="--json" {
         print(str_join("","{\"tool\":\"gyeol-verify\",\"scope\":\"scalar-arithmetic\",\"caseLimit\":",int_text(CASE_LIMIT),
                        ",\"exhaustiveInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"polynomialInputs\":",int_text(POLYNOMIAL_INPUTS),
-                       ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bareReport\":false}"));
+                       ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bareReport\":false,\"image\":{\"scope\":\"scalar-image\",\"version\":1,\"targets\":[\"windows-x64\",\"linux-x64\"]}}"));
         return;
     }
-    if argc!=1 && argc!=3 && argc!=5 && argc!=9 && argc!=11 { usage(); }
+    if argc<1 || argc%2==0 { usage(); }
     if arg_text(0)=="" || starts(arg_text(0),"--") { usage(); }
     var object_path="";
     var manifest_path="";
     var image="";
     var reference="";
     var symbols="";
+    var certificate="";
     var i=1;
     while i<argc {
         let key=arg_text(i);
@@ -1647,12 +1714,13 @@ fn main()->unit {
         else if key=="--image" && image=="" { image=value; }
         else if key=="--reference" && reference=="" { reference=value; }
         else if key=="--symbols" && symbols=="" { symbols=value; }
+        else if key=="--certificate" && certificate=="" { certificate=value; }
         else { usage(); }
         i=i+2;
     }
     if manifest_path!="" && object_path=="" { usage(); }
-    let paths=ImagePaths(image,reference,symbols);
-    if image!="" || reference!="" || symbols!="" {
+    let paths=ImagePaths(image,reference,symbols,certificate);
+    if image!="" || reference!="" || symbols!="" || certificate!="" {
         if object_path=="" || image=="" || reference=="" || symbols=="" || image==reference { usage(); }
     }
     let raw=read_bytes(arg_text(0));
