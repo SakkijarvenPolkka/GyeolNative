@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from spec_auto import Suite, TARGETS, unary
-from variants import cc, host, invoke, root
+from variants import cc, host, invoke, root, suffix
 
 
 def pressure(count):
@@ -82,9 +82,11 @@ class Capacity(Suite):
         unit = self.work/'tight.gy'
         unit.write_text(folded.replace('work:4', 'work:1'), encoding='ascii')
         for verb in ('proof', 'object', 'header', 'build'):
-            out = self.work/('absent.'+verb)
+            # A native build validates the output suffix before expanding
+            # the leaf. Use the host's executable suffix for that command.
+            out = self.work/('absent'+(suffix if verb == 'build' else '.'+verb))
             result = self.cmd([cc, verb, unit, '-o', out], 1)
-            assert result['code'] == 'S359' and not out.exists(), result
+            assert result['code'] == 'S359' and not out.exists(), (verb, result)
             self.counts['refused'] += 1
 
     def deep_diagram(self):
