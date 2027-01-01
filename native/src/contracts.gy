@@ -73,6 +73,12 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
     let row:i64 = obj_meta(id);
     let scalar:bool = get(row+SP_STYLE) == SP_RESULT;
     let arithmetic:bool = scalar && get(row+SP_TOKEN) != 0;
+    var literals:i64 = 0;
+    var excess:i64 = first;
+    var allowance:i64 = 9223372036854775807;
+    if scalar && resource_requested(row,CONTRACT_LITERALS) {
+        allowance = get(resource_cell(id,CONTRACT_LITERALS));
+    }
     if scalar { _ = sc_reset(id); }
     var live:i64 = (1 << info.arity)-1;
     var carry:bool = false;
@@ -95,6 +101,13 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
             let select:bool = sel.kind == MD_WIDE+MD_CMOVL || sel.kind == MD_WIDE+MD_CMOVG;
             if compare != select || sel.dst != v.dst || sel.src != v.src ||
                !sc_accept(sel,bd_at(count),arithmetic) { return leaf_reject(id,bd_at(count),count); }
+            // The accepted scalar grammar is register-only. Any instruction
+            // with a memory operand fails the decoder. Count the final
+            // immediate loads, including repeated values and dead writes.
+            if op == MD_WIDE+MD_IMM {
+                if literals == allowance { excess = at; }
+                literals = literals+1;
+            }
             eax = get(sc_slot(0)) >= 0;
         } else {
             if info.result == 1 {
@@ -124,6 +137,12 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
             return obj_budget(id,fact,contract);
         }
         mask = get(C_CONTRACT_FLAGS);
+        if scalar && (mask & resource_mask()) != 0 {
+            if literals > allowance {
+                return budget_reject(id,contract,CONTRACT_LITERALS,15,excess,literals,allowance);
+            }
+            _ = put(row+OBJ_LITERAL_COUNT,literals);
+        }
     }
     _ = save_proof(id,fact,mask);
     if arithmetic { return sc_verify(row,bd_at(stop)); }
@@ -180,7 +199,6 @@ fn obj_failure(reason:i64,site:i64,at:i64,actual:i64)->i64 {
 }
 fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
     let code:CodeRange = code_range(id);
-    let base:i64 = signature(id);
     var why:i64 = 3;
     var actual:i64 = fact.simd;
     var limit:i64 = 1;
@@ -217,6 +235,10 @@ fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
             }
         }
     }
+    return budget_reject(id,contract,field,why,at,actual,limit);
+}
+fn budget_reject(id:i64,contract:i64,field:i64,why:i64,at:i64,actual:i64,limit:i64)->i64 {
+    let base:i64 = signature(id);
     var t:i64 = contract;
     while t < get(base) && contract_field(t) != field { t = t+1; }
     if t == get(base) { t = contract; }
@@ -517,7 +539,11 @@ fn md_decode(id:i64,first:i64,end:i64,buffer:bool)->i64 {
             if target < 0 || j+1 == i { return bd_reject(5,bd_at(j)); }
             _ = put(p+3,target);
             let row:i64 = obj_meta(id);
-            if edges == get(row+OBJ_JUMPS) { _ = put(row+OBJ_BR_SITE,bd_at(j)); }
+            if requires_branchless(id) {
+                if edges == 0 { _ = put(row+OBJ_BR_SITE,bd_at(j)); }
+            } else {
+                if edges == get(row+OBJ_JUMPS) { _ = put(row+OBJ_BR_SITE,bd_at(j)); }
+            }
             edges = edges+1;
         }
         j = j+1;
@@ -793,6 +819,9 @@ fn bd_walk(id:i64)->i64 {
     if head != 0 || groups == 0 || last != stride { return bd_reject(5,end); }
     if paths == 0 && get(row+OBJ_SIMD) != 0 { return bd_reject(8,code.leaf); }
     let fact:LeafProof = LeafProof(code.limit-code.leaf,count,0,branches,0,0,0,simd);
+    if branches != 0 && requires_branchless(id) {
+        return budget_reject(id,get(signature(id)+15),CONTRACT_BRANCHLESS,16,get(row+OBJ_BR_SITE),branches,0);
+    }
     if !meets_limits(current_limits(),fact) { return obj_budget(id,fact,get(signature(id)+15)); }
     _ = put(row+OBJ_SIMD_LOOP,paths);
     _ = put(row+OBJ_GROUPS,groups);

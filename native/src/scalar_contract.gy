@@ -12,7 +12,7 @@ const SC_CASES = 65536;
 const SC_POLY = 1;
 const SC_BITVECTOR = 2;
 const SC_AUTO = 3;
-const TXT_BITVECTOR = 133;
+const TXT_BITVECTOR = 124;
 fn sc_symbolic(row:i64)->bool {
     return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_BITVECTOR;
 }
@@ -346,7 +346,9 @@ fn sc_other(row:i64,depth:i64,tail:bool)->SCFlow {
 }
 fn sc_branch(row:i64,depth:i64,tail:bool)->SCFlow {
     let site:i64 = here();
-    if get(row+OBJ_MASK) != CONTRACT_SPEC_ONLY || !take(303) { return SCFlow(fail_at(350,site),0); }
+    let fields:i64 = get(row+OBJ_MASK);
+    if (fields != CONTRACT_SPEC_ONLY && ((fields & resource_mask()) == 0 || get(row+SP_TOKEN) == 0)) ||
+       !take(303) { return SCFlow(fail_at(350,site),0); }
     if polynomial(row) { return SCFlow(syntax_detail(350,site,633),0); }
     if depth >= 48 { return SCFlow(fail_at(402,site),0); }
     var groups:i64 = sc_groups();

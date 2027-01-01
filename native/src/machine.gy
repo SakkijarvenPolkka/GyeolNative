@@ -22,6 +22,27 @@ fn kernel_mode(at:i64)->i64 {
 // Stable bits for the original fields, independent of new word IDs.
 const CONTRACT_INSTRUCTIONS = 8;
 const CONTRACT_SPEC_ONLY = 512;
+// Bit 9 denotes a specification without any machine fields. Keep the
+// existing mask stable. The three extension keys follow it in wire order.
+const CONTRACT_LITERALS = 10;
+const CONTRACT_RODATA = 11;
+const CONTRACT_BRANCHLESS = 12;
+fn resource_mask()->i64 {
+    return (1 << CONTRACT_LITERALS) | (1 << CONTRACT_RODATA) | (1 << CONTRACT_BRANCHLESS);
+}
+fn resource_requested(row:i64,key:i64)->bool {
+    return (get(row+OBJ_MASK) & (1 << key)) != 0;
+}
+// The existing twelve-word metrics row dedicates its first nine words
+// to the facts returned by proof_query. Keep the remaining three words
+// disjoint from the scalar expression graph and the buffer checking state.
+fn resource_cell(id:i64,key:i64)->i64 {
+    return kernel_metrics(id)+9+(key-CONTRACT_LITERALS);
+}
+fn requires_branchless(id:i64)->bool {
+    return resource_requested(obj_meta(id),CONTRACT_BRANCHLESS) &&
+           get(resource_cell(id,CONTRACT_BRANCHLESS)) != 0;
+}
 fn export_fields(row:i64)->bool {
     let flags:i64 = get(row+OBJ_MASK);
     return flags == CONTRACT_SPEC_ONLY || (flags & 3) == 3;
@@ -32,6 +53,13 @@ fn contract_field(t:i64)->i64 {
     let end:i64 = token_end(t);
     if end-at == 16 && ascii_key(at,at+8) == KEY_max_inst &&
        ascii_key(at+8,end) == KEY_ructions { return CONTRACT_INSTRUCTIONS; }
+    if end-at > 8 && end-at <= 16 {
+        let prefix:i64 = ascii_key(at,at+8);
+        let suffix:i64 = ascii_key(at+8,end);
+        if prefix == KEY_max_lite && suffix == KEY_rals { return CONTRACT_LITERALS; }
+        if prefix == KEY_max_roda && suffix == KEY_ta_bytes { return CONTRACT_RODATA; }
+        if prefix == KEY_branchle && suffix == KEY_ss { return CONTRACT_BRANCHLESS; }
+    }
     return word_range(t,68,75)-68;
 }
 fn contract_defaults()->i64 {
@@ -46,7 +74,7 @@ fn contract_defaults()->i64 {
     _ = put(C_ALLOW_SPILL,0);
     return 0;
 }
-fn read_contract(row:i64)->i64 {
+fn read_contract(id:i64,row:i64)->i64 {
     let start:i64 = here();
     if !word_is(start, 67) { return fail_at(323, start); }
     _ = advance();
@@ -74,7 +102,8 @@ fn read_contract(row:i64)->i64 {
                 if !word_is(here(),39) { return fail_at(324,here()); }
                 _ = advance();
             } else {
-                if key <= 3 || key == CONTRACT_INSTRUCTIONS {
+                if key <= 3 || key == CONTRACT_INSTRUCTIONS ||
+                   key == CONTRACT_LITERALS || key == CONTRACT_RODATA {
                     if kind() != 2 { return fail_at(323,here()); }
                     let status:i64 = read_integer(false);
                     if status < 0 { return status; }
@@ -83,8 +112,16 @@ fn read_contract(row:i64)->i64 {
                     if key == 2 { _ = put(C_LIMIT_STACK,value); }
                     if key == 3 { _ = put(C_LIMIT_BRANCHES,value); }
                     if key == CONTRACT_INSTRUCTIONS { _ = put(C_LIMIT_INSTRUCTIONS,value); }
+                    if key == CONTRACT_LITERALS || key == CONTRACT_RODATA {
+                        _ = put(resource_cell(id,key),value);
+                    }
                 } else {
                     if kind() != 307 && kind() != 308 { return fail_at(323,here()); }
+                    if key == CONTRACT_BRANCHLESS {
+                        var enabled:i64 = 0;
+                        if kind() == 307 { enabled = 1; }
+                        _ = put(resource_cell(id,key),enabled);
+                    }
                     if kind() == 307 {
                         if key == 4 { _ = put(C_ALLOW_HEAP,1); }
                         if key == 5 { _ = put(C_ALLOW_CALLS,1); }
@@ -306,7 +343,7 @@ fn module_contract(id:i64)->i64 {
     } else {
         if !take(64) { return fail_at(323,here()); }
         contract = here();
-        let c:i64 = read_contract(row);
+        let c:i64 = read_contract(id,row);
         if c < 0 { return c; }
     }
     _ = put(row+OBJ_LIMIT,get(C_CONTRACT_BYTES));
@@ -390,6 +427,15 @@ fn module_kernel(id:i64)->i64 {
         if get(row+SP_TOKEN) != 0 && get(base+2) != K_BYTE_STATUS { return fail_at(357,get(row+SP_TOKEN)); }
     }
     let ty:i64 = get(base+2);
+    let extended:i64 = get(row+OBJ_MASK) & resource_mask();
+    if extended != 0 {
+        if !export_fields(row) { return fail_at(323,get(base+15)); }
+        // Only scalar arithmetic has an immediate census. Buffer loops
+        // already have an independently decoded control-flow graph.
+        if mode != 0 && (ty != K_BYTE_STATUS || extended != (1 << CONTRACT_BRANCHLESS)) {
+            return fail_at(323,get(base+15));
+        }
+    }
     let ranges:i64 = get(row+OBJ_RANGES);
     if ranges >= (1 << count) { return fail_at(353,at); }
     if ty == K_BYTE_STATUS {

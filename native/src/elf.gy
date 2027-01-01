@@ -69,6 +69,13 @@ const TXT_ENDIF = 87;
 const TXT_MAX_INSTRUCTIONS = 103;
 const TXT_INLINE = 111;
 const TXT_IF_DEBUG = 112;
+const TXT_CHECKED_FIELDS = 125;
+const TXT_MAX_LITERALS = 126;
+const TXT_MAX_RODATA_BYTES = 127;
+const TXT_REQUIRE_BRANCHLESS = 128;
+const TXT_IMMEDIATE_LOADS = 129;
+const TXT_RODATA_BYTES = 130;
+const TXT_BRANCHLESS = 131;
 
 // Freestanding ELF64 ET_REL writer. It writes a fresh object without a program
 // runtime. All writes target an empty, bounded workspace. Negative length
@@ -97,6 +104,8 @@ const OBJ_SIMD_LOOP = 21;
 // stricter zero-stack, no-effects subset during leaf verification.
 const OBJ_DECL_STACK = 22;
 const OBJ_DECL_EFFECTS = 23;
+// Scalar-only fact measured during the accepted physical decode.
+const OBJ_LITERAL_COUNT = 24;
 const OBJ_BR_SITE = 25;
 // Logical element size for generated slice kernels only. The proof
 // decodes its stride again from the final function.
@@ -394,6 +403,36 @@ fn obj_range_text(row:i64,i:i64)->i64 {
     x = obj_bound(get(row+OBJ_RANGE_HIGH+i));
     return x;
 }
+fn obj_boolean(value:bool)->i64 {
+    if value { return image_text(TXT_TRUE); }
+    return image_text(TXT_FALSE);
+}
+fn obj_physical(id:i64,row:i64,metrics:i64)->i64 {
+    _ = image_text(TXT_CHECKED_FIELDS);
+    _ = obj_num(get(row+OBJ_MASK));
+    if resource_requested(row,CONTRACT_LITERALS) {
+        _ = image_text(TXT_MAX_LITERALS);
+        _ = obj_num(get(resource_cell(id,CONTRACT_LITERALS)));
+    }
+    if resource_requested(row,CONTRACT_RODATA) {
+        _ = image_text(TXT_MAX_RODATA_BYTES);
+        _ = obj_num(get(resource_cell(id,CONTRACT_RODATA)));
+    }
+    if resource_requested(row,CONTRACT_BRANCHLESS) {
+        _ = image_text(TXT_REQUIRE_BRANCHLESS);
+        _ = obj_boolean(requires_branchless(id));
+    }
+    if get(row+SP_STYLE) == SP_RESULT {
+        _ = image_text(TXT_IMMEDIATE_LOADS);
+        _ = obj_num(get(row+OBJ_LITERAL_COUNT));
+        // The register-only decoder admits no memory operand or data
+        // relocation. Buffer metrics deliberately make no such claim.
+        _ = image_text(TXT_RODATA_BYTES);
+        _ = obj_num(0);
+    }
+    _ = image_text(TXT_BRANCHLESS);
+    return obj_boolean(get(metrics+3) == 0);
+}
 fn obj_proof(id:i64)->i64 {
     let m:i64 = kernel_metrics(id);
     let row:i64 = obj_meta(id);
@@ -439,10 +478,9 @@ fn obj_proof(id:i64)->i64 {
             x = obj_num(get(row+OBJ_OP_LIMIT));
         }
         x = image_text(TXT_REQUIRE_SIMD);
-        if get(row+OBJ_SIMD) != 0 {
-            x = image_text(TXT_TRUE);
-        } else {
-            x = image_text(TXT_FALSE);
+        x = obj_boolean(get(row+OBJ_SIMD) != 0);
+        if (get(row+OBJ_MASK) & resource_mask()) != 0 {
+            x = obj_physical(id,row,m);
         }
     }
     if info.result == K_BYTE_STATUS {
