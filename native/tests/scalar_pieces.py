@@ -77,6 +77,28 @@ def generated(p, seed, trials):
                  lambda *v: factor*expected(v, pivot+1), order)
 
 
+def mirror(p):
+    # A mismatch in the lower box must outrank one already seen when
+    # reconstructing boxes in reverse order. Repeat with reordered ranges.
+    for order in ([0,1],[1,0]):
+        disagree(p, f"lower-box-{order[0]}", [(-1,1),(0,1)], "v1", "x1", "min(x0,0)",
+                 lambda x,y: y, lambda x,y: min(x,0), order)
+    # The two intervals overlap on the original domain. Wide immediates
+    # belong to different equivalence classes even off the selected arm.
+    distinct = signature("twin", [(0,3)], "v0+65536",
+                         "min(add(x0,65536),add(x0,65537))", "pieces")
+    accept(p, "distinct-wide-constants", distinct, (2,4))
+
+    # Keep the decoded machine expression and the harmless reference.
+    # Widen the raw interval only. The intermediate machine addition is
+    # no longer contained in signed integers, even though the result fits.
+    limits = [(0,HIGH-1)]
+    bounded = signature("step",limits,"(v0+1)-1","x0","pieces")
+    raw = accept(p, "bounded-machine", bounded, (1,2))
+    raw["exports"][0]["inputRanges"][0]["max"] = HIGH
+    p.check("decoded-overflow", raw, 1, "spec_path")
+
+
 def controls(p):
     for order in ([0, 1], [1, 0]):
         disagree(p, f"later-box-{order[0]}", [(-1, 1), (0, 1)], "v1", "x1", "max(x0,0)",
@@ -151,6 +173,7 @@ def main():
         for host in ("windows-x64","linux-x64"):
             with TemporaryDirectory() as root:
                 p = Probe(str(args.compiler.resolve()),str(args.verifier.resolve()),host,Path(root),data["steps"])
+                mirror(p)
                 controls(p)
                 generated(p,args.seed,args.rounds)
         data["complete"]=True
