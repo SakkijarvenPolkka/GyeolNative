@@ -76,6 +76,8 @@ def main():
     execute('scalar_proof_targets','tests/scalar_proof_targets.py','--selector')
     execute('scalar_object_metadata','tests/scalar_object_metadata.py')
     execute('nmh_f32_access','tests/nmh_f32_access.py','--require-reuse')
+    execute('nmh_vector_probe','tests/nmh_vector_probe.py')
+    execute('nmh_vector_distance','tests/nmh_vector_probe.py','--distance-pair')
     execute('nmh_f32_mutations','tests/nmh_f32_mutations.py')
     execute('meta_owner_mutation','tests/meta_numeric.py','--owner-mutation')
     execute('scalar_io','tests/scalar_io.py')

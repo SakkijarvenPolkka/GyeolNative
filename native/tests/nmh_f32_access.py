@@ -1,4 +1,4 @@
-"""No More Hardcoding (NMH). Exercise binary32 access reuse on the host. --require-reuse gates new packed maps.
+"""No More Hardcoding (NMH). Exercise binary32 access reuse on the host. Packed reuse is required on eligible inputs.
 
 Packed coverage describes reachable code. Runtime comparisons check the results.
 All forms must preserve bits, tails, observable writes and the first failing access.
@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import f32_scalar as fp
 from fp_loop_audit import executable_ranges, graph, natural_loops
 from meta_numeric import fixture_rows, verify
+from nmh_loop_shapes import classify, labels, obligations
 from variants import cc, host, invoke, root, suffix
 
 # x[0]*w[0]+x[0] distinguishes two roundings from a fused operation.
@@ -34,18 +35,19 @@ FORMS = {
     'observe': 'y[i]=x[i]*w[i]+x[i]; print(f32_bits(y[i])); y[i]=y[i]*w[i]+y[i];',
     'slide': 'y[i+s]=y[i]*w[i]+y[i];',
 }
-FALLBACK = {'four': 'four distinct addresses', 'observe': 'two stores with visible readback'}
+WIDTHS = dict(x=32, w=32, y=32)
 
 
-def source():
+def source(symbols, specs):
     kernels, calls = [], []
     for k, (name, body) in enumerate(FORMS.items()):
-        shift = name == 'slide'
-        kernels.append(f"""fn {name}(x:vec[f32],w:vec[f32],y:mut vec[f32]{',s:i64' if shift else ''})->unit {{
+        shift = specs[name].shifted
+        symbol = symbols[name]
+        kernels.append(f"""fn {symbol}(x:vec[f32],w:vec[f32],y:mut vec[f32]{',s:i64' if shift else ''})->unit {{
     for i in 0..vec_len(x) {{{body}}}
 }}""")
         args = f',which/{len(FORMS)}' if shift else ''
-        calls.append(f'    if which%{len(FORMS)}=={k} {{ {name}(x,w,y{args}); }}')
+        calls.append(f'    if which%{len(FORMS)}=={k} {{ {symbol}(x,w,y{args}); }}')
     return '\n'.join(kernels) + f"""
 const INPUT={X};
 const WEIGHT={W};
@@ -111,8 +113,12 @@ def packed(body, addition):
     return fast, tail
 
 
-def run(compiler, work, strict):
-    text = source()
+def run(compiler, work, seed):
+    obligations()
+    symbols = labels(FORMS, seed)
+    specs = {k: classify(v, widths=WIDTHS) for k, v in FORMS.items()}
+    fallback = {k: spec.fallback for k, spec in specs.items() if spec.fallback}
+    text = source(symbols, specs)
     src, app = work/'reuse.gy', work/('reuse'+suffix)
     src.write_bytes(text.encode('ascii'))
     assert json.loads(invoke([compiler, 'check', src, '--json'], work).stdout)['ok']
@@ -123,24 +129,25 @@ def run(compiler, work, strict):
     image = app.read_bytes()
     counts, pairs, plans, losses, failures = Counter(), {}, {}, [], []
     for k, name in enumerate(FORMS):
-        m = machine[name]
+        spec = specs[name]
+        m = machine[symbols[name]]
         lo, hi = (m['body'][key] for key in ('start', 'end'))
         assert any(a <= lo < hi <= b <= len(image) for a, b in executable_ranges(image, host))
-        fast, tail = packed(image[lo:hi], name != 'scale')
+        assert 'Mult' in spec.operations, spec
+        fast, tail = packed(image[lo:hi], 'Add' in spec.operations)
         flag = bool(m['ir']['flags'] & 4)
         plans[name] = dict(packed=fast, scalarTail=tail, flag=flag)
         if flag != fast or (fast and (not tail or not m['ir']['scheduledLoops'])):
             failures.append(name+' inconsistent plan')
-        if name in FALLBACK:
+        if spec.fallback:
             if fast:
                 failures.append(name+' unexpected grouping')
         elif not fast:
             losses.append(name)
-            if strict or name in ('scale', 'cached'):
-                failures.append(name+' missing four lanes')
+            failures.append(name+' missing four lanes')
         cases = [(n, n+1, n+4, 0) for n in (0, 1, 3, 4, 5, 7, 8, 9, 12, 13, 17)]
         cases += [(9, 9, 9, 0), (9, 4, 9, 0), (9, 10, 4, 0), (9, 8, 8, 0), (5, 0, 0, 0)]
-        if name == 'slide':
+        if spec.shifted:
             # Distances 1..3 feed later lanes, 4 feeds the following group.
             cases += [(9, 9, ny, s) for s in (1, 2, 3, 4) for ny in (9+s, 8+s)]
         for n, nw, ny, s in cases:
@@ -152,7 +159,7 @@ def run(compiler, work, strict):
             except AssertionError as error:
                 raise AssertionError((name, n, nw, ny, s, str(error))) from error
             if site:
-                pos = text.index(site, text.index('fn '+name+'(')) + site.index('[')
+                pos = text.index(site, text.index('fn '+symbols[name]+'(')) + site.index('[')
                 line, col = text.count('\n', 0, pos)+1, pos-text.rfind('\n', 0, pos)
                 assert p.stderr.startswith(f'R007 {line}:{col} '.encode()), (name, site, p.stderr)
             elif name in ('product', 'cached', 'inplace', 'slide') and s == 0:
@@ -163,11 +170,12 @@ def run(compiler, work, strict):
                 pairs[key] = got
             counts['first_fault' if site else 'complete'] += 1
             counts['words'] += len(got)
-    coverage = dict(eligible=len(FORMS)-len(FALLBACK), fourLane=sum(
-        plans[name]['packed'] for name in FORMS if name not in FALLBACK))
+    coverage = dict(eligible=len(FORMS)-len(fallback), fourLane=sum(
+        plans[name]['packed'] for name in FORMS if not specs[name].fallback))
+    assert coverage['eligible'] > 0 and fallback
     return dict(host=host, passed=counts["complete"]+counts["first_fault"]+counts["identical_pairs"],
-                semantics=counts, coverage=coverage, plans=plans, fallback=FALLBACK, missing=losses,
-                requireReuse=strict, failures=failures)
+                semantics=counts, coverage=coverage, plans=plans, fallback=fallback, missing=losses,
+                requireReuse=True, seed=seed, failures=failures)
 
 
 if __name__ == '__main__':
@@ -175,9 +183,10 @@ if __name__ == '__main__':
         raise SystemExit('Run with assertions enabled')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, default=cc)
-    parser.add_argument('--require-reuse', action='store_true')
+    parser.add_argument('--seed', type=int, help='permute function symbols reproducibly')
+    parser.add_argument('--require-reuse', action='store_true', help='compatibility option, always enforced')
     args = parser.parse_args()
     with TemporaryDirectory(prefix='nmh-f32-', dir=root/'build') as tmp:
-        result = run(args.compiler.resolve(), Path(tmp), args.require_reuse)
+        result = run(args.compiler.resolve(), Path(tmp), args.seed)
     print(json.dumps(result))
     raise SystemExit(int(bool(result['failures'])))

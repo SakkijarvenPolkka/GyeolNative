@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import f32_scalar as fp
 from fp_loop_audit import decode, executable_ranges, graph, natural_loops
+from nmh_loop_shapes import classify, labels, obligations
 from variants import cc, host, invoke, root, suffix
 from vec_numeric_loops import backedges, word, MIN, MAX
 
@@ -27,7 +28,7 @@ RAW = [0, MIN, MAX, -7, 0x3ff0000010000000, 0x3ff0000010000001,
 LEN = len(INPUT)
 # Arguments are always loop-external unless a body explicitly mutates them.
 # In each row use an ordinary public spelling of the conversion or index.
-MAPS = {
+BODIES = {
     'positive': 'x[i]*to_f32(2.5)',
     'negative': 'x[i]*to_f32(-2.5)',
     'negative_int': 'x[i]*to_f32(-7)',
@@ -43,8 +44,6 @@ MAPS = {
     'fill': 'a',
     'fill_float': 'to_f32(2.5)',
     'fill_bits': 'f32_from_bits(a)',
-}
-FALLBACK = {
     'narrow': 'to_f32(x[i])',      # A separate f64 input lane in every iteration.
     'counter': 'to_f32(i)',
     'changing': 'to_f32(next)',
@@ -54,11 +53,10 @@ FALLBACK = {
     'predicate': 'to_f32(a)',
     'conditional': 'to_f32(a)',
 }
-BODIES = {**MAPS, **FALLBACK}
 
 
-def program():
-    funcs, calls = [], []
+def program(symbols):
+    funcs, calls, specs = [], [], {}
     for k, (name, expr) in enumerate(BODIES.items()):
         wide = name == 'narrow'
         real = name in ('arg_double', 'opposite', 'cached', 'predicate', 'conditional')
@@ -74,12 +72,16 @@ def program():
             loop = f'var i=0; while i+1<=n {{ {store} i=i+1; }}'
         elif name == 'conditional':
             loop = f'for i in 0..n {{ if i>0 {{ {store} }} }}'
-        funcs.append(f"""fn calc_{name}(x:vec[{'f64' if wide else 'f32'}],y:mut vec[f32],n:i64,a:{ty})->unit {{
+        specs[name] = classify(store, widths=dict(x=64 if wide else 32, y=32),
+                               straight=loop.startswith('for ') and 'if ' not in loop,
+                               mutable=([after.split('=')[0]] if after else []))
+        symbol = symbols[name]
+        funcs.append(f"""fn calc_{symbol}(x:vec[{'f64' if wide else 'f32'}],y:mut vec[f32],n:i64,a:{ty})->unit {{
     {before}
     {loop}
 }}""")
-        calls.append(f'    if kind=={k} {{ calc_{name}({"d" if wide else "x"},y,n,{a}); }}')
-    return '\n'.join(funcs) + f"""
+        calls.append(f'    if kind=={k} {{ calc_{symbol}({"d" if wide else "x"},y,n,{a}); }}')
+    return specs, '\n'.join(funcs) + f"""
 const INPUT={INPUT};
 fn main(kind:i64,n:i64,raw:i64)->unit {{
     vec x:f32; vec d:f64; vec y:f32;
@@ -177,8 +179,10 @@ def coverage(image, path, info, tool):
                 tail=bool(tail), cvt=bool(conversions), flag=bool(info['ir']['flags'] & 4))
 
 
-def run(compiler, work, tool):
-    text = program()
+def run(compiler, work, tool, seed):
+    obligations()
+    symbols_for = labels(BODIES, seed)
+    specs, text = program(symbols_for)
     src, app = work/'constant.gy', work/('constant'+suffix)
     src.write_bytes(text.encode('ascii'))
     assert json.loads(invoke([compiler, 'check', src, '--json'], work).stdout)['ok']
@@ -189,15 +193,18 @@ def run(compiler, work, tool):
     symbols = {f['name']: f['machine'] for f in info['functions']}
     counts, status, errors, missing, pairs = Counter(), {}, [], [], {}
     for k, name in enumerate(BODIES):
-        plan = status[name] = coverage(image, app, symbols['calc_'+name], tool)
+        spec = specs[name]
+        symbol = 'calc_'+symbols_for[name]
+        plan = status[name] = coverage(image, app, symbols[symbol], tool)
+        plan['fallback'] = spec.fallback
         if plan['packed'] != plan['flag']:
             errors.append(name+' inconsistent IR and bulk store')
-        if name in MAPS:
-            if not (plan['packed'] and plan['tail'] and (plan['mul'] or name.startswith('fill'))):
+        if not spec.fallback:
+            if not (plan['packed'] and plan['tail'] and (plan['mul'] or 'Mult' not in spec.operations)):
                 missing.append(name+' bulk/tail')
             if plan['cvt']:
                 missing.append(name+' repeated conversion')
-        elif plan['packed'] or (name in ('narrow', 'predicate', 'conditional') and not plan['cvt']):
+        elif plan['packed'] or (spec.keep_narrow and not plan['cvt']):
             errors.append(name+' lost checked conversion order')
         cases = [(n, -7) for n in (-1, 0, 1, 3, 4, 5, 8, LEN, LEN+1)]
         if name in ('arg_bits', 'arg_int', 'arg_double', 'opposite', 'cached',
@@ -209,7 +216,7 @@ def run(compiler, work, tool):
             expected, site = oracle(name, n, raw)
             out = invoke([app, str(k), str(n), str(raw)], work, 2 if site else 0)
             if site:
-                start = text.index('fn calc_'+name+'(')
+                start = text.index('fn '+symbol+'(')
                 pos = text.index(site, start)+len(site)-1
                 line, col = text.count('\n', 0, pos)+1, pos-text.rfind('\n', 0, pos)
                 if out.stdout or not out.stderr.startswith(f'{expected} {line}:{col} '.encode()):
@@ -232,7 +239,10 @@ def run(compiler, work, tool):
                         else:
                             counts['pairs'] += 1
                     pairs[key] = got
+    eligible = sum(not v.fallback for v in specs.values())
+    assert 0 < eligible < len(specs)
     return dict(host=host, counts=counts, passed=sum(counts.values()), objdump=bool(tool),
+                seed=seed, eligible=eligible, controls=len(specs)-eligible,
                 plans=status, failures=errors, missing=missing, ok=not (errors or missing))
 
 
@@ -242,9 +252,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, default=cc)
     parser.add_argument('--report', type=Path)
+    parser.add_argument('--seed', type=int, help='permute function symbols reproducibly')
     args = parser.parse_args()
     with TemporaryDirectory(prefix='nmh-f32-', dir=root/'build') as tmp:
-        result = run(args.compiler.resolve(), Path(tmp), which('objdump'))
+        result = run(args.compiler.resolve(), Path(tmp), which('objdump'), args.seed)
     if args.report:
         args.report.write_text(json.dumps(result, indent=2)+'\n', encoding='utf-8')
     print(json.dumps({k: v for k, v in result.items() if k != 'plans'}))
