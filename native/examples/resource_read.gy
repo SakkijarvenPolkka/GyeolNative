@@ -1,0 +1,17 @@
+import resources;
+fn natural(text:str)->i64 {
+    let count=codepoint_count(text);
+    if count==0 { return -1; }
+    var x=0;
+    for i in 0..count {
+        let digit=codepoint_at(text,i)-48;
+        if digit<0 || digit>9 || x>(9223372036854775807-digit)/10 { return -1; }
+        x=x*10+digit;
+    }
+    return x;
+}
+fn main(path:str,item:str,offset:str,length:str)->unit {
+    let part=resources.window(path,natural(item),natural(offset),natural(length));
+    if part[0]<0 { eprint("invalid resource range"); exit(2); }
+    write_bytes(read_bytes_at(path,part[0],part[1]));
+}

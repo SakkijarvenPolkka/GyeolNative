@@ -36,7 +36,7 @@ DRIVER = """fn main()->unit {
 """
 WRONG = SOURCE.replace('return value;', 'if x==127 { if y==127 { return value+1; } } return value;')
 OVER = """// 결
-@spec {range0:-32768 32768 result:x0}
+@spec {range0:-32768 32768 work:2 proof:exhaustive result:x0}
 fn calc(x:i64)->i64 {return x;}
 """
 BARE = 'bare-x64'
@@ -202,7 +202,8 @@ def exercise(compiler, work):
     wrong = check('recheck', host, [recheck, 'statement.json', 'wrong.jsonl'], 1, 'spec_mismatch')
     assert wrong['recordIndex'] == 65535
     mismatch(wrong)
-    budget(check('recheck', host, [recheck, 'over.json', 'observed.jsonl'], 2, 'spec_budget'))
+    # One input, one term and one result comparison per row.
+    budget(check('recheck', host, [recheck, 'over.json', 'observed.jsonl', '--work', '3'], 2, 'spec_budget'))
     return dict(host=host, compiler=sha256(compiler.read_bytes()).hexdigest(), images=images,
                 observedRows=len(lines), verdicts=Counter(e['verdict'] for e in events), checks=events)
 

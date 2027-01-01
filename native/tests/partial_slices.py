@@ -116,10 +116,9 @@ with TemporaryDirectory(dir=root/'build', prefix='partial-slices-') as tmp:
         compile_one('fn main()->unit{'+bad+'}', 'build', code)
     compile_one('fn bad(a:[i64;1])->[]i64{return a[..];}fn main()->unit{}', 'build', 'S334')
     compile_one('fn main()->unit{let a=[1];let v=a[..];}', 'build', 'S362','bare-x64')
-    # Both array roots and their frame descriptors count towards the 4480-word limit.
+    # Array roots and descriptors may cross the direct workspace stride.
     full = 'fn main()->i64{var a=[1;2048];let b=[2;2048];let c=[3;190];let v=a[1..2];return v[0];}'
-    diag = compile_one(full,'build','S410')
-    check(diag['offset']==full.index('[1..2]'),diag)
+    run(full,[1])
     run(full.replace('3;190','3;189'), [1])
     for value in ('-1','256'):
         trap = invoke([compile_one('fn main()->unit{let v=bytes(2)[1..];v[0]='+value+';}')], work, 2)

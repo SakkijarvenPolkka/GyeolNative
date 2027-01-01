@@ -127,7 +127,7 @@ def invalid(target):
     compile_for(target, body+'return t;}')
     compile_for(target, body+'print(t);return t;}', reject)
     compile_for(target, 'fn main(a:i64,b:i64)->i64{var t=a;'+'t=t+b;'*10000+
-                'return t;}', {'S405'})
+                'return t;}')
 
 
 def main():

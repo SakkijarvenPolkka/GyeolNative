@@ -21,13 +21,15 @@ MIN_ROW={
     'IR_ANALYSIS':8,'IR_SPANS':4,'IR_DEBUG':16,'OWNER_TYPES':4,
     'LIFETIME_FNS':4,'TAIL_FUNCTIONS':2,'IR_BINDINGS':8,'IR_GPR':4,'IR_XMM':4,
     'KERNEL_NAMES':2,'KERNEL_STATE':10,'KERNEL_DECLS':128,'EXPORTS':1,'SECTION':1,
-    'INLINE_VALUES':1,'POLYNOMIAL':5,'SPEC_TEMP':8,'SPEC_NODES':8,'SPEC_OUTPUTS':10,'BUFFER_OPS':7,'DECODED':7
+    'INLINE_VALUES':1,'POLYNOMIAL':3,'SPEC_TEMP':8,'SPEC_NODES':8,'SPEC_OUTPUTS':10,'BUFFER_OPS':7,'DECODED':7
 }
 PER_FUNCTION=('METADATA','REVERSE_EDGES','MACHINE_RANGES','IR_INLINE',
               'IR_DEBUG','LIFETIME_FNS','KERNEL_METRICS','TAIL_FUNCTIONS','KERNEL_DECLS','EXPORTS')
 def consumers(f):
     for k,n in MIN_ROW.items():
         if f['W_'+k]<n: raise ValueError('short row '+k)
+    if any(f['W_'+k]>f['W_IR_INLINE'] for k in PER_FUNCTION+('FUNCTIONS',)):
+        raise ValueError('function continuation too short')
     # Smallest declaration: fn name ( ) { }. One spare row for main.
     if (f['N_FUNCTIONS']!=1+(f['N_TOKENS']+f['N_TOKEN_OVERFLOW'])//6 or
         f['N_UNITS']!=f['N_SOURCE_LINES']+f['N_LINE_OVERFLOW'] or
@@ -62,7 +64,7 @@ def consumers(f):
     for name,rows in dict(H_SYMBOLS=8192,H_FIXUPS=8192).items():
         if f['N_'+name]!=rows: raise ValueError('image workspace '+name)
     if f['N_SECTION']<1048576: raise ValueError('kernel image too short')
-    if (f['N_POLYNOMIAL']<256 or f['N_INLINE_VALUES']<64 or f['N_SPEC_TEMP']<65 or f['N_SPEC_NODES']<4096 or f['N_SPEC_OUTPUTS']<40 or
+    if (f['N_POLYNOMIAL']<256 or f['N_INLINE_VALUES']<64 or f['N_SPEC_TEMP']<65 or f['N_SPEC_OUTPUTS']<40 or
         f['N_DECODED']<max(32768,3*f['N_BUFFER_OPS']+32)):
         raise ValueError('short arithmetic proof workspace')
     for group in ('NAME NAME_SIZE','MODULE MODULE_SIZE','ID ID_SIZE','INTENT INTENT_SIZE',
@@ -72,20 +74,21 @@ def consumers(f):
         if cells!=list(range(cells[0],cells[0]+len(cells))):
             raise ValueError('invalid query tuple '+group)
     if f['K_INVALID_ROW']<LAST: raise ValueError('row rejection can alias state')
-    if f['K_BODY_BYTES']!=1<<17 or f['K_CODE_BYTES']!=1<<30 or f['K_LAYOUT_BYTES']!=1<<31:
-        raise ValueError('invalid function, code or layout budget')
+    if f['K_LAYOUT_BYTES']!=(1<<63)-1 or f['K_PE_BYTES']!=(1<<32)-1:
+        raise ValueError('invalid image coordinate or PE field width')
 
 def language_limits(state,limits):
     # These bounds are public promises shared with the checked-in spec.
     for key,actual in (
-        ('computedArrayWordsPerFrame',state.K_FRAME_WORDS),
-        ('structs',state.N_STRUCTS),
+        ('computedArrayWordsPerFrame',None),
+        ('structs',None),('fields',None),('recordArrayPayloadWords',None),
         ('blockDepth',state.N_LIFETIMES-1),
-        ('bodyBytes',state.K_BODY_BYTES),('codeBytes',state.K_CODE_BYTES),
-        ('linkedImageBytes',state.K_LAYOUT_BYTES),
-        ('functions',state.N_FUNCTIONS),('sourceFiles',state.N_UNITS),
+        ('bodyBytes',None),('codeBytes',None),
+        ('linkedImageBytes',None),('linkedImageOffsetBits',state.K_LAYOUT_BYTES.bit_length()+1),
+        ('peImageBytes',state.K_PE_BYTES),
+        ('functions',None),('sourceFiles',None),
         ('textBytes',2**32-1),('sourceBytes',2**63-2)):
-        if limits.get(key)!=actual: raise ValueError('language limit disagrees with table '+key)
+        if key not in limits or limits[key]!=actual: raise ValueError('language limit disagrees with table '+key)
     if any(limits[k] is not None for k in ('tokensIncludingEOF','stringLiteralPoolBytes','textArenaBytes',
                                            'activeSlots','arguments','constants',
                                            'constantArrayPoolBytes','collectionArenaBytes','vectorElements','mapEntries')):
@@ -121,13 +124,20 @@ def layout(text):
     regions={k[2:] for k in fields if k.startswith('A_')}
     if not regions or any(regions!={k[2:] for k in fields if k.startswith(prefix)} for prefix in ('N_','W_')):
         raise ValueError('incomplete region description')
+    # Nominal ordinals and array tags must be disjoint at full page
+    # capacity. A larger direct prefix cannot move the scalar tags.
+    if min(fields['W_STRUCTS'],fields['W_ARRAY_WORDS'])<1:
+        raise ValueError('invalid type stride')
+    max_ordinal=fields['N_STRUCTS']+(1<<37)//fields['W_STRUCTS']-1
+    array_base=fields['K_BOOL_ARRAY']
+    table_end=fields['K_WORD_TABLE']+fields['N_ARRAY_WORDS']+(1<<37)//fields['W_ARRAY_WORDS']
     if (fields['K_RECORD_ARRAY_MASK']!=(1<<fields['K_RECORD_ARRAY_SHIFT'])-1 or
-        fields['K_RECORD_ARRAY_TAG']<=8192 or fields['K_RECORD_ARRAY_TAG']&fields['K_RECORD_ARRAY_MASK'] or
-        fields['K_NOMINAL_BASE']+fields['N_STRUCTS']>=8192):
+        fields['K_RECORD_ARRAY_MASK']<2048 or fields['K_RECORD_ARRAY_TAG']&fields['K_RECORD_ARRAY_MASK'] or
+        fields['K_NOMINAL_BASE']<table_end or fields['K_NOMINAL_BASE']+max_ordinal>=fields['K_RECORD_ARRAY_TAG'] or
+        fields['K_RECORD_ARRAY_TAG']+((max_ordinal+1)<<fields['K_RECORD_ARRAY_SHIFT'])>1<<63):
         raise ValueError('invalid type encoding')
-    array_base=fields['K_RECORD_ARRAY_TAG']+(fields['N_STRUCTS']<<fields['K_RECORD_ARRAY_SHIFT'])
     array_mask=fields['K_SCALAR_ARRAY_MASK']
-    if array_mask!=4095 or any(fields['K_'+name+'_ARRAY']!=array_base+i*(array_mask+1)
+    if array_base<=8192 or array_base+4*(array_mask+1)>fields['K_WORD_TABLE'] or array_mask!=4095 or any(fields['K_'+name+'_ARRAY']!=array_base+i*(array_mask+1)
                                for i,name in enumerate(('BOOL','FLOAT','STR','F32'))):
         raise ValueError('overlapping scalar or record array tags')
     if fields['K_EXTRA_WORDS']!=EXTRA_WORDS or fields['N_SUGGESTIONS']<fields['N_FUNCTIONS']+fields['N_STRUCTS']:
@@ -158,7 +168,7 @@ def layout(text):
     cells={}
     for k,value in fields.items():
         if not k.startswith('C_'): continue
-        length={'C_INLINE_ARGUMENTS':4,'C_SELECTOR_BYTES':257,'C_GX_IAT':9}.get(k,1)
+        length={'C_INLINE_ARGUMENTS':4,'C_SPEC_VALUES':6,'C_SELECTOR_BYTES':257,'C_GX_IAT':9}.get(k,1)
         if not any(start<=value and value+length<=end and name in ('CONTROL','QUERY_OUTPUT','SELECTOR','OPT_STATE','IMAGE_STATE')
                    for start,end,name in ranges):
             raise ValueError('invalid state cell '+k)
@@ -171,17 +181,20 @@ def layout(text):
     for first,group in ((16,'ARRAY_POOL_TOP'),
                         (46,'PAGE_ROOT PAGE_LIST GIR_BOUND SOURCE_BASE SOURCE_CAPACITY TABLE_FILE_SIZE'),
                         (60,'ARTIFACT_BASE ARTIFACT_CAPACITY'),
+                        (623,'SOURCE_ROOT'),
                         (531,'BX_SCAN BX_ACTIVE BX_SAVES BX_MOVED'),
                         (540,'DIAGNOSTIC_OFFSET DIAGNOSTIC_COLUMN'),
                         (550,'CODE_BASE CODE_CAPACITY CODE_LARGE DISCARD_MODE'),
                         (560,'LINK_DELTA LINK_STATUS PAR_JOBS PAR_REJECTION PAR_RANK'),
+                        (565,'SPEC_VALUES'),
+                        (571,'SPEC_COUNT DETAIL_CURSOR'),
                         (580,'MANIFEST_BASE MANIFEST_BYTES H_SYMBOL_COUNT'),
                         (583,'IC_PATH IC_COMMAND IC_PHASE IC_ROLE IC_FROM IC_LENGTH IC_WORD'),
                         (590,'IC_OLD IC_OLD_BYTES IC_EXE IC_EXE_BYTES IC_ARGS IC_ARGS_BYTES '
                              'IC_MANIFEST IC_MANIFEST_BYTES IC_INPUT IC_INPUT_BYTES '
                              'IC_OUTPUT IC_OUTPUT_BYTES IC_NEW IC_NEW_BYTES'),
                         (604,'IC_SECOND IC_COMPILER IC_PREFIX IC_UNITS IC_TABLE IC_ARTIFACT '
-                             'IC_REUSED IC_DIRTY IC_VALID IC_METADATA IC_REPLACE IC_TRACK IC_PROOFS')):
+                             'IC_REUSED IC_DIRTY IC_VALID IC_METADATA IC_REPLACE IC_TRACK IC_PROOFS QUERY_LOADS QUERY_RODATA IC_BATCH')):
         for expected,key in enumerate(group.split(),first):
             if fields['C_'+key]!=expected: raise ValueError('invalid host state cell '+key)
     consumers(fields)
@@ -193,6 +206,19 @@ def host_buffers(state,text):
     def frame(key):
         start=text.index('frame '+key+' ')
         return text[start:text.index('\nend 1',start)]
+    # Unit offsets and module slots must grow together. Validate the host
+    # mapper against the same row geometry used by paged_row in the guest.
+    if state.W_UNITS!=state.W_MODULES or state.W_UNITS!=2:
+        raise ValueError('file and module continuation mismatch')
+    unit=frame('source-row')
+    direct,sparse=state.N_UNITS,state.K_PAGE_UNITS<<37
+    shift=37-(state.W_UNITS.bit_length()-1)
+    if (f'  cmpi rcx {direct}\n  jb source-direct\n  subi rcx {direct}\n' not in unit or
+        f'  mov r11 rcx\n  shr r11 {shift}\n  jne source-invalid\n' not in unit or
+        f'  muli rcx {state.W_UNITS}\n  imm r11 {sparse}\n  add rcx r11\n' not in unit or
+        f'label source-direct\n  muli rcx {state.W_UNITS}\n  addi rcx {state.A_UNITS}\n' not in unit or
+        '  subi rcx 1\n  call source-row\n  test rcx\n  jl usage\n' not in text):
+        raise ValueError('host source row addressing')
     if ('  ld rax r14 '+str(8519744+8*state.C_QUERY_UNSAFE)+'\n') not in frame('write-parameters'):
         raise ValueError('invalid raw memory flag')
     def disp(cell): return str(8519744+8*cell)
@@ -202,19 +228,46 @@ def host_buffers(state,text):
         '  imm rax '+str(2**63-2)+'\n' not in frame('source-extent')):
         raise ValueError('invalid source coordinate ABI')
     sealed=frame('fn:packed_seal')
-    # Host instructions use file offsets. Compare them with the public
-    # code budget after accounting for headers and the two ABI fragments.
+    # Shared coordinates and storage use signed i64. Only the PE branch
+    # packs a directory and narrows file offsets and sizes to DWORDs.
     header,entry,ret=1024,29,18
-    end=header+state.K_CODE_BYTES
+    end=state.K_LAYOUT_BYTES
+    bits=end.bit_length()
+    pe=state.K_PE_BYTES
     for name,fields in (
-        ('fn:packed_begin',(('cmpi rcx',end-entry-ret),('lea rax rbx',state.K_BODY_BYTES-ret),
-                            ('cmpi rax',end-ret),('imm rax',end-ret),('imm r8',entry))),
+        ('fn:packed_begin',(('imm rax',end),('subi rax',entry+ret),
+                            ('addi rax',entry),('imm r8',entry))),
         ('fn:packed_end',(('cmpi rbx',header+(4<<20)-ret),('lea r11 rax',(64<<10)-entry-ret),('imm r8',ret))),
-        ('fn:packed_seal',(('cmpi rcx',end),))):
+        ('fn:packed_seal',(('imm r11',pe),('ld r11 r14',disp(state.C_HOST_KIND)),
+                           ('ld r11 r14',disp(state.C_ELF_MODE)))),
+        ('fn:seal_arrays',(('shr r11',bits-3),('shr rdx',pe.bit_length()))),
+        ('append-tables',(('imm rax',end),)),
+        ('fn:move_code',(('imm rax',end),))):
         code=frame(name).splitlines()
         for instruction,bound in fields:
             if f'  {instruction} {bound}' not in code:
                 raise ValueError('invalid packed code extent in '+name)
+    for name,reg in [('code-space','rcx'),('job-row','rcx'),('job-advance','rbx'),
+                     ('fn:fix','rdx'),('fn:emit','rdx')]:
+        if f'  test {reg}\n  jl ' not in frame(name):
+            raise ValueError('missing nonnegative coordinate guard in '+name)
+    if ('  jne seal-extent\nlabel seal-pe' not in sealed or
+        '  test rdi\n  je seal-grow' not in sealed or
+        '  test rdi\n  je directory-ready' not in sealed or
+        f'  imm rax {pe}\n' in frame('buffer-space')):
+        raise ValueError('ELF must use the full-width text buffer')
+    for reg in ('rcx','rsi'):
+        if f'  mov r11 {reg}\n  shr r11 {pe.bit_length()}\n  jne ' not in sealed:
+            raise ValueError('missing PE directory bound')
+    fix=frame('fn:fix')
+    if ('  neg rcx\n  test rcx\n  jle ' not in fix or
+        '  addi rax 8\n  cmp rcx rax\n  jb ' not in fix or '  st rdx rcx -8\n' not in fix):
+        raise ValueError('missing checked i64 immediate fixup')
+    for name,reg in [('fn:fix','rdx'),('fn:emit','rax')]:
+        code=frame(name)
+        for bound,branch in [(-(1<<31),'jl'),((1<<31)-1,'jg')]:
+            if f'  cmpi {reg} {bound}\n  {branch} ' not in code:
+                raise ValueError('invalid signed displacement guard in '+name)
     for cell in (state.C_ABI_START,state.C_ABI_SIZE):
         if '  imm rcx '+str(cell)+'\n  call fn:get\n' not in sealed:
             raise ValueError('invalid import directory state slot')
@@ -243,28 +296,53 @@ def host_buffers(state,text):
     for line in ('cmpi r13 '+str(state.N_ARRAY_WORDS),'lea rcx r13 '+str(state.A_ARRAY_WORDS),
                  'imm rcx '+str(bias)):
         if '  '+line+'\n' not in frames[-1]: raise ValueError('invalid table displacement')
+    frames.append(unit)
+    # Source directory offsets consume three 15-bit digits and an
+    # 18-bit byte index. Verify the same root and shifts on both hosts.
+    source=frame('byte-slice')
+    offsets=[int(v) for v in re.findall(r'^  shr rcx (\d+)$',source,re.M)]
+    if (offsets != [48,33,18] or source.count('  call sparse-page')!=4 or
+        '  lea r10 r14 '+str(8519744+8*state.C_SOURCE_ROOT)+'\n' not in frame('source-slice') or
+        '  lea r10 r14 '+str(8519744+8*state.C_ARTIFACT_ROOT)+'\n' not in frame('artifact-slice') or
+        '  call artifact-transfer' not in frame('ic:writer') or
+        '  call source-slice' not in frame('fn:peek') or
+        '  call source-emit' not in frame('ic:writer')):
+        raise ValueError('invalid paged source addressing')
+    for name in ('byte-slice','artifact-slice','artifact-view','artifact-word','artifact-transfer',
+                 'source-fill','source-slice','source-bom','source-emit','source-compare','fn:peek'):
+        frames.append(frame(name).replace('win:copy','host:copy').replace('os:memcpy','host:copy'))
     # The bootstrap manifests contain independently assembled hosts.
     # Shared snapshot views, publication order and range checks must agree.
-    for name in ('ic:io','ic:prepare','ic:publish','ic:manifest'):
+    for name in ('ic:io','ic:prepare','ic:publish','ic:manifest','ic:envelope','ic:writer',
+                 'ic:page','ic:generated','ic:snapshot-space','ic:emit',
+                 'ic:producer','ic:producer-read','ic:producer-check','ic:scan-key',
+                 'ic:geometry','ic:fold','ic:fetch','ic:reader','ic:release','ic:slice','ic:seal','ic:stream'):
         body=frame(name).replace('win:copy','host:copy').replace('os:memcpy','host:copy')
         frames.append(body)
+    # The outer Windows error path uses the command's stack frame.
+    # Nested readers must terminate without accessing that frame.
+    if 'frame win:fill ' in text:
+        if ('label ic:read-failed\n  call internal-fault\n  int3\n' not in text or
+                re.search(r'^  j\w+ (io|finish)$',frame('ic:io'),re.M)):
+            raise ValueError('unsafe snapshot read failure path')
     for name,keys in [('ic:prepare','INPUT INPUT_BYTES PATH OLD'),
-                      ('ic:publish','PHASE PHASE OUTPUT OUTPUT_BYTES PHASE PATH NEW NEW_BYTES REPLACE PHASE'),
+                      ('ic:publish','PHASE PHASE OUTPUT OUTPUT_BYTES PHASE PHASE PHASE PATH NEW NEW_BYTES REPLACE PHASE'),
                       ('ic:manifest','PATH MANIFEST MANIFEST_BYTES'),
-                      ('ic:load','OLD OLD'),('ic:compiler','EXE')]:
+                      ('ic:writer','EXE ARGS ARGS_BYTES MANIFEST MANIFEST_BYTES INPUT INPUT_BYTES OUTPUT OUTPUT_BYTES'),
+                      ('ic:scan-key','EXE'),('ic:load','OLD'),('ic:compiler','EXE')]:
         slots=[8519744+8*getattr(state,'C_IC_'+key) for key in keys.split()]
         found=[int(x) for x in re.findall(r'^  (?:ld|st|lea) \w+ r14 (\d+)$',frame(name),re.M)
                if int(x)>=8519744]
         if found!=slots: raise ValueError('snapshot state references in '+name)
-    # The shared gate handles identical ranges. Only the Linux mapping
-    # service can take ownership of the compiler bytes while growing.
+    # The staging directory and generated pages must be independent
+    # of the executable, source and artifact lengths.
     reservation=frame('ic:snapshot-space')
-    if '  call ic:alloc' not in reservation or '  call ic:snapshot-space' not in frame('ic:io'):
-        raise ValueError('missing snapshot allocator')
-    expected=[] if 'frame win:fill ' in text else [state.C_IC_EXE,state.C_IC_EXE_BYTES,state.C_IC_EXE]
-    uses=[int(x) for x in re.findall(r'^  (?:ld|st|lea) \w+ r14 (\d+)$',reservation,re.M)]
-    if uses!=[8519744+8*k for k in expected]:
-        raise ValueError('snapshot backing view')
+    if ('  call ic:alloc' not in reservation or '  call ic:snapshot-space' not in frame('ic:io')
+            or '  call ic:geometry' not in reservation or ' r14 ' in reservation):
+        raise ValueError('invalid generated word allocator')
+    if ('  call ic:producer' not in frame('ic:load') or '  call ic:writer' not in frame('ic:commit')
+            or '  call ic:rewind' not in frame('ic:writer')):
+        raise ValueError('snapshot stream path')
     return frames+[frame("source-extent"),frame("buffer-target")]
 
 def linux_workspace(text,scan):

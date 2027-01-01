@@ -90,8 +90,7 @@ const OBJ_JUMPS = 2;
 const OBJ_SIMD = 3;
 const OBJ_MASK = 4;
 const OBJ_RANGES = 5;
-const OBJ_RANGE_LOW = 6;
-const OBJ_RANGE_HIGH = 10;
+const OBJ_AXIS_ORIGIN = 6;
 const OBJ_TRACE_FIRST = 14;
 const OBJ_TRACE_END = 15;
 const OBJ_STRIDE = 16;
@@ -105,7 +104,7 @@ const OBJ_SIMD_LOOP = 21;
 const OBJ_DECL_STACK = 22;
 const OBJ_DECL_EFFECTS = 23;
 // Scalar-only fact measured during the accepted physical decode.
-const OBJ_LITERAL_COUNT = 24;
+const OBJ_LITERAL_COUNT = 8;
 const OBJ_BR_SITE = 25;
 // A zero-initialized row never establishes the operand domain of a leaf.
 const OBJ_DIRECT_OPS = 26;
@@ -125,7 +124,7 @@ const OBJ_WRITES = 127;
 fn object_output()->bool { return get(C_ARTIFACT_MODE) >= 3 || get(C_CHECK_ONLY) == 2 || get(C_GIR_INPUT_END) != 0; }
 fn kernel_pass()->bool { return get(C_KERNEL_PASS) != 0; }
 fn export_slot(i:i64)->i64 {
-    return region_row(Region(A_EXPORTS,N_EXPORTS,W_EXPORTS),i);
+    return paged_row(Region(A_EXPORTS,N_EXPORTS,W_EXPORTS),i,K_PAGE_MODULE_EXPORTS);
 }
 fn export_id(i:i64)->i64 { return get(export_slot(i)); }
 fn section_cell(i:i64)->i64 {
@@ -155,7 +154,7 @@ fn section_qword(at:i64)->i64 {
 }
 
 fn obj_meta(id:i64)->i64 {
-    return region_row(Region(A_KERNEL_DECLS,N_KERNEL_DECLS,W_KERNEL_DECLS),id);
+    return paged_row(Region(A_KERNEL_DECLS,N_KERNEL_DECLS,W_KERNEL_DECLS),id,K_PAGE_MODULE_KERNEL_DECLS);
 }
 fn obj_at()->i64 { return get(C_ARTIFACT_BYTES); }
 fn obj_abort()->i64 {
@@ -287,7 +286,7 @@ fn obj_header(sh:i64)->i64 {
 }
 fn obj_layout(n:i64)->i64 {
     let strings:i64 = obj_at();
-    if n <= 0 || !arena_fits(OBJ_TEXT,strings-OBJ_TEXT,1,OBJ_TEXT+K_CODE_BYTES) ||
+    if n <= 0 || strings < OBJ_TEXT ||
        !arena_fits(24,n,24,OBJ_CAP) { return obj_abort(); }
     _ = obj_b(0);
     var i:i64 = 0;
@@ -400,9 +399,9 @@ fn obj_range_text(row:i64,i:i64)->i64 {
     x = image_text(TXT_ARGUMENT);
     x = obj_num(i);
     x = image_text(TXT_MIN);
-    x = obj_bound(get(row+OBJ_RANGE_LOW+i));
+    x = obj_bound(sc_bound_at(row,i,0));
     x = image_text(TXT_MAX);
-    x = obj_bound(get(row+OBJ_RANGE_HIGH+i));
+    x = obj_bound(sc_bound_at(row,i,1));
     return x;
 }
 fn obj_boolean(value:bool)->i64 {
@@ -501,7 +500,7 @@ fn obj_proof(id:i64)->i64 {
     var i:i64 = 0;
     var first:bool = true;
     while i < info.arity {
-        if (get(row+OBJ_RANGES) & (1 << i)) != 0 {
+        if sc_has_range(row,i) {
             if !first { x = obj_b(44); }
             first = false;
             x = obj_range_text(row,i);
@@ -557,7 +556,14 @@ fn publish_section(base:i64,len:i64)->i64 {
     return 0;
 }
 
+const TXT_FLOAT = 134;
+const TXT_DOUBLE = 135;
+const TXT_FP_CHECK32 = 136;
+const TXT_FP_CHECK64 = 137;
+const TXT_FP_CLOSE = 138;
 fn obj_c_type(id:i64,ty:i64)->i64 {
+    if ty == K_F32 { return image_token(TXT_FLOAT); }
+    if ty == K_F64 { return image_token(TXT_DOUBLE); }
     var x:i64 = 0;
     if get(obj_meta(id)+SP_STYLE) == SP_RESULT {
         x = image_token(TXT_I64);
@@ -583,7 +589,7 @@ fn obj_params(id:i64,decl:bool)->i64 {
         var i:i64 = 0;
         while i < info.arity {
             if i > 0 { _ = obj_b(44); }
-            if decl { _ = obj_c_type(id,info.result); }
+            if decl { _ = obj_c_type(id,get(formal(signature(id),i)+1)); }
             _ = image_text(TXT_ARGUMENT_NAME); _ = obj_num(i);
             i = i+1;
         }
@@ -600,10 +606,18 @@ fn obj_validator(id:i64)->i64 {
     x = image_text(TXT_BEGIN);
     var i:i64 = 0;
     while i < info.arity {
-        if (get(row+OBJ_RANGES) & (1 << i)) != 0 {
-            let lo:i64 = get(row+OBJ_RANGE_LOW+i);
-            let hi:i64 = get(row+OBJ_RANGE_HIGH+i);
-            if info.result == OBJ_REG {
+        if sc_has_range(row,i) {
+            let lo:i64 = sc_bound_at(row,i,0);
+            let hi:i64 = sc_bound_at(row,i,1);
+            let input:i64 = get(formal(signature(id),i)+1);
+            if real_type(input) {
+                // Reinterpret each low lane without a numeric conversion,
+                // preserving the sign of zero and all NaN payload bits.
+                if input == K_F32 { x = image_text(TXT_FP_CHECK32); }
+                else { x = image_text(TXT_FP_CHECK64); }
+                x = obj_num(i);
+                x = image_text(TXT_FP_CLOSE);
+            } else if input == OBJ_REG {
                 if get(row+SP_STYLE) == SP_RESULT {
                     x = image_text(TXT_CHECK64);
                 } else {
@@ -631,7 +645,7 @@ fn obj_validator(id:i64)->i64 {
             x = image_text(TXT_ABOVE);
             x = obj_unsigned(hi-lo);
             x = image_text(TXT_VALID_END);
-            if info.result != OBJ_REG {
+            if !sc_word_type(input) {
                 x = image_text(TXT_BRACE);
             }
             x = obj_b(10);

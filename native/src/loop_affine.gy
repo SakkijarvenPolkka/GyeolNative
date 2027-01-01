@@ -189,8 +189,8 @@ fn sparse_read(ty:i64)->i64 {
         _ = x64_alu(7,10,2*reach);
     }
     let skip:i64 = x64_branch(7);
-    if fixed != 0 { _ = fix(fixed,pc()); }
-    _ = fix(diverse,pc());
+    if fixed != 0 { _ = x64_patch(fixed,pc()); }
+    _ = x64_patch(diverse,pc());
     return skip;
 }
 
@@ -338,15 +338,15 @@ fn affine_groups(h:LoopHeader)->i64 {
     }
     _ = integer_imm(IR_ADD,counter,lanes);
     _ = x64_rr(57,counter,10);
-    _ = fix(x64_branch(12),entry);
+    _ = x64_patch(x64_branch(12),entry);
     _ = x64_rr(57,counter,limit);
     let done:i64 = x64_branch(4);
-    _ = fix(short,pc());
+    _ = x64_patch(short,pc());
     i = 1;
     while i < h.count {
         let row:i64 = lane_aux(i);
         if ir_node(i).op == IR_LD && get(row+AFFINE_BASE) != dest && get(row+AFFINE_OFFSET) >= 0 {
-            _ = fix(get(row+AFFINE_LAST),pc());
+            _ = x64_patch(get(row+AFFINE_LAST),pc());
         }
         i = i+1;
     }
@@ -374,17 +374,17 @@ fn affine_prefix(h:LoopHeader,paired:bool)->i64 {
     var done:i64 = 0;
     if paired { done = affine_groups(h); }
     else { done = affine_scalar(h,stride_ptr); }
-    if sparse != 0 { _ = fix(sparse,pc()); }
+    if sparse != 0 { _ = x64_patch(sparse,pc()); }
     i = 1;
     while i <= h.count {
         let row:i64 = lane_aux(i);
         if get(row+AFFINE_BASE) > 0 && get(row+AFFINE_OFFSET) >= 0 {
             let patch:i64 = ir_batch(i);
-            _ = fix(get(patch),pc());
-            _ = fix(get(patch+1),pc());
+            _ = x64_patch(get(patch),pc());
+            _ = x64_patch(get(patch+1),pc());
             if get(row+AFFINE_STRIDE) != 0 {
-                _ = fix(get(patch+2),pc());
-                _ = fix(get(row+AFFINE_LAST),pc());
+                _ = x64_patch(get(patch+2),pc());
+                _ = x64_patch(get(row+AFFINE_LAST),pc());
             }
         }
         i = i+1;

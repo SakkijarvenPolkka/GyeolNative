@@ -1,0 +1,681 @@
+// Bounds here justify stopping expansion. Equality still comes from
+// decoding the emitted leaf and checking it against the original formula.
+// Keep a cache for the current path. The first row stores the assumption
+// depth, the last computed SSA id and whether this path is unreachable.
+fn sc_path(i:i64)->i64 {
+    return paged_row(Region(0,0,8),i,K_PAGE_SC_ASSUMPTIONS);
+}
+fn sc_interval(id:i64)->i64 {
+    return paged_row(Region(0,0,2),id,K_PAGE_SC_INTERVALS);
+}
+fn sc_reset_path()->i64 {
+    _ = put(sc_path(0),0);
+    _ = put(sc_path(0)+1,0);
+    _ = put(sc_path(0)+2,0);
+    _ = put(sc_path(0)+3,0);
+    _ = put(sc_path(0)+4,0);
+    _ = put(sc_path(0)+5,0);
+    _ = put(sc_path(0)+7,0);
+    _ = put(sc_continuation(0),0);
+    _ = put(sc_continuation(0)+1,0);
+    return put(sc_path(0)+6,0);
+}
+fn sc_impossible()->bool { return get(sc_path(0)+2) != 0; }
+fn sc_span(id:i64,lo:i64,hi:i64)->i64 {
+    _ = put(sc_interval(id),lo);
+    return put(sc_interval(id)+1,hi);
+}
+fn sc_lo(id:i64)->i64 { return get(sc_interval(id)); }
+fn sc_hi(id:i64)->i64 { return get(sc_interval(id)+1); }
+// A single sign interval without NaNs is monotone in its bit encoding.
+// Discarding high bits of a noncanonical binary32 may cross a wrap.
+fn sc_fp_inf(ty:i64)->i64 {
+    if ty == K_F32 { return 255 << 23; }
+    return 2047 << 52;
+}
+fn sc_fp_ordered(id:i64,ty:i64,finite:bool)->bool {
+    let sign:i64 = real_sign(ty);
+    let lo:i64 = sc_lo(id);
+    let hi:i64 = sc_hi(id);
+    if ty == K_F32 && (lo < 0 || hi > X64_U32_MAX) { return false; }
+    if ((lo ^ hi) & sign) != 0 { return false; }
+    let mag:i64 = hi & (sign-1);
+    if finite { return mag < sc_fp_inf(ty); }
+    return mag <= sc_fp_inf(ty);
+}
+// Each operation is monotone in each operand for finite, fixed-sign
+// intervals. Division additionally excludes either signed zero pole.
+// Round each corner in the actual operand format before taking extrema.
+// A box spanning the sign boundary cannot be encoded in one interval.
+fn sc_fp_span(q:IRInst,id:i64)->i64 {
+    var ty:i64 = K_F64;
+    var low:i64 = 1 << 63;
+    var high:i64 = 9223372036854775807;
+    if kg_result32(q.op) { ty = K_F32; low = 0; high = X64_U32_MAX; }
+    let fused:bool = q.op == KG_FMA32 || q.op == KG_FMA64;
+    var a:i64 = q.left;
+    var b:i64 = q.right;
+    var count:i64 = 4;
+    if fused {
+        let pair:IRInst = ir_node(b);
+        a = pair.left;
+        b = pair.right;
+        if !sc_fp_ordered(q.left,ty,true) { return sc_span(id,low,high); }
+        count = 8;
+    }
+    if !sc_fp_ordered(a,ty,true) || !sc_fp_ordered(b,ty,true) { return sc_span(id,low,high); }
+    let op:i64 = SP_FADD64+q.op-KG_FADD64;
+    let sign:i64 = real_sign(ty);
+    if (op == SP_FDIV32 || op == SP_FDIV64) && (sc_lo(b) & (sign-1)) == 0 {
+        return sc_span(id,low,high);
+    }
+    var lo:i64 = high;
+    var hi:i64 = low;
+    var i:i64 = 0;
+    while i < count {
+        let x:i64 = get(sc_interval(a)+(i & 1));
+        let y:i64 = get(sc_interval(b)+((i >> 1) & 1));
+        var value:i64 = 0;
+        if fused {
+            let z:i64 = get(sc_interval(q.left)+(i >> 2));
+            value = sf_fma(ty == K_F32,x,y,z);
+        } else { value = sf_eval(op,x,y); }
+        if i != 0 && ((lo ^ value) & sign) != 0 { return sc_span(id,low,high); }
+        if value < lo { lo = value; }
+        if value > hi { hi = value; }
+        i = i+1;
+    }
+    return sc_span(id,lo,hi);
+}
+// Only monotone operations or extrema over the four corners get a
+// narrow interval. A possible wrap on any corner gives the full word.
+fn sc_derive(row:i64,id:i64)->i64 {
+    let q:IRInst = ir_node(id);
+    let low:i64 = 1 << 63;
+    let high:i64 = 9223372036854775807;
+    if q.op == IR_CONST { return sc_span(id,q.data,q.data); }
+    if q.op == IR_ARG && sc_has_range(row,q.data) {
+        return sc_span(id,sc_bound_at(row,q.data,0),sc_bound_at(row,q.data,1));
+    }
+    if q.ty != IR_I64 || q.left == 0 || q.right == 0 { return sc_span(id,low,high); }
+    let a:i64 = q.left;
+    let b:i64 = q.right;
+    if kg_real_op(q.op) || q.op == KG_FMA32 || q.op == KG_FMA64 { return sc_fp_span(q,id); }
+    if sc_lo(b) == sc_hi(b) && sc_lo(a) == sc_hi(a) && (q.op == IR_AND || q.op == IR_OR || q.op == IR_XOR) {
+        let value:i64 = ir_evaluate(q.op,sc_lo(a),sc_lo(b));
+        return sc_span(id,value,value);
+    }
+    if q.op == IR_AND {
+        if sc_lo(b) >= 0 { return sc_span(id,0,sc_hi(b)); }
+        if sc_lo(a) >= 0 { return sc_span(id,0,sc_hi(a)); }
+    }
+    if sc_lo(b) == sc_hi(b) && (q.op == IR_SAR || (q.op == IR_SHR && sc_lo(a) >= 0)) {
+        return sc_span(id,ir_evaluate(q.op,sc_lo(a),sc_lo(b)),ir_evaluate(q.op,sc_hi(a),sc_lo(b)));
+    }
+    var op:i64 = 0;
+    if q.op == IR_ADD { op = SP_ADD; }
+    if q.op == IR_SUB { op = SP_SUB; }
+    if q.op == IR_MUL { op = SP_MUL; }
+    if op == 0 && !ir_extreme(q.op) { return sc_span(id,low,high); }
+    var i:i64 = 0;
+    var lo:i64 = high;
+    var hi:i64 = low;
+    while i < 4 {
+        let x:i64 = get(sc_interval(a)+(i & 1));
+        let y:i64 = get(sc_interval(b)+(i >> 1));
+        let n:i64 = ir_evaluate(q.op,x,y);
+        if !sv_exact(op,x,y,n) { return sc_span(id,low,high); }
+        if n < lo { lo = n; }
+        if n > hi { hi = n; }
+        i = i+1;
+    }
+    return sc_span(id,lo,hi);
+}
+fn sc_refresh(row:i64)->i64 {
+    let cursor:i64 = sc_path(0)+1;
+    var i:i64 = get(cursor);
+    let end:i64 = get(C_IR_COUNT);
+    while i < end {
+        i = i+1;
+        _ = sc_derive(row,i);
+    }
+    return put(cursor,end);
+}
+// Map IEEE values to signed magnitudes for a total integer comparison.
+// Both encodings of zero map to zero. A separate unordered mask makes
+// every ordered predicate false for a NaN, including equality.
+fn sc_fp_key(id:i64,ty:i64,mag:i64,t:i64)->i64 {
+    let bit:i64 = sc_op(IR_AND,id,sc_const(real_sign(ty),t),t);
+    if bit < 0 { return bit; }
+    var shift:i64 = 63;
+    if ty == K_F32 { shift = 31; }
+    let negative:i64 = sc_op(IR_SHR,bit,sc_const(shift,t),t);
+    let mask:i64 = sc_op(IR_SUB,sc_const(0,t),negative,t);
+    return sc_op(IR_SUB,sc_op(IR_XOR,mag,mask,t),mask,t);
+}
+fn sc_fp_test(site:i64,op:i64,ty:i64,a:i64,b:i64)->SCTest {
+    let sign:i64 = real_sign(ty);
+    if sc_fp_ordered(a,ty,false) && sc_fp_ordered(b,ty,false) {
+        // Keep original SSA IDs on monotone comparisons. The true and
+        // false paths can then narrow the arguments of a recursive edge.
+        var left:i64 = a;
+        var right:i64 = b;
+        if ((sc_lo(a) ^ sc_lo(b)) & sign) != 0 {
+            if sc_lo(b) == sc_hi(b) && (sc_lo(b) & (sign-1)) == 0 {
+                right = sc_const(sc_lo(a) & sign,site);
+                if right < 0 { return SCTest(right,0,0,0); }
+            } else if sc_lo(a) == sc_hi(a) && (sc_lo(a) & (sign-1)) == 0 {
+                left = sc_const(sc_lo(b) & sign,site);
+                if left < 0 { return SCTest(left,0,0,0); }
+            } else if (sc_lo(b) & (sign-1)) != 0 || (sc_lo(a) & (sign-1)) != 0 {
+                // Different signs and at least one value is nonzero.
+                left = sc_const(0,site);
+                right = sc_const(1,site);
+                if left < 0 || right < 0 { return SCTest(fail_at(359,site),0,0,0); }
+                if (sc_lo(a) & sign) != 0 { return SCTest(site,op,left,right); }
+                return SCTest(site,op,right,left);
+            } else { left = 0; }
+        }
+        if left != 0 {
+            _ = sc_refresh(obj_meta(get(C_IR_FN)));
+            if (sc_lo(left) & sign) != 0 { return SCTest(site,op,right,left); }
+            return SCTest(site,op,left,right);
+        }
+    }
+    let maxmag:i64 = sc_const(sign-1,site);
+    let x:i64 = sc_op(IR_AND,a,maxmag,site);
+    let y:i64 = sc_op(IR_AND,b,maxmag,site);
+    let either:i64 = sc_op(IR_MAX,x,y,site);
+    let delta:i64 = sc_op(IR_SUB,sc_const(sc_fp_inf(ty),site),either,site);
+    let unordered:i64 = sc_op(IR_SAR,delta,sc_const(63,site),site);
+    if unordered < 0 { return SCTest(unordered,0,0,0); }
+    let zero:i64 = sc_const(0,site);
+    if zero < 0 { return SCTest(zero,0,0,0); }
+    if a == b || sc_atom_same(a,b) {
+        if op == IR_EQ || op == IR_GE || op == IR_LE { return SCTest(site,IR_EQ,unordered,zero); }
+        if op == IR_NE { return SCTest(site,IR_NE,unordered,zero); }
+        return SCTest(site,IR_NE,zero,zero);
+    }
+    let l:i64 = sc_fp_key(a,ty,x,site);
+    let r:i64 = sc_fp_key(b,ty,y,site);
+    if l < 0 || r < 0 { return SCTest(fail_at(359,site),0,0,0); }
+    let test:i64 = sc_order(op,site,l,r,sc_const(-1,site),zero);
+    var valid:i64 = 0;
+    if op == IR_NE { valid = sc_op(IR_OR,test,unordered,site); }
+    else {
+        let ordered:i64 = sc_op(IR_XOR,unordered,sc_const(-1,site),site);
+        valid = sc_op(IR_AND,test,ordered,site);
+    }
+    if valid < 0 { return SCTest(valid,0,0,0); }
+    return SCTest(site,IR_NE,valid,zero);
+}
+fn sc_condition()->SCTest {
+    var groups:i64 = sc_groups();
+    _ = put(C_TOKEN_CURSOR,here()+groups);
+    let minimum:i64 = priority(60)+1;
+    let begin:i64 = here();
+    let ty:i64 = expression(minimum,0);
+    if ty < 0 { return SCTest(ty,0,0,0); }
+    if !sc_word_type(ty) { return SCTest(mismatch(begin,IR_I64,ty),0,0,0); }
+    if get(C_IR_TRUNCATED) < 0 { return SCTest(get(C_IR_TRUNCATED),0,0,0); }
+    let a:i64 = get(C_IR_LAST);
+    if get(C_IR_TRUNCATED) != 0 || a <= 0 { return SCTest(fail_at(359,begin),0,0,0); }
+    let test:i64 = here();
+    let op:i64 = ir_operator(kind());
+    if !ir_compare(op) { return SCTest(fail_at(350,test),0,0,0); }
+    _ = advance();
+    let b:i64 = sc_typed_value(minimum,0,ty);
+    if b < 0 { return SCTest(b,0,0,0); }
+    while groups > 0 {
+        if !take(41) { return SCTest(fail_at(350,here()),0,0,0); }
+        groups = groups-1;
+    }
+    if real_type(ty) {
+        _ = sc_refresh(obj_meta(get(C_IR_FN)));
+        return sc_fp_test(test,op,ty,a,b);
+    }
+    return SCTest(test,op,a,b);
+}
+fn sc_negate(op:i64)->i64 {
+    if op == IR_EQ { return IR_NE; }
+    if op == IR_NE { return IR_EQ; }
+    if op == IR_GT { return IR_LE; }
+    if op == IR_LT { return IR_GE; }
+    if op == IR_GE { return IR_LT; }
+    return IR_GT;
+}
+fn sc_possible(op:i64,a:i64,b:i64)->bool {
+    if a == b { return ir_evaluate(op,0,0) != 0; }
+    if op == IR_EQ { return sc_lo(a) <= sc_hi(b) && sc_lo(b) <= sc_hi(a); }
+    if op == IR_NE { return sc_lo(a) != sc_hi(b) || sc_hi(a) != sc_lo(b); }
+    if op == IR_GT || op == IR_GE { return ir_evaluate(op,sc_hi(a),sc_lo(b)) != 0; }
+    return ir_evaluate(op,sc_lo(a),sc_hi(b)) != 0;
+}
+fn sc_trim(a:i64,b:i64)->i64 {
+    if sc_lo(b) == sc_hi(b) {
+        if sc_lo(a) == sc_lo(b) { return sc_span(a,sc_lo(a)+1,sc_hi(a)); }
+        if sc_hi(a) == sc_lo(b) { return sc_span(a,sc_lo(a),sc_hi(a)-1); }
+    }
+    return 0;
+}
+// Called only after checking feasibility. A strict inequality cannot
+// move an endpoint past INT64_MAX or INT64_MIN on a feasible arm.
+fn sc_narrow(op:i64,a:i64,b:i64)->i64 {
+    if a == b { return 0; }
+    if op == IR_NE { _ = sc_trim(a,b); return sc_trim(b,a); }
+    if op == IR_GT || op == IR_GE {
+        if op == IR_GT { return sc_narrow(IR_LT,b,a); }
+        return sc_narrow(IR_LE,b,a);
+    }
+    var gap:i64 = 0;
+    if op == IR_LT { gap = 1; }
+    if sc_hi(a) > sc_hi(b)-gap { _ = sc_span(a,sc_lo(a),sc_hi(b)-gap); }
+    if sc_lo(b) < sc_lo(a)+gap { _ = sc_span(b,sc_lo(a)+gap,sc_hi(b)); }
+    if op == IR_EQ { return sc_narrow(IR_LE,b,a); }
+    return 0;
+}
+// Nested calls and iterations can strengthen an ancestor's inputs.
+// Restore both endpoints and the cache frontier on every path exit.
+// No bounds inferred under a guard can then leak into a sibling.
+fn sc_enter(row:i64,t:SCTest,yes:bool)->i64 {
+    _ = sc_refresh(row);
+    let state:i64 = sc_path(0);
+    let n:i64 = get(state)+1;
+    let p:i64 = sc_path(n);
+    _ = put(state,n);
+    _ = put(p,get(state+1));
+    _ = put(p+1,get(state+2));
+    _ = put(p+2,t.left);
+    _ = put(p+3,sc_lo(t.left));
+    _ = put(p+4,sc_hi(t.left));
+    _ = put(p+5,t.right);
+    _ = put(p+6,sc_lo(t.right));
+    _ = put(p+7,sc_hi(t.right));
+    var op:i64 = t.op;
+    if !yes { op = sc_negate(op); }
+    if sc_impossible() || !sc_possible(op,t.left,t.right) { return put(state+2,1); }
+    return sc_narrow(op,t.left,t.right);
+}
+fn sc_leave()->i64 {
+    let state:i64 = sc_path(0);
+    let n:i64 = get(state);
+    let p:i64 = sc_path(n);
+    _ = sc_span(get(p+2),get(p+3),get(p+4));
+    _ = sc_span(get(p+5),get(p+6),get(p+7));
+    _ = put(state+1,get(p));
+    _ = put(state+2,get(p+1));
+    return put(state,n-1);
+}
+
+// Independent affine arguments keep a long recursive chain from
+// occupying one register per caller during the return path. Integer
+// reassociation is modulo 2^64. Save the proved path-specific bounds
+// of the original argument only on the newly created equivalent node.
+fn sc_rebase(row:i64,id:i64,t:i64)->i64 {
+    let q:IRInst = ir_node(id);
+    if (q.op != IR_ADD && q.op != IR_SUB) || get(ir_addr(q.right)) != IR_CONST { return id; }
+    let a:IRInst = ir_node(q.left);
+    if (a.op != IR_ADD && a.op != IR_SUB) || get(ir_addr(a.right)) != IR_CONST { return id; }
+    var k:i64 = ir_node(q.right).data;
+    if q.op != a.op { k = -k; }
+    let step:i64 = sc_const(ir_node(a.right).data+k,t);
+    let fresh:i64 = sc_op(a.op,a.left,step,t);
+    if fresh < 0 { return fresh; }
+    _ = sc_refresh(row);
+    _ = sc_span(fresh,sc_lo(id),sc_hi(id));
+    return fresh;
+}
+// On a proven non-wrapping subtraction, its sign bit gives the mask
+// for strict order. Use the full signed selector for every other pair.
+fn sc_predicate(t:SCTest)->i64 {
+    var a:i64 = t.left;
+    var b:i64 = t.right;
+    if t.op == IR_GT || t.op == IR_LE { a = t.right; b = t.left; }
+    if (t.op == IR_EQ || t.op == IR_NE) && sc_lo(b) == 0 && sc_hi(b) == 0 && sc_lo(a) >= 0 {
+        let sign:i64 = sc_op(IR_SAR,sc_op(IR_SUB,b,a,t.site),sc_const(63,t.site),t.site);
+        if t.op == IR_NE { return sign; }
+        return sc_op(IR_XOR,sign,sc_const(-1,t.site),t.site);
+    }
+    if t.op != IR_EQ && t.op != IR_NE &&
+       sv_exact(SP_SUB,sc_lo(a),sc_hi(b),sc_lo(a)-sc_hi(b)) &&
+       sv_exact(SP_SUB,sc_hi(a),sc_lo(b),sc_hi(a)-sc_lo(b)) {
+        let delta:i64 = sc_op(IR_SUB,a,b,t.site);
+        let bits:i64 = sc_op(IR_SAR,delta,sc_const(63,t.site),t.site);
+        if t.op == IR_LT || t.op == IR_GT { return bits; }
+        return sc_op(IR_XOR,bits,sc_const(-1,t.site),t.site);
+    }
+    return sc_order(t.op,t.site,t.left,t.right,sc_const(-1,t.site),sc_const(0,t.site));
+}
+// While expanding, the live local slots are the state on the continuing
+// path. Keep a second vector for values on paths that have already exited.
+// The cumulative mask prevents a path from re-entering at a later test.
+fn sc_merge(top:i64,saved:i64,mask:i64,site:i64)->i64 {
+    var j:i64 = get(C_SC_MUTABLE);
+    while j < saved {
+        let cell:i64 = sc_scratch(top+j);
+        var next:i64 = get(ir_local(j));
+        if mask != 0 && next != get(cell) {
+            next = sc_choose(mask,next,get(cell),site);
+            if next < 0 { return next; }
+        }
+        _ = put(cell,next);
+        j = j+1;
+    }
+    return 0;
+}
+fn sc_loop_condition(t:i64,index:i64,value:i64,limit:i64)->SCTest {
+    if limit == 0 { return sc_condition(); }
+    _ = put(ir_local(index),value);
+    return SCTest(t,IR_LT,value,limit);
+}
+// A suspended loop owns its lexical environment, range endpoints and
+// saved path. The mutable suffix holds index SSA, mask, resume token and
+// feasibility and the entry SSA frontier. Nested loops use pages.
+struct SCLoop { site:i64, saved:i64, index:i64, limit:i64, first:i64, count:i64, top:i64, path:i64 }
+fn sc_loop_frame(i:i64)->i64 {
+    return paged_row(Region(0,0,13),i,K_PAGE_SC_LOOPS);
+}
+fn sc_loop_load(p:i64)->SCLoop {
+    return SCLoop(get(p),get(p+1),get(p+2),get(p+3),get(p+4),get(p+5),get(p+6),get(p+7));
+}
+// The local bindings at the test describe the path that has continued
+// so far. Collect an interval hull over EVERY feasible exit, including
+// zero trips. Do not propagate the last iteration's bounds to earlier exits.
+fn sc_loop_exit(row:i64,loop:SCLoop,cond:SCTest)->i64 {
+    _ = sc_enter(row,cond,false);
+    if !sc_impossible() {
+        var j:i64 = get(C_SC_MUTABLE);
+        while j < loop.saved {
+            let value:i64 = get(ir_local(j));
+            let lo:i64 = sc_scratch(loop.top+loop.saved+j);
+            let hi:i64 = sc_scratch(loop.top+2*loop.saved+j);
+            if sc_lo(value) < get(lo) { _ = put(lo,sc_lo(value)); }
+            if sc_hi(value) > get(hi) { _ = put(hi,sc_hi(value)); }
+            j = j+1;
+        }
+    }
+    return sc_leave();
+}
+fn sc_loop_pop(row:i64,p:i64)->i64 {
+    let loop:SCLoop = sc_loop_load(p);
+    while get(sc_path(0)) > loop.path { _ = sc_leave(); }
+    _ = sc_refresh(row);
+    var j:i64 = get(C_SC_MUTABLE);
+    while j < loop.saved {
+        let value:i64 = get(sc_scratch(loop.top+j));
+        _ = put(ir_local(j),value);
+        // Only tighten newly emitted merge results. The outer path's
+        // cache rollback will discard them without altering older aliases.
+        if value > get(p+12) {
+            let lo:i64 = get(sc_scratch(loop.top+loop.saved+j));
+            let hi:i64 = get(sc_scratch(loop.top+2*loop.saved+j));
+            if lo <= hi { _ = sc_span(value,lo,hi); }
+        }
+        j = j+1;
+    }
+    _ = put(C_TOKEN_CURSOR,get(p+10));
+    _ = put(C_SC_ARGS,loop.top);
+    _ = sc_drop_locals(loop.saved);
+    _ = put(sc_path(0)+7,get(sc_path(0)+7)-1);
+    return 0;
+}
+// Return 1 to parse a body, 0 once the loop is completely discharged.
+fn sc_loop_test(row:i64,p:i64)->i64 {
+    let loop:SCLoop = sc_loop_load(p);
+    _ = sc_drop_locals(loop.count);
+    _ = put(C_TOKEN_CURSOR,loop.first);
+    let cond:SCTest = sc_loop_condition(loop.site,loop.index,get(p+8),loop.limit);
+    if cond.site < 0 { return cond.site; }
+    if !take(123) { return missing(); }
+    _ = sc_refresh(row);
+    let more:bool = !sc_impossible() && sc_possible(cond.op,cond.left,cond.right);
+    let exits:bool = !sc_impossible() && sc_possible(sc_negate(cond.op),cond.left,cond.right);
+    if exits { _ = sc_loop_exit(row,loop,cond); }
+    if !more && get(p+10) != 0 { return sc_loop_pop(row,p); }
+    _ = put(p+11,0);
+    if more {
+        _ = put(p+11,1);
+        if exits {
+            if polynomial(row) { return syntax_detail(350,loop.site,633); }
+            var mask:i64 = sc_predicate(cond);
+            if mask < 0 { return mask; }
+            if get(p+9) != 0 { mask = sc_op(IR_AND,get(p+9),mask,loop.site); }
+            if mask < 0 { return mask; }
+            _ = put(p+9,mask);
+        }
+    }
+    // Even a zero-trip body must parse and type check once.
+    let tick:i64 = sc_tick(loop.site);
+    if tick < 0 { return tick; }
+    _ = sc_enter(row,cond,true);
+    return 1;
+}
+fn sc_loop_next(row:i64,p:i64)->i64 {
+    if !take(125) { return fail_at(350,here()); }
+    _ = put(p+10,here());
+    if get(p+11) == 0 { return sc_loop_pop(row,p); }
+    let loop:SCLoop = sc_loop_load(p);
+    let status:i64 = sc_merge(loop.top,loop.saved,get(p+9),loop.site);
+    if status < 0 { return status; }
+    if loop.limit != 0 {
+        var value:i64 = get(p+8);
+        if sc_lo(value) == sc_hi(value) { value = sc_const(sc_lo(value)+1,loop.site); }
+        else { value = sc_op(IR_ADD,value,sc_const(1,loop.site),loop.site); }
+        if value < 0 { return value; }
+        _ = put(p+8,value);
+    }
+    return sc_loop_test(row,p);
+}
+fn sc_loop(row:i64,range:bool)->i64 {
+    let t:i64 = here();
+    _ = advance();
+    let saved:i64 = get(C_ACTIVE_LOCALS);
+    var index:i64 = 0;
+    var limit:i64 = 0;
+    var value:i64 = 0;
+    if range {
+        let name:i64 = here();
+        if !take(1) || !take_word(21) { return missing(); }
+        // Evaluate both bounds once, before binding the index.
+        value = sc_value(1,0);
+        if value < 0 { return value; }
+        if !take(263) { return missing(); }
+        limit = sc_value(1,1);
+        if limit < 0 { return limit; }
+        index = bind_local(name,IR_I64,0,false);
+        if index < 0 { return index; }
+        _ = sc_refresh(row);
+        let lo:i64 = sc_lo(value);
+        let hi:i64 = sc_hi(limit);
+        if !sc_impossible() && hi > lo && (hi-lo < 0 || hi-lo > sc_expansion_limit()-get(C_SC_STEPS)) {
+            return fail_at(359,t);
+        }
+    }
+    let first:i64 = here();
+    let count:i64 = get(C_ACTIVE_LOCALS);
+    let top:i64 = get(C_SC_ARGS);
+    // The merged value, lower hull and upper hull occupy parallel rows.
+    if saved > 0 && sc_scratch(top+3*saved-1) < 0 { return fail_at(359,t); }
+    _ = put(C_SC_ARGS,top+3*saved);
+    var j:i64 = get(C_SC_MUTABLE);
+    while j < saved {
+        _ = put(sc_scratch(top+j),get(ir_local(j)));
+        _ = put(sc_scratch(top+saved+j),9223372036854775807);
+        _ = put(sc_scratch(top+2*saved+j),1 << 63);
+        j = j+1;
+    }
+    let cursor:i64 = sc_path(0)+7;
+    let p:i64 = sc_loop_frame(get(cursor));
+    if p < 0 { return fail_at(359,t); }
+    _ = put(p,t);
+    _ = put(p+1,saved);
+    _ = put(p+2,index);
+    _ = put(p+3,limit);
+    _ = put(p+4,first);
+    _ = put(p+5,count);
+    _ = put(p+6,top);
+    _ = put(p+7,get(sc_path(0)));
+    _ = put(p+8,value);
+    _ = put(p+9,0);
+    _ = put(p+10,0);
+    _ = put(p+12,get(C_IR_COUNT));
+    _ = put(cursor,get(cursor)+1);
+    return sc_loop_test(row,p);
+}
+
+// A cycle adds a pending SSA value and saves the caller's proven
+// argument intervals. Process these jobs iteratively so the host call
+// stack is independent of recursion depth. Unknown values never prove
+// an exit condition. No unresolved operation reaches instruction selection.
+fn sc_job(i:i64)->i64 {
+    return paged_row(Region(0,0,5),i,K_PAGE_SC_PENDING);
+}
+fn sc_actual(i:i64)->i64 { return paged_row(Region(0,0,5),i,K_PAGE_SC_ACTUALS); }
+fn sc_enqueue(name:i64,target:i64,top:i64,count:i64)->i64 {
+    let id:i64 = kg_value(IRInst(IR_UNKNOWN,0,0,0,IR_I64),name);
+    if id < 0 { return id; }
+    let state:i64 = sc_path(0);
+    let job:i64 = sc_job(get(state+4));
+    let start:i64 = get(state+5);
+    _ = put(job,id);
+    _ = put(job+1,target);
+    _ = put(job+2,start);
+    _ = put(job+3,get(state+6));
+    var flags:i64 = 0;
+    if get(state) > 0 { flags = 1; }
+    // Unreachable fresh callees still require syntax and type checking.
+    if sc_impossible() { flags = flags | 2; }
+    _ = put(job+4,flags);
+    _ = put(state+4,get(state+4)+1);
+    _ = put(state+5,start+count);
+    var i:i64 = 0;
+    while i < count {
+        let arg:i64 = get(sc_scratch(top+i));
+        let p:i64 = sc_actual(start+i);
+        _ = put(p,arg);
+        _ = put(p+1,sc_lo(arg));
+        _ = put(p+2,sc_hi(arg));
+        i = i+1;
+    }
+    _ = put(C_SC_ARGS,top);
+    _ = put(C_IR_LAST,id);
+    return get(signature(target)+2);
+}
+fn sc_run_job(row:i64,job:i64,saved:i64)->i64 {
+    let target:i64 = get(job+1);
+    let base:i64 = signature(target);
+    let start:i64 = get(job+2);
+    _ = put(sc_path(0)+6,job);
+    _ = put(sc_path(0)+2,get(job+4) & 2);
+    _ = put(C_ACTIVE_FN,target);
+    _ = put(C_SC_DEPTH,0);
+    _ = put(C_SC_FLOOR,saved);
+    _ = put(C_SC_MUTABLE,saved);
+    _ = sc_drop_locals(saved);
+    _ = put(C_TOKEN_CURSOR,get(base+3)+1);
+    _ = sc_refresh(row);
+    var i:i64 = 0;
+    while i < get(base+1) {
+        let slot:i64 = bind_local(get(formal(base,i)),get(formal(base,i)+1),0,false);
+        if slot < 0 { return slot; }
+        let p:i64 = sc_actual(start+i);
+        let arg:i64 = get(p);
+        _ = put(ir_local(slot),arg);
+        _ = put(p+3,sc_lo(arg));
+        _ = put(p+4,sc_hi(arg));
+        _ = sc_span(arg,get(p+1),get(p+2));
+        i = i+1;
+    }
+    let flow:SCFlow = sc_sequence(row,1);
+    if flow.value < 0 { return flow.value; }
+    if flow.mask != 0 || here() != get(base+23) || kind() != 125 { return fail_at(350,here()); }
+    while i > 0 {
+        i = i-1;
+        let p:i64 = sc_actual(start+i);
+        _ = sc_span(get(p),get(p+3),get(p+4));
+    }
+    return put(ir_addr(get(job))+1,flow.value);
+}
+fn sc_copy(i:i64)->i64 {
+    return paged_row(Region(0,0,8),i,K_PAGE_SC_REORDER);
+}
+// Resolve forward edges by an explicit postorder walk. Keep argument
+// indices stable and let the normal compactor perform liveness and CSE.
+fn sc_reorder(root:i64)->i64 {
+    let n:i64 = get(C_IR_COUNT);
+    var i:i64 = 0;
+    while i <= n {
+        let dest:i64 = sc_copy(i);
+        let src:i64 = ir_addr(i);
+        var j:i64 = 0;
+        while j < 5 {
+            _ = put(dest+j,get(src+j));
+            j = j+1;
+        }
+        _ = put(dest+5,get(src+7));
+        _ = put(dest+6,0);
+        i = i+1;
+    }
+    _ = put(C_IR_COUNT,0);
+    i = 1;
+    while i <= n {
+        var depth:i64 = 1;
+        _ = put(sc_copy(depth)+7,i);
+        while depth > 0 {
+            let id:i64 = get(sc_copy(depth)+7);
+            let p:i64 = sc_copy(id);
+            if get(p+6) != 0 { depth = depth-1; }
+            else {
+                let a:i64 = get(p+1);
+                let b:i64 = get(p+2);
+                let x:i64 = get(sc_copy(a)+6);
+                let y:i64 = get(sc_copy(b)+6);
+                if (a != 0 && x == 0) || (b != 0 && y == 0) {
+                    depth = depth+1;
+                    if depth > n { return fail_at(350,get(p+5)); }
+                    var next:i64 = a;
+                    if a == 0 || x != 0 { next = b; }
+                    _ = put(sc_copy(depth)+7,next);
+                } else {
+                    var result:i64 = x;
+                    if get(p) != IR_UNKNOWN {
+                        let q:IRInst = IRInst(get(p),x,y,get(p+3),get(p+4));
+                        result = kg_value(q,get(p+5));
+                    }
+                    if result < 0 { return result; }
+                    if result == 0 { return fail_at(350,get(p+5)); }
+                    _ = put(p+6,result);
+                    depth = depth-1;
+                }
+            }
+        }
+        i = i+1;
+    }
+    return get(sc_copy(root)+6);
+}
+fn sc_resolve(row:i64,root:i64)->i64 {
+    let end:i64 = sc_path(0)+4;
+    if get(end) == 0 { return sc_data_root(row,root); }
+    let resume:i64 = here();
+    let saved:i64 = get(C_ACTIVE_LOCALS);
+    let caller:i64 = get(C_ACTIVE_FN);
+    let prior:i64 = get(kg_state()+KG_RETURN);
+    var i:i64 = 0;
+    while i < get(end) {
+        let status:i64 = sc_run_job(row,sc_job(i),saved);
+        if status < 0 { return status; }
+        i = i+1;
+    }
+    _ = put(sc_path(0)+6,0);
+    _ = put(sc_path(0)+2,0);
+    _ = put(C_TOKEN_CURSOR,resume);
+    _ = sc_drop_locals(saved);
+    _ = put(C_ACTIVE_FN,caller);
+    _ = put(C_SC_FLOOR,0);
+    _ = put(C_SC_MUTABLE,0);
+    _ = put(C_SC_DEPTH,0);
+    _ = put(kg_state()+KG_RETURN,prior);
+    let admitted:i64 = sc_data_root(row,root);
+    if admitted < 0 { return admitted; }
+    return sc_reorder(root);
+}

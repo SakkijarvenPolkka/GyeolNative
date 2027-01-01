@@ -172,7 +172,7 @@ def image_rows(data, count):
         require([(a+offset, b+offset) for a, b in rows[-count:]] == list(zip(starts, ends)),
                 'unwind entries must describe the emitted functions')
     for i, (start, end) in enumerate(zip(starts, ends)):
-        require(start % 32 == 0 and 0 < end-start <= 128*1024, (start, end))
+        require(start % 32 == 0 and offset <= start < end <= offset+size, (start, end))
         if i:
             require(ends[i-1] <= start, (ends, starts))
     return offset, starts, ends
@@ -222,7 +222,7 @@ def offsets(cc, folder):
     # The release's arithmetic is under test. Python's independent signed
     # packing and arbitrary precision sums provide the expected outcomes.
     code = production({'word_x64.gy': 'x64_wide x64_rel32',
-                       'arena.gy': 'K_CODE_BYTES K_LAYOUT_BYTES arena_fits arena_end',
+                       'arena.gy': 'K_LAYOUT_BYTES arena_fits arena_end',
                        'link.gy': 'link_status'})
     code += """fn main(kind:i64,a:i64,b:i64,c:i64)->i64 {
     if kind==1 { return link_status(a,b,c); }
@@ -254,8 +254,10 @@ def offsets(cc, folder):
     limit = edge//2
     for a, b, c in ((limit, limit-4096, 4095), (limit, limit-4096, 4096),
                     (limit, limit-4096, 4097), (limit+1, 0, 0), (0, top, 1),
-                    (0, word, 0), (0, -1, 0), (limit, 0, -1)):
-        verify(1, a, b, c, 0 if 0 <= a <= limit and min(b, c) >= 0 and a+b+c <= edge else 411)
+                    (edge, edge-4096, 4094), (edge, edge-4096, 4095), (edge, edge-4096, 4096),
+                    (0, word, 0), (word, word, 4096), (word, top-word, 0), (word, top-word, 1),
+                    (0, -1, 0), (limit, 0, -1)):
+        verify(1, a, b, c, 0 if min(a, b, c) >= 0 and a+b+c <= top else 411)
     return checks
 
 
@@ -305,7 +307,6 @@ def rejects(cc, folder, target, label, jobs, baseline, row):
         'arithmetic': (CHECKED.replace('return v+3;', 'return v+2;'), 'S324', 'spec_mismatch'),
         'budget': (CHECKED.replace('max_bytes:32', 'max_bytes:1', 1), 'S324', 'max_bytes'),
         'syntax': (CHECKED+'fn invalid(\n', 'S201', None),
-        'body': (skew(True, 1600), 'S405', None),
         'occupied': (CHECKED, 'S503', None)
     }[label]
     paths = units(folder, src, label == 'syntax')
@@ -314,15 +315,14 @@ def rejects(cc, folder, target, label, jobs, baseline, row):
         for name in outputs:
             (folder/name).write_bytes(b'previous data\n')
     original = {f.name: f.read_bytes() for f in folder.iterdir()}
-    verbs = ['build'] if label == 'body' else ['build', 'object', 'header', 'proof']
+    verbs = ['build', 'object', 'header', 'proof']
     if label != 'occupied':
         verbs.append('check')
-        if label != 'body':
-            verbs.append('export')
+        verbs.append('export')
     logs = {}
     for verb in verbs:
         args = command(cc, verb, paths, target, jobs)
-        if jobs and verb == 'build' and label in ('occupied', 'body'):
+        if jobs and verb == 'build' and label == 'occupied':
             proc, workers = observed(args, folder)
             row['workers'] = workers
             row['orders'] = orders(workers, jobs, 1)
@@ -510,10 +510,14 @@ def main():
             # Each command still has its own fixed byte-for-byte reference.
             if target == host:
                 examples.extend((f'mid{n}', n, False) for n in (512, 640, 768))
+            if cc:
+                # Prior builds reject the larger body. Compare the new
+                # serial emitter with parallel output for that case.
+                examples.append(('body', 1600, False))
             for name, steps, split in examples:
                 prefix = target+'-'+name+('-split' if split else '')
                 key = prefix+'-ref'
-                base = run(key, test_build, ref, out/key, target, name, steps, split, None, None, tool)
+                base = run(key, test_build, cc if name == 'body' else ref, out/key, target, name, steps, split, None, None, tool)
                 if name == 'checked' and not split:
                     record(prefix+'-controls', controls, base, out/key, target)
                 if target == host and not split and name in ('checked', 'front'):
@@ -526,7 +530,7 @@ def main():
                         for phase, order in enumerate(results[-1].get('orders', [])):
                             if order is not None:
                                 changes.setdefault((prefix, jobs, phase), set()).add(tuple(order))
-            for label in ('arithmetic', 'budget', 'syntax', 'body', 'occupied'):
+            for label in ('arithmetic', 'budget', 'syntax', 'occupied'):
                 prefix = target+'-'+label
                 key = prefix+'-ref'
                 baseline = run(key, rejects, ref, out/key, target, label, None, None)

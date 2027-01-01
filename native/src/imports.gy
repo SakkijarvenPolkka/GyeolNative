@@ -15,6 +15,11 @@ fn abi_take(n:i64,alignment:i64)->i64 {
     }
     var i:i64 = get(C_ARRAY_POOL_TOP);
     let limit:i64 = (end+7)/8;
+    if limit > table_capacity() {
+        _ = put(C_LINK_STATUS,411);
+        _ = put(C_ABI_FAULT,1);
+        return 0;
+    }
     while i < limit {
         _ = put(table_word(i),0);
         i = i+1;
@@ -119,10 +124,10 @@ fn abi_elf()->i64 {
     let pool:i64 = abi_pool();
     let count:i64 = get(C_ABI_IMPORTS);
     let part:i64 = link_align(arena_end(0,count,8,K_LAYOUT_BYTES),4096,K_LAYOUT_BYTES);
-    if pool < 0 || part < 0 || !arena_fits(24,count,24,K_LAYOUT_BYTES) { return put(C_LINK_STATUS,411); }
+    if pool < 0 || part < 0 || !link_u32(count+1) || !arena_fits(24,count,24,K_LAYOUT_BYTES) { return put(C_LINK_STATUS,411); }
     let got:i64 = pool-APP_STORAGE-part;
     let used:i64 = app_text_bytes(get(C_NEXT_ENTRY));
-    if used < 0 || got < APP_ELF_TEXT+used { return put(C_LINK_STATUS,411); }
+    if used < 0 || !arena_fits(APP_ELF_TEXT,used,1,got) { return put(C_LINK_STATUS,411); }
     _ = put(C_ABI_GOT,got);
     let symbols:i64 = abi_take((count+1)*24,8);
     let relocs:i64 = abi_take(count*24,8);
@@ -139,6 +144,8 @@ fn abi_elf()->i64 {
         var id:i64 = group;
         while id != 0 {
             let name:i64 = abi_name(abi_symbol(id),false)-strings;
+            // Elf64_Sym.st_name remains a 32-bit string table index.
+            if !link_u32(name) { return put(C_LINK_STATUS,411); }
             let slot:i64 = got+8*i;
             _ = put(abi_row(id)+ABI_SLOT,slot);
             // GLOB_DAT refers to the next symbol after STN_UNDEF.

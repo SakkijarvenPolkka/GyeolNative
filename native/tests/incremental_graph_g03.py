@@ -270,24 +270,27 @@ def proof(a):
 
 def budget(a):
     a.group('budget')
-    # Every one-case identity costs one unit by rounding up. The last
-    # identity costs ceil((1 output + 1) * 32768 / 65536) = 1. Adding the
-    # real add instruction raises its cost to 2 while preserving the answer.
-    fixed = [f'g{i}' for i in range(255)]
-    prefix = ''.join('@spec {range0:0 0 result:x0}\nfn '+name+'(x:i64)->i64{return x;}\n'
+    # Each proof has its own allowance. Reusing other exports must not
+    # bypass a changed body's explicit work limit or pool their budgets.
+    caps = json.loads(a.invoke(a.cc,'capabilities','--json').stdout)['machine']['scalarChecks']
+    units, width = caps['workUnits'], caps['workUnitSize']//2
+    fixed = [f'g{i}' for i in range(units-1)]
+    prefix = ''.join('@spec {range0:0 '+str(width-1)+' result:x0}\nfn '+name+'(x:i64)->i64{return x;}\n'
                      for name in fixed)
-    src = prefix + ('@spec {range0:0 32767 result:x0}\nfn boundary(x:i64)->i64{return x;}\n'
+    src = prefix + ('@spec {range0:0 '+str(width-1)+' work:1 proof:exhaustive result:x0}\nfn boundary(x:i64)->i64{return x;}\n'
                     'fn main()->i64{return boundary(11);}')
     checked = fixed+['boundary']
-    a.trial('256 scheduled units',src,11,dirty=checked+['main'])
+    a.trial('one unit per export',src,11,dirty=checked+['main'])
     edit = src.replace('boundary(11)','boundary(12)')
-    image = a.trial('256 reused proofs',edit,12,dirty=['main'],proofs=checked)
+    image = a.trial('reused proofs',edit,12,dirty=['main'],proofs=checked)
     bad = edit.replace('boundary(x:i64)->i64{return x;', 'boundary(x:i64)->i64{return x+0;')
     assert bad!=edit
-    a.trial('reused proofs still cost work',bad,None,
-            error=dict(reason='spec_budget',actual=257,limit=256))
-    assert a.trial('after cumulative refusal',edit,12,hit=True)==image
-    a.trial('one charge released',bad[bad.index('@spec',1):],12,dirty=checked[1:]+['main'])
+    error = dict(reason='spec_budget',actual=width,limit=caps['workUnitSize']//3)
+    a.trial('cached neighbours cannot fund an edit',bad,None,error=error)
+    assert a.trial('after local refusal',edit,12,hit=True)==image
+    smaller = bad[bad.index('@spec',1):]
+    a.trial('removing another export cannot fund the edit',smaller,None,error=error)
+    a.trial('larger local allowance',smaller.replace('work:1','work:2'),12,dirty=checked[1:]+['main'])
 
 def barriers(a):
     # Only the caller changes. The helper's bytes may depend on a relocation,

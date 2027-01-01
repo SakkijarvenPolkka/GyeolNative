@@ -68,7 +68,7 @@ def definitions(root, filename, *names):
 
 def arithmetic(root, cc, out):
     parts = [
-        *definitions(root, 'arena.gy', 'K_CODE_BYTES', 'K_LAYOUT_BYTES', 'arena_fits', 'arena_end'),
+        *definitions(root, 'arena.gy', 'K_LAYOUT_BYTES', 'arena_fits', 'arena_end'),
         *definitions(root, 'word_x64.gy', 'x64_wide', 'x64_rel32'),
         *definitions(root, 'host_scan.gy', 'hs_round'),
         *definitions(root, 'link.gy', 'link_u32', 'link_align', 'link_status', 'link_table_bytes'),
@@ -95,26 +95,30 @@ def arithmetic(root, cc, out):
 
     for delta in (-1, 0, 1):
         for a, b, c in ((GIB+delta, 0, 0), (GIB, GIB+delta, 0),
-                        (GIB, GIB-4096, 4096+delta), (0, 0, 2*GIB+delta)):
-            vector(1, 411 if a > GIB or a+b+c > 2*GIB else 0, a, b, c)
+                        (GIB, GIB-4096, 4096+delta), (0, 0, 2*GIB+delta),
+                        (GIB, U32-GIB-4096, 4096+delta), (0, 0, U32+delta),
+                        (GIB, I64-GIB-4096, 4096+delta)):
+            vector(1, 411 if a+b+c > I64 else 0, a, b, c)
         for size in (1 << 31, 1 << 32, 1 << 62):
             n = size+delta
             vector(5, int(n <= U32), n)
             vector(4, 16+n if n <= U32 else -1, n, 1, n+17)
-        limit = 2 * GIB
-        n = limit+delta
-        vector(2, ((n+4095)//4096)*4096 if n <= limit else -1, n, 4096, limit)
+        n = U32//4096*4096+delta
+        aligned = ((n+4095)//4096)*4096
+        vector(2, aligned if aligned <= U32 else -1, n, 4096, U32)
         vector(6, int(delta <= 0), 0, (1 << 31)-1+delta)
         vector(6, int(delta <= 0), (1 << 31)+delta, 0)
     for n in (MIN, -1, I64):
         for args in ((n, 0, 0), (1, n, 0), (1, 1, n)):
-            vector(1, 411, *args)
+            vector(1, 0 if min(args) >= 0 and sum(args) <= I64 else 411, *args)
         vector(5, 0, n)
         vector(4, -1, n, 1, I64)
         vector(6, 0, n, 0)
-    for n in (0, 1, 511, 512, 513, 2*GIB//8-1, 2*GIB//8, 2*GIB//8+1, I64, MIN, -1):
+    last_page = (I64//4096)*512
+    for n in (0, 1, 511, 512, 513, 2*GIB//8-1, 2*GIB//8, 2*GIB//8+1,
+              last_page-1, last_page, last_page+1, U32//8, U32//8+1, I64, MIN, -1):
         need = max(4096, ((n*8+4095)//4096)*4096)
-        vector(3, need if 0 <= n and need <= 2*GIB else -1, n)
+        vector(3, need if 0 <= n and need <= I64 else -1, n)
     for a, step, limit in ((I64, 8, I64), (I64-7, 8, I64), (I64, 1, I64),
                            (MIN, 1, I64), (8, 0, 8), (8, -1, 8), (1, I64, I64)):
         end = ((a+step-1)//step)*step if step > 0 and a >= 0 else -1
@@ -331,7 +335,7 @@ def main():
     out.mkdir(parents=True)
     report = dict(compiler=digest(cc.read_bytes()), reference=digest(reference.read_bytes()))
     description = command(cc, 'explain', 'S411')
-    require(description['code'] == 'S411' and '2147483648' in description['message'], description)
+    require(description['code'] == 'S411' and '64-bit' in description['message'] and 'target' in description['message'], description)
     report['arithmetic'] = arithmetic(args.native.resolve(), cc, out)
     report['hosted'] = hosted(cc, reference, out)
     report['linked'] = linked(cc, reference, out)

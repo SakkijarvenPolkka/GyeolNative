@@ -45,6 +45,9 @@ def examples():
         formula('complement', [(-8, 8)], 'bxor(x0,-1)', '~x'),
         formula('clip', [(-8, 8)], 'max(-3,min(x0,3))', 'max(-3,min(x,3))'),
         formula('maskBits', [(-8, 8)], 'bor(band(x0,3),8)', '(x & 3) | 8'),
+        formula('shiftLeft', [(-8, 8)], 'shl(x0,63)', 'x << 63'),
+        formula('shiftRight', [(-8, 8)], 'sar(x0,2)', 'x >> 2'),
+        formula('shiftClear', [(-8, 8)], 'shr(x0,1)', 'x >>> 1'),
         formula('three', [(-3, 3), (-2, 2), (-2, 2)], 'mul(add(x0,x1),x2)', '(x+y)*z'),
         formula('quotientRef', [(-8, 8)], 'div(mul(x0,3),3)', 'x'),
         formula('remainderRef', [(-6, 6)], 'mod(x0,7)', 'x'),
@@ -78,8 +81,8 @@ def rejected():
            mismatch([2], 4, 2))
     good = (root/'examples/bare_scalar.gy').read_text('ascii')
     yield 'S324', good+scalar('mul(x0,2)', 'x[*]3', '0 3'), mismatch([1], 2, 3)
-    yield 'S324', spec(scalar('x0', bounds='0 65536')), dict(reason='spec_budget', actual=65537, limit=65536)
-    yield 'S324', spec(scalar('x0', bounds=f'{MIN} {MAX}')), dict(reason='spec_budget', actual=MAX, limit=65536)
+    yield 'S324', spec(scalar('x0', bounds='0 65536 work:2 proof:exhaustive')), dict(reason='spec_budget', actual=65537, limit=65536)
+    yield 'S324', spec(scalar('x0', bounds=f'{MIN} {MAX} work:2 proof:exhaustive')), dict(reason='spec_budget', actual=MAX, limit=65536)
     for ref, body, bounds, point in [
         ('add(x0,1)', 'x+1', f'{MAX-1} {MAX}', MAX),
         ('sub(x0,1)', 'x-1', f'{MIN} {MIN+1}', MIN),
@@ -95,10 +98,10 @@ def rejected():
     yield 'S353', spec(scalar('x0').replace('range0:-1 1 ', '')), {}
     yield 'S353', spec(scalar('x0').replace('x:i64', 'x:i64,y:i64')), {}
     yield 'S357', spec(scalar('x1')), {}
-    yield 'S357', scalar('[shl](x0,1)', 'x+x'), {}
+    yield 'S357', scalar('shl(x0,[64])', 'x+x'), {}
     yield 'S350', scalar('div(x0,2)', 'x[/]2'), {}
     yield 'S350', scalar('mod(x0,2)', 'x[%]2'), {}
-    yield 'S350', scalar('mul(x0,2)', 'x[<<]1'), {}
+    yield 'S350', scalar('mul(x0,2)', 'x<<[64]'), {}
     yield 'S362', good+'[fn] other(x:i64)->i64{return x+1;}\n', {}
 
 
@@ -138,7 +141,7 @@ def p40_rejected():
            dict(reason='spec_domain', inputs=[MIN]))
     yield ('S350', '@spec {range0:-3 3 proof:poly result:x0}\n'
            'fn sameValue(x:i64)->i64{[if] x<0{return x;} return x;}\n', {})
-    yield ('S324', '@[spec] {range0:0 255 range1:0 256 result:min(x0,x1)}\n'
+    yield ('S324', '@[spec] {range0:0 255 range1:0 256 work:4 proof:exhaustive result:min(x0,x1)}\n'
            'fn small(x:i64,y:i64)->i64{if x<=y{return x;} return y;}\n',
            dict(reason='spec_budget', actual=65792, limit=65536))
 

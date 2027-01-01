@@ -1,12 +1,10 @@
 // Nominal arrays use one language length word followed by inline values.
 // Each value includes its header and padding. Index, length, return and
-// owner operations share this one layout. Count occupies 11 low type bits.
+// owner operations share this one layout. Count occupies the low type bits.
 fn record_array(ty:i64)->bool {
     if ty < K_RECORD_ARRAY_TAG { return false; }
     return is_record(record_type(ty));
 }
-fn record_count(ty:i64)->i64 { return ty & K_RECORD_ARRAY_MASK; }
-fn record_type(ty:i64)->i64 { return K_NOMINAL_BASE + ((ty-K_RECORD_ARRAY_TAG) >>> K_RECORD_ARRAY_SHIFT); }
 fn record_stride(ty:i64)->i64 { return get(row(record_type(ty))+2)+1; }
 // SIMD lanes have the existing value-vector shape and one word per
 // element. Sharing the nominal row tag retains the lane identity without
@@ -20,7 +18,7 @@ fn named_lanes(element:i64,n:i64)->bool {
     return n == OBJ_VEC-4 && width >= 2;
 }
 fn lane_array(ty:i64)->bool {
-    return ty >= K_RECORD_ARRAY_TAG && ty < K_BOOL_ARRAY && named_lanes(record_type(ty),record_count(ty));
+    return ty >= K_RECORD_ARRAY_TAG && named_lanes(record_type(ty),record_count(ty));
 }
 fn array_shape(element:i64, n:i64, site:i64)->i64 {
     // The source count must fit its tag even when two elements fit a word.
@@ -28,7 +26,7 @@ fn array_shape(element:i64, n:i64, site:i64)->i64 {
     if !named_lanes(element,n) {
         if !is_record(element) { return array_of_scalar(element,n); }
         if owning_record(element) { return fail_at(334,site); }
-        if n > K_RECORD_ARRAY_MASK || n*(get(row(element)+2)+1) > 2048 {
+        if n > K_RECORD_ARRAY_MASK || !arena_fits(1,n,get(row(element)+2)+1,frame_reach()) {
             return fail_at(409,site);
         }
     }
@@ -40,7 +38,7 @@ fn array_shape(element:i64, n:i64, site:i64)->i64 {
 fn record_address(ty:i64, bracket:i64)->i64 {
     let safe:i64 = index_guard(false);
     _ = replacement_error(bracket);
-    _ = fix(safe,pc());
+    _ = x64_patch(safe,pc());
     _ = x64_rr(105,10,10);
     _ = x64_le(8*record_stride(ty),4);
     _ = x64_rr(1,0,10);

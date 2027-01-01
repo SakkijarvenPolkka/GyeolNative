@@ -45,6 +45,11 @@ EXAMPLES = (
     (1, 'let p=a&1; let q=a&2; let r=a&4; let s=a&8; let t=a&16; let u=a&32; '
         'return (p^q^r^s^t^u)+(p|q|r|s|t|u);',
      'add(band(x0,63),band(x0,63))', lambda a: 2*(a&63), 134, 32),
+    # Formerly S325, now checked and executed through the wider pool.
+    (3, 'return (((((a+b)-(b+a))-((c+c)+(b-b)))-(((a-a)+(b+b))-((a+a)+(a-b))))'
+        '-((((c+b)+(c-c))+((c+c)-(b-c)))+(((a+b)+(a+b))+((c-a)+(b-b)))));',
+     'add(add(mul(x0,2),mul(x1,-5)),mul(x2,-7))',
+     lambda a, b, c: 2*a-5*b-7*c, 512, 128),
 )
 
 
@@ -163,18 +168,6 @@ def run(compiler, work):
                         field = 'bytes' if reason == 'max_bytes' else 'instructions'
                         assert (why['limit'], why['actual']) == (cost[field]-1, cost[field])
                     rejected += 1
-        # Failed trials must restore all original source locations.
-        pressure = unit(3, 'return (((((a+b)-(b+a))-((c+c)+(b-b)))-(((a-a)+(b+b))-((a+a)+(a-b))))'
-                        '-((((c+b)+(c-c))+((c+c)-(b-c)))+(((a+b)+(a+b))+((c-a)+(b-b)))));',
-                        'add(add(mul(x0,2),mul(x1,-5)),mul(x2,-7))', 512, 128)
-        for mode in ('check', 'proof', 'object', 'header', 'build'):
-            diag = build(pressure, mode, 'S325', target)
-            assert diag['span'] == {'start': 274, 'end': 275}
-            detail = diag['registerPressure']
-            assert (detail['class'], detail['phase']) == ('gpr', 'leaf')
-            assert (detail['available'], detail['requiredAtSite']) == (6, 7)
-            assert detail['liveDefinitions'] == [173, 179, 185, 280, 226, 291]
-            rejected += 1
     objects, points = independent(compiler, work, build)
     return dict(ok=True, passed=accepted+rejected+objects, host=host, accepted=accepted,
                 replayedObjects=objects, replayedTuples=points,

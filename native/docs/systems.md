@@ -125,7 +125,7 @@ adds no compiler command or stable assembly interface.
 cc=./build/gyeol-linux-x64
 "$cc" build-many -o build/layout-constants examples/layout_constants.gy \
     stdlib/text.gy stdlib/decimal.gy stdlib/json.gy
-"$cc" inspect examples/device/pages.gy examples/device/efi-pages.gy --json |
+"$cc" inspect examples/device/pages.gy examples/device/efi-services.gy examples/device/efi-pages.gy --json |
     ./build/layout-constants -o build/pages.inc
 ~~~
 
@@ -168,6 +168,75 @@ to check [all ordered width triples](../tests/layout_constants_matrix.py)
 with and without an explicit gap, long names, full-width constants and
 inconsistent reports.
 
+### Reading a large data set on an EFI volume
+
+[efi-files.gy](../examples/device/efi-files.gy) exposes an ordered list of
+files as one read-only byte range. Code and metadata for the EFI image
+remain subject to PE32+ field widths. Separate data files can span more than
+4 GiB in total. A volume whose file system supports 64-bit lengths can
+also supply a single large file. On FAT32, split the input into files of
+at most 4,294,967,295 bytes each. The parts may have different sizes.
+
+Build the [sample](../examples/device/efi-data.gy) and split an ordinary
+input file into a fresh directory. The command below reads 31 bytes from
+offset 7 across multiple small parts. Adjust the sizes for your input.
+
+~~~sh
+cc=./build/gyeol-linux-x64
+d=examples/device
+"$cc" build-many "$d/efi-services.gy" "$d/efi-files.gy" "$d/efi-data.gy" \
+    --target uefi-x64 -o build/data.efi
+python3 -IBS "$d/efi_pack.py" "$d/pages.gy" build/parts \
+    --part-bytes 13 --offset 7 --length 31
+python3 -IBS tests/efi_files.py
+~~~
+
+Use a dedicated test volume. Copy the contents of `build/parts` to its
+root and start `data.efi` on that volume. The application returns
+`EFI_SUCCESS` after checking the length and a sample byte sum. Keep the
+files unchanged during each call. The sum is a demonstration of data
+consumption and has no authentication property.
+
+The [packing tool](../examples/device/efi_pack.py) takes an optional
+`--part-bytes` argument, defaulting to the FAT32 file size limit. It
+copies a block at a time. The sample's `DATA.IDX` begins with five
+little-endian words of eight bytes each in this order.
+
+1. Total byte length
+2. Starting byte offset
+3. Number of bytes to read
+4. Number of parts
+5. Sum of the requested bytes modulo 2⁶⁴
+
+Each part contributes one NUL-terminated UTF-16LE basename following the
+header. Use trusted inputs. The sample reserves space for the index, path
+pointers and requested range. An application can choose a smaller window
+and make repeated calls.
+
+The reusable API uses [EFIAPI helpers](../examples/device/efi-services.gy)
+and the UEFI Loaded Image, Simple File System and File protocols. It
+operates before `ExitBootServices`.
+
+1. Call `file_begin(image,system)` with the firmware entry parameters. A
+   nonzero result owns a loader pool context and an open volume root.
+2. Call `file_read_parts(ctx,names,count,request)`. Supply an aligned array
+   of pointers to live CHAR16 paths and three aligned i64 request words
+   holding offset, byte count and destination address. The caller provides
+   distinct writable storage for the requested bytes. The API gets each
+   size via `SetPosition` to EOF and `GetPosition`, checks the running sum,
+   seeks to each intersection and resumes positive short reads. The return
+   value is the total logical size, or −1 on failure. Discard the output on
+   failure. Sizes and positions are nonnegative signed 64-bit values.
+3. Release caller-owned allocations and call `file_end(ctx)` once. Only
+   one request may use the context at a time.
+
+[The test](../tests/efi_files.py) checks the resulting EFI image. On Linux
+x86-64 it also uses a C compiler to link the emitted text unchanged at an
+entry symbol. A [firmware model](../tests/efi_files.c) provides Microsoft
+x64 ABI callbacks backed by real sparse files. It exercises high file
+positions, part boundaries, truncated indices, input changes, short reads,
+failed allocations and cleanup. This test does not boot firmware.
+
 ### Taking pages after ExitBootServices in QEMU
 
 The [x64 QEMU image](../examples/device/efi-pages.gy) takes over the
@@ -195,8 +264,8 @@ and boot services memory. It assumes the firmware's identity mappings.
 ~~~sh
 cc=./build/gyeol-linux-x64
 d=examples/device
-"$cc" check-many "$d/pages.gy" "$d/efi-pages.gy" --json --target uefi-x64
-"$cc" build-many -o build/pages.efi "$d/pages.gy" "$d/efi-pages.gy" --target uefi-x64
+"$cc" check-many "$d/pages.gy" "$d/efi-services.gy" "$d/efi-pages.gy" --json --target uefi-x64
+"$cc" build-many -o build/pages.efi "$d/pages.gy" "$d/efi-services.gy" "$d/efi-pages.gy" --target uefi-x64
 python3 -I -B -S tests/efi_pages.py
 python3 -I -B -S tests/efi_pages.py --ovmf /usr/share/OVMF
 ~~~
@@ -310,9 +379,9 @@ and their effects are outside the independent machine proofs.
 
 ## Image and instruction limits
 
-The final machine code may occupy up to 1 GiB (1,073,741,824 bytes).
-Each function can occupy at most 128 KiB (131,072 bytes), including
-its entry and return sequences. The optional boot stub counts toward
+The compiler measures the emitted code, including entry and return
+sequences. Storage grows with the program within the linked address
+span and the target's format and displacement limits. The optional boot stub counts toward
 the image size. The EFI header and relocations are outside the code.
 Images of at most 4 MiB with every function at most 64 KiB keep the
 complete Preview 37 layout. Flat and EFI images already use the actual
@@ -340,9 +409,10 @@ A flat image consists only of code, including any boot stub. The EFI
 application counts the actual executable section before file padding.
 It has a 1,024-byte file header and 512-byte file alignment. The
 virtual image uses a 4 KiB header page, the code rounded up to pages
-and a final relocation page. The combined address span, including
-padding, data and constant tables when present, must fit within 2 GiB
-(2,147,483,648 bytes). S405 covers the code budget and S411 covers the
+and a final relocation page. Flat file sizes use checked i64 arithmetic. The EFI address span, including
+padding, data and constant tables when present, must fit the unsigned
+32-bit size field. Individual branches and references must also fit
+the target instruction encodings. S405 covers the code budget and S411 covers the
 link layout. The flat targets have no separate constant or data section.
 
 The [device boundary checks](../tests/device_bounds.py) run the compiler's
@@ -398,3 +468,40 @@ three virtual machines for the firmware and two boards. The C compiler
 and emulators are test tools only. The tests check arithmetic and control
 flow against independent expected results. They cannot establish
 correctness for physical hardware or arbitrary machine code.
+
+## Firmware execution of the data application
+
+Use a clean native x64 build on Linux. The C test double checks the
+launcher ABI locally. The following two commands run independent tests.
+The second requires QEMU x86-64 and OVMF 4M firmware, supplied on Ubuntu
+by the `qemu-system-x86` and `ovmf` packages. Missing firmware or an
+unavailable emulator fails the boot test.
+
+~~~sh
+python3 -IBS tests/efi_boot.py --model
+python3 -IBS tests/efi_boot.py --ovmf /usr/share/OVMF
+~~~
+
+[The test launcher](../tests/efi_launcher.gy) runs only on new test
+volumes prepared by [the runner](../tests/efi_boot.py). It reads a
+fresh ticket, obtains the volume's device path and calls the firmware
+LoadImage and StartImage services on the unchanged data application.
+The ticket provides a random nonce and the media path. The host compares
+the nonce and the returned status from QEMU's debug console with its own
+expectation. The guest receives no expected status. A missing piece or
+an in-range edit must fail. A change outside the requested range, a clean
+multipart volume and a single file must succeed. The same executable runs
+in all seven cases. Two cases reuse a 16 MiB prefix file in the ordered
+index so the requested range straddles or starts beyond 4 GiB. The
+suffix contains different bytes from the same offset in the prefix.
+This exercises a large logical range on a small physical volume. Use `--seed` to vary the source data, file names, chunk
+sizes and offsets. The model returns `firmwareBoot: false`. It checks the
+child's code and launcher protocol calls with C callbacks and returns the
+child status through a separate test entry.
+
+The repository's **Native cache and firmware evidence** workflow rebuilds
+from pinned RC1 executables, verifies convergence and runs native cache
+replay on each host. Windows runs with `--require-windows --large-data`.
+The Linux job also boots the two page allocator cases, including a stale
+map key. Each job archives reports for its own runner and source commit.
+A firmware validation result covers the tested virtual board only.

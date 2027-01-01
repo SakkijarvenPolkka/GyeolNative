@@ -24,7 +24,7 @@ def accept(p, label, source, exact=None):
     row, = raw["exports"]
     report = row["spec"]
     require(row["arithmetic"] == "piecewise", row)
-    require(1 <= report["pieces"] <= report["cases"] <= 65536, row)
+    require(1 <= report["pieces"] <= report["cases"], row)
     if exact is not None:
         require((report["pieces"], report["cases"]) == exact, row)
     checked, = p.check(label + "-replay", raw)["exports"]
@@ -141,20 +141,22 @@ def controls(p):
         ("wide-reference",sample([(0,HIGH)],"v0","sub(add(x0,1),1)")),
         ("other-op",sample([(0,5)],"v0 & 3","band(x0,3)"))]:
         p.emit(label,source,dict(reason="spec_path"),"S324")
-    p.emit("fourth",sample([(0,1)]*4,"v3","x3"),code="S357")
+    for width in (4, 9, 65):
+        accept(p,"extended",sample([(0,1)]*width, f"v{width-1}",f"x{width-1}"),(1,2))
     exact = sample([(0,65535)],"v0","max(x0,add(x0,0))")
     accept(p,"all-points",exact,(65536,65536))
-    for label,source in [
-        ("one-over",sample([(0,65536)],"v0","max(x0,add(x0,0))")),
-        ("diagonal",sample([(0,65536)]*2,"max(v0,v1)","max(x1,x0)")),
-        ("work", "".join(exact.replace("fn level(",f"fn level{i}(") for i in range(8)))]:
-        p.emit(label,source,dict(reason="spec_budget"),"S324")
+    over = sample([(0,65536)],"v0","max(x0,add(x0,0))")
+    accept(p,"one-over",over,(65537,65537))
+    for label,source in [("one-over",over),
+                         ("diagonal",sample([(0,65536)]*2,"max(v0,v1)","max(x1,x0)")),
+                         ("work",exact)]:
+        p.emit(label,source.replace('proof: pieces','work: 1 proof: pieces'),dict(reason="spec_budget"),"S324")
     for label,expression,reason,exit_status in [
         ("unbounded-machine","sub(add(x0,1),1)","spec_path",1),
-        ("large-partition","max(x0,add(x0,0))","spec_budget",2)]:
+        ("large-partition","max(x0,add(x0,0))","evidence_mismatch",1)]:
         changed = deepcopy(spec)
         entry = changed["exports"][0]
-        if exit_status == 2:
+        if label == "large-partition":
             entry["inputRanges"][0].update(min=0,max=65536)
         entry["spec"]["result"] = expression
         p.check(label, changed, exit_status, reason)

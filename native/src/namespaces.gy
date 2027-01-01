@@ -1,5 +1,5 @@
 // A module header and its import list belong to exactly one source file.
-// 1093000..1093129: (module token, first imported name) per file, including
+// One pair (module token, first imported name) per file, including
 // single-file index zero. Imports never open files or search a path.
 fn namespace_of(name:i64)->i64 {
     if get(C_HAS_MODULES) == 0 { return 0; }
@@ -118,18 +118,24 @@ fn metadata_end(start:i64, kind:i64)->i64 {
     return p + 2;
 }
 
-// 1094000..1096052 identify unique source IDs. The attribute beginning
-// at token zero is legal, so store every token index with a one-based bias.
+// An ID needs a declaration. Three tokens per slot guarantees an
+// empty probe stop, including when IDs overflow the direct prefix.
+// The attribute beginning at token zero uses a one-based bias.
 fn stable_id(token:i64)->i64 {
+    var size:i64 = get(C_END_TOKEN)/3+1;
+    if size < N_STABLE_IDS { size = N_STABLE_IDS; }
     var hash:i64 = 0;
     var p:i64 = pos(token);
     while p < token_end(token) {
-        hash = (hash * 131 + peek(p)) % N_STABLE_IDS;
+        hash = (hash * 131 + peek(p)) % size;
         p = p + 1;
     }
-    while get(A_STABLE_IDS + hash) != 0 {
-        if same(token, get(A_STABLE_IDS + hash) - 1) { return fail_at(332, token); }
-        hash = (hash + 1) % N_STABLE_IDS;
+    while true {
+        let slot:i64 = paged_row(Region(A_STABLE_IDS,N_STABLE_IDS,W_STABLE_IDS),hash,K_PAGE_MODULE_STABLE_IDS);
+        let old:i64 = get(slot);
+        if old == 0 { return put(slot, token + 1); }
+        if same(token, old-1) { return fail_at(332, token); }
+        hash = (hash+1) % size;
     }
-    return put(A_STABLE_IDS + hash, token + 1);
+    return -1;
 }

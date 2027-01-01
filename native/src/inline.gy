@@ -6,7 +6,7 @@ const INLINE_HEADER = 4;
 const INLINE_WIDTH = 2;
 fn inline_policy()->bool { return true; }
 fn ir_inline_row(id:i64)->i64 {
-    return region_row(Region(A_IR_INLINE,N_IR_INLINE,W_IR_INLINE),id);
+    return paged_row(Region(A_IR_INLINE,N_IR_INLINE,W_IR_INLINE),id,K_PAGE_MODULE_IR_INLINE);
 }
 fn inline_capacity()->i64 { return (W_IR_INLINE-INLINE_HEADER)/INLINE_WIDTH; }
 fn inline_addr(base:i64, index:i64)->i64 {
@@ -240,7 +240,9 @@ fn inline_compute(ins:IRInst,temp:i64)->i64 {
 fn inline_target(base:i64, level:i64)->i64 {
     if get(C_IR_MODE) != 2 || !shallow_caller() { return 0; }
     let row_index:i64 = get(base+12);
-    if row_index < A_IR_INLINE || row_index >= A_IR_INLINE+W_IR_INLINE*N_IR_INLINE { return 0; }
+    if row_index < A_IR_INLINE || row_index >= A_IR_INLINE+W_IR_INLINE*N_IR_INLINE {
+        if (row_index >>> 37) != K_PAGE_MODULE_IR_INLINE || row_index % W_IR_INLINE != 0 { return 0; }
+    }
     if get(row_index) < 1 || get(row_index)>inline_capacity() || get(row_index+1) != get(base+1) { return 0; }
     if level+get(base+1) > 64 || level+get(base+1)+get(row_index) > (K_SAVED_RESULT-K_FRAME_TEMP_BASE)/8 { return 0; }
     return row_index;

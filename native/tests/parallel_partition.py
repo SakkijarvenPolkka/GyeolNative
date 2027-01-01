@@ -41,9 +41,13 @@ def verify_layout():
     for key, addr in jobs.items():
         assert addr % 8 == 0 and words['sources'] + 16 <= addr < words['ctx'] + 4096
         assert all(abs(addr-v) >= 8 for k, v in words.items() if k != key)
-    assert f'cmpi rdx {state.K_CODE_BYTES + 1024}\n' in host
-    assert f'cmpi rcx {state.K_BODY_BYTES - 18}\n' in host
-    assert f'cmpi rbx {state.K_BODY_BYTES - 18}\n' in host
+    for text,span in [(host,'rdx'),(windows,'rsi')]:
+        for name,reg in [('job-prepare',span),('job-row','rcx'),('job-advance','rbx')]:
+            body = text.split('frame '+name+' ',1)[1].split('\nend 1',1)[0]
+            assert f'test {reg}\n  jl ' in body
+            if name == 'job-prepare':
+                # The minimum aligned function size is 64 bytes.
+                assert f'shr r11 {state.K_LAYOUT_BYTES.bit_length()-6}\n  jne ' in body
     return len(jobs)
 
 

@@ -1,7 +1,7 @@
-# Exact scalar arithmetic in RC1
+# Exact scalar arithmetic in RC2
 
 A standalone `@spec` on an ordinary i64 leaf may ask for a bounded
-symbolic proof. The existing input limit is four inclusive signed ranges.
+symbolic proof. Each input needs one inclusive signed range. The signature determines the axis count.
 
 ~~~gy
 @spec {
@@ -31,23 +31,39 @@ cc=./build/gyeol-linux-x64
 
 ## Choosing a method
 
-* Omit the selector to keep the exhaustive profile and its 65,536-tuple cap.
-* `proof: poly` retains the existing complete polynomial grid,
-  at most three arguments and 65,536 grid points. A grid needs a valid
-  degree bound per argument and a defined reference throughout the box.
-* `proof: auto` uses exhaustive replay on small boxes. Above that limit
-  it tries a legal complete grid, then exact bitvectors on eligible leaves.
-* `proof: symbolic` requests bitvectors even for small boxes. The raw
-  report records the selected method as `bitvector` with `cases` equal
-  to zero. This count describes concrete sweep points. A nonempty declared
-  domain and a complete equivalence decision are still required.
+* Omit the selector or use `proof: auto` to sweep small boxes. Beyond the catalog threshold the planner first tries a polynomial grid, then bitvector reasoning, reserving work for a complete sweep when affordable.
+* Use `proof: exhaustive` to require full enumeration within the available work.
+* Use `proof: poly` to request a complete polynomial grid, with one degree per input axis. An unsupported operator rejects the request.
+* Use `proof: symbolic` for an exact bitvector proof. This profile reports zero concrete cases on success. Failure to finish is inconclusive.
+* Use [pieces](scalar-pieces.md) for explicitly partitioned min/max polynomials.
+* [Extended scalar contracts](spec-extended.md) describe supported bounded loops, recursion and floating operations. Each proof method accepts only its supported operators.
 
-The supported operations are add, subtract, multiply, signed min and max,
-bitwise AND, OR and XOR over i64. Each reference intermediate must fit
-in signed i64. The implementation follows the wrapping machine instructions.
-Returning the right bits after a reference overflow remains a failure.
-Loops, arbitrary control flow, division, floating point, memory reads,
-recursive calls and foreign code are outside this profile.
+## Retrying a large domain
+
+For a scalar proof, place `work: adaptive` or `work: adaptive(N)` immediately
+after the last range. N is a positive slice size in work units. A symbolic
+attempt that exhausts its slice can split a widest remaining input interval
+and retry both halves. Small boxes can be checked exhaustively. Each split
+covers its parent exactly, including negative bounds. Any counterexample
+rejects the claim. Unsupported symbolic operators still fail. The bitvector
+claim records no sweep grid even when individual boxes used concrete replay.
+
+~~~gy
+@spec { range0: 0 32767 work: adaptive(1) proof: symbolic result: mul(x0,x0) }
+fn square(x:i64)->i64 { return x*x & 1073741823; }
+~~~
+
+Pass `--work adaptive` or `--work adaptive:N` to the independent verifier
+when needed. The checker computes its own subdivisions from the object and
+claim. A claim cannot increase the verifier's budget. For other scalar
+methods the adaptive setting removes the normal policy quota while keeping
+checked counts, representable ranges and method restrictions.
+
+Adaptive mode has no overall time bound. Splitting can degenerate into a
+complete sweep of an enormous space. Use numeric work limits to bound
+untrusted or time-sensitive jobs. The default and positive numeric
+settings retain their existing behaviour. Memory and file constraints
+can still prevent completion.
 
 ## What gets checked
 
@@ -56,8 +72,7 @@ instructions. Structurally equal expressions with safe signed intervals
 can discharge directly. Other cases build reduced ordered binary decision
 diagrams over the admitted signed input ranges. Any reference overflow
 or unequal result sets a violation. A satisfying assignment must survive
-concrete replay. Counterexamples follow signature order with the first
-input varying fastest, independent of the range declaration order.
+concrete replay. Decision diagrams choose a counterexample in signature order with the first input varying fastest. A concrete counterexample on a large domain may also be found before diagram construction.
 
 The separate native verifier parses the raw artifact, decodes the bytes
 itself, compares the optional ELF or COFF object, and checks the link
@@ -65,21 +80,7 @@ binding. It uses bottom-up expression classes and an independent Boolean
 encoding with offsets from each lower bound, low bits first. A report
 alone supplies no trusted original requirements. Keep the source and
 trusted build when using [linked image replay](scalar-image.md).
-The existing v1 and v2 companions represent exhaustive and polynomial
-methods only. A module containing even one symbolic claim must use raw
-evidence. The observation checker replays selected examples separately.
-
-The two implementations can reach different resource limits. Neither
-promotes an incomplete result. Both charge up to 256 module work units
-of 65,536 elementary operations, including previously checked claims.
-The compiler reserves two terminal IDs within 262,144 decision IDs and
-charges decision work, unique-table comparisons and concrete witness replay.
-The separate verifier caps its logical key/value index at 16 MiB and
-accounts for word-class and Boolean work independently. These limits do
-not represent total process memory. A compiler budget error is S324
-with reason `spec_budget`. Independent replay exits 2 for insufficient
-budget or unsupported input, 1 for a mismatch or invalid artifact, and 0
-only on success.
+Consult [the manifest selector](scalar-proof-targets.md) before projecting a companion. The two implementations can reach different resource limits. Each requires a complete decision. The catalog defines the automatic sweep threshold, the work unit size and default allowances. Compiler declarations can request a local `work: N`. The verifier has independent `--work N` and `--max-bytes N` arguments. These settings do not measure total process memory. A compiler budget error is S324 with reason `spec_budget`. Independent replay exits 2 for insufficient budget or unsupported input, 1 for a mismatch or invalid artifact, and 0 only on success.
 
 ## Reproduce the field probe
 

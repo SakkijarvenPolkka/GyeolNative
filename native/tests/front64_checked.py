@@ -15,14 +15,13 @@ import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from front64_lanes import DRIVER, declaration, run
-from front64_oracle import LO, HI, outcome, relative32, layout, vectors, vicinity
+from front64_oracle import LO, HI, LAYOUT as IMAGE, outcome, relative32, layout, vectors, vicinity
 
 RELOCATIONS=('hs_bind','hs_lookup','hs_fail','hs_limit','hs_dword','hs_resolve')
 ARENA=('arena_fits','arena_end','arena_grow')
 LINK=('link_u32','link_align','link_status','link_table_bytes')
 I32=(1<<31)-1
 CODE=1<<30
-IMAGE=1<<31
 
 HOST=r"""
 fn write_word(at:i64,value:i64)->i64 {print(3);print(at);print(value);return 0;}
@@ -100,13 +99,19 @@ def relocations(opts,log):
     text=128
     end_limit=IMAGE if 'K_LAYOUT_BYTES' in c else I32
     entries=[]
-    for delta in vicinity(-IMAGE,0,I32):
+    for delta in vicinity(-I32-1,0,I32):
         field=max(text,text+1-4096-4-delta)
         target=4096+field-text+4+delta
         entries.append((field,field+4,target))
-    entries.extend((text,text+4,t) for t in (LO,-1,0,1,I32,IMAGE,1<<32,HI))
+    entries.extend((text,text+4,t) for t in (LO,-1,0,1,I32,I32+1,(1<<32)-1,1<<32,HI))
     entries.extend([(text-1,text+4,1),(text,text+3,1),(HI-1,end_limit,1),
-                    (end_limit-4,end_limit,I32),(end_limit-3,end_limit,I32)])
+                    (end_limit-4,end_limit,I32),(end_limit-3,end_limit,I32),
+                    (end_limit-4,end_limit,end_limit),(text,LO,1)])
+    # The relative field can fit even when applying the section RVA
+    # would put the next instruction one byte past the i64 boundary.
+    last = HI-4096-4+text
+    for field in (last-1,last,last+1):
+        entries.extend((field,field+4,t) for t in (HI,HI-I32-1,HI-I32-2))
     # Original hosts refer to the row directly. Newer hosts store a
     # one-based ID and place rows after a table of hash buckets.
     slot=c['A_H_SYMBOLS']
@@ -126,7 +131,7 @@ def relocations(opts,log):
             result=run(exe,bind,target,slot,0,memory=memory,fixes=writes)
             after=4096+field-text
             delta=outcome(relative32,after,4,target)
-            valid=(target>0 and (not bind or target<=I32) and field>=text and
+            valid=(target>0 and (not bind or target<=end_limit) and field>=text and
                    field+4<=min(code,end_limit) and delta['ok'])
             expected=[0,False,[[field,delta['value']['delta']]]] if valid else [-1,True,[]]
             actual=[result,memory.get(c['C_H_BAD'],0)!=0,writes]
@@ -136,7 +141,7 @@ def relocations(opts,log):
 
 
 def numbers():
-    limits=[0,1,1<<22,1<<26,CODE,IMAGE,1<<32,HI]
+    limits=[0,1,1<<22,1<<26,CODE,1<<31,(1<<32)-1,1<<32,HI]
     for limit in limits:
         for width in (-1,0,1,3,8,4096,1<<32,HI):
             roots=[0,1,limit//max(1,width),HI//max(1,width)]
@@ -171,7 +176,7 @@ def numbers():
     for operands in ((CODE,HI,HI),(CODE,-1,0),(1,0,-1),(LO,0,0),(0,0,HI),
                      (CODE,CODE-1,1),(CODE,CODE-1,2),(HI,0,0)):
         yield 6,operands,0 if layout(*operands)=='fits' else 411
-    for words in [LO,-1,0,1,*vicinity(512,IMAGE//8,1<<31,1<<32,HI//8),HI]:
+    for words in [LO,-1,0,1,*vicinity(512,(IMAGE//4096)*512,IMAGE//8,1<<31,1<<32,HI//8),HI]:
         size=4096*max(1,(words*8+4095)//4096)
         yield 7,(words,),size if words>=0 and size<=IMAGE else -1
 

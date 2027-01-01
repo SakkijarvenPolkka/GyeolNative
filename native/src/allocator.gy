@@ -10,7 +10,7 @@ const LOOP_VECTOR = 5;
 const LOOP_WRITTEN = 6;
 const LOOP_PAYLOAD = 7;
 fn alloc_slot(slot:i64)->i64 {
-    return region_row(Region(A_IR_BINDINGS,N_IR_BINDINGS,W_IR_BINDINGS),slot);
+    return paged_row(Region(A_IR_BINDINGS,N_IR_BINDINGS,W_IR_BINDINGS),slot,K_PAGE_FRAME_ALLOC);
 }
 // A register file is a set of four-word rows. An exclusive end of zero
 // marks an empty row. A nonzero home is the value's spillable placement
@@ -341,13 +341,17 @@ fn loop_registers(active:i64)->i64 {
 fn allocate_values(start:i64,stop:i64,first:i64,last:i64,active:i64)->i64 {
     let loop:bool = active >= 0;
     var mask:i64 = saved_registers();
-    var base:i64 = 64;
+    var base:i64 = GX_SCRATCH_BYTES;
     var slots:i64 = stop-start+1;
     if loop {
         mask = loop_registers(active);
         base = K_FRAME_TEMP_BASE+8*get(C_IR_XMM_TOTAL);
         slots = (K_SAVED_RESULT-base)/8;
     } else {
+        // The SysV overflow area must start at RSP. Keep all GIR spills
+        // above the function's full outgoing area and scratch words.
+        let owner:i64 = ir_block_info(ir_info(first+1).block).owner;
+        base = base+gir_outgoing(owner);
         _ = alloc_clear(gpr_file());
         _ = alloc_clear(xmm_file());
     }

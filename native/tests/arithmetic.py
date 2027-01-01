@@ -81,6 +81,7 @@ def positive():
         kernel('255','255','pcmpeqw xmm0, xmm0; psraw xmm0, 255;'),
         kernel('c','a','psrlw xmm0, 0;'),
         kernel('c','a','psllq xmm0, 0;'),
+        kernel('c','a','movdqa xmm0, xmm0;'*129),
     ]
     for s in cases:
         entry=compile_one(s)['exports'][0]
@@ -90,12 +91,46 @@ def positive():
     check([x['arithmetic'] for x in m]==['exhaustive','unverified','exhaustive'],m)
     check(m[0]['spec']['rgb']=='sub(255,c)' and m[2]['spec']['rgb']=='c',m)
 
+def paged_formulas():
+    # More than 65535 syntax tokens, with the innermost operand still
+    # pending after crossing multiple operand, term and node pages.
+    depth=13200
+    expr='add(0,'*depth+'x'+')'*depth
+    text=kernel('c','a').replace('layout: rgba8 rgb: c alpha: a','layout: u8x4 each: '+expr)
+    packed=compile_one(text)['exports'][0]['spec']
+    check(packed['lanes']==[expr]*4 and packed['inputLaneMasks']==[1,2,4,8])
+    check(packed['casesPerPath']==256)
+    wrong=text.replace(expr,expr.replace('x','min(x,254)'))
+    d=compile_one(wrong,error='S324',reason='spec_mismatch')['contractFailure']
+    check((d['actual'],d['expected'])==(255,254),d)
+    # Reject the same expression if its live graph exceeds the requested work.
+    compile_one(text.replace('each:', 'work:1 each:'),error='S324',reason='spec_budget')
+    # An independent field must not overwrite its neighbour.
+    lanes=[expr.replace('x','x0'),'x1','x2','x3']
+    explicit=text.replace('each: '+expr,'lanes:['+','.join(lanes)+']')
+    check(compile_one(explicit)['exports'][0]['spec']['lanes']==lanes)
+
+    # Each identity average creates a distinct physical node per byte.
+    # Carry all 16 dependency bits through the inline-to-paged boundary.
+    body='pavgb xmm0, xmm0;'*300
+    physical=kernel('c','a',body,tail='').replace('layout: rgba8 rgb: c alpha: a','layout: u8x4 each: x')
+    proof=compile_one(physical)['exports'][0]['spec']
+    check(proof['inputMasks']['16']==[1<<i for i in range(16)])
+    bad=physical.replace(body,body+'paddusb xmm0, xmm0;')
+    d=compile_one(bad,error='S324',reason='spec_mismatch')['contractFailure']
+    check((d['pathBytes'],d['actual'],d['expected'])==(16,2,1),d)
+    # Move byte 15 to byte 0 after the spill. Its dependency occupies
+    # the sign bit and must survive without sign extension or aliasing.
+    cross=physical.replace(body,body+'psrlq xmm0, 56; punpckhbw xmm0, xmm0;')
+    d=compile_one(cross,error='S324',reason='spec_dependency')['contractFailure']
+    check((d['outputByte'],d['inputMask'],d['allowedMask'])==(0,1<<15,1),d)
+
 def negative():
     for bad in ('layout: rgba8 rgb: c alpha: c','layout: rgba8 rgb: c alpha: scale',
                 'layout: unknown rgb: c alpha: a','layout: rgba8 rgb: div(c,2,3) alpha: a',
                 'layout: rgba8 rgb: 65536 alpha: a','layout: rgba8 alpha: a',
                 'layout: rgba8 rgb: c alpha: a extra: 5','layout: rgba8 rgb: sqrt(c) alpha: a',
-                'layout: rgba8 rgb: '+'add(0,'*13+'c'+')'*13+' alpha: a'):
+                'layout: rgba8 rgb: '+'add(0,'*13+'c'+')'*12+' alpha: a'):
         compile_one(source.replace(rule,'@spec { '+bad+' }'),error='S357')
     compile_one(source.replace('fn premultiply',rule+'\nfn premultiply'),error='S357')
     leaf=(root/'examples/premul.gy').read_text('ascii')
@@ -128,9 +163,15 @@ def negative():
     d=compile_one('//%%gy1 1\n//%% %d %d 9 120 134\n'%(offset,offset+2)+mapped,
                   error='S324',reason='spec_mismatch')
     check(d['origin']==dict(file=9,start=120,end=134),d)
-    compile_one(kernel('c','a','movdqa xmm0, xmm0;'*129),error='S324',reason='spec_budget')
+    # Preserve the length and mutate only the last no-op in the main loop.
+    damaged=kernel('c','a','movdqa xmm0, xmm0;'*128+'pxor xmm0, xmm0;',tail='movdqa xmm0, xmm0;'*129)
+    d=compile_one(damaged,error='S324',reason='spec_mismatch')['contractFailure']
+    check((d['pathBytes'],d['actual'],d['expected'])==(16,0,1),d)
     large=''.join(kernel('add(c,0)','add(a,0)',name='f'+str(i)) for i in range(54))
-    compile_one(large,error='S324',reason='spec_budget')
+    # Adjacent exports have independent automatic allowances.
+    check(len(compile_one(large)['exports'])==54)
+    compile_one(large.replace('rgb:', 'work:1 rgb:'),
+                error='S324',reason='spec_budget')
     return bytes.fromhex(compile_one(source)['exports'][0]['hex'])
 
 def damage(code):
@@ -205,6 +246,7 @@ def damage(code):
 with TemporaryDirectory(dir=root/'build',prefix='arithmetic-') as temp:
     work=Path(temp)
     positive()
+    paged_formulas()
     code=negative()
     injected=damage(code)
     print(json.dumps(dict(passed=count,byteInjections=injected,exhaustivePairs=65536)))

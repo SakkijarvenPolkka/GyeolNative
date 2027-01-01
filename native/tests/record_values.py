@@ -47,6 +47,7 @@ with TemporaryDirectory(dir=root/'build',prefix='rows-') as folder:
          '21\n한글👍\n42\n',head='struct Row{x:i64 @offset(120), name:str @offset(0)}\n')
     case('fn marker(n:i64)->Row{print(n);return Row(n,"a");} fn main()->i64{let z=[marker(7);0];let t=[marker(10);98];print(array_len(z));print(array_len(t));return t[97].x;}','7\n10\n0\n98\n10\n')
     case('fn main()->i64{var a=[Row(2,"A");682];a[681].x=a[681].x*21;return a[681].x;}','42\n')
+    case('fn main()->i64{var a=[Row(2,"A");683];a[682].x=a[682].x*21;return a[682].x;}','42\n')
     case('fn idx()->i64{print(1);return 0;} fn value()->i64{print(2);return 21;} fn main()->i64{var a=[Row(2,"A")];let index = idx();a[index].x=a[index].x*value();return a[0].x;}',
          '1\n2\n42\n')
     case('fn late()->Row{print(5);return Row(1,"b");} fn main()->i64{var a=[Row(0,"X")];a[1]=late();return 42;}','5\n','R007')
@@ -60,7 +61,7 @@ with TemporaryDirectory(dir=root/'build',prefix='rows-') as folder:
         ('fn f(xs:[Row;1])->i64 { return xs[0].x; }fn main()->i64 { return f([Row(1,"");3]); }','S305'),
         ('fn main()->i64{let row=Row(1,"");row.x=41;return 0;}','S304'),
         ('fn main()->i64{let rows=[Row(1,"")];rows[0].x=42;return 0;}','S304'),
-        ('fn main()->i64{var rows=[Row(1,"");683];return 0;}','S409'),
+        ('fn main()->i64{var rows=[Row(1,"");2049];return 0;}','S409'),
         ('fn main()->i64{var rows=[Row(1,"")];rows[0].nme="x";return 0;}','S329'),
         ('fn main()->i64{var rows=[Row(1,"")];rows[0].x=false;return 0;}','S305'),
         ('struct Alt{x:i64,name:str} fn main()->i64{let rows=[Row(1,""),Alt(2,"")];return 0;}','S305'),

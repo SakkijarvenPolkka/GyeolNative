@@ -38,7 +38,7 @@ fn hs_sources()->i64 {
         if peek(at) == 10 { at = at+1; }
         else { if peek(at) >= 0 { return -1; } }
         count = count+1;
-        if count > N_UNITS-N_HOST_UNITS || put(file_cell(count),start) < 0 { return -1; }
+        if file_cell(count+N_HOST_UNITS) < 0 || put(file_cell(count),start) < 0 { return -1; }
     }
     if count < 2 { return -1; }
     return count+N_HOST_UNITS;
@@ -156,7 +156,7 @@ fn hs_symbol()->i64 {
     return put(head,count+1);
 }
 fn hs_bind(id:i64, rva:i64)->i64 {
-    if id <= 0 || id > get(C_H_SYMBOL_COUNT) || rva < 1 || rva > 2147483647 { return hs_fail(); }
+    if id <= 0 || id > get(C_H_SYMBOL_COUNT) || rva < 1 || rva > K_LAYOUT_BYTES { return hs_fail(); }
     let slot:i64 = hs_symbol_row(id-1);
     if slot < 0 || get(slot+2) != 0 { return hs_fail(); }
     return put(slot+2,rva);
@@ -250,10 +250,13 @@ fn hs_resolve()->i64 {
         if row_id < 0 { return hs_fail(); }
         let at:i64 = get(row_id);
         let dest:i64 = hs_lookup(get(row_id+1));
-        if dest <= 0 || at < get(C_H_TEXT) || at > get(C_H_CODE)-4 { return hs_fail(); }
-        // Image extents and RVAs are checked before the i64 subtraction.
-        // Only a representable signed rel32 reaches the existing encoder.
-        let delta:i64 = dest-(at-get(C_H_TEXT)+4096+4);
+        let first:i64 = get(C_H_TEXT);
+        let end:i64 = get(C_H_CODE);
+        // Translate from a file offset to the post-instruction RVA only
+        // after both the relative field and the base addition are bounded.
+        if dest <= 0 || first < 0 || at < first || end < 4 || at > end-4 ||
+           at-first > K_LAYOUT_BYTES-4096-4 { return hs_fail(); }
+        let delta:i64 = dest-(at-first+4096+4);
         if delta < -2147483648 || delta > 2147483647 || hs_dword(at,delta) < 0 { return hs_fail(); }
         i = i+1;
     }

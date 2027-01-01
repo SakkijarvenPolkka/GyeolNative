@@ -3,9 +3,10 @@
 // map is disjoint across calls; the same sites are reusable inside loops.
 // Every array-valued binding gets an independent snapshot at 640 + slot.
 fn reserve_array(n: i64, site: i64) -> i64 {
-    if n < 0 || n > 2048 { return fail_at(409, site); }
+    if n < 0 || n >= frame_reach() { return fail_at(410,site); }
     let start: i64 = get(C_FRAME_WORDS_USED);
-    if frame_used() + 1 + n > K_FRAME_WORDS { return fail_at(410, site); }
+    let status:i64 = frame_reserve(start+1+n,get(C_FRAME_HIGH),site);
+    if status < 0 { return status; }
     _ = put(C_FRAME_WORDS_USED, start + 1 + n);
     return start;
 }
@@ -13,7 +14,7 @@ fn reserve_array(n: i64, site: i64) -> i64 {
 // R11 already addresses the reserved aggregate, RAX holds the value.
 // Keep one generator for record snapshots, zeroing, and array fills.
 fn fill_words(count:i64,copy:bool)->i64 {
-    if count < 0 || count > 2049 || (copy && count == 0) { return x64_byte(-1); }
+    if count < 0 || count > frame_reach() || (copy && count == 0) { return x64_byte(-1); }
     _ = x64_movabs(10,count);
     _ = move_word(1,0,false);
     _ = move_word(0,11,false);
@@ -124,7 +125,7 @@ fn repeat_value(out:i64,count:i64,width:i64,record:bool)->i64 {
         _ = fill_words(width,true);
         _ = x64_rr(131,9,5);
         _ = x64_byte(1);
-        _ = fix(x64_branch(5),top);
+        _ = x64_patch(x64_branch(5),top);
     }
     return 0;
 }
@@ -141,7 +142,7 @@ fn table_ref(start:i64,ty:i64,site:i64)->i64 {
     if n < 0 || n > (end-start-1)*8 || start+1+table_payload(n,packed) > end ||
        (!packed && n != array_count(ty)) { return fault(501,0); }
     if packed && get(C_IMAGE_LAYOUT) != 2 { return -591; }
-    _ = emit(K_LITERAL_REF,start);
+    _ = x64_data_address(K_LITERAL_REF,start);
     if packed {
         let frame:i64 = reserve_array(K_VIEW_SIZE/8-1,site);
         if frame < 0 { return frame; }

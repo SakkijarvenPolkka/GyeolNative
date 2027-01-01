@@ -166,7 +166,8 @@ def check_errors():
     compile_one(decl+'struct R{p:Port}'+end, 'build')
     names = ''.join(f'distinct N{i}=i64;' for i in range(128))
     compile_one(names+end, 'check')
-    compile_one(names+'struct Extra{x:i64}'+end, 'build', 'S328')
+    compile_one(names+'struct Extra{x:i64}'+end, 'build')
+    compile_one(names+'struct N123{x:i64}'+end, 'build', 'S328')
 
 
 def check_units():

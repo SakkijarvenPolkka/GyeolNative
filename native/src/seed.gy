@@ -22,7 +22,10 @@ fn fail_at(code:i64,t:i64)->i64 {
 }
 // The ABI has a query entry even on a rebuild-only host. Never offer
 // user program metadata or a contract result from the seed.
-fn query_node(id:i64,mode:i64,item:i64)->i64 { return fail_at(507,0); }
+fn query_node(id:i64,mode:i64,item:i64)->i64 {
+    if mode == 8 { return nominal_display(id,item); }
+    return fail_at(507,0);
+}
 
 fn seed_scan()->i64 {
     var p:i64 = 0;
@@ -81,7 +84,7 @@ fn type_name()->i64 {
 }
 
 fn seed_decl(id:i64)->i64 {
-    if id >= N_FUNCTIONS { return fail_at(406,here()); }
+    if !function_fits(id) { return fail_at(406,here()); }
     if !take(300) { return missing(); }
     let name:i64 = here();
     if !take(1) || !take(40) { return missing(); }

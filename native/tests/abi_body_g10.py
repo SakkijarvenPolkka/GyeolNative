@@ -25,7 +25,7 @@ def source(target, shapes):
     return ('\n'.join(lines)+'\n').encode()
 
 
-def emit(compiler, cwd, target, content, row, reject=False):
+def emit(compiler, cwd, target, content, row):
     cwd.mkdir(parents=True)
     (cwd/'frame.gy').write_bytes(content)
     app = cwd/('probe.exe' if target == TARGETS[0] else 'probe.elf')
@@ -35,15 +35,7 @@ def emit(compiler, cwd, target, content, row, reject=False):
         row[name] = status
         assert not stderr, stderr
         data = json.loads(stdout)
-        if reject:
-            assert not app.exists(), ('unexpected executable', app)
-            assert status['exit'] == 1 and not data['ok'] and data['code'] == 'S405', (
-                status, stdout[:340])
-            row[name]['error'] = data['code']
-        else:
-            assert status['exit'] == 0 and data['ok'] and app.is_file(), (status, stdout[:340])
-    if reject:
-        return None, None
+        assert status['exit'] == 0 and data['ok'] and app.is_file(), (status, stdout[:340])
     assert data['target'] == target
     row['appSHA256'] = digest(app)
     spans = function_spans(app.read_bytes(), target, data)
@@ -91,9 +83,7 @@ def run_case(target, size, costs, baseline, candidate, work, row):
         ref, lengths = emit(baseline, work/'p37', target, code, row.setdefault('p37', {}))
         assert lengths['step0'] == size, lengths
     trial = row.setdefault('candidate', {})
-    app, lengths = emit(candidate, work/'candidate', target, code, trial, size > LIMIT)
-    if size > LIMIT:
-        return
+    app, lengths = emit(candidate, work/'candidate', target, code, trial)
     assert lengths['step0'] == size and max(lengths.values()) == size, lengths
     if size <= SMALL:
         assert ref.read_bytes() == app.read_bytes(), ('small image changed', target, size)

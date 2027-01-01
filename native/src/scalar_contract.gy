@@ -7,27 +7,26 @@ const TXT_RESULT_END = 3;
 // Ordinary Gyeol expressions use the application's IR and the same live
 // graph, scheduler and register allocator as the SIMD operators. Only the
 // target register bank, instruction selection and ABI adaptation differ.
-const SC_AXES = 4;
-const SC_CASES = 65536;
-const SC_POLY = 1;
 const SC_BITVECTOR = 2;
 const SC_AUTO = 3;
+const SC_SWEEP = 6;
 const TXT_BITVECTOR = 124;
-fn sc_symbolic(row:i64)->bool {
-    return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_BITVECTOR;
-}
 fn sc_pending(row:i64)->bool {
     return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_AUTO;
 }
-// One positional hint per input, in range order in host/program.gya.
-const SC_MISSING_RANGE_HINT = 660;
+fn sc_symbolic(row:i64)->bool {
+    return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_BITVECTOR;
+}
+// The host interpolates the missing axis into one shared hint template.
+const SC_MISSING_RANGE_HINT = 681;
 
 fn sc_operator(op:i64)->bool {
     return ir_extreme(op) || op == IR_ADD || op == IR_SUB || op == IR_MUL ||
-           op == IR_AND || op == IR_OR || op == IR_XOR;
+           op == IR_AND || op == IR_OR || op == IR_XOR || lane_shift(op);
 }
-// collect_body has already ruled out a register body and an explicit
-// i64 result. Preserve layout diagnostics and the existing refusal code.
+// The public type is distinct from the word used by the scalar allocator.
+fn sc_word_type(ty:i64)->bool { return ty == IR_I64 || real_type(ty); }
+// Preserve layout diagnostics and the existing refusal code.
 fn sc_result_error(id:i64,contract:i64)->i64 {
     let row:i64 = obj_meta(id);
     if get(row+SP_TOKEN) != 0 && get(row+SP_STYLE) != SP_RESULT { return fail_at(324,contract); }
@@ -60,40 +59,47 @@ fn sc_signature(id:i64,row:i64)->i64 {
     let n:i64 = get(base+1);
     let first:i64 = get(base);
     if n < 1 { return syntax_detail(320,first+2,642); }
-    if n > SC_AXES { return syntax_detail(350,get(formal(base,SC_AXES)),640); }
-    if get(base+2) != 1 { return sc_result_error(id,get(base+15)); }
-    var p:i64 = first+2;
-    while p < get(base+3) {
-        if tk(p) == 58 && tk(p+1) != 309 { return syntax_detail(350,p+1,643); }
-        if tk(p) == 256 && tk(p+1) != 309 { return syntax_detail(350,p+1,644); }
+    let ty:i64 = get(base+2);
+    if !sc_word_type(ty) {
+        return sc_result_error(id,get(base+15));
+    }
+    // The standalone bare report has no typed link symbol.
+    if real_type(ty) && bare_scalar_request() { return fail_at(362,first); }
+    var p:i64 = 0;
+    while p < n {
+        let pair:i64 = formal(base,p);
+        // The u32 register profile shares the internal i64 type ID.
+        let input:i64 = get(pair+1);
+        if real_type(input) && bare_scalar_request() { return fail_at(362,first); }
+        if !sc_word_type(input) || (input == IR_I64 && tk(get(pair)+2) != 309) {
+            return syntax_detail(350,get(pair)+2,643);
+        }
         p = p+1;
     }
     let spec:i64 = get(row+SP_TOKEN);
     if spec != 0 && get(row+SP_STYLE) != SP_RESULT { return fail_at(357,spec); }
     _ = put(row+SP_STYLE,SP_RESULT);
     _ = put(row+OBJ_BODY,get(base+3));
-    let ranges:i64 = get(row+OBJ_RANGES);
-    if ranges >= (1 << n) { return sc_range_error(base,spec,n); }
+    if get(row+OBJ_RANGES) > n { return sc_range_error(base,spec,n); }
     if spec == 0 { return 0; }
-    // Polynomial degree rows keep their original number of columns.
-    if sc_pieces(row) && bare_scalar_request() { return fail_at(362,spec); }
-    if n > poly_capacity() && (polynomial(row) || sc_pieces(row)) {
-        return syntax_detail(357,get(formal(base,poly_capacity())),658);
-    }
     var i:i64 = 0;
-    if ranges != (1 << n)-1 {
-        while i < n {
-            if (ranges & (1 << i)) == 0 {
-                let at:i64 = sc_related_site(spec,get(formal(base,i)));
-                return syntax_detail(353,at,SC_MISSING_RANGE_HINT+i);
-            }
-            i = i+1;
+    while i < n {
+        if !sc_has_range(row,i) {
+            let at:i64 = sc_related_site(spec,get(formal(base,i)));
+            _ = put(C_DETAIL_CURSOR,i);
+            return syntax_detail(353,at,SC_MISSING_RANGE_HINT);
         }
-        return fail_at(353,spec);
+        i = i+1;
     }
+    i = 0;
     var cases:i64 = 1;
     while i < n {
-        let span:i64 = get(row+OBJ_RANGE_HIGH+i)-get(row+OBJ_RANGE_LOW+i);
+        // MOVD creates a zero-extended word. Every declared tuple must
+        // correspond to an actual XMM input before the proof can start.
+        if get(formal(base,i)+1) == K_F32 && (sc_bound_at(row,i,0) < 0 || sc_bound_at(row,i,1) > X64_U32_MAX) {
+            return fail_at(353,get(formal(base,i)));
+        }
+        let span:i64 = sc_bound_at(row,i,1)-sc_bound_at(row,i,0);
         // Endpoints are ordered. A negative difference represents an
         // unsigned span above INT64_MAX. Never wrap an oversized domain
         // into the finite verification budget. Saturate only the count.
@@ -103,44 +109,208 @@ fn sc_signature(id:i64,row:i64)->i64 {
         i = i+1;
     }
     let info:i64 = get(row+SP_FIELDS);
-    let size:i64 = sp_count(info);
+    let size:i64 = sp_length(row,0);
     i = 0;
     while i < size {
-        let term:i64 = sp_term(sp_program(row,0),i);
-        if sp_tag(term) == SP_POSITION && sp_operand(term) >= n {
+        let term:i64 = sp_word(row,0,i);
+        if term > SP_WIDE_LITERAL+n {
             // The postfix verifier owns validity. Consult the original
             // formula only to highlight the corresponding argument.
             var t:i64 = sp_first(info);
-            while t < sp_limit(info) {
-                if obj_key(t) == KEY_x0+sp_operand(term) { return syntax_detail(357,sc_related_site(spec,t),645); }
+            while t < sp_end(row,0) {
+                if ps_index_key(t,KEY_x0) == term-SP_WIDE_LITERAL-1 { return syntax_detail(357,sc_related_site(spec,t),645); }
                 t = t+1;
             }
             return fail_at(357,spec);
         }
         i = i+1;
     }
-    // Small automatic domains use the historical signed sweep, including
-    // its first-counterexample order. Larger ones need an exact method.
-    if get(row+SP_SHAPE) == SC_AUTO && cases <= SC_CASES { _ = put(row+SP_LAYOUT,0); }
-    if sc_pending(row) || sc_symbolic(row) || sc_pieces(row) { _ = put(row+SP_CHECKED,-1); }
+    // Preserve enumeration order on small boxes. Large domains go to
+    // the planner even when the user omitted a proof field.
+    if (sc_symbolic(row) || sc_pieces(row)) && bare_scalar_request() { return fail_at(362,spec); }
+    if sc_pending(row) && cases <= SV_AUTO_THRESHOLD { _ = put(row+SP_LAYOUT,0); }
+    if get(row+SP_LAYOUT) == 0 && cases > SV_AUTO_THRESHOLD { _ = put(row+SP_LAYOUT,SC_AUTO); }
+    if get(row+SP_LAYOUT) == SC_SWEEP { _ = put(row+SP_LAYOUT,0); }
     return put(row+SP_ELEMENT,cases);
 }
 
-fn sc_wrapper(id:i64)->i64 {
-    // Preserve argument two before argument zero takes its register.
-    var i:i64 = get(signature(id)+1);
-    while i > 0 {
-        i = i-1;
-        _ = move_word(sysv_arg(i),reg_home(i),true);
+// System V numbers integer and floating arguments independently.
+// On entry to the scheduled word graph, all integer slots precede
+// the normalized XMM words. The source argument IDs never change.
+fn sc_floats(base:i64,count:i64)->i64 {
+    var reals:i64 = 0;
+    var i:i64 = 0;
+    while i < count {
+        if real_type(get(formal(base,i)+1)) { reals = reals+1; }
+        i = i+1;
     }
-    return finish_wrapper(id,x64_branch(-2));
+    return reals;
+}
+// Scalar System V arguments have two independent register sequences.
+// Excess arguments of either class share one stack sequence in source
+// order. The leaf borrows this read-only area from its caller.
+const SC_STACK_PAGE = 4096;
+fn sc_call_area(base:i64)->i64 {
+    let count:i64 = get(base+1);
+    let real:i64 = sc_floats(base,count);
+    let words:i64 = count-real;
+    var stack:i64 = 0;
+    if real > SYSV_REAL_ARGS { stack = real-SYSV_REAL_ARGS; }
+    if words > SYSV_I64_ARGS { stack = stack+words-SYSV_I64_ARGS; }
+    return ((stack+1)/2)*16;
+}
+// Keep the prologue bounded even when the immediate form would use
+// more than 255 bytes. Each direct probe is eight bytes. MOV/MOV,
+// SUB, TEST, DEC and JNZ together occupy 24 bytes.
+const SC_PROBE_LOOP = 24;
+fn sc_probe_bytes(bytes:i64)->i64 {
+    let direct:i64 = 8*(bytes/SC_STACK_PAGE);
+    if direct > SC_PROBE_LOOP { return SC_PROBE_LOOP; }
+    return direct;
+}
+// Read one byte per crossed page before moving RSP. The first outgoing
+// store (or the first XMM save for an empty argument area) touches the
+// final partial page. Keep every incoming integer and XMM register intact.
+fn sc_stack_probes(bytes:i64)->i64 {
+    let pages:i64 = bytes/SC_STACK_PAGE;
+    if pages*8 > SC_PROBE_LOOP {
+        // RAX and R11 are volatile scratch in both source ABIs.
+        _ = x64_rr(137,0,4);
+        _ = x64_lit(11,pages);
+        let loop:i64 = x64_pc();
+        _ = x64_alu(5,0,SC_STACK_PAGE);
+        _ = x64_byte(246);
+        _ = x64_mod(0,0,0);
+        _ = x64_byte(0);
+        _ = x64_rex(1,11,false);
+        _ = x64_word_pair(255,11,1);
+        _ = x64_byte(117);
+        return x64_byte((loop-x64_pc()-1) & 255);
+    }
+    var page:i64 = SC_STACK_PAGE;
+    while page <= bytes {
+        _ = x64_byte(246);
+        _ = x64_mod(2,0,4);
+        _ = x64_byte(36);
+        _ = x64_le(-page,4);
+        _ = x64_byte(0);
+        page = page+SC_STACK_PAGE;
+    }
+    return 0;
+}
+fn sc_call_guard(base:i64,bytes:i64)->i64 {
+    if bytes > 0 {
+        // The emergency reserve belongs to the runtime. Test the actual
+        // available stack for this call, including the return address.
+        if !x64_wide(bytes+8) { return fail_at(410,get(base)); }
+        _ = x64_rr(137,0,4);
+        _ = x64_mem(139,11,15,K_STACK_FLOOR_OFFSET);
+        _ = x64_rr(41,0,11);
+        _ = x64_alu(7,0,bytes+8);
+        let enough:i64 = x64_branch(13);
+        _ = emit_location(0,pos(get(base)));
+        _ = move_word(1,0,false);
+        _ = x64_patch(x64_branch(-2),address(9));
+        _ = x64_patch(enough,pc());
+    }
+    return 0;
+}
+fn sc_wide_wrapper(id:i64,base:i64,count:i64)->i64 {
+    // The private caller has already staged the arguments. Preserve the
+    // two overlapping homes just as an outbound foreign call would.
+    _ = x64_rr(137,13,6);
+    _ = x64_rr(137,14,7);
+    if count > DIRECT_ARGUMENTS { _ = x64_mem(139,10,4,K_CALLER_HOME); }
+    // Small calls fit the current activation's outgoing area. For
+    // larger signatures only the extra words need a temporary extension.
+    var extra:i64 = sc_call_area(base)-K_SAVED_RESULT;
+    if extra < 0 { extra = 0; }
+    _ = app_scalar_frame(id,extra,get(obj_meta(id)+OBJ_SC_FRAME),get(obj_meta(id)+OBJ_SC_PROLOG));
+    if sc_call_guard(base,extra+get(obj_meta(id)+OBJ_SC_FRAME)) < 0 { return -1; }
+    if extra > 0 {
+        _ = sc_stack_probes(extra);
+        _ = x64_alu(5,4,extra);
+        _ = app_extension(id,false);
+    }
+    var words:i64 = 0;
+    var fp:i64 = 0;
+    var stack:i64 = 0;
+    var i:i64 = 0;
+    while i < count {
+        let ty:i64 = get(formal(base,i)+1);
+        _ = abi_load(i,count);
+        if real_type(ty) && fp < SYSV_REAL_ARGS {
+            _ = sc_real_move(110,fp,0,ty);
+            fp = fp+1;
+        } else if ty == IR_I64 && words < SYSV_I64_ARGS {
+            _ = x64_rr(137,sysv_arg(words),0);
+            words = words+1;
+        } else {
+            _ = x64_address(KEY_st,0,4,stack,true);
+            stack = stack+8;
+        }
+        i = i+1;
+    }
+    let call:i64 = x64_near_branch(-2);
+    if extra > 0 {
+        _ = x64_alu(0,4,extra);
+        _ = app_extension(id,true);
+    }
+    if real_type(get(base+2)) { _ = sc_real_move(126,0,0,get(base+2)); }
+    return finish_wrapper(id,call);
+}
+fn sc_wrapper(id:i64)->i64 {
+    let base:i64 = signature(id);
+    let ty:i64 = get(base+2);
+    let count:i64 = get(base+1);
+    if count > SYSV_I64_ARGS { return sc_wide_wrapper(id,base,count); }
+    _ = app_scalar_frame(id,0,get(obj_meta(id)+OBJ_SC_FRAME),get(obj_meta(id)+OBJ_SC_PROLOG));
+    if sc_call_guard(base,get(obj_meta(id)+OBJ_SC_FRAME)) < 0 { return -1; }
+    // Transfer XMM arguments before an integer argument can reuse
+    // one of the source homes. The caller uses positional word homes.
+    var i:i64 = 0;
+    var reals:i64 = 0;
+    while i < count {
+        let input:i64 = get(formal(base,i)+1);
+        if real_type(input) {
+            _ = sc_real_move(110,reals,reg_home(i),input);
+            reals = reals+1;
+        }
+        i = i+1;
+    }
+    if reals == 0 {
+        // Preserve argument two before argument zero takes its register.
+        while i > 0 {
+            i = i-1;
+            _ = move_word(sysv_arg(i),reg_home(i),true);
+        }
+    } else {
+        // RDI may be both the home of input two and the first integer
+        // destination. Saving it also breaks the RSI/RDI permutation.
+        let save:bool = count > 2 && get(formal(base,2)+1) == IR_I64;
+        if save { _ = move_word(0,reg_home(2),true); }
+        i = 0;
+        var words:i64 = 0;
+        while i < count {
+            if get(formal(base,i)+1) == IR_I64 {
+                var src:i64 = reg_home(i);
+                if i == 2 && save { src = 0; }
+                _ = move_word(sysv_arg(words),src,true);
+                words = words+1;
+            }
+            i = i+1;
+        }
+    }
+    let call:i64 = x64_near_branch(-2);
+    if real_type(ty) { _ = sc_real_move(126,0,0,ty); }
+    return finish_wrapper(id,call);
 }
 // A constant, byte read or nonnegative AND operand can establish a
 // subset of a declared signed interval. Never use an estimate for this.
 fn sc_contains(row:i64,index:i64,id:i64)->bool {
     if id <= 0 || get(C_IR_TRUNCATED) != 0 { return false; }
-    let lo:i64 = get(row+OBJ_RANGE_LOW+index);
-    let hi:i64 = get(row+OBJ_RANGE_HIGH+index);
+    let lo:i64 = sc_bound_at(row,index,0);
+    let hi:i64 = sc_bound_at(row,index,1);
     let fact:IRConst = ir_known(id);
     if fact.known != 0 { return fact.value >= lo && fact.value <= hi; }
     if lo > 0 { return false; }
@@ -153,7 +323,7 @@ fn sc_contains(row:i64,index:i64,id:i64)->bool {
            (b.known != 0 && b.value >= 0 && b.value <= hi);
 }
 fn sc_argument(row:i64,index:i64,site:i64)->i64 {
-    if (get(row+OBJ_RANGES) & (1 << index)) == 0 { return 0; }
+    if !sc_has_range(row,index) { return 0; }
     // The delimiter following each scalar argument is private to
     // this call. Both validation layouts still emit every guard.
     let at:i64 = auxiliary(here());
@@ -173,9 +343,7 @@ fn sc_argument(row:i64,index:i64,site:i64)->i64 {
     if get(C_IR_MODE) == 2 && get(at) == 1 { return 0; }
     if get(C_CHECK_ASSERT) == 0 { return -598; }
     _ = sc_test(row,index);
-    _ = x64_byte(15);
-    _ = x64_byte(134);
-    return assertion_guard(x64_le(0,4),site);
+    return assertion_guard(x64_branch(6),site);
 }
 
 // Both adapters have captured the original value. Compute (x-lo)
@@ -188,18 +356,21 @@ fn sc_bound(group:i64,n:i64)->i64 {
     return x64_rr(57,0,10);
 }
 fn sc_test(row:i64,index:i64)->i64 {
-    let low:i64 = get(row+OBJ_RANGE_LOW+index);
+    let low:i64 = sc_bound_at(row,index,0);
     if low != 0 { _ = sc_bound(5,low); }
-    return sc_bound(7,get(row+OBJ_RANGE_HIGH+index)-low);
+    return sc_bound(7,sc_bound_at(row,index,1)-low);
 }
 
-// Capture only total i64 expressions, even in an arm which is never taken.
+// Capture only total expressions, even in an arm which is never taken.
 // Stop above comparison precedence for the two operands of a condition.
 fn sc_value(minimum:i64,level:i64)->i64 {
+    return sc_typed_value(minimum,level,IR_I64);
+}
+fn sc_typed_value(minimum:i64,level:i64,want:i64)->i64 {
     let first:i64 = here();
     let ty:i64 = expression(minimum,level);
     if ty < 0 { return ty; }
-    if ty != IR_I64 { return mismatch(first,IR_I64,ty); }
+    if ty != want { return mismatch(first,want,ty); }
     if get(C_IR_TRUNCATED) < 0 { return get(C_IR_TRUNCATED); }
     if get(C_IR_TRUNCATED) != 0 || get(C_IR_LAST) <= 0 { return fail_at(359,first); }
     return get(C_IR_LAST);
@@ -266,16 +437,21 @@ fn sc_choose(mask:i64,on:i64,off:i64,t:i64)->i64 {
         return sc_op(IR_AND,inverse,off,t);
     }
     let delta:i64 = sc_op(IR_XOR,on,off,t);
+    // Reuse a cheap constant instead of keeping a recursive result live
+    // for two uses. Complementing the mask exchanges the XOR base.
+    if get(ir_addr(on)) == IR_CONST && get(ir_addr(off)) != IR_CONST {
+        let inverse:i64 = sc_op(IR_XOR,mask,sc_const(-1,t),t);
+        return sc_op(IR_XOR,on,sc_op(IR_AND,inverse,delta,t),t);
+    }
     return sc_op(IR_XOR,off,sc_op(IR_AND,mask,delta,t),t);
 }
 // Reduce a signed comparison to a nonzero test without subtracting the
 // operands. min(a,b) differs from b exactly when a < b. Clamp the XOR
 // to [-1,1] before taking its low bit, including for INT64_MIN.
-fn sc_select(t:i64,left:i64,right:i64,yes:i64,no:i64)->i64 {
+fn sc_order(op:i64,t:i64,left:i64,right:i64,yes:i64,no:i64)->i64 {
     if yes < 0 { return yes; }
     if no < 0 { return no; }
     if sc_same(yes,no) { return yes; }
-    let op:i64 = ir_operator(tk(t));
     var a:i64 = left;
     var b:i64 = right;
     if op == IR_GT || op == IR_LE { a = right; b = left; }
@@ -316,6 +492,7 @@ fn sc_select(t:i64,left:i64,right:i64,yes:i64,no:i64)->i64 {
 // equal to -1 where the block returns and 0 where it falls through.
 // Keep coverage structural, even for conditions that happen to be true
 // throughout the declared box.
+struct SCTest { site:i64, op:i64, left:i64, right:i64 }
 struct SCFlow { value:i64, mask:i64 }
 fn sc_coverage(flow:SCFlow,t:i64)->i64 {
     if flow.mask != 0 { return flow.mask; }
@@ -324,82 +501,42 @@ fn sc_coverage(flow:SCFlow,t:i64)->i64 {
     return sc_const(n,t);
 }
 
-// Scalar capture never mutates or retires an outer binding. Dropping
-// the arm's locals restores the same environment for its sibling.
-fn sc_arm(row:i64,depth:i64)->SCFlow {
-    if !take(123) { return SCFlow(fail_at(350,here()),0); }
-    let saved:i64 = get(C_ACTIVE_LOCALS);
-    let result:SCFlow = sc_sequence(row,depth);
-    _ = put(C_ACTIVE_LOCALS,saved);
-    if result.value < 0 { return result; }
-    if !take(125) { return SCFlow(fail_at(350,here()),0); }
-    return result;
+// An explicit continuation stores the condition and both arm scopes.
+// Row zero holds the live cursor and whether this is a return expression.
+// A helper parsed while a caller is suspended pushes above that cursor.
+const SC_THEN = 1;
+const SC_ELSE = 2;
+const SC_FALL = 3;
+const SC_REST = 4;
+fn sc_continuation(i:i64)->i64 {
+    return paged_row(Region(0,0,12),i,K_PAGE_SC_BRANCHES);
 }
-fn sc_other(row:i64,depth:i64,tail:bool)->SCFlow {
-    if take(304) {
-        if kind() == 303 { return sc_branch(row,depth,false); }
-        return sc_arm(row,depth);
-    }
-    // Only an unconditionally returning guard can take the remaining
-    // block as its false arm. An else-if shares the outer continuation.
-    if tail && kind() != 125 { return sc_sequence(row,depth); }
-    return SCFlow(0,0);
-}
-fn sc_branch(row:i64,depth:i64,tail:bool)->SCFlow {
-    let site:i64 = here();
-    let fields:i64 = get(row+OBJ_MASK);
-    if (fields != CONTRACT_SPEC_ONLY && ((fields & resource_mask()) == 0 || get(row+SP_TOKEN) == 0)) ||
-       !take(303) { return SCFlow(fail_at(350,site),0); }
-    if polynomial(row) { return SCFlow(syntax_detail(350,site,633),0); }
-    if depth >= 48 { return SCFlow(fail_at(402,site),0); }
-    var groups:i64 = sc_groups();
-    if groups > 64 { return SCFlow(fail_at(402,here()+64),0); }
-    _ = put(C_TOKEN_CURSOR,here()+groups);
-    let minimum:i64 = priority(60)+1;
-    let a:i64 = sc_value(minimum,groups);
-    if a < 0 { return SCFlow(a,0); }
-    let test:i64 = here();
-    if !ir_compare(ir_operator(kind())) { return SCFlow(fail_at(350,test),0); }
-    _ = advance();
-    let b:i64 = sc_value(minimum,groups);
-    if b < 0 { return SCFlow(b,0); }
-    while groups > 0 {
-        if !take(41) { return SCFlow(fail_at(350,here()),0); }
-        groups = groups-1;
-    }
-    let yes:SCFlow = sc_arm(row,depth+1);
-    if yes.value < 0 { return yes; }
-    let no:SCFlow = sc_other(row,depth+1,tail && yes.mask == 0);
-    if no.value < 0 { return no; }
+fn sc_join(cond:SCTest,generation:i64,yes:SCFlow,no:SCFlow)->SCFlow {
+    let test:i64 = cond.site;
+    let a:i64 = cond.left;
+    let b:i64 = cond.right;
     var value:i64 = yes.value;
     if no.value != 0 {
-        value = sc_select(test,a,b,yes.value,no.value);
+        if get(sc_path(0)+3) != generation && yes.mask == 0 && no.mask == 0 {
+            if !sc_possible(cond.op,a,b) { return no; }
+            if !sc_possible(sc_negate(cond.op),a,b) { return yes; }
+            let mask:i64 = sc_predicate(cond);
+            return SCFlow(sc_choose(mask,yes.value,no.value,test),0);
+        }
+        value = sc_order(cond.op,test,a,b,yes.value,no.value);
         if value < 0 || (yes.mask == 0 && no.mask == 0) { return SCFlow(value,0); }
     }
-    let mask:i64 = sc_select(test,a,b,sc_coverage(yes,test),sc_coverage(no,test));
+    let mask:i64 = sc_order(cond.op,test,a,b,sc_coverage(yes,test),sc_coverage(no,test));
     if mask < 0 { return SCFlow(mask,0); }
     return SCFlow(value,mask);
 }
-fn sc_sequence(row:i64,depth:i64)->SCFlow {
-    while take(301) {
-        let status:i64 = declaration(0);
-        if status < 0 { return SCFlow(status,0); }
-        if get(C_IR_TRUNCATED) < 0 { return SCFlow(get(C_IR_TRUNCATED),0); }
-    }
-    let site:i64 = here();
-    if depth == 1 { _ = put(kg_state()+KG_RETURN,site); }
-    if take(306) {
-        let result:i64 = sc_value(1,0);
-        if result < 0 { return SCFlow(result,0); }
-        if !take(59) || kind() != 125 { return SCFlow(fail_at(350,here()),0); }
-        return SCFlow(result,0);
-    }
-    let first:SCFlow = sc_branch(row,depth,true);
-    if first.value < 0 || kind() == 125 { return first; }
-    if first.mask == 0 { return SCFlow(fail_at(350,here()),0); }
-    let rest:SCFlow = sc_sequence(row,depth+1);
-    if rest.value < 0 { return rest; }
-    // Earlier returns win. Only paths missing both returns fall through.
+fn sc_open_arm(p:i64)->i64 {
+    if !take(123) { return fail_at(350,here()); }
+    _ = put(p+7,get(C_ACTIVE_LOCALS));
+    _ = put(p+8,get(C_SC_MUTABLE));
+    return put(C_SC_MUTABLE,get(C_ACTIVE_LOCALS));
+}
+fn sc_follow(first:SCFlow,rest:SCFlow,site:i64)->SCFlow {
     var value:i64 = first.value;
     if !sc_same(value,rest.value) { value = sc_choose(first.mask,value,rest.value,site); }
     if value < 0 || rest.mask == 0 { return SCFlow(value,0); }
@@ -407,10 +544,225 @@ fn sc_sequence(row:i64,depth:i64)->SCFlow {
     if mask < 0 { return SCFlow(mask,0); }
     return SCFlow(value,mask);
 }
+fn sc_return()->SCFlow {
+    let mode:i64 = sc_continuation(0)+1;
+    let saved:i64 = get(mode);
+    _ = put(mode,1);
+    let result:i64 = sc_typed_value(1,0,get(signature(get(C_ACTIVE_FN))+2));
+    _ = put(mode,saved);
+    if result < 0 { return SCFlow(result,0); }
+    if !take(59) || kind() != 125 { return SCFlow(fail_at(350,here()),0); }
+    return SCFlow(result,0);
+}
+// Track data edges before IF conversion and CSE erase the distinction
+// between a predicate and its selected values. Never infer a violation
+// from a name, a sample, the size of a domain or a count of comparisons.
+fn sc_origin(id:i64)->i64 {
+    return paged_row(Region(0,0,4),id,K_PAGE_SC_ORIGIN);
+}
+fn sc_arms(row:i64,value:SCFlow,a:i64,b:i64)->SCFlow {
+    if get(row+SP_BITS) != 0 && value.value > 0 && value.value != a && value.value != b {
+        let p:i64 = sc_origin(value.value);
+        _ = put(p,a);
+        _ = put(p+1,b);
+    }
+    return value;
+}
+fn sc_visit(id:i64,n:i64)->i64 {
+    if id <= 0 { return n; }
+    let p:i64 = sc_origin(id);
+    if get(p+2) != 0 { return n; }
+    _ = put(p+2,1);
+    _ = put(sc_origin(n)+3,id);
+    return n+1;
+}
+// Only data flow is checked here. The full arithmetic proof still runs.
+// Existing deliberate decision tables can keep the ordinary contract.
+fn sc_data_root(row:i64,root:i64)->i64 {
+    let site:i64 = get(row+SP_BITS);
+    if site == 0 { return root; }
+    var n:i64 = sc_visit(root,0);
+    while n > 0 {
+        n = n-1;
+        let id:i64 = get(sc_origin(n)+3);
+        let origin:i64 = sc_origin(id);
+        if get(origin) > 0 {
+            n = sc_visit(get(origin),n);
+            n = sc_visit(get(origin+1),n);
+        } else {
+            let q:IRInst = ir_node(id);
+            if q.op == IR_ARG { return root; }
+            if q.op != IR_CONST {
+                var erased:bool = false;
+                if q.op == IR_SUB || q.op == IR_XOR { erased = sc_same(q.left,q.right); }
+                if q.op == IR_MUL || q.op == IR_AND { erased = sc_is(q.left,0) || sc_is(q.right,0); }
+                if q.op == IR_OR { erased = sc_is(q.left,-1) || sc_is(q.right,-1); }
+                if !erased {
+                    n = sc_visit(q.left,n);
+                    n = sc_visit(q.right,n);
+                }
+            }
+        }
+    }
+    return syntax_detail(350,site,689);
+}
+fn sc_sequence(row:i64,depth:i64)->SCFlow {
+    let cursor:i64 = sc_continuation(0);
+    let base:i64 = get(cursor);
+    var scan:bool = true;
+    var chained:bool = false;
+    var output:i64 = 0;
+    var coverage:i64 = 0;
+    while true {
+        if scan {
+            if !chained {
+                let status:i64 = sc_statements(row,depth);
+                if status < 0 { return SCFlow(status,0); }
+            }
+            let site:i64 = here();
+            if get(cursor) == base { _ = put(kg_state()+KG_RETURN,site); }
+            if !chained && take(306) {
+                let found:SCFlow = sc_return();
+                output = found.value;
+                coverage = found.mask;
+                scan = false;
+            } else {
+                let fields:i64 = get(row+OBJ_MASK);
+                if (fields != CONTRACT_SPEC_ONLY && ((fields & resource_mask()) == 0 || get(row+SP_TOKEN) == 0)) ||
+                   !take(303) { return SCFlow(fail_at(350,site),0); }
+                if polynomial(row) { return SCFlow(syntax_detail(350,site,633),0); }
+                let cond:SCTest = sc_condition();
+                if cond.site < 0 { return SCFlow(cond.site,0); }
+                let next:i64 = get(cursor)+1;
+                let p:i64 = sc_continuation(next);
+                if p < 0 { return SCFlow(fail_at(359,site),0); }
+                _ = put(cursor,next);
+                _ = put(p,SC_THEN);
+                _ = put(p+1,cond.site);
+                _ = put(p+2,cond.op);
+                _ = put(p+3,cond.left);
+                _ = put(p+4,cond.right);
+                _ = put(p+5,get(sc_path(0)+3));
+                _ = put(p+6,site);
+                if chained { _ = put(p+6,0); }
+                chained = false;
+                _ = sc_enter(row,cond,true);
+                let opened:i64 = sc_open_arm(p);
+                if opened < 0 { return SCFlow(opened,0); }
+            }
+        } else {
+            let result:SCFlow = SCFlow(output,coverage);
+            if result.value < 0 || get(cursor) == base { return result; }
+            let p:i64 = sc_continuation(get(cursor));
+            let state:i64 = get(p);
+            let site:i64 = get(p+6);
+            let first:SCFlow = SCFlow(get(p+9),get(p+10));
+            if state == SC_REST {
+                let rest:SCFlow = sc_arms(row,sc_follow(first,result,site),first.value,result.value);
+                output = rest.value;
+                coverage = rest.mask;
+                _ = put(cursor,get(cursor)-1);
+            } else {
+                let cond:SCTest = SCTest(get(p+1),get(p+2),get(p+3),get(p+4));
+                if state == SC_THEN || state == SC_ELSE {
+                    _ = sc_drop_locals(get(p+7));
+                    _ = put(C_SC_MUTABLE,get(p+8));
+                    if !take(125) { return SCFlow(fail_at(350,here()),0); }
+                }
+                _ = sc_leave();
+                if state == SC_THEN {
+                    _ = put(p+9,result.value);
+                    _ = put(p+10,result.mask);
+                    _ = put(p,SC_FALL);
+                    _ = sc_enter(row,cond,false);
+                    if take(304) {
+                        if kind() == 303 { chained = true; }
+                        else {
+                            _ = put(p,SC_ELSE);
+                            let opened:i64 = sc_open_arm(p);
+                            if opened < 0 { return SCFlow(opened,0); }
+                        }
+                        scan = true;
+                    } else if site != 0 && result.mask == 0 && kind() != 125 { scan = true; }
+                    else { output = 0; coverage = 0; }
+                } else {
+                    let other:i64 = result.value;
+                    let merged:SCFlow = sc_join(cond,get(p+5),first,result);
+                    output = merged.value;
+                    coverage = merged.mask;
+                    if other != 0 && get(row+SP_BITS) != 0 {
+                        var left:i64 = first.value;
+                        var right:i64 = other;
+                        if !sc_possible(cond.op,cond.left,cond.right) { left = other; }
+                        if !sc_possible(sc_negate(cond.op),cond.left,cond.right) { right = first.value; }
+                        let origin:SCFlow = sc_arms(row,merged,left,right);
+                        output = origin.value;
+                        coverage = origin.mask;
+                    }
+                    if output < 0 { return SCFlow(output,0); }
+                    if site != 0 && kind() != 125 {
+                        if coverage == 0 { return SCFlow(fail_at(350,here()),0); }
+                        _ = put(p,SC_REST);
+                        _ = put(p+9,output);
+                        _ = put(p+10,coverage);
+                        scan = true;
+                    } else { _ = put(cursor,get(cursor)-1); }
+                }
+            }
+        }
+    }
+    return SCFlow(output,coverage);
+}
 
+// Keep incoming real words in a bank disjoint from all arithmetic
+// temporaries and register rotations. Memory arguments are immutable.
+// Only integer register arguments occupy live allocator slots on entry.
+// Every other input gets an ordinary birth at its first scheduled use.
+const KG_STACK_WORD = 139;
+const KG_STACK_SINGLE = 140;
+const KG_XMM_WORD = 141;
+const KG_XMM_SINGLE = 142;
+fn sc_wide_inputs(base:i64)->i64 {
+    var i:i64 = 0;
+    var gp:i64 = 0;
+    var fp:i64 = 0;
+    var next:i64 = 8;
+    while i < get(base+1) {
+        let slot:i64 = ir_addr(i+1);
+        if get(slot) != IR_ARG || get(slot+3) != i { return fault(501,0); }
+        let ty:i64 = get(formal(base,i)+1);
+        if ty == IR_I64 && gp < SYSV_I64_ARGS {
+            _ = put(slot+3,gp);
+            gp = gp+1;
+        } else if real_type(ty) && fp < SYSV_REAL_ARGS {
+            // MOVAPS XMM(8+k), XMMk copies bits including signed zero.
+            _ = x64_ext(0,68,40,192+fp*9);
+            var read:i64 = KG_XMM_WORD;
+            if ty == K_F32 { read = KG_XMM_SINGLE; }
+            _ = put(slot,read);
+            _ = put(slot+3,fp);
+            fp = fp+1;
+        } else {
+            var op:i64 = KG_STACK_WORD;
+            if ty == K_F32 { op = KG_STACK_SINGLE; }
+            if !x64_wide(next) { return fail_at(405,get(base)); }
+            _ = put(slot,op);
+            _ = put(slot+3,next);
+            next = next+8;
+        }
+        i = i+1;
+    }
+    return 0;
+}
 fn sc_body(id:i64)->i64 {
     let base:i64 = signature(id);
     let row:i64 = obj_meta(id);
+    _ = sc_reset_path();
+    _ = put(C_SC_DEPTH,0);
+    _ = put(C_SC_FLOOR,0);
+    _ = put(C_SC_MUTABLE,0);
+    _ = put(C_SC_STEPS,0);
+    _ = put(C_SC_ARGS,0);
     var x:i64 = put(C_IR_MODE,1);
     x = ir_begin(id);
     x = kg_begin(base,0);
@@ -425,27 +777,116 @@ fn sc_body(id:i64)->i64 {
     if flow.value < 0 { return flow.value; }
     if flow.mask != 0 { return fail_at(350,here()); }
     let ret:i64 = get(kg_state()+KG_RETURN);
+    var root:i64 = sc_resolve(row,flow.value);
+    if root < 0 { return root; }
+    let ty:i64 = get(base+2);
+    // Binary32 casts can leave unrelated bits in the high word.
+    // Normalize once unless the producer is itself a MOVD result.
+    if ty == K_F32 && !kg_word32(root) {
+        root = sc_op(IR_AND,root,sc_const(X64_U32_MAX,ret),ret);
+        if root < 0 { return root; }
+    }
     x = put(C_IR_MODE,0);
     x = put(C_BLOCK_DEPTH,0);
-    let live:i64 = kg_compact(flow.value);
+    let live:i64 = kg_compact(root);
     if live < 0 { return live; }
+    if get(row+SP_LAYOUT) == SC_PORTABLE { return ps_graph(id,live); }
     x = put(row+OBJ_RESULT,ret);
     if get(ir_addr(live)) != IR_ARG { x = put(row+OBJ_RESULT,get(ir_addr(live)+7)); }
+    if get(base+1) > SYSV_I64_ARGS {
+        x = sc_wide_inputs(base);
+        if x < 0 { return x; }
+    }
+    let words:i64 = get(base+1)-sc_floats(base,get(base+1));
+    var xmm:i64 = 0;
+    i = 0;
+    while get(base+1) <= SYSV_I64_ARGS && i < get(base+1) {
+        let input:i64 = get(formal(base,i)+1);
+        if real_type(input) {
+            x = sc_real_move(126,xmm,sysv_arg(words+xmm),input);
+            xmm = xmm+1;
+        }
+        i = i+1;
+    }
+    _ = put(row+OBJ_SC_FRAME,0);
+    _ = put(row+OBJ_SC_PROLOG,0);
     x = ka_schedule_leaf(base,live);
     if x < 0 { return x; }
+    if real_type(ty) { x = sc_real_move(110,0,0,ty); }
+    if get(row+OBJ_SC_FRAME) != 0 {
+        _ = x64_rr(129,4,0);
+        _ = x64_le(get(row+OBJ_SC_FRAME),4);
+    }
     x = obj_b(195);
     return 0;
 }
 
 // Preserve the original RDI, RSI, RDX, RAX, R8, R9 assignment for
-// smaller signatures. Insert RCX before the result only at arity four.
+// smaller signatures. The result is always RAX. Use the next two
+// volatile high registers for scratch, skipping live R8/R9 arguments.
 fn sc_register(r:i64)->i64 {
     let result:i64 = ka_return_reg();
-    if r < result { return sysv_arg(r); }
+    if r < result {
+        let base:i64 = get(kg_state()+KG_BASE);
+        let n:i64 = get(base+1);
+        if n > SYSV_I64_ARGS || r >= n { return sysv_arg(r); }
+        let before:i64 = sc_floats(base,r);
+        if real_type(get(formal(base,r)+1)) { return sysv_arg(n-sc_floats(base,n)+before); }
+        return sysv_arg(r-before);
+    }
     if r == result { return 0; }
-    return 7+r-result;
+    let last:i64 = sysv_arg(result-1);
+    // With at most three inputs the original order skips RCX.
+    if result == 3 && r == ka_volatile()-1 { return 1; }
+    if last < 8 { return 7+r-result; }
+    return last+r-result;
+}
+// Keep only the low IEEE lane in each transient XMM register. Move
+// results back to the ordinary integer register file after each operation.
+fn sc_real_move(op:i64,xmm:i64,reg:i64,ty:i64)->i64 {
+    var rex:i64 = 72;
+    if ty == K_F32 { rex = 0; }
+    if reg >= 8 { rex = rex | 65; }
+    return x64_ext(102,rex,op,192+(xmm << 3)+(reg & 7));
+}
+// VFMADD231S{S,D} XMM0, XMM1, XMM2. XMM0 contains the addend.
+// An explicit fma is never contracted from ordinary source arithmetic.
+fn sc_fma_emit(op:i64,dst:i64,a:i64,b:i64)->i64 {
+    var ty:i64 = K_F64;
+    var vex:i64 = 241;
+    if op == KG_FMA32 { ty = K_F32; vex = 113; }
+    _ = sc_real_move(110,0,dst,ty);
+    _ = sc_real_move(110,1,a,ty);
+    _ = sc_real_move(110,2,b,ty);
+    _ = obj_b(196);
+    _ = obj_b(226);
+    _ = obj_b(vex);
+    _ = obj_b(185);
+    _ = obj_b(194);
+    return sc_real_move(126,0,dst,ty);
+}
+fn sc_real_emit(op:i64,dst:i64,src:i64)->i64 {
+    var ty:i64 = K_F64;
+    var first:i64 = KG_FADD64;
+    if op >= KG_FADD32 { ty = K_F32; first = KG_FADD32; }
+    _ = sc_real_move(110,0,dst,ty);
+    _ = sc_real_move(110,1,src,ty);
+    _ = real_arithmetic(IR_ADD+op-first,ty,0,1,false);
+    return sc_real_move(126,0,dst,ty);
 }
 fn sc_emit(op:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
+    if op == KG_STACK_WORD || op == KG_STACK_SINGLE {
+        let offset:i64 = imm+get(obj_meta(get(C_ACTIVE_FN))+OBJ_SC_FRAME);
+        if !x64_wide(offset) { return fail_at(405,t); }
+        if op == KG_STACK_WORD { return x64_displaced(KEY_ld,dst,4,offset,2); }
+        return x64_displaced(KEY_ld32,dst,4,offset,2);
+    }
+    if op == KG_XMM_WORD || op == KG_XMM_SINGLE {
+        var rex:i64 = 68 | (dst >> 3);
+        if op == KG_XMM_WORD { rex = rex | 8; }
+        return x64_ext(102,rex,126,192+8*imm+(dst & 7));
+    }
+    if kg_real_op(op) { return sc_real_emit(op,dst,src); }
     if op == IR_MOVE { return x64_rr(137,dst,src); }
     if op == IR_CONST {
         if imm >= -2147483648 && imm <= 2147483647 {
@@ -455,50 +896,74 @@ fn sc_emit(op:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
         return x64_movabs(dst,imm);
     }
     if !sc_operator(op) { return fail_at(350,t); }
-    return x64_select(IRInst(op,0,0,0,IR_I64),dst,src,0,t);
+    let ins:IRInst = IRInst(op,0,0,0,IR_I64);
+    if lane_shift(op) {
+        if imm < 0 || imm >= 64 { return fail_at(350,t); }
+        return x64_select(ins,dst,IR_IMMEDIATE,imm,t);
+    }
+    return x64_select(ins,dst,src,0,t);
 }
 
 // Verification starts again from the physical System V registers. Never
 // consult the expression graph, assigned registers or selected opcodes.
 fn sc_slot(reg:i64)->i64 { return sv_temp(40+reg); }
-// Independently decode the established leaf ABI in the reverse direction.
-// This table belongs to the checker. Never call the instruction selector
-// here, even when the encoder uses the same physical registers.
-fn sc_input_axis(reg:i64)->i64 {
-    if reg == 7 { return 0; } // RDI
-    if reg == 6 { return 1; } // RSI
-    if reg == 2 { return 2; } // RDX
-    if reg == 1 { return 3; } // RCX
-    return -1;
-}
-fn sc_reset(id:i64)->i64 {
+fn sc_reset(id:i64,size:i64)->i64 {
     let n:i64 = get(signature(id)+1);
     _ = put(C_SPEC_ELEMENT,KM_BYTE);
     _ = put(C_SPEC_STYLE,SP_RESULT);
     _ = put(C_SPEC_FULL,0);
     _ = put(C_SPEC_OUTPUTS,0);
-    _ = put(C_SPEC_BINDINGS,(1 << n)-1);
+    // Interning covers the implementation and the postfix reference.
+    // A short leaf can have an arbitrarily longer reference formula.
+    let row:i64 = obj_meta(id);
+    var terms:i64 = 0;
+    if get(row+SP_TOKEN) != 0 { terms = sp_length(row,0); }
+    _ = kg_table(size+terms);
+    if get(row+SP_LAYOUT) == SC_PORTABLE {
+        // Portable inputs have no register assignment or lane mask.
+        _ = put(C_SPEC_BINDINGS,0);
+        _ = put(C_SPEC_TOP,sv_input_slots());
+        var arg:i64 = 0;
+        while arg < n {
+            _ = put(sv_node(arg)+1,0);
+            arg = arg+1;
+        }
+        return 0;
+    }
+    _ = put(C_SPEC_BINDINGS,0);
     _ = put(C_SPEC_TOP,sv_input_slots());
     var i:i64 = 0;
-    while i < 16 {
-        let axis:i64 = sc_input_axis(i);
-        var value:i64 = -1;
-        if axis >= 0 && axis < n {
-            value = sv_node(axis);
-            // An input may reuse an expression slot from the last export.
-            _ = put(value+1,0);
-        }
-        _ = put(sc_slot(i),value);
+    while i < IR_XMM+BUF_EAX {
+        _ = put(sc_slot(i),-1);
         _ = put(sc_slot(i)+1,-1);
         i = i+1;
+    }
+    if n > SYSV_I64_ARGS { return md_incoming(signature(id),n); }
+    // A previous export with fewer parameters may have used any of
+    // these slots for a literal or intermediate expression.
+    // Reconstruct the normalized register file from the declaration.
+    // The leaf verifier separately checks every incoming lane transfer.
+    var next:i64 = 0;
+    var bank:i64 = 0;
+    while bank < 2 {
+        i = 0;
+        while i < n {
+            if real_type(get(formal(signature(id),i)+1)) == (bank == 1) {
+                _ = put(sv_node(i)+1,0);
+                _ = put(sc_slot(sysv_arg(next)),sv_node(i));
+                next = next+1;
+            }
+            i = i+1;
+        }
+        bank = bank+1;
     }
     return 0;
 }
 fn sc_literal(value:i64)->i64 {
     if value >= 0 && value < 65536 { return value; }
     let i:i64 = get(C_SPEC_TOP);
-    if i >= SV_NODES { _ = put(C_SPEC_FULL,1); return 0; }
     let p:i64 = sv_node(i);
+    if p < 0 { _ = put(C_SPEC_FULL,1); return 0; }
     _ = put(p,value);
     _ = put(p+1,SC_LITERAL);
     _ = put(p+4,0);
@@ -506,65 +971,70 @@ fn sc_literal(value:i64)->i64 {
     return p;
 }
 fn sc_reg_allowed(r:i64)->bool {
-    // The return and two scratch registers are independent of the domain.
-    // The v1 register bank reserves the first three argument registers
-    // even at lower arity. A read still requires a defined value.
-    if r == 0 || r == 8 || r == 9 { return true; }
-    let axis:i64 = sc_input_axis(r);
-    return axis >= 0 && axis < sv_input_slots();
+    // The System V caller-saved set. Argument count determines initial
+    // definedness, never the availability of a scratch destination.
+    return r == 0 || r == 1 || r == 2 || r == 6 || r == 7 || (r >= 8 && r <= 11);
 }
-// The accepted input classes describe actual machine operands. Record
-// every definition, even if a later instruction kills the destination.
-// Only the register decoder can produce wide immediates and RR forms.
-const SC_LITERAL_SOURCE = 1;
-const SC_REGISTER_SOURCE = 2;
-const SC_PAIR_SOURCE = 3;
-
-fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->i64 {
-    if !sc_reg_allowed(v.dst) { return -1; }
+fn sc_transfer(v:Decoded)->bool {
+    var dst:i64 = v.dst;
+    var src:i64 = v.src;
+    if v.kind == MD_XMM_IN64 {
+        if !sc_reg_allowed(src) || dst < 3 || dst >= BUF_EAX { return false; }
+        dst = IR_XMM+dst;
+    } else {
+        if v.kind != MD_XMM_OUT64 || !sc_reg_allowed(dst) || src < 3 || src >= BUF_EAX { return false; }
+        src = IR_XMM+src;
+    }
+    if get(sc_slot(src)) < 0 { return false; }
+    _ = put(sc_slot(dst),get(sc_slot(src)));
+    _ = put(sc_slot(dst)+1,get(sc_slot(src)+1));
+    return true;
+}
+fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
+    if !sc_reg_allowed(v.dst) { return false; }
     var value:i64 = 0;
     var origin:i64 = at;
-    var source:i64 = 0;
     if v.kind == MD_WIDE+MD_IMM {
-        source = SC_LITERAL_SOURCE;
         if arithmetic { value = sc_literal(v.imm); }
     } else {
-        if !sc_reg_allowed(v.src) { return -1; }
+        if !sc_reg_allowed(v.src) { return false; }
         let rhs:i64 = get(sc_slot(v.src));
-        if rhs < 0 { return -1; }
+        if rhs < 0 { return false; }
         if v.kind == MD_WIDE+MD_MOV {
-            source = SC_REGISTER_SOURCE;
             value = rhs;
             let prior:i64 = get(sc_slot(v.src)+1);
             if prior >= 0 { origin = prior; }
+        } else if v.kind == MD_WIDE+MD_FMA64 || v.kind == MD_WIDE+MD_FMA32 {
+            if !sc_reg_allowed(v.imm) { return false; }
+            let addend:i64 = get(sc_slot(v.dst));
+            let factor:i64 = get(sc_slot(v.imm));
+            if addend < 0 || factor < 0 { return false; }
+            if arithmetic { value = sv_make(v.kind,addend,sv_make(SP_FPAIR,rhs,factor)); }
+        } else if v.kind >= MD_WIDE+MD_SHL && v.kind <= MD_WIDE+MD_SHR {
+            if v.src != v.dst || v.imm < 0 || v.imm >= 64 { return false; }
+            if arithmetic { value = sv_make(v.kind,rhs,v.imm); }
         } else {
-            let op:i64 = v.kind-MD_WIDE;
-            if op != MD_ADD && op != MD_SUB && op != MD_MUL && op != MD_AND &&
-               op != MD_OR && op != MD_XOR && op != MD_CMOVL && op != MD_CMOVG { return -1; }
+            if (v.kind < MD_WIDE+MD_ADD || v.kind > MD_WIDE+MD_XOR) &&
+               v.kind != MD_WIDE+MD_CMOVL && v.kind != MD_WIDE+MD_CMOVG &&
+               (v.kind < MD_WIDE+MD_FADD64 || v.kind > MD_WIDE+MD_FDIV32) { return false; }
             let lhs:i64 = get(sc_slot(v.dst));
-            if lhs < 0 { return -1; }
-            source = SC_PAIR_SOURCE;
+            if lhs < 0 { return false; }
             if arithmetic { value = sv_make(v.kind,lhs,rhs); }
         }
     }
     _ = put(sc_slot(v.dst),value);
     _ = put(sc_slot(v.dst)+1,origin);
-    return source;
+    return true;
 }
-
-// Immediate bytes are in the instruction. Register-only operands
-// reference no external storage. A gap is unknown, even for a zero
-// limit. Any future data operand needs interval and relocation analysis.
 fn sc_data_bytes(row:i64,ops:i64)->i64 {
     if ops < 1 || get(row+OBJ_DIRECT_OPS) != ops { return -1; }
     return 0;
 }
 fn sc_verify(row:i64,at:i64)->i64 {
-    let cases:i64 = get(row+SP_ELEMENT);
-    if cases > SC_CASES && get(row+SP_LAYOUT) == 0 { return sp_reject(SP_BUDGET,at,cases,SC_CASES); }
     let actual:i64 = get(sc_slot(0));
+    let origin:i64 = get(sc_slot(0)+1);
     let expected:i64 = sv_formula(row,0,get(C_SPEC_BINDINGS));
-    if expected < 0 || get(C_SPEC_FULL) != 0 { return sp_reject(SP_BUDGET,at,SV_NODES+1,SV_NODES); }
+    if expected < 0 || get(C_SPEC_FULL) != 0 { return sp_reject(SP_BUDGET,at,get(C_SPEC_TOP)+1,get(C_SPEC_TOP)); }
     _ = sv_live(actual);
     _ = sv_live(expected);
     let p:i64 = sv_output(0);
@@ -572,7 +1042,7 @@ fn sc_verify(row:i64,at:i64)->i64 {
     _ = put(p+1,expected);
     _ = put(p+2,0);
     _ = put(p+3,0);
-    _ = put(p+4,get(sc_slot(0)+1));
+    _ = put(p+4,origin);
     _ = put(p+5,get(C_SPEC_BINDINGS));
     _ = put(C_SPEC_OUTPUTS,1);
     _ = put(row+OBJ_BODY,at);
@@ -584,6 +1054,8 @@ fn sc_verify(row:i64,at:i64)->i64 {
 // graph read back from that symbol. No resource bound is transferred to
 // caller instructions. Failure to fit this optional row retains the call.
 fn sc_replay_op(op:i64)->i64 {
+    // The integer-only caller replay must keep the original real leaf.
+    if op >= MD_FADD64 && op <= MD_FDIV32 { return 0; }
     if op == MD_ADD { return IR_ADD; }
     if op == MD_SUB { return IR_SUB; }
     if op == MD_MUL { return IR_MUL; }
@@ -592,6 +1064,9 @@ fn sc_replay_op(op:i64)->i64 {
     if op == MD_AND { return IR_AND; }
     if op == MD_CMOVL { return IR_MAX; }
     if op == MD_CMOVG { return IR_MIN; }
+    if op == MD_SHL { return IR_SHL; }
+    if op == MD_SAR { return IR_SAR; }
+    if op == MD_SHR { return IR_SHR; }
     return 0;
 }
 fn sc_node_value(base:i64,ref:i64)->i64 {
@@ -603,10 +1078,14 @@ fn sc_node_value(base:i64,ref:i64)->i64 {
     return get(ref+6);
 }
 fn sc_inline(id:i64,root:i64)->i64 {
-    if !inline_policy() || !borrow_leaf() { return 0; }
+    if !inline_policy() || !borrow_leaf() || get(signature(id)+1) > SYSV_I64_ARGS { return 0; }
+    // Caller replay models pure integer IR only. A typed signature can
+    // contain no arithmetic at all (for example a returned bit cast).
+    if real_type(get(signature(id)+2)) || sc_floats(signature(id),get(signature(id)+1)) != 0 { return 0; }
     let base:i64 = ir_inline_row(id);
     let count:i64 = get(signature(id)+1);
     _ = put(base,0);
+    if count > inline_capacity() { return 0; }
     var i:i64 = 0;
     while i < count {
         _ = put(sv_node(i)+6,inline_save(base,i+1,IRInst(IR_READ,0,0,i,1)));
@@ -642,9 +1121,9 @@ fn sc_inputs(row:i64,pair:i64,inputs:i64)->i64 {
     var k:i64 = pair;
     var i:i64 = 0;
     while i < inputs {
-        let lo:i64 = get(row+OBJ_RANGE_LOW+i);
-        var width:i64 = get(row+OBJ_RANGE_HIGH+i)-lo+1;
-        if polynomial(row) { width = get(row+SP_MASKS+i); }
+        let lo:i64 = sc_bound_at(row,i,0);
+        var width:i64 = sc_bound_at(row,i,1)-lo+1;
+        if polynomial(row) { width = get(sc_axis(row,i)+3); }
         _ = put(sv_node(i),lo+k%width);
         k = k/width;
         i = i+1;
@@ -653,7 +1132,7 @@ fn sc_inputs(row:i64,pair:i64,inputs:i64)->i64 {
 }
 fn sc_report(row:i64,inputs:i64)->i64 {
     let cases:i64 = get(row+SP_CHECKED);
-    if cases < 0 || cases > SC_CASES || cases != get(row+SP_ELEMENT) ||
+    if cases < 0 || cases != get(row+SP_ELEMENT) ||
        (cases == 0) != sc_symbolic(row) || sc_pending(row) { return obj_abort(); }
     var x:i64 = 0;
     if sc_symbolic(row) { x = image_text(TXT_BITVECTOR); }
@@ -676,7 +1155,7 @@ fn sc_report(row:i64,inputs:i64)->i64 {
         var i:i64 = 0;
         while i < inputs {
             if i != 0 { x = obj_b(44); }
-            x = obj_num(get(row+SP_MASKS+i));
+            x = obj_num(get(sc_axis(row,i)+3));
             i = i+1;
         }
         x = obj_b(93);
@@ -684,4 +1163,64 @@ fn sc_report(row:i64,inputs:i64)->i64 {
     x = image_text(TXT_X64_EVIDENCE);
     x = image_text(TXT_RESULT_END);
     return x;
+}
+
+// Choose a complete method only after decoding the leaf and marking
+// both live DAGs. A saturated domain count can never reach a sweep.
+fn sc_plan(row:i64,first:i64,cost:i64)->i64 {
+    let at:i64 = get(row+OBJ_BODY);
+    let local:i64 = get(row+SP_MAX_BITS);
+    let arity:i64 = get(signature(get(C_ACTIVE_FN))+1);
+    var left:i64 = sv_allowance(local,cost+arity);
+    // Adaptive replay has no per-export policy ceiling. Arithmetic for
+    // concrete coverage and externally reported counts remains checked.
+    if local < 0 { left = 9223372036854775807; }
+    if get(row+SP_LAYOUT) == SC_PORTABLE { return ps_check(row,first,left); }
+    if sc_pieces(row) { return piece_plan(row,first,cost,left); }
+    if sc_symbolic(row) {
+        let proof:i64 = bv_attempt(row,first,left,cost,local);
+        if proof < BV_UNSUPPORTED { return proof; }
+        if proof == BV_UNSUPPORTED { return sp_reject(SP_PATH,at,0,0); }
+        if proof < 0 {
+            var need:i64 = left;
+            if need < 9223372036854775807 { need = need+1; }
+            return sp_reject(SP_BUDGET,at,need,left);
+        }
+        _ = put(row+SP_ELEMENT,proof);
+        _ = put(row+SP_CHECKED,proof);
+        return 0;
+    }
+    let limit:i64 = left/cost;
+    var cases:i64 = get(row+SP_ELEMENT);
+    let auto_mode:bool = get(row+SP_LAYOUT) == SC_AUTO;
+    if auto_mode || polynomial(row) {
+        let grid:i64 = poly_grid(row,first,limit);
+        if grid > 0 && grid <= limit {
+            _ = put(row+SP_LAYOUT,1);
+            _ = put(row+SP_ELEMENT,grid);
+            cases = grid;
+        } else {
+            if !auto_mode {
+                if grid == 0 { return sp_reject(SP_PATH,at,0,0); }
+                return sp_reject(SP_BUDGET,at,grid,limit);
+            }
+            // Reserve room for a complete fallback if it fits. Symbolic
+            // work is charged even when the diagram is abandoned.
+            var fuel:i64 = left;
+            if cases <= limit { fuel = fuel-cost*cases; }
+            // Symbolic replay reserves whole units for its index, just as the
+            // independent checker does. Leave the remainder for sweeps.
+            fuel = (fuel/SV_UNIT)*SV_UNIT;
+            let result:i64 = bv_attempt(row,first,fuel,cost,local);
+            if result < BV_UNSUPPORTED { return result; }
+            if result >= 0 {
+                _ = put(row+SP_LAYOUT,SC_BITVECTOR);
+                _ = put(row+SP_ELEMENT,result);
+                return 0;
+            }
+            _ = put(row+SP_LAYOUT,0);
+        }
+    }
+    if cases > limit { return sp_reject(SP_BUDGET,at,cases,limit); }
+    return 0;
 }

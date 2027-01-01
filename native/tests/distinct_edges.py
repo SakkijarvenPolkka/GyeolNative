@@ -218,7 +218,8 @@ def indices():
         assert (typed['index'], typed['name'], typed['base']) == (i, f'Level{i}', b), typed
         assert span(text, typed) == f'distinct Level{i}={b};', typed
         assert (record['index'], record['name']) == (i, f'Row{i}'), record
-    reject(decl+'distinct Extra=i64;'+body, 'S328', 'Extra')
+    run(compile_one(decl+'distinct Extra=i64;'+body), [65535])
+    reject(decl+'distinct Extra=i64;distinct Extra=i64;'+body, 'S328', 'Extra')
     info = reject(text.replace('Level63(65535)', 'Level59(65535)'), 'S305', 'Level59(65535)')
     assert (info['expected'], info['actual']) == ('Level63', 'Level59'), info
 

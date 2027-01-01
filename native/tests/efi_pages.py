@@ -100,9 +100,11 @@ def run(work, options):
     entry.write_bytes(driver.encode())
     exe = work/('host'+suffix)
     image = work/'BOOTX64.EFI'
+    services = examples/'efi-services.gy'
     for unit, out, target in [(entry, exe, []), (examples/'efi-pages.gy', image, ['--target', 'uefi-x64'])]:
-        invoke([cc, 'check-many', allocator, unit, '--json', *target], work)
-        invoke([cc, 'build-many', '-o', out, allocator, unit, *target], work)
+        inputs = [allocator, services, unit] if target else [allocator, unit]
+        invoke([cc, 'check-many', *inputs, '--json', *target], work)
+        invoke([cc, 'build-many', '-o', out, *inputs, *target], work)
     efi(image.read_bytes())
     fixtures = []
     for stride, rows in cases():
@@ -143,7 +145,7 @@ def run(work, options):
         stale = work/'stale.gy'
         stale.write_bytes(app.replace(key, key+' if !retried { words[1]=~words[6]; }').encode())
         variant = work/'stale.efi'
-        invoke([cc, 'build-many', '-o', variant, allocator, stale, '--target', 'uefi-x64'], work)
+        invoke([cc, 'build-many', '-o', variant, allocator, services, stale, '--target', 'uefi-x64'], work)
         report['staleKey'] = guest(variant, work/'stale', options)
     return report
 

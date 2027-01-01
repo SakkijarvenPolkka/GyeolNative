@@ -10,14 +10,7 @@ fn owning_record(ty:i64)->bool { return is_record(ty) && get(row(ty)+6) != 0; }
 
 // Only consulted on a diagnostic path. A module without a distinct
 // declaration keeps the previous spelling and statement diagnostics.
-fn has_distinct_types()->bool {
-    var ty:i64 = K_NOMINAL_BASE;
-    while is_nominal(ty) {
-        if is_distinct(ty) { return true; }
-        ty = ty+1;
-    }
-    return false;
-}
+fn has_distinct_types()->bool { return get(C_DISTINCT_COUNT) != 0; }
 
 // Predeclare the field without resolving forward record references. Only
 // the full compiler accepts this syntax. The seed keeps scalar fields.
@@ -47,7 +40,7 @@ fn owner_layouts()->i64 {
         var count:i64 = 0;
         var i:i64 = 0;
         while i < get(base+1) {
-            if collection_owner(get(base+9+3*i)) { count = count+1; }
+            if collection_owner(get(nominal_field(base,i)+1)) { count = count+1; }
             i = i+1;
         }
         _ = put(base+6,count);
@@ -61,7 +54,7 @@ fn owner_layouts()->i64 {
             var i:i64 = 0;
             var words:i64 = 0;
             while i < get(base+1) {
-                let at:i64 = base+8+3*i;
+                let at:i64 = nominal_field(base,i);
                 let ty:i64 = get(at+1);
                 let site:i64 = field_site(at);
                 _ = put(at+2,words);
@@ -303,9 +296,12 @@ fn read_layouts()->i64 {
     // Resolve fields after every nominal name and integer width is
     // available. This also covers later files and explicit byte offsets.
     var ty:i64 = K_NOMINAL_BASE;
+    var ordinal:i64 = 0;
     while is_nominal(ty) {
         let base:i64 = row(ty);
         if get(base+1) < 0 {
+            _ = put(type_order(ordinal,0),base);
+            ordinal = ordinal+1;
             let fields:i64 = read_struct(base);
             if fields < 0 { return fields; }
         }
@@ -353,14 +349,9 @@ fn resolve_member(ty:i64)->i64 {
 fn named_member(base:i64,first:i64)->i64 {
     let name:i64 = here();
     if !take(1) { return missing(); }
-    var i:i64 = 0;
-    while i < get(base + 1) {
-        let field:i64 = base + 8 + i * 3;
-        if same(name, get(field)) {
-            return field;
-        }
-        i = i + 1;
-    }
+    let cell:i64 = member_index(base,name,K_PAGE_FIELD_NAMES);
+    if cell < 0 { return fail_at(501,name); }
+    if get(cell) == base { return get(cell+1); }
     return member_help(name,base,first);
 }
 
@@ -441,7 +432,7 @@ fn construct(name:i64, level:i64, ty:i64)->i64 {
     while i < count {
         if kind() == 41 { return arity_error(name, count); }
         if i > 0 && !take(44) { return missing(); }
-        let field:i64 = base + 8 + i * 3;
+        let field:i64 = nominal_field(base,i);
         let field_ty:i64 = get(field+1);
         let start:i64 = out+1+get(field+2);
         if collection_owner(field_ty) {

@@ -1,0 +1,165 @@
+// Elementary-function contracts specify a finite sequence of rounded
+// operations. A domain check is part of the reference only. No source
+// annotation or trace can make the decoder recognize the sequence.
+fn sc_math_kind(key:i64)->i64 {
+    if key == KEY_fma { return SP_FFMA64; }
+    if key == KEY_sin { return SP_FSIN64; }
+    if key == KEY_cos { return SP_FCOS64; }
+    if key == KEY_exp { return SP_FEXP64; }
+    if key == KEY_log { return SP_FLOG64; }
+    return 0;
+}
+fn sm_unary(op:i64)->bool { return op >= SP_FSIN64 && op <= SP_FLOG32; }
+// The arithmetic interpretation is independent of wire tag parity.
+fn sm_single(op:i64)->bool {
+    return op == SP_FSIN32 || op == SP_FCOS32 || op == SP_FEXP32 || op == SP_FLOG32;
+}
+fn sm_narrow(wide:i64)->i64 {
+    if wide == SP_FSIN64 { return SP_FSIN32; }
+    if wide == SP_FCOS64 { return SP_FCOS32; }
+    if wide == SP_FEXP64 { return SP_FEXP32; }
+    if wide == SP_FLOG64 { return SP_FLOG32; }
+    if wide == SP_FFMA64 { return SP_FFMA32; }
+    return 0;
+}
+// Encoded signed words are ordered only within one sign interval.
+// Binary32 coefficients and arguments have a cleared high half.
+fn sm_range(op:i64,lo:i64,hi:i64)->bool {
+    var frac:i64 = 52;
+    var bias:i64 = 1023;
+    if sm_single(op) {
+        frac = 23;
+        bias = 127;
+        if lo < 0 || hi > 4294967295 { return false; }
+    }
+    let two:i64 = (bias+1) << frac;
+    if op == SP_FLOG64 || op == SP_FLOG32 { return lo >= ((bias-1) << frac) && hi <= two; }
+    let sign:i64 = two << 1;
+    return ((lo ^ hi) & sign) == 0 && (hi & (sign-1)) <= two;
+}
+// Every positive integer needed below is exactly representable.
+fn sm_literal(single:bool,n:i64,site:i64)->i64 {
+    var unit:i64 = 1 << 52;
+    var exponent:i64 = 1023;
+    if single { unit = 1 << 23; exponent = 127; }
+    var significand:i64 = n*unit;
+    while significand >= unit*2 {
+        exponent = exponent+1;
+        significand = significand >>> 1;
+    }
+    let bits:i64 = unit*(exponent-1)+significand;
+    if site == 0 { return sc_literal(bits); }
+    return sc_const(bits,site);
+}
+fn sm_eval(base:i64,offset:i64,a:i64,b:i64,site:i64)->i64 {
+    if site == 0 { return sv_make(base+offset,a,b); }
+    return sc_op(KG_FADD64+base-SP_FADD64+offset,a,b,site);
+}
+// On |x| <= 2 the Taylor remainder is at most 8*2^k/k!.
+// For log use z=(x-1)/(x+1), |z|<=1/3 and a geometric tail.
+// Round the majorant upwards at each step. Degree depends on precision.
+fn sm_degree(precision:i64,logarithm:bool)->i64 {
+    var tail:i64 = 8 << precision;
+    var k:i64 = 0;
+    while tail > 1 {
+        if logarithm {
+            k = k+2;
+            tail = (tail+8)/9;
+        } else {
+            k = k+1;
+            tail = (tail*2+k-1)/k;
+        }
+    }
+    return k-1;
+}
+// site==0 constructs the formula DAG. Otherwise emit ordinary scalar
+// SSA nodes, each with its own rounding. All constants come from the
+// recurrence. The offline verifier constructs its own expansion.
+fn sm_series(op:i64,input:i64,site:i64)->i64 {
+    let single:bool = sm_single(op);
+    let logarithm:bool = op == SP_FLOG64 || op == SP_FLOG32;
+    let sine:bool = op == SP_FSIN64 || op == SP_FSIN32;
+    var precision:i64 = 53;
+    var base:i64 = SP_FADD64;
+    if single { precision = 24; base = SP_FADD32; }
+    var x:i64 = input;
+    if site == 0 { x = sv_make(op,input,0); }
+    let one:i64 = sm_literal(single,1,site);
+    var n:i64 = sm_degree(precision,logarithm);
+    var y:i64 = one;
+    if logarithm {
+        let num:i64 = sm_eval(base,1,x,one,site);
+        let den:i64 = sm_eval(base,0,x,one,site);
+        let z:i64 = sm_eval(base,3,num,den,site);
+        let square:i64 = sm_eval(base,2,z,z,site);
+        y = sm_eval(base,3,one,sm_literal(single,n,site),site);
+        while n > 1 {
+            n = n-2;
+            let term:i64 = sm_eval(base,3,one,sm_literal(single,n,site),site);
+            y = sm_eval(base,0,term,sm_eval(base,2,square,y,site),site);
+        }
+        return sm_eval(base,2,sm_eval(base,0,z,z,site),y,site);
+    }
+    if op == SP_FEXP64 || op == SP_FEXP32 {
+        while n > 0 {
+            let term:i64 = sm_eval(base,2,x,y,site);
+            y = sm_eval(base,0,one,sm_eval(base,3,term,sm_literal(single,n,site),site),site);
+            n = n-1;
+        }
+        return y;
+    }
+    let square:i64 = sm_eval(base,2,x,x,site);
+    if ((n & 1) == 1) != sine { n = n-1; }
+    while n >= 2 {
+        let denom:i64 = sm_literal(single,n*(n-1),site);
+        let term:i64 = sm_eval(base,2,square,y,site);
+        y = sm_eval(base,1,one,sm_eval(base,3,term,denom,site),site);
+        n = n-2;
+    }
+    if sine { return sm_eval(base,2,x,y,site); }
+    return y;
+}
+fn sc_math_call(name:i64,level:i64,kind64:i64)->i64 {
+    if polynomial(obj_meta(get(C_IR_FN))) { return syntax_detail(350,name,633); }
+    _ = put(C_TOKEN_CURSOR,name+2);
+    let count:i64 = sp_args(kind64);
+    if kind() == 41 { return arity_error(name,count); }
+    let ty:i64 = expression(1,level+1);
+    if ty < 0 { return ty; }
+    if !real_type(ty) { return argument_mismatch(name+2,TO_DOUBLE_INPUT,ty,name,1); }
+    let a:i64 = get(C_IR_LAST);
+    var op:i64 = kind64;
+    if ty == K_F32 {
+        op = sm_narrow(kind64);
+        if op == 0 { return fail_at(350,name); }
+    }
+    var result:i64 = 0;
+    if count == 3 {
+        if !take(44) { return arity_error(name,count); }
+        let second:i64 = checked_argument(ty,level+1,name,2);
+        if second < 0 { return second; }
+        let b:i64 = get(C_IR_LAST);
+        if !take(44) { return arity_error(name,count); }
+        let third:i64 = checked_argument(ty,level+1,name,3);
+        if third < 0 { return third; }
+        let c:i64 = get(C_IR_LAST);
+        let pair:i64 = sc_op(KG_PAIR,a,b,name);
+        var fused:i64 = KG_FMA64;
+        if ty == K_F32 { fused = KG_FMA32; }
+        result = sc_op(fused,c,pair,name);
+    } else if get(obj_meta(get(C_IR_FN))+SP_LAYOUT) == SC_PORTABLE {
+        result = sc_op(KG_MATH+op-SP_FSIN64,a,0,name);
+    } else { result = sm_series(op,a,name); }
+    if result < 0 { return result; }
+    if kind() == 44 { return arity_error(name,count); }
+    if !take(41) { return missing(); }
+    _ = put(C_IR_LAST,result);
+    return ty;
+}
+// Pair evaluation retains the first factor. Its other edge remains
+// live by construction. Do not round the product before adding.
+fn sv_fused(p:i64,op:i64,z:i64,x:i64)->i64 {
+    let pair:i64 = get(p+3);
+    let y:i64 = sv_get(get(pair+3));
+    return sf_fma(op == SP_FFMA32 || op == MD_WIDE+MD_FMA32,x,y,z);
+}

@@ -302,7 +302,7 @@ def core(a, smoke=False):
         test('restore machine', spec, 3, target=target)
         test('budget only', spec.replace('max_bytes:32','max_bytes:1'), target=target,
              error='S324', budget=('max_bytes',1))
-        test('exhaustion', spec.replace('0 15 result','0 65536 result'), target=target,
+        test('exhaustion', spec.replace('0 15 result','0 65536 work:4 proof:exhaustive result'), target=target,
              error='S324', budget=('spec_budget',65536))
         test('range starts narrower', spec.replace('0 15 result','0 14 result').replace('x0,15','x0,14'), 3, target=target)
         test('domain only', spec.replace('x0,15','x0,14'), target=target,

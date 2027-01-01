@@ -8,15 +8,24 @@
 // Release on the last scheduled reference in the ordinary register files.
 fn ka_file()->Region {
     let s:i64 = kg_state();
-    if get(s+KG_ROW) == 0 && get(get(s+KG_BASE)+2) == IR_I64 { return gpr_file(); }
+    if get(s+KG_ROW) == 0 && sc_word_type(get(get(s+KG_BASE)+2)) { return gpr_file(); }
     return xmm_file();
 }
 fn ka_row(r:i64)->i64 { return region_row(ka_file(),r); }
+// Six System V argument registers plus RAX, R10, R11. XMM0..2
+// belong to individual real operations. The other low XMM registers
+// can retain whole words, with one free slot to rotate through a swap.
+// The Microsoft adapter already saves and restores XMM6 and XMM7.
+fn ka_volatile()->i64 { return SYSV_I64_ARGS+3; }
+fn ka_retained_capacity()->i64 { return ka_volatile()+BUF_EAX-3-1; }
+fn ka_retained()->bool { return get(kg_state()+KG_EXTRA) > ka_volatile(); }
 fn ka_capacity()->i64 {
+    let extra:i64 = get(kg_state()+KG_EXTRA);
+    if extra != 0 { return extra; }
     if get(kg_state()+KG_ROW) != 0 { return BUF_EAX; }
-    // Four scalar inputs plus the result and the same two temporaries.
-    // Preserve the register choices and pressure limit for smaller leaves.
-    if ka_return_reg() == SC_AXES { return SC_AXES+3; }
+    // The scalar result follows the inputs, with two scratch registers.
+    let result:i64 = ka_return_reg();
+    if result > 0 { return result+3; }
     return K_LEAF_XMM;
 }
 fn ka_origin(r:i64,site:i64)->i64 {
@@ -31,7 +40,7 @@ fn ka_pressure(site:i64,limit:i64)->i64 {
     _ = put(C_ACTUAL_TYPE,limit+1);
     let s:i64 = kg_state();
     var form:i64 = 7;
-    if get(s+KG_ROW) == 0 && get(get(s+KG_BASE)+2) == IR_I64 { form = 8; }
+    if get(s+KG_ROW) == 0 && sc_word_type(get(get(s+KG_BASE)+2)) { form = 8; }
     _ = put(C_ERROR_FORM,form);
     var stage:i64 = 0;
     if get(s+KG_ROW) != 0 {
@@ -48,7 +57,7 @@ fn ka_pressure(site:i64,limit:i64)->i64 {
     }
     return fault(325,pos(site));
 }
-fn ka_hold(r:i64)->i64 { return put(ka_row(r),N_IR_INSTRUCTIONS+1); }
+fn ka_hold(r:i64)->i64 { return put(ka_row(r),KG_END+1); }
 fn ka_free(r:i64)->i64 { return put(ka_row(r),0); }
 fn ka_live()->i64 {
     var mask:i64 = 0;
@@ -61,7 +70,7 @@ fn ka_live()->i64 {
 }
 fn ka_take(site:i64)->i64 {
     let limit:i64 = ka_capacity();
-    let r:i64 = alloc_pick(ka_file(),(1 << limit)-1,LiveSpan(0,N_IR_INSTRUCTIONS+1,0,0));
+    let r:i64 = alloc_pick(ka_file(),(1 << limit)-1,LiveSpan(0,KG_END+1,0,0));
     if r < 0 { return ka_pressure(site,limit); }
     _ = ka_origin(r,site);
     return r;
@@ -81,6 +90,7 @@ fn assign_strict(id:i64,v:IRValue,input:i64)->i64 {
     let q:IRInst = ir_node(id);
     let t:i64 = ir_info(id).site;
     let limit:i64 = ka_capacity();
+    if q.op == KG_PAIR { return ir_assign(id,0); }
     var reg:i64 = input;
     if q.op == IR_ARG || q.op == IR_READ {
         if q.op == IR_ARG { reg = q.data; }
@@ -104,8 +114,8 @@ fn ka_emit(ir:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
     if dst < 0 || dst >= limit || src < 0 || src >= limit { return fault(501,0); }
     _ = ka_origin(dst,t);
     let row:i64 = get(kg_state()+KG_ROW);
-    if row == 0 && get(get(kg_state()+KG_BASE)+2) == 1 {
-        return sc_emit(ir,sc_register(dst),sc_register(src),imm,t);
+    if row == 0 && sc_word_type(get(get(kg_state()+KG_BASE)+2)) {
+        return sc_emit(ir,ka_physical(dst),ka_physical(src),imm,t);
     }
     var op:i64 = ir-IR_VECTOR;
     if ir == IR_MOVE { op = BUF_MOVE; }
@@ -127,7 +137,7 @@ fn ka_required(bytes:bool)->i64 {
     while i <= n {
         let id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
         let op:i64 = get(ir_addr(id));
-        if op == IR_ARG || op == IR_READ || (kg_uniform(id) && ka_last(id,N_IR_INSTRUCTIONS)) { body = body+1; }
+        if op == IR_ARG || op == IR_READ || (kg_uniform(id) && ka_last(id,KG_END)) { body = body+1; }
         i = i+1;
     }
     var peak:i64 = body;
@@ -137,13 +147,17 @@ fn ka_required(bytes:bool)->i64 {
     while i <= n {
         let p:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
         let q:IRInst = ir_node(p);
-        if q.op != IR_ARG && q.op != IR_READ {
+        if q.op != IR_ARG && q.op != IR_READ && q.op != KG_PAIR {
             var live:i64 = body;
             if kg_uniform(p) { live = setup; }
             if ka_donor(q,i,false) == 0 && live+1 > peak { peak = live+1; }
             live = live+1;
             if ka_last(q.left,i) { live = live-1; }
-            if q.left != q.right && ka_last(q.right,i) { live = live-1; }
+            if q.op == KG_FMA64 || q.op == KG_FMA32 {
+                let pair:IRInst = ir_node(q.right);
+                if q.left != pair.left && ka_last(pair.left,i) { live = live-1; }
+                if q.left != pair.right && pair.left != pair.right && ka_last(pair.right,i) { live = live-1; }
+            } else if q.left != q.right && ka_last(q.right,i) { live = live-1; }
             if kg_uniform(p) { setup = live; } else { body = live; }
         }
         i = i+1;
@@ -158,7 +172,7 @@ fn ka_fit(root:i64,bytes:bool)->bool {
     var choice:i64 = 0;
     var node:i64 = -1;
     let n:i64 = get(C_IR_COUNT);
-    while node < n {
+    while node < n && (node < 0 || kg_detailed(n)) {
         var flip:i64 = -1;
         if node >= 0 { flip = node+1; }
         if flip < 0 || (get(ir_addr(flip)+9) != 0 && get(ir_addr(flip)+2) != 0 && get(ir_addr(flip)+2) != get(ir_addr(flip)+1)) {
@@ -185,7 +199,7 @@ fn ka_plan(root:i64,bytes:bool)->i64 {
         var i:i64 = 1;
         while i <= get(s+KG_LENGTH) {
             let p:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
-            if kg_uniform(p) && ka_last(p,N_IR_INSTRUCTIONS) && ir_info(p).uses == 1 && ir_known(p).known != 0 {
+            if kg_uniform(p) && ka_last(p,KG_END) && ir_info(p).uses == 1 && ir_known(p).known != 0 {
                 var price:i64 = 3;
                 if get(ir_addr(p)) == IR_ZERO || get(ir_addr(p)) == IR_ONES { price = 1; }
                 if price < cost {
@@ -207,12 +221,94 @@ fn ka_plan(root:i64,bytes:bool)->i64 {
     }
     return 0;
 }
+// The scan assigns virtual locations. During issue, the expired weight
+// and home columns hold physical locations and last-use positions.
+// Keep the return location fixed at RAX. A word in XMM is read only
+// after a defining MOVQ, even when its input occurs late in the walk.
+fn ka_physical(slot:i64)->i64 {
+    if ka_retained() { return sc_register(get(ka_row(slot)+1)); }
+    return sc_register(slot);
+}
+fn ka_locations(base:i64)->i64 {
+    let count:i64 = ka_capacity();
+    var i:i64 = 0;
+    while i <= count {
+        let p:i64 = ka_row(i);
+        var place:i64 = i;
+        if i >= ka_volatile() { place = IR_XMM+3+i-ka_volatile(); }
+        _ = put(p+1,place);
+        var last:i64 = 0;
+        if get(base+1) <= SYSV_I64_ARGS {
+            if i < get(base+1) { last = get(ir_value(i+1)+IR_VALUE_LAST); }
+        } else if i < SYSV_I64_ARGS {
+            var arg:i64 = 1;
+            while arg <= get(base+1) {
+                let incoming:IRInst = ir_node(arg);
+                if incoming.op == IR_ARG && incoming.data == i {
+                    last = get(ir_value(arg)+IR_VALUE_LAST);
+                    arg = get(base+1);
+                }
+                arg = arg+1;
+            }
+        }
+        _ = put(p+2,last);
+        i = i+1;
+    }
+    return 0;
+}
+fn ka_rotate(slot:i64,required:i64,time:i64)->i64 {
+    let count:i64 = ka_capacity();
+    let cell:i64 = ka_row(slot);
+    let old:i64 = get(cell+1);
+    if old < IR_XMM { return 0; }
+    var victim:i64 = 0;
+    var until:i64 = -1;
+    var i:i64 = 0;
+    while i < count && (victim == 0 || until >= time) {
+        let p:i64 = ka_row(i);
+        if get(p+1) < IR_XMM && (required & (1 << i)) == 0 && i != ka_return_reg() {
+            let last:i64 = get(p+2);
+            if last < time || last > until {
+                victim = p;
+                until = last;
+            }
+        }
+        i = i+1;
+    }
+    if victim == 0 { return fault(501,0); }
+    let spare:i64 = ka_row(count)+1;
+    let reg:i64 = sc_register(get(victim+1));
+    if until >= time { _ = sc_real_move(110,get(spare)-IR_XMM,reg,K_F64); }
+    if get(cell+2) >= time { _ = sc_real_move(126,old-IR_XMM,reg,K_F64); }
+    _ = put(cell+1,get(victim+1));
+    _ = put(victim+1,get(spare));
+    return put(spare,old);
+}
+fn ka_prepare(id:i64,time:i64)->i64 {
+    let q:IRInst = ir_node(id);
+    if q.op == IR_ARG || q.op == KG_PAIR { return 0; }
+    var required:i64 = 1 << ir_place(id);
+    if q.left != 0 { required = required | (1 << ir_place(q.left)); }
+    if q.op == KG_FMA64 || q.op == KG_FMA32 {
+        let pair:IRInst = ir_node(q.right);
+        required = required | (1 << ir_place(pair.left)) | (1 << ir_place(pair.right));
+    } else if q.right != 0 { required = required | (1 << ir_place(q.right)); }
+    var i:i64 = 0;
+    while (required >>> i) != 0 {
+        if (required & (1 << i)) != 0 {
+            let moved:i64 = ka_rotate(i,required,time);
+            if moved < 0 { return moved; }
+        }
+        i = i+1;
+    }
+    return put(ka_row(ir_place(id))+2,get(ir_value(id)+IR_VALUE_LAST));
+}
 fn ka_operation(p:i64)->i64 {
     let q:IRInst = ir_node(p);
     let op:i64 = q.op;
     let t:i64 = ir_info(p).site;
     let dst:i64 = ir_place(p);
-    if op == IR_ARG || op == IR_READ { return 0; }
+    if op == IR_ARG || op == IR_READ || op == KG_PAIR { return 0; }
     if q.left == 0 {
         var setup:i64 = op;
         if op == IR_ZERO { setup = IR_VECTOR+BUF_PXOR; }
@@ -225,6 +321,14 @@ fn ka_operation(p:i64)->i64 {
         let width:i64 = get(kg_state()+KG_WIDTH);
         if x < 0 || (width != 0 && width != 16) { return x; }
         return ka_emit(IR_VECTOR+BUF_PSHUFHW,dst,dst,q.data,t);
+    }
+    if op == KG_FMA64 || op == KG_FMA32 {
+        let pair:IRInst = ir_node(q.right);
+        if dst != left {
+            let moved:i64 = ka_emit(IR_MOVE,dst,left,0,t);
+            if moved < 0 { return moved; }
+        }
+        return sc_fma_emit(op,ka_physical(dst),ka_physical(ir_place(pair.left)),ka_physical(ir_place(pair.right)));
     }
     var right:i64 = left;
     if q.right != 0 { right = ir_place(q.right); }
@@ -249,6 +353,10 @@ fn ka_issue(uniform:bool,n:i64)->i64 {
     while i <= n {
         let id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
         if kg_uniform(id) == uniform {
+            if ka_retained() {
+                x = ka_prepare(id,i);
+                if x < 0 { return x; }
+            }
             x = ka_operation(id);
             if x < 0 { return x; }
         }
@@ -257,15 +365,16 @@ fn ka_issue(uniform:bool,n:i64)->i64 {
     // Only constants, retained halves and the final result cross a phase.
     i = 0;
     while i < ka_capacity() {
-        if get(ka_row(i)) <= N_IR_INSTRUCTIONS { x = ka_free(i); }
+        if get(ka_row(i)) <= KG_END { x = ka_free(i); }
         i = i+1;
     }
     return 0;
 }
 fn ka_return_reg()->i64 {
     let base:i64 = get(kg_state()+KG_BASE);
-    if get(base+2) != IR_I64 { return 0; }
-    if get(base+1) == SC_AXES { return SC_AXES; }
+    if !sc_word_type(get(base+2)) { return 0; }
+    if get(base+1) > SYSV_I64_ARGS { return SYSV_I64_ARGS; }
+    if get(base+1) > 3 { return get(base+1); }
     return 3;
 }
 fn ka_leaf(base:i64)->i64 {
@@ -276,7 +385,7 @@ fn ka_leaf(base:i64)->i64 {
 // Compare complete placements before emitting a single instruction.
 fn ka_place_leaf(base:i64,result:i64,inputs:bool,required:bool)->i64 {
     _ = kg_mark(result,inputs);
-    if !ka_fit(result,false) && !required { return N_IR_INSTRUCTIONS; }
+    if !ka_fit(result,false) && !required { return KG_END; }
     return ka_scan_leaf(base,result);
 }
 fn ka_scan_leaf(base:i64,result:i64)->i64 {
@@ -285,9 +394,10 @@ fn ka_scan_leaf(base:i64,result:i64)->i64 {
     // whose first use appears late in the schedule.
     var arg:i64 = 0;
     while arg < get(base+1) {
-        if get(ir_addr(arg+1)+9) > 0 {
-            x = ka_hold(arg);
-            x = ka_origin(arg,get(ir_addr(arg+1)+7));
+        let input:IRInst = ir_node(arg+1);
+        if input.op == IR_ARG && get(ir_addr(arg+1)+9) > 0 {
+            x = ka_hold(input.data);
+            x = ka_origin(input.data,get(ir_addr(arg+1)+7));
         }
         arg = arg+1;
     }
@@ -317,7 +427,8 @@ fn ka_cheap_input(id:i64,pressure:bool)->bool {
 // cost trial repeats one three-byte operation on immutable inputs. Under
 // pressure, small literals can be materialized without a new proof node.
 fn ka_repeat_edge(pressure:bool)->i64 {
-    if get(C_IR_COUNT) >= K_REGION_VALUES { return 0; }
+    let deep:bool = pressure && ka_retained();
+    if get(C_IR_COUNT) >= K_REGION_VALUES && !deep { return 0; }
     let n:i64 = get(kg_state()+KG_LENGTH);
     var i:i64 = 1;
     var span:i64 = 0;
@@ -329,13 +440,18 @@ fn ka_repeat_edge(pressure:bool)->i64 {
         let literal:bool = pressure && ka_small_literal(q);
         let simple:bool = (q.op == IR_ADD || q.op == IR_SUB || q.op == IR_AND || q.op == IR_OR || q.op == IR_XOR) &&
                           ka_cheap_input(q.left,pressure) && ka_cheap_input(q.right,pressure);
-        if (literal || simple) && uses >= 2 && (pressure || uses == 2) {
+        // As a last resort any pure definition can be split. Inputs
+        // arrive only once. Descendants still shared by two recipes
+        // are reconsidered against the next complete liveness scan.
+        if (literal || simple || (deep && q.op != IR_ARG)) && uses >= 2 && (pressure || uses == 2) {
             let last:i64 = ir_info(id).last;
             let user:i64 = ir_addr(get(ir_batch(last)+IR_BATCH_HEAD));
             var width:i64 = last-i;
             // A literal has no inputs whose lifetimes can be extended.
             if literal { width = width+n; }
-            if width > span && get(user+1) != get(user+2) {
+            // FMA also keeps indirect pair inputs live. Its own operand
+            // slots are not valid replacement sites for either factor.
+            if width > span && get(user+1) != get(user+2) && (get(user+1) == id || get(user+2) == id) {
                 span = width;
                 edge = user+1;
                 if get(edge) != id { edge = user+2; }
@@ -351,7 +467,9 @@ fn ka_recover_scalar(root:i64)->i64 {
     let n:i64 = get(C_IR_COUNT);
     var edge:i64 = ka_repeat_edge(true);
     if edge == 0 { return 0; }
-    while edge != 0 {
+    var work:i64 = sc_expansion_limit();
+    while edge != 0 && get(C_IR_COUNT) <= work {
+        work = work-get(C_IR_COUNT);
         let old:i64 = get(edge);
         let fresh:i64 = kg_value(ir_node(old),ir_info(old).site);
         if fresh < 0 { return fresh; }
@@ -389,14 +507,22 @@ fn ka_over_budget(copies:i64)->bool {
     if get(row+OBJ_MASK) == CONTRACT_SPEC_ONLY { return false; }
     var bytes:i64 = 1+3*copies;
     var ops:i64 = 1+copies;
+    let base:i64 = get(kg_state()+KG_BASE);
+    var moves:i64 = sc_floats(base,get(base+1));
+    if real_type(get(base+2)) { moves = moves+1; }
+    bytes = bytes+5*moves;
+    ops = ops+moves;
     var i:i64 = get(kg_state()+KG_LENGTH);
     while i > 0 {
         let q:IRInst = ir_node(get(ir_batch(i)+IR_BATCH_HEAD));
         if q.op != IR_ARG {
             bytes = bytes+3;
             ops = ops+1;
-            if q.op == IR_MUL { bytes = bytes+1; }
+            if q.op == IR_MUL || lane_shift(q.op) { bytes = bytes+1; }
             if ir_extreme(q.op) { bytes = bytes+4; ops = ops+1; }
+            // Placement trial only. A transfer can require a REX prefix.
+            // Final resource accounting always uses decoded instructions.
+            if kg_real_op(q.op) { bytes = bytes+16; ops = ops+3; }
             if q.op == IR_CONST {
                 bytes = bytes+4;
                 if !x64_wide(q.data) { bytes = bytes+3; }
@@ -434,7 +560,7 @@ fn ka_refine_scalar(base:i64,result:i64,copies:i64)->i64 {
         if fresh < 0 { return fresh; }
         _ = put(edge,fresh);
         _ = kg_reorder(result,flip);
-        var cost:i64 = N_IR_INSTRUCTIONS;
+        var cost:i64 = KG_END;
         if ka_required(false) <= peak {
             cost = ka_scan_leaf(base,result);
             // Charge the extra instruction. Keep the same ordered operands
@@ -453,20 +579,232 @@ fn ka_refine_scalar(base:i64,result:i64,copies:i64)->i64 {
     _ = ka_fit(result,false);
     return ka_scan_leaf(base,result);
 }
+// Last resort for a scalar DAG. Unlike register masks, spill homes are
+// indexed by the SSA definition. A dry run computes the exact high water
+// mark, so a failed placement never leaves a partly emitted prologue.
+// Row 0 holds the free list and the number of allocated slots. Other
+// rows independently map values to slots and free slots to successors.
+const OBJ_SC_FRAME = 24;
+const OBJ_SC_PROLOG = 7;
+const K_PAGE_KA_SPILL = 164;
+fn ka_home(i:i64)->i64 {
+    return paged_row(Region(0,0,2),i,K_PAGE_KA_SPILL);
+}
+fn ka_rebuildable(op:i64)->bool {
+    return op == IR_CONST || op == KG_STACK_WORD || op == KG_STACK_SINGLE ||
+           op == KG_XMM_WORD || op == KG_XMM_SINGLE;
+}
+fn ka_unhome(id:i64,time:i64)->i64 {
+    if id == 0 || !ka_last(id,time) { return 0; }
+    let p:i64 = ka_home(id);
+    let slot:i64 = get(p);
+    if slot == 0 { return 0; }
+    _ = put(ka_home(slot)+1,get(ka_home(0)));
+    _ = put(ka_home(0),slot);
+    return put(p,0);
+}
+fn ka_save_word(id:i64,reg:i64,write:bool)->i64 {
+    if get(ka_home(id)) != 0 || ka_rebuildable(get(ir_addr(id))) { return 0; }
+    let pool:i64 = ka_home(0);
+    var slot:i64 = get(pool);
+    if slot == 0 {
+        slot = get(pool+1)+1;
+        if !x64_wide(slot*8) { return fail_at(410,ir_info(id).site); }
+        _ = put(pool+1,slot);
+    } else { _ = put(pool,get(ka_home(slot)+1)); }
+    _ = put(ka_home(id),slot);
+    if write { _ = x64_displaced(KEY_st,sc_register(reg),4,(slot-1)*8,2); }
+    return 0;
+}
+// Protect every operand of this instruction, including a deferred FMA
+// pair. Discard expired or rematerializable values before saving a live
+// word. The fallback tie-breaker is the most distant end of a live range.
+fn ka_fetch(id:i64,time:i64,mask:i64,define:bool,write:bool)->i64 {
+    if !define && ir_place(id) >= 0 { return ir_place(id); }
+    var best:i64 = -1;
+    var score:i64 = -1;
+    var r:i64 = 0;
+    while r < ka_volatile() {
+        if (mask & (1 << r)) == 0 {
+            let old:i64 = get(ka_row(r));
+            if old == 0 || get(ir_value(old)+IR_VALUE_LAST) < time {
+                best = r;
+                r = ka_volatile();
+            } else {
+                var rank:i64 = get(ir_value(old)+IR_VALUE_LAST);
+                if ka_rebuildable(get(ir_addr(old))) || get(ka_home(old)) != 0 { rank = KG_END; }
+                if rank > score { best = r; score = rank; }
+            }
+        }
+        r = r+1;
+    }
+    if best < 0 { return fault(501,0); }
+    let place:i64 = ka_row(best);
+    let old:i64 = get(place);
+    if old != 0 {
+        if get(ir_value(old)+IR_VALUE_LAST) >= time {
+            let saved:i64 = ka_save_word(old,best,write);
+            if saved < 0 { return saved; }
+        }
+        _ = ir_assign(old,-1);
+    }
+    _ = put(place,id);
+    _ = ir_assign(id,best);
+    if !define {
+        let slot:i64 = get(ka_home(id));
+        if slot == 0 {
+            if !ka_rebuildable(get(ir_addr(id))) { return fault(501,0); }
+            if write {
+                let material:i64 = ka_operation(id);
+                if material < 0 { return material; }
+            }
+        } else if write { _ = x64_displaced(KEY_ld,sc_register(best),4,(slot-1)*8,2); }
+    }
+    return best;
+}
+fn ka_spill_pass(root:i64,write:bool)->i64 {
+    let n:i64 = get(C_IR_COUNT);
+    _ = alloc_clear(ka_file());
+    _ = put(ka_home(0),0);
+    _ = put(ka_home(0)+1,0);
+    var i:i64 = 1;
+    while i <= n {
+        _ = put(ka_home(i),0);
+        _ = ir_assign(i,-1);
+        let ins:IRInst = ir_node(i);
+        if ins.op == IR_ARG && get(ir_value(i)+IR_VALUE_LAST) > 0 {
+            _ = ir_assign(i,ins.data);
+            _ = put(ka_row(ins.data),i);
+        }
+        i = i+1;
+    }
+    i = 1;
+    while i <= get(kg_state()+KG_LENGTH) {
+        let id:i64 = get(ir_batch(i)+IR_BATCH_HEAD);
+        let q:IRInst = ir_node(id);
+        if q.op != IR_ARG && q.op != KG_PAIR {
+            var b:i64 = q.right;
+            var c:i64 = 0;
+            if q.op == KG_FMA64 || q.op == KG_FMA32 {
+                let pair:IRInst = ir_node(q.right);
+                b = pair.left;
+                c = pair.right;
+            }
+            var mask:i64 = 0;
+            var j:i64 = 0;
+            while j < 3 {
+                var operand:i64 = q.left;
+                if j == 1 { operand = b; }
+                if j == 2 { operand = c; }
+                if operand != 0 {
+                    let reg:i64 = ka_fetch(operand,i,mask,false,write);
+                    if reg < 0 { return reg; }
+                    mask = mask | (1 << reg);
+                }
+                j = j+1;
+            }
+            let donor:i64 = ka_donor(q,i,false);
+            var dest:i64 = 0;
+            if donor != 0 {
+                dest = ir_place(donor);
+                _ = ir_assign(id,dest);
+                _ = put(ka_row(dest),id);
+            } else {
+                dest = ka_fetch(id,i,mask,true,write);
+                if dest < 0 { return dest; }
+            }
+            if write {
+                let status:i64 = ka_operation(id);
+                if status < 0 { return status; }
+            }
+            _ = ka_unhome(q.left,i);
+            _ = ka_unhome(b,i);
+            _ = ka_unhome(c,i);
+        }
+        i = i+1;
+    }
+    if ir_place(root) < 0 { return fault(501,0); }
+    if write && ir_place(root) != ka_return_reg() {
+        let moved:i64 = ka_emit(IR_MOVE,ka_return_reg(),ir_place(root),0,get(kg_state()+KG_RETURN));
+        if moved < 0 { return moved; }
+    }
+    return get(ka_home(0)+1)*8;
+}
+fn ka_stack_leaf(root:i64,row:i64)->i64 {
+    _ = put(kg_state()+KG_EXTRA,ka_volatile());
+    _ = kg_mark(root,false);
+    let bytes:i64 = ka_spill_pass(root,false);
+    if bytes < 0 { return bytes; }
+    if bytes > 0 {
+        // Probe each complete page without touching the caller's return
+        // address. The independent decoders require the identical coverage.
+        var page:i64 = SC_STACK_PAGE;
+        while page <= bytes {
+            _ = x64_byte(246);
+            _ = x64_mod(2,0,4);
+            _ = x64_byte(36);
+            _ = x64_le(-page,4);
+            _ = x64_byte(0);
+            page = page+SC_STACK_PAGE;
+        }
+        _ = x64_rr(129,4,5);
+        _ = x64_le(bytes,4);
+        _ = put(row+OBJ_SC_FRAME,bytes);
+        _ = put(row+OBJ_SC_PROLOG,obj_at()-get(row+OBJ_START));
+    }
+    let done:i64 = ka_spill_pass(root,true);
+    if done < 0 { return done; }
+    if done != bytes { return fault(501,0); }
+    return 0;
+}
 fn ka_schedule_leaf(base:i64,result:i64)->i64 {
     if result < 0 { return result; }
-    let scalar:bool = get(base+2) == IR_I64;
+    let scalar:bool = sc_word_type(get(base+2));
     let first:i64 = ka_place_leaf(base,result,false,!scalar);
     if first < 0 { return first; }
+    if scalar && first == KG_END && !kg_detailed(get(C_IR_COUNT)) {
+        // With fixed ranks both tie-breaks yield the same two traversals.
+        // Splitting one recipe can remove its original live range. Other
+        // definitions still cross their original cuts. Discount a possible
+        // scratch destination and allow a saved range for every split the
+        // work budget can fund. Explicit machine contracts keep all trials.
+        let row:i64 = obj_meta(get(C_ACTIVE_FN));
+        if get(row+OBJ_MASK) == CONTRACT_SPEC_ONLY {
+            let cuts:i64 = sc_expansion_limit()/get(C_IR_COUNT);
+            if ka_required(false)-1 > ka_retained_capacity()+cuts {
+                return ka_stack_leaf(result,row);
+            }
+        }
+    }
     if scalar && first != 0 {
         let second:i64 = ka_place_leaf(base,result,true,false);
         if second < 0 { return second; }
         var copies:i64 = first;
         if second < first { copies = second; }
         var recovered:i64 = 0;
-        if copies == N_IR_INSTRUCTIONS {
+        if copies == KG_END {
             recovered = ka_recover_scalar(result);
             if recovered < 0 { return recovered; }
+            if recovered == 0 {
+                _ = put(kg_state()+KG_EXTRA,ka_volatile());
+                _ = kg_mark(result,false);
+                if ka_fit(result,false) { recovered = 1; }
+                else {
+                    _ = put(kg_state()+KG_EXTRA,ka_retained_capacity());
+                    if ka_fit(result,false) { recovered = 1; }
+                    else {
+                        recovered = ka_recover_scalar(result);
+                        if recovered < 0 { return recovered; }
+                    }
+                }
+            }
+        }
+        if recovered == 0 && copies == KG_END {
+            let row:i64 = obj_meta(get(C_ACTIVE_FN));
+            if get(row+OBJ_MASK) == CONTRACT_SPEC_ONLY ||
+               ((get(row+OBJ_DECL_EFFECTS) & 4) != 0 && get(row+OBJ_DECL_STACK) > 0) {
+                return ka_stack_leaf(result,row);
+            }
         }
         if recovered != 0 {
             let fit:i64 = ka_scan_leaf(base,result);
@@ -476,12 +814,13 @@ fn ka_schedule_leaf(base:i64,result:i64)->i64 {
                 let restore:i64 = ka_place_leaf(base,result,false,true);
                 if restore < 0 { return restore; }
             }
-            if copies >= 2 && copies != N_IR_INSTRUCTIONS && ka_over_budget(copies) {
+            if copies >= 2 && copies != KG_END && ka_over_budget(copies) {
                 let refined:i64 = ka_refine_scalar(base,result,copies);
                 if refined < 0 { return refined; }
             }
         }
     }
+    if ka_retained() { _ = ka_locations(base); }
     let status:i64 = ka_issue(false,get(kg_state()+KG_LENGTH));
     if status < 0 { return status; }
     let out:i64 = ir_place(result);

@@ -204,9 +204,9 @@ def suite(compiler, work):
             let x=make(3);let y=make(3);let p=Pair(x,y);sum=sum+p.a[0]+p.b[0];
         }
         let z=make(17);assert(z[0]==17);return sum;'''))
-    trial('max_fields', 'struct Wide{'+','.join('v%d:vec[i64]'%i for i in range(16))+'}'+vec+
-          'fn wide()->Wide{return Wide('+','.join('make(%d)'%i for i in range(16))+');}'+
-          program('var w=wide();let q=wide();w.v15[0]=41;assert(q.v15[0]==15);return w.v15[0]+q.v1[0];'))
+    trial('paged_fields', 'struct Wide{'+','.join('v%d:vec[i64]'%i for i in range(33))+'}'+vec+
+          'fn wide()->Wide{return Wide('+','.join('make(%d)'%i for i in range(33))+');}'+
+          program('var w=wide();let q=wide();w.v32[0]=41;assert(q.v32[0]==32);return w.v32[0]+q.v1[0];'))
     trial('wide_locals', vec + program(''.join('let x%d=make(%d);'%(i,i) for i in range(50))+
           'assert(x49[0]==49);return x1[0]+x41[0];'))
     trial('outer_member_writes', bag + '''
@@ -385,7 +385,7 @@ def suite(compiler, work):
     trial('bad_key_type', 'struct T{m:map[bool,i64]}'+empty, error='S336')
     trial('bad_entry_result', 'fn main()->vec[i64]{vec x:i64;return x;}', error='S308')
     trial('incomplete_paths', 'fn f(x:bool)->vec[i64]{vec v:i64;if x{return v;}}'+empty, error='S309')
-    trial('frame_budget', vec+program(''.join('let x%d=make(1);'%i for i in range(800))+'return 0;'), error='S410')
+    trial('frame_budget', vec+program(''.join('let x%d=make(1);'%i for i in range(800))+'return vec_len(x0)+vec_len(x799);'), output='2')
     return cases
 
 

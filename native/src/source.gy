@@ -18,7 +18,11 @@ fn source_bytes()->i64 {
     return low;
 }
 
-fn file_cell(index: i64) -> i64 { return region_row(Region(A_UNITS,N_UNITS,W_UNITS),index - 1); }
+// The manifest reader, joined sources and incremental keys share the same
+// one-based rows. Host assembly checks that the final row can be addressed.
+fn file_cell(index:i64)->i64 {
+    return paged_row(Region(A_UNITS,N_UNITS,W_UNITS),index-1,K_PAGE_UNITS);
+}
 fn source_index(offset: i64) -> i64 {
     var high:i64 = get(C_UNIT_COUNT);
     if high < 2 { return high; }
@@ -315,17 +319,26 @@ fn priority(op: i64) -> i64 {
     return 0;
 }
 
+// The widest row bounds the common continuation. bootstrap/arena.py
+// checks that every per-function table covers the same ID domain.
+fn function_fits(id:i64)->bool {
+    return id >= 0 && (id < N_FUNCTIONS || id-N_FUNCTIONS < (1 << 37)/W_IR_INLINE);
+}
 fn signature(id: i64) -> i64 {
-    if id < 0 || id >= N_FUNCTIONS { return -K_INVALID_ROW; }
-    return A_FUNCTIONS + id * W_FUNCTIONS;
+    if id < 0 { return -K_INVALID_ROW; }
+    if id < N_FUNCTIONS { return A_FUNCTIONS + id * W_FUNCTIONS; }
+    return paged_row(Region(A_FUNCTIONS,N_FUNCTIONS,W_FUNCTIONS),id,K_PAGE_MODULE_FUNCTIONS);
 }
 fn formal(base:i64, index:i64)->i64 {
     if index < 4 { return base + 4 + 2 * index; }
     return paged_row(Region(A_FORMALS,N_FORMALS,W_FORMALS),get(base)/2+index,K_PAGE_FORMALS);
 }
 fn binding(slot: i64) -> i64 {
-    if slot < 0 || slot >= N_LOCAL_BINDINGS { return -K_INVALID_ROW; }
-    return A_LOCAL_BINDINGS + slot * W_LOCAL_BINDINGS;
+    if slot < 0 { return -K_INVALID_ROW; }
+    if slot < N_LOCAL_BINDINGS { return A_LOCAL_BINDINGS + slot * W_LOCAL_BINDINGS; }
+    // Both ordinary homes and scalar captures may outgrow the inline
+    // table. Their runtime storage is checked separately from these rows.
+    return paged_row(Region(A_LOCAL_BINDINGS,N_LOCAL_BINDINGS,W_LOCAL_BINDINGS),slot,K_PAGE_SC_BINDINGS);
 }
 fn hash_identifier(name:i64,seed:i64,size:i64)->i64 {
     let cell:i64 = spelling_cell(name);
@@ -497,8 +510,8 @@ fn finish_constant(keyword:i64,name:i64,ty:i64,value:i64)->i64 {
 // home. Retired homes reuse that field for a negative type and link the
 // fourth field to earlier retired names visible for spelling diagnostics.
 // The final reference has the declaration spelling. An extra mention of that
-// spelling can only extend a lifetime. A full probe falls back to the
-// binding stack for lookup and pins the home for the rest of the scope.
+// spelling can only extend a lifetime. Probe the entire index if needed,
+// so a collision cluster cannot divert later reads to the binding stack.
 fn local_name(name:i64)->i64 {
     if tk(name) != 1 { return 0; }
     return local_identifier(name);
@@ -506,10 +519,23 @@ fn local_name(name:i64)->i64 {
 fn local_identifier(name:i64)->i64 {
     let epoch:i64 = get(C_LOCAL_EPOCH);
     if epoch == 0 { return 0; }
-    var index:i64 = hash_identifier(name,0,N_LOCAL_NAMES);
+    var size:i64 = N_LOCAL_NAMES;
+    // Wide signatures can fill the inline index before any body names
+    // are visited. Scale by the current declaration and its body. Kernel
+    // expansion switches functions within one epoch, so it uses a
+    // module-wide width that remains stable across helper calls.
+    if get(C_END_TOKEN) > size {
+        var width:i64 = get(C_END_TOKEN);
+        if get(C_KERNEL_PASS) == 0 {
+            let base:i64 = signature(get(C_ACTIVE_FN));
+            width = get(base+1)*4 + get(base+23) - get(base+3);
+        }
+        if width > size { size = width; }
+    }
+    var index:i64 = hash_identifier(name,0,size);
     var probes:i64 = 0;
-    while probes < 16 {
-        let cell:i64 = region_row(Region(A_LOCAL_NAMES,N_LOCAL_NAMES,W_LOCAL_NAMES),index);
+    while probes < size {
+        let cell:i64 = paged_row(Region(A_LOCAL_NAMES,N_LOCAL_NAMES,W_LOCAL_NAMES),index,K_PAGE_SC_LOCAL_NAMES);
         if get(cell) != epoch {
             _ = put(cell,epoch);
             _ = put(cell+1,name);
@@ -517,7 +543,7 @@ fn local_identifier(name:i64)->i64 {
             return cell;
         }
         if same(name,get(cell+1)) { return cell; }
-        index = (index+1)%N_LOCAL_NAMES;
+        index = (index+1)%size;
         probes = probes+1;
     }
     return 0;
@@ -548,14 +574,20 @@ fn local_names(base:i64)->i64 {
     return 0;
 }
 fn find_local(name:i64)->i64 {
+    // The index points at the innermost binding. An expanded scalar
+    // helper may shadow its caller but must never see a caller's locals.
+    // Reject retired homes and slots reused by sibling scopes. The seed
+    // has no index, so it still reads its own bounded binding stack.
     let cell:i64 = local_name(name);
     var n:i64 = get(C_ACTIVE_LOCALS);
+    var floor:i64 = 0;
+    if get(C_KERNEL_PASS) != 0 && get(C_IR_MODE) == 1 { floor = get(C_SC_FLOOR); }
     if cell != 0 {
         let id:i64 = get(cell+2);
-        if id >= 0 && id < n && same(name,get(binding(id))) { return id; }
+        if id >= floor && id < n && same(name,get(binding(id))) { return id; }
         return -1;
     }
-    while n > 0 {
+    while n > floor {
         n = n-1;
         if same(name,get(binding(n))) { return n; }
     }
@@ -567,16 +599,95 @@ fn is_namespace(a:i64,b:i64)->bool {
     return same(a,b);
 }
 
-fn row(ty:i64)->i64 { return region_row(Region(A_STRUCTS,N_STRUCTS,W_STRUCTS),ty-K_NOMINAL_BASE); }
+// Type identity is an ordinal, independent of the storage page.
+// Negative results are never passed to the host as row addresses.
+fn row(ty:i64)->i64 {
+    return paged_row(Region(A_STRUCTS,N_STRUCTS,W_STRUCTS),ty-K_NOMINAL_BASE,K_PAGE_NOMINALS);
+}
 fn is_nominal(ty:i64)->bool { return ty >= K_NOMINAL_BASE && ty < K_NOMINAL_BASE + get(C_STRUCT_COUNT); }
 fn is_distinct(ty:i64)->bool { return is_nominal(ty) && get(row(ty)+1) == 0; }
-fn nominal(name:i64)->i64 {
-    var i:i64 = 0;
-    while i < get(C_STRUCT_COUNT) {
-        if same(name, get(row(K_NOMINAL_BASE + i))) { return K_NOMINAL_BASE + i; }
-        i = i + 1;
+
+fn record_count(ty:i64)->i64 { return ty & K_RECORD_ARRAY_MASK; }
+fn record_type(ty:i64)->i64 { return K_NOMINAL_BASE + ((ty-K_RECORD_ARRAY_TAG) >>> K_RECORD_ARRAY_SHIFT); }
+
+// Inspect and diagnostic printers use the same classifier as the type
+// checker. Item zero yields the span row. Item one yields the element
+// count or a negative value for a non-array. Zero span means a scalar.
+fn nominal_display(ty:i64,item:i64)->i64 {
+    var element:i64 = ty;
+    var count:i64 = -1;
+    if ty >= K_RECORD_ARRAY_TAG {
+        element = record_type(ty);
+        count = record_count(ty);
     }
-    return 0;
+    if !is_nominal(element) { return 0; }
+    if item == 0 { return row(element)+3; }
+    return count;
+}
+
+// Each declaration consumes more than three tokens. Slots store the
+// complete type ID. Compare the original spelling after every collision.
+fn nominal_slot(name:i64)->i64 {
+    let size:i64 = get(C_END_TOKEN)/3+1;
+    var index:i64 = hash_identifier(name,0,size);
+    var tries:i64 = 0;
+    while tries < size {
+        let cell:i64 = paged_row(Region(0,0,1),index,K_PAGE_TYPE_NAMES);
+        if cell < 0 { return cell; }
+        let ty:i64 = get(cell);
+        if ty == 0 || same(name,get(row(ty))) { return cell; }
+        index = (index+1)%size;
+        tries = tries+1;
+    }
+    return -K_INVALID_ROW;
+}
+fn nominal(name:i64)->i64 {
+    if get(C_STRUCT_COUNT) == 0 { return 0; }
+    let cell:i64 = nominal_slot(name);
+    if cell < 0 { return 0; }
+    return get(cell);
+}
+
+// Field triples are packed in declaration order. The last word in a
+// type row gives the origin of its continuation, independent of padding.
+fn inline_fields()->i64 { return (W_STRUCTS-9)/3; }
+fn nominal_field(base:i64,index:i64)->i64 {
+    if index < inline_fields() { return base+8+index*3; }
+    let tail:i64 = get(base+W_STRUCTS-1);
+    return paged_row(Region(0,0,3),tail+index-inline_fields(),K_PAGE_FIELDS);
+}
+
+// The lexical bound applies to all fields combined. A separate hash
+// key for storage slots catches a collision with an implicit offset.
+fn member_index(base:i64,key:i64,bank:i64)->i64 {
+    let size:i64 = get(C_END_TOKEN)/2+1;
+    // Unlike a fixed row stride, the declaration token advances with
+    // field count. Consecutive wide records have disjoint default slots
+    // before reduction, even when their member spellings are identical.
+    let origin:i64 = get(base);
+    var index:i64 = (origin+key)%size;
+    if bank == K_PAGE_FIELD_NAMES { index = hash_identifier(key,origin%size,size); }
+    var tries:i64 = 0;
+    while tries < size {
+        let cell:i64 = paged_row(Region(0,0,2),index,bank);
+        if cell < 0 { return cell; }
+        let owner:i64 = get(cell);
+        if owner == 0 { return cell; }
+        if owner == base {
+            let field:i64 = get(cell+1);
+            if bank == K_PAGE_FIELD_NAMES {
+                if same(key,get(field)) { return cell; }
+            } else { if key == get(field+2) { return cell; } }
+        }
+        index = (index+1)%size;
+        tries = tries+1;
+    }
+    return -K_INVALID_ROW;
+}
+
+fn type_order(index:i64,group:i64)->i64 {
+    let pair:i64 = paged_row(Region(0,0,2),index,K_PAGE_TYPE_ORDER);
+    return pair+group;
 }
 // Return log2 of the storage width for raw pointers, layout fields and
 // nominal integer bases. Bare unsigned spellings stay out of type_name.
@@ -601,7 +712,7 @@ fn layout_round(n:i64,align:i64)->i64 {
 fn occupy(base:i64, count:i64, name:i64, offset:i64, width:i64, site:i64)->i64 {
     var slot:i64 = offset;
     if width == 0 {
-        if offset > 120 || offset % 8 != 0 { return syntax_detail(330,site,638); }
+        if offset < 0 || offset % 8 != 0 || offset/8 >= frame_reach()-1 { return syntax_detail(330,site,638); }
         slot = offset/8;
     } else {
         // Layout fields are monotone. Explicit holes are fine, but never
@@ -610,13 +721,19 @@ fn occupy(base:i64, count:i64, name:i64, offset:i64, width:i64, site:i64)->i64 {
         if offset < get(base+2) { return syntax_detail(330,site,627); }
         if offset % width != 0 { return syntax_detail(330,site,622); }
     }
-    var i:i64 = 0;
-    while i < count {
-        let prev:i64 = base + 8 + i * 3;
-        if same(name, get(prev)) { return fail_at(328, name); }
-        if slot == get(prev + 2) { return syntax_detail(330,name,638); }
-        i = i + 1;
+    let names:i64 = member_index(base,name,K_PAGE_FIELD_NAMES);
+    let dest:i64 = nominal_field(base,count);
+    if names < 0 || dest < 0 { return fail_at(501,name); }
+    if get(names) != 0 { return fail_at(328,name); }
+    if width == 0 {
+        let offsets:i64 = member_index(base,slot,K_PAGE_FIELD_SLOTS);
+        if offsets < 0 { return fail_at(501,name); }
+        if get(offsets) != 0 { return syntax_detail(330,name,638); }
+        _ = put(offsets,base);
+        _ = put(offsets+1,dest);
     }
+    _ = put(names,base);
+    _ = put(names+1,dest);
     if width != 0 {
         _ = put(base+2,offset+width);
         if width > get(base+7) { _ = put(base+7,width); }
@@ -684,14 +801,15 @@ fn read_struct_field(base:i64,count:i64,memory:bool)->i64 {
     }
     let used:i64 = occupy(base,count,field,offset,width,at);
     if used < 0 { return used; }
-    let dest:i64 = base + 8 + count * 3;
+    let dest:i64 = nominal_field(base,count);
+    if count >= inline_fields() { _ = put(C_FIELD_ROWS,get(C_FIELD_ROWS)+1); }
     _ = put(dest,field);
     _ = put(dest+1,ty);
     _ = put(dest+2,used);
     return 0;
 }
 
-// All named types share one namespace, name span and bounded row table.
+// All named types share one namespace and paged declaration table.
 // Reserve in source order. A negative field count is an incomplete
 // declaration, never a distinct integer (zero) or a value record.
 fn open_nominal(name:i64)->i64 {
@@ -700,8 +818,10 @@ fn open_nominal(name:i64)->i64 {
         return fail_at(328, name);
     }
     let index:i64 = get(C_STRUCT_COUNT);
-    if index >= N_STRUCTS { return fail_at(328, name); }
     let base:i64 = row(K_NOMINAL_BASE + index);
+    let names:i64 = nominal_slot(name);
+    if base < 0 || names < 0 { return fail_at(501,name); }
+    _ = put(names,K_NOMINAL_BASE + index);
     _ = put(base, name);
     _ = put(base + 1,-1);
     _ = put(base + 2,0);
@@ -712,6 +832,11 @@ fn open_nominal(name:i64)->i64 {
     return base;
 }
 fn finish_nominal(keyword:i64,base:i64,count:i64)->i64 {
+    if count == 0 {
+        let index:i64 = get(C_DISTINCT_COUNT);
+        _ = put(type_order(index,1),base);
+        _ = put(C_DISTINCT_COUNT,index+1);
+    }
     _ = put(base + 1, count);
     _ = put(base + 5, here());
     _ = advance();
@@ -750,9 +875,9 @@ fn read_struct(base:i64)->i64 {
     }
     if !take(123) { return missing(); }
     if kind() == 125 { return fail_at(328, name); }
+    _ = put(base+W_STRUCTS-1,get(C_FIELD_ROWS));
     var count:i64 = 0;
     while kind() != 125 {
-        if count >= 16 { return fail_at(328, here()); }
         let status:i64 = read_struct_field(base,count,memory);
         if status < 0 { return status; }
         count = count + 1;

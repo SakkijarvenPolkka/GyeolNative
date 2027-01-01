@@ -706,7 +706,7 @@ fn emit_fill(site:i64)->i64 {
         _ = x64_rr(57,2,0);
         let keep:i64 = x64_branch(6);
         _ = move_word(2,0,true);
-        _ = fix(keep,pc());
+        _ = x64_patch(keep,pc());
         i = i+1;
     }
     _ = x64_rr(133,2,2);
@@ -717,7 +717,7 @@ fn emit_fill(site:i64)->i64 {
         i = i+1;
     }
     let advance:i64 = x64_branch(-1);
-    _ = fix(grow,pc());
+    _ = x64_patch(grow,pc());
     // At a growth boundary run one full iteration in source order.
     // The original service keeps the size checks, allocation and trap site.
     i = first;
@@ -729,12 +729,12 @@ fn emit_fill(site:i64)->i64 {
         i = i+1;
     }
     _ = x64_lit(2,1);
-    _ = fix(advance,pc());
+    _ = x64_patch(advance,pc());
     _ = move_word(0,local_place(counter),true);
     _ = integer_rr(IR_ADD,0,2);
     _ = move_word(local_place(counter),0,true);
-    _ = fix(x64_branch(-1),again);
-    _ = fix(done,pc());
+    _ = x64_patch(x64_branch(-1),again);
+    _ = x64_patch(done,pc());
     _ = put(C_TOKEN_CURSOR,get(plan+7));
     _ = ir_note(2,1);
     return 1;
@@ -791,10 +791,10 @@ fn emit_schedule(site:i64)->i64 {
     }
     let status:i64 = loop_body_code(header);
     if status < 0 { return status; }
-    if complete > 0 { _ = fix(complete,pc()); }
+    if complete > 0 { _ = x64_patch(complete,pc()); }
     _ = loop_homes(header,false);
     if header.vectors != 0 { _ = write_vectors(header); }
-    if skip != 0 { _ = fix(skip,pc()); }
+    if skip != 0 { _ = x64_patch(skip,pc()); }
     _ = put(C_TOKEN_CURSOR,header.resume);
     _ = ir_note(2,1);
     _ = ir_note(5,calls-actual);

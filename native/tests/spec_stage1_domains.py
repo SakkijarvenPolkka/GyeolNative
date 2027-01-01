@@ -1,7 +1,8 @@
 """Compare P37's lane syntax and scalar proof budgets at adjacent inputs.
 
 This test requires the reference CLI on the same host. It compares the complete
-response and proof bytes. Domain arithmetic below belongs to the test oracle.
+response and proof bytes for unchanged cases. Larger boxes now use automatic
+proof selection and deep lane formulas reach verification. Validate both sides.
 """
 import argparse
 import json
@@ -35,14 +36,16 @@ def specimens():
         ref = 'add(0,'*depth + 'c' + ')'*depth
         text = rgba.replace(rule, '@spec { layout: rgba8 rgb: ' + ref + ' alpha: a }')
         failure = dict(reason='spec_mismatch', c=1, a=0, actual=0, expected=1)
-        yield 'depth-' + str(depth), text, failure if depth == 12 else dict(token='0')
+        if depth > 12:
+            failure['legacy'] = dict(token='0')
+        yield 'depth-' + str(depth), text, failure
 
     for count in (65535, 65536, 65537):
         high = 2**63 - 1
         text = ('@spec { range0:%d %d result:x0 }' % (high + 1 - count, high) +
                 '\nfn probe(x:i64)->i64 {return x;}\n')
         expected = (dict(method='exhaustive', total=count, cases=count) if count <= 65536
-                    else dict(reason='spec_budget', actual=count, limit=65536))
+                    else dict(method='polynomial', total=count, cases=2, grid=[2]))
         yield 'width-' + str(count), text, expected
 
     # A distinct final value catches dropping the last case of the sweep.
@@ -53,7 +56,7 @@ def specimens():
     text = '@spec { ' + bounds + ' proof:poly result:x0 }\nfn cube(x:i64,y:i64,z:i64)->i64{return x;}\n'
     yield 'cube', text, dict(method='polynomial', total=2**192, cases=2, grid=[2, 1, 1])
     yield 'cube-no-poly', text.replace('proof:poly ', ''), dict(
-        reason='spec_budget', actual=2**63 - 1, limit=65536)
+        method='polynomial', total=2**192, cases=2, grid=[2, 1, 1])
 
 
 def validate(source, wanted, raw, proof):
@@ -88,7 +91,12 @@ def main(reference, candidate, out):
     rows = []
     tools = {'p37': reference, 'candidate': candidate}
     hashes = {k: digest(p.read_bytes()) for k, p in tools.items()}
+    # Generic formula diagnostics include the current scalar input list.
+    # Verify that each matches its own CLI and compare every other field.
+    messages = {k: json.loads(invoke([exe,'explain','S357'],root).stdout)['message']
+                for k, exe in tools.items()}
     for name, text, wanted in specimens():
+        legacy = wanted.pop('legacy', None)
         folder = out / name
         folder.mkdir()
         path = folder / 'case.gy'
@@ -105,19 +113,37 @@ def main(reference, candidate, out):
                     product = dest.read_bytes() if mode == 'proof' and dest.exists() else None
                     (folder / (label + '-' + target + '-' + mode + '.out')).write_bytes(p.stdout)
                     results[label] = p.returncode, p.stdout, product
-                    if label == 'p37':
-                        assert p.returncode == int('method' not in wanted)
-                        assert dest.exists() == (mode == 'proof' and not p.returncode)
-                        validate(source, wanted, p.stdout, product)
+                    automatic = (wanted.get('method') == 'polynomial' and 'proof:poly' not in text)
+                    expected = legacy if legacy and label == 'p37' else wanted
+                    if automatic and label == 'p37':
+                        expected = dict(reason='spec_budget', actual=min(2**63-1,wanted['total']), limit=65536)
+                    assert p.returncode == int('method' not in expected)
+                    assert dest.exists() == (mode == 'proof' and not p.returncode)
+                    validate(source, expected, p.stdout, product)
                 a, b = results.values()
+                diagnostic = False
+                if a != b and 'token' in wanted:
+                    normalized = []
+                    for label, (_, raw, _) in results.items():
+                        diag = json.loads(raw)
+                        message = diag.pop('message')
+                        assert message == messages[label]
+                        last = message.split('x0..x',1)[1].split()[0]
+                        assert last.isdigit() and 'x0..x'+last in diag['hint']
+                        diag['hint'] = diag['hint'].replace('x0..x'+last, 'x0..xN')
+                        normalized.append(diag)
+                    diagnostic = normalized[0] == normalized[1]
                 rows.append(dict(name=name, target=target, mode=mode, identical=a == b,
+                                 automatic=automatic, diagnostic=diagnostic, expanded=bool(legacy),
                                  status=[a[0], b[0]], response=[digest(a[1]), digest(b[1])],
                                  proof=[digest(r[2]) if r[2] is not None else None for r in (a, b)]))
     assert hashes == {k: digest(p.read_bytes()) for k, p in tools.items()}
-    failed = [r for r in rows if not r['identical']]
-    result = dict(compilers=hashes, host=host, comparisons=len(rows), differences=len(failed), rows=rows)
+    changed = [r for r in rows if not r['identical']]
+    failed = [r for r in changed if not r['automatic'] and not r['diagnostic'] and not r['expanded']]
+    result = dict(compilers=hashes, host=host, comparisons=len(rows), differences=len(changed),
+                  unexpected=len(failed), rows=rows)
     (out / 'report.json').write_bytes((json.dumps(result, indent=2) + '\n').encode())
-    print(json.dumps(dict(host=host, comparisons=len(rows), differences=len(failed))))
+    print(json.dumps(dict(host=host, comparisons=len(rows), differences=len(changed), unexpected=len(failed))))
     return int(bool(failed))
 
 

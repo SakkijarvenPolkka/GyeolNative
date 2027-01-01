@@ -95,10 +95,10 @@ fn query_function(id:i64)->i64 {
     _ = put(C_QUERY_TAIL,get(tail_info(id)+1));
     let metrics:i64 = ir_metrics(id);
     let peak:i64 = get(metrics+IR_VALIDATION_PEAK);
-    _ = put(C_QUERY_FRAME_LIMIT,K_FRAME_WORDS);
+    _ = put(C_QUERY_FRAME_LIMIT,frame_reach());
     _ = put(C_QUERY_PEAK,peak);
     _ = put(C_QUERY_STAGING,get(metrics+IR_ARGUMENT_STAGING));
-    _ = put(C_QUERY_REMAINING,K_FRAME_WORDS-peak);
+    _ = put(C_QUERY_REMAINING,frame_reach()-peak);
     var col:i64 = 0;
     while col < 8 {
         _ = put(C_QUERY_IR_COUNT+col,get(metrics+col));
@@ -117,34 +117,21 @@ fn query_function(id:i64)->i64 {
     return 0;
 }
 
-// Enumerate ordinary structs first, then distinct declarations. Preserve
-// source order and dense public indices within each list. The bounded
-// table stays in declaration order, including while reading fields.
+// Declaration passes saved each group in its original order. A query
+// does not need to rescan all preceding types for every field.
 fn query_nominal(index:i64)->i64 {
-    var wanted:i64 = index;
-    var group:i64 = 0;
-    while group < 2 {
-        var n:i64 = 0;
-        var public_index:i64 = 0;
-        while n < get(C_STRUCT_COUNT) {
-            let layout:i64 = row(K_NOMINAL_BASE+n);
-            if is_distinct(K_NOMINAL_BASE+n) == (group == 1) {
-                if wanted == 0 {
-                    _ = put(C_QUERY_PUBLIC_INDEX,public_index);
-                    return layout;
-                }
-                public_index = public_index+1;
-                wanted = wanted-1;
-            }
-            n = n+1;
-        }
-        group = group+1;
+    let records:i64 = get(C_STRUCT_COUNT)-get(C_DISTINCT_COUNT);
+    if index < records {
+        _ = put(C_QUERY_PUBLIC_INDEX,index);
+        return get(type_order(index,0));
     }
-    return -1;
+    _ = put(C_QUERY_PUBLIC_INDEX,index-records);
+    return get(type_order(index-records,1));
 }
 // 0 function, 1 parameter, 2 call, 3 named type, 4 field. IDs, argument
 // indices and endpoint offsets originate in the validated compiler.
 fn query_node(id:i64, mode:i64, item:i64)->i64 {
+    if mode == 8 { return nominal_display(id,item); }
     if get(C_QUERY_MODE) == 0 || id < 0 || item < 0 { return -1; }
     if mode == 5 { return select_symbol(); }
     if mode == 6 { return query_graph(get(C_QUERY_ROOT)); }
@@ -176,7 +163,7 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
             return 0;
         }
         if mode != 4 || item >= get(layout + 1) { return -1; }
-        let field:i64 = layout + 8 + item * 3;
+        let field:i64 = nominal_field(layout,item);
         _ = query_text(C_QUERY_ITEM_NAME,get(field),0);
         _ = put(C_QUERY_ITEM_TYPE,get(field + 1));
         _ = put(C_QUERY_OFFSET,get(field + 2) * scale);
@@ -195,10 +182,10 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
     }
     if mode != 2 || item <= 0 || item >= get(C_END_TOKEN) || tk(item) != 1 { return -1; }
     let link:i64 = get(auxiliary(item)) - 1;
-    if link < 0 || link % N_FUNCTIONS >= get(C_FUNCTION_COUNT) { return -1; }
-    _ = put(C_QUERY_EDGE,link / N_FUNCTIONS);
-    if link % N_FUNCTIONS < get(C_QUERY_FIRST) { return -1; }
-    _ = put(C_QUERY_TARGET,link % N_FUNCTIONS-get(C_QUERY_FIRST));
+    if link < 0 || link >= get(C_FUNCTION_COUNT) { return -1; }
+    _ = put(C_QUERY_EDGE,get(call_link(item)));
+    if link < get(C_QUERY_FIRST) { return -1; }
+    _ = put(C_QUERY_TARGET,link-get(C_QUERY_FIRST));
     _ = put(C_QUERY_CALL_START,local_offset(pos(item)));
     _ = put(C_QUERY_CALL_END,local_offset(token_end(item)));
     return 0;
@@ -259,14 +246,14 @@ fn reverse_calls(root:i64)->i64 {
     while id < count {
         var call_site:i64 = get(signature(id) + 16);
         while call_site != 0 {
-            let link:i64 = get(auxiliary(call_site)) - 1;
-            let dest:i64 = link % N_FUNCTIONS;
+            let dest:i64 = get(auxiliary(call_site)) - 1;
             if dest < 0 || dest >= count || tk(call_site + 1) != 40 { return -1; }
             let incoming:i64 = reverse_entry(dest);
-            _ = put(auxiliary(call_site + 1),get(incoming) * N_FUNCTIONS + id + 1);
+            _ = put(call_link(call_site + 1),get(incoming));
+            _ = put(auxiliary(call_site + 1),id+1);
             _ = put(incoming,call_site);
             if id == root { _ = put(incoming + 1, 1); }
-            call_site = link / N_FUNCTIONS;
+            call_site = get(call_link(call_site));
         }
         id = id + 1;
     }
@@ -285,8 +272,7 @@ fn query_graph(root:i64)->i64 {
         first = first + 1;
         var edge:i64 = get(reverse_entry(active));
         while edge != 0 {
-            let reverse:i64 = get(auxiliary(edge + 1)) - 1;
-            let caller:i64 = reverse % N_FUNCTIONS;
+            let caller:i64 = get(auxiliary(edge + 1)) - 1;
             let tag:i64 = reverse_entry(caller) + 2;
             if get(tag) == 0 {
                 if last >= count { return -1; }
@@ -295,7 +281,7 @@ fn query_graph(root:i64)->i64 {
                 _ = put(tag,2);
             }
             if active == root { _ = put(tag,1); }
-            edge = reverse / N_FUNCTIONS;
+            edge = get(call_link(edge+1));
         }
     }
     return 0;

@@ -149,7 +149,7 @@ def rejections(work, compiler, source, counts):
     examples = [
         (readonly, 'S304', assignment),
         (missing, 'S329', 'lenght'),
-        (source.replace('end:u8', 'end:u8,extra:u8'), 'S328', 'extra'),
+        (source.replace('end:u8', 'end:u8,extra:u8,extra:u8'), 'S328', 'extra'),
         (source.replace('@offset(127)', '@offset(31)'), 'S330', '31'),
     ]
     unit = work/'bad.gy'

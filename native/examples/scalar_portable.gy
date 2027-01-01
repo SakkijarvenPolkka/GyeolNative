@@ -1,0 +1,24 @@
+// Each binary64 argument ranges over all bit patterns. Evaluation uses
+// adaptive intervals and integer FMA even on an SSE2-only computer.
+@spec {
+    range0: -9223372036854775808 9223372036854775807
+    range1: -9223372036854775808 9223372036854775807
+    range2: -9223372036854775808 9223372036854775807
+    proof: portable
+    result: f64fma(f64sin(x0),f64cos(x1),f64log(x2))
+}
+fn combine(x:f64, y:f64, z:f64)->f64 {
+    return fma(sin(x),cos(y),log(z));
+}
+
+@spec {
+    range0: 0 4294967295
+    proof: portable
+    result: f32exp(x0)
+}
+fn growth(x:f32)->f32 { return exp(x); }
+
+fn main()->i64 {
+    print(f64_bits(combine(10.0,20.0,100.0)));
+    return f32_bits(growth(to_f32(-10)));
+}

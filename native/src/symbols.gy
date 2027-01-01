@@ -64,12 +64,18 @@ fn bind_local(name:i64,ty:i64,mutable:i64,reuse:bool)->i64 {
         let space:i64 = reserve_high(count+1-K_HOME_WORDS,name);
         if space < 0 { return space; }
     }
-    if count >= N_LOCAL_BINDINGS { return fail_at(410,name); }
     let base: i64 = binding(count);
+    if base < 0 { return fail_at(410,name); }
     _ = put(base, name);
     _ = put(base + 1, ty);
     _ = put(base + 2, mutable);
     let cell:i64 = local_name(name);
+    if ir_capture() {
+        // Scalar capture has no byte views. Reuse the view-lifetime fields
+        // as an undo log for the shared spelling index across nested calls.
+        _ = put(base+3,cell);
+        if cell != 0 { _ = put(base+4,get(cell+2)); }
+    }
     if cell != 0 { _ = put(cell+2,count); }
     _ = put(C_ACTIVE_LOCALS, count + 1);
     _ = ir_clear_local(count);
@@ -141,11 +147,12 @@ fn read_formals(base:i64,id:i64)->i64 {
 fn collect_body(id:i64,contract:i64,result_type:i64,name:i64)->i64 {
     if kind() == 61 { return syntax_help(201,here(),606); }
     if !take(123) { return missing(); }
-    if kernel_mode(here()) != 0 || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
+    let ieee:bool = real_type(result_type) && contract != 0;
+    if kernel_mode(here()) != 0 || ieee || (contract != 0 && result_type == 1 && tk(here()-2) == 309) {
         let registered:i64 = module_kernel(id);
         if registered < 0 { return registered; }
         let physical:i64 = get(signature(id)+2);
-        if physical >= 4 && physical != K_BYTE_STATUS {
+        if physical >= 4 && physical != K_BYTE_STATUS && !real_type(physical) {
             _ = put(C_HAS_FRAME_STORAGE, 1);
         }
     } else {
@@ -233,7 +240,7 @@ fn collect() -> i64 {
         if take(313) { tail_site = here(); }
         var contract: i64 = 0;
         if kind() == 64 {
-            if next >= N_FUNCTIONS { return fail_at(406,here()); }
+            if !function_fits(next) { return fail_at(406,here()); }
             contract = module_contract(next);
             if contract < 0 { return contract; }
         }
@@ -247,7 +254,7 @@ fn collect() -> i64 {
         if get(entry) != 0 { return fail_at(301, name); }
         var id: i64 = 0;
         if space != 0 || !keyword_at(pos(name), token_end(name), 11) {
-            if next >= N_FUNCTIONS { return fail_at(406, name); }
+            if !function_fits(next) { return fail_at(406, name); }
             id = next;
             next = next + 1;
         } else {
@@ -338,8 +345,12 @@ fn collect() -> i64 {
     return 0;
 }
 
-// Only call-name tokens have edges. Each auxiliary cell holds one
-// one-based callee plus a link to the preceding call in the same body.
+// Keep function IDs and token links in separate words. Their product
+// could overflow even when both fit the compiler's sparse address space.
+// Forward edges own the call name and reverse edges the opening parenthesis.
+fn call_link(site:i64)->i64 {
+    return paged_row(Region(0,0,1),site,K_PAGE_MODULE_CALL_LINKS);
+}
 // Recording an already validated site is idempotent across layout retries.
 fn record_call(target:i64, name:i64)->i64 {
     // The first layout is conservative. Later walks know the transitive
@@ -349,7 +360,8 @@ fn record_call(target:i64, name:i64)->i64 {
     let at:i64 = auxiliary(name);
     if get(at) != 0 { return 0; }
     let caller:i64 = signature(get(C_ACTIVE_FN));
-    _ = put(at, get(caller + 16) * N_FUNCTIONS + target + 1);
+    _ = put(call_link(name),get(caller+16));
+    _ = put(at,target+1);
     _ = put(caller + 16, name);
     return put(signature(target) + 17, 1);
 }
@@ -380,14 +392,13 @@ fn inherit_call_fact(column:i64)->i64 {
         first = first+1;
         var site:i64 = get(reverse_entry(id));
         while site != 0 {
-            let link:i64 = get(auxiliary(site+1))-1;
-            let caller:i64 = link % N_FUNCTIONS;
+            let caller:i64 = get(auxiliary(site+1))-1;
             let fact:i64 = signature(caller)+column;
             if get(fact) == 0 {
                 _ = put(fact,1);
                 last = enqueue_call(caller,last);
             }
-            site = link / N_FUNCTIONS;
+            site = get(call_link(site+1));
         }
     }
     return last;
@@ -411,8 +422,8 @@ fn call_graph()->i64 {
         var site:i64 = get(reverse_entry(id));
         while site != 0 {
             let link:i64 = get(auxiliary(site+1))-1;
-            if frame_edge(id,link % N_FUNCTIONS) { incoming = incoming+1; }
-            site = link / N_FUNCTIONS;
+            if frame_edge(id,link) { incoming = incoming+1; }
+            site = get(call_link(site+1));
         }
         _ = put(base+FN_INCOMING,incoming);
         id = id+1;
@@ -434,8 +445,7 @@ fn call_graph()->i64 {
         if depth > SHALLOW_FRAMES { state = 2; }
         var site:i64 = get(base+16);
         while site != 0 {
-            let link:i64 = get(auxiliary(site))-1;
-            let dest:i64 = link % N_FUNCTIONS;
+            let dest:i64 = get(auxiliary(site))-1;
             if frame_edge(id,dest) {
                 let next:i64 = signature(dest);
                 if get(next+FN_DEPTH) <= depth { _ = put(next+FN_DEPTH,depth+1); }
@@ -443,7 +453,7 @@ fn call_graph()->i64 {
                 _ = put(next+FN_INCOMING,n);
                 if n == 0 { last = enqueue_call(dest,last); }
             }
-            site = link / N_FUNCTIONS;
+            site = get(call_link(site));
         }
     }
     if last != count { state = 2; }

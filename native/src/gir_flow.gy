@@ -66,7 +66,10 @@ fn gir_get_edge(id:i64,call:bool)->i64 {
     _ = put(row_id+G_EDGE_COUNT,count);
     _ = put(row_id+G_EDGE_ARGS,args);
     _ = put(C_GIR_OPERANDS,cursor+count);
-    let need:i64 = (count-G_ARG_REGISTERS)*8;
+    var need:i64 = (count-G_ARG_REGISTERS)*8;
+    // External scalar calls stage every value before changing any
+    // register home, and save the two SysV inputs preserved by GIR.
+    if target < 0 && get(obj_meta(-target)+SP_STYLE) == SP_RESULT { need = (count+2)*8; }
     let slot:i64 = gir_function_row(get(C_GIR_FUNCTIONS)-1)+G_FUNCTION_EXTRA;
     if need > get(slot) { _ = put(slot,need); }
     var i:i64 = 0;

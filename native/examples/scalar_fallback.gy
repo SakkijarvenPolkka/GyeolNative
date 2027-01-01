@@ -1,0 +1,27 @@
+// Both operands are in [0, 2^31-1]. Multiplication is commutative and
+// the decoded product agrees with the reference over 2^128 pairs.
+@spec {
+    range0: -9223372036854775808 9223372036854775807
+    range1: -9223372036854775808 9223372036854775807
+    work: 1
+    result: mul(band(x0,2147483647),shr(x1,33))
+}
+fn product(a:i64, b:i64)->i64 {
+    return (b >>> 33) * (a & 2147483647);
+}
+
+// The two factors cannot both reach four billion at the same input.
+// Bisection covers the box with two safe intervals.
+@spec {
+    range0: -2000000000 2000000000
+    work: 1
+    result: mul(add(x0,2000000000),sub(2000000000,x0))
+}
+fn parabola(x:i64)->i64 {
+    return (2000000000-x) * (x+2000000000);
+}
+
+fn main(x:i64, y:i64, z:i64)->i64 {
+    print(product(x,y));
+    return parabola(z);
+}

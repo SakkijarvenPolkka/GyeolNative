@@ -41,6 +41,53 @@ def constrained(exe, folder, mib, *args):
     return result
 
 
+def growth(compiler, folder, control_mib):
+    """A fresh build has space for one final arena plus the working set."""
+    from incremental_stream import PAGE, answer, digest, gap_compiler, program, run_build
+
+    # Reading a second large unit must preserve the first after a remap.
+    # Derive both sizes from the successful small-build quota below.
+    left, right, out = [folder/p for p in ('left.gy','right.gy','out')]
+    piece = control_mib // 3
+    padding = b' ' * (piece*MiB)
+    left.write_bytes(b'fn main(x:i64)->i64{return other(x)+1;}\n'+padding)
+    right.write_bytes(padding+b'fn other(x:i64)->i64{return x*2-1;}\n')
+    cmd = ('build-many', '-o', out, left, right)
+    invoke([compiler, *cmd], folder)
+    expected = digest(out)
+    out.unlink()
+    allowed = control_mib + 2*piece
+    result = constrained(compiler, folder, allowed, *cmd)
+    assert result.returncode == 0 and digest(out) == expected, result
+    assert invoke([out, '21'], folder).stdout == b'42\n'
+    out.unlink()
+    result = constrained(compiler, folder, allowed-piece, *cmd)
+    assert result.returncode == 1 and json.loads(result.stdout)['code'] == 'S501'
+    assert not out.exists()
+
+    # The probe changes placement only. Its final text is larger than
+    # half the child's address quota. A second full image cannot fit.
+    half = (control_mib + piece)*MiB
+    probe = gap_compiler(compiler, folder, half+PAGE)
+    steps = PAGE // 8
+    (folder/'unit.gy').write_bytes(program(steps))
+    assert run_build(probe, folder, cache=False)['ok']
+    size = out.stat().st_size
+    assert size > half
+    expected = digest(out)
+    out.unlink()
+    result = run_build(probe, folder, cache=False, limit=half*2)
+    assert result['ok'] and digest(out) == expected, result
+    for x in (0, 7, 91):
+        assert int(invoke([out, str(x)], folder).stdout) == answer(x, steps)
+    out.unlink()
+    result = run_build(probe, folder, cache=False, limit=half)
+    assert result.get('code') == 'S501' and not out.exists(), result
+    return dict(sourceBytes=left.stat().st_size + right.stat().st_size,
+                sourceQuota=allowed*MiB, imageBytes=size, imageQuota=half*2,
+                imageSHA256=expected, passed=4)
+
+
 def validate(compiler, folder):
     results = {}
     passed = 0
@@ -62,7 +109,8 @@ def validate(compiler, folder):
         src.write_text('fn main(x:i64)->i64 { return 2*x+2; }\n', encoding='ascii')
         reference = folder/'control'
         invoke([compiler,'build',src,'-o',reference], folder)
-        for mib in (48,72,76):
+        working = (72, 76)
+        for mib in (START//MiB, *working):
             dest = folder/f'limited-{mib}'
             result = constrained(compiler, folder, mib, 'build', src, '-o', dest)
             if mib * MiB == START:
@@ -73,7 +121,11 @@ def validate(compiler, folder):
                 assert reference.read_bytes() == dest.read_bytes()
                 assert invoke([dest,'20'], folder).stdout == b'42\n'
             passed += 1
-    return dict(passed=passed, images=results, constrainedLinuxExecution=sys.platform=='linux')
+        fresh = growth(compiler, folder, min(working))
+        passed += fresh['passed']
+    else:
+        fresh = None
+    return dict(passed=passed, images=results, fresh=fresh, constrainedLinuxExecution=sys.platform=='linux')
 
 
 if __name__ == '__main__':

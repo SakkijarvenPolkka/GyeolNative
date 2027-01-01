@@ -136,7 +136,8 @@ def reject():
     fail('struct T @layout {a:u8 @offset(9223372036854775806),b:u16}'+empty,'S330','b')
     fields = ','.join('f'+str(i)+':u8' for i in range(16))
     compile_one('struct T @layout(16,1){'+fields+'}'+empty, 'check')
-    fail('struct T @layout {'+fields+',last:u8}'+empty, 'S328','last')
+    compile_one('struct T @layout(17,1){'+fields+',last:u8}'+empty, 'check')
+    fail('struct T @layout {'+fields+',f0:u8}'+empty, 'S328','f0')
 
 
 def exports():

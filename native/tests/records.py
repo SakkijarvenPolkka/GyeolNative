@@ -40,8 +40,9 @@ with TemporaryDirectory(prefix='records-',dir=root/'build') as tmp:
     assert bytes.fromhex('488b8080000000') in last.read_bytes()
     names=','.join(f'f{i}:i64' for i in range(16))
     verify(make('struct Many{'+names+'}fn main()->i64{let t=Many('+','.join(map(str,range(16)))+');return t.f15;}'),[15])
-    for decl,code in [('x:i64 @offset(120),y:i64 @offset(128)','S330'),('z:bool @offset(8),x:i64 @offset(0),y:i64 @offset(8)','S330'),
-                      ('x:i64,x:i64','S328'),('x:i64,y:i64,y:str','S328'),(names+',last:i64','S328'),
+    verify(make('struct T{x:i64 @offset(120),y:i64 @offset(128)}'+tail),[14])
+    for decl,code in [('x:i64 @offset(120),y:i64 @offset(120)','S330'),('z:bool @offset(8),x:i64 @offset(0),y:i64 @offset(8)','S330'),
+                      ('x:i64,x:i64','S328'),('x:i64,y:i64,y:str','S328'),(names+',f0:i64','S328'),
                       ('x:Result,y:Result','S328'),('x,:i64','S201'),('x,y','S201'),('x,,y:i64','S201')]:
         make('struct T{'+decl+'}fn main()->unit{}',code)
     demo=make((root/'examples/records.gy').read_text('utf8'))
@@ -109,7 +110,7 @@ fn main()->unit{print(value_or(Ok(99),eager(42)));print(error_or(Err("x"),"y"));
         ('S328','struct A{x:bool}'),('S328','struct Empty{}'),('S328','struct C{x:i64,x:bool}'),
         ('S328','struct C{x:[i64;1]}'),('S328','struct C{child:A}'),('S328','struct C{x:Result}'),
         ('S328','fn A()->i64{return 0;}'),('S328','struct assert{b:bool}'),
-        ('S330','struct C{x:i64 @offset(3)}'),('S330','struct C{x:i64 @offset(128)}'),
+        ('S330','struct C{x:i64 @offset(3)}'),('S330','struct C{x:i64 @offset(2147483648)}'),
         ('S330','struct C{x:i64 @offset(8),y:bool}'),('S330','struct C{x:i64 @offset(0),z:str @offset(0)}')]:
         make(prefix+bad+'fn main()->i64{return 0;}',error)
     for body in ['let x=A(2).nope;','let x=Ok(1).value;','let x=1.x;','var a=A(1);a.unknown=3;']:
@@ -119,8 +120,9 @@ fn main()->unit{print(value_or(Ok(99),eager(42)));print(error_or(Err("x"),"y"));
     verify(make(full+'fn main()->i64{return '+ctor+'.n15;}'),[15])
     data=make(full+'fn main()->i64{return '+ctor.replace(',15)',',false)')+'.n15;}','S305')
     assert data['symbol']=='Full' and data['argIndex']==16,data
-    make(full[:-1]+',other:i64}fn main()->i64{return 1;}','S328')
+    verify(make(full[:-1]+',other:i64}fn main()->i64{return '+ctor[:-1]+',17).other;}'),[17])
     many=''.join('struct Item%d{x:i64}'%n for n in range(128))
     verify(make(many+'fn main()->i64{return Item127(17).x;}'),[17])
-    make(many+'struct More{x:i64} fn main()->i64{return 0;}','S328')
-    print(json.dumps(dict(passed=count,host=host,structs=128,fields=16,lastOffset=120,result='Ok(i64)|Err(str)')))
+    verify(make(many+'struct More{x:i64} fn main()->i64{return More(22).x;}'),[22])
+    make(many+'struct Item1{x:i64} fn main()->i64{return 0;}','S328')
+    print(json.dumps(dict(passed=count,host=host,structs=129,fields=17,lastOffset=128,result='Ok(i64)|Err(str)')))

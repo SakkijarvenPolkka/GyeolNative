@@ -124,6 +124,33 @@ fn unchanged(buf:*mut u8, n:usize)->i32 {
         check(fact['inputs']==[255,b,255] and fact['laneMask']==7,failure)
         check(fact['actual']==255 and fact['expected']==254 and not out.exists(),failure)
 
+def packed_allowance():
+    src=work/'packed.gy'
+    proof=work/'packed.json'
+    def trial(shape,cap,claim,reason=None):
+        body=('let p=widen(data);return pack_sat(mul_lo(p,splat(1)));' if shape=='u8x4'
+              else 'let p=load(data);return mul_lo(p,splat(1));')
+        src.write_text(f'@spec {{layout:{shape} budget:{cap} lanes:[{claim}]}}\n'
+                       '@machine_contract {target:x86_64 max_bytes:400 max_branches:8 require_simd:true}\n'
+                       f'fn identity(data:*mut u8,n:usize)->i32 {{kernel {shape} {{{body}}}}}',encoding='ascii')
+        proof.unlink(missing_ok=True)
+        result=json.loads(invoke([cc,'proof',src,'-o',proof],work,int(reason is not None)).stdout)
+        check(result['ok']==(reason is None) and proof.exists()==result['ok'],result)
+        if reason is None: return json.loads(proof.read_bytes())['exports'][0]['spec']
+        failure=result['contractFailure']
+        check(failure['reason']==reason,failure)
+        return failure
+    for shape,lanes,width in [('u8x4','x0,x1,x2,x3',8),('u16x2','x0,x1',16),('i16x2','x0,x1',16)]:
+        check(trial(shape,width+1,lanes)['casesPerPath']==1<<width,shape)
+        trial(shape,width-1,lanes,'spec_budget')
+        wrong='add(x0,add(1,add(x1,add(x2,x3)))),x1,x2,x3' if width==8 else 'add(x0,x1),x1'
+        trial(shape,31,wrong,'spec_budget')
+        trial(shape,'32 work:1',wrong,'spec_budget')
+        # The source has enough work to reach a concrete counterexample.
+        # No complete two-word or four-byte sweep is required on failure.
+        failure=trial(shape,f'32 work:{1<<22}',wrong,'spec_mismatch')
+        check(failure['inputs']==([0]*4 if width==8 else [0,1]),failure)
+
 def brightness():
     # Every compiled function exercises a full vector and a four-byte tail.
     # Each byte visits all 256 inputs. The caller checks its own byte buffer.
@@ -177,5 +204,6 @@ with TemporaryDirectory(dir=root/'build',prefix='contract-flow-') as tmp:
     stable_order()
     manual()
     sweep_witness()
+    packed_allowance()
     n=brightness()
     print(json.dumps(dict(passed=checks,programs=n,checkedBytes=n*20*256,host=host)))

@@ -1,0 +1,43 @@
+// EFIAPI calls use an aligned stack, 32 bytes of home space and an
+// extra word for the output slot or fifth argument. Save rdx, r8, r9.
+// The compiler uses integer registers only for this freestanding ABI.
+@unsafe fn loader_buffer(allocate:i64,size:i64)->i64 {
+    // AllocatePool(EfiLoaderData, size, &buffer). Return address or zero.
+    return asm(x86_64,allocate,size) {
+        byte 0x52; byte 0x41; byte 0x50; byte 0x41; byte 0x51;
+        byte 0x48; byte 0x83; byte 0xec; byte 40;
+        byte 0x48; byte 0x89; byte 0xca;                 // mov rdx,rcx
+        byte 0xb9; byte 2; byte 0; byte 0; byte 0;      // mov ecx,2
+        byte 0x4c; byte 0x8d; byte 0x44; byte 0x24; byte 32;
+        byte 0xff; byte 0xd0;                         // call rax
+        byte 0x48; byte 0x85; byte 0xc0; byte 0x74; byte 4;
+        byte 0x31; byte 0xc0; byte 0xeb; byte 5;       // never return status as a pointer
+        byte 0x48; byte 0x8b; byte 0x44; byte 0x24; byte 32;
+        byte 0x48; byte 0x83; byte 0xc4; byte 40;
+        byte 0x41; byte 0x59; byte 0x41; byte 0x58; byte 0x5a;
+    };
+}
+
+// Invoke a word-only EFI service with up to five arguments.
+@unsafe fn service(entry:i64,args:i64)->i64 {
+    return asm(x86_64,entry,args) {
+        byte 0x52; byte 0x41; byte 0x50; byte 0x41; byte 0x51;
+        byte 0x48; byte 0x83; byte 0xec; byte 40;
+        byte 0x4c; byte 0x8b; byte 0x51; byte 32;     // mov r10,[rcx+32]
+        byte 0x4c; byte 0x89; byte 0x54; byte 0x24; byte 32;
+        byte 0x4c; byte 0x8b; byte 0x49; byte 24;     // mov r9,[rcx+24]
+        byte 0x4c; byte 0x8b; byte 0x41; byte 16;     // mov r8,[rcx+16]
+        byte 0x48; byte 0x8b; byte 0x51; byte 8;      // mov rdx,[rcx+8]
+        byte 0x48; byte 0x8b; byte 0x09;              // mov rcx,[rcx]
+        byte 0xff; byte 0xd0;                         // call rax
+        byte 0x48; byte 0x83; byte 0xc4; byte 40;
+        byte 0x41; byte 0x59; byte 0x41; byte 0x58; byte 0x5a;
+    };
+}
+
+struct SystemPrefix @layout(104,8) {
+    signature:i64, revision:u32, headerSize:u32, crc:u32, reserved:u32,
+    vendor:i64, firmwareRevision:u32, inHandle:i64, conIn:i64,
+    outHandle:i64, conOut:i64, errorHandle:i64, stdErr:i64,
+    runtimeServices:i64, bootServices:i64
+}

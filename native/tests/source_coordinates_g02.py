@@ -98,6 +98,16 @@ def check_cli(compiler, work):
     path, lib = work/'case.gy', work/'lib.gy'
     count = 0
 
+    def run_case():
+        if host == 'windows-x64':
+            return invoke([compiler, 'run', path], work).stdout
+        out = work/('run-case'+suffix)
+        invoke([compiler, 'build', path, '-o', out], work)
+        try:
+            return invoke([out], work).stdout
+        finally:
+            out.unlink()
+
     def error(data, code, start, end, line, col, extra=None, library=None):
         nonlocal count
         path.write_bytes(data)
@@ -141,7 +151,7 @@ def check_cli(compiler, work):
         error(BOM+prefix+b'true);}', 'S305', len(prefix)+3, len(prefix)+7, 1,
               len(prefix)+1, dict(symbol=name, argIndex=2), fn)
         path.write_bytes(fn+prefix+b'41);}')
-        assert invoke([compiler, 'run', path], work).stdout.splitlines() == [b'42']
+        assert run_case().splitlines() == [b'42']
     # A synthetic separator is EOF inside a truncated UTF-8 sequence.
     for lead in (b'\xc2', b'\xe2\x82', b'\xf0\x90\x80'):
         prefix = BOM + b'// '
@@ -162,7 +172,7 @@ def check_cli(compiler, work):
             error(lead+enc+b'") fn main()->unit{}', 'S332', start, start+len(enc), 1, start+1)
         lead = b'@intent("' + b'a'*(2048-len(enc))
         path.write_bytes(lead+enc+b'") fn main()->i64{return 42;}')
-        assert invoke([compiler, 'run', path], work).stdout.splitlines() == [b'42']
+        assert run_case().splitlines() == [b'42']
     error(b'fn '+b'a'*129+b'()->unit{}', 'S102', 3, 132, 1, 4)
     intent = '\uacb0\U0001f331'*292
     label = 'entry.' + 'q'*122
@@ -174,9 +184,9 @@ def check_cli(compiler, work):
     assert invoke([compiler, 'extract', *argv], work).stdout == tagged.encode()
     for value in (-(1 << 63), -(1 << 32), (1 << 31)-1, 1 << 31, (1 << 32)-1, 1 << 32, MAX):
         path.write_bytes(f'fn main()->i64{{return {value};}}'.encode())
-        assert int(invoke([compiler, 'run', path], work).stdout) == value
+        assert int(run_case()) == value
     path.write_bytes(('fn main()->i64{return '+'('*60+'42'+')'*60+';}').encode())
-    assert int(invoke([compiler, 'run', path], work).stdout) == 42
+    assert int(run_case()) == 42
     for body in ('if true{'*512+'}'*512, 'let x='+'('*512+'42'+')'*512+';'):
         path.write_bytes(('fn main()->unit{'+body+'}').encode())
         out = work/('exhausted'+suffix)
@@ -217,7 +227,7 @@ def check_exports(compiler, work):
 
 
 def check_host(compiler, work):
-    # The isolated compiler copy has a probe at process entry. The two
+    # The isolated compiler copy has a probe at process entry. The
     # production helpers are assembled unchanged. No huge allocation occurs.
     probe = work/'host-probe'
     copy_compiler(probe)
@@ -243,6 +253,23 @@ def check_host(compiler, work):
     for i, (fn, left, right, expected) in enumerate(cases, 1):
         lines += [f'  imm rcx {left}', f'  imm rdx {right}', f'  call {fn}',
                   f'  imm r10 {expected}', f'  imm r11 {i}', '  cmp rax r10', '  jne probe-fail']
+    # Exercise the actual unit-index mapper at both ends of the sparse
+    # continuation and verify that its caller's live registers survive.
+    arena = (root/'src/arena.gy').read_text('ascii')
+    fields = {k: int(v) for k, v in re.findall(r'^const (\w+) = (\d+);$', arena, re.M)}
+    direct, width = fields['N_UNITS'], fields['W_UNITS']
+    limit = direct + (1 << 37)//width
+    for i in (-1, 0, direct-1, direct, direct+1, limit-1, limit, limit+1, MAX):
+        expected = -1
+        if 0 <= i < direct:
+            expected = fields['A_UNITS'] + i*width
+        elif direct <= i < limit:
+            expected = (fields['K_PAGE_UNITS'] << 37) + (i-direct)*width
+        cases.append(('source-row', i, 0, expected))
+        lines += [f'  imm rcx {i}', '  imm rax 11', '  imm rdx 17', '  call source-row',
+                  f'  imm r11 {len(cases)}', f'  imm r10 {expected}', '  cmp rcx r10',
+                  '  jne probe-fail', '  cmpi rax 11', '  jne probe-fail',
+                  '  cmpi rdx 17', '  jne probe-fail']
     if windows:
         # The simulated OS consumes a short prefix on each successful read.
         # RCX is the exclusive end, RDX the cursor. Test early EOF and failure.

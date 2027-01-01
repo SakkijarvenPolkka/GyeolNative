@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from g15_binary_formats import GIB, SPAN, align, boundary_vectors, check
+from g15_binary_formats import GIB, REL32, SPAN, PE_SPAN, align, boundary_vectors, check
 
 ROOT = Path(__file__).resolve().parents[1] / 'src'
 S64 = (1 << 63)-1
@@ -43,10 +43,10 @@ def extract(args):
     inputs = {}
     for role, root, file, names in [
         ('schema', args.schema, 'arena.gy',
-         'K_CODE_BYTES K_LAYOUT_BYTES arena_fits arena_end arena_grow'),
+         'K_LAYOUT_BYTES arena_fits arena_end arena_grow'),
         ('emitter', args.emitter, 'host_scan.gy', 'hs_round'),
         ('emitter', args.emitter, 'host_data.gy',
-         'APP_TEXT_SIZE APP_WORK_RVA app_text_bytes app_text_delta app_layout_delta'),
+         'APP_TEXT_SIZE APP_WORK_RVA app_text_bytes app_text_delta app_layout_delta app_elf_delta'),
         ('emitter', args.emitter, 'word_x64.gy', 'x64_wide x64_rel32'),
         ('linker', args.linker, 'link.gy', 'link_u32 link_align link_status link_table_bytes'),
         ('linker', args.linker, 'gir_read.gy', 'G_LINK_HEAD gir_link_end')]:
@@ -76,38 +76,46 @@ def vectors():
     for row in oracle['rel32']:
         yield 'x64_rel32', (row['nextIP'],row['target']), row['fits']
     for site, target in [(S64, 0), (0, S64), (-1, 0), (0, -1), (S64, S64),
-                         (S64, S64-SPAN), (S64, S64-SPAN-1)]:
-        yield 'x64_rel32', (site,target), min(site,target)>=0 and -SPAN <= target-site < SPAN
+                         (S64, S64-REL32), (S64, S64-REL32-1)]:
+        yield 'x64_rel32', (site,target), min(site,target)>=0 and -REL32 <= target-site < REL32
     for row in oracle['fieldWidths']:
         if row['signed64']:
             yield 'link_u32', (row['n'],), row['unsigned32']
-    for code in (-1025, -1, 0, 1, 511, 512, 513, GIB-1, GIB, GIB+1, SPAN, 1<<32, S64-1024):
-        text = align(code,512) if 0 <= code <= GIB else -1
-        slide = max(0,align(code,4096)-(4<<20)) if text>=0 else -1
+    for code in (-1025, -1, 0, 1, 511, 512, 513, GIB-1, GIB, GIB+1, REL32, REL32+1, PE_SPAN, 1<<32, S64-4095, S64-4094, S64-1024):
+        text = align(code,512) if 0 <= code <= SPAN-1024 else -1
+        slide = max(0,align(code,4096)-(4<<20)) if text>=0 and align(code,4096)<=SPAN else -1
         yield 'app_text_bytes', (code+1024,), text
         yield 'app_text_delta', (code+1024,), slide
-    for limit in (4<<20, 64<<20, GIB):
+    for limit in (4<<20, 64<<20, GIB, REL32, PE_SPAN-1024, SPAN-4095, SPAN-1025):
         for d in (-1, 0, 1):
             code = limit+d
-            text = align(code,512) if code <= GIB else -1
+            text = align(code,512) if code <= SPAN-1024 else -1
             yield 'app_text_bytes', (code+1024,), text
             # P37 reserves 193 pages between .rdata and .reloc for .pdata.
             reserve = 193*4096
-            for entries in (0, reserve//12, reserve//12+1, SPAN//12, SPAN//12+1):
-                slide = max(0,align(code,4096)-(4<<20))
-                size = slide+max(0,align(12*entries,4096)-reserve)
-                expected = size if code<=GIB and 12*entries<=SPAN and size<=SPAN else -1
+            aligned = align(code,4096)
+            slide = max(0,aligned-(4<<20))
+            for entries in (0, reserve//12, reserve//12+1, PE_SPAN//12+1, SPAN//12-512, SPAN//12, SPAN//12+1):
+                pdata = align(12*entries,4096)
+                size = slide+max(0,pdata-reserve)
+                expected = size if max(aligned,pdata,size)<=SPAN else -1
                 yield 'app_layout_delta', (code+1024, entries), expected
-    for value in (-1,0,1,511,512,513,SPAN//8-1,SPAN//8,SPAN//8+1,S64):
-        yield 'link_table_bytes', (value,), max(4096,align(value*8,4096)) if 0<=value<=SPAN//8 else -1
-    for base,size in ((GIB,GIB-1),(GIB,GIB),(GIB,GIB+1),(-1,0),(SPAN,-1),(S64,1),(1,S64)):
+            for imports in (0,1,1<<32,SPAN//8,SPAN):
+                need = aligned+align(imports*8,4096)
+                expected = max(slide,need-(4997120-4096)) if need<=SPAN else -1
+                yield 'app_elf_delta', (code+1024, imports), expected
+    last_page = (SPAN//4096)*512
+    for value in (-1,0,1,511,512,513,REL32//8+1,last_page-1,last_page,last_page+1,SPAN//8,SPAN//8+1,S64):
+        padded = max(4096,align(value*8,4096)) if value >= 0 else -1
+        yield 'link_table_bytes', (value,), padded if padded<=SPAN else -1
+    for base,size in ((GIB,GIB-1),(GIB,GIB),(GIB,GIB+1),(GIB,SPAN-GIB),(GIB,SPAN-GIB+1),(-1,0),(SPAN,-1),(S64,1),(1,S64)):
         yield 'arena_end', (base,size,1,SPAN), base+size if min(base,size)>=0 and base+size<=SPAN else -1
-    for n,step,cap in ((S64,1,S64),(S64,2,S64),(SPAN-1,4096,SPAN),(SPAN+1,4096,SPAN),
+    for n,step,cap in ((S64,1,S64),(S64,2,S64),(SPAN-1,4096,SPAN),(PE_SPAN+1,4096,SPAN),
                        (0,0,S64),(-1,512,SPAN),(1,S64,S64)):
         top = (n+step-1)//step*step if step>0 else -1
         yield 'link_align', (n,step,cap), top if n>=0 and top<=cap else -1
     for n,step in ((-1,512),(0,512),(1,1),(511,512),(512,512),(513,512),
-                   (GIB-1,512),(SPAN+1,4096),((1<<32)-1,4096),(1,0),(1,-1),
+                   (GIB-1,512),(PE_SPAN+1,4096),((1<<32)-1,4096),(1,0),(1,-1),
                    (S64-1,2),(S64,2),(S64,1),(S64,S64),(S64-1,S64)):
         value = (n+step-1)//step*step if n>=0 and step>0 else -1
         yield 'hs_round', (n,step), value if value<=S64 else -1
@@ -121,7 +129,7 @@ def vectors():
             start = max(cap,1)
             expected = min(limit, start << ((need-1)//start).bit_length())
         yield 'arena_grow', (cap,need,limit), expected
-    for r,t in ((1,1),(SPAN,1),(1<<32,1),((1<<32)-1,(1<<32)-1),(1,1<<32),(-1,1),(0,1)):
+    for r,t in ((1,1),(PE_SPAN,1),(1<<32,1),((1<<32)-1,(1<<32)-1),(1,1<<32),(-1,1),(0,1)):
         for d in (0,1):
             size = 16+r+t+d
             valid = 0 < r < 1<<32 and 0 < t < 1<<32 and d==0
@@ -148,13 +156,13 @@ def encoded_fields(cc, out, source):
         if i==0:
             targets.extend(row['target'] for row in boundary_vectors()['rel32'])
         if i==1:
-            targets.extend([S64-SPAN,S64-SPAN-1])
+            targets.extend([S64-REL32,S64-REL32-1])
         for target in dict.fromkeys(targets):
             p = subprocess.run([dest,str(target)],capture_output=True,timeout=15)
             check(p.returncode==0 and not p.stderr,'field probe failed',p.stderr[:200])
             observed = [int(x) for x in p.stdout.splitlines()]
             d = target-(pc+4)
-            valid = 0<=pc<=S64-4 and target>=0 and -SPAN<=d<SPAN
+            valid = 0<=pc<=S64-4 and target>=0 and -REL32<=d<REL32
             expected = list(d.to_bytes(4,'little',signed=True)) if valid else [-1]
             results.append(dict(fieldPosition=pc,target=target,expected=expected,actual=observed))
     return dict(sourceSHA256=sha256(source).hexdigest(), declarationsSHA256=sha256(code).hexdigest(),
@@ -166,9 +174,10 @@ def application_limits(args, cc, out, helpers, inputs):
     declarations = []
     for role, root, file, names in [
             ('schema', args.schema, 'arena.gy',
-             'C_ARRAY_POOL_TOP C_ELF_MODE C_HOST_KIND C_LINK_DELTA C_NEXT_ENTRY'),
+             'C_ARRAY_POOL_TOP C_ELF_MODE C_HOST_KIND C_LINK_DELTA C_NEXT_ENTRY C_RESOLVE_PASS '
+             'C_PLACED_TEXT C_PLACED_WORK C_PLACED_POOL C_PLACED_TABLES C_PLACED_END'),
             ('emitter', args.emitter, 'host_data.gy', 'APP_STORAGE APP_ELF_TEXT'),
-            ('linker', args.linker, 'link.gy', 'link_pool link_application rel_jump link_quad')]:
+            ('linker', args.linker, 'link.gy', 'link_pool link_measure link_application rel_jump link_quad')]:
         data = (root/file).read_bytes()
         previous = inputs[role+'/'+file]
         check(sha256(data).hexdigest()==previous['fileSHA256'], 'source changed', file)
@@ -180,6 +189,7 @@ def application_limits(args, cc, out, helpers, inputs):
     # Capture writes to the section, and the actual diagnostic call. Do not
     # allocate the requested image or replace any of the linker's arithmetic.
     sink = b"""
+fn put(cell:i64,value:i64)->i64 {print(cell);print(value);return value;}
 fn write_word(at:i64,value:i64)->i64 {
     print(at);print(value&4294967295);return 0;
 }
@@ -196,13 +206,17 @@ fn main(op:i64,at:i64,origin:i64,dest:i64)->i64 {
         # and the ELF prelude. The first lookup table is page aligned.
         base = 41713664 + linux * 28672
         slide = GIB - (4 << 20)
-        words = (SPAN-base-slide)//8
+        # Both writers receive signed i64 records. Only the PE writer
+        # requires a serialized DWORD size. Exercise both sides of 4 GiB.
+        limit = SPAN if linux else PE_SPAN
+        words = ((limit-base-slide)//4096)*512
         limits = [(GIB, slide, words+x) for x in (-512,0,1)]
-        limits += [(GIB-1,slide,1), (GIB+1,slide,1), (GIB,slide,S64),
+        limits += [(1<<35,(1<<35)-(4<<20),1), (GIB,0,1),
+                   (GIB-1,slide,1), (GIB+1,slide,1), (GIB,slide,S64),
                    (GIB,slide,-1), (GIB,S64,1), (GIB,-1,1)]
         for n,(code,delta,pool) in enumerate(limits):
             state = ('fn get(cell:i64)->i64{'
-                     'if cell==C_HOST_KIND{return 0;}'
+                     'if cell==C_HOST_KIND || cell==C_RESOLVE_PASS{return 0;}'
                      'if cell==C_ELF_MODE{return %d;}'
                      'if cell==C_NEXT_ENTRY{return %d;}'
                      'if cell==C_LINK_DELTA{return %d;}'
@@ -221,16 +235,31 @@ fn main(op:i64,at:i64,origin:i64,dest:i64)->i64 {
                 actual = list(map(int,p.stdout.splitlines()))
                 checks.append(dict(function=name,args=params,expected=wanted,actual=actual))
 
-            top = base+delta+max(4096,align(pool*8,4096)) if delta>=0 and pool>=0 else None
-            accept = code<=GIB and top is not None and top<=SPAN
-            run('link_application',[linux,code,delta,pool],[0,0,0,0],[0] if accept else [411,0,-1])
+            tables = max(4096,align(pool*8,4096)) if pool>=0 else -1
+            ro = base+delta
+            work = ro-36716544
+            top = ro+tables
+            text = align(code,512)
+            start = 32768 if linux else 4096
+            accept = tables>0 and delta>=0 and start+text<=work and top<=limit
+            expected = [411,0,-1]
+            if accept:
+                names = ('TEXT','WORK','POOL','TABLES','END')
+                expected = []
+                for key,value in zip(names,(text,work,ro,tables,top)):
+                    slot = int(select(module,'C_PLACED_'+key).split(b'=')[1][:-1])
+                    expected.extend((slot,value))
+                expected.append(0)
+            run('link_application',[linux,code,delta,pool],[0,0,0,0],expected)
             if linux or n:
                 continue
-            for at,start,end in [(0,0,SPAN-1),(SPAN-5,SPAN-5,0),(0,0,0),(0,0,SPAN),
+            for at,start,end in [(0,0,REL32+4),(0,0,REL32+5),(REL32,REL32-5,0),
+                                 (REL32,REL32-4,0),(SPAN-5,SPAN-5,SPAN-1),
+                                 (0,0,SPAN-1),(SPAN-5,SPAN-5,0),(0,0,0),(0,0,SPAN),
                                  (SPAN-4,0,0),(0,SPAN-4,0),(-1,0,0),(0,-1,0),
                                  (0,0,-1),(S64,S64,S64),(0,1<<32,1<<32)]:
                 d = end-start-5
-                valid = (0<=at<=SPAN-5 and 0<=start<=SPAN-5 and 0<=end<SPAN and -SPAN<=d<SPAN)
+                valid = (0<=at<=SPAN-5 and 0<=start<=SPAN-5 and 0<=end<SPAN and -REL32<=d<REL32)
                 expected = [at,233,at+1,d&0xffffffff,0] if valid else [-1]
                 run('rel_jump',[at,start,end],[1,at,start,end],expected)
             for at,value in [(0,0),(0,(1<<32)-1),(0,1<<32),(SPAN-8,S64),

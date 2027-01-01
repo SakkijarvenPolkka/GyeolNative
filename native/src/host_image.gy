@@ -4,8 +4,8 @@ struct HostSection { name:i64, length:i64, address:i64, size:i64, offset:i64, fl
 fn hs_section(i:i64,s:HostSection)->i64 {
     let p:i64 = 392+i*40;
     if i < 0 || i > 6 || s.length <= 0 || s.address%4096 != 0 ||
-       s.size%512 != 0 || s.offset%512 != 0 || !link_u32(s.offset) || !link_u32(s.size) ||
-       !arena_fits(s.address,s.length,1,K_LAYOUT_BYTES) || !arena_fits(s.address,s.size,1,K_LAYOUT_BYTES) ||
+       s.size%512 != 0 || s.offset%512 != 0 || !arena_fits(s.offset,s.size,1,K_PE_BYTES) ||
+       !arena_fits(s.address,s.length,1,K_PE_BYTES) || !arena_fits(s.address,s.size,1,K_PE_BYTES) ||
        !link_u32(s.flags) { return hs_fail(); }
     _ = hs_dword(p,s.name);
     _ = hs_dword(p+4,s.name >>> 32);
@@ -39,7 +39,7 @@ fn pe_relocations(index:i64,rva:i64,offset:i64)->i64 {
     return hs_section(index,HostSection(109330211107374,12,rva,512,offset,1107296320));
 }
 fn image_pe_fields(h:PeFields,firmware:bool)->i64 {
-    if h.sections <= 0 || h.sections > 7 || h.image > K_LAYOUT_BYTES || h.image < h.text ||
+    if h.sections <= 0 || h.sections > 7 || h.image > K_PE_BYTES || h.image < h.text ||
        !link_u32(h.data) || !link_u32(h.bss) || !link_u32(h.entry) || !link_u32(h.pdata) ||
        !link_u32(h.unwind) || !link_u32(h.reloc) || h.stack < 0 ||
        link_status(h.text,h.image-h.text,0) != 0 { return hs_fail(); }
@@ -122,10 +122,10 @@ fn image_pe(compiler:bool)->i64 {
     let d:i64 = get(C_H_DATA);
     let v:i64 = get(C_H_RVA);
     var init:i64 = get(C_H_OUT)-d;
-    var plen:i64 = arena_end(0,get(C_H_FRAMES),12,K_LAYOUT_BYTES);
+    var plen:i64 = arena_end(0,get(C_H_FRAMES),12,K_PE_BYTES);
     if compiler {
         _ = hs_align(512);
-        plen = arena_end(plen,get(C_FUNCTION_COUNT),12,K_LAYOUT_BYTES);
+        plen = arena_end(plen,get(C_FUNCTION_COUNT),12,K_PE_BYTES);
     }
     if plen < 0 { return hs_fail(); }
     let pdata:i64 = hs_reserve(plen);

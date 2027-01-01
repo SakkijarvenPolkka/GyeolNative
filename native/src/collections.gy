@@ -286,7 +286,7 @@ fn single_push(site:i64,slot:i64,field:i64)->i64 {
     _ = x64_alu(0,0,1);
     _ = x64_address(KEY_st,0,1,0,true);
     let done:i64 = x64_branch(-1);
-    _ = fix(full,pc());
+    _ = x64_patch(full,pc());
     _ = x64_shift(0,5,1);
     _ = x64_address(KEY_st,0,1,0,true);
     _ = x64_address(KEY_st,0,1,8,true);
@@ -298,7 +298,7 @@ fn single_push(site:i64,slot:i64,field:i64)->i64 {
     _ = x64_address(KEY_ld,0,1,0,true);
     _ = x64_scaled(KEY_lea,0,0,0,-1,1,0);
     _ = x64_address(KEY_st,0,1,0,true);
-    return fix(done,pc());
+    return x64_patch(done,pc());
 }
 fn single_pop(site:i64)->i64 {
     // The ordinary unsigned index guard rejects -1 on an empty vector.
@@ -379,7 +379,7 @@ fn collection_call(name:i64, level:i64, id:i64)->i64 {
 }
 
 fn owner_row(slot:i64)->i64 {
-    return region_row(Region(A_OWNER_TYPES,N_OWNER_TYPES,W_OWNER_TYPES),slot);
+    return paged_row(Region(A_OWNER_TYPES,N_OWNER_TYPES,W_OWNER_TYPES),slot,K_PAGE_FRAME_OWNERS);
 }
 fn owner_types(slot:i64)->OwnerTypes {
     let at:i64 = owner_row(slot);
@@ -562,6 +562,8 @@ fn byte_builtin(name:i64)->i64 {
     if file >= 0 { return K_FILE_BYTES+file-K_WORD_READ_BYTES; }
     let start:i64 = pos(name);
     let end:i64 = token_end(name);
+    if end-start > 3 && ascii_key(end-3,end) == KEY__at &&
+       keyword_at(start,end-3,K_WORD_READ_BYTES) { return K_FILE_BYTES_AT; }
     if end-start == 10 && ascii_key(start,start+4) == KEY_byte &&
        ascii_key(start+4,end) == KEY__slice { return K_BYTES_SLICE; }
     return 0;
@@ -583,6 +585,7 @@ fn byte_call(name:i64,level:i64,id:i64)->i64 {
     if id == K_WRITE_BYTES || id == K_BYTES_TEXT { first = K_READ_BYTES; }
     if id == K_BYTES_TEXT { _ = allocate_text(); }
     if id == K_FILE_BYTES_NEW { count = 2; second = K_READ_BYTES; }
+    if id == K_FILE_BYTES_AT { count = 3; }
     if id == K_BYTES_SLICE {
         count = 3;
         if kind() == 41 { return arity_error(name,count); }

@@ -1,6 +1,10 @@
 # Scalar proof manifest v1
 
-Use v1 for modules with one to three inputs per export. A module containing a standalone exhaustive four-input scalar uses [v2](scalar-proof-v2.md) for the whole manifest.
+Apply the [manifest selection rules](scalar-proof-targets.md) to the entire
+module first. Among claims that fit the original formula language and
+require neither v4 nor [v3](scalar-proof-v3.md), use v1 when every export
+has one to three inputs and at most 65,536 concrete evaluations. A
+four-input exhaustive export in this profile selects [v2](scalar-proof-v2.md).
 
 A scalar proof manifest names every arithmetic claim in a checked module and binds two exact files, the original proof JSON and the complete object. Keep all three files together. Existing consumers can continue to read the two compiler products directly.
 
@@ -48,7 +52,7 @@ Use the [JSON Schema](scalar-proof-v1.json) for structural checks and apply the 
 
 * Select v1 only for the exact pair `schema = "gyeol.scalar-proof"` and integer `version = 1`. Missing and unknown versions are unsupported. The compiler version, the legacy proof and the `gyeol_v1_` symbol prefix do not select the manifest version. A new field or changed meaning requires an explicitly supported version.
 * Each JSON file contains one UTF-8 object without a BOM. Reject duplicate decoded member names at every depth, trailing values, fractions, exponents and non-finite tokens. Parse signed i64 numbers exactly, including values beyond 2⁵³. Boolean values cannot stand in for integers. Member order and whitespace may vary. Array order is significant. Every manifest object has a closed set of keys.
-* The tool accepts at most 4 MiB per JSON file, eight nesting levels, 32 MiB per object and 256 exports. A report with an unsupported export fails as a whole. Never omit an export, narrow a range or reduce the number of cases to fit.
+* The helper accepts eight levels of JSON nesting. The default limits are 4 MiB per report, 16 MiB per manifest and 32 MiB per object. Use `--max-bytes N` to set the local byte ceiling per artifact and `--work N` for the total replay allowance. Concrete work accumulates across every export. Symbolic index reservations use whole units. A report with an unsupported export fails as a whole. Never omit an export, narrow a range or reduce the number of cases to fit.
 * Preserve `format`, `abi` and `objectBytes`. The supported pairs are ELF64 with `sysv-amd64` and COFF with `ms-x64`. The size must equal the positive length of the complete object. Keep target-specific metadata in the raw report.
 * Set `proofSha256` and `objectSha256` to the 64 lowercase hexadecimal digits of SHA-256 over each complete file. Include any final newline. Do not reformat the raw report before hashing.
 
@@ -58,7 +62,7 @@ Copy exactly five properties from each raw export into the nonempty `exports` ar
 | --- | --- |
 | `symbol` | Unique ASCII export name starting with a letter. No reserved `gyeol_` prefix or double underscore. |
 | `linkSymbol` | Exact emitted name. The prefix `gyeol_v1_` precedes `s` for ELF64 or `w` for COFF, one `i` for the result and each argument, two 16-digit lowercase hexadecimal fields and the symbol. Underscores delimit the signature, hex fields and symbol. |
-| `arithmetic` | `exhaustive` or `polynomial`. The latter corresponds to the source spelling `proof:poly`. |
+| `arithmetic` | `exhaustive` or `polynomial`. The compiler can also select either method through `proof:auto`. |
 | `inputRanges` | One to three ordered axes. Each carries its zero-based `argument`, inclusive signed `min` and `max` with min ≤ max, and `check = "GYEOL_DEBUG header"`. |
 | `spec` | Exact `result`, `cases`, `evidence = "decoded-x86-64"` and `domain = "inputRanges"`. Only polynomial claims require and allow `grid`. |
 

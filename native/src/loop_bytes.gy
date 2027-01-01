@@ -647,14 +647,14 @@ fn packed_prefix(h:LoopHeader)->i64 {
     if m.index >= 0 { _ = lane_simd(BUF_PADDW,m.index,m.stride,0); }
     _ = integer_imm(IR_ADD,counter,n);
     _ = x64_rr(57,counter,10);
-    _ = fix(x64_branch(12),entry);
+    _ = x64_patch(x64_branch(12),entry);
     // The induction register still points at the first uncommitted
     // element. Combine completed groups once, then use the ordinary
     // scheduled body to resolve the first exit and its original payload.
     i = 1;
     while i <= h.count {
         if ir_node(i).op == IR_TEST && get(lane_aux(i)+LANE_WORK) != 0 {
-            _ = fix(get(lane_aux(i)+LANE_WORK),pc());
+            _ = x64_patch(get(lane_aux(i)+LANE_WORK),pc());
         }
         i = i+1;
     }
@@ -666,14 +666,14 @@ fn packed_prefix(h:LoopHeader)->i64 {
     _ = lane_finish(h,n);
     _ = x64_rr(57,counter,limit);
     let done:i64 = x64_branch(4);
-    _ = fix(short,pc());
-    if alias != 0 { _ = fix(alias,pc()); }
-    if empty != 0 { _ = fix(empty,pc()); }
-    if clipped != 0 { _ = fix(clipped,pc()); }
-    if negative != 0 { _ = fix(negative,pc()); }
+    _ = x64_patch(short,pc());
+    if alias != 0 { _ = x64_patch(alias,pc()); }
+    if empty != 0 { _ = x64_patch(empty,pc()); }
+    if clipped != 0 { _ = x64_patch(clipped,pc()); }
+    if negative != 0 { _ = x64_patch(negative,pc()); }
     i = 1;
     while i <= h.count {
-        if lane_guard(i,h) { _ = fix(get(lane_aux(i)+LANE_INPUT),pc()); }
+        if lane_guard(i,h) { _ = x64_patch(get(lane_aux(i)+LANE_INPUT),pc()); }
         i = i+1;
     }
     return done;

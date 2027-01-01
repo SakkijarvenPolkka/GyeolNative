@@ -4,6 +4,12 @@ on:
     branches: [native-next, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main, preview42-5-main, preview43-main, preview44-main, preview44-1-main, rc1-main]
     paths: ['native/**', '.github/workflows/native-linux.yml']
   workflow_dispatch:
+    inputs:
+      windows_large_data:
+        description: 'Read external data across 2 GiB and 4 GiB on Windows'
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -695,6 +701,22 @@ jobs:
           Copy-Item "$current/gyeol.exe" build/p38.exe
           Copy-Item "$old/gyeol.exe" build/previous.exe
           Copy-Item "$legacy/gyeol.exe" build/legacy.exe
+      - name: Run the cache-produced Windows compiler and check native file ranges
+        env:
+          LARGE_DATA: ${{ inputs.windows_large_data }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $options = @('--require-windows', '--report', 'build/native-cache-replay.json')
+          if ($env:LARGE_DATA -eq 'true') { $options += '--large-data' }
+          python -I -B -S tests/native_cache_replay.py @options
+      - name: Preserve native Windows replay results
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-cache-replay-${{ github.run_id }}-${{ github.run_attempt }}
+          path: native/build/native-cache-replay.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Check native dependencies, edited builds and bare-x64 output on Windows
         run: |
           $PSNativeCommandUseErrorActionPreference = $true

@@ -9,7 +9,7 @@ const BXI_LIMIT = 24;
 
 fn bx_can_inline(target:i64)->bool {
     if !bx_target() { return false; }
-    if target <= 0 || target >= get(C_FUNCTION_COUNT) || target >= N_IR_INLINE { return false; }
+    if target <= 0 || target >= get(C_FUNCTION_COUNT) || !function_fits(target) { return false; }
     return get(ir_inline_row(target)+1) == BXI_MAGIC;
 }
 
@@ -131,7 +131,7 @@ fn bxi_free(base:i64,i:i64,left:i64,arity:i64)->i64 {
     return -1;
 }
 fn bx_summarize(id:i64)->i64 {
-    if id <= 0 || id >= N_IR_INLINE { return 0; }
+    if id <= 0 || !function_fits(id) { return 0; }
     let base:i64 = ir_inline_row(id);
     _ = put(base+1,0);
     if !bx_target() || get(C_IR_TRUNCATED) != 0 { return 0; }

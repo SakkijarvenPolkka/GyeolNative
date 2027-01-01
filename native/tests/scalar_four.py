@@ -127,13 +127,17 @@ def run(compiler, checker, work, trace):
         for row in rows:
             ranges = row["inputRanges"]
             if len(ranges) == 4:
-                version = 2
-                assert row["arithmetic"] == "exhaustive" and "grid" not in row["spec"]
                 assert [r["argument"] for r in ranges] == [0, 1, 2, 3]
-                size = 1
-                for axis in ranges:
-                    size *= axis["max"] - axis["min"] + 1
-                assert size == row["spec"]["cases"] and 1 <= size <= 65536
+                if row["arithmetic"] == "polynomial":
+                    version = 3
+                    assert row["spec"]["grid"] == [2, 2, 2, 2]
+                else:
+                    version = max(2, version)
+                    assert row["arithmetic"] == "exhaustive" and "grid" not in row["spec"]
+                    size = 1
+                    for axis in ranges:
+                        size *= axis["max"] - axis["min"] + 1
+                    assert size == row["spec"]["cases"] and 1 <= size
             leaf_bytes(files, row, target)
         expected = check(files)["exports"]
         assert [e["cases"] for e in expected] == cases
@@ -152,7 +156,7 @@ def run(compiler, checker, work, trace):
             assert check(files, manifest)["exports"] == expected
             data = json.loads(manifest.read_bytes())
             assert data["version"] == version
-            data["version"] = 3 - version
+            data["version"] = 1 if version == 2 else 2
             bad = fresh(".json")
             bad.write_text(json.dumps(data), encoding="ascii")
             check(files, bad, "unsupported_version", 2)
@@ -168,7 +172,7 @@ def run(compiler, checker, work, trace):
         for target in TARGETS:
             invoke("// 결 🌱\r\n" + text.replace("\n", "\r\n"), target, code=code, **expected)
 
-    def static(text, target, axes, leaf, cases=None, limit=64):
+    def static(text, target, axes, leaf, cases=None, limit=64, arithmetic="exhaustive"):
         files = invoke(text, target, full=True)
         row, = json.loads(files["proof"].read_bytes())["exports"]
         assert row["proof"]["maxBytes"] == limit and len(leaf) <= limit
@@ -177,7 +181,7 @@ def run(compiler, checker, work, trace):
         if cases is None:
             assert row["arithmetic"] == "unverified" and "spec" not in row
         else:
-            assert row["arithmetic"] == "exhaustive" and row["spec"]["cases"] == cases
+            assert row["arithmetic"] == arithmetic and row["spec"]["cases"] == cases
         # The standalone checker must refuse the module, even though the
         # same scalar bytes passed a separate standalone arithmetic replay.
         check(files, failure="unsupported_profile", status=2)
@@ -220,6 +224,10 @@ fn main(a,b,c,d) { return digits(a,b,c,d); }
                limit=len(grid_code)-1, token="max_bytes")
         _, add = accept(unit(), [16], target)
         add_code = bytes.fromhex(add["exports"][0]["hex"])
+        poly4 = unit(BOX + " proof:poly")
+        accept(poly4, [16], target, bundle=True)
+        static(poly4.replace("fn add4", STATIC + "fn add4") + main, target,
+               axes, add_code, cases=16, arithmetic="polynomial")
         machine = static(STATIC + add4 + main, target, [], add_code)
         short = STATIC.replace("max_bytes: 64", "max_bytes: " + str(len(add_code)-1))
         invoke(short + add4 + main, target, code="S324", reason="max_bytes",
@@ -324,14 +332,17 @@ fn main()->unit {
         row["arithmetic"] = "polynomial"
         row["spec"]["grid"] = [16]*4
         altered["proof"].write_text(json.dumps(doc), encoding="ascii")
-        check(altered, failure="unsupported_profile", status=2)
+        check(altered, failure="evidence_mismatch")
         del row["spec"]["grid"]
         row["arithmetic"] = "exhaustive"
         for axis in row["inputRanges"]:
             axis.update(min=LO, max=HI)
         altered["proof"].write_text(json.dumps(doc), encoding="ascii")
         refused = check(altered, failure="spec_budget", status=2)
-        assert (refused["actual"], refused["limit"]) == (2**256, 65536)
+        caps = json.loads(launch([checker, "capabilities", "--json"]))
+        # Six live additions (three in each graph), plus two per tuple.
+        assert refused["actual"] == 2**256
+        assert refused["limit"] == caps["workUnits"] * caps["workUnitSize"] // 8
 
     reject(DELAY.replace("* 40;", "* 41;"), "S324", reason="spec_mismatch",
            inputs=[1, 0, 0, 0], expected=40, actual=41, token="*")
@@ -343,26 +354,27 @@ fn main()->unit {
            reason="spec_domain", inputs=[0, 0, 0, 1])
     reject(unit(BIN.replace("range3: 0 1", f"range3: {HI-1} {HI}"), "add(x3,1)", "return d+1;"),
            "S324", reason="spec_domain", inputs=[0, 0, 0, HI])
-    reject(unit("range0:0 0 range1:0 0 range2:0 0 range3:0 65536", "0", "return 0;"),
+    reject(unit("range0:0 0 range1:0 0 range2:0 0 range3:0 65536 work:2 proof:exhaustive", "0", "return 0;"),
            "S324", reason="spec_budget", actual=65537, limit=65536)
-    reject(unit(" ".join(f"range{i}:{LO} {HI}" for i in range(4)), "0", "return 0;"),
+    reject(unit(" ".join(f"range{i}:{LO} {HI}" for i in range(4)) +
+                " work:2 proof:exhaustive", "0", "return 0;"),
            "S324", reason="spec_budget", actual=HI, limit=65536)
     reject(unit(BIN.split(" range3")[0], "add(add(x0,x1),x2)"), "S353", token="d", advice="range3")
     reject(unit(BIN + " range3: 0 1"), "S353", token="range3")
     reject(unit(BIN.replace("range3: 0 1", "range3: 1 0")), "S353", token="range3")
-    reject(unit(BIN + " proof:poly"), "S357", token="d", advice="three")
-    reject(paired.replace("result:", "proof:poly result:"), "S357", token="d", advice="three")
+    reject(unit(BOX + " proof:poly", body="return a+b+c;"), "S324",
+           reason="spec_mismatch", inputs=[0, 0, 0, 1], expected=1, actual=0)
     reject(paired.replace("c + d;", "c;"), "S324", reason="spec_mismatch",
            inputs=[0, 0, 0, 1], expected=1, actual=0)
     reject(combined.replace("* 40;", "* 41;"), "S324", reason="spec_mismatch",
            inputs=[1, 0, 0, 0], expected=40, actual=41)
-    reject(paired.replace(BIN, "range0:0 0 range1:0 0 range2:0 0 range3:0 65536"),
+    reject(paired.replace(BIN, "range0:0 0 range1:0 0 range2:0 0 range3:0 65536 work:8 proof:exhaustive"),
            "S324", reason="spec_budget", actual=65537, limit=65536)
     reject(paired.replace("return a + b + c + d;", "if a<d {return a;} return d;"),
            "S350", token="if")
     reject(unit(ref="x4"), "S357", token="x4")
     reject(unit(ref="x3").replace(", d:i64", "").replace(" range3: 0 1", ""),
-           "S357", token="x3", advice="range3")
+           "S357", token="x3", advice="rangeN")
     reject(unit() + unit(ref="x3", body="return c;", name="last"), "S324",
            reason="spec_mismatch", inputs=[0, 0, 1, 0], expected=0, actual=1)
     return dict(ok=True, passed=sum(totals[k] for k in

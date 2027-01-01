@@ -2,28 +2,37 @@
 // terminals. Order variables by descending significance, interleaving
 // arguments. A bucket collision must compare the entire key. The memo
 // table can forget results, but the unique table must retain every node.
-// The unique-table and memo domains each have 2^16 buckets. A chain
-// ends at an exact triple comparison. Keep node words bounded to 8 MiB.
-// The other sparse payloads are <= 3.5 MiB plus 128-word bit rows.
-const BV_BUCKETS = 65536;
-const BV_NODE_LIMIT = 262144;
 fn bv_row(id:i64)->i64 {
     return paged_row(Region(0,0,4),id,K_PAGE_BV_NODES);
 }
 fn bv_word(index:i64)->i64 {
     return paged_row(Region(0,0,128),index,K_PAGE_BV_BITS);
 }
+// Linear hashing adds one bucket per unique node. Row zero holds
+// the generation and the largest power of two reached by this table.
+// A partial doubling uses the extra hash bit only for buckets already
+// split. Thus both indexes grow without a pause to rebuild every chain.
+fn bv_header()->i64 {
+    return paged_row(Region(0,0,2),0,K_PAGE_BV_TABLE);
+}
+fn bv_bucket(index:i64)->i64 {
+    return paged_row(Region(0,0,2),index+1,K_PAGE_BV_TABLE);
+}
+fn bv_cache(index:i64)->i64 {
+    return paged_row(Region(0,0,5),index,K_PAGE_BV_MEMO);
+}
 fn bv_hash(a:i64,b:i64,c:i64)->i64 {
     let x:i64 = ((a*1000003+b)*1000003+c)*LINK_PRIME;
-    return (x ^ (x >>> 23) ^ (x >>> 42)) & (BV_BUCKETS-1);
+    return x ^ (x >>> 23) ^ (x >>> 42);
 }
-// The last paid operation is legal. Preserve the first failed request
-// independently of table occupancy. A diagram can end exactly at capacity.
-const BV_WORK_EXHAUSTED = -1;
-const BV_NODES_EXHAUSTED = -2;
+fn bv_index(key:i64)->i64 {
+    let width:i64 = get(bv_header()+1);
+    let full:i64 = key & (width*2-1);
+    if full < get(C_BV_NEXT)-1 { return full; }
+    return key & (width-1);
+}
 fn bv_pay()->bool {
     let left:i64 = get(C_BV_FUEL);
-    if left == 0 { _ = put(C_BV_FUEL,BV_WORK_EXHAUSTED); }
     if left <= 0 { return false; }
     _ = put(C_BV_FUEL,left-1);
     return true;
@@ -31,18 +40,66 @@ fn bv_pay()->bool {
 // Allocate by demand in sparse storage. The generation lives with the
 // tables so reusing compiler scratch never revives an earlier proof.
 fn bv_begin()->i64 {
-    let cell:i64 = paged_row(Region(0,0,2),BV_BUCKETS,K_PAGE_BV_TABLE);
+    let cell:i64 = bv_header();
     _ = put(cell,get(cell)+1);
+    _ = put(cell+1,1);
     _ = put(C_BV_EPOCH,get(cell));
     return put(C_BV_NEXT,2);
 }
+fn bv_head(bucket:i64)->i64 {
+    if get(bucket) != get(C_BV_EPOCH) { return 0; }
+    return get(bucket+1);
+}
+// Split just one chain. Each inspected tuple costs a lookup. Exhaustion
+// invalidates this entire proof, even if a chain was only partly moved.
+fn bv_split(id:i64)->bool {
+    let added:i64 = id-1;
+    let width:i64 = get(bv_header()+1);
+    let prior:i64 = bv_bucket(added-width);
+    let fresh:i64 = bv_bucket(added);
+    let memo:i64 = bv_cache(added);
+    if fresh < 0 || memo < 0 { return false; }
+    var current:i64 = bv_head(prior);
+    var lo:i64 = 0;
+    var hi:i64 = 0;
+    while current != 0 {
+        if !bv_pay() { return false; }
+        let p:i64 = bv_row(current);
+        let next:i64 = get(p+3);
+        if (bv_hash(get(p),get(p+1),get(p+2)) & width) == 0 {
+            _ = put(p+3,lo);
+            lo = current;
+        } else {
+            _ = put(p+3,hi);
+            hi = current;
+        }
+        current = next;
+    }
+    let epoch:i64 = get(C_BV_EPOCH);
+    _ = put(prior,epoch);
+    _ = put(prior+1,lo);
+    _ = put(fresh,epoch);
+    _ = put(fresh+1,hi);
+    // A direct-mapped memo can move to the new half only if its
+    // identifying triple has the new bit. A missed cache is harmless.
+    let old:i64 = bv_cache(added-width);
+    if get(old) == epoch && (bv_hash(get(old+1),get(old+2),get(old+3)) & width) != 0 {
+        var i:i64 = 0;
+        while i < 5 { _ = put(memo+i,get(old+i)); i = i+1; }
+        _ = put(old,0);
+    }
+    if id == width*2 { _ = put(bv_header()+1,id); }
+    _ = put(C_BV_NEXT,id+1);
+    return true;
+}
 fn bv_make(rank:i64,low:i64,high:i64)->i64 {
     if low == high { return low; }
-    let bucket:i64 = paged_row(Region(0,0,2),bv_hash(rank,low,high),K_PAGE_BV_TABLE);
-    let epoch:i64 = get(C_BV_EPOCH);
-    var head:i64 = 0;
-    if get(bucket) == epoch { head = get(bucket+1); }
-    var id:i64 = head;
+    return bv_intern(rank,low,high);
+}
+fn bv_intern(rank:i64,low:i64,high:i64)->i64 {
+    if get(C_BV_FUEL) <= 0 { return 0; }
+    let key:i64 = bv_hash(rank,low,high);
+    var id:i64 = bv_head(bv_bucket(bv_index(key)));
     while id != 0 {
         if !bv_pay() { return 0; }
         let p:i64 = bv_row(id);
@@ -51,19 +108,19 @@ fn bv_make(rank:i64,low:i64,high:i64)->i64 {
     }
     if !bv_pay() { return 0; }
     id = get(C_BV_NEXT);
-    if id >= BV_NODE_LIMIT { _ = put(C_BV_FUEL,BV_NODES_EXHAUSTED); return 0; }
-    _ = put(C_BV_NEXT,id+1);
     let out:i64 = bv_row(id);
+    if out < 0 || !bv_split(id) { _ = put(C_BV_FUEL,0); return 0; }
+    let bucket:i64 = bv_bucket(bv_index(key));
     _ = put(out,rank);
     _ = put(out+1,low);
     _ = put(out+2,high);
-    _ = put(out+3,head);
-    _ = put(bucket,epoch);
+    _ = put(out+3,bv_head(bucket));
+    _ = put(bucket,get(C_BV_EPOCH));
     _ = put(bucket+1,id);
     return id;
 }
 fn bv_rank(id:i64)->i64 {
-    if id < 2 { return 64*get(C_BV_AXES); }
+    if id < 2 { return 64*sc_axis_count(); }
     return get(bv_row(id));
 }
 fn bv_child(id:i64,rank:i64,edge:i64)->i64 {
@@ -72,28 +129,76 @@ fn bv_child(id:i64,rank:i64,edge:i64)->i64 {
     if get(p) != rank { return id; }
     return get(p+edge);
 }
-// Shannon expansion. Every recursive step eliminates the top variable.
-fn bv_ite(test:i64,yes:i64,no:i64)->i64 {
-    if !bv_pay() { return 0; }
+fn bv_cached(test:i64,yes:i64,no:i64)->i64 {
     if test == 0 || yes == no { return no; }
     if test == 1 { return yes; }
     if yes == 1 && no == 0 { return test; }
-    let memo:i64 = paged_row(Region(0,0,5),bv_hash(test,yes,no),K_PAGE_BV_MEMO);
+    let memo:i64 = bv_cache(bv_index(bv_hash(test,yes,no)));
     if get(memo) == get(C_BV_EPOCH) && get(memo+1) == test &&
        get(memo+2) == yes && get(memo+3) == no { return get(memo+4); }
-    var rank:i64 = bv_rank(test);
-    let y:i64 = bv_rank(yes);
-    let n:i64 = bv_rank(no);
-    if y < rank { rank = y; }
-    if n < rank { rank = n; }
-    let lo:i64 = bv_ite(bv_child(test,rank,1),bv_child(yes,rank,1),bv_child(no,rank,1));
-    let hi:i64 = bv_ite(bv_child(test,rank,2),bv_child(yes,rank,2),bv_child(no,rank,2));
-    let result:i64 = bv_make(rank,lo,hi);
-    _ = put(memo,get(C_BV_EPOCH));
-    _ = put(memo+1,test);
-    _ = put(memo+2,yes);
-    _ = put(memo+3,no);
-    _ = put(memo+4,result);
+    return -1;
+}
+fn bv_pending(depth:i64)->i64 {
+    return paged_row(Region(0,0,5),depth,K_PAGE_BV_STACK);
+}
+// Shannon expansion. Each child removes the top variable. Retain the
+// operands, selected rank and completed low edge in paged storage. A
+// negative result means descend, since every valid edge is nonnegative.
+fn bv_ite(test:i64,yes:i64,no:i64)->i64 {
+    var t:i64 = test;
+    var y:i64 = yes;
+    var n:i64 = no;
+    var depth:i64 = 0;
+    var result:i64 = -1;
+    while result < 0 || depth > 0 {
+        if result < 0 {
+            if !bv_pay() { return 0; }
+            result = bv_cached(t,y,n);
+            if result < 0 {
+                var rank:i64 = bv_rank(t);
+                let yr:i64 = bv_rank(y);
+                let nr:i64 = bv_rank(n);
+                if yr < rank { rank = yr; }
+                if nr < rank { rank = nr; }
+                let frame:i64 = bv_pending(depth);
+                if frame < 0 { _ = put(C_BV_FUEL,0); return 0; }
+                _ = put(frame,t);
+                _ = put(frame+1,y);
+                _ = put(frame+2,n);
+                _ = put(frame+3,rank);
+                _ = put(frame+4,-1);
+                depth = depth+1;
+                t = bv_child(t,rank,1);
+                y = bv_child(y,rank,1);
+                n = bv_child(n,rank,1);
+            }
+        } else {
+            let frame:i64 = bv_pending(depth-1);
+            t = get(frame);
+            y = get(frame+1);
+            n = get(frame+2);
+            let rank:i64 = get(frame+3);
+            let lo:i64 = get(frame+4);
+            if lo < 0 {
+                _ = put(frame+4,result);
+                t = bv_child(t,rank,2);
+                y = bv_child(y,rank,2);
+                n = bv_child(n,rank,2);
+                result = -1;
+            } else {
+                result = bv_make(rank,lo,result);
+                if get(C_BV_FUEL) <= 0 { return 0; }
+                // Descendants can split the bucket. Resolve it again.
+                let memo:i64 = bv_cache(bv_index(bv_hash(t,y,n)));
+                _ = put(memo,get(C_BV_EPOCH));
+                _ = put(memo+1,t);
+                _ = put(memo+2,y);
+                _ = put(memo+3,n);
+                _ = put(memo+4,result);
+                depth = depth-1;
+            }
+        }
+    }
     return result;
 }
 fn bv_not(a:i64)->i64 { return bv_ite(a,0,1); }
@@ -112,7 +217,7 @@ fn bv_const(out:i64,value:i64)->i64 {
     return out;
 }
 fn bv_ref(id:i64,temp:i64)->i64 {
-    if bv_literal(id) { return bv_const(bv_word(SV_NODES+temp),sv_get(id)); }
+    if id < 65536 || get(id+1) == SC_LITERAL { return bv_const(bv_word(get(C_SPEC_TOP)+temp),sv_get(id)); }
     return bv_word((id-sv_node(0))/W_SPEC_NODES);
 }
 // Lower bit positions break ties. Reverse the ordering at the sign bit.
@@ -132,8 +237,8 @@ fn bv_lt(a:i64,b:i64)->i64 {
 // Compress only bits fixed by the endpoints or equal to the sign bit
 // throughout the interval. Conjoin both exact interval predicates.
 fn bv_axis(row:i64,index:i64)->i64 {
-    let lo:i64 = get(row+OBJ_RANGE_LOW+index);
-    let hi:i64 = get(row+OBJ_RANGE_HIGH+index);
+    let lo:i64 = sc_bound_at(row,index,0);
+    let hi:i64 = sc_bound_at(row,index,1);
     let out:i64 = bv_word(index);
     var i:i64 = 63;
     while i >= 0 {
@@ -142,13 +247,13 @@ fn bv_axis(row:i64,index:i64)->i64 {
         var bit:i64 = x & 1;
         if x != y {
             if i < 63 && x == -1 && y == 0 { bit = get(out+63); }
-            else { bit = bv_make((63-i)*get(C_BV_AXES)+index,0,1); }
+            else { bit = bv_make((63-i)*sc_axis_count()+index,0,1); }
         }
         _ = put(out+i,bit);
         i = i-1;
     }
-    let below:i64 = bv_lt(out,bv_const(bv_word(SV_NODES),lo));
-    let above:i64 = bv_lt(bv_const(bv_word(SV_NODES),hi),out);
+    let below:i64 = bv_lt(out,bv_const(bv_word(get(C_SPEC_TOP)),lo));
+    let above:i64 = bv_lt(bv_const(bv_word(get(C_SPEC_TOP)),hi),out);
     return bv_not(bv_or(below,above));
 }
 // Ripple carry for addition or two's-complement subtraction. Signed
@@ -170,47 +275,25 @@ fn bv_sum(out:i64,a:i64,b:i64,subtract:bool)->i64 {
     }
     return bv_xor(prior,carry);
 }
-// If a sign bit repeats down to k, its total contribution is
-// -2^k. This follows from the two's-complement place weights, even
-// when the shared bit is a non-constant Boolean function. The form is
-// valid at either width. A signed 64 by 64 product fits in 128 bits.
-fn bv_sign_position(x:i64)->i64 {
-    var i:i64 = 63;
-    while i > 0 && get(x+i-1) == get(x+63) { i = i-1; }
-    return i;
-}
-fn bv_terms(x:i64)->i64 {
-    var i:i64 = bv_sign_position(x);
-    var count:i64 = 0;
-    while i >= 0 {
-        if get(x+i) != 0 { count = count+1; }
-        i = i-1;
-    }
-    return count;
-}
-fn bv_product(out:i64,lhs:i64,rhs:i64,checked:bool)->i64 {
-    var a:i64 = lhs;
-    var b:i64 = rhs;
-    if bv_terms(a) < bv_terms(b) { a = rhs; b = lhs; }
-    let sign:i64 = bv_sign_position(b);
+// Multiply sign-extended operands modulo 2^128 for the reference, or
+// modulo 2^64 for machine IMUL. A signed 64x64 product fits in 128 bits.
+fn bv_product(out:i64,a:i64,b:i64,checked:bool)->i64 {
     var width:i64 = 64;
     if checked { width = 128; }
     var i:i64 = 0;
     while i < width { _ = put(out+i,0); i = i+1; }
     i = 0;
-    while i <= sign && get(C_BV_FUEL) >= 0 {
-        let scale:i64 = get(b+i);
+    while i < width && get(C_BV_FUEL) > 0 {
+        var scale:i64 = get(b+63);
+        if i < 64 { scale = get(b+i); }
         if scale != 0 {
             var carry:i64 = 0;
-            if i == sign { carry = 1; }
             var j:i64 = 0;
             while i+j < width {
                 var bit:i64 = get(a+63);
                 if j < 64 { bit = get(a+j); }
-                var term:i64 = bv_and(bit,scale);
-                if i == sign { term = bv_not(term); }
                 let x:i64 = get(out+i+j);
-                let delta:i64 = bv_xor(x,term);
+                let delta:i64 = bv_xor(x,bv_and(bit,scale));
                 _ = put(out+i+j,bv_xor(delta,carry));
                 carry = bv_ite(delta,carry,x);
                 j = j+1;
@@ -226,107 +309,62 @@ fn bv_product(out:i64,lhs:i64,rhs:i64,checked:bool)->i64 {
     }
     return bad;
 }
-// Correspondence to decoder semantics, without reading source IR.
-// Every reference intermediate contributes its own failure predicate.
-// Translate a decoded word operation to its bitvector interpretation.
-// The source expression uses checked signed arithmetic. Only the machine
-// side can wrap, so equal bit patterns alone do not establish a proof.
-fn bv_kind(op:i64)->i64 {
-    if op < MD_WIDE { return op; }
-    if op == MD_WIDE+MD_ADD { return SP_ADD; }
-    if op == MD_WIDE+MD_SUB { return SP_SUB; }
-    if op == MD_WIDE+MD_MUL { return SP_MUL; }
-    if op == MD_WIDE+MD_AND { return SP_AND; }
-    if op == MD_WIDE+MD_OR { return SP_OR; }
-    if op == MD_WIDE+MD_XOR { return SP_XOR; }
-    if op == MD_WIDE+MD_CMOVG { return SP_MIN; }
-    if op == MD_WIDE+MD_CMOVL { return SP_MAX; }
-    return -1;
-}
-fn bv_literal(v:i64)->bool { return v < SP_LITERAL_LIMIT || get(v+1) == SC_LITERAL; }
-fn bv_same(a:i64,b:i64)->bool {
-    if !bv_pay() { return false; }
-    if a == b { return true; }
-    if bv_literal(a) || bv_literal(b) {
-        return bv_literal(a) && bv_literal(b) && sv_get(a) == sv_get(b);
-    }
-    let op:i64 = bv_kind(get(a+1));
-    if op < SP_ADD || op > SP_XOR || op == SP_DIV || op == SP_MOD ||
-       op != bv_kind(get(b+1)) { return false; }
-    let left:i64 = get(a+2);
-    let right:i64 = get(a+3);
-    if bv_same(left,get(b+2)) && bv_same(right,get(b+3)) { return true; }
-    // No reassociation, cancellation, distributivity or guessed ranges.
-    return op != SP_SUB && bv_same(left,get(b+3)) && bv_same(right,get(b+2));
-}
-// Congruence is an exact word-level reduction before Shannon expansion.
-// Every checked operation must first be defined on the entire signed box.
-// Bounds are independent of polynomial degrees. Overlap of subexpressions
-// can make them too loose, in which case fall through to exact bit logic.
-fn bv_congruent(row:i64,first:i64,count:i64)->bool {
-    let roots:i64 = sv_output(0);
-    if !bv_same(get(roots),get(roots+1)) { return false; }
+// Bit positions outside the word supply zero, except that SAR copies
+// the original sign. Left shift deliberately discards the high bits.
+fn bv_shift(op:i64,out:i64,a:i64,count:i64)->i64 {
+    if count < 0 || count >= 64 { return -1; }
+    var fill:i64 = 0;
+    if op == SP_SAR || op == MD_WIDE+MD_SAR { fill = get(a+63); }
+    var start:i64 = count;
+    if op == SP_SHL || op == MD_WIDE+MD_SHL { start = -count; }
     var i:i64 = 0;
-    while i < count {
-        let cell:i64 = poly_cell(sv_node(i));
-        _ = put(cell,get(row+OBJ_RANGE_LOW+i));
-        _ = put(cell+1,get(row+OBJ_RANGE_HIGH+i));
+    while i < 64 {
+        let source:i64 = start+i;
+        var bit:i64 = fill;
+        if source >= 0 && source < 64 { bit = get(a+source); }
+        _ = put(out+i,bit);
         i = i+1;
     }
-    var p:i64 = first;
-    while p != 0 {
-        if !bv_pay() { return false; }
-        let op:i64 = get(p+1);
-        if op < MD_WIDE {
-            let out:i64 = poly_cell(p);
-            if op == SP_AND || op == SP_OR || op == SP_XOR {
-                _ = put(out,1 << 63);
-                _ = put(out+1,9223372036854775807);
-            } else {
-                if op != SP_ADD && op != SP_SUB && op != SP_MUL &&
-                   op != SP_MIN && op != SP_MAX { return false; }
-                if !poly_bounds(out,op,get(p+2),get(p+3)) { return false; }
-            }
-        }
-        p = get(p+5);
-    }
-    return get(C_BV_FUEL) >= 0;
+    return 0;
 }
+// Correspondence to decoder semantics, without reading source IR.
+// Every reference intermediate contributes its own failure predicate.
 fn bv_eval(node:i64)->i64 {
-    let op:i64 = bv_kind(get(node+1));
+    let op:i64 = get(node+1);
     let a:i64 = bv_ref(get(node+2),0);
-    let b:i64 = bv_ref(get(node+3),1);
     let out:i64 = bv_ref(node,2);
-    let checked:bool = get(node+1) < MD_WIDE;
-    if op == SP_ADD || op == SP_SUB {
-        let overflow:i64 = bv_sum(out,a,b,op == SP_SUB);
+    if sp_shift(op) || (op >= MD_WIDE+MD_SHL && op <= MD_WIDE+MD_SHR) {
+        return bv_shift(op,out,a,get(node+3));
+    }
+    let b:i64 = bv_ref(get(node+3),1);
+    let checked:bool = op < MD_WIDE;
+    if op == SP_ADD || op == SP_SUB || op == MD_WIDE+MD_ADD || op == MD_WIDE+MD_SUB {
+        let overflow:i64 = bv_sum(out,a,b,op == SP_SUB || op == MD_WIDE+MD_SUB);
         if checked { return overflow; }
         return 0;
     }
-    if op == SP_MUL { return bv_product(out,a,b,checked); }
+    if op == SP_MUL || op == MD_WIDE+MD_MUL { return bv_product(out,a,b,checked); }
     var choose:i64 = -1;
-    if op == SP_MIN { choose = bv_lt(a,b); }
-    if op == SP_MAX { choose = bv_lt(b,a); }
+    if op == SP_MIN || op == MD_WIDE+MD_CMOVG { choose = bv_lt(a,b); }
+    if op == SP_MAX || op == MD_WIDE+MD_CMOVL { choose = bv_lt(b,a); }
     var i:i64 = 0;
     while i < 64 {
         let x:i64 = get(a+i);
         let y:i64 = get(b+i);
         var bit:i64 = -1;
         if choose >= 0 { bit = bv_ite(choose,x,y); }
-        if op == SP_AND { bit = bv_and(x,y); }
-        if op == SP_OR { bit = bv_or(x,y); }
-        if op == SP_XOR { bit = bv_xor(x,y); }
+        if op == SP_AND || op == MD_WIDE+MD_AND { bit = bv_and(x,y); }
+        if op == SP_OR || op == MD_WIDE+MD_OR { bit = bv_or(x,y); }
+        if op == SP_XOR || op == MD_WIDE+MD_XOR { bit = bv_xor(x,y); }
         if bit < 0 { return -1; }
         _ = put(out+i,bit);
         i = i+1;
     }
     return 0;
 }
-// Select a satisfying assignment by the signed order of the concrete
-// sweep. Axis zero varies fastest, regardless of the BDD variable order.
-// Restrict the violation set one bit at a time. The sign prefers one,
-// lower bits prefer zero. If that choice is empty, all remaining values
-// have the other bit. No fixed-size path or repeated sign-bit assumption.
+// Choose the earliest violating tuple in mixed radix order. Each
+// restriction keeps the remainder satisfiable. Prefer a negative sign
+// bit, then smaller magnitudes in unsigned order within each sign.
 fn bv_witness(row:i64,root:i64,count:i64)->i64 {
     var remaining:i64 = root;
     var axis:i64 = count;
@@ -341,46 +379,272 @@ fn bv_witness(row:i64,root:i64,count:i64)->i64 {
             var digit:i64 = 1;
             if bit < 63 { want = bv_not(want); digit = 0; }
             let subset:i64 = bv_and(remaining,want);
-            if get(C_BV_FUEL) < 0 { return -1; }
+            if get(C_BV_FUEL) <= 0 { return -1; }
             if subset == 0 { digit = 1-digit; }
             else { remaining = subset; }
             value = value | (digit << bit);
         }
-        if value < get(row+OBJ_RANGE_LOW+axis) || value > get(row+OBJ_RANGE_HIGH+axis) { return -1; }
+        if value < sc_bound_at(row,axis,0) || value > sc_bound_at(row,axis,1) { return -1; }
         _ = put(sv_node(axis),value);
     }
     if remaining == 0 { return -1; }
     return 1;
 }
+// Congruence over entire words avoids constructing bit diagrams for
+// multipliers and other expensive common subexpressions. Distinct tags
+// identify literal values, input axes and operations. The same intern
+// table compares the complete tuple even on hash collisions. Classes
+// use a fresh epoch separate from all Boolean nodes.
+fn bv_word_op(op:i64)->i64 {
+    if op >= SP_EXACT && op <= SP_EXACT+SP_FLOG32-SP_FSIN64 { return op; }
+    if op >= SP_ADD && op <= SP_SHR && op != SP_DIV && op != SP_MOD { return op; }
+    if op == MD_WIDE+MD_ADD { return SP_ADD; }
+    if op == MD_WIDE+MD_SUB { return SP_SUB; }
+    if op == MD_WIDE+MD_MUL { return SP_MUL; }
+    if op == MD_WIDE+MD_AND { return SP_AND; }
+    if op == MD_WIDE+MD_OR { return SP_OR; }
+    if op == MD_WIDE+MD_XOR { return SP_XOR; }
+    if op == MD_WIDE+MD_CMOVG { return SP_MIN; }
+    if op == MD_WIDE+MD_CMOVL { return SP_MAX; }
+    if op == MD_WIDE+MD_SHL { return SP_SHL; }
+    if op == MD_WIDE+MD_SAR { return SP_SAR; }
+    if op == MD_WIDE+MD_SHR { return SP_SHR; }
+    return sp_float_op(op);
+}
+fn bv_word_class(id:i64)->i64 {
+    if id < SP_WIDE_LITERAL || get(id+1) == SC_LITERAL {
+        return bv_intern(0,sv_get(id),0);
+    }
+    return get(poly_cell(id)+2);
+}
+// Every reference step must be defined on its entire box before
+// equating a mathematical operation with a wrapping instruction.
+// A coarse bound can prevent a proof, never establish a false one.
+fn bv_word_bounds(out:i64,op:i64,a:i64,b:i64)->bool {
+    // The identity below can be eliminated only after proving its
+    // approximation domain on every point in the box.
+    if sm_unary(op) {
+        let lower:i64 = poly_limit(a,0);
+        let upper:i64 = poly_limit(a,1);
+        _ = put(out,lower);
+        _ = put(out+1,upper);
+        return sm_range(op,lower,upper);
+    }
+    if op == SP_ADD || op == SP_SUB || op == SP_MUL ||
+       op == SP_MIN || op == SP_MAX || op == SP_SAR {
+        return poly_bounds(out,op,a,b);
+    }
+    var lo:i64 = 1 << 63;
+    var hi:i64 = 9223372036854775807;
+    if op == SP_AND {
+        // A nonnegative operand bounds every subset of its set bits.
+        if poly_limit(a,0) >= 0 { lo = 0; hi = poly_limit(a,1); }
+        if poly_limit(b,0) >= 0 {
+            lo = 0;
+            if poly_limit(b,1) < hi { hi = poly_limit(b,1); }
+        }
+    }
+    if op == SP_SHR && b > 0 { lo = 0; hi = -1 >>> b; }
+    _ = put(out,lo);
+    _ = put(out+1,hi);
+    return true;
+}
+fn bv_congruent(row:i64,first:i64,count:i64)->bool {
+    _ = bv_begin();
+    var i:i64 = 0;
+    while i < count {
+        let input:i64 = poly_cell(sv_node(i));
+        _ = put(input,sc_bound_at(row,i,0));
+        _ = put(input+1,sc_bound_at(row,i,1));
+        _ = put(input+2,bv_intern(1,i,0));
+        i = i+1;
+    }
+    var node:i64 = first;
+    while node != 0 {
+        if !bv_pay() { return false; }
+        let tag:i64 = get(node+1);
+        let op:i64 = bv_word_op(tag);
+        if op == 0 { return false; }
+        let a:i64 = get(node+2);
+        let b:i64 = get(node+3);
+        let out:i64 = poly_cell(node);
+        let x:i64 = bv_word_class(a);
+        let y:i64 = bv_word_class(b);
+        // Only commutative integer operations may swap their operands.
+        // In particular, FP NaN selection can depend on operand order.
+        if sm_unary(op) { _ = put(out+2,x); }
+        else if x > y && (op == SP_ADD || op == SP_MUL || op == SP_MIN ||
+           op == SP_MAX || op == SP_AND || op == SP_OR || op == SP_XOR) {
+            _ = put(out+2,bv_intern(op,y,x));
+        } else { _ = put(out+2,bv_intern(op,x,y)); }
+        node = get(node+5);
+    }
+    let pair:i64 = sv_output(0);
+    let x:i64 = bv_word_class(get(pair));
+    let y:i64 = bv_word_class(get(pair+1));
+    return x == y && get(C_BV_FUEL) > 0;
+}
+// Once the word classes agree, only reference definedness remains.
+// Propagate the widest actual dependency in each current box. The
+// maximum over a union is the maximum of the two operand maxima, so
+// no input bitmap or scan of unrelated axes is necessary.
+fn bv_widest(a:i64,b:i64)->i64 {
+    if a == 0 { return b; }
+    if b == 0 { return a; }
+    let left:i64 = (get(a+1)-get(a)) ^ (1 << 63);
+    let right:i64 = (get(b+1)-get(b)) ^ (1 << 63);
+    if right > left || (right == left && b < a) { return b; }
+    return a;
+}
+fn bv_partition(first:i64,depth:i64)->i64 {
+    var node:i64 = first;
+    while node != 0 {
+        if !bv_pay() { return -1; }
+        let op:i64 = get(node+1);
+        if op < MD_WIDE {
+            let a:i64 = get(node+2);
+            let b:i64 = get(node+3);
+            let bounds:i64 = poly_cell(node);
+            let axis:i64 = bv_widest(poly_degree(a),poly_degree(b));
+            _ = put(bounds+2,axis);
+            if !bv_word_bounds(bounds,op,a,b) {
+                if axis == 0 { return -1; }
+                let span:i64 = get(axis+1)-get(axis);
+                if span == 0 { return -1; }
+                // 'span' is the unsigned difference, even for a full
+                // signed axis. Bisect without forming the inclusive size.
+                let frame:i64 = bv_word(get(C_SPEC_TOP)+depth);
+                _ = put(frame,axis);
+                _ = put(frame+1,get(axis));
+                _ = put(frame+2,get(axis+1));
+                _ = put(frame+3,0);
+                _ = put(axis+1,get(axis)+(span >>> 1));
+                return depth+1;
+            }
+        }
+        node = get(node+5);
+    }
+    // All steps are safe throughout this box. Restore completed pairs
+    // and move to the next disjoint sibling. Depth zero means full cover.
+    var left:i64 = depth;
+    while left > 0 {
+        let frame:i64 = bv_word(get(C_SPEC_TOP)+left-1);
+        let slot:i64 = get(frame);
+        if get(frame+3) == 0 {
+            _ = put(slot,get(slot+1)+1);
+            _ = put(slot+1,get(frame+2));
+            _ = put(frame+3,1);
+            return left;
+        }
+        _ = put(slot,get(frame+1));
+        _ = put(slot+1,get(frame+2));
+        left = left-1;
+    }
+    return 0;
+}
+fn bv_cover(first:i64,count:i64)->bool {
+    var i:i64 = 0;
+    while i < count {
+        let slot:i64 = poly_cell(sv_node(i));
+        _ = put(slot+2,slot);
+        i = i+1;
+    }
+    // Depth-first traversal uses at most one frame per input bit.
+    // Reserve half the remaining allowance for the Boolean proof.
+    let reserve:i64 = get(C_BV_FUEL)/2;
+    _ = put(C_BV_FUEL,get(C_BV_FUEL)-reserve);
+    var pending:i64 = bv_partition(first,0);
+    while pending > 0 { pending = bv_partition(first,pending); }
+    _ = put(C_BV_FUEL,get(C_BV_FUEL)+reserve);
+    return pending == 0;
+}
+// These points are solely a search for a counterexample. Never infer
+// equivalence from a sample. A failure is replayed in the normal sweep
+// evaluator to recover the original operation and source diagnostic.
+fn bv_probe(row:i64,first:i64,count:i64)->bool {
+    var cost:i64 = 2;
+    var node:i64 = first;
+    while node != 0 { cost = cost+1; node = get(node+5); }
+    // When the full set of corners exceeds the probe budget, sample
+    // both opposite corners and the midpoint without a variable mask.
+    let reserve:i64 = get(C_BV_FUEL)/2;
+    var corners:i64 = 1;
+    var axis:i64 = 0;
+    while axis < count && corners <= reserve/cost/2 {
+        corners = corners*2;
+        axis = axis+1;
+    }
+    if axis < count { corners = 2; }
+    var index:i64 = 0;
+    while index <= corners && cost <= get(C_BV_FUEL)-reserve {
+        _ = put(C_BV_FUEL,get(C_BV_FUEL)-cost);
+        var i:i64 = 0;
+        while i < count {
+            let low:i64 = sc_bound_at(row,i,0);
+            let high:i64 = sc_bound_at(row,i,1);
+            var x:i64 = low;
+            if axis < count { if index == 1 { x = high; } }
+            else { if (index & (1 << i)) != 0 { x = high; } }
+            if index == corners { x = low+((high-low) >>> 1); }
+            _ = put(sv_node(i),x);
+            i = i+1;
+        }
+        node = first;
+        while node != 0 {
+            let op:i64 = get(node+1);
+            let a:i64 = sv_get(get(node+2));
+            let b:i64 = sv_get(get(node+3));
+            if op >= MD_WIDE {
+                if !sv_wide(node,op-MD_WIDE,a,b) { return false; }
+            } else {
+                var result:i64 = 0;
+                if op == SP_FFMA64 || op == SP_FFMA32 { result = sv_fused(node,op,a,b); }
+                else { result = sv_reference(op,a,b); }
+                if !sv_exact(op,a,b,result) { return true; }
+                _ = put(node,result);
+            }
+            node = get(node+5);
+        }
+        let pair:i64 = sv_output(0);
+        if sv_get(get(pair)) != sv_get(get(pair+1)) { return true; }
+        index = index+1;
+    }
+    return false;
+}
 // -1 is unavailable, 0 is a proof, 1 requests one concrete replay.
 // No partially constructed result is observable on budget exhaustion.
-fn bv_prove(row:i64,first:i64,fuel:i64)->i64 {
+// Distinguish an unsupported symbolic operation from exhausted work.
+// Automatic planning can fall back to a complete sweep in both cases.
+const BV_UNSUPPORTED = -2;
+fn bv_prove(row:i64,first:i64,fuel:i64,cost:i64)->i64 {
     _ = put(C_BV_FUEL,fuel);
     if fuel <= 0 { return -1; }
     var node:i64 = first;
+    var costly:bool = false;
     while node != 0 {
-        if get(node+1) == SP_DIV || get(node+1) == SP_MOD { return -1; }
+        let op:i64 = bv_word_op(get(node+1));
+        if op == 0 { return BV_UNSUPPORTED; }
+        if op == SP_MUL || sp_float(op) { costly = true; }
         node = get(node+5);
     }
-    let count:i64 = sv_scalar_axes();
-    if count < 1 || count > SC_AXES || get(C_SPEC_BINDINGS) != (1 << count)-1 { return -1; }
-    _ = put(C_BV_AXES,count);
+    let count:i64 = sc_axis_count();
+    if bv_congruent(row,first,count) && bv_cover(first,count) { return 0; }
+    if costly && get(row+SP_ELEMENT) > fuel/cost && bv_probe(row,first,count) { return 1; }
+    if get(C_BV_FUEL) <= 0 { return -1; }
     _ = bv_begin();
-    if get(C_BV_EPOCH) == 0 { return -1; }
-    if bv_congruent(row,first,count) { return 0; }
-    if get(C_BV_FUEL) < 0 { return -1; }
     var domain:i64 = 1;
     var i:i64 = 0;
     while i < count {
         domain = bv_and(domain,bv_axis(row,i));
         i = i+1;
     }
-    if domain == 0 || get(C_BV_FUEL) < 0 { return -1; }
+    if domain == 0 || get(C_BV_FUEL) <= 0 { return -1; }
     var bad:i64 = 0;
     node = first;
     while node != 0 {
         let overflow:i64 = bv_eval(node);
-        if overflow < 0 || get(C_BV_FUEL) < 0 { return -1; }
+        if get(C_BV_FUEL) <= 0 { return -1; }
+        if overflow < 0 { return BV_UNSUPPORTED; }
         bad = bv_or(bad,overflow);
         node = get(node+5);
     }
@@ -393,50 +657,90 @@ fn bv_prove(row:i64,first:i64,fuel:i64)->i64 {
         i = i+1;
     }
     let violation:i64 = bv_and(domain,bad);
-    if get(C_BV_FUEL) < 0 { return -1; }
+    if get(C_BV_FUEL) <= 0 { return -1; }
     if violation == 0 { return 0; }
     return bv_witness(row,violation,count);
 }
 
-// Decide only after the final bytes have supplied a live arithmetic DAG.
-// Existing sweeps and explicit polynomial proofs retain their old bounds.
-// A partial grid is never evidence for a symbolic decision.
-fn sc_plan(row:i64,first:i64,cost:i64)->i64 {
-    let at:i64 = get(row+OBJ_BODY);
-    if sc_pieces(row) { return piece_plan(row,first,cost); }
-    let automatic:bool = sc_pending(row);
-    if automatic || polynomial(row) {
-        let grid:i64 = poly_grid(row,first);
-        if grid > 0 && grid <= SC_CASES {
-            _ = put(row+SP_LAYOUT,SC_POLY);
-            _ = put(row+SP_ELEMENT,grid);
-            return 0;
+// One frame per unfinished binary split. Store the original endpoints,
+// so restoring nested splits never depends on a rounded midpoint.
+fn bv_region(depth:i64)->i64 {
+    return paged_row(Region(0,0,4),depth,K_PAGE_BV_REGIONS);
+}
+fn bv_restore(depth:i64,advance_box:bool)->i64 {
+    var n:i64 = depth;
+    while n > 0 {
+        let top:i64 = bv_region(n-1);
+        let slot:i64 = get(top);
+        if advance_box && get(top+3) == 0 {
+            _ = put(slot,get(slot+1)+1);
+            _ = put(slot+1,get(top+2));
+            _ = put(top+3,1);
+            return n;
         }
-        if !automatic {
-            if grid == 0 { return sp_reject(SP_PATH,at,0,0); }
-            return sp_reject(SP_BUDGET,at,grid,SC_CASES);
-        }
+        _ = put(slot,get(top+1));
+        _ = put(slot+1,get(top+2));
+        n = n-1;
     }
-    if !automatic && !sc_symbolic(row) { return sp_reject(SP_PATH,at,0,0); }
-    let used:i64 = get(C_SPEC_WORK);
-    if used >= SV_BUDGET { return sp_reject(SP_BUDGET,at,used+1,SV_BUDGET); }
-    let fund:i64 = (SV_BUDGET-used)*SC_CASES;
-    let result:i64 = bv_prove(row,first,fund);
-    let left:i64 = get(C_BV_FUEL);
-    if left < 0 {
-        if left == BV_NODES_EXHAUSTED {
-            return sp_reject(SP_BUDGET,at,BV_NODE_LIMIT+1,BV_NODE_LIMIT);
-        }
-        return sp_reject(SP_BUDGET,at,fund+1,fund);
-    }
-    if result < 0 || result > 1 { return sp_reject(SP_PATH,at,0,0); }
-    let work:i64 = fund-left+result*cost;
-    if work > fund { return sp_reject(SP_BUDGET,at,work,fund); }
-    _ = put(C_SPEC_WORK,used+(work+SC_CASES-1)/SC_CASES);
-    _ = put(row+SP_LAYOUT,SC_BITVECTOR);
-    // Zero is a completed proof. One requires concrete validation of a
-    // candidate violation and can never become a published success.
-    _ = put(row+SP_ELEMENT,result);
-    if result == 0 { _ = put(row+SP_CHECKED,0); }
     return 0;
+}
+// On exhaustion discard the diagram. Either run the complete evaluator
+// or bisect a non-singleton axis. A fresh epoch isolates every retry.
+// The unsigned endpoint distance covers even the entire signed domain.
+fn bv_attempt(row:i64,first:i64,fuel:i64,cost:i64,local:i64)->i64 {
+    if local >= 0 { return bv_prove(row,first,fuel,cost); }
+    let slice:i64 = (0-local)*SV_UNIT;
+    let count:i64 = sc_axis_count();
+    var threshold:i64 = slice/cost;
+    if threshold < 1 { threshold = 1; }
+    var depth:i64 = 0;
+    while true {
+        let verdict:i64 = bv_prove(row,first,slice,cost);
+        if verdict == BV_UNSUPPORTED || verdict == 1 {
+            _ = bv_restore(depth,false);
+            return verdict;
+        }
+        var split:i64 = 0;
+        if verdict < 0 {
+            var volume:i64 = 1;
+            var i:i64 = 0;
+            while i < count {
+                let cell:i64 = sc_axis(row,i);
+                let distance:i64 = get(cell+1)-get(cell);
+                if distance != 0 { split = bv_widest(split,cell); }
+                if volume > 0 {
+                    if distance < 0 || distance >= threshold/volume { volume = 0; }
+                    else { volume = volume*(distance+1); }
+                }
+                i = i+1;
+            }
+            if volume > 0 {
+                let status:i64 = sv_run(row,first,volume,true);
+                if status < 0 {
+                    _ = bv_restore(depth,false);
+                    return status;
+                }
+                split = 0;
+            } else if split == 0 {
+                _ = bv_restore(depth,false);
+                return -1;
+            }
+        }
+        if split != 0 {
+            let frame:i64 = bv_region(depth);
+            if frame < 0 { _ = bv_restore(depth,false); return -1; }
+            let lo:i64 = get(split);
+            let hi:i64 = get(split+1);
+            _ = put(frame,split);
+            _ = put(frame+1,lo);
+            _ = put(frame+2,hi);
+            _ = put(frame+3,0);
+            _ = put(split+1,lo+((hi-lo) >>> 1));
+            depth = depth+1;
+        } else {
+            depth = bv_restore(depth,true);
+            if depth == 0 { return 0; }
+        }
+    }
+    return -1;
 }

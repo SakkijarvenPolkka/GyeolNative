@@ -13,7 +13,7 @@ SIGN = 1 << 63
 LO, HI = -SIGN, SIGN-1
 UHI = (1 << 64)-1
 BOUNDARIES = (1 << 31, 1 << 32)
-LAYOUT = (1 << 30, 1 << 31)
+LAYOUT = HI
 
 
 def vicinity(*points):
@@ -79,9 +79,7 @@ def layout(code, data, constants):
     """Already placed byte counts. Include any required padding in each extent."""
     if not all(0 <= n <= UHI for n in (code, data, constants)):
         return 'invalid-size'
-    if code > LAYOUT[0]:
-        return 'code-limit'
-    if code+data+constants > LAYOUT[1]:
+    if code+data+constants > LAYOUT:
         return 'placement-limit'
     return 'fits'
 
@@ -133,8 +131,8 @@ def vectors():
             args=site,length,target
             yield dict(domain='rel32',op='relative',args=args,**outcome(relative32,*args))
     # Only size arithmetic, no large programs or allocations here.
-    for code in vicinity(0,1<<22,1<<26,LAYOUT[0]):
-        for tail in vicinity(0, LAYOUT[1]-code, UHI):
+    for code in vicinity(0,1<<22,1<<26,1<<30,1<<31,1<<32,LAYOUT):
+        for tail in vicinity(0, LAYOUT-code, UHI):
             data = (tail//2) if tail >= 0 else tail
             args = code,data,tail-data
             yield dict(domain='placement', op='layout', args=args, verdict=layout(*args))
@@ -194,17 +192,19 @@ def self_check():
             code,data,const = args
             if min(args)<0 or max(args)>UHI:
                 verdict='invalid-size'
-            elif code>LAYOUT[0]:
-                verdict='code-limit'
             else:
-                verdict='fits' if data <= LAYOUT[1]-code-const else 'placement-limit'
+                verdict='fits' if data <= LAYOUT-code-const else 'placement-limit'
             assert row['verdict']==verdict
     assert word(HI+1)==LO and word(LO-1)==HI and word(UHI)==-1
     for x in (1<<22, 1<<26, 1<<30):
         assert layout(x,0,0)=='fits'
-    assert layout((1<<30)+1,0,0)=='code-limit'
+    assert layout((1<<30)+1,0,0)=='fits'
     assert layout(1<<30,1<<29,1<<29)=='fits'
-    assert layout(1<<30,1<<29,(1<<29)+1)=='placement-limit'
+    assert layout(1<<30,1<<29,(1<<29)+1)=='fits'
+    assert layout(1<<31,1<<30,(1<<30)-1)=='fits'
+    assert layout(1<<31,1<<30,1<<30)=='fits'
+    assert layout(HI-4096,2048,2048)=='fits'
+    assert layout(HI-4096,2048,2049)=='placement-limit'
 
 
 if __name__=='__main__':

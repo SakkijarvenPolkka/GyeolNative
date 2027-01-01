@@ -53,8 +53,7 @@ fn main(n:i64)->i64 {
     assert runs[0] == runs[1]
     checks += 1
 
-    # A late size retry cannot hide a type error or a name error, and an
-    # image containing too much required work must still fail at its name.
+    # A large body must preserve every call, type and name check.
     def calls(count):
         return ('fn log(x:i64)->i64 {print(x);return x;}\n'
                 'fn main(x:i64)->i64 {var n=x;\n'+closed+'n=log(n);'*count+'return n;}\n')
@@ -69,9 +68,12 @@ fn main(n:i64)->i64 {
 
     # A direct rel32 call alone uses five bytes, excluding argument setup.
     oversized = (128 << 10)//5+1
-    for case, (body, issue) in enumerate([
-            ('_=42+false;', 'S305'), ('_=missing;', 'S303'),
-            ('n=log(n);'*oversized, 'S405')]):
+    src.write_text(calls(oversized), encoding='ascii')
+    large = work/('large'+suffix)
+    invoke([compiler,'build',src,'-o',large], work)
+    assert invoke([large,'42'],work).stdout == (b'42'+newline)*(oversized+1)
+    checks += 1
+    for case, (body, issue) in enumerate([('_=42+false;', 'S305'), ('_=missing;', 'S303')]):
         src.write_text('fn log(x:i64)->i64 {print(x);return x;}\n'
                        'fn main(x:i64)->i64 {var n=x;\n'+closed+body+'return n;}\n',
                        encoding='ascii')

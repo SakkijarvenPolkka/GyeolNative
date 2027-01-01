@@ -19,8 +19,8 @@ const TXT_SIMD_END = 20;
 
 // All syntax lowers to a layout and up to four scalar reference programs.
 // Only syntax and JSON presentation know the legacy RGBA and PCM names.
-// Metadata lives in one checked export row. Cells 48..111 hold four
-// programs of 32 tagged 32-bit terms. Output masks use cells 112..116.
+// One export row holds field starts and input masks, followed by
+// full-width (end, term count) pairs. Programs live in the token bank.
 const SP_TOKEN = 38;
 const SP_LAYOUT = 39;
 const SP_STYLE = 40;
@@ -28,25 +28,22 @@ const SP_FIELDS = 41;
 const SP_CHECKED = 45;
 const SP_ELEMENT = 46;
 const SP_SHAPE = 47;
-const SP_PROGRAMS = 48;
-const SP_TERMS = 32;
-// The expression kind occupies a separate high byte. A position is never
-// an opcode, an implicit packed lane or a literal. The expression parser
-// checks the supported signature before lowering to an evaluation slot.
-const SP_PAYLOAD = 16777215;
-const SP_POSITION = 16777216;
-const SP_CURRENT = 33554432;
-const SP_OPERATOR = 50331648;
-const SP_WIDE_LITERAL = 67108864;
-const SP_LITERAL_LIMIT = 65536;
+const SP_FIELD_SPANS = 48;
+const SP_WIDE_LITERAL = 65536;
 const SP_MASKS = 112;
+const SP_PACKED_WORK = 26;
 const SP_BITS = 125;
+// The packed lane bit count is unused by a scalar. In a scalar row
+// this field is the token site of an optional source admission policy.
+const KEY_nmh = 0x6e6d68;
 const SP_MAX_BITS = 126;
 const SP_RGBA = 1;
 const SP_PCM = 2;
 const SP_EACH = 3;
 const SP_LANES = 4;
 const SP_RESULT = 5;
+// Packed programs only. Scalar input tags follow SP_WIDE_LITERAL.
+const SP_SELF = -5;
 const SP_ADD = 64;
 const SP_SUB = 65;
 const SP_MUL = 66;
@@ -57,6 +54,51 @@ const SP_MOD = 70;
 const SP_AND = 71;
 const SP_OR = 72;
 const SP_XOR = 73;
+const SP_SHL = 74;
+const SP_SAR = 75;
+const SP_SHR = 76;
+const SP_SHIFT_HINT = 685;
+const SP_FADD64 = 77;
+const SP_FSUB64 = 78;
+const SP_FMUL64 = 79;
+const SP_FDIV64 = 80;
+const SP_FADD32 = 81;
+const SP_FSUB32 = 82;
+const SP_FMUL32 = 83;
+const SP_FDIV32 = 84;
+const SP_FFMA64 = 85;
+const SP_FFMA32 = 86;
+const SP_FSIN64 = 87;
+const SP_FSIN32 = 88;
+const SP_FCOS64 = 89;
+const SP_FCOS32 = 90;
+const SP_FEXP64 = 91;
+const SP_FEXP32 = 92;
+const SP_FLOG64 = 93;
+const SP_FLOG32 = 94;
+// The pair is an internal ordered dependency of a ternary FMA.
+const SP_FPAIR = 95;
+fn sp_args(op:i64)->i64 {
+    if op == SP_FFMA64 || op == SP_FFMA32 { return 3; }
+    if op >= SP_FSIN64 && op <= SP_FLOG32 { return 1; }
+    return 2;
+}
+fn sp_float(op:i64)->bool {
+    return op >= SP_FADD64 && op <= SP_FPAIR;
+}
+fn sp_float_op(op:i64)->i64 {
+    if sp_float(op) { return op; }
+    if op == MD_WIDE+MD_FMA64 { return SP_FFMA64; }
+    if op == MD_WIDE+MD_FMA32 { return SP_FFMA32; }
+    if op >= MD_WIDE+MD_FADD64 && op <= MD_WIDE+MD_FDIV32 {
+        return SP_FADD64+(op-MD_WIDE-MD_FADD64);
+    }
+    return 0;
+}
+
+fn sp_shift(op:i64)->bool {
+    return op == SP_SHL || op == SP_SAR || op == SP_SHR;
+}
 
 // Keep annotation recognition independent of the output format.
 // Match @spec at a word boundary before tokenization and on either
@@ -77,48 +119,67 @@ fn sp_operator(t:i64)->i64 {
     if k == KEY_band { return SP_AND; }
     if k == KEY_bor { return SP_OR; }
     if k == KEY_bxor { return SP_XOR; }
+    if k == KEY_shl { return SP_SHL; }
+    if k == KEY_sar { return SP_SAR; }
+    if k == KEY_shr { return SP_SHR; }
+    if k == KEY_f64add { return SP_FADD64; }
+    if k == KEY_f64sub { return SP_FSUB64; }
+    if k == KEY_f64mul { return SP_FMUL64; }
+    if k == KEY_f64div { return SP_FDIV64; }
+    if k == KEY_f32add { return SP_FADD32; }
+    if k == KEY_f32sub { return SP_FSUB32; }
+    if k == KEY_f32mul { return SP_FMUL32; }
+    if k == KEY_f32div { return SP_FDIV32; }
+    if k == KEY_f64fma { return SP_FFMA64; }
+    if k == KEY_f32fma { return SP_FFMA32; }
+    if k == KEY_f64sin { return SP_FSIN64; }
+    if k == KEY_f32sin { return SP_FSIN32; }
+    if k == KEY_f64cos { return SP_FCOS64; }
+    if k == KEY_f32cos { return SP_FCOS32; }
+    if k == KEY_f64exp { return SP_FEXP64; }
+    if k == KEY_f32exp { return SP_FEXP32; }
+    if k == KEY_f64log { return SP_FLOG64; }
+    if k == KEY_f32log { return SP_FLOG32; }
     return 0;
 }
-fn sp_program(row:i64,field:i64)->i64 {
-    return row+SP_PROGRAMS+field*(SP_TERMS/2);
+// One postfix word is emitted per expression term, never more words
+// than tokens in that field. Token spans are disjoint across declarations.
+// Keep full i64 literals beside their words in a paged, source-indexed bank.
+fn sp_first(info:i64)->i64 { return info & ((1 << 56)-1); }
+fn sp_term_cell(row:i64,lane:i64,i:i64)->i64 {
+    let start:i64 = sp_first(get(row+SP_FIELDS+lane));
+    return paged_row(Region(0,0,2),start+i,K_PAGE_SC_FORMULAS);
 }
-// A scalar result has a single formula. Its unused lane storage
-// holds full-width literals, indexed by postfix term position.
-fn sp_literal_cell(row:i64,i:i64)->i64 { return sp_program(row,1)+i; }
-fn sp_tag(term:i64)->i64 { return term & ~SP_PAYLOAD; }
-fn sp_operand(term:i64)->i64 { return term & SP_PAYLOAD; }
-fn sp_term(base:i64,i:i64)->i64 {
-    let pair:i64 = get(base+i/2);
-    if (i & 1) == 0 { return (pair << 32) >> 32; }
-    return pair >> 32;
-}
-// Field metadata packs the absolute start (32 bits), local length (16 bits),
-// term count (8 bits) and the declared input lane set (4 bits).
-fn sp_first(info:i64)->i64 { return info & 4294967295; }
-fn sp_limit(info:i64)->i64 { return sp_first(info) + ((info >>> 32) & 65535); }
-fn sp_count(info:i64)->i64 { return (info >>> 48) & 255; }
+fn sp_literal_cell(row:i64,i:i64)->i64 { return sp_term_cell(row,0,i)+1; }
+fn sp_word(row:i64,lane:i64,i:i64)->i64 { return get(sp_term_cell(row,lane,i)); }
+fn sp_end(row:i64,lane:i64)->i64 { return get(row+SP_FIELD_SPANS+lane*2); }
+fn sp_length(row:i64,lane:i64)->i64 { return get(row+SP_FIELD_SPANS+lane*2+1); }
 fn sp_allowed(row:i64,lane:i64)->i64 { return get(row+SP_FIELDS+lane) >>> 56; }
 
 fn sp_variable(row:i64,field:i64,key:i64)->i64 {
     let style:i64 = get(row+SP_STYLE);
     if style == SP_RGBA {
-        if key == 97 { return SP_POSITION | 3; } // alpha is the last RGBA channel
-        if key == 99 && field == 0 { return SP_CURRENT; } // c
+        if key == 97 { return -4; } // a
+        if key == 99 && field == 0 { return SP_SELF; } // c
         return 0;
     }
     if style == SP_PCM {
-        if key == 115 { return SP_CURRENT; } // s
+        if key == 115 { return SP_SELF; } // s
         return 0;
     }
-    // Recognize the implicit lane operand before checking its context.
-    // A scalar result must still use an indexed input.
-    if key == 120 { return SP_CURRENT; } // x
+    // Only layouts can bind an implicit lane operand.
+    if key == 120 && style != SP_RESULT { return SP_SELF; }
     // A scalar formula precedes its signature. Admit positional terms
     // here, then match them to the actual parameters in sc_signature.
-    var inputs:i64 = SC_AXES;
-    if style != SP_RESULT { inputs = km_lanes(get(row+SP_SHAPE)); }
+    if style == SP_RESULT {
+        let axis:i64 = ps_index_key(here(),KEY_x0);
+        if axis < 0 { return 0; }
+        // Non-negative tags cannot collide with operators or literals.
+        return SP_WIDE_LITERAL+1+axis;
+    }
+    let inputs:i64 = km_lanes(get(row+SP_SHAPE));
     let index:i64 = key-KEY_x0;
-    if index >= 0 && index < inputs { return SP_POSITION | index; }
+    if index >= 0 && index < inputs { return -1-index; }
     return 0;
 }
 // The parser owns the failure site. No diagnostic reads ahead to find an
@@ -127,7 +188,6 @@ fn sp_variable(row:i64,field:i64,key:i64)->i64 {
 fn sp_unsupported(row:i64,code:i64,t:i64,op:i64)->i64 {
     if get(row+SP_TOKEN) == 0 { return syntax_detail(code,t,632); }
     if get(row+SP_STYLE) == SP_RESULT {
-        if op == IR_SHL { return syntax_detail(code,t,op); }
         if polynomial(row) { return syntax_detail(code,t,633); }
         if code == 350 { return syntax_detail(code,t,632); }
         if lane_shift(op) { return syntax_detail(code,t,op); }
@@ -180,72 +240,112 @@ fn sp_integer(status:i64,code:i64)->i64 {
     }
     return syntax_detail(code,t,635);
 }
-fn sp_expr(row:i64,field:i64,n:i64,depth:i64)->i64 {
-    let first:i64 = here();
-    if depth > 12 || n >= SP_TERMS { return fail_at(357,first); }
-    // Grouping is illegal. Parse the enclosed term once to diagnose its
-    // first invalid token, then reject the group before storing a result.
-    while kind() == 40 { _ = advance(); }
-    let t:i64 = here();
-    var value:i64 = 0;
-    var count:i64 = n;
-    if kind() == 2 || (kind() == 45 && get(row+SP_STYLE) == SP_RESULT) {
-        let status:i64 = obj_signed(357);
-        if status < 0 { return status; }
-        value = get(C_PARSED_INTEGER);
-        if value < 0 || value >= SP_LITERAL_LIMIT {
-            if get(row+SP_STYLE) != SP_RESULT { return fail_at(357,t); }
-            _ = put(sp_literal_cell(row,count),value);
-            value = SP_WIDE_LITERAL;
-        }
-    } else {
-        value = sp_variable(row,field,obj_key(t));
-        if value != 0 { _ = advance(); }
-        else {
-            let op:i64 = sp_operator(t);
-            if op == 0 { return sp_invalid_term(row,t); }
-            if !take(1) || !take(40) { return syntax_detail(357,t,636); }
-            count = sp_expr(row,field,count,depth+1);
-            if count < 0 { return count; }
-            if !take(44) { return syntax_detail(357,here(),636); }
-            count = sp_expr(row,field,count,depth+1);
-            if count < 0 { return count; }
-            if !take(41) { return syntax_detail(357,here(),636); }
-            if count >= SP_TERMS { return fail_at(357,t); }
-            value = SP_OPERATOR | op;
-        }
-    }
+fn sp_finish_term(row:i64,field:i64,count:i64,first:i64,t:i64,value:i64,implicit:bool)->i64 {
     var groups:i64 = t-first;
     while groups > 0 && take(41) { groups = groups-1; }
     if priority(kind()) > 0 {
         // The left term and its infix operator can both be invalid.
         // Report a positional input outside the declared domain first.
         // With valid syntax, sc_signature can also locate missing ranges.
-        if get(row+SP_STYLE) == SP_RESULT && sp_tag(value) == SP_POSITION &&
-           (get(row+OBJ_RANGES) & (1 << sp_operand(value))) == 0 {
+        if get(row+SP_STYLE) == SP_RESULT && value > SP_WIDE_LITERAL &&
+           !sc_has_range(row,value-SP_WIDE_LITERAL-1) {
             return syntax_detail(357,t,659);
         }
         return sp_unsupported(row,357,here(),ir_operator(kind()));
     }
-    if value == SP_CURRENT && get(row+SP_STYLE) == SP_RESULT { return syntax_detail(357,t,651); }
+    if implicit { return syntax_detail(357,t,651); }
     if first != t { return syntax_detail(357,first,631); }
-    let slot:i64 = sp_program(row,field)+count/2;
-    var packed:i64 = value & 4294967295;
-    if (count & 1) != 0 { packed = get(slot) | (packed << 32); }
-    _ = put(slot,packed);
+    let dest:i64 = sp_term_cell(row,field,count);
+    if dest < 0 { return fail_at(359,t); }
+    _ = put(dest,value);
     return count+1;
 }
+// The parser and operand evaluator run in disjoint phases. Reuse the
+// scratch bank for pending operators, independently of host call depth.
+fn sp_frame(depth:i64)->i64 {
+    return paged_row(Region(0,0,4),depth,K_PAGE_SC_OPERANDS);
+}
+fn sp_expr(row:i64,field:i64)->i64 {
+    let scalar:bool = get(row+SP_STYLE) == SP_RESULT;
+    var depth:i64 = 0;
+    var count:i64 = 0;
+    while true {
+        var first:i64 = here();
+        // On invalid grouping, diagnose the first invalid inner token.
+        while kind() == 40 { _ = advance(); }
+        var t:i64 = here();
+        var value:i64 = 0;
+        var implicit:bool = scalar && kind() == 1 && obj_key(t) == 120;
+        var complete:bool = true;
+        if kind() == 2 || (kind() == 45 && scalar) {
+            let status:i64 = obj_signed(357);
+            if status < 0 { return status; }
+            value = get(C_PARSED_INTEGER);
+            if value < 0 || value >= SP_WIDE_LITERAL {
+                if !scalar { return fail_at(357,t); }
+                let wide:i64 = sp_literal_cell(row,count);
+                if wide < 0 { return fail_at(359,t); }
+                _ = put(wide,value);
+                value = SP_WIDE_LITERAL;
+            }
+        } else {
+            value = sp_variable(row,field,obj_key(t));
+            if scalar && value > SP_WIDE_LITERAL && tk(t+1) == 40 { return sp_invalid_term(row,t); }
+            if value != 0 || implicit { _ = advance(); }
+            else {
+                let op:i64 = sp_operator(t);
+                if op == 0 || ((sp_shift(op) || sp_float(op)) && !scalar) { return sp_invalid_term(row,t); }
+                if (sp_shift(op) || sp_float(op)) && polynomial(row) { return syntax_detail(357,t,633); }
+                if !take(1) || !take(40) { return syntax_detail(357,t,636); }
+                let frame:i64 = sp_frame(depth);
+                if frame < 0 { return fail_at(359,t); }
+                _ = put(frame,first);
+                _ = put(frame+1,t);
+                _ = put(frame+2,op);
+                _ = put(frame+3,sp_args(op));
+                depth = depth+1;
+                complete = false;
+            }
+        }
+        // A completed operand either starts the next sibling or closes
+        // its parent, which is then emitted in postfix order.
+        while complete {
+            count = sp_finish_term(row,field,count,first,t,value,implicit);
+            if count < 0 || depth == 0 { return count; }
+            let frame:i64 = sp_frame(depth-1);
+            let op:i64 = get(frame+2);
+            let left:i64 = get(frame+3)-1;
+            if left > 0 {
+                if !take(44) { return syntax_detail(357,here(),636); }
+                if sp_shift(op) && kind() != 2 { return syntax_detail(357,here(),SP_SHIFT_HINT); }
+                _ = put(frame+3,left);
+                complete = false;
+            } else {
+                if sp_shift(op) && (here() != first+1 || value >= 64) {
+                    return syntax_detail(357,first,SP_SHIFT_HINT);
+                }
+                if !take(41) { return syntax_detail(357,here(),636); }
+                first = get(frame);
+                t = get(frame+1);
+                value = -op;
+                implicit = false;
+                depth = depth-1;
+            }
+        }
+    }
+    return -1;
+}
 fn sp_parse_field(row:i64,field:i64)->i64 {
-    let start:i64 = here();
-    let count:i64 = sp_expr(row,field,0,0);
+    _ = put(row+SP_FIELDS+field,here());
+    let count:i64 = sp_expr(row,field);
     if count < 0 { return count; }
-    if here()-start > 65535 { return fail_at(357,start); }
-    _ = put(row+SP_FIELDS+field,start | ((here()-start) << 32) | (count << 48));
+    _ = put(row+SP_FIELD_SPANS+field*2,here());
+    _ = put(row+SP_FIELD_SPANS+field*2+1,count);
     return 0;
 }
 fn sp_var_lane(token:i64,lane:i64)->i64 {
-    if token == SP_CURRENT { return lane; }
-    return sp_operand(token);
+    if token == SP_SELF { return lane; }
+    return -token-1;
 }
 fn sp_population(mask:i64)->i64 {
     var n:i64 = mask;
@@ -264,21 +364,17 @@ fn sp_expand(row:i64)->i64 {
     while lane < km_lanes(shape) {
         let addr:i64 = row+SP_FIELDS+lane;
         if lane > 0 && (style == SP_EACH || (style == SP_RGBA && lane < 3)) {
-            _ = put(addr,get(row+SP_FIELDS) & 72057594037927935);
-            var at:i64 = 0;
-            while at < sp_count(get(addr)) {
-                _ = put(sp_program(row,lane)+at/2,get(sp_program(row,0)+at/2));
-                at = at+2;
-            }
+            // Reuse immutable words. SP_SELF still binds to this lane.
+            _ = put(addr,sp_first(get(row+SP_FIELDS)));
+            _ = put(row+SP_FIELD_SPANS+lane*2,sp_end(row,0));
+            _ = put(row+SP_FIELD_SPANS+lane*2+1,sp_length(row,0));
         }
         let info:i64 = get(addr);
         var mask:i64 = 0;
         var i:i64 = 0;
-        while i < sp_count(info) {
-            let t:i64 = sp_term(sp_program(row,lane),i);
-            if sp_tag(t) == SP_POSITION || t == SP_CURRENT {
-                mask = mask | (1 << sp_var_lane(t,lane));
-            }
+        while i < sp_length(row,lane) {
+            let t:i64 = sp_word(row,lane,i);
+            if t < 0 && t > -SP_ADD { mask = mask | (1 << sp_var_lane(t,lane)); }
             i = i+1;
         }
         // Preview 18 allowed all inputs named in the legacy signature,
@@ -297,6 +393,38 @@ fn sp_expand(row:i64)->i64 {
     _ = put(row+SP_BITS,bits);
     return 0;
 }
+fn sc_force_sweep()->bool {
+    if kind() != 1 { return false; }
+    let p:i64 = pos(here());
+    if token_end(here())-p != 10 || ascii_key(p,p+5) != KEY_exhau ||
+       ascii_key(p+5,p+10) != KEY_stive { return false; }
+    _ = advance();
+    return true;
+}
+// Optional arithmetic work is local to one export. Validate before
+// multiplying by the public unit size, for scalar and packed proofs.
+fn sp_work(cell:i64,scalar:bool)->i64 {
+    if !obj_take(KEY_work) { return 0; }
+    if !take(58) { return syntax_detail(357,here(),686); }
+    // Positive numbers remain strict. A negative internal value denotes
+    // the slice size of an explicitly requested adaptive scalar replay.
+    let adaptive:bool = scalar && obj_take(KEY_adaptive);
+    if adaptive && !take(40) {
+        if obj_key(here()) == KEY_work { return syntax_detail(357,here(),686); }
+        _ = put(cell,-SV_BUDGET);
+        return 0;
+    }
+    if kind() != 2 { return syntax_detail(357,here(),686); }
+    let site:i64 = here();
+    let status:i64 = read_integer(false);
+    if status < 0 { return status; }
+    let units:i64 = get(C_PARSED_INTEGER);
+    if units < 1 || units > 9223372036854775807/SV_UNIT { return syntax_detail(357,site,686); }
+    if adaptive && !take(41) { return syntax_detail(357,here(),686); }
+    if obj_key(here()) == KEY_work { return syntax_detail(357,here(),686); }
+    if adaptive { _ = put(cell,-units); return 0; }
+    return put(cell,units);
+}
 fn sp_clause(row:i64)->i64 {
     if get(row+SP_TOKEN) != 0 || !take(64) { return fail_at(357,here()); }
     var x:i64 = put(row+SP_TOKEN,here());
@@ -308,23 +436,30 @@ fn sp_clause(row:i64)->i64 {
         x = sp_integer(obj_input_range(),353);
         if x < 0 { return x; }
     }
+    if domains {
+        x = sp_work(row+SP_MAX_BITS,true);
+        if x < 0 { return x; }
+    }
     if domains && obj_take(KEY_proof) {
         if !take(58) { return fail_at(357,here()); }
-        var request:i64 = SC_POLY;
-        if !obj_take(KEY_poly) {
-            if obj_take(KEY_auto) { request = SC_AUTO; }
+        if obj_take(KEY_portable) {
+            x = put(row+SP_LAYOUT,SC_PORTABLE);
+        }
+        else if obj_take(KEY_poly) { x = put(row+SP_LAYOUT,1); }
+        else if obj_take(KEY_pieces) { x = put(row+SP_LAYOUT,SC_PIECES); }
+        else if obj_take(KEY_symbolic) { x = put(row+SP_LAYOUT,SC_BITVECTOR); }
+        else {
+            if obj_take(KEY_auto) { x = put(row+SP_LAYOUT,SC_AUTO); }
             else {
-                if obj_take(KEY_pieces) { request = SC_PIECES; }
-                else {
-                    if !obj_take(KEY_symbolic) { return fail_at(357,here()); }
-                    request = SC_BITVECTOR;
-                }
+                if !sc_force_sweep() { return syntax_detail(357,here(),658); }
+                x = put(row+SP_LAYOUT,SC_SWEEP);
             }
         }
-        // Scalar rows have no packed shape. Keep the requested strategy
-        // apart from the selected method used for the link and proof.
-        x = put(row+SP_SHAPE,request);
-        x = put(row+SP_LAYOUT,request);
+    }
+    if domains && obj_take(KEY_nmh) {
+        _ = put(row+SP_BITS,here()-1);
+        if !take(58) || !obj_take(KEY_data) { return fail_at(357,here()); }
+        if obj_key(here()) != KEY_result { return fail_at(357,here()); }
     }
     if obj_take(KEY_result) {
         // A scalar result shares the reference expression parser.
@@ -348,16 +483,19 @@ fn sp_clause(row:i64)->i64 {
     if key == KEY_rgba8 { style = SP_RGBA; shape = km_shape(KEY_u8x4); }
     if key == KEY_pcm16 { style = SP_PCM; shape = km_shape(KEY_i16); }
     if shape == 0 || !take(1) { return fail_at(357,token); }
-    // An extra byte raises exhaustive work by up to 256 times. A caller
-    // must opt in and the verifier still applies a module-wide bound.
-    var budget:i64 = 16;
+    // The ceiling is measured in bits, independent of lane width.
+    // Check whether the actual Cartesian product fits when decoding.
+    var budget:i64 = SV_PACKED_BITS;
     if style == SP_EACH && obj_take(KEY_budget) {
         if !take(58) { return fail_at(357,here()); }
         budget = sp_integer(obj_number(357),357);
         if budget < 0 { return budget; }
-        if budget != 8 && budget != 16 && budget != 24 { return fail_at(357,here()-1); }
+        if budget == 0 { return fail_at(357,here()-1); }
     }
     x = put(row+SP_MAX_BITS,budget);
+    x = put(row+SP_PACKED_WORK,0);
+    x = sp_work(row+SP_PACKED_WORK,false);
+    if x < 0 { return x; }
     if style == SP_EACH && obj_key(here()) == KEY_lanes { style = SP_LANES; }
     x = put(row+SP_LAYOUT,token);
     x = put(row+SP_STYLE,style);
@@ -449,12 +587,12 @@ fn sp_masks(row:i64,start:i64,width:i64)->i64 {
 }
 fn sp_spelling(row:i64,lane:i64)->i64 {
     let info:i64 = get(row+SP_FIELDS+lane);
-    return sp_formula(sp_first(info),sp_limit(info));
+    return sp_formula(sp_first(info),sp_end(row,lane));
 }
 fn sp_report(row:i64,inputs:i64)->i64 {
     if get(row+SP_STYLE) == SP_RESULT { return sc_report(row,inputs); }
     let bits:i64 = get(row+SP_BITS);
-    if bits > get(row+SP_MAX_BITS) || bits > 24 || get(row+SP_CHECKED) != (1 << bits) { return obj_abort(); }
+    if bits > get(row+SP_MAX_BITS) || bits >= 63 || get(row+SP_CHECKED) != (1 << bits) { return obj_abort(); }
     let style:i64 = get(row+SP_STYLE);
     let shape:i64 = get(row+SP_SHAPE);
     let count:i64 = km_lanes(shape);

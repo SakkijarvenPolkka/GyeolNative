@@ -55,11 +55,11 @@ def test(work):
                  '`T` @layout {a:i64,b:u8 @offset(9223372036854775806)}'):
         reject(decl, 'signed i64', 'padding')
     reject('T @layout {x:u8 @offset(`-`1)}', 'annotation', '@offset(N)')
-    for decl in ('T {a:i64 @offset(`3`)}', 'T {a:i64 @offset(`128`)}',
+    for decl in ('T {a:i64 @offset(`3`)}', 'T {a:i64 @offset(`2147483648`)}',
                  'T {a:i64 @offset(8),`b`:i64}'):
-        reject(decl, 'value record', '0 to 120')
+        reject(decl, 'value record', 'frame reach')
 
-    # Each explicit byte offset exceeds the value record limit. Compare
+    # Each explicit byte offset exceeds the former value record limit. Compare
     # the inspected metadata with what the generated program computes.
     path.write_bytes(b'struct T @layout {b:u8 @offset(129),w:u16 @offset(130),'
                      b'd:u32 @offset(132),q:i64 @offset(136)}\n'

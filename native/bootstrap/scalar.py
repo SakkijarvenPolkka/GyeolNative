@@ -7,8 +7,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scalar_proof import (ROOT, TARGETS, CASES, JSON_LIMIT, Refusal, decode,
-                          declared_target, project_export, read, require)
+from scalar_proof import (ROOT, TARGETS, JSON_LIMIT, Refusal, decode, artifact_limit,
+                          declared_target, project_claim, project_export, read, require)
 
 
 SCOPES = {"source": "scalar-source", "verify": "scalar-arithmetic", "recheck": "scalar-io"}
@@ -50,13 +50,18 @@ def arguments(argv):
     source.add_argument("--target", choices=(*TARGETS, "bare-x64"), action=Once,
                         help="export target, default linux-x64")
     source.add_argument("--compiler", type=Path, action=Once, help="path to gyeol")
+    source.add_argument("--max-bytes", metavar="N", action=Once, help="local byte limit for the report")
     verify = command("verify", "Independently replay a hosted ELF64 or COFF arithmetic proof.")
     verify.add_argument("proof", metavar="PROOF.json")
+    verify.add_argument("--work", metavar="N", action=Once, help="local replay quota in checker work units")
+    verify.add_argument("--max-bytes", metavar="N", action=Once, help="local byte limit per artifact")
     verify.add_argument("--object", metavar="FILE", action=Once)
     verify.add_argument("--manifest", metavar="FILE", action=Once, help="requires --object")
     recheck = command("recheck", "Compare observed integers with a trusted scalar-io v1 statement.")
     recheck.add_argument("statement", metavar="STATEMENT.json")
     recheck.add_argument("rows", metavar="OBSERVATIONS.jsonl")
+    recheck.add_argument("--work", metavar="N", action=Once, help="local observation work units")
+    recheck.add_argument("--max-bytes", metavar="N", action=Once, help="local byte limit per file")
     for sub, tool in [(verify, "gyeol-verify"), (recheck, "gyeol-recheck")]:
         sub.add_argument("--checker", type=Path, action=Once, help="path to " + tool)
     if any(item in ("--help", "-h") for item in argv):
@@ -100,6 +105,7 @@ def invoke(tool, args, role):
 
 
 def source(opts):
+    maximum = artifact_limit(opts.max_bytes) or JSON_LIMIT
     target = opts.target or "linux-x64"
     compiler = opts.compiler or BIN / ("gyeol.exe" if WINDOWS else "gyeol-linux-x64")
     require(Path(opts.unit).is_file(), "io_error")
@@ -113,7 +119,7 @@ def source(opts):
             if reply.get("code") == "S362":
                 why = "unsupported_profile"
             return dict(ok=False, reason=why, diagnostic=reply), 2 if why in ("unsupported_profile", "spec_budget") else status
-        doc = decode(read(report, JSON_LIMIT))
+        doc = decode(read(report, maximum), maximum)
     require(type(doc) is dict and type(doc.get("exports")) is list and doc["exports"], "invalid_proof")
     if target == "bare-x64":
         require(doc.get("format") == "gyeol-bare-arithmetic-v1" and doc.get("target") == target and
@@ -123,14 +129,11 @@ def source(opts):
         require(declared_target(doc) == target, "unsupported_target")
     claims = []
     for row in doc["exports"]:
-        if target != "bare-x64":
-            row = project_export(row, TARGETS[target][2], raw=True)
-        require(type(row) is dict and row.get("arithmetic") in ("exhaustive", "polynomial", "bitvector") and
-                type(row.get("symbol")) is str and type(row.get("spec")) is dict, "unsupported_profile")
-        cases = row["spec"].get("cases")
-        symbolic = row["arithmetic"] == "bitvector"
-        require(type(cases) is int and (cases == 0 if symbolic else 1 <= cases <= CASES), "invalid_coverage")
-        claims.append(dict(symbol=row["symbol"], arithmetic=row["arithmetic"], cases=cases))
+        if target == "bare-x64":
+            _, spec = project_claim(row, hosted=False)
+        else:
+            spec = project_export(row, TARGETS[target][2], raw=True)["spec"]
+        claims.append(dict(symbol=row["symbol"], arithmetic=row["arithmetic"], cases=spec["cases"]))
     return dict(ok=True, target=target, independentReplay=False, exports=claims), 0
 
 
@@ -142,6 +145,9 @@ def replay(opts):
                 args.extend((name, value))
     else:
         args = [opts.statement, opts.rows]
+    for name, value in [("--work", opts.work), ("--max-bytes", opts.max_bytes)]:
+        if value is not None:
+            args.extend((name, value))
     checker = opts.checker or BIN / ("gyeol-" + opts.mode + SUFFIX)
     reply, status = invoke(checker, args, "checker")
     require(reply.get("scope") == SCOPES[opts.mode], "wrong_checker")

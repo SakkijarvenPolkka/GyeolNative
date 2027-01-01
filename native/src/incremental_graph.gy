@@ -44,7 +44,9 @@ fn ic_mark(id:i64)->i64 { return put(ic_node(id)+IC_CHANGED,1); }
 fn ic_clean(id:i64)->bool { return get(ic_node(id)+IC_CHANGED) == 0; }
 fn ic_file(t:i64)->i64 { return source_index(pos(t)); }
 
-// Reject malformed variable tails before inspecting a single dependency.
+// The complete artifact extent was checked when opening the snapshot.
+// Bound every row and relative slice before ic_proven or ic_replay can
+// add its offset to the artifact base. The old view stays private.
 fn ic_ranges(count:i64)->bool {
     let limit:i64 = get(C_IC_ARTIFACT);
     var at:i64 = arena_end(get(C_IC_TABLE),count,IC_ROW,limit);
@@ -62,6 +64,15 @@ fn ic_ranges(count:i64)->bool {
         id = id+1;
     }
     return at == limit;
+}
+
+// Compare offsets relative to the end of the preceding body. A shifted
+// boundary can exceed the old extent on a mismatched edit. Subtract two
+// nonnegative offsets on each side instead of adding the shift.
+fn ic_same_boundary(at:i64,cell:i64,old:i64,now:i64)->bool {
+    let prior:i64 = ic_get(at);
+    let current:i64 = get(cell);
+    return prior >= 0 && current >= 0 && prior-old == current-now && ic_get(at+8) == get(cell+1);
 }
 
 // Compare every gap between function bodies as bytes. This is a conservative
@@ -97,7 +108,7 @@ fn ic_declarations(count:i64)->bool {
         while unit <= source {
             let cell:i64 = file_cell(unit);
             let at:i64 = units+16*(unit-1);
-            if ic_get(at) != get(cell)-now+old || ic_get(at+8) != get(cell+1) { return false; }
+            if !ic_same_boundary(at,cell,old,now) { return false; }
             unit = unit+1;
         }
         if last-first != end-start || !ic_same(prefix+first,C_IC_INPUT,start,end-start) { _ = ic_mark(id); }
@@ -105,9 +116,9 @@ fn ic_declarations(count:i64)->bool {
         now = end;
     }
     while unit <= get(C_IC_UNITS) {
-        let boundary:i64 = region_row(Region(A_UNITS,N_UNITS+N_HOST_UNITS,W_UNITS),unit-1);
+        let boundary:i64 = file_cell(unit);
         let offset:i64 = units+16*(unit-1);
-        if ic_get(offset) != get(boundary)-now+old || ic_get(offset+8) != get(boundary+1) { return false; }
+        if !ic_same_boundary(offset,boundary,old,now) { return false; }
         unit = unit+1;
     }
     return old_bytes-old == new_bytes-now && ic_same(prefix+old,C_IC_INPUT,now,new_bytes-now);
@@ -125,7 +136,7 @@ fn ic_index()->i64 {
 
 // A fresh decoder, safety checks and proof scheduler always run on edits.
 // Reuse only the already discharged arithmetic sweep. The scheduler charges
-// the current cumulative work budget before reaching this point.
+// the current local work allowance before reaching this point.
 fn ic_proven(row:i64,cases:i64)->bool {
     let id:i64 = get(C_ACTIVE_FN);
     if id < 0 || id >= get(C_FUNCTION_COUNT) || row != obj_meta(id) ||
@@ -272,21 +283,20 @@ fn ic_edges(id:i64,start:i64,row:i64,save:bool)->i64 {
     var at:i64 = start;
     var calls:i64 = 0;
     while site != 0 {
-        let link:i64 = get(auxiliary(site))-1;
-        let target:i64 = link % N_FUNCTIONS;
-        if !arena_fits(at,1,8,IC_LIMIT) { return -1; }
+        let target:i64 = get(auxiliary(site))-1;
+        if ic_extent(at,1,8) < 0 { return -1; }
         if save { _ = ic_set(at,target); }
         else { if row != 0 && (calls >= ic_get(row+IC_CALLS) || ic_get(at) != target) { return -1; } }
         calls = calls+1;
         at = at+8;
-        site = link / N_FUNCTIONS;
+        site = get(call_link(site));
     }
     if save { _ = ic_set(row+IC_CALLS,calls); }
     else { if row != 0 && calls != ic_get(row+IC_CALLS) { return -1; } }
     var plan:i64 = get(ic_node(id)+IC_PLAN);
     var plans:i64 = 0;
     while plan != 0 {
-        if !arena_fits(at,1,IC_PLAN_BYTES,IC_LIMIT) { return -1; }
+        if ic_extent(at,1,IC_PLAN_BYTES) < 0 { return -1; }
         if !save && row != 0 && plans >= ic_get(row+IC_PLANS) { return -1; }
         let slot:i64 = ic_plan_row(plan-1);
         if get(slot) != get(C_TABLE_EPOCH) || get(slot+3) != id { return -1; }
@@ -358,13 +368,12 @@ fn ic_dependencies()->i64 {
         head = head+1;
         var site:i64 = get(reverse_entry(item));
         while site != 0 {
-            let link:i64 = get(auxiliary(site+1))-1;
-            let caller:i64 = link % N_FUNCTIONS;
+            let caller:i64 = get(auxiliary(site+1))-1;
             if ic_clean(caller) {
                 _ = ic_mark(caller);
                 tail = enqueue_call(caller,tail);
             }
-            site = link / N_FUNCTIONS;
+            site = get(call_link(site+1));
         }
     }
     // A module-wide guard decision changes the code needed at calls.
@@ -426,14 +435,15 @@ fn ic_class(id:i64)->i64 {
 fn ic_body_offset(at:i64)->i64 {
     if get(C_HOST_KIND) == 0 { return query_code(at); }
     // The self linker records its core file offset in the host descriptor.
-    return output_at(680)+(at-1024);
+    return arena_end(output_at(680),at-1024,1,get(C_IC_OUTPUT_BYTES));
 }
 fn ic_can_copy(id:i64)->bool {
     if get(C_IC_VALID) == 0 || !ic_clean(id) { return false; }
     let row:i64 = ic_row(id);
     let n:i64 = ic_get(row+IC_SIZE);
     let tier:i64 = ic_get(row+IC_RELOCATABLE);
-    if tier < IC_SELECTED || tier > IC_PLAIN || n <= 0 || n > K_BODY_BYTES { return false; }
+    if tier < IC_SELECTED || tier > IC_PLAIN || n <= 0 ||
+       !arena_fits(ic_get(row+IC_CODE),n,1,ic_get(128)) { return false; }
     if get(C_RESOLVE_PASS) != 0 && get(signature(id)+14)-get(ic_node(id)+IC_START) != n { return false; }
     if get(C_OPTIMIZE_PASS) == 1 {
         // A retained declaration or proof never authorizes a native
@@ -452,14 +462,75 @@ fn ic_can_copy(id:i64)->bool {
        ic_get(row+IC_COMPACT) != n || ic_get(row+IC_PLANS) != 0 { return false; }
     return ic_facts(id) && ic_classify(id) == IC_PLAIN;
 }
+// Only the controller reads the pinned file. The parallel replay uses
+// the existing sparse-page handoff for a directory and the exact bodies
+// selected by the same eligibility predicate as serial compilation.
+// Workers never need a file name, handle, snapshot or controller pointer.
+fn ic_batch_word(index:i64)->i64 {
+    return paged_row(Region(0,0,1),index,K_PAGE_IC_BATCH);
+}
+fn ic_freeze_bodies()->i64 {
+    if get(C_IC_VALID) == 0 || get(C_IC_TRACK) == 0 ||
+       get(C_FAR_CODE) != 0 || get(C_RESOLVE_PASS) == 0 { return 0; }
+    let count:i64 = get(C_FUNCTION_COUNT);
+    var cursor:i64 = 2*count;
+    var id:i64 = 0;
+    while id < count {
+        let cell:i64 = ic_batch_word(2*id);
+        _ = put(cell+1,0);
+        if ic_can_copy(id) {
+            let row:i64 = ic_row(id);
+            let source:i64 = get(C_IC_ARTIFACT)+ic_get(row+IC_CODE);
+            let n:i64 = ic_get(row+IC_SIZE);
+            _ = put(cell,cursor);
+            _ = put(cell+1,n);
+            var i:i64 = 0;
+            while n-i >= 8 {
+                _ = put(ic_batch_word(cursor),ic_get(source+i));
+                cursor = cursor+1;
+                i = i+8;
+            }
+            if i < n {
+                var tail:i64 = 0;
+                var j:i64 = n;
+                while j > i {
+                    j = j-1;
+                    tail = (tail << 8) | pattern(IC_BYTE,source+j);
+                }
+                _ = put(ic_batch_word(cursor),tail);
+                cursor = cursor+1;
+            }
+        }
+        id = id+1;
+    }
+    return put(C_IC_BATCH,1);
+}
+fn ic_selected_body(id:i64)->bool {
+    if get(C_IC_BATCH) != 0 { return get(ic_batch_word(2*id)+1) > 0; }
+    return ic_can_copy(id);
+}
 fn ic_replay(id:i64)->i64 {
-    let row:i64 = ic_row(id);
-    let source:i64 = get(C_IC_ARTIFACT)+ic_get(row+IC_CODE);
-    let n:i64 = ic_get(row+IC_SIZE);
-    var i:i64 = 0;
-    while i < n {
-        if emit(K_APPEND_BYTE,pattern(IC_BYTE,source+i)) < 0 { return fail_at(405,get(signature(id))); }
-        i = i+1;
+    if get(C_IC_BATCH) != 0 {
+        let cell:i64 = ic_batch_word(2*id);
+        let first:i64 = get(cell);
+        let n:i64 = get(cell+1);
+        var word:i64 = 0;
+        var i:i64 = 0;
+        while i < n {
+            if (i & 7) == 0 { word = get(ic_batch_word(first+i/8)); }
+            if emit(K_APPEND_BYTE,word & 255) < 0 { return fail_at(405,get(signature(id))); }
+            word = word >>> 8;
+            i = i+1;
+        }
+    } else {
+        let row:i64 = ic_row(id);
+        let source:i64 = get(C_IC_ARTIFACT)+ic_get(row+IC_CODE);
+        let n:i64 = ic_get(row+IC_SIZE);
+        var i:i64 = 0;
+        while i < n {
+            if emit(K_APPEND_BYTE,pattern(IC_BYTE,source+i)) < 0 { return fail_at(405,get(signature(id))); }
+            i = i+1;
+        }
     }
     if get(C_RESOLVE_PASS) == 1 { _ = put(C_IC_REUSED,get(C_IC_REUSED)+1); }
     return end_function(id);
@@ -484,7 +555,7 @@ fn ic_save_row(id:i64,row:i64)->i64 {
         let start:i64 = get(ic_node(id)+IC_START);
         let n:i64 = get(base+14)-start;
         let raw:i64 = ic_body_offset(start);
-        if start >= get(base+13) && n > 0 && n <= K_BODY_BYTES && arena_fits(raw,n,1,get(C_IC_OUTPUT_BYTES)) {
+        if start >= get(base+13) && n > 0 && arena_fits(raw,n,1,get(C_IC_OUTPUT_BYTES)) {
             _ = ic_set(row+IC_RELOCATABLE,tier);
             _ = ic_set(row+IC_CODE,raw);
             _ = ic_set(row+IC_SIZE,n);
@@ -508,7 +579,7 @@ fn ic_save_row(id:i64,row:i64)->i64 {
 fn ic_graph(table:i64,save:bool)->i64 {
     if get(C_IC_TRACK) == 0 { return table; }
     let count:i64 = get(C_FUNCTION_COUNT);
-    var at:i64 = arena_end(table,count,IC_ROW,IC_LIMIT);
+    var at:i64 = ic_extent(table,count,IC_ROW);
     if at < 0 { return -1; }
     var id:i64 = 0;
     while id < count {

@@ -27,7 +27,7 @@ EXPORTS = {
         GetCurrentThreadStackLimits GetExitCodeProcess GetFileAttributesW
         GetFileInformationByHandle GetFileSizeEx GetFileType GetLastError GetModuleFileNameW
         GetStdHandle GetSystemTimeAsFileTime GetTickCount64 MoveFileExW MultiByteToWideChar
-        QueryPerformanceCounter QueryPerformanceFrequency ReadFile SetFileInformationByHandle
+        QueryPerformanceCounter QueryPerformanceFrequency ReadFile SetFileInformationByHandle SetFilePointerEx
         Sleep VirtualAlloc VirtualFree WaitForSingleObject WideCharToMultiByte WriteFile lstrlenW""".split()),
     'shell32.dll': {'CommandLineToArgvW'}, 'ntdll.dll': {'NtCreateFile'},
     'bcrypt.dll': {'BCryptHash', 'BCryptOpenAlgorithmProvider'}}
@@ -45,7 +45,7 @@ JOB_CALLS = {
 JOB_APIS = {symbol: frame for frame, names in JOB_CALLS.items() for symbol in names.split()}
 # x86-64 Linux file I/O, memory, time, identity, resource queries and publication.
 # fork/wait4/prctl/getppid in the same-image worker are checked separately below.
-LINUX = {0, 1, 3, 5, 9, 11, 39, 60, 74, 97, 98, 99, 204, 228, 257, 263, 265, 316}
+LINUX = {0, 1, 3, 5, 8, 9, 11, 17, 39, 60, 74, 97, 98, 99, 204, 228, 257, 263, 265, 316}
 WORKER = {57: 'job-spawn', 61: 'job-wait', 157: 'job-child', 110: 'job-child'}
 TOOL = re.compile(r'(?i)\b(?:gcc|g\+\+|clang(?:\+\+)?|llvm|libgcc|msvcrt|ucrtbase|libc\.so)'
                   r'(?=\W|\d|$)|\b(?:cmd|powershell|cl)\.exe\b|/bin/(?:ba)?sh\b')
@@ -96,15 +96,18 @@ def windows_worker(name, rows, apis, invokes):
     require(extra <= apis & invokes, name, 'incomplete Windows worker API set')
     launch = [row for frame, _, row in rows if frame == 'job-launch']
     require(sum(row.startswith('frame job-launch ') for row in launch) == 1, name, 'worker frame')
+    seen = set()
     for frame, label, row in rows:
         if row.startswith('invoke iat:'):
             symbol = row.removeprefix('invoke iat:')
             if symbol in JOB_APIS:
                 require(JOB_APIS[symbol] == frame, name, f'unexpected {symbol} in {frame}')
+                seen.add(symbol)
             if symbol == 'GetModuleFileNameW':
                 require(frame in ('job-launch', 'ic:compiler'), name, 'unexpected module path query')
         if row == 'call job-launch':
             require(frame == 'job-execute', name, 'worker caller')
+    require(seen == set(JOB_APIS), name, 'missing Windows worker API calls')
     # Track both the option dispatch and its sole command template. Only the
     # rank and the section + batch handles are formatted. No user path.
     references = [row for _, _, row in rows if set(row.split()[1:]) &
@@ -251,7 +254,10 @@ def assembly(name, data):
                 require(name in ('host/linux.gya', 'host/program.gya') and len(fields) == 1
                         and len(source) == 3 and source[:2] == ['imm', 'rax'], where, 'unreviewed system call')
                 number = int(source[2])
-                if number in WORKER:
+                if number == 25:
+                    require(name == 'host/linux.gya' and frame == 'buffer-space' and label == 'buffer-grow',
+                            where, 'unexpected remap outside owned buffer growth')
+                elif number in WORKER:
                     require(name == 'host/linux.gya' and frame == 'job-execute' and label == WORKER[number],
                             where, 'unexpected worker operation')
                     worker.append(number)
@@ -300,6 +306,7 @@ def controls():
         (assembly, 'host/services.gya', 'dll other.dll 1\napi Entry iat:Entry'),
         (assembly, 'host/services.gya', 'dll KERNEL32.dll 1\napi LoadLibraryW iat:ReadFile'),
         (assembly, 'host/program.gya', 'on basic\nimm rax 59\non owners\nimm rax 0\non linux\nsyscall'),
+        (assembly, 'host/linux.gya', 'imm rax 25\nsyscall'),
         (assembly, 'host/linux.gya', 'imm rax 59\nsyscall'),
         (assembly, 'host/linux.gya', 'imm rax 322\nsyscall'),
         (assembly, 'host/linux.gya', 'mov rax rdx\nsyscall'),
@@ -336,6 +343,13 @@ def worker_controls(sources):
         cases.append((name, data.replace(r'job-command gyeol\20', r'job-command other\20')))
         cases.append((name, data.replace('call job-child\n', 'call job-prepare\n')))
         cases.append((name, data+'\nframe extra 0 0\n  invoke iat:MapViewOfFile\nend 1\n'))
+        # The producer window must not gain a whole-file mapping.
+        for symbol in ('MapViewOfFile','UnmapViewOfFile','CreateFileMappingW'):
+            cases.append((name, data.replace('label ic:load-self\n',
+                                              'label ic:load-self\n  invoke iat:'+symbol+'\n')))
+        start = data.index('frame job-map ')
+        stop = data.index('end 1', start)
+        cases.append((name, data[:start]+data[start:stop].replace('invoke iat:MapViewOfFile', '')+data[stop:]))
     if sources['workerFork']:
         name = 'host/linux.gya'
         data = text(ROOT, name)

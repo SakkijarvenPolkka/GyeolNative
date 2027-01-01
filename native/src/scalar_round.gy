@@ -1,0 +1,27 @@
+// Integer model for SSE2 scalar binary32 and binary64. The compilation
+// host and the small bootstrap compiler need no floating-point operations.
+// Assume default MXCSR controls (nearest-even, gradual underflow, masked
+// exceptions). Each operation rounds once. Three extra significand bits
+// represent guard, round and the OR of all remaining discarded bits.
+fn sf_jam(x:i64,n:i64)->i64 {
+    if n == 0 || x == 0 { return x; }
+    if n >= 63 { return 1; }
+    let high:i64 = x >>> n;
+    if high << n == x { return high; }
+    return high | 1;
+}
+fn sf_pack(sign:i64,raw:i64,exponent:i64,unit:i64,limit:i64)->i64 {
+    if raw == 0 { return sign; }
+    var m:i64 = raw;
+    var e:i64 = exponent;
+    if m >= (unit << 4) { m = sf_jam(m,1); e = e+1; }
+    while m < (unit << 3) && e > 1 { m = m << 1; e = e-1; }
+    if e < 1 { m = sf_jam(m,1-e); e = 1; }
+    if e >= limit { return sign | (limit*unit); }
+    let tail:i64 = m & 7;
+    m = m >>> 3;
+    if tail > 4 || (tail == 4 && (m & 1) != 0) { m = m+1; }
+    // The implicit leading bit contributes one exponent unit. Addition
+    // also carries a rounded subnormal to normal, or a normal to infinity.
+    return sign | ((e-1)*unit+m);
+}

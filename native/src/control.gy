@@ -51,7 +51,7 @@ fn loop_body(counter:i64, limit:i64, step:i64, key:i64, lower:i64) -> i64 {
 fn patch_list(first: i64, target: i64) -> i64 {
     var token: i64 = first;
     while token > 0 {
-        _ = fix(get(auxiliary(token)),target);
+        _ = x64_patch(get(auxiliary(token)),target);
         token = get(auxiliary(token+1));
     }
     return 0;
@@ -115,15 +115,15 @@ fn range_loop() -> i64 {
         _ = integer_rr(IR_ADD,0,10);
         _ = move_word(local_place(i),0,true);
     }
-    _ = fix(initial, pc());
+    _ = x64_patch(initial, pc());
     if stop < 7 {
         _ = x64_rr(57,reg_home(i),reg_home(stop));
-        _ = fix(x64_branch(12), entry);
+        _ = x64_patch(x64_branch(12), entry);
     } else {
         _ = move_word(0,local_place(i),true);
         _ = move_word(10,local_place(stop),true);
         _ = x64_compare(IR_LT);
-        _ = fix(x64_test_branch(5), entry);
+        _ = x64_patch(x64_test_branch(5), entry);
     }
     _ = put(C_ACTIVE_LOCALS, saved);
     let result:i64 = close_loop(again);
@@ -147,8 +147,8 @@ fn assertion() -> i64 {
 fn assertion_guard(ok:i64,token:i64)->i64 {
     _ = emit_location(0,pos(token));
     _ = move_word(1,0,false);
-    _ = fix(x64_branch(-2), address(12));
-    _ = fix(ok, pc());
+    _ = x64_patch(x64_branch(-2), address(12));
+    _ = x64_patch(ok, pc());
     return 0;
 }
 
@@ -167,7 +167,7 @@ fn store_operand(ty:i64,level:i64)->i64 {
 // its exact R004 behavior. All self calls in a marked function must
 // be complete returns and no parameter can alias a frame allocation.
 fn tail_info(id:i64)->i64 {
-    return region_row(Region(A_TAIL_FUNCTIONS,N_TAIL_FUNCTIONS,W_TAIL_FUNCTIONS),id);
+    return paged_row(Region(A_TAIL_FUNCTIONS,N_TAIL_FUNCTIONS,W_TAIL_FUNCTIONS),id,K_PAGE_MODULE_TAIL_FUNCTIONS);
 }
 fn tail_signature(id:i64, marker:i64, contract:i64)->i64 {
     let base:i64 = signature(id);
@@ -210,7 +210,7 @@ fn tail_transfer()->i64 {
         _ = move_word(local_place(i),src,false);
         i = i+1;
     }
-    _ = fix(x64_branch(-1),get(C_TAIL_BEGIN));
+    _ = x64_patch(x64_branch(-1),get(C_TAIL_BEGIN));
     _ = put(C_TAIL_SITES,get(C_TAIL_SITES)+1);
     _ = put(C_TAIL_CALL,0);
     return 1;

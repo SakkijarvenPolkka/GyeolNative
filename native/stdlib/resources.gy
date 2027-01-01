@@ -1,0 +1,65 @@
+// GYDATA01 uses signed file positions outside the PE address space.
+module resources;
+fn word(data:[]u8,at:i64,size:i64)->i64 {
+    var value=0;
+    for i in 0..size { value=value | (data[at+i] << (8*i)); }
+    return value;
+}
+
+fn directory(path:str)->i64 {
+    let prefix=read_bytes_at(path,0,8);
+    if word(prefix,0,8)==0x3130415441445947 { return 0; }
+    if word(prefix,0,2)!=0x5a4d { return -1; }
+    let dos=read_bytes_at(path,60,4);
+    let pe=word(dos,0,4);
+    if pe<64 { return -1; }
+    let header=read_bytes_at(path,pe,24);
+    if word(header,0,4)!=0x4550 { return -1; }
+    let count=word(header,6,2);
+    let width=word(header,20,2);
+    if count==0 || width<112 { return -1; }
+    let opt=read_bytes_at(path,pe+24,width);
+    if word(opt,0,2)!=0x20b { return -1; }
+    let dirs=word(opt,108,4);
+    if dirs>(width-112)/8 || (dirs>4 && word(opt,144,8)!=0) { return -1; }
+    let head=word(opt,60,4);
+    let first=pe+24+width;
+    if head<first+40*count { return -1; }
+    let sections=read_bytes_at(path,first,40*count);
+    var limit=head;
+    for i in 0..count {
+        let size=word(sections,40*i+16,4);
+        let raw=word(sections,40*i+20,4);
+        if size!=0 {
+            if raw<head { return -1; }
+            if raw+size>limit { limit=raw+size; }
+        }
+    }
+    return limit;
+}
+
+// A valid pair is [absolute file offset, byte length]. Malformed
+// metadata returns [-1,0]. A short file retains the R019 diagnostic.
+fn span(path:str,index:i64)->[i64;2] {
+    let start=directory(path);
+    if start<0 || index<0 { return [-1,0]; }
+    let header=read_bytes_at(path,start,24);
+    if word(header,0,8)!=0x3130415441445947 { return [-1,0]; }
+    let count=word(header,8,8);
+    let total=word(header,16,8);
+    let room=9223372036854775807-start-32;
+    if index>=count || total<0 || total>room || count>(room-total)/8 { return [-1,0]; }
+    let data=start+32+8*count;
+    let entry=read_bytes_at(path,start+24+8*index,16);
+    let a=word(entry,0,8);
+    let b=word(entry,8,8);
+    if a<0 || b<a || b>total || (index==0 && a!=0) || (index==count-1 && b!=total) { return [-1,0]; }
+    return [data+a,b-a];
+}
+fn window(path:str,index:i64,offset:i64,length:i64)->[i64;2] {
+    let extent=span(path,index);
+    if extent[0]<0 || offset<0 || length<0 || offset>extent[1] || length>extent[1]-offset {
+        return [-1,0];
+    }
+    return [extent[0]+offset,length];
+}
