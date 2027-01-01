@@ -38,7 +38,7 @@ python3 -I -B -S bootstrap/scalar_proof.py create --proof build/legacy.json --ob
 
 `check` compares the complete manifest with the projection of the supplied pair and replays the arithmetic. It writes no file. `create` replays a pair and writes a new manifest. These commands report `independentReplay=true` only after agreement. Each operation writes one JSON status to stdout. Exit 0 means success, exit 1 means refusal or file error, and exit 2 means invalid command syntax. Existing outputs are never replaced.
 
-A successful replay covers the arithmetic in the listed exports over their declared ranges. Obtain the intended source or contract from a trusted source and compare the declarations. File digests identify bytes. They establish neither who supplied the files nor whether a producer listed every intended export. Descriptive metrics in the raw report are outside the arithmetic verdict.
+A successful replay covers the arithmetic in the listed exports over their declared ranges. Obtain the intended source or contract from a trusted source and compare the declarations. File digests identify bytes. They establish neither who supplied the files nor whether a producer listed every intended export. The raw report may describe the measured instruction count and other static costs. The native checker compares each supplied metric with its decoding, even without an object. Scope and byte count alone remain valid. These observations do not declare a machine budget or extend the arithmetic verdict.
 
 ## Wire contract
 

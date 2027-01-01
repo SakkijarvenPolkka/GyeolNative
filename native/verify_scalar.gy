@@ -1432,11 +1432,18 @@ fn policy(doc:vec[Json], row:i64, compare:bool)->Policy {
 // It admits only register arithmetic and immediate moves, no memory
 // addresses, calls or jumps. The object reader checks the section and
 // relocation tables before a verdict can leave this process.
-fn fixed_metrics(doc:vec[Json],row:i64,n:i64,instructions:i64)->bool {
-    return number(doc,row,"bytes")==n && number(doc,row,"instructions")==instructions &&
-           number(doc,row,"stackBytes")==0 && number(doc,row,"branches")==0 &&
-           number(doc,row,"heapAllocations")==0 && number(doc,row,"calls")==0 &&
-           number(doc,row,"spills")==0 && number(doc,row,"simdInstructions")==0;
+// Standalone v1/v2 reports may contain only scope and bytes. Extra
+// observations, when supplied, must agree with the same decoded stream.
+fn observed(doc:vec[Json],row:i64,key:str,actual:i64,required:bool)->bool {
+    if !required && find(doc,row,key)<0 { return true; }
+    return number(doc,row,key)==actual;
+}
+
+fn fixed_metrics(doc:vec[Json],row:i64,n:i64,instructions:i64,required:bool)->bool {
+    return number(doc,row,"bytes")==n && observed(doc,row,"instructions",instructions,required) &&
+           observed(doc,row,"stackBytes",0,required) && observed(doc,row,"branches",0,required) &&
+           observed(doc,row,"heapAllocations",0,required) && observed(doc,row,"calls",0,required) &&
+           observed(doc,row,"spills",0,required) && observed(doc,row,"simdInstructions",0,required);
 }
 fn check_bound(key:str, bound:i64, actual:i64, where:str)->unit {
     if bound>=0 && actual>bound {
@@ -1446,7 +1453,7 @@ fn check_bound(key:str, bound:i64, actual:i64, where:str)->unit {
 }
 fn replay_limits(doc:vec[Json],row:i64,rule:Policy,n:i64,decoded:Decoded,where:str)->str {
     if rule.mask==SPEC_ALONE { return ""; }
-    if !fixed_metrics(doc,row,n,decoded.instructions) ||
+    if !fixed_metrics(doc,row,n,decoded.instructions,true) ||
        number(doc,row,"immediateLoads")!=decoded.literals || number(doc,row,"rodataBytes")!=0 ||
        boolean(doc,row,"branchless")!=1 {
         refuse("resource_mismatch","Reported metrics differ from the decoded register leaf.",where);
@@ -2174,7 +2181,7 @@ fn linked_index(doc:vec[Json],layout:PiLayout,entries:mut map[str,i64])->i64 {
 // moves, conditional selection, and a final return. No memory operands,
 // spills, frame allocation, calls, SIMD or branch opcodes are accepted.
 fn linked_metrics(doc:vec[Json],row:i64,n:i64,decoded:Census)->unit {
-    if !fixed_metrics(doc,row,n,decoded.instructions) {
+    if !fixed_metrics(doc,row,n,decoded.instructions,true) {
         pi_bad("Resource fields differ from the independently decoded scalar leaf.");
     }
 }
@@ -2328,6 +2335,24 @@ fn compare_image(paths:ImagePaths,object:[]u8,doc:vec[Json],abi:str,
                       ",\"leafOnly\":true,\"linked\":[",finish(intervals),"]");
 }
 
+// Do not let an optional observation hide the original arithmetic,
+// manifest, binding or object diagnostic. Image mode does its own stricter
+// comparison against both proof and symbol metadata in linked_one.
+fn standalone_observations(doc:vec[Json],list:i64,counts:vec[Census])->unit {
+    var row=list+1;
+    for i in 0..vec_len(counts) {
+        let facts=field(doc,row,"proof",OBJECT);
+        if find(doc,facts,"checkedFields")<0 {
+            let size=byte_len(text(doc,row,"hex"))/2;
+            if !fixed_metrics(doc,facts,size,counts[i].instructions,false) {
+                let where=str_join("",context(text(doc,row,"symbol")),",\"exportIndex\":",int_text(i));
+                refuse("resource_mismatch","Standalone observations differ from the decoded arithmetic leaf.",where);
+            }
+        }
+        row=doc[row].past;
+    }
+}
+
 fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePaths)->unit {
     vec doc:Json;
     read_json(raw,REPORT_LIMIT,doc);
@@ -2373,11 +2398,12 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePat
         }
         previous=check_one(doc,row,index,abi,item,ranges,object,compare,previous);
         if index!=0 { append(results,","); }
-        if paths.image!="" { vec_push(metrics,Census(previous.instructions,previous.literals,previous.declaration)); }
+        vec_push(metrics,Census(previous.instructions,previous.literals,previous.declaration));
         append(results,previous.verdict);
         row=doc[row].past;
     }
     if compare { compare_object(object,doc,list,abi,previous.past); }
+    if paths.image=="" { standalone_observations(doc,list,metrics); }
     var linked="";
     var scope="scalar-arithmetic";
     if paths.image!="" {
