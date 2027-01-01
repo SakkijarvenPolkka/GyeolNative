@@ -257,9 +257,20 @@ fn read_distinct()->i64 {
     return finish_nominal(keyword,base,0);
 }
 
-// Predeclare layouts, including those in later explicitly supplied files.
-// A layout constant temporarily links the previous pending name. Resolve
-// just these initializers once all rows exist, without rescanning bodies.
+// Keep the literal and table paths shared with the seed. The full
+// compiler resolves references and integer expressions after laying
+// out all declared types, including those in subsequent source files.
+fn deferred_integer(first:i64)->bool {
+    let tag:i64 = tk(first);
+    if tag == 1 { return tk(first+1) != 40 || layout_op(obj_key(first)); }
+    if tag == 40 || tag == 126 { return true; }
+    if tag == 45 {
+        if tk(first+1) == 5 { return false; }
+        return tk(first+1) != 2 || priority(tk(first+2)) > 0;
+    }
+    return (tag == 2 || tag == 4) && priority(tk(first+1)) > 0;
+}
+
 fn read_layouts()->i64 {
     if get(C_SCAN_DECLS) == 0 { return 0; }
     var depth:i64 = 0;
@@ -272,9 +283,13 @@ fn read_layouts()->i64 {
             else {
                 let keyword:i64 = here();
                 if is_distinct(nominal(keyword+1)) { return fail_at(335,keyword+1); }
-                if tk(keyword+2) == 61 && layout_op(obj_key(keyword+3)) && tk(keyword+4) == 40 {
+                if tk(keyword+2) == 61 && deferred_integer(keyword+3) {
                     while kind() != 59 && kind() != 0 { _ = advance(); }
-                    status = finish_constant(keyword,keyword+1,1,pending);
+                    status = finish_constant(keyword,keyword+1,INIT_WAITING,0);
+                    if status < 0 { return status; }
+                    // The terminator owns the work list. It must not
+                    // alias a value or a dependency traversal cursor.
+                    _ = put(auxiliary(here()-1),pending);
                     pending = keyword+1;
                 } else { status = read_constant(true); }
             }
@@ -300,12 +315,13 @@ fn read_layouts()->i64 {
     if layouts < 0 { return layouts; }
     while pending != 0 {
         let name:i64 = pending;
-        pending = constant_value(name);
-        _ = put(C_TOKEN_CURSOR,name+2);
-        let value:i64 = layout_value(obj_key(here()));
-        if value < 0 { return value; }
-        if !take(59) { return missing(); }
-        _ = put(auxiliary(name),value);
+        let terminator:i64 = auxiliary(get(auxiliary(name-1))-1);
+        pending = get(terminator);
+        _ = put(terminator,0);
+        if constant_type(name) == INIT_WAITING {
+            let result:i64 = resolve_initializer(name);
+            if result < 0 { return result; }
+        }
     }
     return put(C_TOKEN_CURSOR, 0);
 }
