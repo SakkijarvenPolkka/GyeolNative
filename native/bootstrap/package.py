@@ -86,7 +86,7 @@ def standalone(sources,version):
 def packages(source_only=False):
     sources=source_files()
     version=canonical()['version']
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+(?:\.[0-9]+)?(?:-dev)?',version):
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-(?:preview\.[0-9]+(?:\.[0-9]+)?(?:-dev)?|rc\.[1-9][0-9]*)',version):
         raise ValueError('unexpected version')
     core=standalone(sources,version)
     tools={k:v for k,v in sources.items() if k not in core}
