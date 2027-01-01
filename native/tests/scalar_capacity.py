@@ -82,7 +82,8 @@ class Capacity(Suite):
         unit = self.work/'tight.gy'
         unit.write_text(folded.replace('work:4', 'work:1'), encoding='ascii')
         for verb in ('proof', 'object', 'header', 'build'):
-            out = self.work/('absent.'+verb)
+            suffix = '.exe' if host == 'windows-x64' and verb == 'build' else ''
+            out = self.work/('absent.'+verb+suffix)
             result = self.cmd([cc, verb, unit, '-o', out], 1)
             assert result['code'] == 'S359' and not out.exists(), result
             self.counts['refused'] += 1
