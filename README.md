@@ -1,6 +1,6 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-rc.2** · [변경 내역](native/docs/changes.md) · [0.2.0 RC1 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.1) · [MIT](LICENSE)
+**0.2.0-rc.2** · [변경 내역](native/docs/changes.md) · [0.2.0 RC2 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.2) · [MIT](LICENSE)
 
 **결**(Gyeol)은 Windows와 Linux의 x86-64 환경에서 실행되는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. 두 환경에서 모두 x86-64 실행 파일과 오브젝트, x86-64·AArch64·RV64IM용 보드 이미지, x64 UEFI 응용 프로그램을 만들 수 있습니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
@@ -9,7 +9,7 @@
 ## 0.2.0 RC2 통합판
 
 RC1의 기계어 자원 검사와 실행 이미지 대조를 유지하면서 [스칼라 증명](native/docs/spec-extended.md)의 입력 수와 조각별 다항식 검사를 확장했습니다.
-[증분 빌드](native/docs/incremental.md)는 읽기와 쓰기 모두 파일 전체를 복사하지 않고 처리합니다. [변경 내역](native/docs/changes.md)에서 재현 절차와 적용 범위를 확인할 수 있습니다. 아래의 공개 다운로드는 RC1입니다.
+[증분 빌드](native/docs/incremental.md)는 읽기와 쓰기 모두 파일 전체를 복사하지 않고 처리합니다. [변경 내역](native/docs/changes.md)에서 재현 절차와 적용 범위를 확인할 수 있습니다.
 
 ## 0.2.0 RC1에서 달라진 점
 
@@ -28,7 +28,7 @@ RC1의 기계어 자원 검사와 실행 이미지 대조를 유지하면서 [�
 
 ## 스칼라 함수 검증하기
 
-이 소스 트리의 [스칼라 `@spec` 확장](native/docs/spec-extended.md)을 사용하려면 RC1 컴파일러로 새 컴파일러를 빌드하세요. Windows와 Linux에서는 하나 이상인 각 인자와 반환값의 형식을 각각 `i64`, `f32`, `f64` 중에서 고를 수 있습니다. [세 형식을 함께 쓰는 예제](native/examples/scalar_mixed.gy)에서는 인자를 선언한 순서대로 `range0`부터 `range5`까지 지정합니다. 입력이 더 많으면 [v8 검증기](native/docs/scalar-proof-v8.md)가 각 스택 인자의 위치와 폭도 확인합니다. [Portable 실행 파일](native/docs/scalar-portable.md)은 원본 소스로 다시 빌드해 대조합니다. 기본 설정에서는 65,536개 조합까지 전수 검사하고, 그보다 큰 범위에서는 다항식이나 비트벡터로 전체 범위를 증명할 수 있는지 먼저 확인합니다. 모든 조합을 직접 검사하려면 `proof: exhaustive`를 지정하세요. 작업 예산 한 단위는 기본 연산 65,536회입니다. 한 조합을 검사하는 데 필요한 연산 수는 기준식과 기계어에 따라 달라집니다.
+RC2는 [스칼라 `@spec` 확장](native/docs/spec-extended.md)을 지원합니다. Windows와 Linux에서는 하나 이상인 각 인자와 반환값의 형식을 각각 `i64`, `f32`, `f64` 중에서 고를 수 있습니다. [세 형식을 함께 쓰는 예제](native/examples/scalar_mixed.gy)에서는 인자를 선언한 순서대로 `range0`부터 `range5`까지 지정합니다. 입력이 더 많으면 [v8 검증기](native/docs/scalar-proof-v8.md)가 각 스택 인자의 위치와 폭도 확인합니다. [Portable 실행 파일](native/docs/scalar-portable.md)은 원본 소스로 다시 빌드해 대조합니다. 기본 설정에서는 65,536개 조합까지 전수 검사하고, 그보다 큰 범위에서는 다항식이나 비트벡터로 전체 범위를 증명할 수 있는지 먼저 확인합니다. 모든 조합을 직접 검사하려면 `proof: exhaustive`를 지정하세요. 작업 예산 한 단위는 기본 연산 65,536회입니다. 한 조합을 검사하는 데 필요한 연산 수는 기준식과 기계어에 따라 달라집니다.
 
 비트벡터 증명에서는 기준식과 기계어가 같은 연산을 하는지 64비트 값 단위로 대조합니다. 정수 연산의 안전성을 한 번에 확인하기 어려우면 입력 구간을 나눠 검사합니다. 비트별 결정 다이어그램을 완성하지 못해도 예산 안에서 모든 조합을 검사할 수 있으면 전수 검사로 마칩니다.
 
@@ -157,13 +157,13 @@ cmp build/a build/b
 
 출력에는 새 파일 이름을 쓰세요. [증분 캐시](native/docs/incremental.md)에는 원본 코드와 실행 파일이 들어가므로 본인만 관리하는 디렉터리에 두세요. [병렬 빌드](native/docs/parallel.md)의 `--jobs` 값은 작업자 수의 상한입니다. 단일 함수나 장치용 코드는 직렬로 생성합니다. [`bare-x64` 예제](native/docs/changes.md#flat-x64-images)는 같은 알고리즘을 운영체제 없이 호출할 수 있는 코드로 만듭니다.
 
-## 0.2.0 RC1 다운로드
+## 0.2.0 RC2 다운로드
 
-Windows와 Linux용 ZIP에는 실행 파일과 결 소스가 들어 있습니다. 소스만 받는 경우 [Preview 44.1에서 다시 빌드하는 방법](native/docs/selfhost.md#preview-441-to-rc1)을 따르세요.
+Windows와 Linux용 ZIP에는 실행 파일과 결 소스가 들어 있습니다. 소스만 받는 경우 [RC1에서 다시 빌드하는 방법](native/docs/changes.md#rebuild-and-check-rc2)을 따르세요.
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/Gyeol-0.2.0-rc.1-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/Gyeol-0.2.0-rc.1-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/Gyeol-0.2.0-rc.1-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/Gyeol-0.2.0-rc.1-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-bmp.zip)
 
-[커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/Gyeol-0.2.0-rc.1-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/Gyeol-0.2.0-rc.1-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/Gyeol-0.2.0-rc.1-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/SHA256SUMS)
+[독립 검증기 2종](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-verifiers.zip) · [커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/SHA256SUMS)
 
 ## 대상 선택하기
 

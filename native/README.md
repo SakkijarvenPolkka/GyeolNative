@@ -1,10 +1,10 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-rc.2** · [Changes](docs/changes.md) · [0.2.0 RC1 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.1) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
+**0.2.0-rc.2** · [Changes](docs/changes.md) · [0.2.0 RC2 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.2) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
-**RC2 integrates the extended proof profiles, paged storage and streamed snapshots.** See [changes](docs/changes.md). Download links still point to RC1.
+**RC2 integrates the extended proof profiles, paged storage and streamed snapshots.** See [changes](docs/changes.md). The [verifier archive](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-verifiers.zip) contains the standalone x64 replay tools for Windows and Linux.
 
 **0.2.0 RC1 introduces No More Hardcoding.** Try the
 [arithmetic and resource checks](docs/changes.md#try-the-rc1-checks)
@@ -39,7 +39,7 @@ standalone formulas with an i64 interface for
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
 The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
 selects source, proof or observation checks and returns one JSON verdict.
-For the extended checks, [rebuild this tree](docs/spec-extended.md) with RC1.
+The RC2 compiler includes the [extended checks](docs/spec-extended.md). To rebuild from source, start with an RC1 compiler.
 [Code and frame storage](docs/selfhost.md#source-and-image-storage) grows
 with each program. The linker checks nonnegative i64 offsets and emits position-independent distant references. ELF64 consumes the shared placement directly. PE and EFI retain their format-specific DWORD checks.
 Read external data with [read_bytes_at](docs/memory.md#binary-files-and-constant-tables)

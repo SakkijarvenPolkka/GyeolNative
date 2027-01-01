@@ -2,7 +2,17 @@
 
 This integration combines the RC1 resource checks, image replay and
 generalization tests with extended scalar proofs and the 64-bit linker
-and cache. Public download links still refer to RC1.
+and cache. For independently runnable proof and scalar-I/O checks,
+download [gyeol-verify and gyeol-recheck](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-verifiers.zip) or build them from source.
+
+* Windows builds now test the scalar work limit with a valid executable
+  path. A refusal must still report S359 and leave no artifact.
+* [Parallel validation](parallel.md) keeps the historical RC1 checks
+  against Preview 42. The RC2 70,000-function workload compares complete
+  files with an independent serial compiler issued from the seed.
+* Indexed byte operations preserve operand evaluation and the first
+  failing access. The stream workload checks changed business rules as
+  well as equivalent source edits and reuse of unchanged snapshots.
 
 * For [scalar contracts](spec-extended.md) the signature determines input
   storage. The default sweep threshold is a policy setting. Larger input
