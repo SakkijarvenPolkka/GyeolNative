@@ -305,8 +305,24 @@ because all reads of a group precede its store. Groups execute in
 order. The checked loop handles the remaining elements. Reductions
 always keep scalar order, including for contiguous inputs.
 
-A conversion of an integer or binary64 literal to binary32 can run
-once before the backedge. The allocator keeps that result live across
+An eligible loop can keep up to three distinct contiguous addresses in
+RCX, RDX and R11. A dynamic stride reserves R11, leaving two addresses.
+A read or write can share a unit-stride address only with the same outer
+vector binding, element type and proven invariant offset. Each access
+still reads or writes memory in source order. Neither an intervening store
+nor an overlapping window licenses reuse of an earlier element value.
+The grouping checks still compare runtime addresses. An index with
+an additive zero or a multiplicative one needs no extra address
+arithmetic when the operation is private to that address.
+
+The compiler can lift an integer or binary64 conversion to binary32
+and a raw binary32 constructor from a stable scalar. It checks for
+writes and rebinding across the entire loop, including the induction
+variable. A sign change feeding the conversion can move with it.
+A single contiguous store can fill several elements from an immutable
+scalar in a dedicated register. Conversions of vector elements stay
+in the checked scalar loop. A potentially failing division keeps its
+source order. The allocator keeps the lifted result live across
 all iterations. Narrowing into an XMM home clears the upper bits first.
 When the input shares that home, a scratch register preserves the input
 until conversion. The [vector tests](../tests/f32_stores.py) compare

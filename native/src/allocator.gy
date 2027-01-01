@@ -251,11 +251,34 @@ fn choose_bindings(slots:i64)->i64 {
     return 0;
 }
 
-fn loop_invariant(id:i64)->bool {
+// A conversion may move only when the actual input survives the loop.
+// weight_bindings marks the induction variable and all written/rebound
+// slots before this scan. A negation is nontrapping and preserves bits.
+fn loop_stable_source(id:i64,active:i64)->bool {
+    if id <= 0 { return false; }
+    let q:IRInst = ir_node(id);
+    return q.op == IR_CONST || (q.op == IR_READ && q.data >= 0 && q.data < active &&
+           get(alloc_slot(q.data)+LOOP_WRITTEN) == 0);
+}
+
+fn loop_invariant(id:i64,h:LoopHeader)->bool {
     let ins:IRInst = ir_node(id);
     // Move the conversion, not host-rounded bits. Both source widths
     // retain the exact same scalar instruction as the checked path.
-    if ins.op == IR_TO_F32 { return ins.left > 0 && ir_node(ins.left).op == IR_CONST; }
+    if ins.op == IR_TO_F32 || ins.op == IR_FROM32 {
+        if ins.left <= 0 { return false; }
+        let arg:IRInst = ir_node(ins.left);
+        if ins.op == IR_TO_F32 && arg.op == IR_CONST { return true; }
+        if h.calls != 0 { return false; }
+        if loop_stable_source(ins.left,h.active) { return true; }
+        return arg.op == IR_NEG && (loop_flags(ins.left) & LOOP_PREHEADER) != 0 &&
+               loop_stable_source(arg.left,h.active);
+    }
+    if ins.op == IR_NEG && ins.ty == K_F64 && h.calls == 0 {
+        let use:IRInfo = ir_info(id);
+        return use.uses == 1 && use.last > id && use.last <= h.count &&
+               ir_node(use.last).op == IR_TO_F32 && loop_stable_source(ins.left,h.active);
+    }
     if ins.ty != IR_I64 { return false; }
     if ins.op == IR_CONST { return true; }
     if ins.op == IR_READ { return get(alloc_slot(ins.data)+LOOP_WRITTEN) == 0; }
@@ -452,9 +475,9 @@ fn allocate_loop(header:LoopHeader)->bool {
         if loop_slot_type(q.ty) {
             if q.op == IR_CONST { _ = ir_assign(i,IR_IMMEDIATE); }
             if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { _ = ir_assign(i,slot_place(q.data)); }
-            if hoist_policy() && loop_invariant(i) {
+            if hoist_policy() && loop_invariant(i,header) {
                 _ = put(flags,LOOP_INVARIANT);
-                if ir_arithmetic(q.op) || q.op == IR_TO_F32 {
+                if ir_arithmetic(q.op) || q.op == IR_TO_F32 || q.op == IR_FROM32 {
                     _ = put(flags,LOOP_INVARIANT | LOOP_PREHEADER);
                     _ = put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
                 }

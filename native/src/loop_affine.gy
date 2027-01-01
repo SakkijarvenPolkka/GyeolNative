@@ -29,18 +29,26 @@ fn same_offset(a:i64,b:i64)->bool {
     return (x.op == IR_ADD || x.op == IR_SUB || x.op == IR_MUL) && x.op == y.op &&
            affine_leaf(x.left,y.left) && affine_leaf(x.right,y.right);
 }
-// Reuse a checked read address for a later replacement of the same
-// element. This shares the cursor only, never a mutable element value.
-fn affine_read_cursor(id:i64,owner:i64,offset:i64)->i64 {
+// Share a guarded unit-stride address, never the value read there.
+// loop_view restricts these owners to stable outer slots. Each access
+// still emits its own load or store in IR order. Only a leader owns a
+// guard/fixup. A negative offset is a follower, not an expression ID.
+fn affine_cursor(id:i64,access:IRInst,offset:i64)->i64 {
+    let owner:i64 = ir_node(access.left).data;
     var i:i64 = 1;
     while i < id {
         let q:IRInst = ir_node(i);
         let row:i64 = lane_aux(i);
-        if q.op == IR_LD && ir_node(q.left).data == owner && get(row+AFFINE_STRIDE) == 0 &&
+        if loop_access(q.op) && q.ty == access.ty && ir_node(q.left).data == owner &&
+           get(row+AFFINE_STRIDE) == 0 && get(row+AFFINE_OFFSET) >= 0 &&
            same_offset(get(row+AFFINE_OFFSET),offset) { return get(row+AFFINE_BASE); }
         i = i+1;
     }
     return 0;
+}
+fn affine_constant(id:i64,value:i64)->bool {
+    let q:IRInst = ir_node(id);
+    return q.op == IR_CONST && q.ty == IR_I64 && q.data == value;
 }
 // A zero operand denotes the implicit offset 0 or stride 1. Only skip an
 // index operation if its sole user is this access or its private sum.
@@ -49,13 +57,18 @@ fn affine_index(row:i64,id:i64,h:LoopHeader)->bool {
     let index:IRInst = ir_node(id);
     _ = put(row+AFFINE_OFFSET,0);
     _ = put(row+AFFINE_STRIDE,0);
+    if index.op == IR_SUB && affine_constant(index.right,0) {
+        if ir_info(id).uses != 1 { return false; }
+        scaled = index.left;
+        _ = put(lane_aux(id)+AFFINE_BASE,-1);
+    }
     if index.op == IR_ADD {
         if ir_info(id).uses != 1 { return false; }
         var offset:i64 = index.left;
         scaled = index.right;
         if !affine_invariant(offset) { offset = index.right; scaled = index.left; }
         if !affine_invariant(offset) { return false; }
-        _ = put(row+AFFINE_OFFSET,offset);
+        if !affine_constant(offset,0) { _ = put(row+AFFINE_OFFSET,offset); }
         _ = put(lane_aux(id)+AFFINE_BASE,-1);
     }
     if loop_index(scaled,h) { return true; }
@@ -65,7 +78,7 @@ fn affine_index(row:i64,id:i64,h:LoopHeader)->bool {
     var variable:i64 = term.right;
     if !affine_invariant(step) { step = term.right; variable = term.left; }
     if !affine_invariant(step) || !loop_index(variable,h) { return false; }
-    _ = put(row+AFFINE_STRIDE,step);
+    if !affine_constant(step,1) { _ = put(row+AFFINE_STRIDE,step); }
     _ = put(lane_aux(scaled)+AFFINE_BASE,-1);
     return true;
 }
@@ -77,6 +90,7 @@ fn affine_plan(h:LoopHeader)->i64 {
     if !hoist_policy() || !h.advance || h.sized || h.calls != 0 || h.slots > K_HOME_WORDS ||
        h.count > 64 || slot_place(h.counter) < 0 || slot_place(h.limit) < 0 { return 0; }
     var count:i64 = 0;
+    var accesses:i64 = 0;
     var strided:i64 = 0;
     var i:i64 = 1;
     while i <= h.count {
@@ -86,33 +100,43 @@ fn affine_plan(h:LoopHeader)->i64 {
         if loop_access(q.op) {
             if !vec_access(q.ty) || ir_place(q.left) < 0 || (q.op == IR_LD && q.data != 0) { return 0; }
             if !affine_index(row,q.right,h) { return 0; }
-            count = count+1;
+            accesses = accesses+1;
+            var base:i64 = 0;
             if get(row+AFFINE_STRIDE) != 0 {
                 if strided != 0 { return 0; }
                 strided = i;
+            } else {
+                base = affine_cursor(i,q,get(row+AFFINE_OFFSET));
             }
-            // One cursor per access. A dynamic byte stride needs R11.
-            if count > 3 || (count > 2 && strided != 0) { return 0; }
-            var base:i64 = count;
-            if count == 3 { base = 11; }
-            if q.op == IR_ST && get(row+AFFINE_STRIDE) == 0 {
-                let read:i64 = affine_read_cursor(i,ir_node(q.left).data,get(row+AFFINE_OFFSET));
-                if read != 0 {
-                    base = read;
-                    _ = put(row+AFFINE_OFFSET,-1);
-                }
+            if base != 0 {
+                _ = put(row+AFFINE_OFFSET,-1);
+            } else {
+                // RCX and RDX are always available. A dynamic step owns
+                // R11 for the full fast path, otherwise it can be a base.
+                count = count+1;
+                if count > 3 || (count > 2 && strided != 0) { return 0; }
+                base = count;
+                if count == 3 { base = 11; }
             }
             _ = put(row+AFFINE_BASE,base);
         } else {
             if q.op != IR_READ && q.op != IR_CONST && q.op != IR_STORE && q.op != IR_BIND &&
                q.op != IR_ADD && q.op != IR_SUB && q.op != IR_MUL && !(real_type(q.ty) && q.op == IR_DIV) &&
-               !(q.op == IR_TO_F32 && (loop_flags(i) & LOOP_PREHEADER) != 0) {
+               !((q.op == IR_TO_F32 || q.op == IR_FROM32 || q.op == IR_NEG) &&
+                 (loop_flags(i) & LOOP_PREHEADER) != 0) {
                 return 0;
             }
         }
         i = i+1;
     }
-    if count < 2 { return 0; }
+    // One reference can still fill contiguous lanes from a stable
+    // broadcast. Leave single reads, recurrences and strided fills alone.
+    if accesses < 2 {
+        let out:IRInst = ir_node(h.count);
+        if accesses == 0 || strided != 0 || out.op != IR_ST || out.ty == K_VEC ||
+           !affine_broadcast(out.data,ir_node(out.data),ir_result_type(IR_LD,out.ty,2)) ||
+           !affine_packable(h) { return 0; }
+    }
     return count;
 }
 
@@ -209,14 +233,16 @@ fn affine_strided(h:LoopHeader,ptr:i64,base:i64,id:i64)->i64 {
 // precision. Reads are checked contiguous groups or stable XMM scalars.
 // A reduction, a spill or a scalar write always keeps scalar order.
 fn affine_broadcast(i:i64,q:IRInst,ty:i64)->bool {
-    if q.op == IR_TO_F32 { return ty == K_F32 && (loop_flags(i) & LOOP_PREHEADER) != 0; }
+    if q.op == IR_TO_F32 || q.op == IR_FROM32 {
+        return ty == K_F32 && (loop_flags(i) & LOOP_PREHEADER) != 0;
+    }
     return q.ty == ty && (q.op == IR_READ || q.op == IR_CONST);
 }
 fn affine_packable(h:LoopHeader)->bool {
     let out:IRInst = ir_node(h.count);
     if out.op != IR_ST || out.ty == K_VEC { return false; }
     let ty:i64 = ir_result_type(IR_LD,out.ty,2);
-    var i:i64 = 1;
+    var i:i64 = loop_unused_prefix(1,h.count,ir_info(1).block,h.active);
     while i <= h.count {
         let q:IRInst = ir_node(i);
         let row:i64 = lane_aux(i);
@@ -227,7 +253,10 @@ fn affine_packable(h:LoopHeader)->bool {
             } else { if !xmm_place(ir_place(i)) { return false; } }
         } else {
             if affine_broadcast(i,q,ty) {
-                if !xmm_place(ir_place(i)) { return false; }
+                // XMM0/1 are scratch. Every broadcast must keep its home
+                // across the full loop and through entry to the checked tail.
+                if ir_place(i) < IR_XMM+2 || ir_place(i) >= IR_XMM+K_LEAF_XMM { return false; }
+                if q.op == IR_READ && !loop_stable_source(i,h.active) { return false; }
             } else {
                 if q.op != IR_READ && q.op != IR_CONST && get(row+AFFINE_BASE) == 0 &&
                    (loop_flags(i) & LOOP_PREHEADER) == 0 &&
@@ -269,7 +298,7 @@ fn affine_groups(h:LoopHeader)->i64 {
         let q:IRInst = ir_node(i);
         let row:i64 = lane_aux(i);
         let src:i64 = get(row+AFFINE_BASE);
-        if q.op == IR_LD && src != dest {
+        if q.op == IR_LD && src != dest && get(row+AFFINE_OFFSET) >= 0 {
             if ty == K_F32 {
                 // 0 <= dest - src - 1 < 12 covers forward distances
                 // 4, 8 and 12. Equal addresses and backward reads are safe.
@@ -315,8 +344,9 @@ fn affine_groups(h:LoopHeader)->i64 {
     _ = fix(short,pc());
     i = 1;
     while i < h.count {
-        if ir_node(i).op == IR_LD && get(lane_aux(i)+AFFINE_BASE) != dest {
-            _ = fix(get(lane_aux(i)+AFFINE_LAST),pc());
+        let row:i64 = lane_aux(i);
+        if ir_node(i).op == IR_LD && get(row+AFFINE_BASE) != dest && get(row+AFFINE_OFFSET) >= 0 {
+            _ = fix(get(row+AFFINE_LAST),pc());
         }
         i = i+1;
     }

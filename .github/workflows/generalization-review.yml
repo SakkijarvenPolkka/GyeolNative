@@ -1,0 +1,38 @@
+name: Generalization review
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exercise the proposed checker on disposable Git fixtures
+        run: |
+          git switch --detach "$HEAD_SHA"
+          python3 -I -B -S native/tests/generalization_review.py --self-test
+      - name: Compare committed product changes and review records
+        run: |
+          set -euo pipefail
+          checker=native/tests/generalization_review.py
+          # After initial adoption, changes to the checker itself must
+          # still pass the target branch's independent review.
+          if git cat-file -e "$BASE:$checker" 2>/dev/null; then
+            git switch --detach "$BASE"
+          fi
+          python3 -I -B -S "$checker" --base "$BASE" --head "$HEAD_SHA" | tee "$RUNNER_TEMP/generalization.json"
+      - name: Retain the report even when explanations are missing
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: generalization-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/generalization.json
+          if-no-files-found: error

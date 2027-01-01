@@ -397,6 +397,9 @@ jobs:
           python3 -I -B -S bench/replay.py --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
       - name: Run regressions, matched sources, portable archives and rebuilds
         run: python3 -I -B -S tests/run.py --pre-fix "$GITHUB_WORKSPACE/baseline/native/build/gyeol-linux-x64" --peer build/prev
+      - name: Check vector and column equivalence and reject isolated source mutations
+        run: |
+          python3 -I -B -S tests/metamorphic_mutations.py --expect both --out build/mutation-checks
       - name: Compare matrix results, fallback loops and independent columns with Preview 43
         run: |
           python3 -I -B -S tests/matrix_bits.py build/p43 > build/matrix-check.json
@@ -708,6 +711,18 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S tests/run.py --peer build/previous.exe
           python -I -B -S bootstrap/portable.py
+      - name: Check vector and column equivalence and reject isolated source mutations
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tool = Get-Command objdump.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+          if (!$tool) {
+            $tool = 'C:\mingw64\bin\objdump.exe','C:\msys64\ucrt64\bin\objdump.exe','C:\msys64\usr\bin\objdump.exe' |
+              Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          }
+          if (!$tool) { throw 'Missing GNU objdump for independent disassembly' }
+          & $tool --version
+          $env:PATH = (Split-Path -Parent $tool) + ';' + $env:PATH
+          python -I -B -S tests/metamorphic_mutations.py --expect both --out build/mutation-checks
       - name: Observe 70,000 functions across both Windows worker rounds
         id: windows_large
         run: |

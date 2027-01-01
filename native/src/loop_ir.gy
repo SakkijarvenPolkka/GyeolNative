@@ -20,6 +20,70 @@ fn loop_policy()->bool { return true; }
 fn promote_policy()->bool { return true; }
 fn hoist_policy()->bool { return true; }
 
+// A statement tree ends at a local definition, header, assignment
+// or store. Every intermediate value has one forward edge in this
+// block ending at that root. A skipped initializer must also be total.
+// Only the matched column expression can include checked loads. Its
+// own guards establish bounds before any such loads are moved.
+fn loop_tree(first:i64,root:i64,block:i64,total_word:bool)->bool {
+    if first >= root { return false; }
+    var i:i64 = first;
+    while i < root {
+        let q:IRInst = ir_node(i);
+        let info:IRInfo = ir_info(i);
+        if info.block != block || info.uses != 1 || info.last <= i || info.last > root { return false; }
+        if total_word && q.ty != IR_I64 { return false; }
+        if q.op == IR_READ && q.data < 0 { return false; }
+        if q.op != IR_CONST && q.op != IR_READ {
+            if q.op != IR_ADD && q.op != IR_SUB && q.op != IR_MUL &&
+               (total_word || q.op != IR_LD) { return false; }
+            if q.left < first || q.left >= i || q.right < first || q.right >= i { return false; }
+        }
+        i = i+1;
+    }
+    return true;
+}
+
+// Value IDs have explicit use edges. Local variables are read by
+// home, so a dead result ID alone does not prove a binding unused.
+fn loop_private_word(first:i64,bind:i64,block:i64,active:i64)->bool {
+    let dest:IRInst = ir_node(bind);
+    return dest.op == IR_BIND && dest.ty == IR_I64 && dest.data >= active &&
+           dest.left >= first && dest.left < bind && ir_info(bind).block == block &&
+           ir_info(bind).uses == 0 && loop_tree(first,bind,block,true);
+}
+
+// A straight-line prefix can contain local definitions. The first
+// subsequent definition of the same home ends its live range. Include
+// that definition's initializer, which runs before the new value exists.
+fn loop_unused_home(first:i64,root:i64,block:i64,home:i64)->bool {
+    var i:i64 = first;
+    while i <= root {
+        let q:IRInst = ir_node(i);
+        if ir_info(i).block != block { return false; }
+        if q.data == home {
+            if q.op == IR_READ || q.op == IR_STORE { return false; }
+            if q.op == IR_BIND { return true; }
+        }
+        i = i+1;
+    }
+    return true;
+}
+fn loop_unused_prefix(first:i64,root:i64,block:i64,active:i64)->i64 {
+    var next:i64 = first;
+    var i:i64 = first;
+    while i < root {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_BIND {
+            if !loop_private_word(next,i,block,active) { return next; }
+            if !loop_unused_home(i+1,root,block,q.data) { return next; }
+            next = i+1;
+        }
+        i = i+1;
+    }
+    return next;
+}
+
 // Freeze only instructions and sites between whole-module passes. Live
 // ranges are computed once, after call substitution, in IR_VALUES.
 fn frozen(id:i64)->i64 {
