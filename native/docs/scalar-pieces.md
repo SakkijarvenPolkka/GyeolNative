@@ -27,8 +27,12 @@ bounds at every such operation on both sides. If an enclosure is too
 wide to establish those bounds, fail conservatively. Operand order is
 significant. Signed min and max include decoded comparison and selection
 pairs. Take the minimum or maximum of the two lower bounds and likewise
-of the upper bounds. Intervals that only touch have a definite choice,
-because the operands agree at the tie.
+of the upper bounds. An order is resolved when the high endpoint of one operand is at most
+the low endpoint of the other. Mere intersection at a singleton does
+not suffice. For example, zero is inside the interval [-1,1]. Identical
+subexpressions also have a fixed choice. Compare full constants, input
+identities and operator trees modulo commutation of add, multiply, min
+and max. Both subexpressions still have to pass all signed bounds.
 
 A selection whose inputs overlap strictly may change its chosen
 polynomial. Among axes with a positive degree in an unresolved selection,

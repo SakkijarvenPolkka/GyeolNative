@@ -35,6 +35,45 @@ fn piece_precedes(a:i64,b:i64,axes:i64)->bool {
     return false;
 }
 
+// The live nodes are in dependency order. Record an exact representative
+// in the temporary rebinding cell before the inline pass reuses it.
+// Avoid repeated recursive comparison of shared subgraphs. Inputs retain
+// their distinct identities even when their declared intervals match.
+fn piece_equal(a:i64,b:i64)->bool {
+    if a == b { return true; }
+    if bv_literal(a) || bv_literal(b) {
+        return bv_literal(a) && bv_literal(b) && sv_get(a) == sv_get(b);
+    }
+    return get(a+6) == get(b+6);
+}
+fn piece_classes(first:i64,axes:i64)->i64 {
+    var i:i64 = 0;
+    while i < axes {
+        _ = put(sv_node(i)+6,sv_node(i));
+        i = i+1;
+    }
+    var p:i64 = first;
+    while p != 0 {
+        let op:i64 = bv_kind(get(p+1));
+        let a:i64 = get(p+2);
+        let b:i64 = get(p+3);
+        let commute:bool = op == SP_ADD || op == SP_MUL || op == SP_MIN || op == SP_MAX;
+        var q:i64 = first;
+        while q != p {
+            if bv_kind(get(q+1)) == op {
+                let c:i64 = get(q+2);
+                let d:i64 = get(q+3);
+                if (piece_equal(a,c) && piece_equal(b,d)) ||
+                   (commute && piece_equal(a,d) && piece_equal(b,c)) { break; }
+            }
+            q = get(q+5);
+        }
+        _ = put(p+6,q);
+        p = get(p+5);
+    }
+    return 0;
+}
+
 // Full bounds on decoded operands are necessary here. A wrapping machine
 // expression is polynomial over the word ring but its signed ordering can
 // flip at a wrap. Never choose a branch from such a bound.
@@ -49,7 +88,7 @@ fn piece_choices(first:i64,axes:i64)->i64 {
         if !select && op != SP_ADD && op != SP_SUB && op != SP_MUL { return -1; }
         if !poly_bounds(poly_cell(node),op,a,b) { return -1; }
         _ = poly_degrees(node,axes);
-        if select && poly_limit(a,1) > poly_limit(b,0) && poly_limit(b,1) > poly_limit(a,0) {
+        if select && !piece_equal(a,b) && poly_limit(a,1) > poly_limit(b,0) && poly_limit(b,1) > poly_limit(a,0) {
             var axis:i64 = 0;
             while axis < axes {
                 if poly_degree(node,axis) != 0 { needs = needs | (1 << axis); }
@@ -120,7 +159,9 @@ fn piece_plan(row:i64,first:i64,cost:i64)->i64 {
     var pending:i64 = 1;
     var visited:i64 = 0;
     var total:i64 = 0;
-    var work:i64 = 0;
+    var work:i64 = cost*cost;
+    if work > allowance { return sp_reject(SP_BUDGET,at,work,allowance); }
+    _ = piece_classes(first,axes);
     while pending > 0 {
         pending = pending-1;
         let box:i64 = piece_box(pending);
