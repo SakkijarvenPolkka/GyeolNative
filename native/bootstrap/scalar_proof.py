@@ -129,9 +129,11 @@ def expression(text, arity, poly):
     return degrees
 
 
-def project_export(row, marker):
-    require(type(row) is dict and row.get("arithmetic") in ("exhaustive", "polynomial"),
-            "unsupported_profile")
+def project_export(row, marker, *, raw=False):
+    # Legacy companions always require a nonempty concrete sweep or grid.
+    # Only the source adapter can project an explicitly tagged raw proof.
+    methods = ("exhaustive", "polynomial", "bitvector") if raw else ("exhaustive", "polynomial")
+    require(type(row) is dict and row.get("arithmetic") in methods, "unsupported_profile")
     proof = row.get("proof")
     require(type(proof) is dict and proof.get("scope") == "function" and
             not {"maxBytes", "maxInstructions", "maxBranches", "requireSimd"}.intersection(proof),
@@ -140,7 +142,7 @@ def project_export(row, marker):
     require(type(name) is str and re.fullmatch(r"(?!gyeol_)(?!.*__)[A-Za-z][A-Za-z0-9_]*", name),
             "invalid_symbol")
     require(type(axes) is list and 1 <= len(axes) <= 4, "invalid_range")
-    require(len(axes) <= 3 or row["arithmetic"] == "exhaustive", "unsupported_profile")
+    require(len(axes) <= 3 or row["arithmetic"] != "polynomial", "unsupported_profile")
     link = row.get("linkSymbol")
     prefix = "gyeol_v1_" + marker + "i" * (len(axes) + 1)
     require(type(link) is str and link.startswith(prefix + "_"), "binding_mismatch")
@@ -171,8 +173,11 @@ def project_export(row, marker):
             require(type(n) is int and min(width, degree + 1) <= n <= width,
                     "invalid_grid", argument=i)
         widths = claim["grid"] = grid
-    require(type(claim["cases"]) is int and 1 <= claim["cases"] <= CASES and
-            prod(widths) == claim["cases"], "invalid_coverage")
+    if row["arithmetic"] == "bitvector":
+        require(type(claim["cases"]) is int and claim["cases"] == 0, "invalid_coverage")
+    else:
+        require(type(claim["cases"]) is int and 1 <= claim["cases"] <= CASES and
+                prod(widths) == claim["cases"], "invalid_coverage")
     claim.update(evidence=spec["evidence"], domain=spec["domain"])
     return dict(symbol=name, linkSymbol=link, arithmetic=row["arithmetic"], inputRanges=ranges, spec=claim)
 

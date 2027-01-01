@@ -124,11 +124,12 @@ def source(opts):
     claims = []
     for row in doc["exports"]:
         if target != "bare-x64":
-            row = project_export(row, TARGETS[target][2])
-        require(type(row) is dict and row.get("arithmetic") in ("exhaustive", "polynomial") and
+            row = project_export(row, TARGETS[target][2], raw=True)
+        require(type(row) is dict and row.get("arithmetic") in ("exhaustive", "polynomial", "bitvector") and
                 type(row.get("symbol")) is str and type(row.get("spec")) is dict, "unsupported_profile")
         cases = row["spec"].get("cases")
-        require(type(cases) is int and 1 <= cases <= CASES, "invalid_coverage")
+        symbolic = row["arithmetic"] == "bitvector"
+        require(type(cases) is int and (cases == 0 if symbolic else 1 <= cases <= CASES), "invalid_coverage")
         claims.append(dict(symbol=row["symbol"], arithmetic=row["arithmetic"], cases=cases))
     return dict(ok=True, target=target, independentReplay=False, exports=claims), 0
 

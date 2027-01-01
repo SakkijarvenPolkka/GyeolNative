@@ -806,6 +806,370 @@ fn replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], widths:vec[i64],
     }
 }
 
+// A word-level proof uses exact equivalence classes of whole terms.
+// Build them bottom-up from independently decoded nodes. The key contains
+// the operator and its two child classes or the entire i64 constant.
+// Inputs keep separate identities, even when two ranges have equal bounds.
+struct ValueClass { tag:i64, left:i64, right:i64, representative:i64 }
+fn class_of(items:vec[ValueClass], k:i64)->i64 {
+    if k<0 { return k; }
+    return items[k].representative;
+}
+fn class_kind(op:i64)->i64 {
+    if op==WORD_ADD { return ADD; }
+    if op==WORD_SUB { return SUB; }
+    if op==WORD_MUL { return MUL; }
+    if op==WORD_AND { return BAND; }
+    if op==WORD_OR { return BOR; }
+    if op==WORD_XOR { return BXOR; }
+    if op==SELECT_LESS { return MAXIMUM; }
+    if op==SELECT_GREATER { return MINIMUM; }
+    return op;
+}
+// Interval enclosure for the reference is a sufficient condition only.
+// An empty result asks for exact Boolean replay, not a refusal or a proof.
+fn interval_step(op:i64,a:Bound,b:Bound)->Bound {
+    if op==MINIMUM { return Bound(min(a.low,b.low),min(a.high,b.high)); }
+    if op==MAXIMUM { return Bound(max(a.low,b.low),max(a.high,b.high)); }
+    if op==BAND || op==BOR || op==BXOR { return Bound(I64_LOW,I64_HIGH); }
+    if op==ADD {
+        if defined(ADD,a.low,b.low) && defined(ADD,a.high,b.high) {
+            return Bound(a.low+b.low,a.high+b.high);
+        }
+    }
+    if op==SUB {
+        if defined(SUB,a.low,b.high) && defined(SUB,a.high,b.low) {
+            return Bound(a.low-b.high,a.high-b.low);
+        }
+    }
+    if op==MUL && defined(MUL,a.low,b.low) && defined(MUL,a.low,b.high) &&
+       defined(MUL,a.high,b.low) && defined(MUL,a.high,b.high) {
+        let p=a.low*b.low;
+        let q=a.low*b.high;
+        let u=a.high*b.low;
+        let v=a.high*b.high;
+        return Bound(min(min(p,q),min(u,v)),max(max(p,q),max(u,v)));
+    }
+    return Bound(1,0);
+}
+fn word_reduction(nodes:vec[Node], ranges:vec[Axis], ref:i64, body:i64)->bool {
+    let arity=vec_len(ranges);
+    let slots=input_slots(arity);
+    vec bounds:Bound;
+    vec keys:ValueClass;
+    for i in 0..slots {
+        vec_push(keys,ValueClass(-1,i,0,i));
+        if i<arity { vec_push(bounds,Bound(ranges[i].low,ranges[i].high)); }
+        else { vec_push(bounds,Bound(0,0)); }
+    }
+    for i in slots..vec_len(nodes) {
+        let term=nodes[i];
+        let op=class_kind(term.op);
+        var left=term.value;
+        var right=0;
+        var bound=Bound(term.value,term.value);
+        if op!=0 {
+            if op<ADD || op>BXOR || op==DIV || op==MOD { return false; }
+            left=class_of(keys,term.left);
+            right=class_of(keys,term.right);
+            if op!=SUB && right<left {
+                let saved=right;
+                right=left;
+                left=saved;
+            }
+            if term.op>=ADD {
+                bound=interval_step(op,bound_at(bounds,term.left),bound_at(bounds,term.right));
+                if bound.low>bound.high { return false; }
+            } else { bound=Bound(I64_LOW,I64_HIGH); }
+        }
+        var value=i;
+        var j=slots;
+        while j<i {
+            let old=keys[j];
+            if old.tag==op && old.left==left && old.right==right {
+                value=old.representative;
+                break;
+            }
+            j=j+1;
+        }
+        vec_push(keys,ValueClass(op,left,right,value));
+        vec_push(bounds,bound);
+    }
+    return class_of(keys,ref)==class_of(keys,body);
+}
+
+// Bitvector replay builds a reduced ordered decision diagram locally.
+// There is no compiler trace or supplied assignment to trust. Interleave
+// low bits first so carry propagation follows the order of the inputs.
+// A complemented edge flips its low bit. Edges 0 and 1 are false and true.
+// Slot zero carries the remaining Boolean work, never a decision.
+struct Gate { rank:i64, low:i64, high:i64 }
+const GATE_ID_BITS = 24;
+const SYMBOLIC_INDEX_BYTES = 16777216;
+fn gate_key(group:i64, a:i64, b:i64)->i64 {
+    // Positive groups intern (bit rank, low, high) triples. Two negative
+    // groups cache the exact commutative operations, AND and XOR.
+    return (group << (2*GATE_ID_BITS)) | (a << GATE_ID_BITS) | b;
+}
+fn remember(index:mut map[i64,i64], key:i64, value:i64)->unit {
+    // Charge the logical key and value. The maps grow only on insertion.
+    if map_len(index)>=SYMBOLIC_INDEX_BYTES/16 { budget("Bitvector index exhausted."); }
+    index[key]=value;
+}
+fn gate(g:mut vec[Gate], index:mut map[i64,i64], rank:i64, low:i64, high:i64)->i64 {
+    if low==high { return low; }
+    let flip=low & 1;
+    let key=gate_key(rank+1,low ^ flip,high ^ flip);
+    let known=map_get_or(index,key,-1);
+    if known>=0 { return known ^ flip; }
+    let edge=vec_len(g)*2;
+    if edge>=(1 << GATE_ID_BITS) { budget("Bitvector edge space exhausted."); }
+    vec_push(g,Gate(rank,low ^ flip,high ^ flip));
+    remember(index,key,edge);
+    return edge ^ flip;
+}
+fn apply_bits(g:mut vec[Gate], index:mut map[i64,i64], op:i64, x:i64, y:i64)->i64 {
+    if g[0].low==0 { budget("Insufficient work for exact bitvector replay."); }
+    g[0].low=g[0].low-1;
+    var a=min(x,y);
+    var b=max(x,y);
+    var flip=0;
+    if op==-1 {
+        if a==0 || (a ^ b)==1 { return 0; }
+        if a==1 || a==b { return b; }
+    } else {
+        if a<=1 { return a ^ b; }
+        flip=(a ^ b) & 1;
+        a=a & -2; b=b & -2;
+        if a==b { return flip; }
+    }
+    let key=gate_key(op,a,b);
+    let known=map_get_or(index,key,-1);
+    if known>=0 { return known ^ flip; }
+    let left=g[a >>> 1];
+    let right=g[b >>> 1];
+    let rank=min(left.rank,right.rank);
+    var a0=a; var a1=a; var b0=b; var b1=b;
+    if left.rank==rank { a0=left.low ^ (a & 1); a1=left.high ^ (a & 1); }
+    if right.rank==rank { b0=right.low ^ (b & 1); b1=right.high ^ (b & 1); }
+    let zero=apply_bits(g,index,op,a0,b0);
+    let one=apply_bits(g,index,op,a1,b1);
+    let answer=gate(g,index,rank,zero,one);
+    remember(index,key,answer);
+    return answer ^ flip;
+}
+fn conjunction(g:mut vec[Gate], index:mut map[i64,i64], a:i64, b:i64)->i64 {
+    return apply_bits(g,index,-1,a,b);
+}
+fn disjunction(g:mut vec[Gate], index:mut map[i64,i64], a:i64, b:i64)->i64 {
+    return conjunction(g,index,a ^ 1,b ^ 1) ^ 1;
+}
+fn difference(g:mut vec[Gate], index:mut map[i64,i64], a:i64, b:i64)->i64 {
+    return apply_bits(g,index,-2,a,b);
+}
+fn mux(g:mut vec[Gate], index:mut map[i64,i64], test:i64, yes:i64, no:i64)->i64 {
+    if test==0 || yes==no { return no; }
+    if test==1 { return yes; }
+    let delta=difference(g,index,yes,no);
+    let masked=conjunction(g,index,test,delta);
+    return difference(g,index,no,masked);
+}
+fn number_bits(n:i64)->[i64;64] {
+    var bits=[0;64];
+    for i in 0..64 { bits[i]=(n >>> i) & 1; }
+    return bits;
+}
+// Assign unsigned offsets in [0,high-low]. A small interval crossing
+// a power of two still needs only the significant bits of its span.
+// The 64-bit difference can denote any unsigned value, including 2^64-1.
+fn axis_bits(g:mut vec[Gate], index:mut map[i64,i64], axis:Axis,
+             arg:i64, stride:i64, words:mut vec[[i64;64]])->i64 {
+    let span=axis.high-axis.low;
+    var bits=number_bits(axis.low);
+    var greater=0;
+    var carry=0;
+    for i in 0..64 {
+        var offset=0;
+        if (span >>> i)!=0 {
+            offset=gate(g,index,i*stride+arg,0,1);
+            if ((span >>> i) & 1)==0 { greater=disjunction(g,index,greater,offset); }
+            else { greater=conjunction(g,index,greater,offset); }
+        }
+        let sum=full_adder(g,index,bits[i],offset,carry);
+        bits[i]=sum.digit;
+        carry=sum.carry;
+    }
+    vec_push(words,bits);
+    return greater ^ 1;
+}
+fn word_bits(words:vec[[i64;64]], id:i64)->[i64;64] {
+    if id<0 { return number_bits(-1-id); }
+    return words[id];
+}
+fn signed_lt(g:mut vec[Gate], index:mut map[i64,i64], a:[i64;64], b:[i64;64])->i64 {
+    var lt=0;
+    for i in 0..64 {
+        let diff=difference(g,index,a[i],b[i]);
+        var smaller=b[i];
+        if i==63 { smaller=a[i]; }
+        lt=mux(g,index,diff,smaller,lt);
+    }
+    return lt;
+}
+struct SumBit { digit:i64, carry:i64 }
+fn full_adder(g:mut vec[Gate], index:mut map[i64,i64], a:i64, b:i64, c:i64)->SumBit {
+    let diff=difference(g,index,a,b);
+    let digit=difference(g,index,diff,c);
+    let carry=mux(g,index,diff,c,a);
+    return SumBit(digit,carry);
+}
+fn booth_rows(bits:[i64;64])->i64 {
+    var count=0;
+    var prev=0;
+    for j in 0..64 {
+        if prev!=bits[j] { count=count+1; }
+        prev=bits[j];
+    }
+    return count;
+}
+fn booth_product(g:mut vec[Gate], index:mut map[i64,i64],
+                 a:[i64;64], b:[i64;64], size:i64)->[i64;128] {
+    // Signed b equals sum((b[j-1]-b[j])*2^j), starting with b[-1]=0.
+    // Each nonzero digit adds or subtracts sign-extended a at that shift.
+    var result=[0;128];
+    var prev=0;
+    for j in 0..64 {
+        if prev==b[j] { continue; }
+        let changed=difference(g,index,prev,b[j]);
+        prev=b[j];
+        var carry=conjunction(g,index,changed,b[j]);
+        for i in j..size {
+            let digit=difference(g,index,a[min(i-j,63)],b[j]);
+            let term=conjunction(g,index,digit,changed);
+            let sum=full_adder(g,index,result[i],term,carry);
+            result[i]=sum.digit;
+            carry=sum.carry;
+        }
+    }
+    return result;
+}
+fn evaluate_bits(g:mut vec[Gate], index:mut map[i64,i64], words:mut vec[[i64;64]],
+                 step:Step)->i64 {
+    let a=word_bits(words,step.left);
+    let b=word_bits(words,step.right);
+    var result=[0;64];
+    var overflow=0;
+    let op=step.op;
+    if op==MUL || op==WORD_MUL {
+        var size=64;
+        if op==MUL { size=128; }
+        var wide=[0;128];
+        if booth_rows(a)<booth_rows(b) { wide=booth_product(g,index,b,a,size); }
+        else { wide=booth_product(g,index,a,b,size); }
+        for i in 0..64 { result[i]=wide[i]; }
+        for i in 64..size {
+            let wrong=difference(g,index,wide[i],result[63]);
+            overflow=disjunction(g,index,overflow,wrong);
+        }
+    } else if op==ADD || op==SUB || op==WORD_ADD || op==WORD_SUB {
+        var invert=0;
+        if op==SUB || op==WORD_SUB { invert=1; }
+        var carry=invert;
+        for i in 0..64 {
+            let bit=full_adder(g,index,a[i],b[i] ^ invert,carry);
+            result[i]=bit.digit;
+            if i==63 && op>=ADD { overflow=difference(g,index,carry,bit.carry); }
+            carry=bit.carry;
+        }
+    } else if op==MINIMUM || op==MAXIMUM || op==SELECT_LESS || op==SELECT_GREATER {
+        var take_left=signed_lt(g,index,a,b);
+        if op==MAXIMUM || op==SELECT_LESS { take_left=take_left ^ 1; }
+        for i in 0..64 { result[i]=mux(g,index,take_left,a[i],b[i]); }
+    } else {
+        for i in 0..64 {
+            if op==BAND || op==WORD_AND { result[i]=conjunction(g,index,a[i],b[i]); }
+            else if op==BOR || op==WORD_OR { result[i]=disjunction(g,index,a[i],b[i]); }
+            else if op==BXOR || op==WORD_XOR { result[i]=difference(g,index,a[i],b[i]); }
+            else { refuse("unsupported_formula","Unsupported bitvector operation.",""); }
+        }
+    }
+    words[step.dest]=result;
+    return overflow;
+}
+fn witness(g:mut vec[Gate], index:mut map[i64,i64], ranges:vec[Axis], bad:i64,
+           singleton:mut vec[Axis])->unit {
+    // Match the signed source order using offsets from each lower endpoint.
+    // The internal variable order runs from low bits to high bits. It is
+    // unrelated to the order in which tuples enter the scalar evaluator.
+    let arity=vec_len(ranges);
+    vec offsets:i64;
+    for i in 0..arity { vec_push(offsets,0); }
+    var residual=bad;
+    var arg=arity;
+    while arg>0 {
+        arg=arg-1;
+        let span=ranges[arg].high-ranges[arg].low;
+        var bit=64;
+        while bit>0 {
+            bit=bit-1;
+            if (span >>> bit)!=0 {
+                let variable=gate(g,index,bit*arity+arg,0,1);
+                let without=conjunction(g,index,residual,variable ^ 1);
+                if without==0 { offsets[arg]=offsets[arg] | (1 << bit); }
+                else { residual=without; }
+            }
+        }
+    }
+    if residual==0 { field_error("Missing satisfying path."); }
+    for i in 0..arity {
+        let x=ranges[i].low+offsets[i];
+        if x<ranges[i].low || x>ranges[i].high { field_error("Witness outside input domain."); }
+        vec_push(singleton,Axis(x,x));
+    }
+}
+fn symbolic_replay(nodes:vec[Node], plan:vec[Step], ranges:vec[Axis], ref:i64, body:i64,
+                   where:str, units:i64)->i64 {
+    let fuel=units*CASE_LIMIT;
+    // Reserve work for the bounded class search and a possible replay.
+    let n=vec_len(nodes);
+    let start=n*(n+1)/2+vec_len(plan)+2;
+    if start>=fuel { budget("Insufficient work for complete symbolic replay."); }
+    if word_reduction(nodes,ranges,ref,body) { return (start+CASE_LIMIT-1)/CASE_LIMIT; }
+    vec gates:Gate;
+    vec_push(gates,Gate(I64_HIGH,fuel-start,0));
+    map index:i64,i64;
+    vec words:[i64;64];
+    var domain=1;
+    let arity=vec_len(ranges);
+    for i in 0..arity {
+        let allowed=axis_bits(gates,index,ranges[i],i,arity,words);
+        domain=conjunction(gates,index,domain,allowed);
+    }
+    if domain==0 { field_error("Empty symbolic domain."); }
+    for j in arity..vec_len(nodes) { vec_push(words,number_bits(nodes[j].value)); }
+    var violation=0;
+    for i in 0..vec_len(plan) {
+        let overflow=evaluate_bits(gates,index,words,plan[i]);
+        violation=disjunction(gates,index,violation,overflow);
+    }
+    let expected=word_bits(words,ref);
+    let actual=word_bits(words,body);
+    for bit in 0..64 {
+        let diff=difference(gates,index,expected[bit],actual[bit]);
+        violation=disjunction(gates,index,violation,diff);
+    }
+    let bad=conjunction(gates,index,domain,violation);
+    if bad!=0 {
+        vec singleton:Axis;
+        witness(gates,index,ranges,bad,singleton);
+        vec widths:i64;
+        for i in 0..arity { vec_push(widths,1); }
+        replay(nodes,plan,singleton,widths,1,ref,body,where);
+        refuse("evidence_mismatch","Symbolic counterexample did not reproduce.",where);
+    }
+    return (fuel-gates[0].low+CASE_LIMIT-1)/CASE_LIMIT;
+}
+
 // The standalone v1 link spelling binds the parsed declaration in postfix
 // order and the original arithmetic bytes separately. It is a consistency
 // check. Provenance and the intended claim must be supplied independently.
@@ -819,7 +1183,7 @@ fn word_hash(seed:i64, value:i64)->i64 {
 fn signature(abi:str, arity:i64)->str {
     return str_join("","gyeol_v1_",abi,str_slice("iiiii",0,arity+1),"_");
 }
-fn binding(prefix:str, name:str, ranges:vec[Axis], poly:bool,
+fn binding(prefix:str, name:str, ranges:vec[Axis], method:str,
            terms:vec[Term], code:[]u8)->str {
     let defaults=[512,65536,I64_HIGH,65536,0,0,0,0];
     var h=FNV_OFFSET;
@@ -829,7 +1193,8 @@ fn binding(prefix:str, name:str, ranges:vec[Axis], poly:bool,
         h=word_hash(word_hash(h,ranges[i].low),ranges[i].high);
     }
     var flag=0;
-    if poly { flag=1; }
+    if method=="polynomial" { flag=1; }
+    if method=="bitvector" { flag=2; }
     h=word_hash(word_hash(word_hash(h,5),flag),vec_len(terms));
     for i in 0..vec_len(terms) {
         let term=terms[i];
@@ -1078,7 +1443,7 @@ fn claim(doc:vec[Json], row:i64, ranges:mut vec[Axis])->Claim {
     if !identifier(name) { field_error("Expected an ASCII scalar export name."); }
     let method=text(doc,row,"arithmetic");
     let spec=find(doc,row,"spec");
-    if (method!="exhaustive" && method!="polynomial") || spec<0 ||
+    if (method!="exhaustive" && method!="polynomial" && method!="bitvector") || spec<0 ||
        doc[spec].kind!=OBJECT || !has(doc,spec,"result",STRING) ||
        !has(doc,spec,"evidence",STRING) || text(doc,spec,"evidence")!="decoded-x86-64" ||
        !has(doc,spec,"domain",STRING) || text(doc,spec,"domain")!="inputRanges" {
@@ -1119,12 +1484,16 @@ fn different()->unit {
 fn manifest_version(doc:vec[Json])->i64 {
     let exports=field(doc,0,"exports",ARRAY);
     var row=exports+1;
+    var version=1;
     while row<doc[exports].past {
+        if text(doc,row,"arithmetic")=="bitvector" {
+            refuse("unsupported_version","Symbolic claims cannot use a v1 or v2 companion.","");
+        }
         let axes=field(doc,row,"inputRanges",ARRAY);
-        if doc[axes].value==EXHAUSTIVE_INPUTS { return 2; }
+        if doc[axes].value==EXHAUSTIVE_INPUTS { version=2; }
         row=doc[row].past;
     }
-    return 1;
+    return version;
 }
 fn companion(doc:vec[Json], manifest:vec[Json], proof_hash:str, object_hash:str)->i64 {
     if !has(manifest,0,"schema",STRING) || !has(manifest,0,"version",NUMBER) ||
@@ -1223,7 +1592,9 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     schedule(nodes,slots,ref,body,plan);
     let poly=item.method=="polynomial";
     vec widths:i64;
-    let cases=coverage(nodes,ranges,ref,body,poly,where,widths);
+    let symbolic=item.method=="bitvector";
+    var cases=0;
+    if !symbolic { cases=coverage(nodes,ranges,ref,body,poly,where,widths); }
     if cases!=item.cases {
         refuse("evidence_mismatch","Incorrect case count.",
                str_join("",where,",\"expected\":",int_text(cases)));
@@ -1239,10 +1610,15 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
         }
         grid=str_concat(",\"grid\":",expected);
     }
-    let work=previous.work+((2+vec_len(plan))*cases+CASE_LIMIT-1)/CASE_LIMIT;
-    if work>WORK_LIMIT { over_limit("Module work limit exceeded.",int_text(work),WORK_LIMIT,where); }
-    replay(nodes,plan,ranges,widths,cases,ref,body,where);
-    if binding(prefix,item.name,ranges,poly,terms,code)!=item.link {
+    var work=previous.work;
+    if symbolic {
+        work=work+symbolic_replay(nodes,plan,ranges,ref,body,where,WORK_LIMIT-work);
+    } else {
+        work=work+((2+vec_len(plan))*cases+CASE_LIMIT-1)/CASE_LIMIT;
+        if work>WORK_LIMIT { over_limit("Module work limit exceeded.",int_text(work),WORK_LIMIT,where); }
+        replay(nodes,plan,ranges,widths,cases,ref,body,where);
+    }
+    if binding(prefix,item.name,ranges,item.method,terms,code)!=item.link {
         refuse("binding_mismatch","The declaration or byte checksum differs.",where);
     }
     let verdict=str_join("","{\"symbol\":\"",item.name,"\",\"arithmetic\":\"",item.method,
@@ -1701,7 +2077,8 @@ fn main()->unit {
         print("gyeol-verify capabilities --json");
         print("Replay a standalone ELF64 or COFF scalar @spec proof. Use relative paths.");
         print("Exhaustive checking takes 1..4 inputs. Polynomial checking takes 1..3. Limit 65536 cases per export.");
-        print("A manifest requires --object. Use v2 if any export has four inputs and v1 otherwise.");
+        print("Bitvector replay covers 1..4 i64 inputs with bounded work. Use the raw proof without a companion manifest.");
+        print("An exhaustive or polynomial manifest requires --object. Use v2 if any export has four inputs and v1 otherwise.");
         print("Arithmetic replay uses scalar-arithmetic. Image success uses scalar-image and emits a canonical JSON certificate.");
         print("Supply --certificate to compare a previous certificate after replay. Keep the reference and matching map trusted.");
         print("This does not authenticate builds, verify wrapper calls or check the rest of the program.");
@@ -1714,7 +2091,7 @@ fn main()->unit {
     if argc==2 && arg_text(0)=="capabilities" && arg_text(1)=="--json" {
         print(str_join("","{\"tool\":\"gyeol-verify\",\"scope\":\"scalar-arithmetic\",\"caseLimit\":",int_text(CASE_LIMIT),
                        ",\"exhaustiveInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"polynomialInputs\":",int_text(POLYNOMIAL_INPUTS),
-                       ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bareReport\":false,\"image\":{\"scope\":\"scalar-image\",\"version\":1,\"targets\":[\"windows-x64\",\"linux-x64\"]}}"));
+                       ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bitvectorInputs\":",int_text(EXHAUSTIVE_INPUTS),",\"bitvectorManifest\":false,\"bareReport\":false,\"image\":{\"scope\":\"scalar-image\",\"version\":1,\"targets\":[\"windows-x64\",\"linux-x64\"]}}"));
         return;
     }
     if argc<1 || argc%2==0 { usage(); }
