@@ -496,7 +496,10 @@ fn encoding(code:[]u8, start:i64)->Encoding {
     leaf_error(start,"Unsupported scalar arithmetic operation.");
     return Encoding(0,0,0,0);
 }
-fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->i64 {
+struct Decoded { value:i64, instructions:i64, literals:i64 }
+fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->Decoded {
+    var count=0;
+    var loads=0;
     var regs=[UNDEFINED;10];
     regs[7]=0;
     if arity>=2 { regs[6]=1; }
@@ -504,11 +507,12 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->i64 {
     if arity==4 { regs[1]=3; }
     var p=0;
     while p<array_len(code) {
+        count=count+1;
         if code[p]==0xc3 {
             if p+1!=array_len(code) || regs[0]==UNDEFINED {
                 leaf_error(p,"Expected one final defined scalar result.");
             }
-            return regs[0];
+            return Decoded(regs[0],count,loads);
         }
         let start=p;
         let instruction=encoding(code,p);
@@ -517,7 +521,7 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->i64 {
         let src=instruction.src;
         var op=instruction.op;
         if !register(dst,arity) { leaf_error(start,"Unsupported destination."); }
-        if op==CONSTANT { regs[dst]=literal(nodes,src); continue; }
+        if op==CONSTANT { loads=loads+1; regs[dst]=literal(nodes,src); continue; }
         if !register(src,arity) || regs[src]==UNDEFINED { leaf_error(start,"Undefined operand."); }
         if op==MOVE { regs[dst]=regs[src]; continue; }
         if regs[dst]==UNDEFINED { leaf_error(start,"Undefined left operand."); }
@@ -528,13 +532,14 @@ fn decode(code:[]u8, arity:i64, nodes:mut vec[Node])->i64 {
                select.dst!=dst || select.src!=src {
                 leaf_error(start,"Expected a matching signed selection.");
             }
+            count=count+1;
             op=select.op;
             p=select.next;
         }
         regs[dst]=operation(nodes,arity,op,regs[dst],regs[src]);
     }
     leaf_error(p,"Missing scalar result.");
-    return UNDEFINED;
+    return Decoded(UNDEFINED,0,0);
 }
 
 // Signed reference intermediates have to exist in i64. Test inequalities
@@ -1130,7 +1135,7 @@ fn same_claim(doc:vec[Json], raw:Claim, ranges:vec[Axis],
     }
 }
 
-struct Progress { past:i64, work:i64, verdict:str }
+struct Progress { past:i64, work:i64, verdict:str, instructions:i64, literals:i64 }
 fn report_key(key:str)->bool {
     // This is a wire vocabulary only. Values other than scope and bytes
     // remain opaque and are never evidence for an arithmetic verdict.
@@ -1192,7 +1197,8 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     let slots=input_slots(arity);
     for i in 0..slots { vec_push(nodes,Node(0,0,0,0,false)); }
     let ref=formula(item.result,arity,nodes,terms);
-    let body=decode(code,arity,nodes);
+    let decoded=decode(code,arity,nodes);
+    let body=decoded.value;
     schedule(nodes,slots,ref,body,plan);
     let poly=item.method=="polynomial";
     let widths=coverage(nodes,ranges,ref,body,poly,where);
@@ -1220,9 +1226,326 @@ fn check_one(doc:vec[Json], row:i64, index:i64, abi:str, item:Claim, ranges:vec[
     }
     let verdict=str_join("","{\"symbol\":\"",item.name,"\",\"arithmetic\":\"",item.method,
                          "\",\"cases\":",int_text(cases),grid,"}");
-    return Progress(offset+size,work,verdict);
+    return Progress(offset+size,work,verdict,decoded.instructions,decoded.literals);
 }
-fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str)->unit {
+// PE/ELF mapping checks adapted from the supplied Native Image checker.
+// This path binds existing standalone integer leaves, not portable VM plans.
+struct PiLayout {
+    code:i64, length:i64, rva:i64, pool:i64, size:i64, address:i64,
+    entry:i64
+}
+fn pi_bad(message:str)->unit {
+    print(str_join("","{\"ok\":false,\"scope\":\"scalar-image\",\"reason\":\"image_mismatch\",\"message\":\"",message,"\"}"));
+    exit(1);
+}
+fn pi_check(ok:bool)->unit {
+    if !ok { pi_bad("Invalid linked image layout."); }
+}
+fn pi_word(x:[]u8,p:i64,n:i64)->i64 {
+    pi_check(inside(0,array_len(x),p,n));
+    return little_endian(x,p,n);
+}
+fn pi_aligned(p:i64,n:i64)->bool {
+    return n>0 && (n & (n-1))==0 && (p & (n-1))==0;
+}
+fn pi_elf(x:[]u8)->PiLayout {
+    pi_check(pi_word(x,0,4)==0x464c457f && pi_word(x,4,3)==0x010102 &&
+             pi_word(x,16,2)==3 && pi_word(x,18,2)==62 && pi_word(x,20,4)==1);
+    let entry=pi_word(x,24,8);
+    let ph=pi_word(x,32,8);
+    let width=pi_word(x,54,2);
+    let count=pi_word(x,56,2);
+    pi_check(ph>=64 && width==56 && inside(0,array_len(x),ph,count*width));
+    var code=0;
+    var length=0;
+    var rva=0;
+    var pool=0;
+    var size=0;
+    var address=0;
+    var file_end=0;
+    var memory_end=0;
+    var stack=false;
+    for i in 0..count {
+        let h=ph+i*width;
+        let kind=pi_word(x,h,4);
+        let flags=pi_word(x,h+4,4);
+        if kind==0x6474e551 {
+            pi_check(!stack && flags==6);
+            stack=true;
+            continue;
+        }
+        // The static Linux target has no interpreter or dynamic imports.
+        pi_check(kind==1);
+        let off=pi_word(x,h+8,8);
+        let va=pi_word(x,h+16,8);
+        let raw=pi_word(x,h+32,8);
+        let extent=pi_word(x,h+40,8);
+        let align=pi_word(x,h+48,8);
+        pi_check(inside(file_end,array_len(x),off,raw) && inside(memory_end,I64_HIGH,va,extent) &&
+                 pi_aligned(off,align) && pi_aligned(va,align) && raw<=extent);
+        file_end=off+raw;
+        memory_end=va+extent;
+        if off==0 {
+            pi_check(va==0 && flags==4 && file_end>=ph+count*width);
+        } else if flags==5 {
+            pi_check(code==0 && raw==extent && raw>0);
+            code=off;
+            length=raw;
+            rva=va;
+        } else if flags==4 {
+            pi_check(pool==0 && raw==extent);
+            pool=off;
+            size=raw;
+            address=va;
+        } else { pi_check(flags==6 && raw==0); }
+    }
+    pi_check(stack && file_end==array_len(x) && size>0 && length>0 && entry==rva);
+    return PiLayout(code,length,rva,pool,size,address,entry);
+}
+// The IAT and import descriptors must be backed by read-only .rdata.
+// Check each descriptor, DLL name, thunk and imported symbol in that map.
+fn pi_c_name(x:[]u8,p:i64,end:i64)->unit {
+    var q=p;
+    while q<end && x[q]!=0 { pi_check(x[q]>=32 && x[q]<127); q=q+1; }
+    pi_check(q>p && q<end);
+}
+fn pi_imports(x:[]u8,opt:i64,rdata:i64,base:i64,size:i64)->unit {
+    let dir=pi_word(x,opt+120,4);
+    let n=pi_word(x,opt+124,4);
+    let iat=pi_word(x,opt+208,4);
+    let span=pi_word(x,opt+212,4);
+    pi_check(n>=40 && n%20==0 && inside(base,base+size,dir,n) && inside(base,base+size,iat,span));
+    let delta=rdata-base;
+    var p=dir+delta;
+    var next=iat;
+    while p<dir+delta+n-20 {
+        var lookup=pi_word(x,p,4);
+        let name=pi_word(x,p+12,4);
+        pi_check(inside(base,base+size,name,1) && pi_word(x,p+16,4)==next);
+        pi_c_name(x,delta+name,rdata+size);
+        while true {
+            pi_check(inside(base,base+size,lookup,8) && inside(iat,iat+span,next,8));
+            let ref=pi_word(x,delta+lookup,8);
+            pi_check(ref==pi_word(x,delta+next,8));
+            lookup=lookup+8;
+            next=next+8;
+            if ref==0 { break; }
+            pi_check(inside(base,base+size,ref,3));
+            pi_c_name(x,delta+ref+2,rdata+size);
+        }
+        p=p+20;
+    }
+    pi_check(zeros(x,p,20) && next==iat+span);
+}
+fn pi_pe(x:[]u8)->PiLayout {
+    let pe=pi_word(x,60,4);
+    pi_check(pi_word(x,0,2)==0x5a4d && pe>=64 && pi_word(x,pe,4)==0x4550 &&
+             pi_word(x,pe+4,2)==0x8664 && (pi_word(x,pe+22,2) & 0x2002)==2);
+    let count=pi_word(x,pe+6,2);
+    let opt=pe+24;
+    let bytes=pi_word(x,pe+20,2);
+    let table=opt+bytes;
+    let entry=pi_word(x,opt+16,4);
+    let page=pi_word(x,opt+32,4);
+    let align=pi_word(x,opt+36,4);
+    let extent=pi_word(x,opt+56,4);
+    let headers=pi_word(x,opt+60,4);
+    let dirs=pi_word(x,opt+108,4);
+    pi_check(pi_word(x,opt,2)==0x20b && dirs>=13 && bytes>=112+8*dirs &&
+             headers<=array_len(x) && inside(0,headers,table,count*40) && pi_aligned(headers,align));
+    var code=0;
+    var length=0;
+    var rva=0;
+    var pool=0;
+    var size=0;
+    var address=0;
+    var file_end=headers;
+    var memory_end=headers;
+    var imports=false;
+    for i in 0..count {
+        let h=table+i*40;
+        let n=pi_word(x,h+8,4);
+        let va=pi_word(x,h+12,4);
+        let raw=pi_word(x,h+16,4);
+        let off=pi_word(x,h+20,4);
+        let flags=pi_word(x,h+36,4) & 0xe0000000;
+        pi_check(inside(memory_end,extent,va,n) && pi_aligned(va,page));
+        memory_end=va+n;
+        if raw==0 { pi_check(off==0 && flags==0xc0000000); continue; }
+        pi_check(inside(file_end,array_len(x),off,raw) && pi_aligned(off,align) &&
+                 pi_aligned(raw,align) && n>0);
+        file_end=off+raw;
+        if flags==0x60000000 {
+            pi_check(code==0 && object_name(x,h,h+8,".text"));
+            code=off;
+            length=min(n,raw);
+            rva=va;
+        } else {
+            pi_check(flags==0x40000000);
+            if object_name(x,h,h+8,".gconst") {
+                pi_check(pool==0);
+                pool=off;
+                size=min(n,raw);
+                address=va;
+            } else if object_name(x,h,h+8,".rdata") {
+                pi_check(!imports);
+                pi_imports(x,opt,off,va,min(n,raw));
+                imports=true;
+            }
+        }
+    }
+    pi_check(imports && file_end==array_len(x) && size>0 && length>0 && entry==rva);
+    return PiLayout(code,length,rva,pool,size,address,entry);
+}
+
+// Final-image binding for the ordinary, standalone i64 proof profile.
+// The reference build and its symbol map are caller-supplied trust inputs.
+// No candidate, object, or reference is ever executed by this verifier.
+struct ImagePaths { image:str, reference:str, symbols:str }
+struct Census { instructions:i64, literals:i64 }
+
+fn linked_interval(doc:vec[Json],r:i64,first:i64,end:i64)->Part {
+    shape(doc,r,2);
+    let begin=number(doc,r,"start");
+    let past=number(doc,r,"end");
+    if begin<first || past<=begin || past>end { pi_bad("Overlapping or invalid executable interval."); }
+    return Part(begin,past);
+}
+
+// Build an index exclusively from the native inspect --symbols schema.
+// A body and its optional detached leaf occupy distinct file intervals.
+fn linked_index(doc:vec[Json],layout:PiLayout,entries:mut map[str,i64])->i64 {
+    if number(doc,0,"schema")!=1 || doc[field(doc,0,"ok",OTHER)].text!="true" {
+        pi_bad("Expected a successful symbol inspection.");
+    }
+    let list=field(doc,0,"functions",ARRAY);
+    let limit=layout.code+layout.length;
+    var previous=layout.code;
+    var count=0;
+    var i=0;
+    var row=list+1;
+    while row<doc[list].past {
+        if number(doc,row,"index")!=i { pi_bad("Out-of-order function index."); }
+        let name=text(doc,row,"name");
+        let machine=field(doc,row,"machine",OBJECT);
+        let code=linked_interval(doc,field(doc,machine,"body",OBJECT),previous,limit);
+        previous=code.past;
+        let proof=find(doc,machine,"proof");
+        let part=find(doc,machine,"leaf");
+        if part<0 || proof<0 { pi_bad("Missing executable proof or leaf field."); }
+        if doc[part].kind==OBJECT {
+            let leaf=linked_interval(doc,part,previous,limit);
+            previous=leaf.past;
+            if map_has(entries,name) || !identifier(name) || text(doc,row,"result")!="i64" ||
+               doc[proof].kind!=OBJECT || text(doc,proof,"scope")!="function" ||
+               number(doc,proof,"checkedFields")!=0 {
+                pi_bad("Expected a unique standalone scalar leaf.");
+            }
+            entries[name]=row;
+            count=count+1;
+        } else if doc[part].kind!=OTHER || doc[part].text!="null" ||
+                  doc[proof].kind!=OTHER || doc[proof].text!="null" {
+            pi_bad("Expected a matched standalone leaf and arithmetic proof.");
+        }
+        row=doc[row].past;
+        i=i+1;
+    }
+    return count;
+}
+
+// The accepted decoder grammar admits only register arithmetic, immediate
+// moves, conditional selection, and a final return. No memory operands,
+// spills, frame allocation, calls, SIMD or branch opcodes are accepted.
+fn linked_metrics(doc:vec[Json],row:i64,n:i64,decoded:Census)->unit {
+    if number(doc,row,"bytes")!=n || number(doc,row,"instructions")!=decoded.instructions ||
+       number(doc,row,"stackBytes")!=0 || number(doc,row,"branches")!=0 ||
+       number(doc,row,"heapAllocations")!=0 || number(doc,row,"calls")!=0 ||
+       number(doc,row,"spills")!=0 || number(doc,row,"simdInstructions")!=0 {
+        pi_bad("Resource fields differ from the independently decoded scalar leaf.");
+    }
+}
+
+fn linked_one(x:[]u8,object:[]u8,proof:vec[Json],row:i64,
+              symbols:vec[Json],entry:i64,census:Census)->str {
+    let machine=field(symbols,entry,"machine",OBJECT);
+    let part=field(symbols,machine,"leaf",OBJECT);
+    let report=field(symbols,machine,"proof",OBJECT);
+    let first=number(symbols,part,"start");
+    let past=number(symbols,part,"end");
+    let n=past-first;
+    let off=number(proof,row,"offset");
+    let spec=field(proof,row,"spec",OBJECT);
+    let axes=field(proof,row,"inputRanges",ARRAY);
+    let parameters=field(symbols,entry,"parameters",ARRAY);
+    if symbols[parameters].value!=proof[axes].value ||
+       text(symbols,report,"arithmetic")!=text(proof,row,"arithmetic") ||
+       number(symbols,report,"casesPerPath")!=number(proof,spec,"cases") {
+        pi_bad("Executable signature or proof method differs.");
+    }
+    var a=parameters+1;
+    while a<symbols[parameters].past {
+        if text(symbols,a,"type")!="i64" { pi_bad("Non-scalar parameter."); }
+        a=symbols[a].past;
+    }
+    linked_metrics(symbols,report,n,census);
+    linked_metrics(proof,field(proof,row,"proof",OBJECT),n,census);
+    pi_check(inside(0,array_len(x),first,n) && inside(0,array_len(object),off,n));
+    for i in 0..n {
+        if x[first+i]!=object[off+i] { pi_bad("Linked leaf bytes differ from the checked object."); }
+    }
+    let name=text(proof,row,"symbol");
+    let abi=text(proof,row,"linkSymbol");
+    return str_join("","{\"symbol\":\"",name,"\",\"linkSymbol\":\"",abi,"\",\"objectOffset\":",
+                    int_text(off),",\"start\":",int_text(first),",\"end\":",int_text(past),
+                    ",\"instructions\":",int_text(census.instructions),",\"immediateLoads\":",
+                    int_text(census.literals),",\"branchless\":true,\"rodataBytes\":0}");
+}
+
+fn compare_image(paths:ImagePaths,object:[]u8,doc:vec[Json],abi:str,
+                 metrics:vec[Census])->str {
+    let x=read_bytes(paths.image);
+    let witness=read_bytes(paths.reference);
+    if array_len(x)>OBJECT_LIMIT || array_len(witness)>OBJECT_LIMIT {
+        budget("Linked image exceeds the local read limit.");
+    }
+    if array_len(x)!=array_len(witness) { pi_bad("Executable length differs from reference."); }
+    for i in 0..array_len(x) {
+        if x[i]!=witness[i] { pi_bad("Executable bytes differ from reference."); }
+    }
+    vec symbols:Json;
+    let metadata=read_bytes(paths.symbols);
+    read_json(metadata,MANIFEST_LIMIT,symbols);
+    let target=text(symbols,0,"target");
+    var layout=PiLayout(0,0,0,0,0,0,0);
+    var format="ELF64";
+    if target=="linux-x64" && abi=="s" { layout=pi_elf(x); }
+    else if target=="windows-x64" && abi=="w" { layout=pi_pe(x); format="PE32+"; }
+    else { pi_bad("Executable target and object ABI differ."); }
+    map entries:str,i64;
+    let count=linked_index(symbols,layout,entries);
+    let list=field(doc,0,"exports",ARRAY);
+    if count!=doc[list].value || count!=vec_len(metrics) { pi_bad("Scalar export set differs."); }
+    builder intervals;
+    var row=list+1;
+    for index in 0..count {
+        let key=text(doc,row,"symbol");
+        if !map_has(entries,key) { pi_bad("Scalar export missing from executable."); }
+        let entry=map_get_or(entries,key,0);
+        if index!=0 { append(intervals,","); }
+        append(intervals,linked_one(x,object,doc,row,symbols,entry,metrics[index]));
+        row=doc[row].past;
+    }
+    let digest=file_digest(x);
+    let identity=str_join("",",\"imageCompared\":true,\"referenceCompared\":true,\"symbolsCompared\":true",
+                      ",\"imageSha256\":\"",digest,"\",\"referenceSha256\":\"",digest,
+                      "\",\"symbolsSha256\":\"",file_digest(metadata),"\",\"target\":\"",target,
+                      "\",\"imageFormat\":\"",format,"\",\"imageBytes\":",int_text(array_len(x)));
+    return str_join("",identity,",\"entryRva\":",int_text(layout.entry),
+                      ",\"codeOffset\":",int_text(layout.code),",\"codeBytes\":",int_text(layout.length),
+                      ",\"leafOnly\":true,\"linked\":[",finish(intervals),"]");
+}
+
+fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, paths:ImagePaths)->unit {
     vec doc:Json;
     read_json(raw,REPORT_LIMIT,doc);
     let abi=header(doc);
@@ -1251,7 +1574,8 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str)->unit {
     }
     map seen:str,bool;
     builder results;
-    var previous=Progress(0,0,"");
+    vec metrics:Census;
+    var previous=Progress(0,0,"",0,0);
     var row=list+1;
     for index in 0..count {
         vec ranges:Axis;
@@ -1264,13 +1588,20 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str)->unit {
         }
         previous=check_one(doc,row,index,abi,item,ranges,object,compare,previous);
         if index!=0 { append(results,","); }
+        if paths.image!="" { vec_push(metrics,Census(previous.instructions,previous.literals)); }
         append(results,previous.verdict);
         row=doc[row].past;
     }
     if compare { compare_object(object,doc,list,abi,previous.past); }
-    print(str_join("","{\"ok\":true,\"scope\":\"scalar-arithmetic\",\"proofSha256\":\"",
+    var linked="";
+    var scope="scalar-arithmetic";
+    if paths.image!="" {
+        scope="scalar-image";
+        linked=compare_image(paths,object,doc,abi,metrics);
+    }
+    print(str_join("","{\"ok\":true,\"scope\":\"",scope,"\",\"proofSha256\":\"",
                    proof_hash,"\"",binding_info,",\"manifestCompared\":",compared,
-                   ",\"exports\":[",finish(results),"]}"));
+                   linked,",\"exports\":[",finish(results),"]}"));
 }
 fn usage()->unit {
     refuse("usage","gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]]","");
@@ -1279,6 +1610,9 @@ fn main()->unit {
     let argc=arg_count();
     if argc==1 && arg_text(0)=="--help" {
         print("gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]]");
+        print("gyeol-verify PROOF.json --object OBJ [--manifest JSON] --image EXE --reference FRESH --symbols MAP.json");
+        print("Image mode compares the whole file with a trusted build, then binds the decoded i64 leaves to its inspect --symbols report.");
+        print("Only the arithmetic leaves are verified. Pass matching hosted targets and new relative paths.");
         print("gyeol-verify capabilities --json");
         print("Replay a standalone ELF64 or COFF scalar @spec proof. Use relative paths.");
         print("Exhaustive checking takes 1..4 inputs. Polynomial checking takes 1..3. Limit 65536 cases per export.");
@@ -1296,10 +1630,13 @@ fn main()->unit {
                        ",\"formats\":[\"ELF64\",\"COFF\"],\"manifestVersions\":[1,2],\"bareReport\":false}"));
         return;
     }
-    if argc!=1 && argc!=3 && argc!=5 { usage(); }
+    if argc!=1 && argc!=3 && argc!=5 && argc!=9 && argc!=11 { usage(); }
     if arg_text(0)=="" || starts(arg_text(0),"--") { usage(); }
     var object_path="";
     var manifest_path="";
+    var image="";
+    var reference="";
+    var symbols="";
     var i=1;
     while i<argc {
         let key=arg_text(i);
@@ -1307,16 +1644,23 @@ fn main()->unit {
         if value=="" || starts(value,"--") { usage(); }
         if key=="--object" && object_path=="" { object_path=value; }
         else if key=="--manifest" && manifest_path=="" { manifest_path=value; }
+        else if key=="--image" && image=="" { image=value; }
+        else if key=="--reference" && reference=="" { reference=value; }
+        else if key=="--symbols" && symbols=="" { symbols=value; }
         else { usage(); }
         i=i+2;
     }
     if manifest_path!="" && object_path=="" { usage(); }
+    let paths=ImagePaths(image,reference,symbols);
+    if image!="" || reference!="" || symbols!="" {
+        if object_path=="" || image=="" || reference=="" || symbols=="" || image==reference { usage(); }
+    }
     let raw=read_bytes(arg_text(0));
     if object_path=="" {
         let empty=bytes(0);
-        verify(raw,empty,false,"");
+        verify(raw,empty,false,"",paths);
         return;
     }
     let object=read_bytes(object_path);
-    verify(raw,object,true,manifest_path);
+    verify(raw,object,true,manifest_path,paths);
 }
