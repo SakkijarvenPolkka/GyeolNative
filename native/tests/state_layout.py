@@ -176,7 +176,8 @@ with TemporaryDirectory(dir=root/'build') as d:
     reject('const X=7; fn X()->i64 { return 7; } fn main()->i64 { return X; }','S335')
     reject('const X=7; fn main()->i64{X=8;return X;}','S304')
     reject('const X=true; fn main()->i64 { return X; }','S335')
-    reject('const X=7+1; fn main()->i64 { return X; }','S201')
+    run('const X=7+1; fn main()->i64 { return X; }',8)
+    reject('const X=7 1; fn main()->i64 { return X; }','S201')
     source='fn main()->i64 { return f1(); }\n'+''.join(f'fn f{i}()->i64{{return f{i+1}();}}\n' for i in range(1,2047))+'fn f2047()->i64 { return 1; }\n'
     save(source)
     graph=json.loads(invoke([cc,'query',path,'--function','f2047'],w).stdout)
