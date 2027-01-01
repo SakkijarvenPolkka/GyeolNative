@@ -56,6 +56,13 @@ fn poly_node(node:i64,axes:i64)->bool {
     } else {
         if op != MD_WIDE+MD_ADD && op != MD_WIDE+MD_SUB && op != MD_WIDE+MD_MUL { return false; }
     }
+    return poly_degrees(node,axes);
+}
+fn poly_degrees(node:i64,axes:i64)->bool {
+    let op:i64 = get(node+1);
+    let a:i64 = get(node+2);
+    let b:i64 = get(node+3);
+    let out:i64 = poly_cell(node);
     var axis:i64 = 0;
     while axis < axes {
         let x:i64 = poly_degree(a,axis);
@@ -80,11 +87,28 @@ fn poly_node(node:i64,axes:i64)->bool {
 fn poly_grid(row:i64,first:i64)->i64 {
     let axes:i64 = sv_scalar_axes();
     if axes < 1 || axes > poly_capacity() { return 0; }
+    _ = poly_inputs(row,axes,0);
+    var node:i64 = first;
+    while node != 0 {
+        if !poly_node(node,axes) { return 0; }
+        node = get(node+5);
+    }
+    return poly_points(row,axes);
+}
+
+// A nonzero box stores interleaved inclusive bounds. The original source
+// domain is immutable throughout subdivision and during diagnostics.
+fn poly_inputs(row:i64,axes:i64,box:i64)->i64 {
     var i:i64 = 0;
     while i < axes {
         let input:i64 = poly_cell(sv_node(i));
-        _ = put(input,get(row+OBJ_RANGE_LOW+i));
-        _ = put(input+1,get(row+OBJ_RANGE_HIGH+i));
+        if box == 0 {
+            _ = put(input,get(row+OBJ_RANGE_LOW+i));
+            _ = put(input+1,get(row+OBJ_RANGE_HIGH+i));
+        } else {
+            _ = put(input,get(box+2*i));
+            _ = put(input+1,get(box+2*i+1));
+        }
         var j:i64 = 0;
         while j < axes {
             var exponent:i64 = 0;
@@ -94,19 +118,18 @@ fn poly_grid(row:i64,first:i64)->i64 {
         }
         i = i+1;
     }
-    var node:i64 = first;
-    while node != 0 {
-        if !poly_node(node,axes) { return 0; }
-        node = get(node+5);
-    }
+    return 0;
+}
+fn poly_points(row:i64,axes:i64)->i64 {
     let root:i64 = sv_output(0);
     var cases:i64 = 1;
-    i = 0;
+    var i:i64 = 0;
     while i < axes {
         var width:i64 = poly_degree(get(root),i)+1;
         let reference:i64 = poly_degree(get(root+1),i)+1;
         if width < reference { width = reference; }
-        let span:i64 = get(row+OBJ_RANGE_HIGH+i)-get(row+OBJ_RANGE_LOW+i);
+        let input:i64 = poly_cell(sv_node(i));
+        let span:i64 = get(input+1)-get(input);
         if span >= 0 && span < width { width = span+1; }
         cases = cases*width;
         if cases > SC_CASES { return cases; }

@@ -1,0 +1,162 @@
+// Disjoint integer boxes for explicitly selected piecewise polynomials.
+// The argument capacity comes from the polynomial degree workspace.
+// The two sparse banks are also used by the mutually exclusive bitvector
+// method. A fresh proof initializes every range and tuple before reading it.
+// No unique-table or generation metadata lives in these scratch banks.
+const SC_PIECES = 4;
+const TXT_PIECEWISE = 132;
+const TXT_PIECES = 133;
+fn sc_pieces(row:i64)->bool {
+    return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_PIECES;
+}
+fn piece_box(index:i64)->i64 {
+    return paged_row(Region(0,0,2*poly_capacity()),index,K_PAGE_BV_BITS);
+}
+fn piece_point(index:i64)->i64 {
+    return paged_row(Region(0,0,poly_capacity()),index,K_PAGE_BV_NODES);
+}
+fn piece_inputs(pair:i64,axes:i64)->i64 {
+    let point:i64 = piece_point(pair);
+    var i:i64 = 0;
+    while i < axes {
+        _ = put(sv_node(i),get(point+i));
+        i = i+1;
+    }
+    return 0;
+}
+fn piece_precedes(a:i64,b:i64,axes:i64)->bool {
+    let x:i64 = piece_point(a);
+    let y:i64 = piece_point(b);
+    var i:i64 = axes;
+    while i > 0 {
+        i = i-1;
+        if get(x+i) != get(y+i) { return get(x+i) < get(y+i); }
+    }
+    return false;
+}
+
+// Full bounds on decoded operands are necessary here. A wrapping machine
+// expression is polynomial over the word ring but its signed ordering can
+// flip at a wrap. Never choose a branch from such a bound.
+fn piece_choices(first:i64,axes:i64)->i64 {
+    var needs:i64 = 0;
+    var node:i64 = first;
+    while node != 0 {
+        let op:i64 = bv_kind(get(node+1));
+        let a:i64 = get(node+2);
+        let b:i64 = get(node+3);
+        let select:bool = op == SP_MIN || op == SP_MAX;
+        if !select && op != SP_ADD && op != SP_SUB && op != SP_MUL { return -1; }
+        if !poly_bounds(poly_cell(node),op,a,b) { return -1; }
+        _ = poly_degrees(node,axes);
+        if select && poly_limit(a,1) > poly_limit(b,0) && poly_limit(b,1) > poly_limit(a,0) {
+            var axis:i64 = 0;
+            while axis < axes {
+                if poly_degree(node,axis) != 0 { needs = needs | (1 << axis); }
+                axis = axis+1;
+            }
+        }
+        node = get(node+5);
+    }
+    return needs;
+}
+
+// Select by unsigned span. Subtracting signed endpoints can wrap, including
+// on the complete signed domain. The lower child keeps the midpoint.
+fn piece_split(box:i64,other:i64,axes:i64,needs:i64)->bool {
+    var split:i64 = -1;
+    var span:i64 = 0;
+    var i:i64 = 0;
+    while i < axes {
+        let low:i64 = get(box+2*i);
+        let high:i64 = get(box+2*i+1);
+        _ = put(other+2*i,low);
+        _ = put(other+2*i+1,high);
+        if (needs & (1 << i)) != 0 && low < high {
+            let size:i64 = high-low;
+            if (size ^ (1 << 63)) >= (span ^ (1 << 63)) {
+                split = 2*i;
+                span = size;
+            }
+        }
+        i = i+1;
+    }
+    if split < 0 { return false; }
+    let mid:i64 = get(box+split)+(span >>> 1);
+    _ = put(box+split,mid+1);
+    _ = put(other+split+1,mid);
+    return true;
+}
+fn piece_emit(row:i64,box:i64,axes:i64,start:i64,count:i64)->i64 {
+    var i:i64 = 0;
+    while i < count {
+        var k:i64 = i;
+        let point:i64 = piece_point(start+i);
+        var axis:i64 = 0;
+        while axis < axes {
+            let width:i64 = get(row+SP_MASKS+axis);
+            _ = put(point+axis,get(box+2*axis)+k%width);
+            k = k/width;
+            axis = axis+1;
+        }
+        i = i+1;
+    }
+    return start+count;
+}
+
+fn piece_plan(row:i64,first:i64,cost:i64)->i64 {
+    let at:i64 = get(row+OBJ_BODY);
+    let axes:i64 = sv_scalar_axes();
+    if axes < 1 || axes > poly_capacity() { return sp_reject(SP_PATH,at,0,0); }
+    let root:i64 = piece_box(0);
+    var i:i64 = 0;
+    while i < axes {
+        _ = put(root+2*i,get(row+OBJ_RANGE_LOW+i));
+        _ = put(root+2*i+1,get(row+OBJ_RANGE_HIGH+i));
+        i = i+1;
+    }
+    let spent:i64 = get(C_SPEC_WORK);
+    let allowance:i64 = (SV_BUDGET-spent)*SC_CASES;
+    var pending:i64 = 1;
+    var visited:i64 = 0;
+    var total:i64 = 0;
+    var work:i64 = 0;
+    while pending > 0 {
+        pending = pending-1;
+        let box:i64 = piece_box(pending);
+        visited = visited+1;
+        // Pay for four interval corners and one degree per axis, even
+        // if the box has to be subdivided again.
+        work = work+cost*(4+axes);
+        if work > allowance { return sp_reject(SP_BUDGET,at,work,allowance); }
+        _ = poly_inputs(row,axes,box);
+        let needs:i64 = piece_choices(first,axes);
+        if needs < 0 { return sp_reject(SP_PATH,at,0,0); }
+        if needs == 0 {
+            let count:i64 = poly_points(row,axes);
+            if count <= 0 { return sp_reject(SP_PATH,at,0,0); }
+            if count > SC_CASES-total-pending {
+                return sp_reject(SP_BUDGET,at,total+pending+count,SC_CASES);
+            }
+            work = work+cost*count;
+            if work > allowance { return sp_reject(SP_BUDGET,at,work,allowance); }
+            total = piece_emit(row,box,axes,total,count);
+        } else {
+            // Each outstanding child needs at least one point. No
+            // depth-first path can halve a 64-bit axis over 64 times.
+            if total+pending+2 > SC_CASES {
+                return sp_reject(SP_BUDGET,at,total+pending+2,SC_CASES);
+            }
+            if pending >= 64*axes || !piece_split(box,piece_box(pending+1),axes,needs) {
+                return sp_reject(SP_PATH,at,0,0);
+            }
+            pending = pending+2;
+        }
+    }
+    if total < 1 || (visited & 1) != 1 { return sp_reject(SP_PATH,at,0,0); }
+    _ = put(C_SPEC_WORK,spent+(work+SC_CASES-1)/SC_CASES);
+    // The widths are only temporary. The number of leaves of a full
+    // binary split tree is (visited+1)/2.
+    _ = put(row+SP_MASKS,(visited+1)/2);
+    return put(row+SP_ELEMENT,total);
+}

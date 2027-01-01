@@ -412,7 +412,7 @@ fn sv_schedule(row:i64)->i64 {
     if get(C_SPEC_STYLE) == SP_RESULT && get(row+SP_LAYOUT) != 0 {
         let status:i64 = sc_plan(row,next,cost);
         if status < 0 { return status; }
-        if sc_symbolic(row) { return next; }
+        if sc_symbolic(row) || sc_pieces(row) { return next; }
     }
     // A work unit represents one operation on a full 16-bit domain.
     // Charge for the actual smaller Cartesian product, rounded up.
@@ -514,7 +514,8 @@ fn sv_check(row:i64)->i64 {
         if get(row+SP_CHECKED) != 0 { return sp_reject(SP_PATH,get(row+OBJ_BODY),0,0); }
         return 0;
     }
-    if !symbolic && get(C_IC_VALID) != 0 && ic_proven(row,sv_cases(row)) {
+    let partition:bool = sc_pieces(row);
+    if !symbolic && !partition && get(C_IC_VALID) != 0 && ic_proven(row,sv_cases(row)) {
         _ = put(row+SP_CHECKED,sv_cases(row));
         return 0;
     }
@@ -538,6 +539,9 @@ fn sv_check(row:i64)->i64 {
     // Iterate only declared axes. Axis zero varies fastest, including
     // with reversed range declarations. Padded DAG slots are not values.
     let inputs:i64 = sv_scalar_axes();
+    var wrong:i64 = -1;
+    var computed:i64 = 0;
+    var wanted:i64 = 0;
     var pair:i64 = 0;
     while pair < cases {
         var p:i64 = plan.full;
@@ -596,17 +600,32 @@ fn sv_check(row:i64)->i64 {
             if signed { actual = sv_signed(actual); }
             let expected:i64 = sv_get(get(p+1));
             if actual != expected || expected < low || expected > high {
-                _ = sv_case(pair,get(p+5));
-                _ = put(C_SPEC_WIDTH,get(p+2));
-                _ = put(C_SPEC_INDEX,get(p+3));
-                if expected < low || expected > high {
-                    return sp_reject(SP_DOMAIN,get(row+OBJ_BODY),0,0);
+                if !partition {
+                    _ = sv_case(pair,get(p+5));
+                    _ = put(C_SPEC_WIDTH,get(p+2));
+                    _ = put(C_SPEC_INDEX,get(p+3));
+                    if expected < low || expected > high {
+                        return sp_reject(SP_DOMAIN,get(row+OBJ_BODY),0,0);
+                    }
+                    return sp_reject(SP_MISMATCH,get(p+4),actual,expected);
                 }
-                return sp_reject(SP_MISMATCH,get(p+4),actual,expected);
+                // Disjoint boxes need not interleave in signature order.
+                if wrong < 0 || piece_precedes(pair,wrong,inputs) {
+                    wrong = pair;
+                    computed = actual;
+                    wanted = expected;
+                }
             }
             p = p+W_SPEC_OUTPUTS;
         }
         pair = pair+1;
+    }
+    if wrong >= 0 {
+        _ = piece_inputs(wrong,inputs);
+        _ = sv_case(wrong,get(outputs+5));
+        _ = put(C_SPEC_WIDTH,get(outputs+2));
+        _ = put(C_SPEC_INDEX,get(outputs+3));
+        return sp_reject(SP_MISMATCH,get(outputs+4),computed,wanted);
     }
     // A candidate witness that cannot be reproduced is a failed proof.
     if symbolic { return sp_reject(SP_PATH,get(row+OBJ_BODY),0,0); }

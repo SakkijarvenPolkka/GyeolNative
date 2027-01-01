@@ -76,7 +76,8 @@ fn sc_signature(id:i64,row:i64)->i64 {
     if ranges >= (1 << n) { return sc_range_error(base,spec,n); }
     if spec == 0 { return 0; }
     // Polynomial degree rows keep their original number of columns.
-    if n > poly_capacity() && polynomial(row) {
+    if sc_pieces(row) && bare_scalar_request() { return fail_at(362,spec); }
+    if n > poly_capacity() && (polynomial(row) || sc_pieces(row)) {
         return syntax_detail(357,get(formal(base,poly_capacity())),658);
     }
     var i:i64 = 0;
@@ -121,7 +122,7 @@ fn sc_signature(id:i64,row:i64)->i64 {
     // Small automatic domains use the historical signed sweep, including
     // its first-counterexample order. Larger ones need an exact method.
     if get(row+SP_SHAPE) == SC_AUTO && cases <= SC_CASES { _ = put(row+SP_LAYOUT,0); }
-    if sc_pending(row) || sc_symbolic(row) { _ = put(row+SP_CHECKED,-1); }
+    if sc_pending(row) || sc_symbolic(row) || sc_pieces(row) { _ = put(row+SP_CHECKED,-1); }
     return put(row+SP_ELEMENT,cases);
 }
 
@@ -617,6 +618,7 @@ fn sc_inline(id:i64,root:i64)->i64 {
 }
 
 fn sc_inputs(row:i64,pair:i64,inputs:i64)->i64 {
+    if sc_pieces(row) { return piece_inputs(pair,inputs); }
     var k:i64 = pair;
     var i:i64 = 0;
     while i < inputs {
@@ -637,11 +639,18 @@ fn sc_report(row:i64,inputs:i64)->i64 {
     if sc_symbolic(row) { x = image_text(TXT_BITVECTOR); }
     else {
         if polynomial(row) { x = image_text(TXT_POLYNOMIAL); }
-        else { x = image_text(TXT_RESULT); }
+        else {
+            if sc_pieces(row) { x = image_text(TXT_PIECEWISE); }
+            else { x = image_text(TXT_RESULT); }
+        }
     }
     x = sp_spelling(row,0);
     x = image_text(TXT_CASES);
     x = obj_num(cases);
+    if sc_pieces(row) {
+        x = image_text(TXT_PIECES);
+        x = obj_num(get(row+SP_MASKS));
+    }
     if polynomial(row) {
         x = image_text(TXT_GRID);
         var i:i64 = 0;
