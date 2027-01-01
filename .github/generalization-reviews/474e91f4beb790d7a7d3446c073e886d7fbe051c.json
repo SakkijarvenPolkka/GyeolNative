@@ -1,0 +1,82 @@
+[
+  {
+    "id": "807b858112309880466963e89bd6b28a82a22deaff390da0cb038fa276053d3a",
+    "path": "native/host/linux.gya",
+    "reason": "Linux serializes the public reason names max_literals and branchless for the respective decoded resource failures. The names select text after validation and do not influence the verdict. Compare the accepted boundary and one-over cases in tests/decoded_evidence.py."
+  },
+  {
+    "id": "e918c322728510baaf4abae805a1e6f654b11c42c72ed25b1865004620f2c9cc",
+    "path": "native/host/windows.gya",
+    "reason": "Windows emits the same max_literals and branchless reason names as Linux. Both are contract fields in the CLI protocol. Check the measured counters and rejection diagnostics across targets in tests/decoded_evidence.py."
+  },
+  {
+    "id": "2bdd7b404bfbdacceffa946cb0c3482d41eb570f464b74960eeae41c0d976713",
+    "path": "native/src/allocator.gy",
+    "reason": "Hoisting uses an IR constant or a local in the active interval with no write in the loop. Apart from direct literal conversions the path must be straight, and a negation has to be eligible for the preheader itself. Changing a binding or introducing a conditional can keep conversion inside the loop. See tests/nmh_f32_invariants.py and its zero-trip and varying controls."
+  },
+  {
+    "id": "574a703fff09057f0fc79d140c9c849fcdc3af8628215cef2f59c9444f32dff1",
+    "path": "native/src/arena.gy",
+    "reason": "Cell 545 follows the solver epoch in the compiler scratch area. It stores the current number of axes, which varies by declaration. Check workspace overlap via bootstrap/arena.py and mixed arities via tests/scalar_symbolic.py."
+  },
+  {
+    "id": "e4dc9818a7fbb917b6a42554a8077ccb45cd2375af933cadb63a0f2ab3d50d6e",
+    "path": "native/src/bitvector.gy",
+    "reason": "The terminal rank and individual ranks interleave the 64 bits of each declared i64 input. Both arity and the contiguous binding mask are validated. Visiting the most significant coordinate first gives the first witness with input zero varying fastest. Every witness must lie inside each declared range. See tests/scalar_symbolic.py."
+  },
+  {
+    "id": "8bb71cd1b4cb5cf765ec6eafc9672c6ebef5f028d872eb308352076b60a7f7b5",
+    "path": "native/src/bitvector.gy",
+    "reason": "1000003 mixes decision-table triples for indexing. Full keys resolve collisions. Widths 64 and 128 respectively implement a wrapping i64 product and double-width reference checks. At least one argument is required by the scalar profile. Replay valid and failing products with tests/scalar_symbolic.py and the independent verifier."
+  },
+  {
+    "id": "74f04a445702bcdd13ae7d8660ccd784c0b7cdb69b1fed665d2b07770b7d35d3",
+    "path": "native/src/elf.gy",
+    "reason": "Offset 24 holds the decoded literal count between adjacent metadata fields at 23 and 25. The ABI for that record fixes the offset independently of an application or an adapter benchmark. Compare objects, reported resources and intentionally inconsistent reports in tests/decoded_evidence.py."
+  },
+  {
+    "id": "af406388fd2393792546576b990f6effeb13acc0c9afe7dadbfa66fb1738b111",
+    "path": "native/src/loop_columns.gy",
+    "reason": "The test compares two resolved homes while looking backwards from a row use to its nearest definition in the enclosing straight-line prefix. Both homes come from IR. Reads of the accumulator and the hidden counter pair cannot supply an invariant row. Expressions outside the frozen row format retain checked lowering. Reproduce with the row and rebind controls in meta_numeric and metamorphic_vectors --expect both."
+  },
+  {
+    "id": "3a9903a95b3a809fdaf16a762bfb10138dc3ca065ca0a7d362fa561ad12aeef0",
+    "path": "native/src/loop_columns.gy",
+    "reason": "The reduction initializes its packed accumulators to the all-zero bit pattern. Require a matching typed positive zero constant exactly as in the original column plan. A bias or negative floating zero needs its own initialization and stays on the checked path. The benchmark import matched by lexical triage supplies no data to this condition. Reproduce with matrix_bits and meta_numeric, including IEEE and unsupported plans."
+  },
+  {
+    "id": "95a6a388baf4706bf69d723070551a52fd27345f9ab85ebb3c7352407452c3e9",
+    "path": "native/src/pieces.gy",
+    "reason": "Polynomial axes are zero-based. Splits only name dependencies with nonzero degree in the current declaration. The workspace limits arity and permits at most 64 levels of signed i64 bisection per active coordinate. A failed split or exhausted budget cannot prove a claim. See tests/scalar_pieces.py."
+  },
+  {
+    "id": "50018903c0a58168fea415207c4e6873b7dad060f8196d29275f02e5a091804a",
+    "path": "native/src/polynomial.gy",
+    "reason": "Each polynomial row reserves two interval bounds before its degree vector. The remaining capacity supports one to three input axes. Zero and four inputs are outside the polynomial profile. Exercise these limits with tests/scalar_arity_diagnostics.py and tests/scalar_pieces.py."
+  },
+  {
+    "id": "7f71d86be17542397c4b678fca0242be1e409950c0e1af35dc900ae1c41a46c6",
+    "path": "native/src/scalar_contract.gy",
+    "reason": "An argument register can denote a bound axis only below the declared arity. The separate storage check uses allocated scratch slots for temporaries. Neither test selects a value by the argument name. The swapped-register and independent execution controls in tests/scalar_contract.py cover this distinction."
+  },
+  {
+    "id": "93da880bc3f61b7725b4dc638000bbe118a342ec886394d6e55bdbde16a995cf",
+    "path": "native/src/spec.gy",
+    "reason": "SP_POSITION is a parsed positional reference. Its operand selects the required range bit and is distinct from lanes, literals and operators. Missing declarations fail regardless of order. See tests/scalar_arity_diagnostics.py."
+  },
+  {
+    "id": "86194a2d029e9416bd9232c4a0e19fcef55531e8d65540454de063424479d0d7",
+    "path": "native/src/spec_values.gy",
+    "reason": "Count the bits set by declarations independently of reserved DAG space. Packed evaluation must additionally check membership in the active element mask before reading a channel. See tests/scalar_contract.py and tests/kernels.py for scalar and packed profiles."
+  },
+  {
+    "id": "91526810373b9dbf3dd736ec1a25ba9e982a27b592bac01234e22126bc9ae239",
+    "path": "native/verify_scalar.gy",
+    "reason": "Input names follow x plus the canonical decimal argument position. The four ModRM indices 7, 6, 2 and 1 encode RDI, RSI, RDX and RCX in the internal leaf ABI. Inputs are limited by the declaration and the decoded register bank. Degree vectors set and clear one exponent per axis within the polynomial capacity. Symbolic replay constructs axes per export and prioritizes later arguments to reproduce the first witness. The remaining comparisons implement the supported proof methods, first-child array grammar and proof-path plus option/value CLI. See tests/scalar_replay.py, tests/scalar_symbolic.py and tests/scalar_pieces.py."
+  },
+  {
+    "id": "575c123f39586c2d4f9d675cdcf82c397cad45a402f158fc979723791af323dc",
+    "path": "native/verify_scalar.gy",
+    "reason": "The product starts at one and checks remaining budget before multiplication. Signed checked products need 128 bits and wrapping products 64. Counts such as 9 + 3 + 1 + 3 describe exact schema fields. The literals identify proof methods, required limits, observation keys, image scope, diagnostics and CLI options. Legacy reports without the optional pair still require independent object replay. New reports must supply both counters consistently. ELF64 headers use 64 and 56 bytes. PE import descriptors use 20 bytes, section flags occupy offset 36 and the PE characteristics and .gconst name specify the supported layout. Treat unmatched fields, layouts and methods as unsupported or inconsistent. Reproduce with tests/decoded_evidence.py, tests/leaf_resources.py and tests/scalar_image.py."
+  }
+]
