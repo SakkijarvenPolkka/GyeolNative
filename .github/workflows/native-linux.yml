@@ -303,6 +303,19 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -B -S ../.github/scripts/rc2_bootstrap.py
+      - name: Exercise index proofs, home placement and byte guards on Linux
+        run: |
+          set -euo pipefail
+          command -v objdump
+          cc=build/gyeol-linux-x64
+          other=build/compare/serial
+          python3 -IBS tests/incremental_index.py --compiler "$cc"
+          python3 -IBS tests/fixed_index.py --compiler "$cc" --baseline "$other" | tee build/fixed-index.json
+          python3 -IBS -c "import json; assert json.load(open('build/fixed-index.json'))['structural'] > 0"
+          python3 -IBS tests/fuzz_index.py --compiler "$cc" --baseline "$other"
+          python3 -IBS tests/home_differential.py "$other" "$cc"
+          python3 -IBS tests/vector_home_replay.py "$other" "$cc"
+          python3 -IBS tests/byte_domain.py build/compare/rc1 "$cc"
       - name: Check native dependencies, edited builds and bare-x64 output on Linux
         run: |
           python3 -I -B -S tests/native_integrity.py --standalone
@@ -485,6 +498,7 @@ jobs:
             native/build/rc1-parallel-g07/report.json
             native/build/rc1-parallel-g07/balanced.json
             native/build/compare/bootstrap.json
+            native/build/fixed-index.json
           if-no-files-found: error
           retention-days: 7
 
@@ -746,6 +760,13 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S ../.github/scripts/rc2_bootstrap.py
+      - name: Compare index proofs and home placement on Windows
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -IBS tests/incremental_index.py --compiler build/gyeol.exe
+          python -IBS tests/fixed_index.py --compiler build/gyeol.exe --baseline build/compare/serial.exe
+          python -IBS tests/vector_home_replay.py build/compare/serial.exe build/gyeol.exe
       - name: Check native dependencies, edited builds and bare-x64 output on Windows
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
