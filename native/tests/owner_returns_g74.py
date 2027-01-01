@@ -385,7 +385,7 @@ def suite(compiler, work):
     trial('bad_key_type', 'struct T{m:map[bool,i64]}'+empty, error='S336')
     trial('bad_entry_result', 'fn main()->vec[i64]{vec x:i64;return x;}', error='S308')
     trial('incomplete_paths', 'fn f(x:bool)->vec[i64]{vec v:i64;if x{return v;}}'+empty, error='S309')
-    trial('frame_budget', vec+program(''.join('let x%d=make(1);'%i for i in range(800))+'return 0;'), error='S410')
+    trial('frame_budget', vec+program(''.join('let x%d=make(1);'%i for i in range(800))+'return vec_len(x0)+vec_len(x799);'), output='2')
     return cases
 
 

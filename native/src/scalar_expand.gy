@@ -1,0 +1,259 @@
+// Eliminate pure helpers and finite range loops before register assignment.
+// The resulting leaf goes through the normal final-byte decoder. Expansion
+// never imports the proof or resource bounds of another symbol.
+// Expansion has its own work counter and catalog default.
+// An explicit @spec work allowance also bounds the
+// number of expansion steps and IR rows, independent of inline storage.
+fn sc_expansion_limit()->i64 {
+    let units:i64 = get(obj_meta(get(C_IR_FN))+SP_MAX_BITS);
+    if units > 0 { return units*SV_UNIT; }
+    // Pay separately for the lexical declaration and for revisiting
+    // tokens through loops / recursion. Never use the growing IR itself
+    // to extend the budget of a nonterminating source program.
+    let base:i64 = signature(get(C_IR_FN));
+    let size:i64 = get(base+23)-get(base+3)+get(base+1);
+    let reserve:i64 = SV_EXPANSION*SV_UNIT;
+    if size <= 0 { return reserve; }
+    if size > 9223372036854775807-reserve { return 9223372036854775807; }
+    return reserve+size;
+}
+fn sc_tick(site:i64)->i64 {
+    let n:i64 = get(C_SC_STEPS);
+    if n >= sc_expansion_limit() { return fail_at(359,site); }
+    _ = put(C_SC_STEPS,n+1);
+    return 0;
+}
+// Restore the previous spelling-to-slot map in reverse binding order.
+// A name with no predecessor keeps its inactive slot for diagnostics.
+// Each binding is entered and popped at most once per expansion.
+fn sc_drop_locals(count:i64)->i64 {
+    var n:i64 = get(C_ACTIVE_LOCALS);
+    while n > count {
+        n = n-1;
+        let base:i64 = binding(n);
+        let cell:i64 = get(base+3);
+        if cell != 0 && get(base+4) >= 0 { _ = put(cell+2,get(base+4)); }
+    }
+    return put(C_ACTIVE_LOCALS,count);
+}
+fn sc_callee(i:i64)->i64 {
+    return paged_row(Region(0,0,3),i,K_PAGE_SC_CALLS);
+}
+// A frame remembers where its assumptions and formal parameters start.
+// An edge back to any live frame closes a cycle, even across helpers of
+// different arities. The first frame belongs to this expansion job.
+fn sc_frame(depth:i64,id:i64,entry:i64,floor:i64)->i64 {
+    let p:i64 = sc_callee(depth);
+    _ = put(p,id);
+    _ = put(p+1,entry);
+    return put(p+2,floor);
+}
+struct SCAncestor { active:bool, guarded:bool, queued:bool, start:i64 }
+fn sc_ancestor(target:i64,depth:i64)->SCAncestor {
+    let path:i64 = get(sc_path(0));
+    var i:i64 = 0;
+    while i <= depth {
+        let p:i64 = sc_callee(i);
+        if get(p) == target { return SCAncestor(true,path > get(p+1),false,get(p+2)); }
+        i = i+1;
+    }
+    // A deferred tail can close a cycle through a different job. Only
+    // guards between this edge and its closest ancestor justify a cycle.
+    var job:i64 = get(sc_path(0)+6);
+    var guarded:bool = path > 0;
+    while job != 0 {
+        guarded = guarded || (get(job+4) & 1) != 0;
+        job = get(job+3);
+        if job == 0 {
+            if get(C_IR_FN) == target { return SCAncestor(true,guarded,false,0); }
+        } else if get(job+1) == target { return SCAncestor(true,guarded,true,get(job+2)); }
+    }
+    return SCAncestor(false,false,false,0);
+}
+fn sc_parent_arg(frame:SCAncestor,i:i64)->i64 {
+    if frame.queued { return get(sc_actual(frame.start+i)); }
+    return get(ir_local(frame.start+i));
+}
+fn sc_scratch(i:i64)->i64 {
+    return paged_row(Region(0,0,1),i,K_PAGE_SC_ARGUMENTS);
+}
+fn sc_call(name:i64,target:i64,level:i64)->i64 {
+    let base:i64 = signature(target);
+    let contracted:bool = get(base+15) != 0;
+    let domain:i64 = obj_meta(target);
+    let row:i64 = obj_meta(get(C_IR_FN));
+    if contracted && (get(row+SP_TOKEN) == 0 || get(domain+SP_TOKEN) == 0 ||
+       get(domain+SP_STYLE) != SP_RESULT) { return fail_at(350,name); }
+    if target == 0 || abi_kind(target) != 0 ||
+       !sc_word_type(get(base+2)) || get(base+3) == 0 || tk(get(base+3)) != 123 ||
+       kernel_mode(get(base+3)+1) != 0 { return fail_at(350,name); }
+    let depth:i64 = get(C_SC_DEPTH);
+    let charged:i64 = sc_tick(name);
+    if charged < 0 { return charged; }
+    let top:i64 = get(C_SC_ARGS);
+    let count:i64 = get(base+1);
+    if count > 0 && binding(get(C_ACTIVE_LOCALS)+count-1) < 0 { return fail_at(410,name); }
+    _ = put(C_SC_ARGS,top+count);
+    _ = put(C_TOKEN_CURSOR,name+2);
+    var i:i64 = 0;
+    while i < count {
+        let ty:i64 = get(formal(base,i)+1);
+        if !sc_word_type(ty) { return fail_at(350,name); }
+        if (i != 0 && !take(44)) || kind() == 41 { return arity_error(name,count); }
+        var arg:i64 = sc_typed_value(1,level+1,ty);
+        if arg < 0 { return arg; }
+        if ty == K_F32 {
+            // Match the call ABI when a bit cast has unrelated upper bits.
+            _ = sc_refresh(row);
+            if sc_lo(arg) < 0 || sc_hi(arg) > X64_U32_MAX {
+                arg = sc_op(IR_AND,arg,sc_const(X64_U32_MAX,name),name);
+                if arg < 0 { return arg; }
+            }
+        }
+        _ = put(sc_scratch(top+i),arg);
+        i = i+1;
+    }
+    if !take(41) { return arity_error(name,count); }
+    let resume:i64 = here();
+    let saved:i64 = get(C_ACTIVE_LOCALS);
+    let floor:i64 = get(C_SC_FLOOR);
+    let mutable:i64 = get(C_SC_MUTABLE);
+    let caller:i64 = get(C_ACTIVE_FN);
+    let init:i64 = get(C_INITIALIZER);
+    let prior:i64 = get(kg_state()+KG_RETURN);
+    // Install the callee after evaluating every actual in the caller.
+    // Nested uses such as f(f(x)) are distinct from recursive expansion.
+    if depth == 0 { _ = sc_frame(0,caller,0,floor); }
+    let frame:SCAncestor = sc_ancestor(target,depth);
+    // Any operand of the returned expression can be a forward edge.
+    // A nested call in another argument is evaluated first, as usual.
+    let deferred:bool = depth == 0 && get(row+SP_TOKEN) != 0 && get(sc_continuation(0)+1) != 0;
+    // Eager evaluation is still required for local control dependencies.
+    // Hand off a long chain before entering another host parser frame.
+    let transfer:bool = deferred || (get(row+SP_TOKEN) != 0 && depth >= N_LIFETIMES-1);
+    if !transfer && depth >= N_LIFETIMES-1 { return fail_at(402,name); }
+    if transfer || frame.active { _ = put(sc_path(0)+3,get(sc_path(0)+3)+1); }
+    if frame.active {
+        if get(row+SP_TOKEN) == 0 { return fail_at(350,name); }
+        // Even an impossible arm must parse and type check its arguments.
+        // The active frame is already checking the callee's body.
+        if sc_impossible() {
+            _ = put(C_SC_ARGS,top);
+            let zero:i64 = sc_const(0,name);
+            if zero < 0 { return zero; }
+            _ = put(C_IR_LAST,zero);
+            return get(base+2);
+        }
+        if !frame.guarded { return fail_at(350,name); }
+    }
+    if !sc_impossible() && (transfer || contracted || frame.active || get(sc_path(0)) > 0) {
+        _ = sc_refresh(row);
+        i = 0;
+        var changed:bool = false;
+        while i < count {
+            let arg:i64 = get(sc_scratch(top+i));
+            if frame.active && arg != sc_parent_arg(frame,i) { changed = true; }
+            // Inlining must preserve runtime guards on every reachable
+            // call, including the first edge into a contracted peer.
+            if contracted && (sc_lo(arg) < sc_bound_at(domain,i,0) ||
+               sc_hi(arg) > sc_bound_at(domain,i,1)) { return fail_at(350,name); }
+            let rebased:i64 = sc_rebase(row,arg,name);
+            if rebased < 0 { return rebased; }
+            _ = put(sc_scratch(top+i),rebased);
+            i = i+1;
+        }
+        if frame.active && !changed { return fail_at(350,name); }
+    }
+    _ = record_call(target,name);
+    if transfer || frame.active {
+        _ = sc_refresh(row);
+        return sc_enqueue(name,target,top,count);
+    }
+    _ = sc_frame(depth+1,target,get(sc_path(0)),saved);
+    _ = put(C_ACTIVE_FN,target);
+    _ = put(C_SC_DEPTH,depth+1);
+    _ = put(C_SC_FLOOR,saved);
+    _ = put(C_SC_MUTABLE,saved);
+    _ = put(C_TOKEN_CURSOR,get(base+3)+1);
+    i = 0;
+    while i < count {
+        let slot:i64 = bind_local(get(formal(base,i)),get(formal(base,i)+1),0,false);
+        if slot < 0 { return slot; }
+        _ = put(ir_local(slot),get(sc_scratch(top+i)));
+        i = i+1;
+    }
+    _ = put(C_SC_ARGS,top);
+    let flow:SCFlow = sc_sequence(row,1);
+    if flow.value < 0 { return flow.value; }
+    if flow.mask != 0 || here() != get(base+23) || kind() != 125 { return fail_at(350,name); }
+    _ = put(C_TOKEN_CURSOR,resume);
+    _ = sc_drop_locals(saved);
+    _ = put(C_INITIALIZER,init);
+    _ = put(C_ACTIVE_FN,caller);
+    _ = put(C_SC_FLOOR,floor);
+    _ = put(C_SC_MUTABLE,mutable);
+    _ = put(C_SC_DEPTH,depth);
+    _ = put(kg_state()+KG_RETURN,prior);
+    _ = put(C_IR_LAST,flow.value);
+    return get(base+2);
+}
+
+fn sc_update()->i64 {
+    let t:i64 = here();
+    let slot:i64 = find_local(t);
+    if slot < 0 { return fail_at(303,t); }
+    if get(binding(slot)+2) == 0 { return fail_at(304,t); }
+    // Selection arms do not merge effects. A branch-local accumulator
+    // can change without affecting an alternative or fall-through path.
+    let ty:i64 = get(binding(slot)+1);
+    if slot < get(C_SC_MUTABLE) || !sc_word_type(ty) { return fail_at(350,t); }
+    _ = put(C_TOKEN_CURSOR,t+2);
+    let value:i64 = sc_typed_value(1,0,ty);
+    if value < 0 { return value; }
+    if !take(59) { return missing(); }
+    _ = put(ir_local(slot),value);
+    return 0;
+}
+// An inlined callee can itself expand loops. Its driver may only close
+// frames pushed above its own entry cursor, never the caller's loop.
+fn sc_statement_list(row:i64,base:i64)->i64 {
+    let cursor:i64 = sc_path(0)+7;
+    while true {
+        var status:i64 = 0;
+        var t:i64 = here();
+        var suspended:bool = false;
+        if kind() == 301 || kind() == 302 {
+            let mode:i64 = kind()-301;
+            _ = advance();
+            status = declaration(mode);
+        } else if kind() == 1 && tk(t+1) == 61 {
+            status = sc_update();
+        } else {
+            if kind() == 305 {
+                status = sc_loop(row,false);
+            } else if kind() == 1 && tk(t+1) == 1 && word_is(t,20) {
+                status = sc_loop(row,true);
+            } else {
+                if get(cursor) == base { return 0; }
+                let p:i64 = sc_loop_frame(get(cursor)-1);
+                t = get(p);
+                status = sc_loop_next(row,p);
+            }
+            suspended = status > 0;
+        }
+        if status < 0 { return status; }
+        if !suspended {
+            if get(C_IR_TRUNCATED) < 0 { return get(C_IR_TRUNCATED); }
+            status = sc_tick(t);
+            if status < 0 { return status; }
+        }
+    }
+    return 0;
+}
+fn sc_statements(row:i64,depth:i64)->i64 {
+    let cursor:i64 = sc_path(0)+7;
+    let base:i64 = get(cursor);
+    let result:i64 = sc_statement_list(row,base);
+    _ = put(cursor,base);
+    return result;
+}

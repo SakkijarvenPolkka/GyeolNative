@@ -105,10 +105,11 @@ def validate_coff(raw, report, header, reference=None):
         assert read('III', table[4]+12*i) == (offset, end-code[4], 0)
         adapter = raw[start:end]
         types = [arg.split()[0] for arg in args.split(',')]
-        assert 1 <= len(types) <= 4
+        assert 1 <= len(types) <= (6 if set(types) == {'int64_t'} else 4)
         assert set(types) <= {'int64_t','uint32_t','uint8_t','size_t','__m128i'}
         loads = ('f30f6f01', 'f30f6f0a', 'f3410f6f10', 'f3410f6f19')
-        moves = ('4889cf', '4889d6', '4c89c2', '4c89c9')
+        moves = ('4889cf', '4889d6', '4c89c2', '4c89c9',
+                 '4c8b842480000000', '4c8b8c2488000000')
         setup = ''.join((loads if ty == '__m128i' else moves)[j] for j,ty in enumerate(types))
         prefix = start_code+bytes.fromhex(setup)+b'\xe8'
         assert adapter.startswith(prefix) and adapter[len(prefix)+4:] == end_code

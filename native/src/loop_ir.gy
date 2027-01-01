@@ -439,6 +439,8 @@ fn ir_plan_loop(begin:i64)->i64 {
     let body:IRBlock = ir_block_info(header.yes);
     let latch:IRBlock = ir_block_info(ir_info(end).block);
     if body.first != begin+1 || latch.yes != info.block || latch.first != end { return 0; }
+    if form == LOOP_PREDICATE && loop_policy() && get(C_SYSTEM_TARGET) == 0 &&
+       get(C_UNSAFE) == 0 && plan_byte_scan(first,begin,end,key,get(aux+3)) { return 1; }
     if form == 0 && loop_policy() && get(ir_addr(begin+1)) == IR_EFFECT {
         return plan_fill(begin,end,key,header.yes);
     }
@@ -706,7 +708,7 @@ fn emit_fill(site:i64)->i64 {
         _ = x64_rr(57,2,0);
         let keep:i64 = x64_branch(6);
         _ = move_word(2,0,true);
-        _ = fix(keep,pc());
+        _ = x64_patch(keep,pc());
         i = i+1;
     }
     _ = x64_rr(133,2,2);
@@ -717,7 +719,7 @@ fn emit_fill(site:i64)->i64 {
         i = i+1;
     }
     let advance:i64 = x64_branch(-1);
-    _ = fix(grow,pc());
+    _ = x64_patch(grow,pc());
     // At a growth boundary run one full iteration in source order.
     // The original service keeps the size checks, allocation and trap site.
     i = first;
@@ -729,12 +731,12 @@ fn emit_fill(site:i64)->i64 {
         i = i+1;
     }
     _ = x64_lit(2,1);
-    _ = fix(advance,pc());
+    _ = x64_patch(advance,pc());
     _ = move_word(0,local_place(counter),true);
     _ = integer_rr(IR_ADD,0,2);
     _ = move_word(local_place(counter),0,true);
-    _ = fix(x64_branch(-1),again);
-    _ = fix(done,pc());
+    _ = x64_patch(x64_branch(-1),again);
+    _ = x64_patch(done,pc());
     _ = put(C_TOKEN_CURSOR,get(plan+7));
     _ = ir_note(2,1);
     return 1;
@@ -758,6 +760,8 @@ fn emit_schedule(site:i64)->i64 {
     if get(C_ACTIVE_LOCALS) != header.active || header.resume <= site { return fault(501,0); }
     if !allocate_loop(header) { return 0; }
     let skip:i64 = loop_branch(header,0);
+    var stream:i64 = 0;
+    if get(frozen(get(plan+4))+2) == 0 { stream = stream_prefix(header); }
     let preload:i64 = pin_vectors(header);
     if preload < 0 { return preload; }
     _ = loop_homes(header,true);
@@ -791,10 +795,11 @@ fn emit_schedule(site:i64)->i64 {
     }
     let status:i64 = loop_body_code(header);
     if status < 0 { return status; }
-    if complete > 0 { _ = fix(complete,pc()); }
+    if complete > 0 { _ = x64_patch(complete,pc()); }
     _ = loop_homes(header,false);
     if header.vectors != 0 { _ = write_vectors(header); }
-    if skip != 0 { _ = fix(skip,pc()); }
+    if stream > 0 { _ = x64_patch(stream,pc()); }
+    if skip != 0 { _ = x64_patch(skip,pc()); }
     _ = put(C_TOKEN_CURSOR,header.resume);
     _ = ir_note(2,1);
     _ = ir_note(5,calls-actual);
@@ -1051,4 +1056,74 @@ fn buf_finish(id:i64,last:i64)->i64 {
     _ = put(row+OBJ_TRACE_END,get(C_BUFFER_COUNT));
     _ = put(row+OBJ_STRIDE,last);
     return buf_encode(id);
+}
+
+// Version a bounded equality scan over two ordinary byte views. This is
+// a proof on the checked SSA operands and the complete update block.
+// The descriptor, offset and limit must remain invariant. Never schedule
+// untyped loads, effects, calls, computed strides or a changed bound.
+const PLAN_BYTE_SCAN = 9;
+fn scan_input(row:i64,id:i64,counter:i64,active:i64)->bool {
+    let load:IRInst = ir_node(id);
+    if load.op != IR_LD || !byte_slice(load.ty) || load.left <= 0 || load.right <= 0 { return false; }
+    let view:IRInst = ir_node(load.left);
+    if view.op != IR_READ || view.ty != load.ty || view.data < 0 || view.data >= active { return false; }
+    let offset:i64 = column_offset(load.right,counter);
+    if column_read(offset,counter) || !column_term(row+1,offset,active) { return false; }
+    _ = put(row,view.data);
+    return true;
+}
+// Each expression node must feed the same single root. In particular a
+// discarded call, a second test, a dead faulting read or a second store
+// cannot slip between the two operands and the loop latch.
+fn scan_tree(first:i64,root:i64,last:i64)->bool {
+    let block_id:i64 = ir_info(root).block;
+    var i:i64 = first;
+    while i <= root {
+        let use:IRInfo = ir_info(i);
+        if use.block != block_id { return false; }
+        if i < root {
+            if use.uses != 1 || use.last <= i || use.last > root { return false; }
+        } else {
+            if last > 0 && (use.uses != 1 || use.last != last) { return false; }
+        }
+        let q:IRInst = ir_node(i);
+        if (q.left != 0 && q.left < first) || (q.right != 0 && q.right < first) { return false; }
+        i = i+1;
+    }
+    return true;
+}
+fn plan_byte_scan(first:i64,begin:i64,end:i64,key:i64,active:i64)->bool {
+    let join:IRInst = ir_node(begin-1);
+    if join.op != IR_JOIN || join.ty != 2 || join.left <= first || join.right <= first { return false; }
+    let branch:IRInst = ir_node(join.left);
+    let same:IRInst = ir_node(join.right);
+    if branch.op != IR_BR || branch.data != 2 || branch.left <= first ||
+       same.op != IR_EQ || same.ty != IR_I64 || same.left <= first || same.right <= first { return false; }
+    let cmp:IRInst = ir_node(branch.left);
+    if (cmp.op != IR_LT && cmp.op != IR_GT) || cmp.ty != IR_I64 { return false; }
+    var index:i64 = cmp.left;
+    var bound:i64 = cmp.right;
+    if cmp.op == IR_GT { index = cmp.right; bound = cmp.left; }
+    if index <= first || bound <= first { return false; }
+    let cursor:IRInst = ir_node(index);
+    let counter:i64 = cursor.data;
+    if cursor.op != IR_READ || cursor.ty != IR_I64 || counter < 0 || counter >= active ||
+       column_read(bound,counter) || !scan_tree(first+1,begin-1,begin) { return false; }
+    let at:i64 = frozen(key);
+    if !column_term(at,bound,active) || !scan_input(at+2,same.left,counter,active) ||
+       !scan_input(at+5,same.right,counter,active) { return false; }
+    let store:IRInst = ir_node(end-1);
+    if store.op != IR_STORE || store.data != counter || store.ty != IR_I64 || store.left <= begin ||
+       !scan_tree(begin+1,end-1,0) { return false; }
+    let step:i64 = column_offset(store.left,counter);
+    if step <= begin || ir_node(step).op != IR_CONST || ir_node(step).data != 1 { return false; }
+    let plan:i64 = ir_lookup(ir_info(begin).site,PLAN_BYTE_SCAN,true);
+    if plan == 0 { return false; }
+    _ = put(plan+4,key);
+    _ = put(plan+5,counter);
+    _ = put(plan+6,active);
+    _ = put(C_IR_SCHEDULE_TOP,key);
+    _ = put(C_WANT_OPTIMIZE,1);
+    return true;
 }

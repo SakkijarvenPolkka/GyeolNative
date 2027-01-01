@@ -158,12 +158,8 @@ def main():
             check(digest(path)==record['sourceSHA256'],'source changed')
             for target,suffix in [('windows-x64','.exe'),('linux-x64','.elf')]:
                 now=current[target]
-                if now['accepted']!=(frame<=LIMIT):
-                    info['violations'].append([frame,target,'128 KiB full function acceptance'])
-                if not now['accepted'] and frame>LIMIT:
-                    err=now['diagnostic']
-                    if err['code']!='S405' or not re.search(r'128\s*KiB|131,?072',err['message'],re.I):
-                        info['violations'].append([frame,target,'unclear function diagnostic',err])
+                if not now['accepted']:
+                    info['violations'].append([frame,target,'unexpected function rejection',now['diagnostic']])
                 if strict:
                     old=record['p37'][target]
                     if old['accepted']!=(wanted<=SMALL):

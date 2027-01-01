@@ -6,7 +6,7 @@ const INLINE_HEADER = 4;
 const INLINE_WIDTH = 2;
 fn inline_policy()->bool { return true; }
 fn ir_inline_row(id:i64)->i64 {
-    return region_row(Region(A_IR_INLINE,N_IR_INLINE,W_IR_INLINE),id);
+    return paged_row(Region(A_IR_INLINE,N_IR_INLINE,W_IR_INLINE),id,K_PAGE_MODULE_IR_INLINE);
 }
 fn inline_capacity()->i64 { return (W_IR_INLINE-INLINE_HEADER)/INLINE_WIDTH; }
 fn inline_addr(base:i64, index:i64)->i64 {
@@ -129,10 +129,155 @@ fn ir_scalar_leaf(id:i64)->i64 {
     return put(base,n);
 }
 
+// Ordered summaries have a negative size. They may be substituted only at
+// an ordinary call, never by a scheduler assuming a total scalar expression.
+// Keep the original token for each checked access. Unproved range checks,
+// unknown operations, lazy control flow and mutable bindings are barriers.
+fn ordered_summary(id:i64)->i64 {
+    if !inline_policy() || id == 0 || get(C_HOST_KIND) != 0 || get(C_UNSAFE) != 0 ||
+       get(C_IR_BLOCKS) != 1 || get(tail_info(id)) != 0 || abi_kind(id) != 0 ||
+       get(obj_meta(id)+OBJ_START) != 0 { return 0; }
+    let sig:i64 = signature(id);
+    let arity:i64 = get(sig+1);
+    let ty:i64 = get(sig+2);
+    let count:i64 = get(C_IR_COUNT);
+    if count < 2 || count > inline_capacity() || (ty != 0 && !loop_word(ty)) { return 0; }
+    // Leave pure scalar selection to ir_scalar_leaf. An ordered
+    // summary must include a view whose original access sites survive.
+    var view:bool = false;
+    var k:i64 = 0;
+    while k < arity {
+        let input:i64 = get(formal(sig,k)+1);
+        if byte_slice(input) { view = true; }
+        if !loop_word(input) && !byte_slice(input) { return 0; }
+        k = k+1;
+    }
+    if !view { return 0; }
+    let row:i64 = ir_inline_row(id);
+    var i:i64 = 1;
+    var root:i64 = 0;
+    var expand:bool = false;
+    while i <= count {
+        let q:IRInst = ir_node(i);
+        let op:i64 = q.op;
+        var data:i64 = q.data;
+        if op == IR_RETURN {
+            if i != count || q.ty != ty { return 0; }
+            root = q.left;
+        } else { if op == IR_READ {
+            if data < 0 || data >= arity || q.ty != get(formal(sig,data)+1) { return 0; }
+        } else { if op == IR_LD || op == IR_ST {
+            if !byte_slice(q.ty) || q.left <= 0 || ir_node(q.left).op != IR_READ || q.right <= 0 { return 0; }
+            data = ir_info(i).site << 8;
+            if op == IR_ST { data = data | q.data; }
+            expand = true;
+        } else { if op == IR_CALL {
+            if !loop_word(q.ty) || data <= 0 || abi_kind(data) != 0 || raw_signature(data) { return 0; }
+            expand = true;
+        } else { if op == IR_ARG {
+            if !byte_slice(q.ty) && !loop_word(q.ty) { return 0; }
+        } else {
+            if !loop_word(q.ty) || op == IR_DIV || op == IR_REM ||
+               (op != IR_CONST && op != IR_NOT && !ir_arithmetic(op) && !ir_compare(op)) { return 0; }
+        } } } } }
+        if inline_save(row,i,IRInst(op,q.left,q.right,data,q.ty)) == 0 { return 0; }
+        i = i+1;
+    }
+    if !expand || (ty != 0 && root == 0) { return 0; }
+    _ = put(row+1,arity);
+    _ = put(row+2,ty);
+    _ = put(row+3,root);
+    return put(row,-count);
+}
+
+// At the end of validation IR instruction storage is scratch. The five
+// operand columns hold the flattened row and the destination column maps
+// the caller's original nodes. The nested callee has a separate map.
+fn ordered_map(index:i64,callee:bool)->i64 {
+    if index == 0 { return 0; }
+    if callee { return get(inline_map(index)); }
+    return inline_def(index);
+}
+fn ordered_copy(q:IRInst,n:i64,callee:bool)->i64 {
+    if n > inline_capacity() { return 0; }
+    let a:i64 = ordered_map(q.left,callee);
+    let b:i64 = ordered_map(q.right,callee);
+    if (q.left != 0 && a == 0) || (q.right != 0 && b == 0) { return 0; }
+    var data:i64 = q.data;
+    if q.op == IR_XOR { data = 0; }
+    if q.op == IR_ST {
+        let value:i64 = ordered_map(data & 255,callee);
+        if value <= 0 { return 0; }
+        data = (data & -256) | value;
+    }
+    _ = ir_write(ir_addr(n),IRInst(q.op,a,b,data,q.ty));
+    return n;
+}
+fn ordered_actual(row:i64,args:i64,k:i64)->i64 {
+    var i:i64 = args;
+    while i > 0 {
+        let arg:IRInst = inline_node(row,i);
+        if arg.op != IR_ARG { return 0; }
+        if arg.data == k { return inline_def(arg.right); }
+        i = arg.left;
+    }
+    return 0;
+}
+fn ordered_flatten(row:i64)->bool {
+    let count:i64 = -get(row);
+    var i:i64 = 1;
+    var n:i64 = 0;
+    while i <= count {
+        let q:IRInst = inline_node(row,i);
+        var value:i64 = 0;
+        if q.op == IR_CALL {
+            let sub:i64 = get(signature(q.data)+12);
+            if sub != ir_inline_row(q.data) || get(sub+2) != q.ty { return false; }
+            var size:i64 = get(sub);
+            if size < 0 { size = -size; }
+            var j:i64 = 1;
+            while j <= size {
+                let part:IRInst = inline_node(sub,j);
+                var v:i64 = 0;
+                if part.op == IR_READ { v = ordered_actual(row,q.left,part.data); }
+                else {
+                    n = n+1;
+                    v = ordered_copy(part,n,true);
+                }
+                if v <= 0 { return false; }
+                _ = put(inline_map(j),v);
+                j = j+1;
+            }
+            value = get(inline_map(get(sub+3) & 255));
+            if value <= 0 { return false; }
+        } else { if q.op != IR_ARG && q.op != IR_RETURN {
+            n = n+1;
+            value = ordered_copy(q,n,false);
+            if value == 0 { return false; }
+        } }
+        _ = put(ir_addr(i)+11,value);
+        i = i+1;
+    }
+    let root:i64 = inline_def(get(row+3));
+    if n <= 0 || (get(row+2) != 0 && root <= 0) { return false; }
+    i = 1;
+    while i <= n {
+        if inline_save(row,i,ir_node(i)) == 0 { return false; }
+        i = i+1;
+    }
+    // Cache a proved load once per definition. The root remains in
+    // the low byte so nested callers can still flatten the full row.
+    _ = put(row+3,root | (ordered_load_plan(root,n) << 8));
+    _ = put(row,-n);
+    return true;
+}
+
 fn ir_summarize(id:i64)->i64 {
     _ = ir_close_block();
     _ = ir_loops();
-    return ir_scalar_leaf(id);
+    let leaf:i64 = ir_scalar_leaf(id);
+    if leaf != 0 { return leaf; }
+    return ordered_summary(id);
 }
 fn mark_leaves()->bool {
     if !borrow_leaf() { return false; }
@@ -147,12 +292,50 @@ fn mark_leaves()->bool {
         }
         id = id+1;
     }
+    // Resolve forward edges too. A cycle can never start. Bound the
+    // number of passes as well as the size of each expanded body.
+    var pass:i64 = 0;
+    var changed:bool = get(C_HOST_KIND) == 0;
+    while changed && pass < inline_capacity() {
+        changed = false;
+        id = 1;
+        while id < get(C_FUNCTION_COUNT) {
+            let row:i64 = ir_inline_row(id);
+            if get(row) < 0 {
+                let sig:i64 = signature(id);
+                if get(sig+12) == 0 && get(sig+17) != 0 && !raw_signature(id) && ordered_flatten(row) {
+                    _ = put(sig+12,row);
+                    changed = true;
+                    any = true;
+                }
+            }
+            id = id+1;
+        }
+        pass = pass+1;
+    }
     return any;
 }
 
-// Both a normal call and a call inside a loop instantiate the same checked
-// computation. The call site supplies either captured stack words (key zero) or
-// the actual argument definitions already replayed into the current block.
+// A compact row can read local homes directly when all actuals are bound
+// words. No argument can then change any other or trigger an ordered guard.
+// Negative keys encode these actuals. Key zero uses captured temporaries.
+// A positive key denotes values replayed by a scheduled loop.
+fn inline_locals(first:i64,count:i64)->bool {
+    if count < 1 { return false; }
+    var i:i64 = 0;
+    while i < count {
+        let p:i64 = first+i*2;
+        if tk(p) != 1 || find_local(p) < 0 { return false; }
+        if i+1 == count { return tk(p+1) == 41; }
+        if tk(p+1) != 44 { return false; }
+        i = i+1;
+    }
+    return false;
+}
+fn inline_home(data:i64)->i64 {
+    if data < 0 { return local_place(-1-data); }
+    return temp_place(data);
+}
 struct InlineSite { base:i64, key:i64, args:i64, site:i64 }
 fn replay_value(q:IRInst,site:i64)->i64 {
     if get(C_IR_COUNT) >= K_REGION_VALUES || q.left < 0 || q.right < 0 { return -1; }
@@ -161,6 +344,11 @@ fn replay_value(q:IRInst,site:i64)->i64 {
     return id;
 }
 fn inline_argument(ctx:InlineSite,q:IRInst)->i64 {
+    if ctx.key < 0 {
+        let slot:i64 = find_local(-ctx.key+2*q.data);
+        if slot < 0 || !argument_fits(q.ty,get(binding(slot)+1)) { return -1; }
+        return replay_value(IRInst(IR_READ,0,0,-1-slot,q.ty),ctx.site);
+    }
     if ctx.key == 0 { return replay_value(IRInst(IR_READ,0,0,ctx.args+q.data,q.ty),ctx.site); }
     var index:i64 = ctx.args;
     while index > 0 {
@@ -175,7 +363,8 @@ fn inline_map(i:i64)->i64 {
     return region_row(Region(A_INLINE_VALUES,N_INLINE_VALUES,W_INLINE_VALUES),i);
 }
 fn inline_replay(ctx:InlineSite)->i64 {
-    let count:i64 = get(ctx.base);
+    var count:i64 = get(ctx.base);
+    if count < 0 && ctx.key <= 0 { count = -count; }
     if count <= 0 || count >= N_INLINE_VALUES { return -1; }
     _ = put(inline_map(0),0);
     var i:i64 = 1;
@@ -190,7 +379,14 @@ fn inline_replay(ctx:InlineSite)->i64 {
                 if q.data == 0 || !divide_policy() { return -1; }
                 b = replay_value(IRInst(IR_CONST,0,0,q.data,IR_I64),ctx.site);
             }
-            value = replay_value(IRInst(q.op,a,b,q.data,q.ty),ctx.site);
+            var payload:i64 = q.data;
+            if q.op == IR_XOR { payload = 0; }
+            var point:i64 = ctx.site;
+            if q.op == IR_LD || q.op == IR_ST {
+                point = payload >> 8;
+                payload = get(inline_map(payload & 255));
+            }
+            value = replay_value(IRInst(q.op,a,b,payload,q.ty),point);
         }
         if value <= 0 { return -1; }
         _ = put(inline_map(i),value);
@@ -200,16 +396,13 @@ fn inline_replay(ctx:InlineSite)->i64 {
     return get(inline_map(get(ctx.base+3)));
 }
 
-// Evaluate a shared value once even outside a scheduled loop. The
-// expression stack grows up from the argument homes. Cached results grow
-// down. A collision rejects this speculative image and retains CALL.
 fn inline_value(id:i64,temp:i64)->i64 {
     if id < 1 || temp > get(C_INLINE_TOP) { return x64_byte(-1); }
     let info:IRInfo = ir_info(id);
     if info.dest < 0 { return move_word(0,info.dest,false); }
     let ins:IRInst = ir_node(id);
     if ins.op == IR_CONST { return x64_movabs(0,ins.data); }
-    if ins.op == IR_READ { return move_word(0,temp_place(ins.data),false); }
+    if ins.op == IR_READ { return move_word(0,inline_home(ins.data),ins.data < 0); }
     _ = inline_compute(ins,temp);
     if info.uses < 2 { return pc(); }
     let slot:i64 = get(C_INLINE_TOP)-1;
@@ -227,7 +420,7 @@ fn inline_compute(ins:IRInst,temp:i64)->i64 {
         _ = x64_movabs(10,rhs.data);
     } else {
         if rhs.op == IR_READ {
-            _ = move_word(10,temp_place(rhs.data),false);
+            _ = move_word(10,inline_home(rhs.data),rhs.data < 0);
         } else {
             if temp >= get(C_INLINE_TOP) { return x64_byte(-1); }
             _ = save_temp(temp);
@@ -238,10 +431,276 @@ fn inline_compute(ins:IRInst,temp:i64)->i64 {
     return x64_select(ins,0,10,0,0);
 }
 fn inline_target(base:i64, level:i64)->i64 {
+    let row:i64 = inline_call_target(base,level);
+    if row != 0 && get(row) < 0 { return 0; }
+    return row;
+}
+fn inline_call_target(base:i64,level:i64)->i64 {
     if get(C_IR_MODE) != 2 || !shallow_caller() { return 0; }
     let row_index:i64 = get(base+12);
-    if row_index < A_IR_INLINE || row_index >= A_IR_INLINE+W_IR_INLINE*N_IR_INLINE { return 0; }
-    if get(row_index) < 1 || get(row_index)>inline_capacity() || get(row_index+1) != get(base+1) { return 0; }
-    if level+get(base+1) > 64 || level+get(base+1)+get(row_index) > (K_SAVED_RESULT-K_FRAME_TEMP_BASE)/8 { return 0; }
+    if row_index < A_IR_INLINE || row_index >= A_IR_INLINE+W_IR_INLINE*N_IR_INLINE {
+        if (row_index >>> 37) != K_PAGE_MODULE_IR_INLINE || row_index % W_IR_INLINE != 0 { return 0; }
+    }
+    var nodes:i64 = get(row_index);
+    if nodes < 0 {
+        // Each checked access brings a diagnostic path. Reserve these
+        // expansions for repeated sites or callers small enough to fit
+        // one summary. Truncated validation cannot prove a small caller.
+        if get(C_LOOP_DEPTH) == 0 && get(C_REGION_CONDITION) == 0 {
+            let metrics:i64 = ir_metrics(get(C_ACTIVE_FN));
+            if get(metrics+8) != 0 || get(metrics) > inline_capacity() { return 0; }
+        }
+        nodes = -nodes;
+    }
+    if nodes < 1 || nodes>inline_capacity() || get(row_index+1) != get(base+1) { return 0; }
+    if level+get(base+1) > 64 || level+get(base+1)+nodes > (K_SAVED_RESULT-K_FRAME_TEMP_BASE)/8 { return 0; }
     return row_index;
+}
+
+// A lane fact contains [destination byte, first input byte, width]. Its
+// other bits are proved zero. Merges must be adjacent in BOTH spaces, so
+// addition has no carries, and no byte can be reordered or reused.
+fn ordered_lanes(q:IRInst)->i64 {
+    if q.left <= 0 || q.right <= 0 { return 0; }
+    var a:i64 = get(inline_map(q.left));
+    var b:i64 = get(inline_map(q.right));
+    if q.op == IR_MUL || q.op == IR_SHL {
+        var operand:i64 = q.right;
+        if q.op == IR_MUL && a == 0 { operand = q.left; a = b; }
+        let factor:IRInst = ir_node(operand);
+        if factor.op != IR_CONST || a == 0 { return 0; }
+        var shift:i64 = factor.data & 63;
+        if q.op == IR_MUL {
+            shift = 0;
+            while shift < 64 && (1 << shift) != factor.data { shift = shift+8; }
+        }
+        if (shift & 7) != 0 || (a >> 16)+(a & 255)+(shift >> 3) > 8 { return 0; }
+        return a+(shift << 13);
+    }
+    if (q.op != IR_ADD && q.op != IR_OR && q.op != IR_XOR) || a == 0 || b == 0 { return 0; }
+    if a > b { let old:i64 = a; a = b; b = old; }
+    let size:i64 = a & 255;
+    if (a >> 16)+size != (b >> 16) || ((a >> 8) & 255)+size != ((b >> 8) & 255) { return 0; }
+    return a+(b & 255);
+}
+fn ordered_offset(id:i64,home:i64,offset:i64)->bool {
+    var index:i64 = id;
+    var delta:i64 = offset;
+    while index > 0 {
+        let q:IRInst = ir_node(index);
+        if q.op == IR_READ { return q.data == home && delta == 0; }
+        if q.op != IR_ADD || q.right <= 0 { return false; }
+        let k:IRInst = ir_node(q.right);
+        if k.op != IR_CONST { return false; }
+        delta = delta-k.data;
+        index = q.left;
+    }
+    return false;
+}
+
+// A complete little-endian assembly on one immutable descriptor can be a
+// single unaligned native load. Only the successful path is shortened.
+// The first unsigned check excludes negative indices. A byte length fits
+// signed i64, so adding at most seven to a valid index cannot wrap u64.
+// On a short suffix replay the original tests in order with their sites.
+fn ordered_load_plan(root:i64,count:i64)->i64 {
+    if count >= N_INLINE_VALUES || root <= 0 { return 0; }
+    let op:i64 = ir_node(root).op;
+    if op != IR_ADD && op != IR_OR && op != IR_XOR { return 0; }
+    var first:i64 = 0;
+    var home:i64 = 0;
+    var start:i64 = 0;
+    var n:i64 = 0;
+    var i:i64 = 1;
+    while i <= count {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_ST { return 0; }
+        var fact:i64 = 0;
+        if q.op == IR_LD {
+            let base:IRInst = ir_node(q.left);
+            if base.op != IR_READ || n >= 8 { return 0; }
+            if n == 0 {
+                let index:IRInst = ir_node(q.right);
+                if index.op != IR_READ { return 0; }
+                home = base.data;
+                start = index.data;
+                first = i;
+            } else { if base.data != home || !ordered_offset(q.right,start,n) { return 0; } }
+            fact = (n << 8) | 1;
+            n = n+1;
+        } else { fact = ordered_lanes(q); }
+        _ = put(inline_map(i),fact);
+        i = i+1;
+    }
+    if (n != 2 && n != 4 && n != 8) || get(inline_map(root)) != n { return 0; }
+    return first | (n << 8);
+}
+fn ordered_home(ctx:InlineSite,k:i64)->i64 {
+    if ctx.key < 0 { return local_place(find_local(-ctx.key+2*k)); }
+    return temp_place(ctx.args+k);
+}
+fn ordered_load(ctx:InlineSite)->i64 {
+    let row:i64 = ctx.base;
+    let plan:i64 = get(row+3);
+    let first:i64 = (plan >> 8) & 255;
+    let n:i64 = plan >> 16;
+    let access:IRInst = inline_node(row,first);
+    let home:i64 = ordered_home(ctx,inline_node(row,access.left).data);
+    let start:i64 = ordered_home(ctx,inline_node(row,access.right).data);
+    _ = move_word(0,start,true);
+    _ = move_word(10,home,true);
+    _ = checked_index(10,0,access.data >> 8);
+    _ = move_word(1,0,false);
+    var ok:i64 = 0;
+    if n > 2 {
+        _ = x64_alu(0,1,n-1);
+        _ = x64_address(KEY_cmp,1,10,0,true);
+        ok = x64_branch(2);
+        _ = move_word(1,0,false);
+    }
+    var i:i64 = first+1;
+    while i <= -get(row) {
+        let q:IRInst = inline_node(row,i);
+        if q.op == IR_LD {
+            _ = x64_alu(0,1,1);
+            _ = checked_index(10,1,q.data >> 8);
+        }
+        i = i+1;
+    }
+    if ok != 0 { _ = x64_patch(ok,pc()); }
+    var load:i64 = KEY_ld;
+    if n == 2 { load = KEY_ld16; }
+    if n == 4 { load = KEY_ld32; }
+    _ = x64_address(KEY_ld,10,10,K_VIEW_DATA,true);
+    _ = x64_scaled(load,0,10,0,0,0,0);
+    return pc();
+}
+
+// Prove that each checked byte is the next little-endian lane of
+// one captured integer. Keep the mask requirement even for high lanes.
+fn stored_lane(id:i64,bit:i64)->i64 {
+    if id <= 0 { return 0; }
+    let value:IRInst = ir_node(id);
+    if value.op != IR_AND || value.ty != IR_I64 { return 0; }
+    var mask:i64 = value.right;
+    var word:i64 = value.left;
+    if ir_node(mask).op != IR_CONST { word = value.right; mask = value.left; }
+    if ir_node(mask).op != IR_CONST || ir_node(mask).data != 255 { return 0; }
+    let q:IRInst = ir_node(word);
+    if bit != 0 {
+        if q.ty != IR_I64 || (q.op != IR_SHR && q.op != IR_SAR) || q.right <= 0 { return 0; }
+        let amount:IRInst = ir_node(q.right);
+        if amount.op != IR_CONST || amount.data != bit { return 0; }
+        word = q.left;
+    }
+    let arg:IRInst = ir_node(word);
+    if arg.op != IR_READ || arg.ty != IR_I64 { return 0; }
+    return word;
+}
+
+// Only a unit-returning, straight-line summary of stores is eligible.
+// On a short suffix, keep byte writes and diagnostics in original order.
+fn ordered_store()->bool {
+    let count:i64 = get(C_IR_COUNT);
+    var first:i64 = 0;
+    var base:i64 = 0;
+    var index:i64 = 0;
+    var word:i64 = 0;
+    var n:i64 = 0;
+    var i:i64 = 1;
+    while i <= count {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_ST {
+            if q.ty != K_MUT_BYTES || n >= 8 || q.left <= 0 || q.right <= 0 { return false; }
+            let view:IRInst = ir_node(q.left);
+            if view.op != IR_READ { return false; }
+            let lane:i64 = stored_lane(q.data,n*8);
+            if lane == 0 { return false; }
+            if n == 0 {
+                let start:IRInst = ir_node(q.right);
+                if start.op != IR_READ || start.ty != IR_I64 { return false; }
+                first = i;
+                base = view.data;
+                index = start.data;
+                word = ir_node(lane).data;
+            } else {
+                if view.data != base || ir_node(lane).data != word ||
+                   !ordered_offset(q.right,index,n) { return false; }
+            }
+            n = n+1;
+        } else {
+            if q.op != IR_READ && q.op != IR_CONST && q.op != IR_ADD && q.op != IR_AND &&
+               q.op != IR_SHR && q.op != IR_SAR { return false; }
+        }
+        i = i+1;
+    }
+    if n != 2 && n != 4 && n != 8 { return false; }
+    _ = move_word(10,inline_home(base),true);
+    _ = move_word(8,inline_home(index),true);
+    _ = move_word(0,inline_home(word),true);
+    _ = checked_index(10,8,ir_info(first).site);
+    _ = x64_address(KEY_ld,9,10,K_VIEW_DATA,true);
+    _ = x64_displaced(KEY_ld,2,10,0,0);
+    _ = integer_rr(IR_SUB,2,8);
+    _ = x64_alu(7,2,n);
+    let tail:i64 = x64_branch(2);
+    var kind:i64 = KEY_st;
+    if n == 2 { kind = KEY_st16; }
+    if n == 4 { kind = KEY_st32; }
+    _ = x64_scaled(kind,0,9,8,0,0,0);
+    let done:i64 = x64_branch(-1);
+    _ = x64_patch(tail,pc());
+    i = first;
+    while i <= count {
+        if ir_node(i).op == IR_ST {
+            if i != first {
+                _ = x64_alu(0,8,1);
+                _ = checked_index(10,8,ir_info(i).site);
+                _ = x64_shift(0,5,8);
+            }
+            _ = x64_scaled(KEY_st8,0,9,8,0,0,0);
+        }
+        i = i+1;
+    }
+    _ = x64_patch(done,pc());
+    return true;
+}
+
+// Emit every access exactly once in IR order, including discarded reads.
+// After a load its captured value stays valid across subsequent stores.
+fn ordered_emit(root:i64,temp:i64)->i64 {
+    if root == 0 && get(C_SYSTEM_TARGET) == 0 && get(C_UNSAFE) == 0 && ordered_store() { return pc(); }
+    var i:i64 = 1;
+    while i <= get(C_IR_COUNT) {
+        let q:IRInst = ir_node(i);
+        if q.op == IR_LD || q.op == IR_ST {
+            let site:i64 = ir_info(i).site;
+            let base:IRInst = ir_node(q.left);
+            if base.op != IR_READ { return x64_byte(-1); }
+            _ = inline_value(q.right,temp);
+            if q.op == IR_LD {
+                _ = move_word(10,inline_home(base.data),true);
+                _ = checked_index(10,0,site);
+                _ = x64_address(KEY_ld,10,10,K_VIEW_DATA,true);
+                _ = x64_indexed(KEY_ld8,0,10,0,0);
+                if i == root && i == get(C_IR_COUNT) { return pc(); }
+                let slot:i64 = get(C_INLINE_TOP)-1;
+                if slot < temp { return x64_byte(-1); }
+                _ = put(C_INLINE_TOP,slot);
+                _ = put(ir_addr(i)+11,temp_place(slot));
+                _ = save_temp(slot);
+            } else {
+                _ = move_word(8,0,false);
+                _ = inline_value(q.data,temp);
+                _ = move_word(10,inline_home(base.data),true);
+                _ = checked_index(10,8,site);
+                _ = checked_byte(0,site);
+                _ = x64_address(KEY_ld,10,10,K_VIEW_DATA,true);
+                _ = x64_indexed(KEY_st8,0,10,8,0);
+            }
+        }
+        i = i+1;
+    }
+    if root == 0 { return pc(); }
+    return inline_value(root,temp);
 }

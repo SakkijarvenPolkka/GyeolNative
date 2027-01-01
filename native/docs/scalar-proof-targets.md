@@ -1,9 +1,29 @@
 # Targets for the scalar proof manifest
 
-For the original arithmetic profiles, the checker accepts the unversioned
-proof alone, the proof with its object, or
-both files with a manifest. A four-input export selects [v2](scalar-proof-v2.md)
-for the whole manifest. Other supported modules use [v1](scalar-proof-v1.md).
+The checker accepts the unversioned proof alone, the proof with its object, or
+both files with a manifest. Select the first matching rule for the whole
+module. Check the signature and reference of every export.
+[Portable plans](scalar-portable.md) have a separate format and do not
+select a native manifest version.
+
+1. Use [v8](scalar-proof-v8.md) if any export has more than six parameters.
+2. Use [v7](scalar-proof-v7.md) for a signature that mixes two or more
+   of i64, f32 and f64 across its parameters and result. A single f32
+   argument with an i64 result qualifies.
+3. Use [v6](scalar-proof-v6.md) for a direct f32 or f64 signature, even
+   for an identity, or a reference using `fma`, `sin`, `cos`, `exp` or `log`
+   in either precision.
+4. Use [v5](scalar-proof-v5.md) for a floating arithmetic reference on
+   i64 words. SSE instructions in the body alone do not select v5.
+5. Use [v4](scalar-proof-v4.md) for five or six inputs, a reference shift,
+   more than 32 terms or more than 12 nested reference operations.
+6. Use [v3](scalar-proof-v3.md) for a bitvector export, a four-input
+   polynomial or more than 65,536 concrete evaluations.
+7. Use [v2](scalar-proof-v2.md) for a four-input export.
+8. Use [v1](scalar-proof-v1.md) for other supported modules.
+
+Use the raw report for piecewise arithmetic or extended resource fields. The independent verifier checks supplied physical measurements against the decoded bytes. [Image replay](scalar-image.md) requires matching trusted build inputs.
+
 Run `gyeol-verify capabilities --json` to inspect the input limits and formats.
 The proof and manifest identify a supported profile using the fields below.
 
@@ -98,10 +118,10 @@ Proof-only replay keeps `objectCompared=false`.
 
 ## Compatibility rules
 
-- Preserve the original proof bytes, full object, required integer manifest version, field sets, ordered exports and both file hashes. A manifest has version 2 exactly when an exported function has four inputs. Copy `symbol`, `linkSymbol`, `arithmetic`, `inputRanges` and `spec` exactly. The COFF proof retains its required `scope`. The companion never gains a `scope` or `target` field.
+- Preserve the original proof bytes, full object, required integer manifest version, field sets, ordered exports and both file hashes. Choose the manifest version from all exports as described above. Copy `symbol`, `linkSymbol`, `arithmetic`, `inputRanges` and `spec` exactly. The COFF proof retains its required `scope`. The companion never gains a `scope` or `target` field.
 - Both fields in the table must match. A recognized spelling cannot repair a mixed pair. Neither a filename nor a successful program build determines the proof profile. The profile describes declared artifacts only. Compare the formulas and ranges to a trusted specification.
-- Keep the native interface `gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]]`. Pass relative paths from the directory containing the files. A successful replay exits 0. Rejected evidence exits 1. Unsupported profiles, budgets and usage exit 2. The native checker has no `--target` option.
-- The helper limits each JSON file to 4 MiB. The native checker accepts up to 4 MiB for the report and 16 MiB for the companion. For interoperability stay within the smaller limits. The object limit is 32 MiB. `objectBytes` counts the whole object. An export's `proof.bytes` and `proof.instructions` are descriptive static values for its arithmetic body. Standalone replay checks the byte count and each supplied measurement, including instructions when present. Misreported observations yield `resource_mismatch`. A legacy report may omit all measurements except bytes. Image mode requires the full measurement set and preserves its image diagnostics.
+- Keep the native interface `gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]] [--work N] [--max-bytes N]`. Pass relative paths from the directory containing the files. A successful replay exits 0. Rejected evidence exits 1. Unsupported profiles, budgets and usage exit 2. The native checker has no `--target` option. The [work allowance](scalar-proof-v4.md#replay-allowance) is local to this invocation and applies to every manifest version.
+- The default limits in `machine.scalarChecks.readLimits` are 4 MiB per report, 16 MiB per companion and 32 MiB per object. Pass `--max-bytes N` to the checker or projection helper to set a local byte ceiling per artifact. The checker validates lengths after the runtime loads each file. This option does not limit operating-system memory allocations. Concrete exports share the exact remaining operation count. Symbolic replay reserves whole units. Export count has no separate ceiling. `objectBytes` counts the whole object. An export's `proof.bytes` and `proof.instructions` are descriptive static values for its arithmetic body.
 - A future flat-image profile needs its own explicit target, artifact identity and independently checkable arithmetic evidence. Do not use either hosted ABI for that purpose. No additional wire version is assigned here.
 
 ## Require a particular target

@@ -17,7 +17,7 @@ def instrument(tree):
     # turn an argument-mapping test into a different rejection.
     for file, func, params, args, parity in [
         ('coff', 'coff_adapter', 'id:i64', 'id', 0),
-        ('coff_check', 'coff_args', 'at:i64,id:i64', 'at,id', 1),
+        ('coff_check', 'coff_args', 'at:i64,id:i64,frame:i64', 'at,id,frame', 1),
     ]:
         path = tree/'src'/(file+'.gy')
         signature = f'fn {func}({params})->i64 {{'

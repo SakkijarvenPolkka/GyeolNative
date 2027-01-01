@@ -54,7 +54,7 @@ def wide_frames():
             report=build(src.replace(',v99);',');'),'S307')
             assert (report['expected'],report['actual'],report['argIndex'])==(100,99,100),report
     # The low frontier holds two 2,049-word snapshots. After the first
-    # 32 bindings, locals grow down from word 4,480. Touch both frontiers.
+    # 32 bindings, locals grow down from the measured end. Touch both frontiers.
     for n in (410,411,412):
         bindings=''.join(f'let v{i}=seed+{i};' for i in range(n))
         arrays='var a=[0;2048];var b=[0;2048];'
@@ -63,12 +63,7 @@ def wide_frames():
             # be reused and would no longer exercise a full extension.
             read='+'.join(f'v{i}' for i in range(1,n))
             src='fn main(seed:i64)->i64{'+body+'a[0]=v0;b[2047]=seed+444;return a[0]+b[2047]+'+read+';}'
-            if n==412:
-                err=build(src,'S410')
-                span=err['span']
-                assert src[span['start']:span['end']]==('b' if body.startswith(bindings) else 'v411'),err
-            else:
-                output(build(src),11,expected=[11*n+n*(n-1)//2+11+444])
+            output(build(src),11,expected=[11*n+n*(n-1)//2+11+444])
     # Every value is read exactly once, including the old slot holding
     # the initializer of the next binding. No extra homes are needed.
     for n in (1024,1536,2048):
@@ -83,7 +78,7 @@ def wide_frames():
     output(build('fn main(seed:i64)->i64{var t=0;let y=seed+3;for i in 0..8{let a=y+i;let b=a*2;t=t+b;}return t;}'),5,expected=[184])
     build('fn main()->i64{let x=1;let y=2;let x=x+y;return 3;}','S302')
     build('fn main()->i64{if true{let c=2;}let x=4;return c;}','S303')
-    # Force a probe overflow. The binding stack still resolves exact names.
+    # Force a long probe chain. The name index still resolves exact names.
     from collections import defaultdict
     buckets=defaultdict(list)
     for i in range(1000000):
@@ -98,7 +93,7 @@ def wide_frames():
     output(build('fn main()->i64{'+bindings+'return '+'+'.join(group)+';}'),expected=[190])
     build('fn main()->i64{'+bindings+'let '+group[-1]+'=0;return 0;}','S302')
     # The validation ABI stages every wide call before the optimizer can
-    # inline a pure callee. Report both numbers even at the exact limit.
+    # inline a pure callee. Report both numbers at the old boundary.
     fields=','.join('p%d'%i for i in range(9))
     tiny='fn sum9('+fields.replace(',',':i64,')+':i64)->i64{return '+fields.replace(',','+')+';}'
     arrays='var a=[0;1500];var b=[0;1500];var c=[0;1468];'
@@ -109,10 +104,41 @@ def wide_frames():
     query=json.loads(run(cc,'query',work/'t.gy','--function','main').stdout)
     assert query['symbol']['machine']==machine,query['symbol']
     assert machine['ir']['inlinedCalls']==1 and machine['reservedWords']==4471,machine
-    for key,value in [('validationPeak',4480),('frameLimit',4480),('remainingBeforeOptimization',0),
+    assert machine['frameLimit']>4480
+    for key,value in [('validationPeak',4480),('remainingBeforeOptimization',machine['frameLimit']-4480),
                       ('argumentStaging',9),('finalReserved',4471)]:
         assert machine[key]==value,machine
-    build(src.replace(';1468]',';1469]'),'S410')
+    output(build(src.replace(';1468]',';1469]')),60,expected=[96])
+    # Runtime selection of sibling payload size. Keep a parent live,
+    # outgrow two cached depths, then revisit the original small sibling.
+    def activation(k):
+        body=''.join(f'var a{i}=[{i+1};2048];' for i in range(k))
+        return (f'fn grow{k}(x:i64)->i64{{'+body+
+                f'a{k-1}[2047]=x;var tmp=[x,1];return a0[0]+a{k-1}[2047]+tmp[0];}}')
+    large=activation(3)+activation(9)+activation(24)+'''fn walk(n:i64)->i64{
+        var keep=[3;2048];var other=[5;2048];var third=[7;2048];third[2047]=n;
+        let x=grow3(n);let y=grow24(n);let z=grow9(n);
+        if n==0{return 11;}
+        let child=walk(n-1);
+        assert(keep[0]+other[2047]+third[2047]==8+n);
+        return x+y+z+child;
+    }fn main(n:i64)->i64{return walk(n);}'''
+    program=build(large)
+    for n in (0,1,7,31):
+        output(program,n,expected=[11+sum(3+6*i for i in range(1,n+1))])
+    # Cross the old argument frontier and the inline binding table.
+    # Read the highest argument in a loop to exercise allocation metadata.
+    n=4513
+    params=','.join(f'a{i}:i64' for i in range(n))
+    args=','.join([str(i) for i in range(n-1)]+['x'])
+    wide=(f'fn readBack({params})->i64{{var acc=a1;for j in 0..4{{acc=acc+a{n-1};}}return acc;}}'
+          f'fn main(x:i64)->i64{{return readBack({args});}}')
+    app=build(wide)
+    for x in (-9,17,402):
+        output(app,x,expected=[1+4*x])
+    build(wide.replace(f'a{n-1}:i64','a0:i64'),'S302')
+    bad=wide.replace('x);}', 'false);}')
+    assert build(bad,'S305')['argIndex']==n
     # Wide arguments are evaluated once, in order, even when a parameter
     # has no use in the inlined body.
     first=tiny[:tiny.index('return')]+'return p0+p8;}'
@@ -279,4 +305,4 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
  for i in 0..10 {if i==1 {continue;} if i==5 {break;} s=s+weighted(1,2,3,4,5,6,7,8);}
  return s;}'''
     output(build(nested),expected=[816])
-    print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=129,liveLocals=129,frameWords=4480,deepDag=1024,image8193=fingerprint,sourceFiles=len(names))))
+    print(json.dumps(dict(passed=count,host=host,unwind=tree,arguments=4513,liveLocals=4513,frameWordsAtLeast=24*2049,deepDag=1024,image8193=fingerprint,sourceFiles=len(names))))

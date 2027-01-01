@@ -18,7 +18,6 @@ from variants import cc, host, invoke, root, suffix
 
 
 TARGETS = ('linux-x64', 'windows-x64', 'bare-x64')
-LIMIT = 1 << 16
 BIAS = (1 << 53) + 101
 BOUNDS = ((-2, 1), (3, 5), (-5, -4), (0, 4))
 
@@ -31,8 +30,8 @@ def oracle(values):
 
 def forms(order, alternate):
     """Physical slot i now represents the original variable order[i]."""
-    names = 'abcd'[:len(order)]
-    terms = ['a*a+2*a' if alternate else 'a*(a+2)']
+    names = [f'a{i}' for i in range(len(order))]
+    terms = ['a0*a0+2*a0' if alternate else 'a0*(a0+2)']
     x = f'x{order.index(0)}'
     ref = f'mul({x},add({x},2))' if alternate else f'add(mul({x},{x}),mul(2,{x}))'
     for i, name in enumerate(names[1:], 1):
@@ -41,7 +40,7 @@ def forms(order, alternate):
     terms.append(str(BIAS))
     if alternate:
         terms.reverse()
-    return ''.join(names[i] for i in order), f'add({ref},{BIAS})', '+'.join(terms)
+    return [names[i] for i in order], f'add({ref},{BIAS})', '+'.join(terms)
 
 
 def unit(args, bounds, ref, body, poly=False, reverse=False):
@@ -85,6 +84,10 @@ class Gate:
         self.recheck = work / ('gyeol-recheck' + suffix)
         for checker, source in [(self.verify, 'verify_scalar.gy'), (self.recheck, 'recheck_scalar.gy')]:
             self.call(compiler, 'build', root/source, '-o', checker)
+        self.proof_caps = exact(invoke([self.verify, 'capabilities', '--json'], work).stdout)
+        self.io_caps = exact(invoke([self.recheck, 'capabilities', '--json'], work).stdout)
+        assert self.io_caps['statementVersion'] == 1 and self.io_caps['maxInputs'] == 'statement'
+        assert self.proof_caps['caseLimitRole'] == 'autoThreshold'
 
     def call(self, program, *args, status=0, reason=None):
         p = invoke([program, *args], self.work, status)
@@ -110,10 +113,11 @@ class Gate:
         for key, value in details.items():
             assert error['contractFailure'][key] == value, (target, src, error)
 
-    def io(self, declaration, rows, status=0, reason=None):
+    def io(self, declaration, rows, status=0, reason=None, work=None):
         file = self.put('statement.json', declaration)
         (self.work/'rows.jsonl').write_bytes(rows)
-        return self.call(self.recheck, file, 'rows.jsonl', status=status, reason=reason)
+        options = [] if work is None else ['--work', str(work)]
+        return self.call(self.recheck, file, 'rows.jsonl', *options, status=status, reason=reason)
 
     def observations(self, source, ref, bounds, order, code, poly):
         stem = 'poly' if poly else 'full'
@@ -152,46 +156,64 @@ class Gate:
         listed = dict(common, coverage='listed', inputs=[row[:-1] for row in reversed(expected)])
         reverse = b'\n'.join(reversed(raw.splitlines())) + b'\n'
         for claim, data in [(full, raw), (listed, reverse)]:
-            if len(order) == 4:
-                self.io(claim, data, 1, 'invalid_statement')
-            else:
-                verdict = self.io(claim, data)
-                assert verdict == dict(ok=True, scope='scalar-io', symbol='metric',
-                                       coverage=claim['coverage'], arity=len(order), cases=count)
-        # Isolate the input limit from the formula vocabulary. The projection
-        # uses only x0, even when the row has four input columns.
+            verdict = self.io(claim, data)
+            assert verdict == dict(ok=True, scope='scalar-io', symbol='metric',
+                                   coverage=claim['coverage'], arity=len(order), cases=count)
+        # A projection still consumes the entire input tuple. Drop its last
+        # argument in one row to distinguish shape validation from evaluation.
         if len(order) >= 3:
             for claim, points in [(full, expected), (listed, reversed(expected))]:
                 identity = dict(claim, result='x0')
-                rows = b''.join(json.dumps([*p[:-1], p[0]]).encode('ascii') + b'\n' for p in points)
-                if len(order) == 4:
-                    self.io(identity, rows, 1, 'invalid_statement')
-                    self.counts['fourInputProjectionRefused'] += 1
-                else:
-                    reply = self.io(identity, rows)
-                    assert reply['arity'] == 3 and reply['cases'] == count, reply
-                    self.counts['threeInputProjectionAccepted'] += 1
-        if len(order) <= 3:
-            self.io(dict(full, coverage='polynomial'), raw, 2, 'unsupported_profile')
-            # List a strictly smaller subset, in reverse order. Its final
-            # counterexample uses the subset's index, not the grid's.
-            selected = expected[::-2]
-            lines = raw.splitlines()[::-2]
-            assert 1 < len(selected) < count
-            subset = dict(listed, cases=len(selected), inputs=[row[:-1] for row in selected])
-            verdict = self.io(subset, b'\n'.join(lines))
-            assert verdict == dict(ok=True, scope='scalar-io', symbol='metric',
-                                   coverage='listed', arity=len(order), cases=len(selected))
-            for claim, records, last in [(full, raw.splitlines(), expected[-1]), (subset, lines, selected[-1])]:
-                *inputs, result = last
-                broken = records[:-1] + [json.dumps([*inputs, result+1]).encode('ascii')]
-                bad = self.io(claim, b'\n'.join(broken), 1, 'spec_mismatch')
-                assert (bad['recordIndex'], bad['inputs'], bad['expected'], bad['actual']) == (
-                    claim['cases']-1, inputs, result, result+1), bad
-            self.counts['listedSubsetPairs'] += 1
+                records = [[*p[:-1], p[0]] for p in points]
+                rows = b''.join(json.dumps(p).encode('ascii') + b'\n' for p in records)
+                reply = self.io(identity, rows)
+                assert reply['arity'] == len(order) and reply['cases'] == count, reply
+                self.counts['projectionsAccepted'] += 1
+                first = records[0]
+                truncated = json.dumps([*first[:-2], first[-1]]).encode('ascii')
+                bad = self.io(identity, truncated + rows[rows.index(b'\n'):], 1, 'invalid_record')
+                assert bad['recordIndex'] == 0, bad
+                self.counts['truncatedRowsRefused'] += 1
+            # Reject dimensions that disagree inside the statement itself.
+            inconsistent = [*listed['inputs'][:-1], listed['inputs'][-1][:-1]]
+            self.io(dict(listed, inputs=inconsistent, result='x0'), reverse, 1, 'invalid_statement')
+        self.io(dict(full, coverage='polynomial'), raw, 2, 'unsupported_profile')
+        # List a strictly smaller subset, in reverse order. Its final
+        # counterexample uses the subset's index, not the grid's.
+        selected = expected[::-2]
+        lines = raw.splitlines()[::-2]
+        assert 1 < len(selected) < count
+        subset = dict(listed, cases=len(selected), inputs=[row[:-1] for row in selected])
+        verdict = self.io(subset, b'\n'.join(lines))
+        assert verdict == dict(ok=True, scope='scalar-io', symbol='metric',
+                               coverage='listed', arity=len(order), cases=len(selected))
+        for claim, records, last in [(full, raw.splitlines(), expected[-1]), (subset, lines, selected[-1])]:
+            *inputs, result = last
+            broken = records[:-1] + [json.dumps([*inputs, result+1]).encode('ascii')]
+            bad = self.io(claim, b'\n'.join(broken), 1, 'spec_mismatch')
+            assert (bad['recordIndex'], bad['inputs'], bad['expected'], bad['actual']) == (
+                claim['cases']-1, inputs, result, result+1), bad
+        self.counts['listedSubsetPairs'] += 1
 
-    def evidence(self, target, source, bounds, ref, grid):
-        stem = target + ('-poly' if grid else '-full')
+    def companion(self, file, obj, report, verdict, version):
+        # Construct the expected companion independently of the adapter.
+        # A neighboring wire version must be refused even with exact digests.
+        assert version in self.proof_caps['manifestVersions']
+        fields = ('symbol', 'linkSymbol', 'arithmetic', 'inputRanges', 'spec')
+        manifest = dict(schema='gyeol.scalar-proof', version=version,
+                        exports=[{k: item[k] for k in fields} for item in report['exports']])
+        for source, keys in [(report, ('format', 'abi', 'objectBytes')),
+                             (verdict, ('proofSha256', 'objectSha256'))]:
+            manifest.update((key, source[key]) for key in keys)
+        args = [self.verify, file, '--object', obj, '--manifest']
+        ok = self.call(*args, self.put('claim.json', manifest))
+        assert ok['manifestCompared'] and ok['exports'] == verdict['exports'], ok
+        manifest['version'] += 1 if version == 1 else -1
+        self.call(*args, self.put('stale.json', manifest), status=2, reason='unsupported_version')
+        self.counts['companionPairs'] += 1
+
+    def evidence(self, target, source, bounds, ref, grid, version=None):
+        stem = target + ('-poly-' if grid else '-full-') + str(self.counts['accepted'])
         filename = stem + '.gy'
         (self.work/filename).write_text(source, encoding='ascii')
         self.call(self.cc, 'check', '--export', filename, '--json', '--target', target)
@@ -235,13 +257,15 @@ class Gate:
             assert verdict['proofSha256'] == sha256((self.work/file).read_bytes()).hexdigest(), verdict
             assert verdict['exports'] == [expected_export], verdict
             self.counts['objectPairs'] += 1
+            if version is not None:
+                self.companion(file, obj, report, verdict, version)
         # No proof format is a row statement, even with a readable rows file.
         self.call(self.recheck, file, self.put('sample.jsonl', [0, 0]), status=2, reason='unsupported_version')
         return code, report, obj
 
     def variant(self, order, alternate, reverse_ranges):
         n = len(order)
-        bounds = [BOUNDS[i] for i in order]
+        bounds = [BOUNDS[i] if i < len(BOUNDS) else (i, i+1) for i in order]
         args, ref, body = forms(order, alternate)
         original_code = {}
         # Vary the slowest slot. The first full slab of tuples still agrees.
@@ -253,9 +277,6 @@ class Gate:
             source = unit(args, bounds, ref, body, poly, reverse_ranges)
             grid = [3 if axis == 0 else 2 for axis in order] if poly else None
             for target in TARGETS:
-                if poly and n == 4:
-                    self.reject(target, source, 'S357')
-                    continue
                 code, report, obj = self.evidence(target, source, bounds, ref, grid)
                 if not poly:
                     original_code[target] = code
@@ -274,49 +295,106 @@ class Gate:
                 bad = self.call(self.verify, self.put('wrong.json', report), '--object', obj,
                                 status=1, reason='spec_mismatch')
                 assert (bad['inputs'], bad['expected'], bad['actual']) == (inputs, expected+1, expected), bad
-                if n == 4:
+                # Restoring the arithmetic alone cannot convert a sweep
+                # into a grid. The original declaration binds the method.
+                if n >= 4:
                     claim['arithmetic'] = 'polynomial'
                     widths = [3 if axis == 0 else 2 for axis in order]
                     claim['spec'].update(result=ref, grid=widths, cases=prod(widths))
-                    self.call(self.verify, self.put('poly4.json', report), '--object', obj,
-                              status=2, reason='unsupported_profile')
+                    if not poly:
+                        self.call(self.verify, self.put('retagged.json', report), '--object', obj,
+                                  status=1, reason='binding_mismatch')
+                    widths[-1] += 1
+                    self.call(self.verify, self.put('wrong-grid.json', report), '--object', obj,
+                              status=1, reason='evidence_mismatch')
+
+    def versions(self, target):
+        # Exercise each integer signature transition and each floating ABI
+        # profile with the same short nonempty schedule.
+        for n, poly, version in [(3, False, 1), (4, False, 2), (4, True, 3),
+                                 (5, True, 4), (7, True, 8)]:
+            args = [f'a{i}' for i in range(n)]
+            ref = f'x{n-1}'
+            bounds = [(0, 1)] * n
+            grid = [1] * (n-1) + [2] if poly else None
+            source = unit(args, bounds, ref, args[-1], poly, reverse=True)
+            self.evidence(target, source, bounds, ref, grid, version)
+            self.reject(target, unit(args, bounds, f'x{n}', args[-1], poly), 'S357')
+        if target == 'bare-x64':
+            return
+        bounds = [(0, 1)]
+        for arg, result, body, ref, version in [
+                ('i64', 'i64', 'f64_bits(f64_from_bits(a)+f64_from_bits(a))', 'f64add(x0,x0)', 5),
+                ('f32', 'f32', 'a', 'x0', 6),
+                ('f64', 'i64', 'f64_bits(a)', 'x0', 7)]:
+            source = (f'@spec {{ range0:0 1 proof:exhaustive result:{ref} }}\n'
+                      f'fn metric(a:{arg})->{result} {{ return {body}; }}\n')
+            self.evidence(target, source, bounds, ref, None, version)
 
     def boundaries(self):
         hi = (1 << 63) - 1
         lo = -(1 << 63)
-        # A nonzero origin also exposes rounding through floating-point JSON.
-        bounds = [(hi-LIMIT+1, hi)]
-        unit_ok = unit('a', bounds, 'x0', 'a')
-        too_many = [(hi-LIMIT, hi)]
+        # An identity costs two operations per tuple, so an explicit
+        # two-unit quota admits workUnitSize rows.
+        limit = self.proof_caps['workUnitSize']
+        bounds = [(hi-limit+1, hi)]
+        wider = [(hi-limit, hi)]
+
+        def sweep(domain, units):
+            return unit('a', domain, 'x0', 'a').replace('result:', f'work:{units} proof:exhaustive result:')
+
         for target in TARGETS:
-            # Identity on the full signed domain is provable with a two-point
-            # grid. Neither of the first two arguments participates.
+            self.versions(target)
+            # Full-width unused axes do not inflate a polynomial grid.
             whole = [(lo, hi)] * 3
             self.evidence(target, unit('abc', whole, 'x2', 'c', True), whole, 'x2', [1, 1, 2])
-            _, report, obj = self.evidence(target, unit_ok, bounds, 'x0', None)
+            # The v1/v3 wire transition is independent of local work policy.
+            legacy = 1 << 16
+            self.evidence(target, sweep(bounds, 2), bounds, 'x0', None,
+                          version=1 if limit <= legacy else 3)
+            _, report, obj = self.evidence(target, sweep(wider, 4), wider, 'x0', None,
+                                           version=1 if limit+1 <= legacy else 3)
             if target != 'bare-x64':
-                report['exports'][0]['inputRanges'][0]['min'] -= 1
-                report['exports'][0]['spec']['cases'] = LIMIT + 1
-                err = self.call(self.verify, self.put('wide.json', report), '--object',
-                                obj, status=2, reason='spec_budget')
-                assert (err['actual'], err['limit']) == (LIMIT+1, LIMIT)
-            self.reject(target, unit('a', too_many, 'x0', 'a'), 'S324',
-                        reason='spec_budget', actual=LIMIT+1, limit=LIMIT)
-            self.reject(target, unit('a', bounds, 'add(x0,1)', 'a+1'), 'S324',
-                        reason='spec_domain', inputs=[hi])
+                # Replay the valid larger object with a smaller local quota.
+                err = self.call(self.verify, self.put('wider.json', report), '--object', obj,
+                                '--work', '2', status=2, reason='spec_budget')
+                assert (err['actual'], err['limit']) == (limit+1, limit)
+                # The former oversized-range mutant now fits. It must still
+                # fail the declaration checksum when the bounds are changed.
+                report['exports'][0]['inputRanges'][0]['min'] += 1
+                report['exports'][0]['spec']['cases'] -= 1
+                self.call(self.verify, self.put('resized.json', report), '--object', obj,
+                          status=1, reason='binding_mismatch')
+            self.reject(target, sweep(wider, 2), 'S324',
+                        reason='spec_budget', actual=limit+1, limit=limit)
+            threshold = self.proof_caps['caseLimit']
+            automatic = [(hi-threshold, hi)]
+            self.evidence(target, unit('a', automatic, 'x0', 'a'), automatic, 'x0', [2])
+            overflow = unit('a', bounds, 'add(x0,1)', 'a+1').replace('result:', 'proof:exhaustive result:')
+            self.reject(target, overflow, 'S324', reason='spec_domain', inputs=[hi])
             self.reject(target, unit('a', [(lo, lo+1)], 'sub(x0,1)', 'a-1', True), 'S324',
                         reason='spec_path')
             self.reject(target, unit('', [(0, 1)], 'x0', '0'), 'S320')
-            self.reject(target, unit('abcde', BOUNDS, 'x0', 'a'), 'S350')
+            self.reject(target, unit('abcde', BOUNDS, 'x0', 'a'), 'S353')
+            wrong_type = unit('abcde', [*BOUNDS, (0, 1)], 'x0', 'a').replace('e:i64', 'e:bool')
+            self.reject(target, wrong_type, 'S350')
+
+        # A scalar-io identity charges one input, one term and one result.
+        # Keep a nonzero origin to expose rounding through floating-point JSON.
+        limit = self.io_caps['workUnitSize']
+        bounds = [(hi-limit+1, hi)]
         claim = dict(schema='gyeol.scalar-io', version=1, symbol='metric', coverage='exhaustive',
-                     inputRanges=ranges(bounds), cases=LIMIT, result='x0')
+                     inputRanges=ranges(bounds), cases=limit, result='x0')
         rows = ''.join(f'[{x},{x}]\n' for x in range(bounds[0][0], hi+1)).encode('ascii')
-        assert self.io(claim, rows)['cases'] == LIMIT
+        self.io(dict(claim, inputRanges=[]), rows, 1, 'invalid_statement')
+        self.io(dict(claim, version=2), rows, 2, 'unsupported_version')
+        assert self.io(claim, rows, work=3)['cases'] == limit
         self.call(self.verify, 'statement.json', status=2, reason='unsupported_version')
-        extra = f'[{hi-LIMIT},{hi-LIMIT}]\n'.encode('ascii')
-        wide = dict(claim, inputRanges=ranges(too_many), cases=LIMIT+1)
-        err = self.io(wide, extra+rows, 2, 'spec_budget')
-        assert (err['actual'], err['limit']) == (LIMIT+1, LIMIT)
+        extra = f'[{hi-limit},{hi-limit}]\n'.encode('ascii')
+        wide = dict(claim, inputRanges=ranges([(hi-limit, hi)]), cases=limit+1)
+        assert self.io(wide, extra+rows)['cases'] == limit+1
+        err = self.io(wide, extra+rows, 2, 'spec_budget', work=3)
+        assert (err['actual'], err['limit']) == (limit+1, limit)
 
 
 def variations(n):
@@ -333,11 +411,15 @@ def variations(n):
 
 def test(compiler, base):
     gate = Gate(compiler, base)
-    for n in range(1, 5):
+    for n in range(1, len(BOUNDS)+1):
         for label, order, alternate, reverse_ranges in variations(n):
             gate.work = base / f'axes-{n}-{label}'
             gate.work.mkdir()
             gate.variant(order, alternate, reverse_ranges)
+    # Put the quadratic input in a stack slot and vary the final column.
+    gate.work = base / 'stack'
+    gate.work.mkdir()
+    gate.variant(tuple(reversed(range(7))), True, True)
     gate.work = base / 'edges'
     gate.work.mkdir()
     gate.boundaries()

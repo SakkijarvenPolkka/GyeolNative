@@ -1,8 +1,10 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-rc.1** · [Changes](docs/changes.md) · [0.2.0 RC1 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.1) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
+**0.2.0-rc.2** · [Changes](docs/changes.md) · [0.2.0 RC1 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.1) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
+
+**RC2 integrates the extended proof profiles, paged storage and streamed snapshots.** See [changes](docs/changes.md). Download links still point to RC1.
 
 **0.2.0 RC1 introduces No More Hardcoding.** Try the
 [arithmetic and resource checks](docs/changes.md#try-the-rc1-checks)
@@ -23,17 +25,27 @@ header length and update two fields. Use a [slice](examples/packet.gy) to
 lend the payload to a helper and the [endian module](stdlib/endian.gy) to
 decode unaligned samples.
 
-The compiler checks up to four integer inputs across
-65,536 exhaustive cases. Run `capabilities --json` on the compiler or
+The [extended scalar checker](docs/spec-extended.md) derives the input count
+from the function signature for [native leaves](docs/scalar-proof-v8.md) and
+[Portable plans and linked images](docs/scalar-portable.md). On Linux and Windows, choose i64, f32 or f64 independently for
+each input and the result. See the [mixed example](examples/scalar_mixed.gy).
+By default it checks each tuple in domains of up to 65,536
+combinations and selects a proof automatically for larger domains. Use
+[proof: auto](examples/spec_auto.gy) to try symbolic methods on small
+domains too. Run `capabilities --json` on the compiler or
 either independent tool to see its limits. The compiler supports
-standalone integer formulas for
+standalone formulas with an i64 interface for
 [bare-x64](docs/bare-scalar.md). You can also [compare observed results](docs/scalar-io.md)
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
 The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
 selects source, proof or observation checks and returns one JSON verdict.
-[Rebuild from Preview 44.1](docs/selfhost.md#preview-441-to-rc1).
-The [storage rules](docs/selfhost.md#source-and-image-storage) still allow
-128 KiB per ordinary function, 1 GiB of code and a 2 GiB linked address span.
+For the extended checks, [rebuild this tree](docs/spec-extended.md) with RC1.
+[Code and frame storage](docs/selfhost.md#source-and-image-storage) grows
+with each program. The linker checks nonnegative i64 offsets and emits position-independent distant references. ELF64 consumes the shared placement directly. PE and EFI retain their format-specific DWORD checks.
+Read external data with [read_bytes_at](docs/memory.md#binary-files-and-constant-tables)
+in hosted code or [EFI file services](docs/systems.md) before ExitBootServices.
+[Incremental builds](docs/incremental.md) replay large snapshots through
+checked windows.
 
 ## Choose a target
 
@@ -131,7 +143,7 @@ The [native dependency tests](tests/runtime_deps.py) check both formats.
 
 The distribution includes a [Gyeol bootstrap compiler](src/seed.gy) and assembles its own program runtimes from named instructions. The platform downloads include both executables and the sources needed for a native rebuild. The [previous release](docs/selfhost.md#release-transition-policy) can bootstrap this source tree.
 
-Ordinary functions can pass more than eight arguments and keep more than 32 locals alive. Arrays, extra bindings and wide calls share a checked 4,480-word extension per activation. Entry points and kernel ABIs retain their existing signatures.
+Ordinary functions can pass more than eight arguments and keep more than 32 locals alive. Arrays, extra bindings and wide calls share a checked extension sized from each function’s measured requirements. Entry points and kernel ABIs retain their existing signatures.
 
 ## Core source conventions
 
@@ -220,7 +232,17 @@ cc=./build/gyeol-linux-x64
 1. In a copy, change `return product + bias` to `return product - bias` and run `check` on that copy. The checker reports `S324 spec_mismatch` at the subtraction. For inputs `[0, 0, 1]` the reference returns 1 and the decoded code returns -1.
 2. Restore the addition. Change `max_bytes` to 10. The arithmetic is unchanged, but the emitted symbol occupies 11 bytes and the compiler rejects it.
 
-The signed argument ranges are inclusive. Scalar `@spec` and `@machine_contract` accept one to four i64 inputs. Exhaustive checks cover up to 65,536 tuples. The [grid delay](examples/pop_delay.gy) checks all 2,401 pairs of cells on a 7 × 7 board. A machine contract alone makes no arithmetic claim. The [polynomial profile](docs/kernel-abi.md#polynomial-scalar-proofs) proves larger domains for integer sums and products on up to three inputs. A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Clamp offset](examples/clamp_offset.gy) exercises signed extrema and a domain crossing 2³². `max_instructions` bounds the physical instruction count, including RET.
+Native scalar `@spec` and `@machine_contract` accept one or more i64 inputs with inclusive signed ranges. A machine contract alone makes no arithmetic claim. The [grid delay](examples/pop_delay.gy) checks all 2,401 pairs of cells on a 7 × 7 board. The [polynomial profile](docs/kernel-abi.md#polynomial-scalar-proofs) proves integer sums and products. [Automatic proofs](docs/kernel-abi.md#automatic-scalar-proofs) also cover signed selections, bit operations and shifts by a literal count. The compiler expands [input-dependent `for` and `while` loops and guarded direct recursion](examples/scalar_flow.gy) when it can bound the expansion over every declared input. Guarded mutual recursion works with [integer](examples/scalar_mutual.gy) and [floating-point](examples/scalar_real_cycle.gy) functions, including pure helpers. Every call to a contracted function must stay within its declared ranges.
+
+On Linux and Windows, use [direct f32 or f64 arguments](examples/scalar_direct.gy), [mixed signatures](examples/scalar_mixed.gy) or the [i64 bit-pattern interface](examples/scalar_float.gy). Floating-point ranges specify IEEE encodings. The checker compares result bits. An export with more than six arguments selects [v8](docs/scalar-proof-v8.md). Otherwise, an export that combines two or more types across its arguments and result selects [manifest v7](docs/scalar-proof-v7.md) for the module.
+
+In a native leaf, [explicit `fma`](examples/scalar_fused.gy) rounds once. Executing it requires FMA3 with AVX enabled by the operating system. [Elementary functions](examples/scalar_math.gy) support `sin`, `cos` and `exp` on [−2, 2] and natural `log` on [0.5, 2]. Verification checks the specified sequence of rounded operations. See the [v6 error bounds](docs/scalar-proof-v6.md) and [extended scalar profile](docs/spec-extended.md). For full-domain software math, [`proof: portable`](docs/scalar-portable.md) checks an operation plan. Native instruction bytes and machine budgets are outside that claim.
+
+For optional input data-flow checks, put `nmh: data` before `result`. See [policy and limitations](docs/scalar-portable.md#signatures-and-optional-source-policy).
+
+Use `proof: exhaustive` to require a complete sweep. Put `work: N` after the ranges and before the proof mode to assign a separate allowance to that function. Each unit covers 65,536 elementary operations. The bitvector proof first compares whole words and can split input ranges to check for reference overflow. If the decision diagram runs out of resources, a complete sweep can still finish a small domain within the allowance. An incomplete proof blocks publication.
+
+A Gyeol call outside a declared input range traps with `R008`. External callers are responsible for the domain. The generated debug header can check it. [Clamp offset](examples/clamp_offset.gy) exercises signed extrema and a domain crossing 2³². `max_instructions` bounds the physical instruction count, including RET.
 
 ## Use the same code in an application and a library
 
@@ -271,9 +293,16 @@ The checker independently replays the supported arithmetic method.
 proofs use the raw report without a v1 or v2 manifest.
 It reads the indicated bytes and physical symbols without executing the
 object. Omit `--object` for inline evidence only. Add `--manifest FILE`
-with an object to check a separately trusted manifest. Use
-[v2](docs/scalar-proof-v2.md) when any export has four inputs and
-[v1](docs/scalar-proof-v1.md) otherwise.
+with an object to check a separately trusted manifest. Use `--work N`
+to set the replay allowance independently of the compiler. Check for
+[v8](docs/scalar-proof-v8.md) and [v7](docs/scalar-proof-v7.md) first. Otherwise use
+[v6](docs/scalar-proof-v6.md) for the whole module if any export has a
+direct f32 or f64 signature or any reference uses a fused or elementary
+function. Otherwise use [v5](docs/scalar-proof-v5.md) for a floating
+arithmetic reference, then [v4](docs/scalar-proof-v4.md) if any export has five
+or six inputs, a shift in the formula, more than 32 terms or more than 12
+nested reference operations. Otherwise apply the
+[v3 selection rules](docs/scalar-proof-v3.md).
 Neither a digest nor a correct arithmetic result establishes provenance.
 The [extended resource profile](docs/leaf-resources.md) requires an
 object and checks only its listed fields. Other machine obligations and
@@ -284,9 +313,9 @@ and the separate [bare-x64 arithmetic report](docs/bare-scalar.md).
 ## Recheck a table of observed integers
 
 Run the [I/O checker](recheck_scalar.gy) with a trusted `gyeol.scalar-io` v1
-statement and a file of observed integers. This separate program works with
-one to three signed i64 inputs. Each line is a JSON array of inputs followed
-by the result. Use relative paths and fresh output names.
+statement and a file of observed integers. The statement sets the number
+of signed i64 inputs. Each line is a JSON array of inputs followed by the
+result. Use relative paths and fresh output names.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
@@ -299,8 +328,9 @@ cc=./build/gyeol-linux-x64
 The [example statement](examples/scalar_io.json) declares all 165 input pairs.
 Exhaustive ranges advance argument zero first. Listed coverage takes `inputs`
 in place of `inputRanges` and visits each distinct tuple in the stated order.
-A successful verdict covers only those rows. See [the two input formats](docs/scalar-io.md). Supply a `gyeol.scalar-proof` v1 or v2
-companion to `gyeol-verify` along with its proof and object. The
+A successful verdict covers only those rows. See [the two input formats](docs/scalar-io.md).
+For a hosted proof, `gyeol-verify` can check a [matching manifest](docs/scalar-proof-targets.md)
+along with the proof and object. The
 [paired example test](tests/scalar_io_interop.py) exercises both commands
 with the same integer formula when the tools archive is present.
 

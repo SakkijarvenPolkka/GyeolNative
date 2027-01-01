@@ -363,7 +363,7 @@ fn describe_name(token:i64,category:i64,first:i64)->i64 {
 // Only after a failed local lookup. A nonnegative home was assigned by
 // bind_local in this function's epoch. The slot can already hold a sibling,
 // so never dereference it or present the old name as a visible candidate.
-// A spelling alone, a retired home or a full probe supplies no evidence.
+// A spelling alone or a retired home supplies no evidence.
 fn unresolved_local(code:i64,token:i64)->i64 {
     let cell:i64 = local_name(token);
     if cell != 0 && get(cell+2) >= 0 { return syntax_help(code,token,671); }
@@ -374,7 +374,7 @@ fn member_help(token:i64,base:i64,first:i64)->i64 {
     _ = describe_name(token,3,first);
     var i:i64 = 0;
     while i < get(base + 1) {
-        let field:i64 = base + 8 + i * 3;
+        let field:i64 = record_field(base,i);
         let key:i64 = get(field);
         // Layout widths describe storage. Every projected value is an i64.
         var result:i64 = get(field+1);

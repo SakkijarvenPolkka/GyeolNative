@@ -270,7 +270,7 @@ def linked_contract():
             out=work/('bad-binary-'+mode+suffix)
             info=json.loads(invoke([cc,mode,invalid,'-o',out],work,1).stdout)
             check(info['code']==code and not out.exists(),(mode,info))
-    for before,after,why in [('a - b','a + b','spec_mismatch'),('a: 0..255','a: -1..255','spec_budget')]:
+    for before,after,why in [('a - b','a + b','spec_mismatch'),('a: 0..255','a: -9223372036854775808..255','spec_domain')]:
         text='// 검증 🌱\n'+source.replace(before,after)
         dest=translate(text,True)
         dest.write_bytes(dest.read_bytes().replace(b'\n',b'\r\n'))
@@ -316,11 +316,15 @@ def linked_contract():
         else:
             result(out,1,3)
     # A deep left spine does not require recursive string construction.
-    # The independent checker rejects oversized formulas in their domain.
+    # Accept the entire reference, then detect a wrong value at its deepest leaf.
     text='fn f(a:0..1) @spec a'+'+0'*50000+' {return a;}fn main(x){return f(x);}'
     huge=translate(text,True)
-    info=json.loads(invoke([cc,'check',huge,'--json'],work,1).stdout)
-    check(info['code']=='S357' and 'origin' in info,info)
+    info=json.loads(invoke([cc,'check',huge,'--json'],work).stdout)
+    check(info['ok'],info)
+    wrong=translate(text.replace('@spec a+0','@spec a+1'),True)
+    info=json.loads(invoke([cc,'check',wrong,'--json'],work,1).stdout)
+    check(info['code']=='S324' and 'origin' in info and
+          info['contractFailure']['reason']=='spec_mismatch',info)
     text='fn f(a:-4..4) @spec -(a*2+1) {return -a-a-1;}fn main(x){return f(x);}'
     neg=translate(text,True)
     out=work/('neg'+suffix)

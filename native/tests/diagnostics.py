@@ -18,7 +18,7 @@ with TemporaryDirectory(prefix='p0-',dir=root/'build') as folder:
     for code in ('S403','S404','S410'):
         help_text=json.loads(invoke(cc,'explain',code).stdout)['message']
         if code=='S410':
-            assert all(term in help_text for term in ('4480','locals','arguments','array')),help_text
+            assert all(term in help_text for term in ('addressing range','locals','arguments','array')),help_text
         else:
             assert 'eight parameters' not in help_text and '32 slots' not in help_text,help_text
             if code=='S403':

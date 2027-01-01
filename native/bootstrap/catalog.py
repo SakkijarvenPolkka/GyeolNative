@@ -80,6 +80,39 @@ def banners(root, spec):
         yield path,raw.replace(previous,spec['version'])
 
 
+def policy_sources(root,spec):
+    # Only public numeric policy declarations are generated. Arithmetic,
+    # decoding, ABI constants and version selection stay independently coded.
+    # The resulting standalone source files require no runtime catalog access.
+    policy=spec['machine']['scalarChecks']
+    values={**policy,**policy['readLimits'],**policy['observationReadLimits']}
+    declarations={
+        'src/spec_values.gy':dict(SV_AUTO_THRESHOLD='caseLimit',SV_UNIT='workUnitSize',
+                                  SV_BUDGET='workUnits',SV_EXPANSION='expansionUnits',SV_PACKED_BITS='packedDefaultBits'),
+        'recheck_scalar.gy':dict(WORK_UNIT='workUnitSize',DEFAULT_WORK='workUnits',
+                                 STATEMENT_LIMIT='statementBytes',ROWS_LIMIT='rowsBytes'),
+        'verify_scalar.gy':dict(AUTO_THRESHOLD='caseLimit',WORK_UNIT='workUnitSize',
+                                DEFAULT_WORK='workUnits',REPORT_LIMIT='reportBytes',
+                                OBJECT_LIMIT='objectBytes',MANIFEST_LIMIT='manifestBytes'),
+        'bootstrap/scalar_proof.py':dict(JSON_LIMIT='reportBytes',OBJECT_LIMIT='objectBytes',
+                                         MANIFEST_LIMIT='manifestBytes'),
+    }
+    high=(1<<63)-1
+    for key in set(k for mapping in declarations.values() for k in mapping.values()):
+        if type(values[key])!=int or not 1<=values[key]<=high:
+            raise ValueError('expected a positive i64 resource limit in '+key)
+    if max(values['workUnits'],values['expansionUnits'])*values['workUnitSize']>high:
+        raise ValueError('default work must fit i64')
+    for name,fields in declarations.items():
+        source=(root/name).read_text('utf8')
+        for symbol,key in fields.items():
+            prefix=('const ' if name.endswith('.gy') else '')+symbol+' = '
+            suffix=';' if name.endswith('.gy') else ''
+            declaration=prefix+str(values[key])+suffix
+            source,count=re.subn('^'+re.escape(prefix)+r'[0-9]+'+suffix+'$',declaration,source,flags=re.M)
+            if count!=1: raise ValueError('expected a unique policy declaration for '+symbol)
+        yield name,source
+
 def docs(root=ROOT):
     s=canonical(root)
     lib=libraries(root)
@@ -122,11 +155,14 @@ def docs(root=ROOT):
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()
     locked+=[p.relative_to(root).as_posix() for p in (root/'stdlib').glob('*.gy')]
     generated=dict(banners(root,s))
+    policy=dict(policy_sources(root,s))
+    generated.update(policy)
+    locked+=list(policy)
     generated['host/program.gya']=messages(root,s,lib)
     def digest_of(p):
         raw=generated[p].encode('utf8') if p in generated else (root/p).read_bytes()
         return sha256(raw).hexdigest()
-    digest={p:digest_of(p) for p in sorted(locked)}
+    digest={p:digest_of(p) for p in sorted(set(locked))}
     guide='\n'.join(lines)
     # Only the repository publishes a second entry point to this guide.
     # A standalone native/ package owns no files in its parent directory.

@@ -1,0 +1,118 @@
+// Integer model of VFMADD231S{S,D} with default MXCSR. Keep the entire
+// product through alignment and cancellation, then round only the sum.
+// Each limb contains 54 bits, leaving room for carries in signed i64.
+const SF_LIMB = 18014398509481984; // 2^54
+struct SFPair { high:i64, low:i64 }
+
+// Multiply two normalized significands via 27-bit digits. Even the sum
+// of cross products fits in i64. Put the implicit bit at frac+3 in the
+// upper limb, retaining 54 more bits below the guard and rounding bits.
+fn sf_wide_product(a:i64,b:i64,frac:i64)->SFPair {
+    let digit:i64 = (1 << 27)-1;
+    let cross:i64 = (a & digit)*(b >>> 27)+(b & digit)*(a >>> 27);
+    let bottom:i64 = (a & digit)*(b & digit)+((cross & digit) << 27);
+    let top:i64 = (a >>> 27)*(b >>> 27)+(cross >>> 27)+(bottom >>> 54);
+    let shift:i64 = 54+3-frac;
+    return SFPair((top << shift) | ((bottom & (SF_LIMB-1)) >>> (54-shift)),
+                  (bottom << shift) & (SF_LIMB-1));
+}
+
+// Shift right with the OR of discarded bits in the last position. If
+// alignment loses any information the exponent gap is already too wide
+// for cancellation to move the sticky bit near the rounding position.
+fn sf_wide_align(high:i64,low:i64,gap:i64)->SFPair {
+    if gap < 54 {
+        let spill:i64 = (high << (54-gap)) & (SF_LIMB-1);
+        return SFPair(high >>> gap,spill | sf_jam(low,gap));
+    }
+    var bits:i64 = sf_jam(high,gap-54);
+    if low != 0 { bits = bits | 1; }
+    return SFPair(bits >>> 54,bits & (SF_LIMB-1));
+}
+
+fn sf_fma(single:bool,x:i64,y:i64,z:i64)->i64 {
+    var frac:i64 = 52;
+    var bias:i64 = 1023;
+    if single { frac = 23; bias = 127; }
+    let limit:i64 = 2*bias+1;
+    let unit:i64 = 1 << frac;
+    let inf:i64 = limit << frac;
+    let bit:i64 = (limit+1) << frac;
+    let mag:i64 = bit-1;
+    let ma:i64 = x & mag;
+    let mb:i64 = y & mag;
+    let mc:i64 = z & mag;
+    let quiet:i64 = unit >>> 1;
+    let invalid:i64 = bit | inf | quiet;
+    let ps:i64 = (x ^ y) & bit;
+    let cs:i64 = z & bit;
+    // The two multiplicands have priority over the addend. Quiet the
+    // first NaN in instruction operand order without changing its sign.
+    if ma > inf { return (x & bit) | ma | quiet; }
+    if mb > inf { return (y & bit) | mb | quiet; }
+    if mc > inf { return cs | mc | quiet; }
+    if ma == inf || mb == inf {
+        if ma == 0 || mb == 0 || (mc == inf && ps != cs) { return invalid; }
+        return ps | inf;
+    }
+    if mc == inf { return cs | inf; }
+    if ma == 0 || mb == 0 {
+        if mc == 0 && ps != cs { return 0; }
+        return cs | mc;
+    }
+    var a:i64 = ma & (unit-1);
+    var b:i64 = mb & (unit-1);
+    var c:i64 = mc & (unit-1);
+    var ea:i64 = ma >>> frac;
+    var eb:i64 = mb >>> frac;
+    var ec:i64 = mc >>> frac;
+    if ea == 0 { ea = 1; } else { a = a+unit; }
+    if eb == 0 { eb = 1; } else { b = b+unit; }
+    if ec == 0 { ec = 1; } else { c = c+unit; }
+    while a < unit { a = a << 1; ea = ea-1; }
+    while b < unit { b = b << 1; eb = eb-1; }
+    let product:SFPair = sf_wide_product(a,b,frac);
+    var high:i64 = product.high;
+    var low:i64 = product.low;
+    var exponent:i64 = ea+eb-bias;
+    if high >= (unit << 4) {
+        low = (low >>> 1) | ((high & 1) << 53);
+        high = high >>> 1;
+        exponent = exponent+1;
+    }
+    if c == 0 { ec = exponent; }
+    else { while c < unit { c = c << 1; ec = ec-1; } }
+    c = c << 3;
+    // Start with the greater magnitude so subtraction cannot underflow.
+    var sign:i64 = ps;
+    var small:i64 = c;
+    var tail:i64 = 0;
+    var gap:i64 = exponent-ec;
+    if gap < 0 || (gap == 0 && high < c) {
+        sign = cs;
+        small = high;
+        tail = low;
+        high = c;
+        low = 0;
+        exponent = ec;
+        gap = -gap;
+    }
+    let aligned:SFPair = sf_wide_align(small,tail,gap);
+    if ps == cs {
+        high = high+aligned.high;
+        low = low+aligned.low;
+        if low >= SF_LIMB { low = low-SF_LIMB; high = high+1; }
+    } else {
+        high = high-aligned.high;
+        low = low-aligned.low;
+        if low < 0 { low = low+SF_LIMB; high = high-1; }
+        if high == 0 && low == 0 { return 0; }
+        while high < (unit << 3) {
+            high = (high << 1) | (low >>> 53);
+            low = (low << 1) & (SF_LIMB-1);
+            exponent = exponent-1;
+        }
+    }
+    if low != 0 { high = high | 1; }
+    return sf_pack(sign,high,exponent,unit,limit);
+}

@@ -34,6 +34,7 @@ def fixture():
     assert digest(original) == AFFINE
     leaf = original.split(b'fn main')[0].replace(
         b'add(mul(x0, x1), x2)', b'min(add(mul(x0, x1), x2), 1024)')
+    leaf = leaf.replace(b'result:', b'work:7 proof:exhaustive result:')
     return '\ufeff// 결 산술\r\n'.encode() + leaf.replace(b'\n', b'\r\n')
 
 

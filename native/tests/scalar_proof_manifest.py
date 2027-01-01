@@ -31,7 +31,7 @@ def run(compiler, work, checker, branch):
         assert doc["ok"] is (not fail), (argv, doc)
         return doc
 
-    def tool(mode, *args, error=None):
+    def tool(mode, *args, error=None, version=1):
         if mode != "emit":
             args = (*args, "--checker", checker)
         doc = command([sys.executable, "-I", "-B", "-S", TOOL, mode, *args], error is not None)
@@ -39,24 +39,25 @@ def run(compiler, work, checker, branch):
             assert doc["reason"] == error, doc
             totals["refused"] += 1
         else:
-            assert doc["schema"] == "gyeol.scalar-proof" and doc["version"] == 1
+            assert doc["schema"] == "gyeol.scalar-proof" and doc["version"] == version, doc
             assert doc["independentReplay"] is (mode != "emit")
             totals[{"emit": "emitted", "check": "checked", "create": "created"}[mode]] += 1
         return doc
 
-    def emit(source, target, folder, error=None):
-        return tool("emit", source, "--compiler", compiler, "--target", target, "-o", folder, error=error)
+    def emit(source, target, folder, error=None, version=1):
+        return tool("emit", source, "--compiler", compiler, "--target", target, "-o", folder,
+                    error=error, version=version)
 
     def pair(folder):
         return ["--proof", folder/"proof.json", "--object", folder/"object.bin"]
 
-    def verify(folder):
+    def verify(folder, version=1):
         original = {p.name: p.read_bytes() for p in folder.iterdir()}
         assert set(original) == {"manifest.json", "proof.json", "object.bin"}
         doc = json.loads(original["manifest.json"])
-        check = tool("check", folder/"manifest.json", *pair(folder))
+        check = tool("check", folder/"manifest.json", *pair(folder), version=version)
         output = folder.with_suffix(".json")
-        create = tool("create", *pair(folder), "-o", output)
+        create = tool("create", *pair(folder), "-o", output, version=version)
         for reply in [check, create]:
             assert reply["proofSha256"] == digest(original["proof.json"]) == doc["proofSha256"]
             assert reply["objectSha256"] == digest(original["object.bin"]) == doc["objectSha256"]
@@ -122,7 +123,7 @@ def run(compiler, work, checker, branch):
             totals["hostRuns"] += 1
 
     # The same field rules cover singleton axes, integers beyond 2**53, the
-    # full i64 cube, unused inputs, spelling and the exhaustive case ceiling.
+    # full i64 cube, unused inputs, spelling and legacy exhaustive coverage.
     wide = work / "wide.gy"
     all_axes = " ".join(f"range{i}:{-(1<<63)} {(1<<63)-1}" for i in range(3))
     wide.write_text(f"@spec {{{all_axes} proof:poly result:x0}}\n"
@@ -177,7 +178,7 @@ def run(compiler, work, checker, branch):
     # Compiler diagnostics must survive, including byte spans after UTF-8.
     bad_source = work / "invalid.gy"
     for hi, body, reason in [(7, "x+max(0,x-6)", "spec_mismatch"), (65536, "x", "spec_budget")]:
-        source = (f"// 결\n@spec {{range0:0 {hi} result:x0}}\n"
+        source = (f"// 결\n@spec {{range0:0 {hi} work:2 proof:exhaustive result:x0}}\n"
                   f"fn last(x:i64)->i64{{return {body};}}\nfn main()->i64{{return last(7);}}\n").encode()
         bad_source.write_bytes(source)
         for target in TARGETS:
@@ -206,7 +207,7 @@ def run(compiler, work, checker, branch):
         edited.write_bytes(data)
         tool("check", edited, *pair(folder), error=reason)
 
-    for value in (True, "1", 0, 2, None):
+    for value in (True, "1", 0, 2, 3, None):
         rejected(json.dumps(dict(doc, version=value)).encode(), "unsupported_version")
     rejected(json.dumps(dict(doc, schema="other")).encode(), "unsupported_version")
     rejected(original["proof.json"], "unsupported_version")
@@ -260,6 +261,17 @@ def run(compiler, work, checker, branch):
     tool("create", *alt, "-o", new, error="spec_budget")
     assert not new.exists()
 
+    padded = original["proof.json"].ljust((4 << 20) + 1)
+    raw.write_bytes(padded)
+    tool("create", *alt, "-o", new, "--max-bytes", str(len(padded)-1), error="spec_budget")
+    assert not new.exists()
+    tool("create", *alt, "-o", new, "--max-bytes", str(len(padded)))
+    tool("check", new, *alt, "--max-bytes", str(len(padded)))
+    new.unlink()
+    for n in ("0","-1","3x",str(1<<63)):
+        tool("create", *alt, "-o", new, "--max-bytes", n, error="usage")
+        assert not new.exists()
+
     # A new digest can bind a false formula. Only the independent calculation
     # can expose the first differing arithmetic result in a consistent trio.
     if checker:
@@ -281,6 +293,84 @@ def run(compiler, work, checker, branch):
             assert (failure["inputs"], failure["expected"], failure["actual"]) == ([-8, -8], -8, 0)
             assert not new.exists()
     assert original == {p.name: p.read_bytes() for p in folder.iterdir()}
+
+    # Force v3 with a single export. A small concrete run can stay in v1
+    # even if the source requested the automatic method. The wire version
+    # depends on the resulting evidence, never on a source annotation.
+    auto = work / "automatic.gy"
+    for lo, hi, ref, body, method, count, version in [
+        (-37, 98, "div(x0,1)", "v", "exhaustive", 136, 1),
+        (-37, 79000, "div(x0,1)", "v", "exhaustive", 79038, 3),
+        (-(1 << 63), (1 << 63)-1, "max(x0,27)", "max(v,27)", "bitvector", 0, 3)
+    ]:
+        auto.write_text(f"@spec {{range0:{lo} {hi} proof:auto result:{ref}}}\n"
+                        f"fn convert(v:i64)->i64{{return {body};}}\n", encoding="ascii")
+        bundle = work / f"automatic-{count}"
+        emit(auto, HOST, bundle, version=version)
+        companion = verify(bundle, version=version)
+        item, = companion["exports"]
+        assert (item["arithmetic"], item["spec"]["cases"]) == (method, count)
+        for wrong in {1, 2, 3, 4, 5, 6, 7} - {version}:
+            edited.write_text(json.dumps(dict(companion, version=wrong)), encoding="ascii")
+            tool("check", edited, *pair(bundle), error="unsupported_version")
+        altered = json.loads((bundle/"proof.json").read_bytes())
+        claim = altered["exports"][0]["spec"]
+        for value in [False, count+1, -1 if count == 0 else 0]:
+            claim["cases"] = value
+            raw.write_text(json.dumps(altered), encoding="ascii")
+            tool("create", "--proof", raw, "--object", bundle/"object.bin", "-o", new,
+                 error="invalid_coverage")
+            assert not new.exists()
+        if method == "bitvector":
+            claim.update(cases=count, result="div(x0,1)")
+            raw.write_text(json.dumps(altered), encoding="ascii")
+            tool("create", "--proof", raw, "--object", bundle/"object.bin", "-o", new,
+                 error="unsupported_formula")
+            assert not new.exists()
+    # A replay budget belongs to the consumer and covers the whole document.
+    large = work / "automatic-79038"
+    tool("check", large/"manifest.json", *pair(large), "--work", "1", error="spec_budget")
+    tool("check", large/"manifest.json", *pair(large), "--work", "4", version=3)
+    tool("create", *pair(large), "-o", new, "--work", "1", error="spec_budget")
+    assert not new.exists()
+
+    # Producer opt-in does not raise the consumer's default. The same
+    # snapshots replay completely with an independently chosen allowance.
+    limits = subprocess.check_output([compiler, "capabilities", "--json"], cwd=work, timeout=90)
+    budget = json.loads(limits)["machine"]["scalarChecks"]
+    units = budget["workUnits"]
+    maximum = units * budget["workUnitSize"] // 2
+    auto.write_text(f"@spec {{range0:0 {maximum} work:{units+1} proof:exhaustive result:x0}}\n"
+                    "fn same(v:i64)->i64{return v;}\n", encoding="ascii")
+    extra = work / "above-default"
+    emit(auto, HOST, extra, version=3)
+    refusal = tool("check", extra/"manifest.json", *pair(extra), error="spec_budget")
+    assert (refusal["actual"], refusal["limit"]) == (maximum + 1, maximum)
+    tool("check", extra/"manifest.json", *pair(extra), "--work", str(units + 1), version=3)
+
+    # Each extension selects v4 independently. Including earlier profiles in
+    # the same module tests that the entire export list determines its version.
+    axes = " ".join(f"range{i}:0 1" for i in range(6))
+    deep = "add(0,"*13 + "x0" + ")"*13
+    tree = "x0"
+    for _ in range(5):
+        tree = f"add({tree},{tree})"
+    bits = (f"@spec {{range0:{-(1 << 63)} {(1 << 63)-1} proof:auto result:max(x0,27)}}\n"
+            "fn high(v:i64)->i64{return max(v,27);}\n")
+    for number, source in enumerate([
+        f"@spec {{{axes} result:x5}}\nfn tail(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64)->i64{{return f;}}\n",
+        "@spec {range0:-7 7 result:shl(x0,0x3)}\nfn shifted(v:i64)->i64{return v << 3;}\n",
+        f"@spec {{range0:0 7 result:{deep}}}\nfn nested(v:i64)->i64{{return v;}}\n",
+        f"@spec {{range0:0 7 result:{tree}}}\nfn repeated(v:i64)->i64{{return v*32;}}\n",
+    ]):
+        auto.write_text(bits + source + "@spec {range0:1 2 result:x0}\nfn echo(v:i64)->i64{return v;}\n",
+                        encoding="ascii")
+        for target in TARGETS:
+            bundle = work / f"v4-{target}-{number}"
+            emit(auto, target, bundle, version=4)
+            companion = verify(bundle, version=4)
+            edited.write_text(json.dumps(dict(companion, version=3)), encoding="ascii")
+            tool("check", edited, *pair(bundle), error="unsupported_version")
     passed = sum(totals[key] for key in ("emitted", "checked", "created", "refused"))
     return dict(ok=True, host=HOST, independentChecker=bool(checker), branches=bool(branch), passed=passed, **totals)
 

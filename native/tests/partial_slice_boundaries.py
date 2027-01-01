@@ -145,8 +145,10 @@ with TemporaryDirectory(dir=root/'build', prefix='slice-boundaries-') as tmp:
         symbols = json.loads(invoke([cc,'inspect',work/'unit.gy','--symbols'],work).stdout)
         main, = (f for f in symbols['functions'] if f['name']=='main')
         machine = main['machine']
-        check(machine['reservedWords']==machine['frameLimit']==4480, machine)
+        check(machine['reservedWords']==4480 and machine['frameLimit']>4480, machine)
+        wide = src.replace('[0;188]', '[0;189]')
+        check(invoke([compile_one(wide)],work).stdout.strip()==b'42', wide)
         for target,verb in product(targets,verbs):
-            compile_one(contract+src.replace('[0;188]', '[0;189]'), verb, 'S410', target)
+            compile_one(contract+wide, verb, None, target)
 
 print(json.dumps(dict(host=host, passed=checks, ranges=ranges)))

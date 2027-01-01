@@ -218,11 +218,14 @@ inputs. Each trial recomputes last uses. It must reduce the
 total instruction count, including the repeated operation, without raising
 peak register demand for that placement.
 
-If neither order fits, a bounded retry separates the last use of a shared
-literal in 0..65535 or a cheap operation on inputs and those literals.
-It uses the same register and graph limits. If this fails, the original
-graph is restored for S325. Its `requiredAtSite` describes only the
-failing operation in that schedule. The search gives no global minimum.
+When both orders run out of registers, the allocator can recompute
+pure subexpressions at later uses. It can also use all nine volatile
+System V integer registers and retain words in XMM3 through XMM7 using
+MOVQ. Four of these XMM registers can retain values simultaneously,
+leaving one for swaps. The Windows adapter preserves XMM6 and XMM7.
+The register leaf has no stack spills. If placement still fails,
+S325 reports `requiredAtSite` for the failing operation in that schedule.
+The search gives no global minimum.
 The [placement tests](../tests/scalar_placement.py) check signed results
 on the host and byte and instruction limits on both hosted targets.
 Instructions are decoded only after the selected schedule is emitted.
@@ -370,8 +373,10 @@ Use `inspect FILE --symbols` or `query FILE --function NAME`. The
 `machine` object reports extension words. `validationPeak` is the
 pre-optimization requirement and `argumentStaging` records the peak
 argument staging included in that requirement. Subtract the peak from
-`frameLimit` to get `remainingBeforeOptimization`. A value of zero
-means another word may cause S410 even after successful inlining.
+`frameLimit` to get `remainingBeforeOptimization`. For hosted programs,
+`frameLimit` denotes the encodable displacement bound in words. It does
+not promise a successful allocation of that size. S410 indicates that
+a requested frame exceeds the representable span.
 `finalReserved` and its compatibility name `reservedWords` report the
 final reservation. These counts exclude the fixed native stack frame.
 

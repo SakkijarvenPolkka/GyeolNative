@@ -61,7 +61,14 @@ def polynomial():
     too+=''.join(f'let a{i+1}=a{i}*a{i};' for i in range(6))
     too+='return a6;}fn main()->i64{return large(0,1,2);}'
     fail=compile_one(too,'build','S324')['contractFailure']
-    check((fail['reason'],fail['actual'],fail['limit'])==('spec_budget',65**3,65536),fail)
+    # This grid now fits the module's operation budget. The first
+    # disagreement must surface even with 65**3 required points.
+    check((fail['reason'],fail['inputs'],fail['expected'],fail['actual'])==
+          ('spec_mismatch',[1,0,0],1,0),fail)
+    larger=too.replace('return a6;', 'return a6*a6;')
+    fail=compile_one(larger,'build','S324')['contractFailure']
+    check(fail['reason']=='spec_budget' and fail['actual']==129**3 and
+          65**3 < fail['limit'] < fail['actual'],fail)
     # Whole axes shorter than the degree use their entire range.
     bounded=decl.replace('0 1000000','-1 0').replace('result:x0','result:mul(x0,x0)')
     bounded+='fn short_box(x:i64)->i64{return 0-x;}fn main()->i64{return short_box(-1);}'
@@ -77,7 +84,8 @@ def polynomial():
         check(int(invoke([exe,str(a),str(b)],work).stdout)==(a+b)*(a-b),(a,b))
     for x,y in ((65,0),(0,-33)):
         check(invoke([exe,str(x),str(y)],work,2).stderr.startswith(b'R008 '),(x,y))
-    compile_one(equal.replace('proof:poly','proof:unknown'),'check','S357')
+    unknown=compile_one(equal.replace('proof:poly','proof:unknown'),'check','S357')
+    check('proof: auto' in unknown['hint'] and 'proof: poly' in unknown['hint'],unknown)
 
 def affine(source):
     # The same symbol is present in all outputs. A caller is not a new export.
@@ -139,7 +147,7 @@ fn main()->i64 { return plus(0xa,0xB); }"""
         wrong=compile_one(src.replace('0x2A','0x2B'),verb,'S324')['contractFailure']
         check((wrong['reason'],wrong['inputs'],wrong['expected'],wrong['actual'])==
               ('spec_mismatch',[0,0],42,43),wrong)
-        high=compile_one(src.replace('0xFF','0x100'),verb,'S324')['contractFailure']
+        high=compile_one(src.replace('0xFF','0x100 work:6 proof:exhaustive'),verb,'S324')['contractFailure']
         check((high['reason'],high['actual'],high['limit'])==('spec_budget',65792,65536),high)
 
 def signed():
@@ -161,7 +169,9 @@ def signed():
     for r in ('-1 -2','128 -128'):
         error=compile_one(src.replace('-128 127',r),'proof','S353')
         check('signed i64' in error['hint'],error)
-    compile_one(src.replace('-128 127','-32768 32767'),'proof','S324')
+    wide=src.replace('-128 127','-32768 32767')
+    check(compile_one(wide,'proof')['exports'][0]['spec']['grid']==[2,2],wide)
+    compile_one(wide.replace('result:', 'proof:exhaustive result:'),'proof','S324')
     byte_leaf='@machine_contract {target:x86_64 max_bytes:8 range0:-1 0}\nfn a(x:u32,y:u32)->u32 {kernel u32 {return sub_sat(x,y);}}\n'
     compile_one(byte_leaf,'proof','S353')
 
@@ -183,13 +193,13 @@ def reject(source):
         info=compile_one(mapped,verb,'S324')
         check(info.get('origin')==dict(file=7,start=11,end=14),info)
     for old,new,code in [
-        ('range0: 0 31','','S353'),('range0: 0 31','range0: 0 65536','S324'),
+        ('range0: 0 31','','S353'),('range0: 0 31 range1: 0 31 range2: 0 63','range0: 0 65536 range1: 0 31 range2: 0 63 proof:exhaustive','S324'),
         ('x2)','x3)','S357'),(' * factor',' / factor','S350'),
         ('return product','let unused = bias / factor; return product','S350'),
         ('return product','if true { return 2; } return product','S350'),
         ('return product','return product / 0 + product','S350')]:
         compile_one(source.replace(old,new),'proof',code)
-    for old,new,reason in [('range2: 0 63','range2: 0 64','spec_budget'),
+    for old,new,reason in [('range2: 0 63','range2: 0 64 work:6 proof:exhaustive','spec_budget'),
                            ('max_bytes: 32','max_bytes: 10','max_bytes'),
                            ('add(mul(x0, x1), x2)','div(x1,x0)','spec_domain')]:
         bad=compile_one(source.replace(old,new),'proof','S324')['contractFailure']
@@ -305,18 +315,33 @@ fn pressure(x:i64,y:i64)->i64 {
         check(data['contractFailure']['reason']=='spec_mismatch' and data['span']['start']>src.index('return'),data)
     check(compile_one(score.replace('max_bytes:32','max_bytes:10'),'proof','S324')['contractFailure']['reason']=='max_bytes',score)
 
-def register_failure():
+def register_pressure():
     # Each temporary feeds both halves of the expression. All six must
     # remain live, in addition to the accumulator for the first half.
     vs=['v'+str(i) for i in range(6)]
     src='@machine_contract {target:x86_64 max_bytes:512}\nfn f(x:i64,y:i64,z:i64)->i64 {\n'
     src+=''.join(f'let {v}=x*{7*i+2}+y;\n' for i,v in enumerate(vs))
     src+='return '+'+'.join(vs)+'-'+'*'.join(vs)+';}'
-    diag=compile_one(src,'object','S325')['registerPressure']
+    proof,=compile_one(src,'proof')['exports']
+    check(proof['proof']['stackBytes']==proof['proof']['spills']==0,proof)
+    check(bytes.fromhex(proof['hex']) in compile_one(src,'object'),proof)
+    # An irreducible tree keeps six inputs live through a deep balanced
+    # subtraction. Check all live locations after failed recovery trials.
+    def tree(depth,i):
+        if not depth: return f"({'abcdef'[i%6]}*{i+2})"
+        return f"({tree(depth-1,i*2)}-{tree(depth-1,i*2+1)})"
+    src='@machine_contract {target:x86_64 max_bytes:512}\n'
+    src+='fn deep(a:i64,b:i64,c:i64,d:i64,e:i64,f:i64)->i64 {return '+tree(8,0)+';}'
+    src+="\nfn main()->i64 {return deep(1,2,3,4,5,6);}"
+    info=compile_one(src,'object','S325')
+    diag=info['registerPressure']
     check((diag['class'],diag['phase'],diag['available'],diag['requiredAtSite'])==
-          ('gpr','leaf',6,7),diag)
+          ('gpr','leaf',13,14),diag)
     defs=diag['liveDefinitions']
-    check(len(defs)==6 and all(0<=i<len(src) for i in defs),defs)
+    check(len(defs)==13 and all(0<=i<len(src) for i in defs),defs)
+    for mode in ('proof','check','header','build'):
+        retry=compile_one(src,mode,'S325')
+        check(retry['span']==info['span'] and retry['registerPressure']==diag,retry)
 
 def wide_spec():
     def fn(body,ref,limit=65535):
@@ -392,7 +417,7 @@ fn main(a:i64,b:i64)->i64 {return distance(a,b);}
                 check(invoke([exe,str(x),str(y)],work,2).stderr.startswith(b'R008 '),(x,y))
     for verb in ('check','build','object','proof','header'):
         for code,why in [(source.replace('d=a-b','d=a+b'),'spec_mismatch'),
-                        (source.replace('-7 7','-4096 4096'),'spec_budget'),
+                        (source.replace('-7 7','-4096 4096').replace('result:', 'work:1 proof:exhaustive result:'),'spec_budget'),
                         (constrained(limits.replace('instructions:16','instructions:1')),'max_instructions')]:
             failure=compile_one(code,verb,'S324')['contractFailure']
             check(failure['reason']==why,failure)
@@ -455,7 +480,7 @@ def selections():
             check(info['span']==dict(start=at,end=at+len('max_instructions')),info)
             check((failure['reason'],failure['actual'],failure['limit'],failure['instruction'])==
                   ('max_instructions',8,limit,op),failure)
-        huge=source.replace('4294967264 4294967359','-9223372036854775808 9223372036854775807')
+        huge=source.replace('4294967264 4294967359','-9223372036854775808 9223372036854775807 work:6 proof:exhaustive')
         refuse=compile_one(huge,verb,'S324')['contractFailure']
         check((refuse['reason'],refuse['limit'],refuse['actual'])==('spec_budget',65536,2**63-1),refuse)
     pcm=(root/'examples/pcm_double.gy').read_text('ascii')
@@ -532,7 +557,8 @@ def signed_limits():
     multiple=(f'@spec {{range0:{low} {high} range1:0 3 result:max(x0,x1)}}\n'
               '@machine_contract {target:x86_64 max_bytes:48}\n'
               'fn highest(x:i64,y:i64)->i64{return max(x,y);}')
-    compile_one(multiple,'proof','S324')
+    check(compile_one(multiple,'proof')['exports'][0]['arithmetic']=='bitvector',multiple)
+    compile_one(multiple.replace('result:', 'proof:exhaustive result:'),'proof','S324')
 
 def argument_order():
     # Replay of a verified expression can hide an ABI error in the exported
@@ -575,15 +601,16 @@ fn diff(x:i64,y:i64)->i64{return x-y;}
     # Swap RDI and RSI first in the encoder alone, then in both sides.
     # sc_register now delegates argument placement to sysv_arg. Exchange
     # just the first two indices here, leaving the shared helper untouched.
-    args=b'if r < result { return sysv_arg(r); }'
-    reversed_args=b'if r < result { if r < 2 { return sysv_arg(1-r); } return sysv_arg(r); }'
-    swap=bytes.maketrans(b'67',b'76')
+    args=b'return sysv_arg(r-before);'
+    reversed_args=b'if r < 2 { return sysv_arg(1-r); } return sysv_arg(r-before);'
+    decode=b'put(sc_slot(sysv_arg(next)),sv_node(i))'
+    reversed_decode=b'put(sc_slot(sysv_arg(1-next)),sv_node(i))'
     for label,sites in [
         ('emit',(args,)),
-        ('both',(b'if reg == 7 { return 0; } // RDI',b'if reg == 6 { return 1; } // RSI'))]:
+        ('both',(decode,))]:
         for site in sites:
             check(text.count(site)==1,site)
-            text=text.replace(site,reversed_args if label=='emit' else site.translate(swap))
+            text=text.replace(site,reversed_args if label=='emit' else reversed_decode)
         path.write_bytes(text)
         variant=tree/(label+suffix)
         invoke([cc,'rebuild','-o',variant],tree)
@@ -668,7 +695,7 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-contract-') as d:
     translated()
     placement()
     wide_spec()
-    register_failure()
+    register_pressure()
     corrupt(src)
     print(json.dumps(dict(passed=checks,host=host,nativeCases=65536,differential=comparisons,
                           compilerMutants=8,abiMutantMismatches=abi_mismatches)))

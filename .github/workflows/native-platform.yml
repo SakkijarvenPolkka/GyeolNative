@@ -1,0 +1,140 @@
+name: Native cache and firmware evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [rc2-main]
+    paths: ['native/**', '.github/workflows/native-platform.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  platform:
+    name: ${{ matrix.platform }} native replay
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64
+            issuer: ee1fad4cbf5c0b51c19202bd8044e287cbe09102a16944f6742862f47a37b7a2
+          - runner: windows-2022
+            platform: win64
+            issuer: 2db5988ed7d809a56abd476bc1f97b71eb138340b803cebca698ed8a980179b1
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Issue a clean native compiler from the pinned RC1 executable
+        shell: python
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ISSUER_SHA256: ${{ matrix.issuer }}
+        run: |
+          from hashlib import sha256
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from zipfile import ZipFile
+          import json, os, subprocess, sys
+          win = sys.platform == 'win32'
+          name = 'gyeol.exe' if win else 'gyeol-linux-x64'
+          package = 'Gyeol-0.2.0-rc.1-' + os.environ['PLATFORM']
+          url = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.1/' + package + '.zip'
+          build = Path('build').resolve()
+          build.mkdir(exist_ok=True)
+          with TemporaryDirectory() as folder:
+              archive = Path(folder)/'release.zip'
+              subprocess.run(['curl.exe' if win else 'curl','-fsSL','--retry','3',url,'-o',archive], check=True)
+              with ZipFile(archive) as files:
+                  data = files.read(package+'/native/build/'+name)
+              digest = sha256(data).hexdigest()
+              if digest != os.environ['ISSUER_SHA256']:
+                  raise SystemExit('RC1 compiler digest mismatch')
+              previous = Path(folder)/name
+              previous.write_bytes(data)
+              previous.chmod(0o755)
+              env = {'PATH':''}
+              if win:
+                  env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
+              stage = build/('stage.exe' if win else 'stage')
+              current = build/name
+              for src,dest in [(previous,stage),(stage,current)]:
+                  subprocess.run([src,'rebuild','-o',dest],env=env,check=True)
+              version = subprocess.check_output([current,'--version'],env=env).decode().strip()
+              if version != json.loads(Path('docs/language.json').read_bytes())['version']:
+                  raise SystemExit('unexpected compiler version')
+              report = dict(platform=sys.platform,source=os.environ['GITHUB_SHA'],version=version,
+                            issuer=digest,compiler=sha256(current.read_bytes()).hexdigest())
+              (build/'issuer.json').write_text(json.dumps(report), encoding='ascii')
+      - name: Confirm bootstrap convergence and replay on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B -S bootstrap/portable.py --write > build/portable.json
+          python -I -B -S tests/native_cache_replay.py --require-windows --large-data --report build/replay.json
+      - name: Confirm bootstrap convergence and replay on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -IBS bootstrap/portable.py --write > build/portable.json
+          python3 -IBS tests/native_cache_replay.py --large-data --report build/replay.json
+      - name: Boot the data application and page allocator under OVMF
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
+          python3 -IBS tests/efi_files.py > build/efi-files.json
+          python3 -IBS tests/efi_boot.py --model > build/efi-model.json
+          python3 -IBS tests/efi_boot.py --ovmf /usr/share/OVMF > build/efi-boot.json
+          python3 -IBS tests/efi_pages.py --ovmf /usr/share/OVMF > build/efi-pages.json
+      - name: Run native suites, linked images and independent arithmetic probes
+        shell: python
+        run: |
+          from pathlib import Path
+          import json, shutil, subprocess, sys
+          build = Path('build')
+          for tool in (build/'portable').iterdir():
+              dest = build/tool.name
+              if dest.exists():
+                  if dest.read_bytes() != tool.read_bytes():
+                      raise SystemExit('unstable product ' + tool.name)
+              else:
+                  shutil.copy2(tool, dest)
+          win = sys.platform == 'win32'
+          cc = build/('gyeol.exe' if win else 'gyeol-linux-x64')
+          verifier = build/('gyeol-verify.exe' if win else 'gyeol-verify')
+          subprocess.run([cc,'build','verify_scalar.gy','-o',verifier],check=True)
+          def test(name,*args):
+              subprocess.run([sys.executable,'-IBS','tests/'+name+'.py',*args],check=True)
+          common = ['--compiler',cc,'--verifier',verifier]
+          for name in ('scalar_symbolic','scalar_pieces','leaf_resources','decoded_evidence'):
+              test(name,*common,'--seed','726301','--report',build/(name+'.json'))
+          test('scalar_image','examples/scalar_proof.gy',*common,'-o',build/'images')
+          test('unit_pages')
+          test('function_pages')
+          with (build/'suites.jsonl').open('wb') as output:
+              run = subprocess.run([sys.executable,'-IBS','tests/run.py'],stdout=output)
+          summary = json.loads((build/'suites.jsonl').read_bytes().splitlines()[-1])
+          print(summary)
+          (build/'summary.json').write_text(json.dumps(summary),encoding='utf8')
+          run.check_returncode()
+      - name: Save platform reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: evidence-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            native/build/*.json
+            native/build/*.jsonl
+          retention-days: 7

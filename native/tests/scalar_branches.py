@@ -231,10 +231,10 @@ fn main()->i64 {
               'fn main(a:i64,b:i64)->i64 {return pick(a,b);}')
     reject(corner, 'S324', reason='spec_mismatch', inputs=[255, 255], expected=510, actual=0)
     valid = 'if x == 0 {return 0;} return x;'
-    reject(unit(valid, bounds=f'{lo} {hi}'), 'S324', reason='spec_budget', actual=hi, limit=65536)
+    reject(unit(valid, mode='work:8 proof:exhaustive ', bounds=f'{lo} {hi}'), 'S324', reason='spec_budget', actual=hi, limit=65536)
     reject(unit(valid, ref='add(x0,1)', bounds=f'{hi} {hi}'), 'S324',
            reason='spec_domain', inputs=[hi])
-    reject(unit(valid, bounds='0 65536'), 'S324', reason='spec_budget', actual=65537, limit=65536)
+    reject(unit(valid, mode='work:8 proof:exhaustive ', bounds='0 65536'), 'S324', reason='spec_budget', actual=65537, limit=65536)
     reject(unit(valid, ref='div(x0,x0)', bounds='0 2'), 'S324', reason='spec_domain', inputs=[0])
     reject(unit(valid, mode='proof:poly '), 'S350', token='if')
     reject(unit(valid, ref='x0<1'), 'S357', token='<')
@@ -257,21 +257,22 @@ fn main()->i64 {
         ('if x%2==0 {return x;} return x;', '%'),
         ('if (x<0)==(x<0) {return x;} return x;', '=='),
         ('if x==x {return x;} return x/2;', '/'),
-        ('if x!=x {let dead=x<<2; return dead;} return x;', '<<'),
-        ('if x<0 {var y=x; return y;} return x;', 'var'),
+        ('if x!=x {let dead=x<<width; return dead;} return x;', 'width'),
+        ('var y=x; if x<0 {y=0; return y;} return x;', None),
         ('if x<0 && x>1 {return 1;} return x;', '&&'),
         ('if x<0 || x>1 {return 1;} return x;', '||'),
         ('if true {return x;} return x;', 'true'),
     ]:
         reject(unit(body), 'S350', token=token)
     outputs(compile_one(unit('if x<0 {return x;}'*47 + 'return x;')), [-2], -2)
-    reject(unit('if x<0 {return x;}'*48 + 'return x;'), 'S402')
+    for depth in (48,129,1025):
+        outputs(compile_one(unit('if x<0 {return x;}'*depth + 'return x;')), [-2], -2)
 
     def grouped(n):
         return unit('if ' + '('*n + 'x<0' + ')'*n + ' {return x;} return x;')
 
     outputs(compile_one(grouped(64)), [-2], -2)
-    reject(grouped(65), 'S402')
+    outputs(compile_one(grouped(2048)), [-2], -2)
     return dict(ok=True, host=host, **totals)
 
 

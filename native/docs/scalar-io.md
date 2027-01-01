@@ -16,8 +16,9 @@ ABI. It supplies no observations for the row checker. Keep the two checker
 commands separate even when their formulas have the same name.
 
 Use `gyeol-recheck capabilities --json` to see the accepted schema version
-and limits. The scalar-io v1 format supports one to three signed inputs.
-Four-input hosted proofs belong to the [proof checker](scalar-proof-v2.md).
+and current resource defaults. In scalar-io v1 the number of input ranges
+or the width of the first listed tuple determines the input count.
+The checker enforces that width on every row, including unused inputs.
 
 ## One command for three checks
 
@@ -101,7 +102,7 @@ Run `./build/gyeol-recheck points.json points.jsonl`. Success covers just
 these two rows. Change the final result to `-3` to see a `spec_mismatch`
 with `recordIndex=1`, expected `-2` and actual `-3`.
 
-Each line contains one JSON array with one to three signed decimal i64
+Each line contains one JSON array with one or more signed decimal i64
 inputs followed by a signed decimal result. Use ASCII, LF or CRLF and an
 optional last newline. The checker rejects missing, repeated, reordered
 or extra rows. File paths must be relative to the working directory.
@@ -111,17 +112,28 @@ or extra rows. File paths must be relative to the working directory.
 Use an ASCII symbol starting with a letter. Continue with letters, digits
 or underscores. The prefix `gyeol_` and consecutive underscores are
 reserved. Write `result` as a prefix expression without spaces. Use
-positional arguments `x0` through `x2`, decimal or hexadecimal integer
+positional arguments `x0`, `x1`, … with canonical decimal indices, decimal or hexadecimal integer
 literals and the binary operators `add sub mul div mod min max band bor bxor`.
-The formula may contain at most 32 terms with a nesting depth of 12.
+The checker parses nested operators with an explicit stack sized by the formula.
 Every intermediate must fit signed i64. Quotients truncate toward zero.
 Division and remainder require a nonzero divisor. For the smallest i64
 and divisor −1 the quotient overflows and the remainder is zero.
 
-The input statement permits at most 4 MiB, 32,768 JSON values and eight
-nested containers. Up to 65,536 cases are allowed. The JSON value limit
-can reduce the number of listed tuples. The observations file may use up
-to 8 MiB. Each file is read before its length is checked.
+The caller can set `--work N` and `--max-bytes N` after the file names
+on either `gyeol-recheck` or `bootstrap/scalar.py recheck`. Use positive
+decimal integers. The default number of units is the larger of 256 and the cost
+per row. Each unit pays for 65,536 operations.
+Each row costs one operation per input, one per formula term (literal,
+argument or operator) and one for comparing the result. For example,
+`x0` with one input costs three operations per row, so `--work 4`
+allows 87,381 rows. The checker refuses a schedule that cannot fit before
+reading the observations. It never checks a prefix as a substitute.
+
+The statement defaults to 4 MiB and observations to 8 MiB.
+`--max-bytes N` replaces both limits with N bytes per file. Each file is
+read before its length is checked. The JSON reader allows eight nested
+containers. The reference formula is a string, so expression depth does
+not add JSON containers.
 
 Success exits with code 0. Data and arithmetic errors exit with 1.
 Unsupported profiles, budget refusals and usage errors exit with 2.

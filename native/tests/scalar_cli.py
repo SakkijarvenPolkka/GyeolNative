@@ -35,10 +35,18 @@ def selector(work, verify, recheck, raw):
     for args in [[], ['unknown']]:
         bad = json.loads(raw(*cli, *args, code=2))
         assert bad['scope'] == 'scalar-cli' and bad['reason'] == 'usage'
+    # A source verdict keeps the selected method, even for a bare report
+    # where there is no companion object or independent checker.
+    (work/'symbolic.gy').write_text(
+        f'@spec {{range0:{-(1 << 63)} {(1 << 63)-1} proof:auto result:bxor(x0,-1)}}\n'
+        'fn negateBits(v:i64)->i64{return ~v;}\n', encoding='ascii')
     for target in ('bare-x64', 'windows-x64', 'linux-x64'):
         check = call('source', root/'examples/pixel_offset.gy', '--target', target)
         assert check['independentReplay'] is False and check['target'] == target
         assert check['exports'] == [dict(symbol='pixelOffset', cases=65536, arithmetic='exhaustive')]
+        symbolic = call('source', 'symbolic.gy', '--target', target)
+        assert symbolic['independentReplay'] is False and symbolic['target'] == target
+        assert symbolic['exports'] == [dict(symbol='negateBits', cases=0, arithmetic='bitvector')]
     call('source', root/'examples/pop_delay.gy', '--target', 'bare-x64',
          status=2, reason='unsupported_profile')
     call('source', 'none.gy', status=2, reason='io_error')
@@ -57,11 +65,12 @@ def selector(work, verify, recheck, raw):
     pair = [proof, '--object', obj]
     triple = [*pair, '--manifest', companion]
     before = {f: (work/f).read_bytes() for f in (proof, obj, companion)}
-    for args in [[proof], pair, triple]:
+    for args in [[proof], pair, triple, [*triple, "--work", "1"]]:
         expected = json.loads(raw(verify, *args))
         assert call('verify', *args) == expected
     for args in [[proof, '--object'], [proof, '--object', '--help'], [proof, '--manifest', companion], [*pair, '--object', obj],
-                 [*triple, '--manifest', companion]]:
+                 [*triple, '--manifest', companion], [proof, '--work', '0'],
+                 [proof, '--work', '1', '--work', '2']]:
         call('verify', *args, status=2, reason='usage')
     for args in [['missing.json'], [proof, '--object', 'missing.o'], [*pair, '--manifest', 'missing.json']]:
         err = call('verify', *args, status=2, reason='io_error')
@@ -83,6 +92,8 @@ def selector(work, verify, recheck, raw):
     table = ''.join(f'[{x},{x}]\n' for x in values)
     (work/'echo.jsonl').write_bytes(table.encode('ascii'))
     assert call('recheck', 'echo.json', 'echo.jsonl') == json.loads(raw(recheck, 'echo.json', 'echo.jsonl'))
+    call('recheck', 'echo.json', 'echo.jsonl', '--work', '1', '--max-bytes', '1',
+         status=2, reason='spec_budget')
     (work/'incorrect.jsonl').write_bytes(table.replace(f',{big}]', f',{big-1}]').encode('ascii'))
     mismatch = call('recheck', 'echo.json', 'incorrect.jsonl', status=1, reason='spec_mismatch')
     assert (mismatch['inputs'], mismatch['expected'], mismatch['actual']) == ([big], big, big - 1)
@@ -121,7 +132,9 @@ def check(work):
     version = raw(cc, '--version')
     assert version.replace(b'\r\n', b'\n') == catalog['version'].encode('ascii') + b'\n', version
     spec = catalog['machine']['scalarChecks']
-    assert spec['caseLimit'] == 65536 and spec['exhaustiveInputs'] == 4 and spec['polynomialInputs'] == 3
+    assert spec['caseLimit'] == 65536 and spec['exhaustiveInputs'] == 'signature' and spec['polynomialInputs'] == 'signature'
+    assert spec['bitvectorInputs'] == 'signature' and {'poly', 'auto', 'exhaustive'} <= set(spec['proofModes'])
+    assert spec['workUnits'] > 0 and spec['workUnitSize'] > 0
     verify = work / ('gyeol-verify' + suffix)
     recheck = work / ('gyeol-recheck' + suffix)
     for program, src in [(verify, 'verify_scalar.gy'), (recheck, 'recheck_scalar.gy')]:
@@ -131,10 +144,18 @@ def check(work):
     assert proof['tool'] == spec['proofTool'] == 'gyeol-verify' and proof['scope'] == 'scalar-arithmetic'
     assert rows['tool'] == spec['observationTool'] == 'gyeol-recheck' and rows['scope'] == 'scalar-io'
     assert proof['bareReport'] is rows['bareReport'] is False
-    for key in ['caseLimit', 'exhaustiveInputs', 'polynomialInputs']:
+    for key in ['caseLimit', 'caseLimitRole', 'exhaustiveInputs', 'polynomialInputs', 'bitvectorInputs',
+                'workUnits', 'workUnitSize', 'leafBytes', 'graphSlots', 'formulaTerms', 'formulaDepth']:
         assert proof[key] == spec[key]
-    assert proof['formats'] == ['ELF64', 'COFF'] and proof['manifestVersions'] == [1, 2]
-    assert rows['maxInputs'] == 3 and rows['statementVersion'] == 1 and rows['caseLimit'] == spec['caseLimit']
+    assert proof['readLimits'] == spec['readLimits']
+    for key in ('scope', 'imageScope', 'imageCompared'):
+        assert proof['portable'][key] == spec['portable'][key]
+    assert proof['portable']['imageFormats'] == ['ELF64', 'PE32+']
+    assert proof['portable']['requiresTrustedRebuild'] is True
+    assert proof['formats'] == ['ELF64', 'COFF'] and proof['manifestVersions'] == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert rows['maxInputs'] == 'statement' and rows['statementVersion'] == 1 and rows['caseLimit'] == 'work'
+    assert rows['workUnitSize'] == spec['workUnitSize'] and rows['workUnits'] == spec['workUnits']
+    assert rows['readLimits'] == spec['observationReadLimits']
     assert rows['coverage'] == ['exhaustive', 'listed']
     for program, scope in ((verify, proof['scope']), (recheck, rows['scope'])):
         help_text = raw(program, '--help')
@@ -168,15 +189,18 @@ def check(work):
 
     selector(work, verify, recheck, raw)
 
-    # The v1 observation schema cannot accept a fourth positional input.
+    # Observation arity follows the statement, independently of the native ABI.
     data = dict(schema='gyeol.scalar-io', version=1, symbol='sum4', result='x0',
                 coverage='listed', cases=1, inputs=[[1, 2, 3, 4]])
     (work/'io.json').write_text(json.dumps(data), encoding='ascii')
     (work/'io.jsonl').write_bytes(b'[1,2,3,4,1]\n')
-    refusal('invalid_statement', recheck, 'io.json', 'io.jsonl', code=1)
+    assert reply(recheck, 'io.json', 'io.jsonl')['arity'] == 4
 
     unit = src.read_text(encoding='ascii')
-    for bad, reason in [(unit.replace('32 47', '32 48'), 'spec_budget'),
+    expanded = unit.replace('32 47', '32 48')
+    (work/'expanded.gy').write_text(expanded, encoding='ascii')
+    reply(cc, 'check', 'expanded.gy', '--json', '--target', 'bare-x64')
+    for bad, reason in [(expanded.replace('result:', 'work:1 proof:exhaustive result:'), 'spec_budget'),
                         (unit.replace('column * pixelBytes;', 'column * pixelBytes + 1;'), 'spec_mismatch')]:
         (work/'bad.gy').write_bytes(bad.encode('ascii'))
         doc = reply(cc, 'proof', 'bad.gy', '-o', 'bad.json', '--target', 'bare-x64', code=1)
@@ -184,7 +208,7 @@ def check(work):
         error = doc['contractFailure']
         assert error['reason'] == reason, error
         if reason == 'spec_budget':
-            assert (error['actual'], error['limit']) == (69632, 65536)
+            assert error['actual'] == 69632 and 0 < error['limit'] < error['actual']
         else:
             assert (error['inputs'], error['expected'], error['actual']) == ([0, 0, 32, 1], 0, 1)
 

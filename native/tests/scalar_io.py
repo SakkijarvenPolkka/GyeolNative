@@ -54,7 +54,7 @@ def box(result="x0", intervals=((0, 1),)):
 
 
 class ScalarIO(unittest.TestCase):
-    def check(self, spec, observations=b"", reason=None):
+    def check(self, spec, observations=b"", reason=None, opts=()):
         entry = encode(spec) if not isinstance(spec, bytes) else spec
         observed = rows(observations) if not isinstance(observations, bytes) else observations
         with TemporaryDirectory() as tmp:
@@ -62,7 +62,7 @@ class ScalarIO(unittest.TestCase):
             files = {"trusted statement.json": entry, "my results.jsonl": observed}
             for key, data in files.items():
                 (folder / key).write_bytes(data)
-            p = execute([CHECKER, *files], folder)
+            p = execute([CHECKER, *files, *opts], folder)
             self.assertEqual({x.name for x in folder.iterdir()}, set(files))
             for key, data in files.items():
                 self.assertTrue((folder / key).read_bytes() == data, key)
@@ -166,7 +166,7 @@ class ScalarIO(unittest.TestCase):
         self.check(listed("x0", [(1,), (1,)]), reason="duplicate_input")
         self.check(encode(listed("x0", [(1,), (0,)])).replace(b"[1]", b"[-0]"),
                    reason="duplicate_input")
-        for points in ([], [[]], [[1, 2, 3, 4]], [[0], [0, 1]], [[False]], [1], [[["x"]]]):
+        for points in ([], [[]], [[0], [0, 1]], [[False]], [1], [HI], [[["x"]]]):
             self.check(listed("x0", points), reason="invalid_statement")
         self.check(dict(spec, cases=2), reason="case_count")
         self.check(dict(box(), cases=-1), reason="case_count")
@@ -231,22 +231,50 @@ class ScalarIO(unittest.TestCase):
             self.check(bad, reason=reason)
 
     def test_formula_language_and_budgets(self):
-        for value in ("", "x1", "(x0)", "x0+1", "0X1", "x0 ", "x0\x00", "-0x", "add(x0)",
+        for value in ("", "x1", "x3", "x" + "9"*100, "(x0)", "x0+1", "0X1", "x0 ", "x0\x00", "-0x", "add(x0)",
                       "add(x0,,1)", "add(x0,1,2)", "mul(x0, 2)", str(LO-1), str(HI+1),
                       "0x8000000000000000", "-0x8000000000000001"):
             self.check(listed(value), reason="invalid_formula")
-        for value in ("x3", "x00", "shl(x0,2)", "eq(x0,1)", "other(x0,1)"):
+        for value in ("x00", "shl(x0,2)", "eq(x0,1)", "other(x0,1)"):
             self.check(listed(value), reason="unsupported_formula")
-        nested = "add(0,"*12 + "x0" + ")"*12
-        self.check(listed(nested), [(0, 0)])
-        depth = self.check(listed(f"add(0,{nested})"), reason="spec_budget")
-        self.assertEqual((depth["actual"], depth["limit"]), (13, 12))
-        expr = "x0"
-        for _ in range(4):
-            expr = f"add({expr},{expr})"
-        self.check(listed(expr, [(2,)]), [(2, 32)])
-        terms = self.check(listed(f"sub({expr},1)"), reason="spec_budget")
-        self.assertEqual((terms["actual"], terms["limit"]), (33, 32))
+        nested = "add(1,"*4096 + "x0" + ")"*4096
+        self.check(listed(nested), [(0, 4096)])
+        self.check(listed(nested[:-1]), reason="invalid_formula")
+        self.check(listed(nested, [(x,) for x in range(8)]), reason="spec_budget", opts=("--work", "1"))
+        self.check(listed(nested, [(x,) for x in range(8)]), [(x, x+4096) for x in range(8)],
+                   opts=("--work", "2"))
+
+    def test_statement_sized_inputs(self):
+        width = 129
+        a, b = list(range(width)), list(reversed(range(width)))
+        result = "sub(x128,x10)"
+        self.check(listed(result, [a, b]), [a+[118], b+[-118]])
+        self.check(listed(result, [a, a]), reason="duplicate_input")
+        self.check(listed("x129", [a]), reason="invalid_formula")
+        bad = b.copy()
+        bad[-1] += 1
+        err = self.check(listed(result, [a, b]), [a+[118], bad+[-118]], "input_mismatch")
+        self.assertEqual((err["inputs"], err["expectedInputs"]), (bad, b))
+        spec = box(result, [(-2, -1)] + [(7, 7)]*(width-2) + [(9, 10)])
+        self.check(spec, [[x] + [7]*(width-2) + [y, y-7] for y in (9, 10) for x in (-2, -1)])
+
+    def test_dynamic_work_and_bytes(self):
+        count = 65537
+        spec = box(intervals=[(0, count-1)])
+        data = rows((x, x) for x in range(count))
+        self.check(spec, data)
+        denied = self.check(spec, data, "spec_budget", ("--work", "3"))
+        self.assertEqual((denied["actual"], denied["limit"]), (count, count-1))
+        self.check(spec, data, opts=("--work", "4", "--max-bytes", str(len(data))))
+        self.check(spec, data, "spec_budget", ("--max-bytes", str(len(data)-1)))
+        self.check(spec, data, "spec_budget", ("--max-bytes", str(len(encode(spec))-1)))
+        last = self.check(spec, data[:-7] + b"65535]\n", "spec_mismatch")
+        self.assertEqual(last["recordIndex"], count-1)
+        self.check(listed(inputs=[(x,) for x in range(count)]), data)
+        self.check(listed(inputs=[(x,) for x in range(count)]), data, "spec_budget", ("--work", "3"))
+        padded = b" " * (4 << 20) + encode(listed())
+        large = b" " * (8 << 20) + b"[0,0]"
+        self.check(padded, large, opts=("--max-bytes", str(len(large))))
 
     def test_65536_and_final_witness(self):
         spec = box("min(x0,65534)", [(0, 65535)])
@@ -258,12 +286,12 @@ class ScalarIO(unittest.TestCase):
         self.check(box("x0", [(HI-65535, HI)]), ((x, x) for x in range(HI-65535, HI+1)))
 
     def test_oversized_domains(self):
-        for axes in [[(0, 65536)], [(LO, -1)], [(LO, 0)], [(LO, HI)], [(LO, HI)]*3,
+        for axes in [[(0, 65536)], [(LO, -1)], [(LO, 0)], [(LO, HI)], [(LO, HI)]*3, [(LO, HI)]*11,
                      [(1, 256), (-1, 254), (0, 1)], [(LO, LO), (-4, HI)], [(HI, HI), (LO, 0)]]:
             d = box(intervals=axes)
             actual = d["cases"]
             d["cases"] = 1
-            err = self.check(d, reason="spec_budget")
+            err = self.check(d, reason="spec_budget", opts=("--work", str(2+len(axes))))
             self.assertEqual((err["actual"], err["limit"]), (actual, 65536))
         self.check(b" " * ((4 << 20)+1), reason="spec_budget")
         self.check(box(), b" " * ((8 << 20)+1), "spec_budget")
@@ -275,7 +303,10 @@ class ScalarIO(unittest.TestCase):
             self.assertIn(b"OBSERVATIONS.jsonl", help_text.stdout)
             example = help_text.stdout.splitlines()
             self.check(example[-3], example[-1])
-            for args in ([], ["statement"], ["a", "b", "c"], ["--other", "rows"]):
+            for args in ([], ["statement"], ["a", "b", "c"], ["--other", "rows"],
+                         ["a", "b", "--max-bytes", "0"], ["a", "b", "--work", str(HI//65536 + 1)],
+                         ["a", "b", "--work", "1", "--work", "2"], ["a", "b", "--work", "-1"],
+                         ["a", "b", "--max-bytes", str(HI+1)], ["a", "b", "--other", "1"]):
                 p = execute([CHECKER, *args], folder)
                 self.assertEqual((p.returncode, json.loads(p.stdout)["reason"]), (2, "usage"))
             self.assertEqual(list(Path(folder).iterdir()), [])

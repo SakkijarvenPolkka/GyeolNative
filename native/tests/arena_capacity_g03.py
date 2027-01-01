@@ -9,8 +9,10 @@ from arena import layout
 
 # Each mutation changes exactly one field and must fail validation.
 schema=(root/'src/arena.gy').read_text('ascii')
-layout(schema)
-mutations={'K_BODY_BYTES':65536,'K_CODE_BYTES':4194304,'K_LAYOUT_BYTES':4294967296,
+state,_=layout(schema)
+maximum=state.K_LAYOUT_BYTES
+assert 'K_BODY_BYTES' not in schema and 'K_CODE_BYTES' not in schema
+mutations={'K_LAYOUT_BYTES':state.K_PE_BYTES,'K_PE_BYTES':1<<32,
            'C_CODE_LARGE':553,'C_DIAGNOSTIC_OFFSET':543,'C_LINK_DELTA':562,
            'C_H_SYMBOL_COUNT':583,'K_PAGE_SECTION':112}
 for key,value in mutations.items():
@@ -24,7 +26,7 @@ checks=[]
 def check(value):
     checks.append('    if !('+value+') { return false; }')
 # Compare arbitrary-precision mathematical arithmetic to the real Gyeol
-# helpers before narrowing to a signed offset. Width is always positive.
+# helpers before narrowing to a packed coordinate. Width is always positive.
 hi=2**63-1
 for first,items,width,limit in [
     (0,0,1,0),(0,0,1,-1),(-1,0,1,hi),(0,-1,1,hi),(1,0,0,hi),(0,1,-1,hi),
@@ -35,19 +37,21 @@ for first,items,width,limit in [
     ok=first>=0 and items>=0 and width>0 and end<=limit
     args=','.join('(-9223372036854775807-1)' if n==-2**63 else str(n) for n in (first,items,width,limit))
     check(f'arena_end({args}) == {end if ok else -1}')
-for cap,limit in [(65536,'65536'),(131072,'K_BODY_BYTES'),(4<<20,'4194304'),
-                  (64<<20,'67108864'),(1<<30,'K_CODE_BYTES'),(1<<31,'K_LAYOUT_BYTES')]:
+for cap,limit in [(65536,'65536'),(131072,'131072'),(4<<20,'4194304'),
+                  (64<<20,'67108864'),(1<<30,'1073741824'),
+                  (state.K_PE_BYTES,'K_PE_BYTES'),(maximum,'K_LAYOUT_BYTES')]:
     for required in (cap-1,cap,cap+1):
         check(f'arena_end({cap//2},{required-cap//2},1,{limit}) == {required if required<=cap else -1}')
 for initial,need,want in [(0,0,0),(0,1,1),(1,2,2),(0,65537,131072),(0,131073,262144),
-                          (4<<20,(4<<20)+1,8<<20),(0,1<<30,1<<30),(0,(1<<30)+1,-1),
-                          (1<<30,1,1<<30),((1<<30)+1,1,-1),(-1,0,-1),(0,-1,-1)]:
-    check(f'arena_grow({initial},{need},K_CODE_BYTES) == {want}')
-check('arena_grow(0,K_BODY_BYTES+1,K_BODY_BYTES) == -1')
-check('arena_grow(0,1,K_BODY_BYTES) == 1')
-check('arena_grow(65536,K_BODY_BYTES,K_BODY_BYTES) == K_BODY_BYTES')
-check('arena_end(K_CODE_BYTES,K_CODE_BYTES,1,K_LAYOUT_BYTES) == K_LAYOUT_BYTES')
-check('arena_end(K_CODE_BYTES,K_CODE_BYTES+1,1,K_LAYOUT_BYTES) == -1')
+                          (4<<20,(4<<20)+1,8<<20),(0,1<<30,1<<30),(0,(1<<30)+1,1<<31),(0,(1<<31)+1,1<<32),
+                          (0,(1<<32)+1,1<<33),(0,(1<<62)+1,maximum),
+                          (1<<30,1,1<<30),((1<<31)+1,1,(1<<31)+1),
+                          (0,maximum,maximum),(maximum,1,maximum),(-1,0,-1),(0,-1,-1)]:
+    check(f'arena_grow({initial},{need},K_LAYOUT_BYTES) == {want}')
+check('arena_end(K_LAYOUT_BYTES/2,K_LAYOUT_BYTES-K_LAYOUT_BYTES/2,1,K_LAYOUT_BYTES) == K_LAYOUT_BYTES')
+check('arena_end(K_LAYOUT_BYTES/2,K_LAYOUT_BYTES-K_LAYOUT_BYTES/2+1,1,K_LAYOUT_BYTES) == -1')
+for required in ((1<<31)-1,1<<31,(1<<31)+1,(1<<32)-1,1<<32,(1<<32)+1):
+    check(f'arena_end(0,{required},1,K_LAYOUT_BYTES) == {required}')
 check('arena_grow(4611686018427387904,9223372036854775807,9223372036854775807) == 9223372036854775807')
 with tempfile.TemporaryDirectory(prefix='size-g03-',dir=root/'build') as d:
     work=Path(d)

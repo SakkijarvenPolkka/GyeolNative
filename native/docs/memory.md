@@ -94,7 +94,9 @@ targets are outside this syntax.
   Returning a view, storing one in aggregates, and converting a number into
   an address are outside this safe profile.
 * `bytes(n)` clears every byte. `read_bytes(name)` initializes a mutable
-  view with the complete file. Both allocate in the current activation.
+  view with the complete file. `read_bytes_at(name, offset, count)`
+  allocates just the selected byte range. All three allocate in the
+  current activation.
   Byte storage and collection storage have separate cursors. A request
   that does not fit obtains another OS mapping. Existing storage stays
   in place. Rewinding a cursor releases newer blocks on the next request.
@@ -372,6 +374,28 @@ snapshots and indexes can require more memory than the final text.
 `read_bytes(name)` preserves all byte values, including NUL and invalid
 UTF-8. It uses the size of the opened regular file and checks for premature
 EOF or extra data. A concurrent update of the same length can go undetected.
+
+`read_bytes_at(name, offset, count)` opens the same kind of relative file.
+The two signed 64-bit arguments count bytes from the beginning of the
+file. The call reads exactly the half-open interval [offset, offset+count)
+into a new mutable view. Modifying the view leaves the file unchanged.
+Negative arguments, an offset past EOF, a count exceeding the remaining
+file length or a short read raise R019. A zero-length read at EOF is
+valid. Each call opens the path again, so separate calls can observe
+different contents if another writer updates or replaces the file.
+
+A small read can address a large data file without placing it inside
+a PE image or reserving a file-sized byte buffer. For example, with a
+file named `records.bin` in the working directory, this hosted program
+writes the selected bytes to stdout.
+
+~~~gy
+fn main(offset:i64,count:i64)->unit {
+    let part=read_bytes_at("records.bin",offset,count);
+    write_bytes(part);
+}
+~~~
+
 `write_bytes_new(name, view)` writes exactly the selected range and returns
 `false` if the name already exists. An I/O error after creation can leave
 a partial new file. Use a fresh destination for each run.
@@ -428,11 +452,20 @@ unlimited setting. A further 64 KiB is kept for system calls and errors.
 R004 stops a call that would cross the floor. Depth therefore depends
 on the host. The native bootstrap retains its own bounded word workspace.
 
-A deep application using extended locals, arrays or collections obtains
-workspace lazily. Each active depth owns its payload. A link at the
-parent records the next reusable slot. Siblings reuse the slot and
-the chain retains its maximum depth until process exit. The compiler
-checks both ends of the 4,480-word frame extension before emission.
+A deep application or one whose measured requirements exceed the
+direct workspace stride obtains extension storage lazily. The compiler
+measures each function after lifetime analysis. Every active depth
+owns its payload. The parent stores a link to the next slot. A sibling
+can reuse a slot whose recorded capacity covers the new function. A
+larger requirement grows the capacity geometrically and preserves the
+link to any deeper slots. These high-water allocations remain until exit.
+
+Aggregate snapshots and descriptors grow from the low end. Extra live
+locals and staged call arguments grow from the high end. The compiler
+checks that both frontiers fit the measured allocation and that signed
+x86-64 displacements remain representable. A wide scalar call that needs
+temporary native stack storage checks the actual available stack above
+the diagnostic floor before probing each crossed page.
 The text cursor is independent of the frame extension.
 [Lifetime tests](../tests/lifetimes.py) and
 [call tests](../tests/scale.py) exercise the boundaries.
@@ -497,9 +530,9 @@ Put every scalar range before `result` in `@spec`. A following
 `@machine_contract` can supply explicit machine limits. Omitting it
 keeps the same decoder. A resource-only declaration can carry ranges.
 Both endpoints and scalar formula literals can use the signed i64 range. All arguments need
-bounds under `@spec`. The default exhaustive profile accepts 65,536
-tuples. The [polynomial profile](kernel-abi.md#polynomial-scalar-proofs)
-can cover a larger input box within a 65,536-point grid. Out-of-domain inputs are rejected at ordinary Gyeol call
+bounds under `@spec`. The default switches to automatic proof selection above 65,536
+tuples. A full sweep or [polynomial grid](kernel-abi.md#polynomial-scalar-proofs)
+can be larger when the schedule fits its allowance. Out-of-domain inputs are rejected at ordinary Gyeol call
 sites. External callers must satisfy the declaration. GYEOL_DEBUG enables
 the generated header's checks. The structural contract covers the exported
 body, including RET, and excludes both caller-side checks and ABI adapters.

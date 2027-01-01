@@ -124,30 +124,19 @@ def verify(reference, compiler, out):
             for target in targets:
                 dest = folder / target
                 row = dict(target=target, requested=goal, source=sha256(text).hexdigest())
-                if goal > 2*step:
-                    dest.mkdir()
-                    exe = dest / ('frame.exe' if target == 'windows-x64' else 'frame.elf')
-                    for name, args in [('build', ['-o', exe]), ('check', ['--json'])]:
-                        raw = cli(compiler, [name, path, *args, '--target', target], dest, 1)
-                        info = json.loads(raw)
-                        assert info['code'] == 'S405' and not exe.exists(), info
-                        assert '128 KiB' in info['message'] or '131072' in info['message'], info
-                        (dest / (name + '-error.json')).write_bytes(raw)
-                    row.update(rejected='S405', outputAbsent=True)
-                else:
-                    data, frame = program(compiler, dest, path, target, answer)
-                    assert len(frame) == goal, (goal, len(frame))
-                    if first is None:
-                        first = frame
-                    assert frame == first, (goal, target)
-                    row.update(actual=len(frame), image=sha256(data).hexdigest(),
-                               machine=sha256(frame).hexdigest(), body=len(frame)-len(prologue)-len(epilogue))
-                    if target == host:
-                        row['run'] = answer
-                    if goal <= step:
-                        previous, _ = program(reference, folder / ('p37-' + target), path, target, answer)
-                        assert data == previous, (goal, target)
-                        row['p37Image'] = sha256(previous).hexdigest()
+                data, frame = program(compiler, dest, path, target, answer)
+                assert len(frame) == goal, (goal, len(frame))
+                if first is None:
+                    first = frame
+                assert frame == first, (goal, target)
+                row.update(actual=len(frame), image=sha256(data).hexdigest(),
+                           machine=sha256(frame).hexdigest(), body=len(frame)-len(prologue)-len(epilogue))
+                if target == host:
+                    row['run'] = answer
+                if goal <= step:
+                    previous, _ = program(reference, folder / ('p37-' + target), path, target, answer)
+                    assert data == previous, (goal, target)
+                    row['p37Image'] = sha256(previous).hexdigest()
                 rows.append(row)
     assert hashes == [sha256(p.read_bytes()).hexdigest() for p in (reference, compiler)]
     report = dict(host=host, reference=hashes[0], compiler=hashes[1], lengths=lengths, results=rows)

@@ -3,7 +3,7 @@
 // No user CALL occurs between the bounds check and the final store.
 fn replacement_error(name: i64) -> i64 {
     _ = emit_location(1,pos(name));
-    return fix(x64_branch(-2),address(11));
+    return x64_patch(x64_branch(-2),address(11));
 }
 
 fn replacement_call(name: i64, level: i64) -> i64 {
@@ -66,7 +66,7 @@ fn replacement_call(name: i64, level: i64) -> i64 {
     }
     let safe: i64 = index_guard(false);
     _ = replacement_error(name);
-    _ = fix(safe, pc());
+    _ = x64_patch(safe, pc());
 
     // The frozen copy in RAX is private, even when the source is still
     // visible through a sibling view. A direct update of the source is
@@ -134,6 +134,7 @@ fn store_element(name:i64, slot:i64)->i64 {
     if it < 0 { return it; }
     if !take(93) { return missing(); }
     let index:i64 = get(C_IR_LAST);
+    let proven:bool = fixed_index(array,bracket);
     let element:i64 = element_type(array);
     _ = save_temp(1);
     _ = edit_begin(slot,name);
@@ -145,10 +146,10 @@ fn store_element(name:i64, slot:i64)->i64 {
     _ = move_word(8,10,false);
     _ = move_word(9,0,false);
     _ = restore_temp(0);
-    if !edit_checked() {
+    if !proven && !edit_checked() {
         let safe:i64 = index_guard(false);
         _ = replacement_error(bracket);
-        _ = fix(safe, pc());
+        _ = x64_patch(safe, pc());
     }
     _ = x64_indexed(scalar_store(element),8,0,9,8);
     return 0;

@@ -140,16 +140,16 @@ const APP_STORAGE = 36716544;
 // the code nor its frame references move as the table payload grows.
 const APP_WORK_RVA = 4997120;
 fn table_capacity()->i64 {
-    // The final link checks the actual target, alignment and text growth.
-    // An early declaration must fit even in the smaller base layout.
-    return ((K_LAYOUT_BYTES-APP_WORK_RVA-APP_STORAGE)/4096)*512;
+    // Match the address space of table_word and paged_row. Image offsets
+    // are checked separately once text, imports and alignment are known.
+    return N_ARRAY_WORDS+(1 << 37)/W_ARRAY_WORDS;
 }
 
 // Layout rows are linker state. The assembler can only assign a symbol to
 // a documented callable slot. Lengths and section offsets come from the writer.
 fn app_field(i:i64,v:i64)->i64 {
     let row_start:i64 = get(C_H_SHAPE);
-    if i < 0 || i >= 44 || v < 0 || v > 2147483647 ||
+    if i < 0 || i >= HD_STRIDE/4 || v < 0 || v > K_PE_BYTES ||
        row_start < 1024 || row_start+HD_STRIDE > get(C_H_ORIGIN) ||
        write_word(row_start+4*i,v) < 0 { return hs_fail(); }
     return 0;
@@ -251,18 +251,20 @@ fn app_elf()->i64 {
     return hs_dword(512,APP_FIRST);
 }
 
-// APP_TEXT_SIZE is the bootstrap template's virtual spacing. The packed
-// writer grows past it. Only the executable bytes after the PE headers
-// count towards the code limit. Offset 1024 corresponds to RVA 4096.
+// The host template is initial spacing, not a quota. Offset 1024 is
+// the start of text. Keep it inside the file span and account for the
+// actual alignment, unwind directory and tables during link placement.
 fn app_text_bytes(end:i64)->i64 {
-    if end < 1024 || end-1024 > K_CODE_BYTES { return -1; }
+    if end < 1024 || end > K_LAYOUT_BYTES { return -1; }
     return hs_round(end-1024,512);
 }
 fn app_text_delta(end:i64)->i64 {
     let bytes:i64 = app_text_bytes(end);
     if bytes < 0 { return -1; }
     if bytes <= APP_TEXT_SIZE { return 0; }
-    return hs_round(bytes,4096)-APP_TEXT_SIZE;
+    let rounded:i64 = hs_round(bytes,4096);
+    if rounded < 0 { return -1; }
+    return rounded-APP_TEXT_SIZE;
 }
 // PDATA follows the single .rdata page. Grow its virtual range only when
 // the final number of actual unwind entries needs additional whole pages.
@@ -270,11 +272,27 @@ fn app_layout_delta(end:i64,entries:i64)->i64 {
     let slide:i64 = app_text_delta(end);
     let pdata:i64 = arena_end(0,entries,12,K_LAYOUT_BYTES);
     if slide < 0 || pdata < 0 { return -1; }
-    let extra:i64 = hs_round(pdata,4096)-(APP_WORK_RVA-APP_TEXT_SIZE-12288);
+    let rounded:i64 = hs_round(pdata,4096);
+    if rounded < 0 { return -1; }
+    let extra:i64 = rounded-(APP_WORK_RVA-APP_TEXT_SIZE-12288);
     if extra <= 0 { return slide; }
     return arena_end(slide,extra,1,K_LAYOUT_BYTES);
 }
+// ELF has no PE unwind directory. Place the GOT immediately below
+// the writable mapping, growing the gap if the import list requires it.
+fn app_elf_delta(end:i64,imports:i64)->i64 {
+    let slide:i64 = app_text_delta(end);
+    let got:i64 = hs_round(arena_end(0,imports,8,K_LAYOUT_BYTES),4096);
+    let needed:i64 = arena_end(hs_round(app_text_bytes(end),4096),got,1,K_LAYOUT_BYTES);
+    if slide < 0 || needed < 0 { return -1; }
+    let extra:i64 = needed-(APP_WORK_RVA-4096);
+    if extra > slide { return extra; }
+    return slide;
+}
 fn app_link_delta(end:i64,count:i64)->i64 {
+    if get(C_ELF_MODE) != 0 && get(C_HOST_KIND) == 0 {
+        return app_elf_delta(end,get(C_ABI_IMPORTS));
+    }
     let old:i64 = object_at(292);
     if old < 12 || old%12 != 0 || count <= 0 { return -1; }
     let entries:i64 = arena_end(old/12-1,count,1,K_LAYOUT_BYTES/12);
@@ -338,6 +356,7 @@ fn app_check_references(os:i64)->i64 {
         return hs_fail();
     }
     var start:i64 = first;
+    var reserved:i64 = 0;
     var i:i64 = 0;
     while i < get(C_H_RELOCS) {
         let row:i64 = hs_fixup_row(i);
@@ -347,24 +366,114 @@ fn app_check_references(os:i64)->i64 {
         if dest >= get(C_H_WORK) || (!elf && dest >= get(C_H_RVA)) {
             if at < start || at > get(C_H_CODE)-4 || app_next_reference(origin,elf,start) != at ||
                at+4+app_word(origin,at)+4096-first != dest { return hs_fail(); }
+            reserved = reserved+APP_RIP_SLOT;
             start = at+4;
         }
         i = i+1;
     }
-    if app_next_reference(origin,elf,start) != 0 { return hs_fail(); }
+    if get(C_H_CODE) > first+APP_FIRST-reserved || app_next_reference(origin,elf,start) != 0 { return hs_fail(); }
     return 0;
 }
 
 // APP_FIELD_WRITE + offset indexes one checked little-endian dword. The
 // value is passed independently. The gate only opens on a sealed image.
 fn app_store(at:i64,value:i64)->i64 {
-    if at < 0 || at > K_LAYOUT_BYTES-4 || value < 0 || value > X64_U32_MAX { return -1; }
+    if at < 0 || at > K_PE_BYTES-4 || value < 0 || value > X64_U32_MAX { return -1; }
     return emit(APP_FIELD_WRITE+at,value);
 }
 fn app_adjust(at:i64,amount:i64)->i64 {
     let value:i64 = object_at(at);
     if value < 0 || amount < 0 || value > X64_U32_MAX-amount { return -1; }
     return app_store(at,value+amount);
+}
+// Reserve a slot for each potential far startup reference in the unused
+// part of the assembled template. ELF needs PUSH + LEA/MOVABS/LEA +
+// POP + a return jump (1+7+10+5+1+5), rounded to a patch word.
+// PE preserves its no-stack unwind convention with two signed fields.
+const APP_RIP_SLOT = 32;
+fn app_patch_word(elf:bool,at:i64,value:i64)->i64 {
+    if elf { return write_word(at,value & 0xffffffff); }
+    return app_store(at,value & 0xffffffff);
+}
+// Keep adjacent instruction bytes and respect the sealed prefix gate.
+fn app_patch_part(elf:bool,at:i64,value:i64,n:i64)->i64 {
+    var origin:i64 = -1;
+    if elf { origin = 0; }
+    var i:i64 = 0;
+    while i < n {
+        let p:i64 = at+i;
+        let aligned:i64 = p & -4;
+        let shift:i64 = 8*(p & 3);
+        let old:i64 = app_word(origin,aligned);
+        let b:i64 = (value >>> (8*i)) & 255;
+        if old < 0 || app_patch_word(elf,aligned,(old & ~(255 << shift)) | (b << shift)) < 0 { return -1; }
+        i = i+1;
+    }
+    return 0;
+}
+// Reuse the user-code encoder in the ELF output window. Startup does
+// not assume a private outgoing frame. Save a distinct scratch register
+// across the sequence and preserve flags. No absolute VA enters the file.
+fn app_elf_stub(ins:i64,slot:i64,target:i64,resume:i64)->i64 {
+    let reg:i64 = ((ins >>> 19) & 7) | ((ins & 4) << 1);
+    if reg == 4 || get(C_CALLBACK) != 0 || get(C_H_ORIGIN) != 0 || get(C_H_BAD) != 0 { return -1; }
+    var scratch:i64 = 0;
+    if reg == 0 { scratch = 1; }
+    let kind:i64 = get(C_H_KIND);
+    let cursor:i64 = get(C_H_OUT);
+    _ = put(C_H_KIND,2);
+    _ = hs_seek(slot);
+    _ = hs_b(80+scratch);
+    _ = x64_far_pair(reg,scratch,target);
+    _ = hs_b(88+scratch);
+    _ = hs_b(233);
+    let site:i64 = get(C_H_OUT)+4;
+    _ = hs_i(resume-site);
+    _ = put(C_H_OUT,cursor);
+    _ = put(C_H_KIND,kind);
+    if get(C_H_BAD) != 0 || !x64_rel32(site,resume) || site > slot+APP_RIP_SLOT { return -1; }
+    return 0;
+}
+// Keep the PE startup sequence leaf-only. The address field in the
+// final PE is a DWORD and fits in two checked signed displacements.
+fn app_far_reference(elf:bool,origin:i64,at:i64,target:i64,slot:i64)->i64 {
+    if at < app_prefix(elf)+2 || target < 0 || (!elf && target > X64_U32_MAX) ||
+       slot < at+4 || slot+APP_RIP_SLOT > app_prefix(elf)+APP_FIRST { return -1; }
+    let delta:i64 = target-(slot+7);
+    let low:i64 = delta/2;
+    let high:i64 = delta-low;
+    if !x64_rel32(at+4,slot) || (!elf && (!x64_wide(low) || !x64_wide(high))) { return -1; }
+    if !elf && (app_word(origin,at-2) & 65535) == 0x15ff {
+        // NOP, CALL stub. LEA r11,[RIP+low], JMP [r11+high].
+        if app_patch_part(elf,at-2,0xe890,2) < 0 ||
+           app_patch_word(elf,at,slot-(at+4)) < 0 ||
+           app_patch_part(elf,slot,0x1d8d4c,3) < 0 || app_patch_word(elf,slot+3,low) < 0 ||
+           app_patch_part(elf,slot+7,0xa3ff41,3) < 0 || app_patch_word(elf,slot+10,high) < 0 { return -1; }
+        return 0;
+    }
+    if at < app_prefix(elf)+3 { return -1; }
+    let ins:i64 = app_word(origin,at-3) & 0xffffff;
+    if (ins & 0xc7fffb) != 0x058d48 { return -1; }
+    let reg:i64 = (ins >>> 19) & 7;
+    var rex:i64 = 72;
+    if (ins & 4) != 0 { rex = 77; }
+    if reg == 4 && rex == 72 { return -1; }
+    // JMP stub, NOP, NOP. Recreate the original RIP-relative LEA and
+    // continue at the following instruction, even for extended registers.
+    if app_patch_part(elf,at-3,233,1) < 0 || app_patch_word(elf,at-2,slot-at-2) < 0 ||
+       app_patch_part(elf,at+2,0x9090,2) < 0 { return -1; }
+    if elf { return app_elf_stub(ins,slot,target,at+4); }
+    if app_patch_part(elf,slot,ins,3) < 0 ||
+       app_patch_word(elf,slot+3,low) < 0 ||
+       app_patch_part(elf,slot+7,rex | 0x8d00 | ((128+9*reg) << 16),3) < 0 { return -1; }
+    var p:i64 = slot+10;
+    if reg == 4 {
+        if app_patch_part(elf,p,36,1) < 0 { return -1; }
+        p = p+1;
+    }
+    if app_patch_word(elf,p,high) < 0 || app_patch_part(elf,p+4,233,1) < 0 ||
+       !x64_rel32(p+9,at+4) || app_patch_word(elf,p+5,at+4-(p+9)) < 0 { return -1; }
+    return 0;
 }
 fn app_rebase_runtime(elf:bool)->i64 {
     let work:i64 = get(C_LINK_DELTA);
@@ -374,21 +483,43 @@ fn app_rebase_runtime(elf:bool)->i64 {
     let base:i64 = app_workspace_offset(elf);
     var origin:i64 = -1;
     if elf { origin = 0; }
-    var start:i64 = app_prefix(elf);
-    while true {
+    let begin:i64 = app_prefix(elf);
+    var start:i64 = begin;
+    var slot:i64 = begin+APP_FIRST;
+    // Enumerate before editing. Newly written stubs must never be
+    // mistaken for source relocations by the template scanner.
+    var count:i64 = 0;
+    var scan:i64 = app_next_reference(origin,elf,start);
+    while scan > 0 {
+        count = count+1;
+        start = scan+4;
+        scan = app_next_reference(origin,elf,start);
+    }
+    if scan < 0 || slot-APP_RIP_SLOT*count < start { return -1; }
+    start = begin;
+    while count > 0 {
         let at:i64 = app_next_reference(origin,elf,start);
-        if at <= 0 { return at; }
+        if at <= 0 { return -1; }
         let original:i64 = app_word(origin,at);
         let target:i64 = at+4+original;
         var addend:i64 = data;
         if target >= base { addend = work; }
-        if original < 0 || !x64_rel32(at+4,target+addend) { return -1; }
-        if elf {
-            if write_word(at,original+addend) < 0 { return -1; }
-        } else { if app_store(at,original+addend) < 0 { return -1; } }
+        if original < 0 || !arena_fits(target,addend,1,K_LAYOUT_BYTES) { return -1; }
+        if x64_rel32(at+4,target+addend) {
+            if app_patch_word(elf,at,original+addend) < 0 { return -1; }
+        } else {
+            slot = slot-APP_RIP_SLOT;
+            var p:i64 = slot;
+            while p < slot+APP_RIP_SLOT {
+                if app_word(origin,p) != 0 { return -1; }
+                p = p+4;
+            }
+            if app_far_reference(elf,origin,at,target+addend,slot) < 0 { return -1; }
+        }
         start = at+4;
+        count = count-1;
     }
-    return -1;
+    return 0;
 }
 fn app_rebase_elf()->i64 { return app_rebase_runtime(true); }
 
@@ -416,14 +547,115 @@ fn app_rebase_imports(delta:i64)->i64 {
     return app_adjust(360,delta);
 }
 
+// Application wrappers and the checked bodies they call are separate
+// machine ranges. The ordinary fixed prologue is described by the host
+// template. Additional records and their recipes follow in .pdata.
+// The PE exception directory covers records only, never the recipes.
+const K_PAGE_APP_EXTENSION = 167;
+fn app_span(id:i64)->i64 {
+    return paged_row(Region(0,0,5),id,K_PAGE_APP_EXTENSION);
+}
+// Record the first PC at each new RSP value. At the SUB or ADD itself
+// the preceding unwind state is still the correct one.
+fn app_extension(id:i64,restored:bool)->i64 {
+    var slot:i64 = app_span(id);
+    if restored { slot = slot+1; }
+    return put(slot,pc());
+}
+fn app_alloc_codes(bytes:i64)->i64 {
+    if bytes <= 128 { return 1; }
+    if bytes <= 524280 { return 2; }
+    return 3;
+}
+fn app_recipe_size(bytes:i64,saved:i64)->i64 {
+    return 4+4*((app_alloc_codes(bytes)+saved+1)/2);
+}
+// Keep the common PE writer independent of the scalar compiler.
+// Each wrapper publishes its outgoing area, leaf frame and prologue
+// alongside the two measured PCs. The seed emits ordinary frames only.
+fn app_scalar_frame(id:i64,extra:i64,bytes:i64,prolog:i64)->i64 {
+    let span:i64 = app_span(id);
+    _ = put(span+2,extra);
+    _ = put(span+3,bytes);
+    return put(span+4,prolog);
+}
+struct AppDirectory { rows:i64, recipes:i64 }
+fn app_directory(count:i64)->AppDirectory {
+    if get(C_ELF_MODE) != 0 || get(C_HOST_KIND) != 0 || get(C_ARTIFACT_MODE) != 0 ||
+       get(C_CHECK_ONLY) != 0 || get(signature(0)) == 0 ||
+       (get(C_EXPORT_COUNT) == 0 && get(C_PRIVATE_COUNT) == 0) { return AppDirectory(0,0); }
+    let frame:i64 = hs_frame_row(0);
+    _ = word_frame(frame);
+    var rows:i64 = 0;
+    var recipes:i64 = 0;
+    var i:i64 = 0;
+    while i < count {
+        if get(app_span(i)+2) != 0 || get(app_span(i)+3) != 0 {
+            let bytes:i64 = get(app_span(i)+3);
+            if bytes > 0 {
+                rows = rows+1;
+                recipes = recipes+app_recipe_size(bytes,0);
+            }
+            let extra:i64 = get(app_span(i)+2);
+            if extra > 0 {
+                rows = rows+2;
+                let size:i64 = get(frame+3);
+                let saved:i64 = get(frame+2);
+                recipes = recipes+app_recipe_size(size+extra,saved)+app_recipe_size(size,saved);
+            }
+        }
+        i = i+1;
+    }
+    return AppDirectory(rows,recipes);
+}
+fn app_reserve(d:AppDirectory)->i64 { return d.rows*12+hs_round(d.recipes,12); }
+
+// Write one version 1 UNWIND_INFO into the sealed directory. A secondary
+// wrapper interval begins with an already established frame, so its
+// allocation and all preceding register saves apply at offset zero.
+// The active word ABI supplies the push order and base allocation.
+fn app_recipe(at:i64,frame:i64,bytes:i64,prolog:i64)->i64 {
+    var saved:i64 = 0;
+    if frame != 0 { saved = get(frame+2); }
+    let slots:i64 = app_alloc_codes(bytes);
+    let size:i64 = app_recipe_size(bytes,saved);
+    if bytes <= 0 || bytes%8 != 0 || bytes > X64_U32_MAX || prolog < 0 || prolog > 255 ||
+       !arena_fits(at,size,1,object_at(532)) ||
+       app_store(at,1 | (prolog << 8) | ((slots+saved) << 16)) < 0 { return -1; }
+    var code:i64 = 0;
+    if slots == 1 { code = 2 | ((bytes/8-1) << 4); }
+    if slots == 2 { code = 1 | ((bytes/8) << 8); }
+    if slots == 3 { code = 17 | (bytes << 8); }
+    var packed:i64 = prolog | (code << 8);
+    var i:i64 = 0;
+    while i < (size-4)/2 {
+        if i >= slots && i < slots+saved {
+            packed = packed | (get(frame+5+saved-1-(i-slots)) << (12+16*(i%2)));
+        }
+        if i%2 == 1 {
+            if app_store(at+2+i*2,packed & X64_U32_MAX) < 0 { return -1; }
+            packed = packed >>> 32;
+        }
+        i = i+1;
+    }
+    return at+size;
+}
+fn app_range(p:i64,start:i64,end:i64,info:i64)->i64 {
+    if start < 1024+APP_FIRST || end <= start || end > get(C_NEXT_ENTRY) ||
+       app_store(p,start+3072) < 0 || app_store(p+4,end+3072) < 0 || app_store(p+8,info) < 0 {
+        return -1;
+    }
+    return 0;
+}
 // Derive the unwind ranges from the same checked entry and body-end
 // offsets used to resolve calls. No second table indexed by a u16 id.
-fn app_unwind(count:i64,delta:i64)->i64 {
+fn app_unwind(count:i64,delta:i64,d:AppDirectory)->i64 {
     let first:i64 = object_at(492);
-    let length:i64 = object_at(292);
-    if first < 1024 || count < 1 || !arena_fits(12,count,12,length) ||
-       !arena_fits(first,length,1,object_at(532)) || length%12 != 0 { return -1; }
-    let helpers:i64 = length-count*12;
+    let reserved:i64 = object_at(292);
+    let length:i64 = reserved-hs_round(d.recipes,12);
+    if first < 1024 || count < 1 || !arena_fits(12,count+d.rows,12,length) ||
+       !arena_fits(first,reserved,1,object_at(532)) || length%12 != 0 { return -1; }
+    let helpers:i64 = length-(count+d.rows)*12;
     var p:i64 = first;
     if delta != 0 {
         while p < first+helpers {
@@ -433,6 +665,8 @@ fn app_unwind(count:i64,delta:i64)->i64 {
     }
     p = first+helpers;
     let info:i64 = object_at(p+8)+delta;
+    let virtual:i64 = object_at(288)+delta-first;
+    var recipe:i64 = first+length;
     var previous:i64 = 1024+APP_FIRST;
     var i:i64 = 0;
     while i < count {
@@ -440,30 +674,67 @@ fn app_unwind(count:i64,delta:i64)->i64 {
         let start:i64 = get(row+13);
         let end:i64 = get(row+14);
         if start < previous || start%32 != 0 || !arena_fits(start,29,1,end) ||
-           !arena_fits(end,18,1,get(C_NEXT_ENTRY)) {
-            return -1;
-        }
-        if app_store(p,start+3072) < 0 || app_store(p+4,end+3090) < 0 || app_store(p+8,info) < 0 {
-            return -1;
+           !arena_fits(end,18,1,get(C_NEXT_ENTRY)) { return -1; }
+        var extra:i64 = 0;
+        var bytes:i64 = 0;
+        if d.rows > 0 {
+            extra = get(app_span(i)+2);
+            bytes = get(app_span(i)+3);
         }
         previous = end+18;
+        if extra == 0 {
+            if app_range(p,start,previous,info) < 0 { return -1; }
+        } else {
+            let active:i64 = get(app_span(i));
+            let restored:i64 = get(app_span(i)+1);
+            if active < start+29 || restored > end || app_range(p,start,active,info) < 0 ||
+               app_range(p+12,active,restored,virtual+recipe) < 0 { return -1; }
+            let frame:i64 = hs_frame_row(0);
+            recipe = app_recipe(recipe,frame,get(frame+3)+extra,0);
+            if recipe < 0 || app_range(p+24,restored,previous,virtual+recipe) < 0 { return -1; }
+            recipe = app_recipe(recipe,frame,get(frame+3),0);
+            if recipe < 0 { return -1; }
+            p = p+24;
+        }
         p = p+12;
+        if bytes > 0 {
+            let code:CodeRange = code_range(i);
+            let prolog:i64 = get(app_span(i)+4);
+            // Probes and bank copies leave RSP intact. Start at SUB if
+            // the preceding bytes would overflow SizeOfProlog.
+            var begin:i64 = code.leaf;
+            var offset:i64 = prolog;
+            if offset > 255 { begin = begin+offset-7; offset = 7; }
+            if code.leaf != previous || offset < 7 || begin+offset >= code.limit ||
+               app_range(p,begin,code.limit,virtual+recipe) < 0 { return -1; }
+            recipe = app_recipe(recipe,0,bytes,offset);
+            if recipe < 0 { return -1; }
+            previous = code.limit;
+            p = p+12;
+        }
         i = i+1;
     }
+    if p != first+length || recipe != p+d.recipes { return -1; }
+    if reserved != length { return app_store(292,length); }
     return 0;
 }
 
 fn app_finish()->i64 {
+    // ELF consumes the checked i64 placement and code directly. Only the
+    // PE writer and the private bootstrap image use a PE directory.
+    if get(C_ELF_MODE) != 0 && get(C_HOST_KIND) == 0 { return 0; }
     // The compact P37 directory is already complete. Expanded images
     // use the independent signed i64 ranges in the function signatures.
-    if get(C_CODE_LARGE) == 0 { return 0; }
+    let directory:AppDirectory = app_directory(get(C_FUNCTION_COUNT));
+    if get(C_CODE_LARGE) == 0 && get(C_LINK_DELTA) == 0 && directory.rows == 0 { return 0; }
     let delta:i64 = app_text_delta(get(C_NEXT_ENTRY));
     let slide:i64 = get(C_LINK_DELTA);
-    if delta < 0 || slide < delta || slide > K_LAYOUT_BYTES-APP_WORK_RVA-APP_STORAGE { return -1; }
+    if delta < 0 || slide < delta || slide > K_PE_BYTES-APP_WORK_RVA-APP_STORAGE { return -1; }
     let count:i64 = get(C_FUNCTION_COUNT);
-    if app_unwind(count,delta) < 0 { return -1; }
+    let extent:i64 = object_at(292);
+    if app_unwind(count,delta,directory) < 0 { return -1; }
     // Even entries that fit in the last reserved page can extend VirtualSize.
-    if object_at(480) < object_at(292) && app_store(480,object_at(292)) < 0 { return -1; }
+    if object_at(480) < extent && app_store(480,extent) < 0 { return -1; }
     if slide == 0 { return 0; }
     if app_rebase_runtime(false) < 0 { return -1; }
     if delta != 0 {

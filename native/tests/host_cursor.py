@@ -12,6 +12,7 @@ from variants import root, cc, invoke, suffix
 HI = (1 << 63) - 1
 LO = -(1 << 63)
 WORD = 0xD7A41F8C
+IMAGE = HI
 
 # Reuse the existing cell protocol. The fake device records reads, writes,
 # callbacks and the failure latch independently of the cursor calculations.
@@ -90,12 +91,14 @@ def exercise(exe, c):
 
     # Patch and append for compiler, nested, device, GIR executable and file windows.
     for cap, args in ((c['H_LIMIT'], {}), (37, dict(origin=511)),
-                      (1 << 31, dict(device=1)), (1 << 31, dict(gir=1, mode=3)),
+                      (IMAGE, dict(device=1)), (IMAGE, dict(gir=1, mode=3)),
                       (HI, dict(gir=1, mode=1)), (HI, dict(gir=1, mode=2))):
         for op, value, n in ((1, -1, 0), (2, 0, 0), (3, 7, 7), (4, 0, 0),
                              (5, 255, 1), (6, 0x81234567, 4)):
             for over in (0, 1):
                 check(op, cap-4-n+over, value, cap, **args)
+    for at in ((1 << 31)-1, 1 << 31, (1 << 31)+1, (1 << 32)-1, 1 << 32, (1 << 32)+1):
+        check(1, at, WORD, IMAGE, device=1)
     nested = dict(origin=11)
     for at, value in ((-1, 0), (LO, 1), (0, -1), (0, LO), (0, HI), (0, 0), (HI, HI)):
         check(3, at, value, 19, **nested)

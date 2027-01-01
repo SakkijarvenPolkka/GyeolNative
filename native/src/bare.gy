@@ -82,8 +82,12 @@ fn native_plan(id:i64)->i64 {
 }
 
 fn native_pc(target:i64)->i64 {
-    if target == get(C_IR_COUNT)+1 { return get(C_NATIVE_END); }
-    if target <= 0 || target > get(C_IR_COUNT) { return hs_fail(); }
+    let count:i64 = get(C_IR_COUNT);
+    if target <= 0 || target > count+1 { return hs_fail(); }
+    // The inner sizing walk has no final forward PCs yet. A placeholder
+    // at offset zero can be out of reach even for adjacent instructions.
+    if get(C_NATIVE_END) == 0 { return get(C_H_OUT); }
+    if target == count+1 { return get(C_NATIVE_END); }
     return get(ir_value(target));
 }
 fn native_load(input:i64,r:i64)->i64 {
@@ -104,6 +108,9 @@ fn native_call(i:i64,q:IRInst)->i64 {
         arg = p.left;
     }
     if bx_active() && get(ir_value(i)+7) == 1 { return bx_inline(q.data); }
+    // Function entry positions become authoritative in the outer
+    // resolution pass. The transfer size is fixed on all three targets.
+    if get(C_RESOLVE_PASS) == 0 { return native_jump(get(C_H_OUT),true); }
     return native_jump(get(code_entry(q.data)),true);
 }
 fn native_loop(i:i64,q:IRInst,a:i64,b:i64)->i64 {

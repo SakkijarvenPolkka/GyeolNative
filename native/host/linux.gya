@@ -1011,8 +1011,11 @@ label multi
   sub rsi rax
   cmpi rsi 1
   jb usage
-  cmpi rsi 4194305
-  ja usage
+  mov rcx rsi
+  subi rcx 1
+  call source-row
+  test rcx
+  jl usage
   st rsi rsp 64
 label prepare
   getrip r14 ctx
@@ -1064,10 +1067,9 @@ label read-unit
   ld rcx rsp 48
   mov rdx rax
   sub rdx rcx
-  # Keep the file row as a cell index. It may not have backing storage yet.
-  muli rdx 2
-  addi rdx 17739454
-  st rdx rsp 72
+  mov rcx rdx
+  call source-row
+  st rcx rsp 72
   ld rcx rsp 168
   test rcx
   je ordinary-unit
@@ -1105,8 +1107,7 @@ label compiler-units
   jmp abi-error
 label compiler-unit-path
   mov rcx rax
-  muli rcx 2
-  addi rcx 17739454
+  call source-row
   call fn:get
   ld rdx r14 8524392
   cmp rax rdx
@@ -1290,8 +1291,6 @@ label joined
   jne io
   cmpi rax 5
   jle abi-error
-  cmpi rax 4194305
-  ja abi-error
   mov rsi rax
   ld rax r14 48
   test rax
@@ -1321,7 +1320,8 @@ label manifest-ready
   test rax
   jne io
 label manifest-consumed
-  imm rcx 17739456
+  imm rcx 1
+  call source-row
   call fn:get
   cmpi rax 1539
   jne abi-error
@@ -1335,8 +1335,7 @@ label manifest-consumed
   ld rcx r14 8520024
   subi rcx 5
   st rcx r14 8520024
-  muli rcx 2
-  addi rcx 17739454
+  call source-row
   call fn:get
   st rax r14 8523672
 label checked-input
@@ -1731,82 +1730,28 @@ label @register-pressure-9
   imm rdx 21
   imm r8 1
   call write
-  ld rax r14 8520176
-  cmpi rax 0
-  jbe @register-pressure-2
-  ld rcx r14 8520768
-  imm r8 1
-  call decimal
-  ld rax r14 8520176
-  cmpi rax 1
-  jbe @register-pressure-2
-  addr rcx @register-pressure-19
+  imm rax 0
+  st rax r14 8524320
+label @reg-source-next
+  ld rax r14 8524320
+  ld rdx r14 8520176
+  cmp rax rdx
+  je @register-pressure-2
+  test rax
+  je @reg-source-value
+  addr rcx @spec-detail-22
   imm rdx 1
   imm r8 1
   call write
-  ld rcx r14 8520776
+label @reg-source-value
+  ld rax r14 8524320
+  lea r11 r14 8520768
+  ldx rcx r11 rax
+  addi rax 1
+  st rax r14 8524320
   imm r8 1
   call decimal
-  ld rax r14 8520176
-  cmpi rax 2
-  jbe @register-pressure-2
-  addr rcx @register-pressure-20
-  imm rdx 1
-  imm r8 1
-  call write
-  ld rcx r14 8520784
-  imm r8 1
-  call decimal
-  ld rax r14 8520176
-  cmpi rax 3
-  jbe @register-pressure-2
-  addr rcx @register-pressure-21
-  imm rdx 1
-  imm r8 1
-  call write
-  ld rcx r14 8520792
-  imm r8 1
-  call decimal
-  ld rax r14 8520176
-  cmpi rax 4
-  jbe @register-pressure-2
-  addr rcx @register-pressure-22
-  imm rdx 1
-  imm r8 1
-  call write
-  ld rcx r14 8520800
-  imm r8 1
-  call decimal
-  ld rax r14 8520176
-  cmpi rax 5
-  jbe @register-pressure-2
-  addr rcx @register-pressure-23
-  imm rdx 1
-  imm r8 1
-  call write
-  ld rcx r14 8520808
-  imm r8 1
-  call decimal
-  ld rax r14 8520176
-  cmpi rax 6
-  jbe @register-pressure-2
-  addr rcx @register-pressure-24
-  imm rdx 1
-  imm r8 1
-  call write
-  ld rcx r14 8520816
-  imm r8 1
-  call decimal
-  ld rax r14 8520176
-  cmpi rax 7
-  jbe @register-pressure-2
-  addr rcx @register-pressure-25
-  imm rdx 1
-  imm r8 1
-  call write
-  ld rcx r14 8520824
-  imm r8 1
-  call decimal
+  jmp @reg-source-next
 label @register-pressure-2
   addr rcx @register-pressure-26
   imm rdx 2
@@ -1978,6 +1923,15 @@ label @spec-reason-15-1
   call write
   jmp @501
 label @spec-reason-16-1
+  ld rax r14 8520192
+  cmpi rax 17
+  jne @spec-reason-17-1
+  addr rcx @spec-reason-17-2
+  imm rdx 9
+  imm r8 1
+  call write
+  jmp @501
+label @spec-reason-17-1
   addr rcx @518
   imm rdx 20
   imm r8 1
@@ -2208,6 +2162,46 @@ label @spec-op-22-1
   call write
   jmp @522
 label @spec-op-23-1
+  ld rax r14 8520960
+  cmpi rax 24
+  jne @spec-op-24-1
+  addr rcx @spec-op-24-2
+  imm rdx 7
+  imm r8 1
+  call write
+  jmp @522
+label @spec-op-24-1
+  ld rax r14 8520960
+  cmpi rax 25
+  jne @spec-op-25-1
+  addr rcx @spec-op-25-2
+  imm rdx 7
+  imm r8 1
+  call write
+  jmp @522
+label @spec-op-25-1
+  ld rax r14 8520960
+  cmpi rax 26
+  jne @spec-op-26-1
+  addr rcx @spec-op-26-2
+  imm rdx 7
+  imm r8 1
+  call write
+  jmp @522
+label @spec-op-26-1
+  ld rax r14 8520960
+  subi rax 27
+  cmpi rax 11
+  ja @spec-fp-unknown
+  muli rax 13
+  addr rcx @spec-fp-names
+  add rcx rax
+  ld8 rdx rcx 0
+  addi rcx 1
+  imm r8 1
+  call write
+  jmp @522
+label @spec-fp-unknown
   addr rcx @547
   imm rdx 12
   imm r8 1
@@ -2306,6 +2300,8 @@ label @549
   cmpi rax 15
   je @558
   cmpi rax 16
+  je @558
+  cmpi rax 17
   je @558
   cmpi rax 8
   jne @559
@@ -2411,61 +2407,32 @@ label @spec-detail-18
   imm rdx 11
   imm r8 1
   call write
-  ld rax r14 8523648
-  cmpi rax 0
+  imm rax 0
+  st rax r14 8524320
+label @spec-input-next
+  ld rax r14 8524320
+  ld rdx r14 8524312
+  cmp rax rdx
   je @spec-detail-21
-  ld rcx r14 8523576
-  imm r8 1
-  call decimal
-  ld rax r14 8523648
-  cmpi rax 1
-  je @spec-detail-21
-  cmpi rax 2
-  je @spec-detail-21
-  cmpi rax 4
-  je @spec-detail-21
-  cmpi rax 8
-  je @spec-detail-21
+  test rax
+  je @spec-input-value
   addr rcx @spec-detail-22
   imm rdx 1
   imm r8 1
   call write
-  ld rcx r14 8523584
+label @spec-input-value
+  ld rax r14 8524320
+  ld rcx r14 8524272
+  mul rcx rax
+  ld r11 r14 8524264
+  add rcx r11
+  addi rax 1
+  st rax r14 8524320
+  call fn:get
+  mov rcx rax
   imm r8 1
   call decimal
-  ld rax r14 8523648
-  cmpi rax 3
-  je @spec-detail-21
-  cmpi rax 5
-  je @spec-detail-21
-  cmpi rax 6
-  je @spec-detail-21
-  cmpi rax 9
-  je @spec-detail-21
-  cmpi rax 10
-  je @spec-detail-21
-  cmpi rax 12
-  je @spec-detail-21
-  addr rcx @spec-detail-23
-  imm rdx 1
-  imm r8 1
-  call write
-  ld rcx r14 8521216
-  imm r8 1
-  call decimal
-  ld rax r14 8523640
-  cmpi rax 5
-  jne @spec-detail-21
-  ld rax r14 8523648
-  cmpi rax 15
-  jne @spec-detail-21
-  addr rcx @spec-detail-23
-  imm rdx 1
-  imm r8 1
-  call write
-  ld rcx r14 8521240
-  imm r8 1
-  call decimal
+  jmp @spec-input-next
 label @spec-detail-21
   addr rcx @spec-detail-24
   imm rdx 1
@@ -2477,7 +2444,7 @@ label @spec-detail-16
   imm rdx 10
   imm r8 1
   call write
-  ld rcx r14 8523576
+  ld rcx r14 8524264
   imm r8 1
   call decimal
   jmp @spec-detail-17
@@ -2486,14 +2453,14 @@ label @spec-detail-15
   imm rdx 5
   imm r8 1
   call write
-  ld rcx r14 8523576
+  ld rcx r14 8524264
   imm r8 1
   call decimal
   addr rcx @spec-detail-27
   imm rdx 5
   imm r8 1
   call write
-  ld rcx r14 8523584
+  ld rcx r14 8524272
   imm r8 1
   call decimal
 label @spec-detail-17
@@ -2578,6 +2545,12 @@ label lookup-hint
   call numbered-row
   test rcx
   je @563
+  ld rax r14 8523464
+  cmpi rax 681
+  jne ordinary-hint
+  call axis-hint
+  jmp @563
+label ordinary-hint
   imm r8 1
   call write
   jmp @563
@@ -5847,6 +5820,9 @@ label cli:exit
   imm rax 60
   syscall
   int3
+# A failed refill is terminal and may be nested inside a compiler call.
+# It cannot enter the outer command's stack-based cleanup.
+label ic:read-failed
 label io
   addr rcx @1460
   imm rdx 27
@@ -6135,16 +6111,6 @@ end 1
 frame gate:pattern 0 3 r12 r13 r14
   getrip r14 ctx
   call fn:pattern
-end 1
-
-frame gate:get 0 3 r12 r13 r14
-  getrip r14 ctx
-  call fn:get
-end 1
-
-frame gate:put 0 3 r12 r13 r14
-  getrip r14 ctx
-  call fn:put
 end 1
 
 frame gate:open_image 0 3 r12 r13 r14
@@ -6757,8 +6723,8 @@ label ic:arg-text
   ld rcx rsp 32
   call ic:len
   add r15 rax
-  cmpi r15 2147483647
-  ja ic:args-return
+  test r15
+  jl ic:args-return
 label ic:arg-skip
   addi r13 1
   cmp r13 rsi
@@ -7001,6 +6967,8 @@ label ic:exact-loop
   je ic:exact-loop
   test rax
   jle ic:exact-fail
+  cmp rax rdx
+  ja ic:exact-fail
   add rsi rax
   sub rdx rax
   jne ic:exact-loop
@@ -7042,9 +7010,7 @@ label ic:load-open
   jne ic:open-bad
   ld rdx rsp 80
   cmpi rdx 208
-  jb ic:open-bad
-  cmpi rdx 2147483647
-  ja ic:open-bad
+  jl ic:open-bad
   mov rax rdi
   jmp ic:open-end
 label ic:open-bad
@@ -7054,24 +7020,56 @@ label ic:open-bad
 label ic:open-end
 end 1
 
-# Consume the remaining bytes and the descriptor on both exits.
-frame ic:read-last 0 1 rbx
-  call ic:exact
-  mov rbx rax
-  imm rax 3
-  syscall
-  test rax
-  jne ic:last-bad
-  mov rax rbx
-  jmp ic:last-end
-label ic:last-bad
+# RCX points to the complete GIC2 header, RDX is the opened file length.
+# Subtract each variable field before reserving private storage. A sparse
+# file with only a magic and length must never size a full snapshot.
+frame ic:envelope 0 0
   imm rax 0
-label ic:last-end
+  ld r8 rcx 0
+  imm r9 18939415535900999
+  cmp r8 r9
+  jne ic:envelope-end
+  ld r8 rcx 8
+  cmp r8 rdx
+  jne ic:envelope-end
+  subi rdx 208
+  ld r8 rcx 48
+  cmp r8 rdx
+  ja ic:envelope-end
+  sub rdx r8
+  ld r8 rcx 64
+  cmp r8 rdx
+  ja ic:envelope-end
+  sub rdx r8
+  ld r8 rcx 72
+  cmp r8 rdx
+  ja ic:envelope-end
+  sub rdx r8
+  ld r8 rcx 80
+  mov r9 rdx
+  shr r9 4
+  cmp r8 r9
+  ja ic:envelope-end
+  muli r8 16
+  sub rdx r8
+  ld r8 rcx 88
+  cmp r8 rdx
+  ja ic:envelope-end
+  sub rdx r8
+  ld r8 rcx 120
+  cmp r8 rdx
+  ja ic:envelope-end
+  sub rdx r8
+  test rdx
+  je ic:envelope-end
+  ld r8 rcx 128
+  cmp r8 rdx
+  set 4
+label ic:envelope-end
 end 1
 
-frame ic:load 2 4 rbx rdi r12 r13
+frame ic:load 26 4 rbx rdi r12 r13
   mov rbx rdx
-  imm r12 0
   imm rax -1
   st rax rbx 8
   call ic:open-read
@@ -7085,44 +7083,37 @@ label ic:load-file
   jl ic:load-fail
   mov rdi rax
   mov r13 rdx
-# Inspect the envelope on the already open descriptor before allocating the
-# full payload. A truncated cache or an unrelated file never sizes a buffer.
+# Inspect the envelope on the already open descriptor before allocating
+# reader state. A truncated cache or unrelated file never sizes a buffer.
   lea rax r14 8524464
   cmp rbx rax
-  jne ic:load-allocate
+  jne ic:load-self
   lea rdx rsp 32
-  imm r8 16
+  imm r8 208
   call ic:exact
   test rax
   je ic:load-close
-  ld rax rsp 32
-  imm rdx 18939415535900999
-  cmp rax rdx
-  jne ic:load-close
-  ld rax rsp 40
-  cmp rax r13
-  jne ic:load-close
-label ic:load-allocate
+  lea rcx rsp 32
   mov rdx r13
-  call ic:alloc
+  call ic:envelope
+  test rax
+  je ic:load-close
+  mov rcx rdi
+  mov rdx r13
+  lea r8 rsp 32
+  call ic:reader
   test rax
   je ic:load-close
   mov r12 rax
-  mov rdx r12
-  mov r8 r13
-  lea rax r14 8524464
-  cmp rbx rax
-  jne ic:load-read
-  ld rax rsp 32
-  st rax rdx 0
-  ld rax rsp 40
-  st rax rdx 8
-  addi rdx 16
-  subi r8 16
-label ic:load-read
-  call ic:read-last
+  jmp ic:load-ok
+label ic:load-self
+  mov rcx rdi
+  mov rdx r13
+  call ic:producer
   test rax
-  je ic:load-fail
+  je ic:load-close
+  mov r12 rax
+label ic:load-ok
   st r12 rbx 0
   st r13 rbx 8
   imm rax 1
@@ -7131,12 +7122,6 @@ label ic:load-close
   imm rax 3
   syscall
 label ic:load-fail
-  test r12
-  je ic:load-empty
-  mov rcx r12
-  mov rdx r13
-  call ic:free
-label ic:load-empty
   imm rax 0
 label ic:load-end
 end 1
@@ -7153,15 +7138,13 @@ frame ic:commit 0 6 rbx rsi rdi r12 r13 r15
 label ic:cache-output
   mov rbx rcx
   mov r12 rdx
-  mov r13 r8
   mov r15 r9
-  test r15
-  je ic:commit-ready
   call ic:file-limit
-  cmp r13 rax
+  ld rdx r12 56
+  ld rdx rdx 8
+  cmp rdx rax
   ja ic:commit-fail
   mov rcx rbx
-label ic:commit-ready
   call ic:temp
   test rax
   je ic:commit-fail
@@ -7177,19 +7160,12 @@ label ic:commit-open
   test rax
   jl ic:commit-fail
   mov rdi rax
-  mov rdx r13
   mov r13 rsi
-  mov rsi r12
-label ic:commit-loop
-  imm rax 1
-  syscall
-  cmpi rax -4
-  je ic:commit-loop
+  mov rcx rdi
+  mov rdx r12
+  call ic:writer
   test rax
-  jle ic:commit-close
-  add rsi rax
-  sub rdx rax
-  jne ic:commit-loop
+  je ic:commit-close
   imm rax 3
   syscall
   test rax
@@ -7235,75 +7211,822 @@ frame ic:file-limit 2 2 rsi rdi
   test rax
   jne ic:limit-unknown
   ld rax rsp 32
+  imm rdx 1
   jmp ic:limit-end
 label ic:limit-unknown
   imm rax 0
+  imm rdx 0
 label ic:limit-end
 end 1
 
-# The usual path copies the compiler from its private view. Under memory
-# pressure avoid keeping two copies. Reopen the running image, check its
-# original length and read it directly into its field in the final buffer.
-# /proc/self/exe identifies the same file even after a pathname replacement.
-# Once the old view is released, publish either a complete view or zero.
-frame ic:snapshot-space 0 4 rbx rdi r12 r13
-  mov rbx rdx
-  call ic:alloc
+# Linux x86-64 st_ctim on the opened file. A later change or a failed
+# query invalidates the earlier exact-match fact, even if mtime was reset.
+frame ic:stamp 18 2 rsi rdi
+  mov rdi rcx
+  lea rsi rsp 32
+  imm rax 5
+  syscall
   test rax
-  jne ic:space-end
-  ld rcx r14 8524480
-  ld r12 r14 8524488
-  test rcx
-  je ic:space-end
-  cmpi r12 208
-  jb ic:space-end
-  cmpi r12 2147483647
-  ja ic:space-end
-  lea rdx r12 208
-  cmp rbx rdx
-  jb ic:space-end
-  mov rdx r12
-  call ic:free
+  jne ic:stamp-bad
+  ld rdx rsp 136
+  ld r8 rsp 144
+  imm rax 1
+  jmp ic:stamp-end
+label ic:stamp-bad
+  imm rax 0
+label ic:stamp-end
+end 1
+
+frame ic:rewind 0 2 rsi rdi
+  mov rdi rcx
+  imm rsi 0
+  imm rdx 0
+  imm rax 8
+  syscall
   test rax
-  je ic:space-end
-  mov rdx rbx
-  call ic:alloc
-  mov r13 rax
-  test rax
-  je ic:space-set
-  addr rcx ic:self
-  call ic:open-read
-  test rax
-  jl ic:space-free
+  set 4
+end 1
+
+# The producing executable is immutable for the life of the process.
+# Keep its opened handle and only one positioned window. Share exactly the
+# same view for the key comparison and publication, including overlays.
+# Record: handle, extent, width, digest, digest-ready, matched,
+# mutation hint (two words), data.
+frame ic:producer 0 3 rbx rsi rdi
+  mov rbx rcx
+  mov rsi rdx
+  mov rcx rdx
+  call ic:geometry
   mov rdi rax
-  cmp rdx r12
-  jne ic:space-close
-  lea rdx r13 208
-  mov r8 r12
-  call ic:read-last
+  lea rdx rdi 64
+  call ic:alloc
   test rax
-  je ic:space-free
-  lea rax r13 208
-  jmp ic:space-set
-label ic:space-close
+  je ic:producer-end
+  st rbx rax 0
+  st rsi rax 8
+  st rdi rax 16
+label ic:producer-end
+end 1
+
+# RAX = positive bytes read or zero on failure.
+frame ic:producer-read 0 1 rbx
+  mov r9 rdx
+  ld rbx rcx 8
+  sub rbx rdx
+  ld rax rcx 16
+  cmp rbx rax
+  jbe ic:producer-last
+  mov rbx rax
+label ic:producer-last
+  lea rdx rcx 64
+  ld rcx rcx 0
+  mov r8 rbx
+  call ic:at
+  test rax
+  je ic:producer-stop
+  mov rax rbx
+label ic:producer-stop
+end 1
+
+# RCX = producer, RDX = old reader or zero, R8 = old offset.
+# Fuse exact key comparison with the producer digest. A mismatch never
+# grants a hit. A failed read cannot be interpreted as a valid digest.
+frame ic:producer-check 2 6 rbx rsi rdi r12 r13 r15
+  mov rbx rcx
+  mov r12 rdx
+  mov r13 r8
+  imm r15 0
+  ld rax rbx 8
+  st rax rsp 32
+label ic:producer-next
+  mov rcx rbx
+  mov rdx r15
+  call ic:producer-read
+  test rax
+  je ic:producer-failed
+  add r15 rax
+  st rax rsp 40
+  lea rsi rbx 64
+  mov rcx rsi
+  imm rdx 0
+  mov r8 rax
+  ld r9 rsp 32
+  call ic:fold
+  st rax rsp 32
+  test r12
+  je ic:producer-advance
+label ic:producer-cmp
+  mov rcx r12
+  mov rdx r13
+  call ic:slice
+  test rax
+  je ic:read-failed
+  mov rdi rax
+  ld rcx rsp 40
+  cmp rdx rcx
+  jbe ic:producer-span
+  mov rdx rcx
+label ic:producer-span
+  sub rcx rdx
+  st rcx rsp 40
+  add r13 rdx
+  mov rcx rdx
+  cmpsb
+  jne ic:producer-failed
+  ld rcx rsp 40
+  test rcx
+  jne ic:producer-cmp
+label ic:producer-advance
+  ld rax rbx 8
+  cmp r15 rax
+  jb ic:producer-next
+  ld rax rsp 32
+  st rax rbx 24
+  imm rax 1
+  st rax rbx 32
+  jmp ic:producer-return
+label ic:producer-failed
+  imm rax 0
+label ic:producer-return
+end 1
+
+# NEW holds only generated words. Allocate a directory and zeroed pages
+# for the GIC2 header, file boundaries and graph. Payload views stay in
+# place. The same geometry balances directory and page allocation sizes.
+# Record: handle, remaining, two states, carry, carryBytes, width, pages.
+frame ic:snapshot-space 1 4 rbx rsi rdi r12
+  mov rsi rdx
+  mov rcx rdx
+  call ic:geometry
+  mov rdi rax
+  lea rax rsi -1
+  divide rdi
+  addi rax 1
+  mov r12 rax
+  muli rax 8
+  lea rdx rax 56
+  st rdx rsp 32
+  call ic:alloc
+  test rax
+  je ic:space-end
+  mov rbx rax
+  st rdi rbx 48
+  lea rsi rbx 56
+label ic:page-new
+  mov rdx rdi
+  call ic:alloc
+  test rax
+  je ic:space-discard
+  st rax rsi 0
+  addi rsi 8
+  subi r12 1
+  jne ic:page-new
+  mov rax rbx
+  jmp ic:space-end
+label ic:space-discard
+  lea r12 rbx 56
+label ic:space-unwind
+  cmp rsi r12
+  je ic:space-release
+  subi rsi 8
+  ld rcx rsi 0
+  mov rdx rdi
+  call ic:free
+  jmp ic:space-unwind
+label ic:space-release
+  mov rcx rbx
+  ld rdx rsp 32
+  call ic:free
+  imm rax 0
+label ic:space-end
+end 1
+
+# RCX = directory, RDX = validated byte offset. Return address and
+# contiguous bytes left in this page. All stored words are aligned.
+frame ic:page 0 0
+  mov rax rdx
+  ld r8 rcx 48
+  divide r8
+  muli rax 8
+  add rax rcx
+  ld rax rax 56
+  add rax rdx
+  sub r8 rdx
+  mov rdx r8
+end 1
+
+# Transfer an arbitrary slice and continue the same two checksums over
+# the exact bytes written. Keep at most seven bytes at a slice seam.
+frame ic:emit 0 5 rbx rsi rdi r12 r13
+  mov rbx rcx
+  mov rsi rdx
+  mov r12 r8
+  test r12
+  je ic:emit-ok
+  test rsi
+  je ic:emit-fail
+  ld rax rbx 8
+  cmp r12 rax
+  ja ic:emit-fail
+  sub rax r12
+  st rax rbx 8
+  ld rcx rbx 0
+  call ic:transfer
+  test rax
+  je ic:emit-fail
+  ld r13 rbx 40
+  test r13
+  je ic:emit-whole
+  lea rdi rbx 32
+  add rdi r13
+  imm rcx 8
+  sub rcx r13
+  cmp rcx r12
+  jbe ic:emit-seam
+  mov rcx r12
+label ic:emit-seam
+  sub r12 rcx
+  add r13 rcx
+  st r13 rbx 40
+  movsb
+  cmpi r13 8
+  jb ic:emit-ok
+  lea rcx rbx 32
+  ld rdx rbx 24
+  imm r8 8
+  ld r9 rbx 16
+  call ic:fold
+  st rax rbx 16
+  st rdx rbx 24
+label ic:emit-whole
+  mov r13 r12
+  andi r13 7
+  sub r12 r13
+  mov rcx rsi
+  ld rdx rbx 24
+  mov r8 r12
+  ld r9 rbx 16
+  call ic:fold
+  st rax rbx 16
+  st rdx rbx 24
+  st r13 rbx 40
+  add rsi r12
+  lea rdi rbx 32
+  mov rcx r13
+  movsb
+label ic:emit-ok
+  imm rax 1
+  jmp ic:emit-return
+label ic:emit-fail
+  imm rax 0
+label ic:emit-return
+end 1
+
+# Emit a generated span, across as many pages as its measured size needs.
+frame ic:generated 0 4 rbx rsi rdi r12
+  mov rbx rcx
+  mov rsi rdx
+  mov rdi r8
+  ld rax r14 8524568
+  cmp rsi rax
+  ja ic:generated-bad
+  sub rax rsi
+  cmp rdi rax
+  ja ic:generated-bad
+  test rdi
+  je ic:generated-ok
+label ic:generated-next
+  mov rcx rbx
+  mov rdx rsi
+  call ic:page
+  mov r12 rdx
+  cmp r12 rdi
+  jbe ic:generated-part
+  mov r12 rdi
+label ic:generated-part
+  mov rcx rbx
+  mov rdx rax
+  mov r8 r12
+  call ic:emit
+  test rax
+  je ic:generated-bad
+  add rsi r12
+  sub rdi r12
+  jne ic:generated-next
+label ic:generated-ok
+  imm rax 1
+  jmp ic:generated-return
+label ic:generated-bad
+  imm rax 0
+label ic:generated-return
+end 1
+
+# RCX = exclusive temporary file, RDX = NEW directory. Produce the
+# existing GIC2 byte order. Fill checksum words on this same descriptor
+# before it can be closed or renamed. No full producer or payload copy.
+frame ic:writer 0 5 rbx rsi rdi r12 r13
+  mov rbx rdx
+  st rcx rbx 0
+  ld rdi rbx 56
+  ld rax rdi 8
+  cmpi rax 208
+  jb ic:writer-fail
+  subi rax 32
+  st rax rbx 8
+  st rax rbx 16
+  imm rax 1469598103934665603
+  st rax rbx 24
+  mov rdx rdi
+  imm r8 32
+  call ic:transfer
+  test rax
+  je ic:writer-fail
+  mov rcx rbx
+  imm rdx 32
+  imm r8 176
+  call ic:generated
+  test rax
+  je ic:writer-fail
+  ld rsi r14 8524480
+  imm r12 0
+label ic:writer-producer
+  mov rcx rsi
+  mov rdx r12
+  call ic:producer-read
+  test rax
+  je ic:writer-fail
+  add r12 rax
+  mov rcx rbx
+  lea rdx rsi 64
+  mov r8 rax
+  call ic:emit
+  test rax
+  je ic:writer-fail
+  ld rax rsi 8
+  cmp r12 rax
+  jb ic:writer-producer
+  mov rcx rbx
+  ld rdx r14 8524496
+  ld r8 r14 8524504
+  call ic:emit
+  test rax
+  je ic:writer-fail
+  mov rcx rbx
+  ld rdx r14 8524512
+  ld r8 r14 8524520
+  call ic:emit
+  test rax
+  je ic:writer-fail
+  ld r13 rdi 80
+  muli r13 16
+  mov rcx rbx
+  imm rdx 208
+  mov r8 r13
+  call ic:generated
+  test rax
+  je ic:writer-fail
+  mov rcx rbx
+  ld rdx r14 8524528
+  ld r8 r14 8524536
+  call ic:emit
+  test rax
+  je ic:writer-fail
+  mov rcx rbx
+  lea rdx r13 208
+  ld r8 rdi 120
+  call ic:generated
+  test rax
+  je ic:writer-fail
+  mov rcx rbx
+  ld rdx r14 8524544
+  ld r8 r14 8524552
+  call ic:emit
+  test rax
+  je ic:writer-fail
+  ld rax rbx 8
+  test rax
+  jne ic:writer-fail
+  lea rcx rbx 32
+  ld rdx rbx 24
+  ld r8 rbx 40
+  ld r9 rbx 16
+  call ic:fold
+  st rax rdi 16
+  st rdx rdi 24
+  ld rcx rbx 0
+  call ic:rewind
+  test rax
+  je ic:writer-fail
+  ld rcx rbx 0
+  mov rdx rdi
+  imm r8 32
+  call ic:transfer
+  jmp ic:writer-return
+label ic:writer-fail
+  imm rax 0
+label ic:writer-return
+end 1
+
+# Read exactly one bounded window. pread64 keeps parallel workers'
+# positions independent even when they share an open-file description.
+frame ic:at 0 2 rsi rdi
+  mov rdi rcx
+  mov rsi rdx
+  mov rdx r8
+  mov r10 r9
+label ic:at-next
+  imm rax 17
+  syscall
+  cmpi rax -4
+  je ic:at-next
+  test rax
+  jle ic:at-bad
+  cmp rax rdx
+  ja ic:at-bad
+  add r10 rax
+  add rsi rax
+  sub rdx rax
+  jne ic:at-next
+  jmp ic:at-end
+label ic:at-bad
+  imm rax 0
+label ic:at-end
+end 1
+
+frame ic:close 0 1 rdi
+  mov rdi rcx
   imm rax 3
   syscall
-label ic:space-free
-  mov rcx r13
-  mov rdx rbx
-  call ic:free
-  imm r13 0
-  imm rax 0
-label ic:space-set
-  st rax r14 8524480
+end 1
+
+frame ic:transfer 0 0
+  mov rax rcx
+  mov rcx rdx
+  mov rdx r8
+  mov r8 rax
+  call write-all
+  test rax
+  set 4
+end 1
+
+# OLD is a positioned reader. It owns its original handle, one working
+# window and two 64-bit rolling checksum states per window boundary.
+# Keep the window large enough for the header, then balance its size
+# against the checkpoint index. Neither value constrains the file format.
+# RCX = file bytes. RAX = width, RDX = allocation including reader state.
+frame ic:geometry 0 0
+  imm r8 1
+label ic:grow
+  add r8 r8
+  cmpi r8 208
+  jb ic:grow
+  mov rax rcx
+  subi rax 1
+  divide r8
+  addi rax 1
+  muli rax 16
+  cmp rax r8
+  ja ic:grow
+  lea rdx rax 80
+  add rdx r8
+  mov rax r8
+end 1
+
+# Continue the ordinary GIC2 checksum on one contiguous slice.
+# RCX = data, RDX = second state, R8 = byte count, R9 = first state.
+# Only the final slice may end with a partial word.
+frame ic:fold 0 0
+  mov rax r9
+  imm r10 1099511628211
+  imm r11 6364136223846793005
+label ic:fold-loop
+  cmpi r8 8
+  jb ic:fold-tail
+  ld r9 rcx 0
+  addi rcx 8
+  subi r8 8
+  jmp ic:fold-mix
+label ic:fold-tail
+  test r8
+  je ic:fold-return
+  ld8 r9 rcx 0
+  addi rcx 1
+  subi r8 1
+label ic:fold-mix
+  xor rdx r9
+  mul rdx r10
+  add rax r9
+  mul rax r11
+  mov r9 rax
+  shr r9 31
+  xor rax r9
+  jmp ic:fold-loop
+label ic:fold-return
+end 1
+
+# Fill the window containing RDX from the pinned descriptor RCX.
+# R8 = zero during the initial sequential scan, one on subsequent reads.
+# Recheck a refill before exposing even one byte to the compiler.
+frame ic:fetch 0 6 rbx rsi rdi r12 r13 r15
+  mov rbx rcx
+  mov r15 r8
+  ld rsi rbx 24
+  mov rax rdx
+  divide rsi
+  mov r12 rax
+  mul r12 rsi
+  muli rax 16
+  lea rdi rbx 64
+  add rdi rsi
+  add rdi rax
+  ld r13 rbx 8
+  sub r13 r12
+  cmp r13 rsi
+  jbe ic:fetch-last
+  mov r13 rsi
+label ic:fetch-last
+  imm rax -1
+  st rax rbx 16
+  ld rcx rbx 0
+  lea rdx rbx 64
+  mov r8 r13
+  mov r9 r12
+  call ic:at
+  test rax
+  je ic:fetch-invalid
+  lea rcx rbx 64
+  mov r8 r13
+  test r12
+  jne ic:fetch-hash
+  # Magic, extent and both stored checksums are outside their own domain.
+  imm r10 0
+label ic:fetch-header
+  lea r11 rbx 32
+  add r11 r10
+  ld rax r11 0
+  ld r9 r11 32
+  cmp rax r9
+  jne ic:fetch-invalid
+  addi r10 8
+  cmpi r10 32
+  jb ic:fetch-header
+  addi rcx 32
+  subi r8 32
+label ic:fetch-hash
+  ld r9 rdi 0
+  ld rdx rdi 8
+  call ic:fold
+  test r15
+  jne ic:fetch-check
+  st rax rdi 16
+  st rdx rdi 24
+  jmp ic:fetch-valid
+label ic:fetch-check
+  ld r8 rdi 16
+  cmp rax r8
+  jne ic:fetch-invalid
+  ld r8 rdi 24
+  cmp rdx r8
+  jne ic:fetch-invalid
+label ic:fetch-valid
+  st r12 rbx 16
   mov rax r13
-label ic:space-end
+  jmp ic:fetch-done
+label ic:fetch-invalid
+  imm rax 0
+label ic:fetch-done
+end 1
+
+# Observe authority only by comparing the complete current producer.
+# The checksum scan already brings the cached bytes into private memory.
+# Compare in that pass and retain only an exact-match fact and the digest.
+# RCX = OLD reader, RDX = loaded offset, R8 = loaded length.
+frame ic:scan-key 0 6 rbx rsi rdi r12 r13 r15
+  mov rbx rcx
+  ld r12 r14 8524480
+  ld r13 r12 40
+  ld rax r12 8
+  cmp r13 rax
+  jae ic:scan-return
+  lea rdi rbx 64
+  mov r15 r8
+  test rdx
+  jne ic:scan-part
+  ld rcx rdi 48
+  cmp rcx rax
+  jne ic:scan-mismatch
+  addi rdi 208
+  subi r15 208
+  ld rcx rbx 0
+  call ic:stamp
+  test rax
+  je ic:scan-mismatch
+  st rdx r12 48
+  st r8 r12 56
+  ld rax r12 8
+  st rax r12 24
+label ic:scan-part
+  ld rax r12 8
+  sub rax r13
+  test rax
+  je ic:scan-done
+  test r15
+  je ic:scan-return
+  ld r8 r12 16
+  cmp rax r8
+  jbe ic:scan-size
+  mov rax r8
+label ic:scan-size
+  cmp rax r15
+  jbe ic:scan-width
+  mov rax r15
+label ic:scan-width
+  mov rbx rax
+  ld rcx r12 0
+  lea rsi r12 64
+  mov rdx rsi
+  mov r8 rbx
+  mov r9 r13
+  call ic:at
+  test rax
+  je ic:scan-mismatch
+  mov rcx rsi
+  imm rdx 0
+  mov r8 rbx
+  ld r9 r12 24
+  call ic:fold
+  st rax r12 24
+  sub r15 rbx
+  add r13 rbx
+  st r13 r12 40
+  mov rcx rbx
+  cmpsb
+  jne ic:scan-mismatch
+  jmp ic:scan-part
+label ic:scan-done
+  imm rax 1
+  st rax r12 32
+  jmp ic:scan-return
+label ic:scan-mismatch
+  imm rax -1
+  st rax r12 40
+label ic:scan-return
+end 1
+
+# RCX = open file, RDX = its byte length, R8 = checked header.
+# A failed scan leaves handle ownership with the caller.
+frame ic:reader 0 6 rbx rsi rdi r12 r13 r15
+  mov rdi rcx
+  mov r13 rdx
+  mov rsi r8
+  mov rcx r13
+  call ic:geometry
+  mov r12 rax
+  mov r15 rdx
+  call ic:alloc
+  test rax
+  je ic:reader-done
+  mov rbx rax
+  st rdi rbx 0
+  st r13 rbx 8
+  st r12 rbx 24
+  lea rdi rbx 32
+  imm rcx 32
+  movsb
+  lea rdi rbx 64
+  add rdi r12
+  lea rax r13 -32
+  st rax rdi 0
+  imm rax 1469598103934665603
+  st rax rdi 8
+  imm rsi 0
+label ic:reader-scan
+  mov rcx rbx
+  mov rdx rsi
+  imm r8 0
+  call ic:fetch
+  test rax
+  je ic:reader-bad
+  mov r12 rax
+  mov rcx rbx
+  mov rdx rsi
+  mov r8 r12
+  call ic:scan-key
+  addi rdi 16
+  add rsi r12
+  cmp rsi r13
+  jb ic:reader-scan
+  ld rax rdi 0
+  ld rdx rbx 48
+  cmp rax rdx
+  jne ic:reader-bad
+  ld rax rdi 8
+  ld rdx rbx 56
+  cmp rax rdx
+  jne ic:reader-bad
+  mov rax rbx
+  jmp ic:reader-done
+label ic:reader-bad
+  mov rcx rbx
+  mov rdx r15
+  call ic:free
+  imm rax 0
+label ic:reader-done
+end 1
+
+frame ic:release 0 1 rbx
+  mov rbx rcx
+  ld rcx rbx 0
+  call ic:close
+  ld rcx rbx 8
+  call ic:geometry
+  mov rcx rbx
+  call ic:free
+end 1
+
+# Return a bounded slice at the requested offset. A late read or integrity
+# failure cannot be confused with a zero-valued byte, address or proof.
+frame ic:slice 0 2 rbx rsi
+  mov rbx rcx
+  mov rsi rdx
+  ld rax rbx 8
+  cmp rsi rax
+  jae ic:slice-bad
+  ld rax rbx 16
+  mov r8 rsi
+  sub r8 rax
+  ld rdx rbx 24
+  cmp r8 rdx
+  jb ic:slice-ready
+  mov rdx rsi
+  imm r8 1
+  call ic:fetch
+  test rax
+  je ic:slice-bad
+  ld rax rbx 16
+  mov r8 rsi
+  sub r8 rax
+  ld rdx rbx 24
+label ic:slice-ready
+  sub rdx r8
+  lea rax rbx 64
+  add rax r8
+  ld r8 rbx 8
+  sub r8 rsi
+  cmp rdx r8
+  jbe ic:slice-end
+  mov rdx r8
+  jmp ic:slice-end
+label ic:slice-bad
+  imm rax 0
+label ic:slice-end
+end 1
+
+# A negative output token is a negated file offset selected by IC_SELECT.
+# Publish into the existing exclusive temporary output. Never map OLD as
+# a whole, and never expose a partially transferred executable.
+frame ic:stream 0 5 rbx rsi rdi r12 r13
+  mov rdi rcx
+  mov rsi rdx
+  neg rsi
+  mov r12 r8
+  getrip rax ctx
+  ld rbx rax 8524464
+  test rbx
+  je ic:stream-bad
+  ld rax rbx 8
+  cmp rsi rax
+  ja ic:stream-bad
+  sub rax rsi
+  cmp rax r12
+  jne ic:stream-bad
+label ic:stream-next
+  mov rcx rbx
+  mov rdx rsi
+  call ic:slice
+  test rax
+  je ic:stream-bad
+  mov r13 rdx
+  mov rcx rdi
+  mov rdx rax
+  mov r8 r13
+  call ic:transfer
+  test rax
+  je ic:stream-bad
+  add rsi r13
+  sub r12 r13
+  jne ic:stream-next
+  imm rax 1
+  jmp ic:stream-end
+label ic:stream-bad
+  imm rax 0
+label ic:stream-end
 end 1
 
 # The platform gate operates on byte offsets in seven host-owned views.
 # All checks use remaining bytes before adding the start. OLD is read-only,
 # NEW accepts writes and an output may reference one validated OLD slice.
-frame ic:io 0 4 rbx rsi rdi r12
+frame ic:io 1 5 rbx rsi rdi r12 r13
   ld rax r14 8524408
   test rax
   je ic:bad
@@ -7333,8 +8056,8 @@ frame ic:io 0 4 rbx rsi rdi r12
   ld rax rax 8519752
   test rsi
   je ic:bad
-  cmpi rax 2147483647
-  ja ic:bad
+  test rax
+  jl ic:bad
   ld r10 r14 8524440
   cmp r10 rax
   ja ic:bad
@@ -7342,79 +8065,160 @@ frame ic:io 0 4 rbx rsi rdi r12
   ld r12 r14 8524448
   cmp r12 rax
   ja ic:bad
-  add rsi r10
-  cmpi rbx 1028
-  je ic:digest
-  cmpi rbx 1030
-  je ic:select
+  ld rax r14 8524432
+  cmpi rax 590
+  je ic:old-role
+  cmpi rax 592
+  je ic:producer-role
   cmpi rbx 1026
-  je ic:compare
-  cmpi rbx 1027
   jne ic:bad
-  ld rax r14 8524568
-  cmp rdi rax
-  ja ic:bad
-  sub rax rdi
-  cmp r12 rax
-  ja ic:bad
-  ld rax r14 8524560
-  test rax
-  je ic:bad
-  add rdi rax
-  cmp rdi rsi
-  je ic:good
-  mov rcx r12
-  movsb
-  jmp ic:good
+  add rsi r10
+  jmp ic:compare
+label ic:producer-role
+  test r10
+  jne ic:bad
+  ld rax rsi 8
+  cmp rax r12
+  jne ic:bad
+  cmpi rbx 1028
+  je ic:producer-digest
+  cmpi rbx 1026
+  jne ic:bad
 label ic:compare
   ld rax r14 8524472
-  cmpi rax 2147483647
-  ja ic:bad
+  test rax
+  jl ic:bad
   cmp rdi rax
   ja ic:bad
   sub rax rdi
   cmp r12 rax
   ja ic:bad
-  ld rax r14 8524464
-  test rax
+  ld r13 r14 8524464
+  test r13
   je ic:bad
-  add rdi rax
-  mov rcx r12
+  ld rax r14 8524432
+  cmpi rax 592
+  jne ic:compare-next
+  cmpi rdi 208
+  jne ic:verify-producer
+  ld rax rsi 40
+  cmp rax r12
+  jne ic:verify-producer
+  ld rax rsi 32
+  test rax
+  je ic:verify-producer
+  ld rcx r13 0
+  call ic:stamp
+  test rax
+  je ic:verify-producer
+  ld rax rsi 48
+  cmp rax rdx
+  jne ic:verify-producer
+  ld rax rsi 56
+  cmp rax r8
+  je ic:good
+label ic:verify-producer
+  mov rcx rsi
+  mov rdx r13
+  mov r8 rdi
+  call ic:producer-check
+  jmp ic:end
+label ic:compare-next
+  mov rcx r13
+  mov rdx rdi
+  call ic:slice
+  test rax
+  je ic:read-failed
+  cmp rdx r12
+  jbe ic:compare-span
+  mov rdx r12
+label ic:compare-span
+  lea rbx rdi 0
+  mov rdi rax
+  mov rcx rdx
   test rcx
   cmpsb
   jne ic:bad
+  mov rdi rbx
+  add rdi rdx
+  sub r12 rdx
+  jne ic:compare-next
   jmp ic:good
-label ic:select
-  ld rax r14 8524432
-  cmpi rax 590
+label ic:old-role
+  cmpi rbx 1030
+  je ic:select
+  cmpi rbx 1028
   jne ic:bad
+  # The complete scan has already compared both rolling checksums
+  # against the original envelope. No independent subrange is a hit.
+  cmpi r10 32
+  jne ic:bad
+  ld rax rsi 8
+  subi rax 32
+  cmp r12 rax
+  jne ic:bad
+  ld rax rsi 56
+  st rax r14 8524576
+  ld rax rsi 48
+  jmp ic:end
+label ic:select
+  cmpi r10 208
+  jb ic:bad
   test r12
   je ic:bad
-  st rsi r14 8524544
+  neg r10
+  st r10 r14 8524544
   st r12 r14 8524552
   jmp ic:good
 label ic:read-word
+  imm r12 8
+  jmp ic:read
+label ic:read-byte
+  imm r12 1
+label ic:read
   ld rax r14 8524472
-  cmpi rax 2147483647
-  ja ic:bad
-  cmpi rax 8
-  jb ic:bad
-  subi rax 8
+  cmpi rax 208
+  jl ic:bad
+  sub rax r12
   cmp rdi rax
   ja ic:bad
-  ld rax r14 8524464
-  add rax rdi
+  ld r13 r14 8524464
+  test r13
+  je ic:bad
+  mov rcx r13
+  mov rdx rdi
+  call ic:slice
+  test rax
+  je ic:read-failed
+  cmpi r12 8
+  jne ic:single
+  cmpi rdx 8
+  jb ic:seam
   ld rax rax 0
   jmp ic:end
-label ic:read-byte
-  ld rax r14 8524472
-  cmpi rax 2147483647
-  ja ic:bad
-  cmp rdi rax
-  jae ic:bad
-  ld rax r14 8524464
-  add rax rdi
+label ic:single
   ld8 rax rax 0
+  jmp ic:end
+label ic:seam
+  # Copy the end of this window before fetching the beginning of the next.
+  mov rbx rdi
+  add rbx rdx
+  sub r12 rdx
+  mov rsi rax
+  lea rdi rsp 32
+  mov rcx rdx
+  movsb
+  mov rcx r13
+  mov rdx rbx
+  call ic:slice
+  test rax
+  je ic:read-failed
+  cmp rdx r12
+  jb ic:read-failed
+  mov rsi rax
+  mov rcx r12
+  movsb
+  ld rax rsp 32
   jmp ic:end
 label ic:write-word
   ld rax r14 8524568
@@ -7423,13 +8227,19 @@ label ic:write-word
   subi rax 8
   cmp rdi rax
   ja ic:bad
-  ld rax r14 8524560
-  add rax rdi
+  mov rax rdi
+  andi rax 7
+  jne ic:bad
+  ld rcx r14 8524560
+  test rcx
+  je ic:bad
+  mov rdx rdi
+  call ic:page
   ld rdx r14 8524456
   st rdx rax 0
   jmp ic:good
 label ic:forget
-  # The old snapshot owns its independent mapping. Never release a
+  # The old reader owns its handle and window. Never release a
   # selected output, compiler, manifest or shared source buffer here.
   ld rax r14 8524424
   cmpi rax 2
@@ -7439,10 +8249,8 @@ label ic:forget
   je ic:bad
   ld rdx r14 8524472
   cmpi rdx 208
-  jb ic:bad
-  cmpi rdx 2147483647
-  ja ic:bad
-  call ic:free
+  jl ic:bad
+  call ic:release
   test rax
   je ic:bad
   imm rax 0
@@ -7453,10 +8261,8 @@ label ic:reserve
   ld rax r14 8524560
   test rax
   jne ic:bad
-  test rdi
-  je ic:bad
-  cmpi rdi 2147483647
-  ja ic:bad
+  cmpi rdi 208
+  jl ic:bad
   mov rdx rdi
   call ic:snapshot-space
   test rax
@@ -7464,37 +8270,22 @@ label ic:reserve
   st rax r14 8524560
   st rdi r14 8524568
   jmp ic:good
-# Two ordered 64-bit rolling checksums for accidental corruption. A hash
-# never replaces a compiler, path list, manifest or source comparison.
-label ic:digest
-  mov rax r12
-  imm rdx 1469598103934665603
-  imm r10 1099511628211
-  imm r11 6364136223846793005
-label ic:sum-loop
-  cmpi r12 8
-  jb ic:sum-tail
-  ld r8 rsi 0
-  addi rsi 8
-  subi r12 8
-  jmp ic:mix
-label ic:sum-tail
-  test r12
-  je ic:sum-done
-  ld8 r8 rsi 0
-  addi rsi 1
-  subi r12 1
-label ic:mix
-  xor rdx r8
-  mul rdx r10
-  add rax r8
-  mul rax r11
-  mov r9 rax
-  shr r9 31
-  xor rax r9
-  jmp ic:sum-loop
-label ic:sum-done
-  st rdx r14 8524576
+# On an exact producer match this digest was already computed during
+# comparison. Cold builds and mismatches compute it once before writing.
+label ic:producer-digest
+  ld rax rsi 32
+  test rax
+  jne ic:producer-known
+  mov rcx rsi
+  imm rdx 0
+  imm r8 0
+  call ic:producer-check
+  test rax
+  jne ic:producer-known
+  st rax r14 8524424
+  jmp ic:bad
+label ic:producer-known
+  ld rax rsi 24
   jmp ic:end
 label ic:good
   imm rax 1
@@ -7534,6 +8325,29 @@ label row-end
 label pattern-empty
   imm rax 0
 label pattern-end
+end 1
+
+# Zero-based unit index in RCX. Keep RAX (argument index) and RDX (offset).
+# Match file_cell for manifest paths, discarded BOMs and all joined units.
+# Reject a row past this bank before scaling. The caller checks the last row.
+frame source-row 0 0
+  cmpi rcx 4194305
+  jb source-direct
+  subi rcx 4194305
+  mov r11 rcx
+  shr r11 36
+  jne source-invalid
+  muli rcx 2
+  imm r11 25288767438848
+  add rcx r11
+  jmp source-ready
+label source-direct
+  muli rcx 2
+  addi rcx 17739454
+  jmp source-ready
+label source-invalid
+  imm rcx -1
+label source-ready
 end 1
 
 # Validate the byte total (including separators and physical BOMs)
@@ -7650,10 +8464,15 @@ label target-invalid
 label target-done
 end 1
 
-frame buffer-space 0 5 rbx rsi rdi r12 r13
+# Ownership follows the base pointer. Initial source and code views
+# belong to the context. A mapped replacement can have any capacity,
+# including a size equal to one of the original borrowed windows.
+frame buffer-space 2 5 rbx rsi rdi r12 r13
   mov r13 r8
   mov rbx rdx
   ld rax r13 0
+  test rax
+  je buffer-fail
   ld rdx r13 8
   test rdx
   jle buffer-fail
@@ -7661,21 +8480,52 @@ frame buffer-space 0 5 rbx rsi rdi r12 r13
   ja buffer-fail
   cmp rcx rdx
   jbe buffer-done
+  st rcx rsp 32
   call buffer-target
   test rax
   jl buffer-fail
   mov rsi rax
-  # Avoid doubling a nearly full code buffer to 2 GiB for a header.
-  lea rax r14 8524144
-  cmp rax r13
-  jne buffer-allocated-size
-  cmpi rsi 1073742848
-  jbe buffer-allocated-size
-  imm rsi 1073742848
-  cmp rcx rsi
-  jbe buffer-allocated-size
-  mov rsi rcx
-label buffer-allocated-size
+  ld rdi r13 0
+  lea rax r14 64
+  cmp rdi rax
+  je buffer-borrowed
+  lea rax r14 26849088
+  cmp rdi rax
+  je buffer-borrowed
+  getrip rax payload
+  cmp rdi rax
+  je buffer-borrowed
+  st rdi rsp 40
+  jmp buffer-grow
+label buffer-borrowed
+  imm rax 0
+  st rax rsp 40
+label buffer-grow
+  # Only mappings obtained separately from the compiler context
+  # can move. Remapping retains the live pages without a second copy.
+  ld rdi rsp 40
+  test rdi
+  je buffer-new
+  mov rdx rsi
+  ld rsi r13 8
+  imm r10 1
+  imm rax 25
+  syscall
+  mov rsi rdx
+  test rax
+  jle buffer-new
+  mov r12 rax
+  # A new allocation copies only the live prefix. Reproduce its zero
+  # suffix even if an earlier placement pass used more of this buffer.
+  ld r8 r13 8
+  sub r8 rbx
+  je buffer-store
+  mov rcx r12
+  add rcx rbx
+  imm rdx 0
+  call os:memset
+  jmp buffer-store
+label buffer-new
   imm rdi 0
   imm rdx 3
   imm r10 34
@@ -7684,24 +8534,36 @@ label buffer-allocated-size
   imm rax 9
   syscall
   test rax
-  jle buffer-fail
+  jg buffer-copy
+  # Geometric spare capacity is optional under a tight address quota.
+  # Keep the previous mapping intact if even the live request fails.
+  ld rax rsp 32
+  cmp rsi rax
+  je buffer-fail
+  # Both x64 hosts allocate complete pages. Reuse the final page
+  # instead of retrying the allocator for every subsequent byte.
+  lea rdi rax 4095
+  test rdi
+  jl buffer-exact
+  andi rdi -4096
+  cmp rdi rsi
+  jae buffer-fail
+  mov rax rdi
+label buffer-exact
+  mov rsi rax
+  jmp buffer-grow
+label buffer-copy
   mov r12 rax
   mov rcx r12
   ld rdx r13 0
   mov r8 rbx
   call os:memcpy
-  ld rdi r13 8
-  cmpi rdi 4194304
+  ld rcx rsp 40
+  test rcx
   je buffer-store
-  cmpi rdi 4195328
-  je buffer-store
-  cmpi rdi 8454144
-  je buffer-store
-  cmpi rdi 4259840
-  je buffer-store
+  mov rdi rcx
   mov rbx rsi
-  mov rsi rdi
-  ld rdi r13 0
+  ld rsi r13 8
   imm rax 11
   syscall
   mov rsi rbx
@@ -7798,7 +8660,17 @@ label sparse-failed
 label sparse-ready
 end 1
 
+# Native callers carry the context in R14, the guest supplies it via
+# the gate. Both entries use volatile R10 and share one unwindable
+# frame. Only R14 needs saving. The callee preserves R12 and R13.
 frame fn:get 0 0
+  mov r10 r14
+  call arena-get
+end 1
+label gate:get
+  getrip r10 ctx
+frame arena-get 0 1 r14
+  mov r14 r10
   cmpi rcx 73
   jne arena-value
   ld rax r14 24
@@ -7811,20 +8683,16 @@ label arena-value
   jae sparse-0
   mov r10 rcx
   shr r10 15
-  muli r10 8
-  add r10 r14
-  ld rax r10 26303576
+  lea rax r14 26303576
+  ldx rax rax r10
   test rax
   je R_L2
   andi rcx 32767
-  muli rcx 8
-  add rax rcx
-  ld rax rax 0
+  ldx rax rax rcx
   jmp R_L2
 label @1467
-  muli rcx 8
-  add rcx r14
-  ld rax rcx 8519744
+  lea r10 r14 8519744
+  ldx rax r10 rcx
   jmp R_L2
 label sparse-0
   imm r8 0
@@ -7832,7 +8700,17 @@ label sparse-0
 label R_L2
 end 1
 
+# Native callers carry the context in R14, the guest supplies it via
+# the gate. Both entries use volatile R10 and share one unwindable
+# frame. Only R14 needs saving. The callee preserves R12 and R13.
 frame fn:put 0 0
+  mov r10 r14
+  call arena-put
+end 1
+label gate:put
+  getrip r10 ctx
+frame arena-put 0 1 r14
+  mov r14 r10
   cmpi rcx 2218891
   jb @1468
   subi rcx 2228224
@@ -7841,9 +8719,8 @@ frame fn:put 0 0
   call extra-store
   jmp R_L4
 label @1468
-  muli rcx 8
-  add rcx r14
-  st rdx rcx 8519744
+  lea r10 r14 8519744
+  stx rdx r10 rcx
   mov rax rdx
   jmp R_L4
 label sparse-1
@@ -7855,11 +8732,12 @@ end 1
 # A growable application buffer holds machine code across compiler
 # passes. Its initial window precedes the immutable template metadata.
 # RCX is the requested extent, RDX the initialized prefix. No interior
-# pointer may survive this call. Unwind and relocation bytes are separate
-# from the 1 GiB code budget. A final oversized suffix grows exactly.
+# pointer may survive this call. The final request includes unwind and
+# relocation bytes on PE, or just the aligned text on ELF. The common
+# buffer uses nonnegative i64 offsets, never a section field width.
 frame code-space 0 0
-  cmpi rcx 2147483647
-  ja code-space-bad
+  test rcx
+  jl code-space-bad
   lea r8 r14 8524144
   call buffer-space
   test rax
@@ -7982,7 +8860,7 @@ frame append-tables 0 5 rbx rsi rdi r12 r13
   shr rax 3
   cmp rsi rax
   ja table-failed
-  imm rax 2147483648
+  imm rax 9223372036854775807
   cmp rbx rax
   ja table-failed
   sub rax rbx
@@ -8039,8 +8917,9 @@ label table-ready
 end 1
 
 # The template remains at its compact location while code is measured.
-# C_LINK_DELTA includes both extra text and extra unwind pages. Check
-# the selected target's exclusive end without narrowing the 2 GiB value.
+# C_LINK_DELTA includes extra text and any extra PE unwind pages.
+# Check multiplication, page rounding and each addition before narrowing.
+# An ELF application does not serialize a PE SizeOfImage.
 frame fn:seal_arrays 0 3 rbx rsi rdi
   ld rax r14 48
   test rax
@@ -8064,11 +8943,14 @@ label table-app
   ld32 rax r14 676
   cmp rax rdi
   jne R_L11
-  cmpi rsi 268435456
-  ja table-layout-error
+  mov r11 rsi
+  shr r11 60
+  jne table-layout-error
   mov rbx rsi
   muli rbx 8
   addi rbx 4095
+  test rbx
+  jl table-layout-error
   andi rbx -4096
   test rbx
   jne table-size
@@ -8076,18 +8958,26 @@ label table-app
 label table-size
   ld32 rax r14 668
   ld rdx r14 8524224
-  cmpi rdx 2147483647
-  ja table-layout-error
+  test rdx
+  jl table-layout-error
   add rax rdx
+  test rax
+  jl table-layout-error
   add rax rbx
+  test rax
+  jl table-layout-error
   ld rdx r14 8520056
   test rdx
-  je table-layout-checked
+  je table-layout-pe
   addi rax 28672
+  test rax
+  jl table-layout-error
+  jmp table-layout-checked
+label table-layout-pe
+  mov rdx rax
+  shr rdx 32
+  jne table-layout-error
 label table-layout-checked
-  imm rdx 2147483648
-  cmp rax rdx
-  ja table-layout-error
   st rbx r14 8520152
   imm rax 0
   jmp R_L12
@@ -8559,8 +9449,9 @@ frame job-prepare 0 3 rbx rsi rdi
   putrip rax job-start
   ld rdx r14 8519776
   # Even the smallest packed entry occupies at least 64 aligned bytes.
-  cmpi rdx 16777216
-  ja job-failed
+  mov r11 rdx
+  shr r11 57
+  jne job-failed
   muli rdx 8
   jmp job-prepare-span
 label job-prepare-code
@@ -8571,8 +9462,8 @@ label job-prepare-code
   ld rdx r14 0
   cmp rdx rax
   jbe job-failed
-  cmpi rdx 1073742848
-  ja job-failed
+  test rdx
+  jl job-failed
   ld r10 r14 8524152
   cmp rdx r10
   ja job-failed
@@ -8583,6 +9474,8 @@ label job-prepare-span
   muli rax 16
   add rax rdx
   addi rax 8
+  test rax
+  jl job-no-memory
   putrip rax job-size
   mov rsi rbx
   addi rsi 1
@@ -8834,8 +9727,8 @@ frame job-row 0 0
   jne job-abort
   cmpi rcx 29
   jb job-abort
-  cmpi rcx 131054
-  ja job-abort
+  test rcx
+  jl job-abort
   getrip rdx job-rank
   getrip r10 job-count
   cmp rdx r10
@@ -8902,8 +9795,8 @@ frame job-advance 0 1 rbx
   ld rbx r11 0
   cmpi rbx 29
   jb job-failed
-  cmpi rbx 131054
-  ja job-failed
+  test rbx
+  jl job-failed
   addi rax 8
   putrip rax job-cursor
   subi rbx 29
@@ -9092,33 +9985,14 @@ frame fn:packed_begin 0 1 rbx
   ld32 r11 r10 8
   cmp rcx r11
   jb R_L19
-  # 1024 + 1 GiB less the 29-byte prologue and 18-byte epilogue.
-  cmpi rcx 1073742801
+  # Reserve both ABI fragments before beginning, then the epilogue
+  # while emitting. Format-specific limits are checked at placement.
+  imm rax 9223372036854775807
+  subi rax 47
+  cmp rcx rax
   ja R_L19
   mov rbx rcx
-  # Only an unoptimized application pass may still shrink. Its
-  # selected extent is checked by selected_functions before publication.
-  # C_OPTIMIZE_PASS, C_HOST_KIND, C_SYSTEM_TARGET, C_DIAGNOSTIC_MODE.
-  ld rax r14 8519792
-  test rax
-  jne body-capped
-  ld rax r14 8523664
-  test rax
-  jne body-capped
-  ld rax r14 8523888
-  test rax
-  jne body-capped
-  ld rax r14 8520432
-  cmpi rax 2
-  jne body-global
-label body-capped
-  # 128 KiB includes the prologue and the reserved 18-byte epilogue.
-  lea rax rbx 131054
-  cmpi rax 1073742830
-  jbe body-limit-ready
-label body-global
-  imm rax 1073742830
-label body-limit-ready
+  addi rax 29
   st rax r14 8
   addi rcx 47
   ld rax r14 8524144
@@ -9218,6 +10092,8 @@ label body-end-space
   addi rax 18
   st rax r14 0
   addi rax 31
+  test rax
+  jl R_L22
   andi rax -32
   jmp R_L23
 label R_L22
@@ -9226,9 +10102,9 @@ label R_L22
 label R_L23
 end 1
 
-# Copy only the live text prefix and template suffix. No fixed-size
-# holes in the file. PDATA rows are derived by the shared linker from
-# the signatures that were checked against this exact emission pass.
+# ELF consumes the aligned text directly. PE also needs the template
+# suffix and PDATA directory, with DWORD lengths checked before storage.
+# Both paths verify the same measured extent and actual function count.
 frame fn:packed_seal 0 5 rbx rsi rdi r12 r13
   ld r10 r14 32
   test r10
@@ -9242,9 +10118,38 @@ frame fn:packed_seal 0 5 rbx rsi rdi r12 r13
   cmp rcx r11
   jne R_L24
   cmpi rcx 25600
-  jbe R_L24
-  cmpi rcx 1073742848
-  ja R_L24
+  jle R_L24
+  # A null template pointer selects the ELF text-only path. Keep the
+  # complete i64 count in RDX. Compiler rebuilds use the PE staging ABI.
+  imm rdi 0
+  ld r11 r14 8523664
+  test r11
+  jne seal-pe
+  ld r11 r14 8520056
+  test r11
+  jne seal-extent
+label seal-pe
+  mov r11 rcx
+  shr r11 32
+  jne R_L24
+  ld32 rdi r10 0
+  addr rax layout
+  add rdi rax
+  # The low dword is the function count. The high dword reserves
+  # bytes for additional PE ranges and their aligned unwind recipes.
+  mov r9 rdx
+  shr r9 32
+  imm r11 4294967295
+  and rdx r11
+  test r9
+  je seal-extent
+  mov r11 r9
+  andi r11 3
+  jne R_L24
+  ld r11 r14 8524160
+  test r11
+  je R_L24
+label seal-extent
   cmpi rdx 1
   jb R_L24
   # At least 47 bytes per emitted entry, rounded up to 64. Library
@@ -9260,10 +10165,12 @@ frame fn:packed_seal 0 5 rbx rsi rdi r12 r13
   jne R_L24
   mov rbx rcx
   addi rbx 511
+  test rbx
+  jl R_L24
   andi rbx -512
-  ld32 rdi r10 0
-  addr rax layout
-  add rdi rax
+  mov r12 rbx
+  test rdi
+  je seal-grow
   ld32 rsi r10 168
   lea rax rsi 1
   muli rax 12
@@ -9275,6 +10182,10 @@ frame fn:packed_seal 0 5 rbx rsi rdi r12 r13
   ja R_L24
   add rsi rdx
   muli rsi 12
+  add rsi r9
+  mov r11 rsi
+  shr r11 32
+  jne R_L24
   st rsi r14 8
   addi rsi 511
   andi rsi -512
@@ -9293,6 +10204,15 @@ frame fn:packed_seal 0 5 rbx rsi rdi r12 r13
   add r12 rsi
   add r12 rbx
   addi r12 512
+  # Padding, section data and the final table append must all fit in
+  # the PE raw-offset fields, including any split import offsets.
+  imm r11 4294967295
+  cmp r12 r11
+  ja R_L24
+  sub r11 r12
+  ld rax r14 8520152
+  cmp rax r11
+  ja R_L24
   # Once sealing starts the private immutable template is read
   # from layout. The entire original inline payload is then available.
   lea rax r14 64
@@ -9316,6 +10236,8 @@ label seal-grow
   add rcx r13
   imm rdx 144
   call os:memset
+  test rdi
+  je directory-ready
   mov rax rbx
   subi rax 1024
   st32 rax r13 156
@@ -9536,8 +10458,9 @@ label maybe-array
   cmpi rsi 1069
   jne R_L28
   ld r10 r14 8519872
-  cmpi r10 268435456
-  ja R_L28
+  mov r11 r10
+  shr r11 60
+  jne R_L28
   cmp rdi r10
   jae R_L28
   muli rdi 8
@@ -9547,10 +10470,14 @@ label patch-address
   test rax
   je R_L28
   add rax rdi
+  test rax
+  jl R_L28
   ld rdx r14 8524224
-  cmpi rdx 2147483647
-  ja R_L28
+  test rdx
+  jl R_L28
   add rax rdx
+  test rax
+  jl R_L28
   ld rdx r14 0
   lea rsi rdx 7
   ld r11 r14 8
@@ -9588,6 +10515,8 @@ frame fn:fix 0 0
   ld r11 r14 8
   cmpi r11 1
   jbe R_L30
+  test rcx
+  jl fix-immediate
   ld rax r14 40
   addi rax 4
   cmp rcx rax
@@ -9597,8 +10526,8 @@ frame fn:fix 0 0
   ja R_L30
   # Forward targets can be beyond the live prefix and its capacity.
   # Both are file offsets. Bounds precede the signed rel32 subtraction.
-  cmpi rdx 1073742848
-  jae R_L30
+  test rdx
+  jl R_L30
   sub rdx rcx
   cmpi rdx -2147483648
   jl R_L30
@@ -9607,6 +10536,24 @@ frame fn:fix 0 0
   ld r10 r14 8524144
   add rcx r10
   st32 rdx rcx -4
+  jmp fix-success
+label fix-immediate
+  # A negative site names the end of an eight-byte immediate, encoded
+  # as -site. Its value is the signed difference from the chosen PC.
+  neg rcx
+  test rcx
+  jle R_L30
+  ld rax r14 40
+  addi rax 8
+  cmp rcx rax
+  jb R_L30
+  ld rax r14 0
+  cmp rcx rax
+  ja R_L30
+  ld r10 r14 8524144
+  add rcx r10
+  st rdx rcx -8
+label fix-success
   imm rax 0
   jmp R_L31
 label R_L30
@@ -9694,14 +10641,14 @@ label @1473
 label @1474
 end 1
 
-frame fn:move_code 0 3 rbx rsi rdi
+frame fn:move_code 0 5 rbx rsi rdi r12 r13
   # Validate both spans before growth. Offsets survive relocation.
   getrip r11 library-size
   cmp rcx r11
   jb @1475
   cmpi rdx 1024
   jb @1475
-  imm rax 2147483648
+  imm rax 9223372036854775807
   cmp rcx rax
   ja @1475
   sub rax rcx
@@ -9719,6 +10666,98 @@ frame fn:move_code 0 3 rbx rsi rdi
   mov rbx rcx
   mov rsi rdx
   mov rdi r8
+  # Applications hand the sealed ELF text to the linker once.
+  # Compiler rebuilds and partial moves must retain the input buffer.
+  cmp r8 r11
+  jne move-copy
+  cmp rcx rdx
+  jbe move-copy
+  ld rax r14 8523664
+  test rax
+  jne move-copy
+  ld rax r14 8520056
+  test rax
+  je move-copy
+  ld rax r14 8
+  cmpi rax 1
+  jne move-copy
+  ld rax r14 8524144
+  lea r11 r14 64
+  cmp rax r11
+  je move-copy
+  ld rax r14 8520232
+  cmp rbx rax
+  ja move-copy
+  mov r12 rbx
+  add r12 rdi
+  cmp r12 rax
+  jbe move-copy
+  getrip rax workspace
+  test rax
+  je @1475
+  getrip r11 payload
+  cmp rax r11
+  jne move-copy
+  # Reserve the page-aligned prefix and trailing tables together.
+  # On failure the original workspace and sealed code remain intact.
+  addi r12 4095
+  test r12
+  jl @1475
+  andi r12 -4096
+  ld rcx r14 8520152
+  test rcx
+  jle @1475
+  add rcx r12
+  test rcx
+  jl @1475
+  ld rdx r14 16
+  lea r8 r14 8524144
+  call buffer-space
+  test rax
+  je @1475
+  mov r13 rax
+  # Zero only page padding. Move the text backwards in disjoint
+  # spans no larger than the actual displacement of the two views.
+  mov rcx rbx
+  add rcx rdi
+  mov r8 r12
+  sub r8 rcx
+  add rcx r13
+  imm rdx 0
+  call os:memset
+  mov r12 rbx
+  sub r12 rsi
+label move-tail
+  mov r8 r12
+  cmp r8 rdi
+  jbe move-span
+  mov r8 rdi
+label move-span
+  sub rdi r8
+  mov rcx r13
+  add rcx rdi
+  mov rdx rcx
+  add rcx rbx
+  add rdx rsi
+  call os:memcpy
+  test rdi
+  jne move-tail
+  mov rcx r13
+  getrip rdx workspace
+  mov r8 rbx
+  call os:memcpy
+  # The output is now the sole owner. Retire both raw-code views.
+  putrip r13 workspace
+  st r13 r14 8520224
+  ld rax r14 8524152
+  st rax r14 8520232
+  imm rax 0
+  st rax r14 8524144
+  st rax r14 8524152
+  st rax r14 56
+  st rax r14 16
+  jmp @1476
+label move-copy
   add rcx r8
   call artifact-space
   test rax
@@ -10105,12 +11144,24 @@ label publish-directory
   test rax
   jl publish-unavailable
   st rax rsp 40
-  mov r8 rax
-  mov rcx r12
-  mov rdx rbx
-  call write-all
+  call ic:file-limit
+  test rdx
+  je publish-can-write
+  cmp rbx rax
+  ja io
+label publish-can-write
+  ld rcx rsp 40
+  mov rdx r12
+  mov r8 rbx
+  test rdx
+  jl publish-stream
+  call ic:transfer
+  jmp publish-complete
+label publish-stream
+  call ic:stream
+label publish-complete
   test rax
-  jne io
+  je io
 label publish-sync
   ld rdi rsp 40
   imm rax 74
@@ -10404,6 +11455,37 @@ frame simple-type 0 0
   call numbered-row
 end 1
 
+# Substitute the decimal parameter index for each # in the range hint.
+frame axis-hint 0 3 rbx rsi rdi
+  mov rbx rcx
+  mov rsi rcx
+  add rsi rdx
+label axis-part
+  mov rdi rbx
+label axis-next
+  cmp rdi rsi
+  je axis-emit
+  ld8 rax rdi 0
+  cmpi rax 35
+  je axis-emit
+  addi rdi 1
+  jmp axis-next
+label axis-emit
+  mov rcx rbx
+  mov rdx rdi
+  sub rdx rbx
+  imm r8 1
+  call write
+  cmp rdi rsi
+  je axis-done
+  ld rcx r14 8524320
+  imm r8 1
+  call decimal
+  lea rbx rdi 1
+  jmp axis-part
+label axis-done
+end 1
+
 # Input RAX is a number, RCX a NUL-terminated table of LF-delimited
 # rows. Accept decimal type/hint keys and S-prefixed compiler codes.
 # Other prefixes (including runtime R codes) never match. Return the
@@ -10532,9 +11614,9 @@ text @479 platform/words.txt\00
 text @480 host/program.gya\00
 text @481 host/services.gya\00
 wordabi packed-prologue packed-epilogue
-bytes cli-version 0.2.0-rc.1\0a
+bytes cli-version 0.2.0-rc.2\0a
 text cli-version-end \00
-bytes @6 Gyeol\200.2.0-rc.1\20Linux\20x64\0agyeol\20CMD\0a\20\20--version|--help\0a\20\20Place\20compiler\20options\20anywhere\20after\20the\20command.\20Keep\20values\20adjacent\20and\20files\20in\20order.\20Use\20each\20option\20once\20and\20./-name\20for\20dash\20paths.\0a\20\20Use\20a\20new\20path\20for\20-o\20by\20default\20(S503).\20To\20replace,\20use\20--force\20or\20--overwrite\20once\20on\20build,\20build-many,\20object,\20header,\20proof,\20ir-pack\20and\20ir-dump.\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\20\20check\20FILE\20[OPT]\0a\20\20check-many\20FILE\20...\20[OPT]\0a\20\20OPT\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20bare-x64,\20bare-arm64/AArch64,\20bare-rv64/RV64IM\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF\20Microsoft\20x64)\0a\20\20Standalone\20i64\20@spec\20only,\20no\20image\0a\20\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20Scalar\20@spec:\201..4\20i64\20inputs,\20poly\201..3,\20up\20to\2065536\20cases\0a\20\20Separate\20tools:\20gyeol-verify\20(hosted\20proofs),\20gyeol-recheck\20(observed\20rows)\0a\20\20Use\20capabilities\20--json\20on\20each\20tool\20for\20its\20limits.\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a
+bytes @6 Gyeol\200.2.0-rc.2\20Linux\20x64\0agyeol\20CMD\0a\20\20--version|--help\0a\20\20Place\20compiler\20options\20anywhere\20after\20the\20command.\20Keep\20values\20adjacent\20and\20files\20in\20order.\20Use\20each\20option\20once\20and\20./-name\20for\20dash\20paths.\0a\20\20Use\20a\20new\20path\20for\20-o\20by\20default\20(S503).\20To\20replace,\20use\20--force\20or\20--overwrite\20once\20on\20build,\20build-many,\20object,\20header,\20proof,\20ir-pack\20and\20ir-dump.\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\20\20check\20FILE\20[OPT]\0a\20\20check-many\20FILE\20...\20[OPT]\0a\20\20OPT\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20bare-x64,\20bare-arm64/AArch64,\20bare-rv64/RV64IM\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF\20Microsoft\20x64)\0a\20\20Standalone\20i64\20@spec\20only,\20no\20image\0a\20\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20Scalar\20@spec:\201..4\20i64\20inputs,\20poly\201..3,\20up\20to\2065536\20cases\0a\20\20Separate\20tools:\20gyeol-verify\20(hosted\20proofs),\20gyeol-recheck\20(observed\20rows)\0a\20\20Use\20capabilities\20--json\20on\20each\20tool\20for\20its\20limits.\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a
 text job-help-end \00
 bytes @115 \0a
 bytes @485 {"ok":false,"diagnostics":[
@@ -10560,13 +11642,6 @@ bytes @register-pressure-13 init
 bytes @register-pressure-15 vector
 bytes @register-pressure-17 tail
 bytes @register-pressure-18 ","liveDefinitions":[
-bytes @register-pressure-19 ,
-bytes @register-pressure-20 ,
-bytes @register-pressure-21 ,
-bytes @register-pressure-22 ,
-bytes @register-pressure-23 ,
-bytes @register-pressure-24 ,
-bytes @register-pressure-25 ,
 bytes @register-pressure-26 ]}
 bytes @498 ,"span":{"start":
 bytes @499 ,"end":
@@ -10587,6 +11662,7 @@ bytes @spec-reason-13-2 spec_domain
 bytes @spec-reason-14-2 max_instructions
 bytes @spec-reason-15-2 max_literals
 bytes @spec-reason-16-2 branchless
+bytes @spec-reason-17-2 max_stack
 bytes @518 unsupported_contract
 bytes @519 ","objectOffset":
 bytes @520 ,"opcodeByte":
@@ -10614,6 +11690,11 @@ bytes @spec-op-20-2 mov\20r64
 bytes @spec-op-21-2 cmp\20r64
 bytes @spec-op-22-2 cmovl\20r64
 bytes @spec-op-23-2 cmovg\20r64
+bytes @spec-op-24-2 shl\20r64
+bytes @spec-op-25-2 sar\20r64
+bytes @spec-op-26-2 shr\20r64
+# Length, ASCII mnemonic and NUL padding to thirteen bytes.
+bytes @spec-fp-names \05addsd\00\00\00\00\00\00\00\05subsd\00\00\00\00\00\00\00\05mulsd\00\00\00\00\00\00\00\05divsd\00\00\00\00\00\00\00\05addss\00\00\00\00\00\00\00\05subss\00\00\00\00\00\00\00\05mulss\00\00\00\00\00\00\00\05divss\00\00\00\00\00\00\00\04movq\00\00\00\00\00\00\00\00\04movd\00\00\00\00\00\00\00\00\0bvfmadd231sd\00\0bvfmadd231ss\00
 bytes @547 unclassified
 bytes @548 ","byteWindow":[
 bytes @550 ,
@@ -10635,7 +11716,6 @@ bytes @spec-detail-14 ,"outputByte":
 bytes @spec-detail-19 ,"laneMask":
 bytes @spec-detail-20 ,"inputs":[
 bytes @spec-detail-22 ,
-bytes @spec-detail-23 ,
 bytes @spec-detail-24 ]
 bytes @spec-detail-25 ,"sample":
 bytes @spec-detail-26 ,"c":

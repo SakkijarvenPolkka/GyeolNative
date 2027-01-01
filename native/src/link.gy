@@ -8,7 +8,6 @@ fn link_align(n:i64,step:i64,limit:i64)->i64 {
     return end;
 }
 fn link_status(code:i64,data:i64,tables:i64)->i64 {
-    if code < 0 || code > K_CODE_BYTES { return 411; }
     let end:i64 = arena_end(code,data,1,K_LAYOUT_BYTES);
     if !arena_fits(end,tables,1,K_LAYOUT_BYTES) { return 411; }
     return 0;
@@ -22,14 +21,29 @@ fn link_pool(linux:bool)->i64 {
     if linux { first = first+APP_ELF_TEXT-4096; }
     return arena_end(first,get(C_LINK_DELTA),1,K_LAYOUT_BYTES);
 }
-// Called once the import builder has appended its read-only and writable
-// tables. SizeOfImage and the ELF LOADs include all intervening gaps.
+// No file header doubles as an intermediate link record. Both final
+// writers consume the same placement, checked in the two generation passes.
+fn link_measure(cell:i64,value:i64)->bool {
+    if value < 0 { return false; }
+    if get(C_RESOLVE_PASS) != 0 { return get(cell) == value; }
+    return put(cell,value) == value;
+}
 fn link_application()->i64 {
     if get(C_HOST_KIND) != 0 { return 0; }
+    let linux:bool = get(C_ELF_MODE) != 0;
     let code:i64 = app_text_bytes(get(C_NEXT_ENTRY));
-    let pool:i64 = link_pool(get(C_ELF_MODE) != 0);
+    let pool:i64 = link_pool(linux);
     let tables:i64 = link_table_bytes(get(C_ARRAY_POOL_TOP));
-    if code <= 0 || pool < code || link_status(code,pool-code,tables) != 0 { return fault(411,0); }
+    if code <= 0 || pool < APP_STORAGE || tables <= 0 ||
+       link_status(code,pool-code,tables) != 0 { return fault(411,0); }
+    let extent:i64 = pool+tables;
+    let work:i64 = pool-APP_STORAGE;
+    var first:i64 = 4096;
+    if linux { first = APP_ELF_TEXT; }
+    if !arena_fits(first,code,1,work) || (!linux && !link_u32(extent)) ||
+       !link_measure(C_PLACED_TEXT,code) || !link_measure(C_PLACED_WORK,work) ||
+       !link_measure(C_PLACED_POOL,pool) || !link_measure(C_PLACED_TABLES,tables) ||
+       !link_measure(C_PLACED_END,extent) { return fault(411,0); }
     return 0;
 }
 fn link_quad(at:i64,v:i64)->i64 {
@@ -56,7 +70,7 @@ fn bind_code(id: i64, raw: i64, rva: i64, entry: i64) -> i64 {
 
 fn link_platform() -> i64 {
     let count: i64 = get(C_FUNCTION_COUNT);
-    if count < 29 || count > N_FUNCTIONS || get(C_PACKED_IMAGE) == 0 { return -1; }
+    if count < 29 || !function_fits(count-1) || get(C_PACKED_IMAGE) == 0 { return -1; }
     // Only scalar and record operations are linkable. The large function
     // table uses the packed word ABI. Its application services are not copied.
     if get(C_USE_TEXT) != 0 || get(C_CHECK_ASSERT) != 0 || get(C_NEEDS_SERVICES) != 0 { return -1; }
@@ -73,7 +87,7 @@ fn link_platform() -> i64 {
     if raw < 1024 || raw > H_LIMIT { return -1; }
     if rva != H_CORE_RVA || trap < 4096 || trap >= rva { return -1; }
     let length: i64 = object_at(408);
-    if length < 3072 || length > K_CODE_BYTES || !arena_fits(rva,length,1,output_at(696)) ||
+    if length < 3072 || !arena_fits(rva,length,1,output_at(696)) ||
        !arena_fits(raw,length,1,K_LAYOUT_BYTES) || length%512 != 0 { return -1; }
     // The issuer fixes the core RVA and its writable data. The initial
     // payload allocation is only a capacity. Grow it before copying the
@@ -141,7 +155,7 @@ fn link_platform() -> i64 {
 
 // Link application code into the selected operating system image.
 fn elf_copy(out: i64, source: i64, count: i64) -> i64 {
-    if !arena_fits(out,count,1,K_LAYOUT_BYTES) || !arena_fits(source,count,1,K_CODE_BYTES+1024) {
+    if !arena_fits(out,count,1,K_LAYOUT_BYTES) || !arena_fits(source,count,1,K_LAYOUT_BYTES) {
         return -1;
     }
     if move_code(out,source,count) < 0 { return -1; }
@@ -164,7 +178,7 @@ fn elf_segment(index:i64,kind:i64,file:i64,addr:i64,n:i64,align:i64)->i64 {
 
 fn elf_dynamic(data:i64)->i64 {
     let got:i64 = get(C_ABI_GOT);
-    let pool:i64 = output_at(64+56*3+16);
+    let pool:i64 = get(C_PLACED_POOL);
     if got < data || got > pool-APP_STORAGE || output_at(56) != 5 { return -1; }
     // Insert PT_PHDR, PT_INTERP before the LOAD records and PT_DYNAMIC
     // before GNU_STACK. Shift the original records back to front.
@@ -196,23 +210,25 @@ fn elf_dynamic(data:i64)->i64 {
 fn link_elf() -> i64 {
     let base:i64 = APP_ELF_TEXT;
     let first:i64 = output_at(512);
-    let len:i64 = object_at(408);
-    if first < 1024 || first >= len || len > K_CODE_BYTES || len%512 != 0 { return -1; }
-    if object_at(412) != 1024 || object_at(404) != 4096 || object_at(612) < 1024+len { return -1; }
-    let pool:i64 = link_pool(true);
-    let tables:i64 = get(C_TABLE_FILE_SIZE);
-    if pool < len || tables <= 0 || tables%4096 != 0 || link_status(len,pool-len,tables) != 0 ||
-       object_at(608) != tables || object_at(604)-4096+base != pool { return -1; }
+    let len:i64 = get(C_PLACED_TEXT);
+    let pool:i64 = get(C_PLACED_POOL);
+    let storage:i64 = get(C_PLACED_WORK);
+    let tables:i64 = get(C_PLACED_TABLES);
+    if first != APP_FIRST || first >= len || len%512 != 0 ||
+       len != app_text_bytes(get(C_NEXT_ENTRY)) || !arena_fits(base,len,1,storage) ||
+       pool != link_pool(true) || storage != pool-APP_STORAGE || tables <= 0 ||
+       tables%4096 != 0 || tables != get(C_TABLE_FILE_SIZE) ||
+       arena_end(pool,tables,1,K_LAYOUT_BYTES) != get(C_PLACED_END) { return -1; }
     let end:i64 = base+len;
-    let data:i64 = link_align(end,4096,pool-APP_STORAGE);
+    let data:i64 = link_align(end,4096,storage);
     if data < 0 || app_rebase_elf() < 0 || elf_copy(base+first,1024+first,len-first) < 0 { return -1; }
     // Preserve the file/VA page congruence of the zero-fill and constant
     // segments. The common publisher appends the latter after this prefix.
     let work:i64 = 64+2*56;
     let ro:i64 = work+56;
     if link_quad(64+56+32,end-4096) < 0 || link_quad(64+56+40,end-4096) < 0 ||
-       link_quad(work+8,data) < 0 || link_quad(work+16,pool-APP_STORAGE) < 0 ||
-       link_quad(work+24,pool-APP_STORAGE) < 0 || link_quad(ro+8,data) < 0 ||
+       link_quad(work+8,data) < 0 || link_quad(work+16,storage) < 0 ||
+       link_quad(work+24,storage) < 0 || link_quad(ro+8,data) < 0 ||
        link_quad(ro+16,pool) < 0 || link_quad(ro+24,pool) < 0 ||
        link_quad(ro+32,tables) < 0 || link_quad(ro+40,tables) < 0 { return -1; }
     if write_word(516, get(signature(0) + 1)) < 0 { return -1; }

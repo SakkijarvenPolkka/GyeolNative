@@ -168,7 +168,8 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
         assert result.decode('utf8').replace('\r\n','\n').rstrip('\n')==item['output'],item
     checked=json.loads(invoke(sys.executable,'-I','-B','-S',root/'bootstrap/catalog.py','--check'))
     outputs=['host/linux.gya','host/windows.gya','host/program.gya','GPT.md',
-             'docs/grammar.ebnf','docs/spec-lock.json']
+             'docs/grammar.ebnf','docs/spec-lock.json','src/spec_values.gy',
+             'verify_scalar.gy','recheck_scalar.gy','bootstrap/scalar_proof.py']
     if repository: outputs.append('../GPT.md')
     assert checked['ok'] and checked['version']==spec['version']
     assert sorted(checked['generated'])==sorted(outputs),checked
@@ -192,4 +193,20 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
         drift.append(name)
         path.write_bytes(orig)
         count+=1
+    # In a private source tree change a policy value and regenerate. Both
+    # standalone commands and the optional projection must track this input.
+    policy=spec['machine']['scalarChecks']
+    policy['workUnits']+=1
+    policy['readLimits']['reportBytes']+=1
+    policy['observationReadLimits']['rowsBytes']+=1
+    (work/'docs/language.json').write_text(json.dumps(spec),encoding='utf8')
+    invoke(sys.executable,'-I','-B','-S',work/'bootstrap/catalog.py','--write')
+    invoke(sys.executable,'-I','-B','-S',work/'bootstrap/catalog.py','--check')
+    for name,symbol,n in [('src/spec_values.gy','SV_BUDGET',policy['workUnits']),
+                          ('verify_scalar.gy','DEFAULT_WORK',policy['workUnits']),
+                          ('recheck_scalar.gy','DEFAULT_WORK',policy['workUnits']),
+                          ('recheck_scalar.gy','ROWS_LIMIT',policy['observationReadLimits']['rowsBytes']),
+                          ('verify_scalar.gy','REPORT_LIMIT',policy['readLimits']['reportBytes']),
+                          ('bootstrap/scalar_proof.py','JSON_LIMIT',policy['readLimits']['reportBytes'])]:
+        assert f'{symbol} = {n}' in (work/name).read_text('utf8')
     print(json.dumps(dict(passed=count,driftBlocked=drift,examples=len(examples),bytesAt2000=used)))

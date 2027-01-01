@@ -12,15 +12,27 @@ from tempfile import TemporaryDirectory
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA, VERSION, FOUR_INPUT_VERSION = "gyeol.scalar-proof", 1, 2
+SCHEMA = "gyeol.scalar-proof"
+VERSION, FOUR_INPUT_VERSION, EXTENDED_VERSION, WIDE_VERSION, FLOAT_VERSION, MATH_VERSION = 1, 2, 3, 4, 5, 6
+MIXED_VERSION = 7
+STACK_VERSION = 8
 TARGETS = {"linux-x64": ("ELF64", "sysv-amd64", "s"),
            "windows-x64": ("COFF", "ms-x64", "w")}
-JSON_LIMIT, OBJECT_LIMIT = 4 << 20, 32 << 20
-CASES, EXPORTS, CODE_BYTES = 65536, 256, 65536
+# Catalog-synchronized defaults. These remain available in a standalone tools tree.
+JSON_LIMIT = 4194304
+OBJECT_LIMIT = 33554432
+MANIFEST_LIMIT = 16777216
+LEGACY_CASES = 65536
+SYSV_GPRS = 6
 MIN, MAX = -(1 << 63), (1 << 63) - 1
 SPEC = {"result", "cases", "domain", "evidence"}
 POLY = {"add", "sub", "mul"}
-EXHAUSTIVE = POLY | {"div", "mod", "min", "max", "band", "bor", "bxor"}
+SHIFTS = {"shl", "sar", "shr"}
+FLOATS = {f"f{bits}{op}" for bits in (32, 64) for op in ("add", "sub", "mul", "div")}
+UNARY = {f"f{bits}{op}" for bits in (32, 64) for op in ("sin", "cos", "exp", "log")}
+FUSED = {f"f{bits}fma" for bits in (32, 64)}
+BITVECTOR = POLY | SHIFTS | FLOATS | UNARY | FUSED | {"min", "max", "band", "bor", "bxor"}
+OPERATORS = {"polynomial": POLY, "bitvector": BITVECTOR, "exhaustive": BITVECTOR | {"div", "mod"}}
 TOKEN = re.compile(r"-?(?:0x[0-9a-fA-F]+|[0-9]+)|[A-Za-z][A-Za-z0-9]*")
 
 
@@ -38,13 +50,14 @@ def require(ok, reason, **details):
 def read(path, limit):
     require(path.is_file(), "io_error", file=path.name)
     with path.open("rb") as stream:
-        data = stream.read(limit + 1)
+        data = stream.read(min(path.stat().st_size,limit))
+        require(not stream.read(1), "spec_budget", file=path.name, limit=limit)
     require(len(data) <= limit, "spec_budget", file=path.name, limit=limit)
     return data
 
 
-def decode(raw):
-    require(len(raw) <= JSON_LIMIT, "spec_budget", limit=JSON_LIMIT)
+def decode(raw, limit=JSON_LIMIT):
+    require(len(raw) <= limit, "spec_budget", limit=limit)
     # Limit nesting before allocation. Braces and escaped quotes inside a
     # JSON string have no effect on depth. The decoder handles syntax errors.
     depth = 0
@@ -87,84 +100,111 @@ def decode(raw):
         raise Refusal("invalid_json") from error
 
 
-def expression(text, arity, poly):
+def expression(text, arity, operators):
     """Check the scalar token set and reference grid minimum. Never evaluate a term."""
     require(type(text) is str, "invalid_formula")
-    cursor = count = 0
+    cursor = 0
 
     def take(ch):
         nonlocal cursor
         require(text.startswith(ch, cursor), "invalid_formula", formulaOffset=cursor)
         cursor += 1
 
-    def term(depth):
-        nonlocal cursor, count
-        count += 1
-        require(depth <= 12 and count <= 32, "spec_budget", formulaOffset=cursor)
+    # One pending frame per opening operator. Formula length and the
+    # surrounding input budget bound the stack, independently of Python's
+    # recursion limit. Each frame collects its own operand degrees.
+    pending = []
+    while True:
         found = TOKEN.match(text, cursor)
         require(found, "invalid_formula", formulaOffset=cursor)
         token, cursor = found[0], found.end()
-        if token in ("x0", "x1", "x2") or (arity == 4 and token == "x3"):
-            index = int(token[1])
+        immediate = False
+        if re.fullmatch(r"x(?:0|[1-9][0-9]*)", token):
+            require(len(token) - 1 <= len(str(arity)), "invalid_formula")
+            index = int(token[1:])
             require(index < arity, "invalid_formula")
-            return tuple(int(i == index) for i in range(arity))
-        if token[0] == "-" or token[0].isdigit():
+            degrees = {index: 1}
+        elif token[0] == "-" or token[0].isdigit():
             unsigned = token.lstrip("-")
             base = 16 if unsigned.startswith("0x") else 10
             digits = (unsigned[2:] if base == 16 else unsigned).lstrip("0") or "0"
             require(len(digits) <= 19, "invalid_formula")
             n = int(digits, base) * (-1 if token[0] == "-" else 1)
             require(MIN <= n <= MAX, "invalid_formula")
-            return (0,) * arity
-        require(token in (POLY if poly else EXHAUSTIVE), "unsupported_formula")
-        take("(")
-        left = term(depth + 1)
-        take(",")
-        right = term(depth + 1)
-        take(")")
-        return tuple(a+b if token == "mul" else max(a, b) for a, b in zip(left, right))
+            immediate = token[0].isdigit() and n < 64
+            degrees = {}
+        else:
+            require(token in operators, "unsupported_formula")
+            take("(")
+            size = 1 if token in UNARY else 3 if token in FUSED else 2
+            pending.append((token, size, []))
+            continue
+        while pending:
+            op, size, operands = pending[-1]
+            if op in SHIFTS and operands:
+                require(immediate, "invalid_formula",
+                        formulaOffset=found.start())
+            operands.append(degrees)
+            if len(operands) < size:
+                take(",")
+                break
+            take(")")
+            pending.pop()
+            # Combine disjointly owned maps, merging into the largest.
+            # Most subexpressions mention only a few positional inputs.
+            degrees = max(operands, key=len)
+            for other in operands:
+                if other is degrees:
+                    continue
+                for index, amount in other.items():
+                    prior = degrees.get(index, 0)
+                    degrees[index] = prior + amount if op == "mul" else max(prior, amount)
+            # A completed operator cannot serve as a shift literal.
+            immediate = False
+        else:
+            require(cursor == len(text), "invalid_formula", formulaOffset=cursor)
+            return tuple(degrees.get(i, 0) for i in range(arity))
 
-    degrees = term(0)
-    require(cursor == len(text), "invalid_formula", formulaOffset=cursor)
-    return degrees
 
-
-def project_export(row, marker, *, raw=False):
-    # Legacy companions always require a nonempty concrete sweep or grid.
-    # Only the source adapter can project an explicitly tagged raw proof.
-    methods = ("exhaustive", "polynomial", "bitvector") if raw else ("exhaustive", "polynomial")
-    require(type(row) is dict and row.get("arithmetic") in methods, "unsupported_profile")
-    proof = row.get("proof")
-    require(type(proof) is dict and proof.get("scope") == "function" and
-            not {"maxBytes", "maxInstructions", "maxBranches", "requireSimd"}.intersection(proof),
-            "unsupported_profile")
+def project_claim(row, *, hosted, raw=False):
+    """Validate one complete arithmetic claim. Bare reports omit the C header check."""
+    require(type(row) is dict and type(row.get("arithmetic")) is str and
+            (row["arithmetic"] in OPERATORS or raw and row["arithmetic"] == "piecewise"), "unsupported_profile")
     name, axes = row.get("symbol"), row.get("inputRanges")
     require(type(name) is str and re.fullmatch(r"(?!gyeol_)(?!.*__)[A-Za-z][A-Za-z0-9_]*", name),
             "invalid_symbol")
-    require(type(axes) is list and 1 <= len(axes) <= 4, "invalid_range")
-    require(len(axes) <= 3 or row["arithmetic"] != "polynomial", "unsupported_profile")
-    link = row.get("linkSymbol")
-    prefix = "gyeol_v1_" + marker + "i" * (len(axes) + 1)
-    require(type(link) is str and link.startswith(prefix + "_"), "binding_mismatch")
-    parts = link[len(prefix)+1:].split("_", 2)
-    require(len(parts) == 3 and parts[2] == name and
-            all(re.fullmatch("[0-9a-f]{16}", item) for item in parts[:2]), "binding_mismatch")
+    require(type(axes) is list and len(axes) >= 1, "invalid_range")
+    fields = {"argument", "min", "max"}
+    if hosted:
+        fields.add("check")
     ranges, widths = [], []
     for i, axis in enumerate(axes):
-        require(type(axis) is dict and axis.keys() == {"argument", "min", "max", "check"} and
+        require(type(axis) is dict and axis.keys() == fields and
                 type(axis["argument"]) is int and axis["argument"] == i and
-                axis["check"] == "GYEOL_DEBUG header" and
+                (not hosted or axis["check"] == "GYEOL_DEBUG header") and
                 type(axis["min"]) is int and type(axis["max"]) is int and
                 MIN <= axis["min"] <= axis["max"] <= MAX, "invalid_range", argument=i)
-        ranges.append(dict(argument=i, min=axis["min"], max=axis["max"], check=axis["check"]))
+        ranges.append(dict(argument=i, min=axis["min"], max=axis["max"]))
+        if hosted:
+            ranges[-1]["check"] = axis["check"]
         widths.append(axis["max"] - axis["min"] + 1)
 
     poly = row["arithmetic"] == "polynomial"
     spec = row.get("spec")
+    # Existing companion versions have no representation of a partition.
+    # Expose its raw measures only to the source reporter.
+    if row["arithmetic"] == "piecewise":
+        require(type(spec) is dict and spec.keys() == SPEC | {"pieces"} and
+                spec["domain"] == "inputRanges" and spec["evidence"] == "decoded-x86-64",
+                "unsupported_profile")
+        expression(spec["result"], len(axes), POLY | {"min", "max"})
+        require(type(spec["pieces"]) is int and type(spec["cases"]) is int and
+                0 < spec["pieces"] <= spec["cases"] <= prod(widths), "invalid_coverage")
+        return ranges, dict(spec)
     require(type(spec) is dict and spec.keys() == (SPEC | {"grid"} if poly else SPEC) and
             spec["domain"] == "inputRanges" and spec["evidence"] == "decoded-x86-64",
             "unsupported_profile")
-    degrees = expression(spec["result"], len(axes), poly)
+    degrees = expression(spec["result"], len(axes), OPERATORS[row["arithmetic"]])
     claim = dict(result=spec["result"], cases=spec["cases"])
     if poly:
         grid = spec["grid"]
@@ -173,13 +213,72 @@ def project_export(row, marker, *, raw=False):
             require(type(n) is int and min(width, degree + 1) <= n <= width,
                     "invalid_grid", argument=i)
         widths = claim["grid"] = grid
-    if row["arithmetic"] == "bitvector":
-        require(type(claim["cases"]) is int and claim["cases"] == 0, "invalid_coverage")
-    else:
-        require(type(claim["cases"]) is int and 1 <= claim["cases"] <= CASES and
-                prod(widths) == claim["cases"], "invalid_coverage")
+    # Count concrete evaluations only. A bitvector proof covers every input
+    # symbolically. Replay derives its own decision graph and work budget.
+    expected = 0 if row["arithmetic"] == "bitvector" else prod(widths)
+    require(type(claim["cases"]) is int and claim["cases"] == expected, "invalid_coverage")
     claim.update(evidence=spec["evidence"], domain=spec["domain"])
+    return ranges, claim
+
+
+def signature_types(link):
+    # The target marker precedes the result and each positional argument.
+    require(type(link) is str, "binding_mismatch")
+    letters = link[len("gyeol_v1_") + 1:].split("_", 1)[0]
+    require(re.fullmatch("[ifr]+", letters), "binding_mismatch")
+    return letters
+
+
+def project_export(row, marker, *, raw=False):
+    ranges, claim = project_claim(row, hosted=True, raw=raw)
+    proof = row.get("proof")
+    require(type(proof) is dict and proof.get("scope") == "function" and
+            not {"maxBytes", "maxInstructions", "maxBranches", "requireSimd", "checkedFields",
+                 "maxLiterals", "maxRodataBytes", "requireBranchless"}.intersection(proof),
+            "unsupported_profile")
+    name, link = row["symbol"], row.get("linkSymbol")
+    letters = signature_types(link)
+    prefix = "gyeol_v1_" + marker + letters
+    require(len(letters) == len(ranges) + 1 and link.startswith(prefix + "_"), "binding_mismatch")
+    for i, span in enumerate(ranges):
+        if letters[i + 1] == "f":
+            require(0 <= span["min"] and span["max"] < 1 << 32, "invalid_range", argument=i)
+    parts = link[len(prefix)+1:].split("_", 2)
+    require(len(parts) == 3 and parts[2] == name and
+            all(re.fullmatch("[0-9a-f]{16}", item) for item in parts[:2]), "binding_mismatch")
     return dict(symbol=name, linkSymbol=link, arithmetic=row["arithmetic"], inputRanges=ranges, spec=claim)
+
+
+def manifest_version(row):
+    """Choose the oldest wire format capable of representing this export."""
+    formula = row["spec"]["result"]
+    letters = signature_types(row["linkSymbol"])
+    if len(row["inputRanges"]) > SYSV_GPRS:
+        return STACK_VERSION
+    if len(set(letters)) > 1:
+        return MIXED_VERSION
+    if letters[0] != "i" or any(op + "(" in formula for op in UNARY | FUSED):
+        return MATH_VERSION
+    if any(op + "(" in formula for op in FLOATS):
+        return FLOAT_VERSION
+    # Each binary call contributes one comma and adds two terms to the
+    # complete prefix expression. Select from the observable claim only.
+    if (len(row["inputRanges"]) > 4 or 2 * formula.count(",") + 1 > 32 or
+            any(op + "(" in formula for op in SHIFTS)):
+        return WIDE_VERSION
+    depth = 0
+    for char in formula:
+        if char == "(":
+            depth += 1
+            if depth > 12:
+                return WIDE_VERSION
+        elif char == ")":
+            depth -= 1
+    four = len(row["inputRanges"]) == 4
+    if (row["arithmetic"] == "bitvector" or row["spec"]["cases"] > LEGACY_CASES or
+            (four and row["arithmetic"] == "polynomial")):
+        return EXTENDED_VERSION
+    return FOUR_INPUT_VERSION if four else VERSION
 
 
 def declared_target(doc):
@@ -190,10 +289,10 @@ def declared_target(doc):
     raise Refusal("unsupported_target")
 
 
-def project(raw, obj, target=None):
+def project(raw, obj, target=None, maximum=None):
     """One ordered projection for compiler products and independently replayed pairs."""
-    require(len(obj) <= OBJECT_LIMIT, "spec_budget", limit=OBJECT_LIMIT)
-    doc = decode(raw)
+    require(len(obj) <= (maximum or OBJECT_LIMIT), "spec_budget", limit=maximum or OBJECT_LIMIT)
+    doc = decode(raw, maximum or JSON_LIMIT)
     require(type(doc) is dict, "invalid_proof")
     target_name = declared_target(doc)
     require(target is None or target == target_name, "unsupported_target")
@@ -205,7 +304,7 @@ def project(raw, obj, target=None):
     require(doc.keys() == keys, "unsupported_profile")
     require(type(doc["objectBytes"]) is int and 0 < len(obj) == doc["objectBytes"], "object_mismatch")
     rows = doc["exports"]
-    require(type(rows) is list and 1 <= len(rows) <= EXPORTS, "invalid_exports")
+    require(type(rows) is list and rows, "invalid_exports")
     exports, seen = [], set()
     for i, row in enumerate(rows):
         try:
@@ -215,7 +314,7 @@ def project(raw, obj, target=None):
             # Decoding and independent arithmetic stay in verify_scalar.
             start, code = row.get("offset"), row.get("hex")
             require(type(start) is int and start >= 0 and type(code) is str and
-                    0 < len(code) <= 2 * CODE_BYTES and len(code) % 2 == 0 and
+                    0 < len(code) <= 2 * len(obj) and len(code) % 2 == 0 and
                     re.fullmatch("[0-9a-f]+", code), "invalid_proof")
             require(obj[start:start+len(code)//2].hex() == code, "object_mismatch")
             seen.add(item["symbol"])
@@ -223,7 +322,7 @@ def project(raw, obj, target=None):
         except Refusal as error:
             error.details["exportIndex"] = i
             raise
-    version = FOUR_INPUT_VERSION if any(len(e["inputRanges"]) == 4 for e in exports) else VERSION
+    version = max(map(manifest_version, exports))
     return dict(schema=SCHEMA, version=version, format=fmt, abi=abi, objectBytes=len(obj),
                 proofSha256=sha256(raw).hexdigest(), objectSha256=sha256(obj).hexdigest(),
                 exports=exports)
@@ -244,7 +343,7 @@ def compare(actual, expected, path):
         require(actual == expected, "field_mismatch", field=path)
 
 
-def replay(raw, obj, manifest, companion, checker):
+def replay(raw, obj, manifest, companion, checker, units=None, maximum=None):
     # Replay the very same snapshots, including the caller's original
     # manifest. The Gyeol file API accepts only local relative paths.
     require(checker.is_file(), "checker_unavailable")
@@ -253,30 +352,39 @@ def replay(raw, obj, manifest, companion, checker):
         (work / "proof.json").write_bytes(raw)
         (work / "object.bin").write_bytes(obj)
         (work / "manifest.json").write_bytes(companion)
-        proc = subprocess.run([checker.resolve(), "proof.json", "--object", "object.bin",
-                               "--manifest", "manifest.json"], cwd=work, input=b"", capture_output=True)
+        command = [checker.resolve(), "proof.json", "--object", "object.bin", "--manifest", "manifest.json"]
+        if units is not None:
+            command.extend(["--work", units])
+        if maximum is not None:
+            command.extend(["--max-bytes", str(maximum)])
+        proc = subprocess.run(command, cwd=work, input=b"", capture_output=True)
     require(proc.returncode in (0, 1, 2) and not proc.stderr, "checker_failed")
-    verdict = decode(proc.stdout)
+    verdict = decode(proc.stdout, maximum or JSON_LIMIT)
     require(type(verdict) is dict and verdict.get("scope") == "scalar-arithmetic" and
             verdict.get("ok") is (proc.returncode == 0), "checker_failed")
     if proc.returncode:
         require(type(verdict.get("reason")) is str, "checker_failed")
         raise Refusal(**{k: v for k, v in verdict.items() if k not in ("ok", "scope")})
     results = []
-    for row in manifest["exports"]:
+    checked = verdict.get("exports")
+    require(type(checked) is list and len(checked)==len(manifest["exports"]), "checker_failed")
+    for row, actual in zip(manifest["exports"], checked):
         spec = row["spec"]
         result = dict(symbol=row["symbol"], arithmetic=row["arithmetic"], cases=spec["cases"])
         if "grid" in spec:
             result["grid"] = spec["grid"]
+        if type(actual) is dict and "replayCases" in actual:
+            require(row["arithmetic"] == "bitvector", "checker_failed")
+            result["replayCases"] = prod(r["max"]-r["min"]+1 for r in row["inputRanges"])
         results.append(result)
     compare(verdict, dict(ok=True, scope="scalar-arithmetic", proofSha256=manifest["proofSha256"],
                           objectCompared=True, manifestCompared=True, objectSha256=manifest["objectSha256"],
                           exports=results), "checker")
 
 
-def encode(doc):
+def encode(doc, limit=MANIFEST_LIMIT):
     data = (json.dumps(doc, indent=2) + "\n").encode("ascii")
-    require(len(data) <= JSON_LIMIT, "spec_budget", limit=JSON_LIMIT)
+    require(len(data) <= limit, "spec_budget", limit=limit)
     return data
 
 
@@ -304,10 +412,10 @@ def emit(args):
             reply = decode(proc.stdout)
             if proc.returncode or reply != {"ok": True} or reply["ok"] is not True or proc.stderr:
                 raise Refusal("compiler_refused", command=verb, diagnostic=reply)
-        raw = read(Path(tmp) / "proof.json", JSON_LIMIT)
-        obj = read(Path(tmp) / "object.bin", OBJECT_LIMIT)
-    manifest = project(raw, obj, args.target)
-    files = {"proof.json": raw, "object.bin": obj, "manifest.json": encode(manifest)}
+        raw = read(Path(tmp) / "proof.json", args.max_bytes or JSON_LIMIT)
+        obj = read(Path(tmp) / "object.bin", args.max_bytes or OBJECT_LIMIT)
+    manifest = project(raw, obj, args.target, args.max_bytes)
+    files = {"proof.json": raw, "object.bin": obj, "manifest.json": encode(manifest, args.max_bytes or MANIFEST_LIMIT)}
     args.output.mkdir()
     written = []
     try:
@@ -323,28 +431,38 @@ def emit(args):
     return manifest
 
 
+def artifact_limit(maximum):
+    if maximum is not None:
+        require(maximum.isascii() and maximum.isdecimal() and len(maximum.lstrip("0")) <= len(str(MAX)), "usage")
+        maximum = int(maximum.lstrip("0") or "0")
+        require(0 < maximum <= MAX, "usage")
+    return maximum
+
+
 def execute(args):
+    args.max_bytes = maximum = artifact_limit(args.max_bytes)
     if args.mode == "emit":
         doc = emit(args)
     else:
         if args.mode == "check":
-            companion = read(args.manifest, JSON_LIMIT)
-            given = decode(companion)
+            companion = read(args.manifest, maximum or MANIFEST_LIMIT)
+            given = decode(companion, maximum or MANIFEST_LIMIT)
             require(type(given) is dict and given.get("schema") == SCHEMA and
-                    type(given.get("version")) is int and given["version"] in (VERSION, FOUR_INPUT_VERSION),
+                    type(given.get("version")) is int and
+                    VERSION <= given["version"] <= STACK_VERSION,
                     "unsupported_version")
-        raw, obj = read(args.proof, JSON_LIMIT), read(args.object, OBJECT_LIMIT)
-        doc = project(raw, obj)
+        raw, obj = read(args.proof, maximum or JSON_LIMIT), read(args.object, maximum or OBJECT_LIMIT)
+        doc = project(raw, obj, maximum=maximum)
         if args.mode == "check":
             require(given["version"] == doc["version"], "unsupported_version")
             compare(given, doc, "manifest")
         else:
-            companion = encode(doc)
+            companion = encode(doc, maximum or MANIFEST_LIMIT)
         if args.target is not None:
             declared = declared_target(doc)
             require(args.target == declared, "target_mismatch",
                     requestedTarget=args.target, declaredTarget=declared)
-        replay(raw, obj, doc, companion, args.checker)
+        replay(raw, obj, doc, companion, args.checker, args.work, maximum)
         if args.mode == "create":
             publish(args.output, companion)
     return dict(ok=True, scope="scalar-proof-manifest", schema=SCHEMA, version=doc["version"],
@@ -352,10 +470,10 @@ def execute(args):
                 proofSha256=doc["proofSha256"], objectSha256=doc["objectSha256"])
 
 
-class SingleTarget(argparse.Action):
+class Once(argparse.Action):
     def __call__(self, parser, namespace, value, option_string=None):
         if getattr(namespace, self.dest) is not None:
-            parser.error("--target may be given only once")
+            parser.error(option_string + " may be given only once")
         setattr(namespace, self.dest, value)
 
 
@@ -371,10 +489,13 @@ def main():
     create.add_argument("-o", dest="output", type=Path, required=True, metavar="NEW_FILE")
     check = commands.add_parser("check", help="match a manifest and replay the pair", allow_abbrev=False)
     check.add_argument("manifest", type=Path)
+    for sub in (emit_cmd, create, check):
+        sub.add_argument("--max-bytes", action=Once, metavar="N", help="local byte limit per artifact")
     for sub in (create, check):
         checker = "gyeol-verify.exe" if sys.platform == "win32" else "gyeol-verify"
         sub.add_argument("--checker", type=Path, default=ROOT / "build" / checker)
-        sub.add_argument("--target", action=SingleTarget, choices=TARGETS,
+        sub.add_argument("--work", action=Once, metavar="N", help="local replay quota in checker work units")
+        sub.add_argument("--target", action=Once, choices=TARGETS,
                          help="require the proof format and ABI to match this target")
         sub.add_argument("--proof", type=Path, required=True)
         sub.add_argument("--object", type=Path, required=True)

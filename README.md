@@ -1,10 +1,15 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-rc.1** · [변경 내역](native/docs/changes.md) · [0.2.0 RC1 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.1) · [MIT](LICENSE)
+**0.2.0-rc.2** · [변경 내역](native/docs/changes.md) · [0.2.0 RC1 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.1) · [MIT](LICENSE)
 
 **결**(Gyeol)은 Windows와 Linux의 x86-64 환경에서 실행되는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. 두 환경에서 모두 x86-64 실행 파일과 오브젝트, x86-64·AArch64·RV64IM용 보드 이미지, x64 UEFI 응용 프로그램을 만들 수 있습니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 *Gyeol (결) is a low-level language with a self-hosted compiler for Windows and Linux x86-64. It also emits flat images for x86-64, AArch64 and RV64IM. [Read this in English](native/README.md).*
+
+## 0.2.0 RC2 통합판
+
+RC1의 기계어 자원 검사와 실행 이미지 대조를 유지하면서 [스칼라 증명](native/docs/spec-extended.md)의 입력 수와 조각별 다항식 검사를 확장했습니다.
+[증분 빌드](native/docs/incremental.md)는 읽기와 쓰기 모두 파일 전체를 복사하지 않고 처리합니다. [변경 내역](native/docs/changes.md)에서 재현 절차와 적용 범위를 확인할 수 있습니다. 아래의 공개 다운로드는 RC1입니다.
 
 ## 0.2.0 RC1에서 달라진 점
 
@@ -20,6 +25,18 @@
 - `vec[f32]` 원소를 바꾸는 반복문도 최적화합니다. 서로 독립인 연속 원소는 네 개씩 계산하고, 나머지 원소는 하나씩 계산합니다. [측정과 재현 방법](native/docs/changes.md#reproduce-the-vector-comparison)
 - `to_f32(2.5)`처럼 리터럴을 변환하는 연산을 지원되는 반복문 밖으로 옮겼습니다. 소수 리터럴은 여전히 `f64`로 읽습니다.
 - `explain S202`와 `array_sum` 안내에 `f32`를 추가했습니다. 출력 파일이 이미 있어 `S503`만 받았다면 새 이름을 쓰세요. 교체할 때만 `--overwrite`를 사용합니다.
+
+## 스칼라 함수 검증하기
+
+이 소스 트리의 [스칼라 `@spec` 확장](native/docs/spec-extended.md)을 사용하려면 RC1 컴파일러로 새 컴파일러를 빌드하세요. Windows와 Linux에서는 하나 이상인 각 인자와 반환값의 형식을 각각 `i64`, `f32`, `f64` 중에서 고를 수 있습니다. [세 형식을 함께 쓰는 예제](native/examples/scalar_mixed.gy)에서는 인자를 선언한 순서대로 `range0`부터 `range5`까지 지정합니다. 입력이 더 많으면 [v8 검증기](native/docs/scalar-proof-v8.md)가 각 스택 인자의 위치와 폭도 확인합니다. [Portable 실행 파일](native/docs/scalar-portable.md)은 원본 소스로 다시 빌드해 대조합니다. 기본 설정에서는 65,536개 조합까지 전수 검사하고, 그보다 큰 범위에서는 다항식이나 비트벡터로 전체 범위를 증명할 수 있는지 먼저 확인합니다. 모든 조합을 직접 검사하려면 `proof: exhaustive`를 지정하세요. 작업 예산 한 단위는 기본 연산 65,536회입니다. 한 조합을 검사하는 데 필요한 연산 수는 기준식과 기계어에 따라 달라집니다.
+
+비트벡터 증명에서는 기준식과 기계어가 같은 연산을 하는지 64비트 값 단위로 대조합니다. 정수 연산의 안전성을 한 번에 확인하기 어려우면 입력 구간을 나눠 검사합니다. 비트별 결정 다이어그램을 완성하지 못해도 예산 안에서 모든 조합을 검사할 수 있으면 전수 검사로 마칩니다.
+
+[반복문과 재귀 예제](native/examples/scalar_flow.gy)는 같은 합을 세 가지 방식으로 계산합니다. [정수](native/examples/scalar_mutual.gy)와 [부동소수점](native/examples/scalar_real_cycle.gy) 상호 재귀 예제에서는 두 함수가 서로를 호출할 때마다 상대 함수의 입력 범위를 지키는지도 검사합니다. 호출 결과를 그대로 반환하는 연쇄 호출은 컴파일러가 작업 목록으로 처리합니다.
+
+[부동소수점 인자를 직접 받는 함수](native/examples/scalar_direct.gy)와 [비트열을 `i64`로 받는 함수](native/examples/scalar_float.gy) 모두 IEEE 비트열로 입력 범위를 적고 결과 비트까지 검증합니다. [`fma`](native/examples/scalar_fused.gy)는 곱셈과 덧셈을 마친 뒤 한 번만 반올림합니다. 이 기계어를 실행하려면 CPU가 FMA3을 지원하고 운영체제에서 AVX를 사용할 수 있어야 합니다.
+
+기계어로 내보낼 때는 [`sin`·`cos`·`exp`는 −2부터 2까지, 자연로그 `log`는 0.5부터 2까지](native/examples/scalar_math.gy) 지원합니다. 검증기는 단계마다 반올림하는 근사식과 결과가 정확히 일치하는지 확인합니다. 실제 함수값과의 [절대 오차 상한](native/docs/scalar-proof-v6.md)은 별도로 계산합니다. 전체 입력 범위에 걸쳐 소프트웨어로 수학 연산을 검증하려면 [`proof: portable`](native/docs/scalar-portable.md)을 사용하세요. 이 모드의 증명 대상은 연산 계획이며, 기계어와 실행 시 자원 사용량은 검증 범위에서 제외됩니다.
 
 ## Preview 44에서 달라진 점
 
@@ -56,7 +73,7 @@
 
 ## 네 입력 검증하기
 
-[격자 지연 시간](native/examples/pop_delay.gy)은 두 점의 좌표 네 개를 받아 한 칸마다 40밀리초를 더합니다. 좌표가 각각 0부터 6까지여서 `@spec`은 2,401가지 조합을 전부 확인합니다. 두 점이 양끝에 있으면 실행 결과는 `480`입니다. `native`에서 [Preview 44.1로 RC1을 빌드](native/docs/selfhost.md#preview-441-to-rc1)한 뒤 새 출력 이름으로 실행하세요.
+[격자 지연 시간](native/examples/pop_delay.gy)은 두 점의 좌표 네 개를 받아 한 칸마다 40밀리초를 더합니다. 좌표가 각각 0부터 6까지여서 `@spec`은 2,401가지 조합을 전부 확인합니다. 두 점이 양끝에 있으면 실행 결과는 `480`입니다. `native`에서 [현재 소스를 빌드](native/docs/spec-extended.md)한 뒤 새 출력 이름으로 실행하세요.
 
 ~~~powershell
 .\build\gyeol.exe check examples\pop_delay.gy --json
@@ -71,9 +88,9 @@
 
 | 검사 | 지원 범위 |
 |---|---|
-| `gyeol check`와 `proof` | 전수 검사는 정수 인자 1~4개, 최대 65,536개 조합입니다. `poly`와 `pieces`는 1~3개, `symbolic`은 1~4개 인자를 지원합니다. 방법마다 허용 연산과 예산이 다릅니다. |
-| `gyeol-verify` | Windows·Linux에서 지원하는 산술과 [선택형 자원 계약](native/docs/decoded-evidence.md)을 대조합니다. 전수·다항식의 선택형 매니페스트는 입력이 네 개인 함수가 있으면 [v2](native/docs/scalar-proof-v2.md)를 씁니다. 기호·구간별 증명은 별도 매니페스트 없이 원본 증명 파일을 사용합니다. |
-| `gyeol-recheck` | [관측값 파일](native/docs/scalar-io.md)의 행을 대조합니다. 입력은 여전히 1~3개입니다. |
+| `gyeol check`와 `proof` | 네이티브와 [Portable](native/docs/scalar-portable.md) 모두 선언한 매개변수 수를 따릅니다. [네이티브 검증 예제](native/examples/scalar_stack.gy)는 레지스터와 스택을 함께 씁니다. 작은 범위에서도 [자동 증명](native/examples/spec_auto.gy)을 쓰려면 `proof: auto`를 지정하세요. 범위 선언 다음에 `work: N`을 쓰면 해당 함수에 별도 작업 예산을 배정합니다. |
+| `gyeol-verify` | Windows·Linux 단독 산술 증명을 다시 계산합니다. 한 함수의 인자와 반환값에 두 가지 이상의 형식을 섞으면 모듈 전체에 [v7](native/docs/scalar-proof-v7.md) 매니페스트를 씁니다. 그 밖에는 [선택 규칙](native/docs/scalar-proof-targets.md)에 따라 v1~v6을 유지합니다. 검사기 예산은 `--work N`으로 따로 지정합니다. |
+| `gyeol-recheck` | [관측값 파일](native/docs/scalar-io.md)의 행을 대조합니다. 선언에 맞춰 입력 개수를 정하고 `--work`와 `--max-bytes`로 검사 예산을 지정할 수 있습니다. |
 | `--target bare-x64` | [픽셀 바이트 위치](native/examples/pixel_offset.gy)의 65,536개 조합을 검사합니다. 단독 보고서는 두 독립 검사기의 입력으로 쓸 수 없습니다. |
 
 세 명령 모두 `capabilities --json`으로 범위를 확인할 수 있습니다. [오류 위치 안내](native/docs/kernel-abi.md#ordinary-integer-expressions)는 인자가 너무 많거나 타입이 맞지 않을 때와 범위 선언이 잘못됐을 때를 구분합니다.
@@ -423,9 +440,11 @@ cc=./build/gyeol-linux-x64
 
 GIR1의 블록·연산·값 표와 내부 호출의 인자 목록은 입력에 맞춰 커집니다. 문자열 하나는 최대 4,294,967,295바이트입니다. 컴파일러는 파일 사이 구분자를 포함한 입력 크기를 64비트로 계산합니다. 실제로 읽을 수 있는 크기는 연속해서 확보할 수 있는 주소 공간에 달려 있습니다.
 
-일반 결 함수는 진입·복귀 코드를 포함해 함수당 128 KiB까지, 전체 코드는 1 GiB까지 허용합니다. 코드·데이터·상수와 정렬 간격을 모두 포함한 주소 범위는 2 GiB까지입니다. 코드가 4 MiB 이하이고 모든 함수가 64 KiB 이하이면 Preview 37의 배치를 유지합니다. 독립 검증을 받는 커널의 기계어 한도는 기존 64 KiB입니다. [입력과 실행 파일의 제약](native/docs/selfhost.md#source-and-image-storage)과 [GIR1의 호출 규약](native/docs/target-v1.md)을 참고하세요.
+일반 결 함수의 본문과 코드 저장소는 필요한 만큼 확장합니다. 호스트 x86-64에서 먼 주소는 여러 명령으로 계산합니다. 공통 배치와 증분 캐시의 크기·파일 위치는 64비트로 계산합니다. ELF64는 이 배치를 직접 사용합니다. PE32+와 EFI는 최종 출력의 32비트 필드 범위를 검사합니다. 큰 데이터 파일은 [read_bytes_at](native/docs/memory.md#binary-files-and-constant-tables)으로 필요한 범위만 읽습니다. [EFI 예제](native/docs/systems.md)는 여러 파일을 하나의 논리적인 바이트 범위로 읽습니다. [증분 캐시](native/docs/incremental.md#snapshot-size-and-memory)는 파일 크기에 맞게 읽기 버퍼와 체크섬 색인을 정합니다. 코드가 4 MiB 이하이고 모든 함수가 64 KiB 이하이면 Preview 37의 배치를 유지합니다. 독립 스칼라 오브젝트의 검증 범위는 실제 리프 길이로 정합니다. 응용 프로그램과 버퍼 커널은 128 KiB 한도를 유지하며 직접 선언한 기계어 자원 제한도 지켜야 합니다. [입력과 실행 파일의 제약](native/docs/selfhost.md#source-and-image-storage)과 [GIR1의 호출 규약](native/docs/target-v1.md)을 참고하세요.
 
-일반 정수 함수의 단독 `@spec` 전수 검사는 최대 65,536개 입력 조합에서 순수 정수 연산과 조건별 반환을 지원합니다. 조건마다 부호 있는 정수 비교를 하나만 쓰고, 모든 경로에서 값을 반환해야 합니다. 함수 호출이나 반복문은 허용하지 않습니다. 덧셈·뺄셈·곱셈만 쓰는 경우 [다항식 검증](native/examples/polynomial.gy)으로 더 넓은 범위를 증명할 수 있습니다. SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
+단독 스칼라 `@spec`에서는 조건마다 같은 형식의 `i64`, `f32`, `f64` 값 두 개를 한 번 비교하고, 모든 경로에서 값을 반환해야 합니다. 부동소수점 비교에서는 두 부호의 0이 서로 같고, 한쪽이라도 NaN이면 `!=`만 참입니다. 입력에 따라 반복 횟수가 달라지는 `for`·`while`과 종료 조건을 둔 직접 재귀·상호 재귀는 컴파일러가 선언 범위 전체에서 유한하게 펼칠 수 있어야 합니다. 순수 보조 함수에도 같은 제약이 적용됩니다. 시프트 횟수는 0~63의 정수 리터럴로 적습니다. 정수 덧셈·뺄셈·곱셈만 쓰면 [다항식 증명](native/examples/polynomial.gy)을 선택할 수 있습니다. 조건부 반환과 비트 연산은 비트벡터 증명으로도 검증합니다. 컴파일러와 재검증기는 연산 그래프의 저장 공간을 필요할 때마다 페이지 단위로 확보합니다. 작업 예산 내에 전체 범위를 검증하지 못하면 산출물을 만들지 않습니다.
+
+SIMD 검사는 지원하는 레이아웃과 각 출력이 의존하는 입력에 한정합니다. 일반 함수 전체에 임의의 성질을 증명할 수는 없습니다. 기계어 계약의 범위는 보고서에 표시된 함수 본문입니다. 호출부와 ABI 변환 비용은 별도입니다.
 
 소스 전용 묶음에서 시작할 때는 신뢰할 수 있는 결 실행 파일 하나가 필요합니다. 선택적인 대조 컴파일과 테스트, 배포 파일 포장에는 Python을 씁니다. 독립 실행 파일은 Windows PE32+와 Linux ELF64, 외부 연동용 오브젝트는 System V AMD64 ELF64와 Windows x64 COFF를 지원합니다.
 

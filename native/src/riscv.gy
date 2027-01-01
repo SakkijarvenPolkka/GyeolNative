@@ -75,7 +75,8 @@ fn rv_transfer(d:i64,call:bool)->i64 {
 }
 fn rv_jump(target:i64,call:bool)->i64 {
     let site:i64 = get(C_H_OUT);
-    if !native_word_sites(site,target) { return hs_fail(); }
+    // The current site must accommodate both AUIPC and JALR.
+    if !native_word_sites(site,target) || site > K_LAYOUT_BYTES-8 { return hs_fail(); }
     return rv_transfer(target-site,call);
 }
 fn rv_branch(target:i64,nonzero:bool)->i64 {

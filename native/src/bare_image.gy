@@ -14,6 +14,11 @@ fn native_arg(index:i64)->i64 {
     if get(C_SYSTEM_TARGET) == EFI_X64 { return word_arg(index); }
     return sysv_arg(index);
 }
+// SysV AMD64 integer arguments RDI, RSI, RDX, RCX, R8, R9.
+// Floating parameters use their own bank. Additional words are read
+// from the caller's incoming argument area without growing the leaf stack.
+const SYSV_REAL_ARGS = 8;
+const SYSV_I64_ARGS = 6;
 fn sysv_arg(index:i64)->i64 {
     if index == 0 { return 7; }
     if index == 1 { return 6; }
@@ -40,8 +45,8 @@ fn native_frame_size(prefix:i64,words:i64,wide:bool)->i64 {
     return size;
 }
 fn native_word_sites(site:i64,target:i64)->bool {
-    return site >= 0 && site < K_LAYOUT_BYTES && target >= 0 &&
-           target < K_LAYOUT_BYTES && ((site | target) & 3) == 0;
+    return site >= 0 && site <= K_LAYOUT_BYTES-4 && target >= 0 &&
+           target <= K_LAYOUT_BYTES-4 && ((site | target) & 3) == 0;
 }
 fn native_slot(store:bool,r:i64,slot:i64)->i64 {
     let offset:i64 = arena_end(native_prefix(),slot,8,get(C_NATIVE_FRAME)-8);
@@ -77,7 +82,11 @@ fn native_enter(arity:i64,site:i64)->i64 {
 }
 fn native_leave(site:i64)->i64 {
     if bx_active() { return bx_leave(); }
-    if get(C_CALLBACK) != 0 { return native_jump(get(C_NATIVE_END),false); }
+    if get(C_CALLBACK) != 0 {
+        // Normalize the result for native callers and sibling callbacks.
+        _ = abi_result(get(C_CALLBACK));
+        return native_jump(get(C_NATIVE_END),false);
+    }
     let bytes:i64 = get(C_NATIVE_FRAME);
     if rv_target() {
         _ = rv_slot(false,1,0);
@@ -96,12 +105,25 @@ fn native_leave(site:i64)->i64 {
 // E8, E9 and 0F 8x measure from the end of their four-byte field.
 fn native_rel32(site:i64,target:i64)->i64 {
     let next:i64 = arena_end(site,4,1,K_LAYOUT_BYTES);
+    if next < 0 { return hs_fail(); }
+    if get(C_CALLBACK) != 0 && get(C_RESOLVE_PASS) == 0 && target >= 0 && !x64_rel32(next,target) {
+        return hs_i(0);
+    }
     if target >= K_LAYOUT_BYTES || !x64_rel32(next,target) { return hs_fail(); }
     return hs_i(target-next);
 }
 fn native_jump(target:i64,call:bool)->i64 {
     if arm_target() { return arm_jump(target,call); }
     if rv_target() { return rv_jump(target,call); }
+    if get(C_CALLBACK) != 0 && get(C_FAR_CODE) != 0 {
+        // Callback IR saves each live value in its own home. R11 is
+        // volatile across these control transfers on both public ABIs.
+        // R10 is also volatile here. A callback return can still
+        // carry its result in RAX, so leave that register intact.
+        _ = x64_far_pair(11,10,target);
+        if call { return x64_rr(255,11,2); }
+        return x64_rr(255,11,4);
+    }
     if call { _ = hs_b(232); } else { _ = hs_b(233); }
     return native_rel32(get(C_H_OUT),target);
 }
@@ -109,6 +131,13 @@ fn native_branch(target:i64,nonzero:bool)->i64 {
     if arm_target() { return arm_branch(target,nonzero); }
     if rv_target() { return rv_branch(target,nonzero); }
     _ = x64_rr(133,0,0);
+    if get(C_CALLBACK) != 0 && get(C_FAR_CODE) != 0 {
+        var cond:i64 = 5;
+        if nonzero { cond = 4; }
+        let skip:i64 = x64_near_branch(cond);
+        _ = native_jump(target,false);
+        return fix(skip,x64_pc());
+    }
     _ = hs_b(15);
     if nonzero { _ = hs_b(133); } else { _ = hs_b(132); }
     return native_rel32(get(C_H_OUT),target);
@@ -151,7 +180,7 @@ fn bare_start()->i64 {
     var first:i64 = 0;
     if get(C_SYSTEM_TARGET) == EFI_X64 { first = 1024; }
     _ = put(C_H_TEXT,first);
-    _ = put(C_GX_CODE_END,first+K_CODE_BYTES);
+    _ = put(C_GX_CODE_END,K_LAYOUT_BYTES);
     _ = hs_seek(first);
     let sp:i64 = get(C_BOOT_STACK);
     if sp == 0 { return 0; }
@@ -176,22 +205,21 @@ fn bare_start()->i64 {
 }
 
 // Flat output has no per-function padding or preallocated code segment.
-// Constrain the current body and the whole image at the same time.
+// A body can use the remaining image. Firmware headers, alignment
+// and relocation space are checked against the final virtual extent.
 fn bare_function_end(first:i64,at:i64)->i64 {
-    let end:i64 = arena_end(first,K_CODE_BYTES,1,K_LAYOUT_BYTES);
-    if at < first || at >= end { return -1; }
-    if end-at < K_BODY_BYTES { return end; }
-    return at+K_BODY_BYTES;
+    if first < 0 || at < first || at >= K_LAYOUT_BYTES { return -1; }
+    return K_LAYOUT_BYTES;
 }
 
 // Flat code has no separate data or constants. PE32+ reserves the first
 // page for the header and a final page for its relocation directory.
 fn bare_extent(code:i64,firmware:bool)->i64 {
-    if code < 4 || code > K_CODE_BYTES { return -1; }
+    if code < 4 || code > K_LAYOUT_BYTES { return -1; }
     var extra:i64 = 0;
     if firmware {
         let padded:i64 = link_align(code,4096,K_LAYOUT_BYTES);
-        if padded < 0 { return -1; }
+        if padded < 0 || !link_u32(padded) || !link_u32(padded+8192) { return -1; }
         extra = padded-code+8192;
     }
     if link_status(code,extra,0) != 0 { return -1; }
@@ -202,7 +230,6 @@ fn bare_finish()->i64 {
     let end:i64 = get(C_H_OUT);
     let code:i64 = end-get(C_H_TEXT);
     if get(C_H_BAD) != 0 || code < 4 { return fail_at(362,site); }
-    if code > K_CODE_BYTES { return fail_at(405,site); }
     let firmware:bool = get(C_SYSTEM_TARGET) == EFI_X64;
     let extent:i64 = bare_extent(code,firmware);
     if extent < 0 { return fail_at(411,site); }

@@ -1,9 +1,9 @@
 # Piecewise polynomial replay
 
-This optional scalar profile covers one to three signed i64 inputs and a
+This optional scalar profile covers one or more signed i64 inputs and a
 signed i64 result. Use `proof: pieces` in an ordinary hosted `@spec`.
 It does not change `poly`, `auto`, `symbolic` or the default sweep.
-The JSON method is `piecewise`. A v1/v2 companion cannot describe it.
+The JSON method is `piecewise`. Companion formats v1 through v8 cannot describe it. Replay the raw report and the object.
 
 ~~~gy
 @spec {
@@ -55,10 +55,7 @@ succeed when the full corresponding axis fits the remaining allowance.
 The union of these local decisions covers the declared domain. The
 report contains the number of final boxes as `pieces` and their **total**
 number of concrete points as `cases`. Both are independently recomputed.
-The whole export shares the original 65,536-point limit. Let c be two plus the number of live operation nodes. Charge c squared
-for class comparisons, c times (4 + arity) for each visited box and c
-for each grid point. Round the sum up in units of 65,536 against the
-existing shared module budget. Every split has two nonempty children.
+The signature determines the number of axes. A single degree column is reused for every axis. Per-axis flags select split candidates without a bit mask. For c equal to two plus the live operation count, the planner charges c squared for class comparisons, c times (4 + arity) per visited box and c for each grid point. It checks all products against the available work by division first. Each export can declare `work: N` immediately before `proof: pieces`. Every split has two nonempty children.
 Insufficient work, missing coverage, unknown operations, invalid evidence
 or an unproved signed range cannot produce a successful claim.
 

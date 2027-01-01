@@ -148,7 +148,7 @@ def header_cases(work, records):
 
 def descriptor_cases(work, records):
     allocator = examples/'pages.gy'
-    compile_unit(work, 'loader', [allocator, examples/'efi-pages.gy'], firmware=True)
+    compile_unit(work, 'loader', [allocator, examples/'efi-services.gy', examples/'efi-pages.gy'], firmware=True)
     unit = work/'os_map.gy'
     unit.write_bytes(driver.encode())
     exe = compile_unit(work, 'os_map', [allocator, unit])

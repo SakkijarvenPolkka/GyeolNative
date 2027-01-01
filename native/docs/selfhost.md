@@ -172,6 +172,22 @@ assignments and displacements in both host implementations. The two
 retired string pool service positions retain their numbers so older
 seeds can still rebuild the new host.
 
+Both x64 hosts track the base address of each borrowed window. They
+try geometric growth and retry with just the pages required for live
+bytes if spare capacity would exceed the address quota. Linux first uses
+`mremap` for separately allocated buffers. Windows and the Linux fallback
+allocate a replacement and copy the live prefix before releasing its
+predecessor. These paths can require space for both mappings during growth.
+
+When a sealed application outgrows the ELF workspace, the linker can
+reuse its code allocation. It moves text from the end towards the start
+in non-overlapping chunks, installs the runtime prefix and appends the
+tables. Partial moves during compiler rebuilds retain their input.
+A fresh build still needs a contiguous view of each live byte buffer.
+The [startup test](../tests/workspace_startup.py) compares the bytes
+and execution of fresh builds under Linux address quotas and checks
+that a smaller quota leaves no output.
+
 The Linux host maps its compilation windows after handling simple CLI
 requests. The ELF writable segment covers the fixed core and a control
 page. A failed scratch request can now return S501 before creating an
@@ -183,29 +199,33 @@ measures virtual memory only.
 [Language limits](language.json) distinguish representation sizes from
 separate quotas. Ordinary Gyeol applications keep the Preview 37 placement
 when live code fits 4 MiB and every function fits 64 KiB. Code buffers
-grow only on demand. The new ceilings are 1 GiB of code and 128 KiB per
-ordinary function (S405). The latter includes the 29-byte x64 prologue
-and 18-byte epilogue and excludes alignment between functions. A measured
-instruction body of 131,025 bytes therefore fills the 131,072-byte frame.
+grow as needed for the complete measured body including the entry
+and return sequences. The compiler checks placement during both layout
+passes. [Size replay](../tests/size_replay.py) exercises discarded values,
+side effects and traps across the former storage boundary.
 
-A complete, type-checked application that still exceeds the function
-budget after the ordinary fallback gets one more size pass if it
-contains discarded values. The pass can omit expressions built entirely
-from scalar literals and total operators. Calls, memory reads, division
-and remainder keep their effects and possible traps. Both layout walks
-apply the same rule, then check the final function sizes again. Earlier
-successful builds never enter this path. See [size replay](../tests/size_replay.py).
+The shared placement records the text, workspace, pool, constant tables
+and aligned end as nonnegative i64 values. The final pass must reproduce
+the measured placement. ELF64 uses these values directly for its segments.
+PE32+ and EFI check the DWORD fields when building their headers.
+The `peImageBytes` catalog value describes field representation only.
+Microsoft documents a [2 GB PE32+ image limit](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#optional-header-image-only).
+A header that encodes a larger extent is not evidence that an OS can
+load it. For large data, use [hosted range reads](memory.md#binary-files-and-constant-tables)
+or the [UEFI file protocol example](systems.md). A layout
+overflow or an unrepresentable target field triggers S411.
 
-Count all mapped data, constant pages and alignment gaps when checking
-the 2 GiB linked address span (S411). The file size can differ. Code
-references retain their original signed rel32 and RIP-relative fields.
-The compiler checks placement and reach before writing the fields.
+If the measured span can exceed signed rel32 reach, the compiler repeats
+layout with extended calls, branches and data addresses. The long sequence
+combines the current instruction address with a 64-bit relative offset.
+ELF startup references also use this sequence when needed. System targets
+retain their target-specific instruction reach constraints.
 An allocation failure is a storage error (S501) and cannot produce an
 output image.
 
-The independent verifier still limits a kernel leaf to 64 KiB. A contract
-can impose tighter limits. Ordinary function budgets do not revise the
-proof domain, the GIR1 verifier or private assembler frames. Native
+The independent decoder checks the entire emitted kernel leaf. Contracts
+can impose additional byte, stack and instruction budgets. The seed and
+private assembler retain their own frame conventions. Native
 functions, files and activation records have separate storage constraints. See the [memory rules](memory.md)
 and [GIR1 limits](target-v1.md) for each kind of input.
 

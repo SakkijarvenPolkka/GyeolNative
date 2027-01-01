@@ -1,0 +1,211 @@
+// A portable plan is a checked word program. It makes no statement
+// about native bytes, stack, heap, registers, or the host math library.
+const KEY_portable = 0x706f727461626c65;
+const SC_PORTABLE = 5;
+const KG_MATH = 150;
+// Keep total elementary functions separate from the identity guards
+// used in a native finite-series proof.
+const SP_EXACT = 101;
+// Numeric suffixes are canonical decimal. Reject malformed names before
+// allocating anything. The number of tokens bounds every possible index.
+fn ps_index_key(t:i64,key:i64)->i64 {
+    if tk(t) != 1 { return -1; }
+    let first:i64 = pos(t);
+    let end:i64 = token_end(t);
+    var i:i64 = first+1;
+    if key == KEY_range0 { i = first+5; }
+    if i >= end || ascii_key(first,i) != (key >>> 8) { return -1; }
+    if i+1 < end && peek(i) == 48 { return -1; }
+    var n:i64 = 0;
+    while i < end {
+        if !digit(peek(i)) { return -1; }
+        n = n*10+peek(i)-48;
+        if n >= get(C_END_TOKEN) { return -1; }
+        i = i+1;
+    }
+    return n;
+}
+// Native, bare and portable contracts use the same source-indexed
+// records. Each valid declaration consumes at least one token per
+// formal, so its slice ends before the following declaration starts.
+// The source token doubles as presence for sparse machine contracts.
+fn sc_axis(row:i64,i:i64)->i64 {
+    return paged_row(Region(0,0,4),get(row+OBJ_AXIS_ORIGIN)+i,K_PAGE_PS_AXES);
+}
+fn sc_has_range(row:i64,i:i64)->bool {
+    return i >= 0 && i < get(row+OBJ_RANGES) && get(sc_axis(row,i)+2) != 0;
+}
+fn sc_bound_at(row:i64,i:i64,side:i64)->i64 {
+    if !sc_has_range(row,i) { return 0; }
+    return get(sc_axis(row,i)+side);
+}
+fn sc_axis_count()->i64 { return get(signature(get(C_ACTIVE_FN))+1); }
+fn ps_op(ir:i64)->i64 {
+    if ir == IR_CONST { return 0; }
+    if ir == IR_ARG { return 1; }
+    if ir >= IR_ADD && ir <= IR_MUL { return SP_ADD+ir-IR_ADD; }
+    if ir >= IR_AND && ir <= IR_XOR { return SP_AND+ir-IR_AND; }
+    if ir == IR_MIN { return SP_MIN; }
+    if ir == IR_MAX { return SP_MAX; }
+    if lane_shift(ir) { return SP_SHL+ir-IR_SHL; }
+    if ir == KG_PAIR { return SP_FPAIR; }
+    if ir >= KG_FADD64 && ir <= KG_FMA32 { return SP_FADD64+ir-KG_FADD64; }
+    if ir >= KG_MATH && ir <= KG_MATH+SP_FLOG32-SP_FSIN64 { return SP_FSIN64+ir-KG_MATH; }
+    return -1;
+}
+fn ps_type(ty:i64)->i64 {
+    if ty == K_F32 { return obj_b(102); }
+    if ty == K_F64 { return obj_b(114); }
+    return obj_b(105);
+}
+// Compaction can fold an operation or absorb a shift count after
+// marking liveness. Renumber the surviving edges, retaining all inputs.
+fn ps_index(v:i64)->i64 { return ir_batch(v)+IR_BATCH_LIFT; }
+fn ps_live(root:i64)->i64 {
+    var i:i64 = 0;
+    while i <= get(C_IR_COUNT) {
+        _ = put(ps_index(i),0);
+        i = i+1;
+    }
+    _ = put(ps_index(root),1);
+    while i > 1 {
+        i = i-1;
+        let q:IRInst = ir_node(i);
+        if q.op == IR_ARG { _ = put(ps_index(i),1); }
+        if get(ps_index(i)) != 0 {
+            if q.left > 0 { _ = put(ps_index(q.left),1); }
+            if q.right > 0 { _ = put(ps_index(q.right),1); }
+        }
+    }
+    return 0;
+}
+fn ps_graph(id:i64,root:i64)->i64 {
+    let base:i64 = signature(id);
+    let row:i64 = obj_meta(id);
+    let at:i64 = get(base+3);
+    let arity:i64 = get(base+1);
+    _ = sc_reset(id,get(C_IR_COUNT));
+    _ = obj_b(91);
+    _ = obj_b(34);
+    _ = obj_name(id);
+    _ = obj_b(34);
+    _ = obj_b(44);
+    _ = obj_b(34);
+    _ = ps_type(get(base+2));
+    var i:i64 = 0;
+    while i < arity {
+        _ = ps_type(get(formal(base,i)+1));
+        i = i+1;
+    }
+    _ = obj_b(34);
+    _ = obj_b(44);
+    _ = obj_b(91);
+    i = 0;
+    while i < arity {
+        if i > 0 { _ = obj_b(44); }
+        _ = obj_bound(sc_bound_at(row,i,0));
+        _ = obj_b(44);
+        _ = obj_bound(sc_bound_at(row,i,1));
+        i = i+1;
+    }
+    _ = obj_b(93);
+    _ = obj_b(44);
+    _ = obj_b(34);
+    _ = sp_spelling(row,0);
+    _ = obj_b(34);
+    _ = obj_b(44);
+    _ = obj_b(91);
+    i = 1;
+    _ = ps_live(root);
+    var number:i64 = 0;
+    _ = put(ir_batch(0)+IR_BATCH_HEAD,0);
+    while i <= get(C_IR_COUNT) {
+        let q:IRInst = ir_node(i);
+        if get(ps_index(i)) != 0 {
+            number = number+1;
+            _ = put(ps_index(i),number);
+            let op:i64 = ps_op(q.op);
+            if op < 0 { return fail_at(350,at); }
+            var value:i64 = 0;
+            if op == 0 { value = sc_literal(q.data); }
+            else if op == 1 { value = sv_node(q.data); }
+            else {
+                let a:i64 = get(ir_batch(q.left)+IR_BATCH_HEAD);
+                var b:i64 = get(ir_batch(q.right)+IR_BATCH_HEAD);
+                if lane_shift(q.op) { b = q.data; }
+                var tag:i64 = op;
+                if sm_unary(op) { tag = SP_EXACT+op-SP_FSIN64; }
+                value = sv_make(tag,a,b);
+            }
+            _ = put(ir_batch(i)+IR_BATCH_HEAD,value);
+            if i > 1 { _ = obj_b(44); }
+            _ = obj_b(91);
+            _ = obj_num(op);
+            _ = obj_b(44);
+            _ = obj_num(get(ps_index(q.left)));
+            _ = obj_b(44);
+            _ = obj_num(get(ps_index(q.right)));
+            _ = obj_b(44);
+            _ = obj_bound(q.data);
+            _ = obj_b(93);
+        }
+        i = i+1;
+    }
+    _ = obj_b(93);
+    _ = obj_b(44);
+    _ = obj_num(get(ps_index(root)));
+    _ = obj_b(44);
+    _ = obj_num(pos(get(row+SP_TOKEN)-1));
+    _ = obj_b(44);
+    _ = obj_num(token_end(get(base+23)));
+    _ = obj_b(93);
+    let actual:i64 = get(ir_batch(root)+IR_BATCH_HEAD);
+    let expected:i64 = sv_formula(row,0,get(C_SPEC_BINDINGS));
+    if expected < 0 || get(C_SPEC_FULL) != 0 { return fail_at(359,at); }
+    _ = sv_live(actual);
+    _ = sv_live(expected);
+    let p:i64 = sv_output(0);
+    _ = put(p,actual);
+    _ = put(p+1,expected);
+    _ = put(C_SPEC_OUTPUTS,1);
+    let first:i64 = sv_schedule(row);
+    if first < 0 { return first; }
+    return 0;
+}
+fn ps_check(row:i64,first:i64,left:i64)->i64 {
+    let count:i64 = get(signature(get(C_ACTIVE_FN))+1);
+    _ = put(C_BV_FUEL,left);
+    if !bv_congruent(row,first,count) || !bv_cover(first,count) {
+        return syntax_detail(350,sp_first(get(row+SP_FIELDS)),687);
+    }
+    return 0;
+}
+fn ps_sections(n:i64)->i64 {
+    let mode:i64 = get(C_ARTIFACT_MODE);
+    if (mode != 5 && (mode != 0 || get(C_CHECK_ONLY) == 0)) ||
+       get(C_PRIVATE_COUNT) != 0 || bare_scalar_request() { return syntax_detail(350,get(signature(export_id(0))),688); }
+    _ = obj_b(91);
+    _ = obj_b(49);
+    var i:i64 = 0;
+    while i < n {
+        let id:i64 = export_id(i);
+        let base:i64 = signature(id);
+        let row:i64 = obj_meta(id);
+        if get(row+SP_STYLE) != SP_RESULT || get(row+SP_LAYOUT) != SC_PORTABLE ||
+           get(row+OBJ_MASK) != CONTRACT_SPEC_ONLY { return syntax_detail(350,get(base),688); }
+        let named:i64 = check_export_name(get(base));
+        if named < 0 { return named; }
+        _ = obj_b(44);
+        let declared:i64 = section_parameters(id);
+        if declared < 0 { return declared; }
+        let status:i64 = sc_body(id);
+        if status < 0 { return status; }
+        if !take(125) || here() != get(base+23)+1 { return fail_at(350,here()); }
+        i = i+1;
+    }
+    _ = obj_b(93);
+    _ = put(C_KERNEL_PASS,0);
+    _ = put(C_ACTIVE_LOCALS,0);
+    if mode == 5 { return publish_section(0,obj_at()); }
+    return 0;
+}

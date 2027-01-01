@@ -37,7 +37,7 @@ fn x64_literal(reg:i64,value:i64)->i64 {
 // Scale a checked word index by eight. All uses address a payload
 // after the length word, including a zero-based index into a snapshot.
 fn x64_frame(slot:i64)->i64 {
-    if slot < 0 || slot >= get(C_FRAME_WORDS_USED) || frame_used() > K_FRAME_WORDS { return x64_byte(-1); }
+    if slot < 0 || slot >= get(C_FRAME_WORDS_USED) || frame_used() > frame_reach() { return x64_byte(-1); }
     _ = x64_mem(139,11,4,K_RECORD_AREA);
     return x64_address(KEY_lea,11,11,slot*8,false);
 }
@@ -81,13 +81,37 @@ fn x64_pc()->i64 {
     if get(C_STREAM_FORMAT) != 0 || get(C_H_KIND) != 0 { return get(C_H_OUT); }
     return pc();
 }
+// A call site is the captured RIP. A jump site is the endpoint of E9,
+// which can skip the extension if the final target is within rel32.
+// For a distant target E9 falls through both register saves. The
+// negative field endpoint selects a checked eight-byte immediate write
+// at the host gate, leaving positive sites to ordinary rel32 fixups.
+fn x64_far_patch(site:i64,target:i64)->i64 {
+    if site < 5 || target < 0 { return x64_byte(-1); }
+    let marker:i64 = emit(K_FETCH_BYTE,site-5);
+    var prefix:i64 = 0;
+    if marker == 233 {
+        if x64_rel32(site,target) { return fix(site,target); }
+        // MOV [rsp],r11 and MOV [rsp+8],rax, then LEA r11,[rip].
+        prefix = 4+5+X64_RIP_BYTES;
+    } else if marker != 29 { return x64_byte(-1); }
+    if site > X64_OFFSET_MAX-prefix-X64_MOVABS_BYTES { return x64_byte(-1); }
+    let rip:i64 = site+prefix;
+    return fix(-(rip+X64_MOVABS_BYTES),target-rip);
+}
 fn x64_patch(site:i64,target:i64)->i64 {
     if kernel_pass() {
         if !x64_rel32(site,target) { return obj_abort(); }
         if site < OBJ_TEXT+4 || site > obj_at() || target < OBJ_TEXT || target > obj_at() { return obj_abort(); }
         return obj_put(site-4,target-site);
     }
-    if get(C_STREAM_FORMAT) == 0 { return fix(site,target); }
+    if get(C_STREAM_FORMAT) == 0 {
+        if x64_far_mode() { return x64_far_patch(site,target); }
+        // A sizing pass can encounter backward edges outside rel32
+        // before the final application extent has selected a wide retry.
+        if get(C_RESOLVE_PASS) == 0 && site >= 0 && target >= 0 && !x64_rel32(site,target) { return 0; }
+        return fix(site,target);
+    }
     if get(C_RESOLVE_PASS) == 0 { return x64_pc(); }
     return x64_image_patch(site,target,get(C_GX_CODE_END));
 }

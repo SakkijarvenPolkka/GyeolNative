@@ -1,0 +1,87 @@
+// The sample consumes DATA.IDX on the application's volume. Its five
+// little-endian i64 fields are total size, offset, length, part count and
+// byte sum. NUL-terminated CHAR16 basenames follow, in concatenation order.
+// Only the index and the requested span need memory.
+struct DataRequest @layout { total:i64, offset:i64, length:i64, count:i64, sum:i64 }
+const DataHeader=sizeof(DataRequest);
+
+@unsafe fn data_names(index:i64,length:i64,names:i64)->bool {
+    let count=ptr(*i64,index)[3];
+    let paths=ptr(*mut i64,names);
+    let letters=ptr(*u16,index);
+    var pos=DataHeader/2;
+    let end=length/2;
+    for i in 0..count {
+        if pos>=end || letters[pos]==0 || letters[pos]==46 { return false; }
+        paths[i]=index+pos*2;
+        while pos<end && letters[pos]!=0 {
+            let c=letters[pos];
+            if c<32 || c==47 || c==58 || c==92 { return false; }
+            pos=pos+1;
+        }
+        if pos>=end { return false; }
+        pos=pos+1;
+    }
+    return pos==end;
+}
+
+@unsafe fn data_check(ctx:i64,index:i64,length:i64,scratch:i64)->bool {
+    let r=ptr(*i64,index);
+    if r[0]<0 || r[1]<0 || r[1]>r[0] || r[2]<0 || r[2]>r[0]-r[1] { return false; }
+    let parts=r[3];
+    if parts<1 || parts>(length-DataHeader)/4 || parts>FileLimit/8 { return false; }
+    let names=file_buffer(ctx,parts*8);
+    if names==0 { return false; }
+    var ok=data_names(index,length,names);
+    var dest=0;
+    if ok && r[2]>0 {
+        dest=file_buffer(ctx,r[2]);
+        ok=dest!=0;
+    }
+    if ok {
+        let request=ptr(*mut i64,scratch);
+        request[0]=r[1];
+        request[1]=r[2];
+        request[2]=dest;
+        ok=file_read_parts(ctx,names,parts,scratch)==r[0];
+    }
+    if ok {
+        var sum=0;
+        for i in 0..r[2] { sum=sum+ptr(*u8,dest)[i]; }
+        ok=sum==r[4];
+    }
+    if dest!=0 { ok=file_free(ctx,dest) && ok; }
+    return file_free(ctx,names) && ok;
+}
+
+@unsafe fn data_run(ctx:i64,scratch:i64)->bool {
+    // Reuse the three request words for the example's volume-root basename.
+    let name=ptr(*mut u16,scratch);
+    name[0]='D'; name[1]='A'; name[2]='T'; name[3]='A';
+    name[4]='.'; name[5]='I'; name[6]='D'; name[7]='X'; name[8]=0;
+    let file=file_open(ctx,scratch);
+    if file==0 { return false; }
+    let length=file_extent(ctx,file);
+    var index=0;
+    if length>=DataHeader && length%2==0 && file_seek(ctx,file,0) {
+        index=file_buffer(ctx,length);
+    }
+    let read=index!=0 && file_exact(ctx,file,index,length);
+    var ok=file_close(ctx,file) && read;
+    if ok { ok=data_check(ctx,index,length,scratch); }
+    if index!=0 { ok=file_free(ctx,index) && ok; }
+    return ok;
+}
+
+@unsafe fn main(image:i64,system:i64)->i64 {
+    let ctx=file_begin(image,system);
+    if ctx==0 { return -9223372036854775805; }   // EFI_UNSUPPORTED
+    let request=file_buffer(ctx,24);
+    var ok=false;
+    if request!=0 {
+        ok=data_run(ctx,request);
+        ok=file_free(ctx,request) && ok;
+    }
+    if file_end(ctx) && ok { return 0; }
+    return -9223372036854775801;                  // EFI_DEVICE_ERROR
+}
