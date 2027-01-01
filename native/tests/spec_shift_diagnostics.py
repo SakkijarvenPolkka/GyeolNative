@@ -55,17 +55,17 @@ def failures():
     unsigned=('>>>','div(x0,2)','nonnegative','negatives','cannot use /')
     for op,mnemonic,parts in [('<<','shl',left),('>>','sar',signed),('>>>','shr',unsigned)]:
         rejected(scalar('add(0,x0 '+op+' 1)'),op,parts,all_verbs=True)
-        rejected(scalar(mnemonic+'(x0,1)'),mnemonic,parts)
-        body=left if op=='<<' else (op,'bodies','full range','unavailable')
-        rejected(scalar('mul(x0,2)','x '+op+' 1'),op,body,'S350',True)
+        count=('literal','0 to 63')
+        rejected(scalar(mnemonic+'(x0,64)'),'64',count)
+        rejected(scalar('mul(x0,2)','x '+op+' 128'),'128',count,'S350',True)
     for ref in ('x0<<1','(x0 << 1)','((x0) << 1)','add(x0 << 1,2)',
                 'sub(x0,1) << 0','add(0,-1 << 2)','x << 1'):
         rejected(scalar(ref),'<<',left)
-    rejected(scalar('x0','x').replace('return x;', 'let unused = x << 2; return x;'),
-             '<<',left,'S350')
+    rejected(scalar('x0','x').replace('return x;', 'let unused = x << 129; return x;'),
+             '129',('literal','0 to 63'),'S350')
     for ref,body,code in [('x0 >> 2','x','S357'),('x0','x >> 2','S350')]:
         rejected(scalar(ref,body,poly=True),'>>',('poly','addition','multiplication'),code)
-    # Reject an unsupported domain claim even when the body and source agree.
+    # Infix is still forbidden in a formula, even if it agrees with the body.
     rejected(scalar('x0 << 0','x << 0'),'<<',left)
     # Neither a similarly named call nor a later shift in the body should
     # change an earlier error. A resource-only contract has no @spec.
@@ -75,7 +75,8 @@ def failures():
     err=compile_one(ordinary,'check','S350')
     check('mul(x0,2)' not in err.get('hint',''),err)
     resource='@machine_contract {target:x86_64 max_bytes:64}\n'+scalar('x0','x << 1').split('\n',2)[2]
-    err=compile_one(resource,'check','S350')
+    compile_one(resource,'check')
+    err=compile_one(resource.replace('x << 1','x << 65'),'check','S350')
     check('mul(x0,2)' not in err.get('hint',''),err)
     for ref in ('(add(x0,1) << 1)','add(x0,(mul(x0,2) << 1))','<< (x0,1)'):
         rejected(scalar(ref),'<<',left)
@@ -133,6 +134,8 @@ def lane_proofs():
             ('i16','sar_words','div(sub(x,band(x,1)),2)','sar_words(load(data),1)'),
             ('u8','shr_words','div(x,2)','pack_sat(shr_words(widen(data),1))')]:
         rejected(mapped(layout,token+'(x,1)',body),token,(ref,token,'kernel'))
+        scalar_name=token.split('_')[0]
+        rejected(mapped(layout,scalar_name+'(x,1)',body),scalar_name,(ref,token,'kernel'))
         src=mapped(layout,ref,body)
         proof=compile_one(src,'proof')['exports'][0]['spec']
         check(proof['evidence']=='decoded-sse2' and proof['lanes']==[ref],proof)

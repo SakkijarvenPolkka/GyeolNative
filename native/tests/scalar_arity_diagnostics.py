@@ -18,7 +18,7 @@ ADD4 = ('fn add4(a:i64, b:i64, c:i64, d:i64)->i64 {\n'
 RANGES = 'range0: 0 1 range1: 0 1 range2: 0 1'
 THREE = '@spec { ' + RANGES + ' result: add(add(x0,x1),x2) }\n'
 FOUR = '@spec { ' + RANGES + ' range3: 0 1 result: add(add(x0,x1),add(x2,x3)) }\n'
-LIMIT = 'at most four i64 parameters'
+LIMIT = 'at most six scalar parameters'
 
 
 class Suite:
@@ -59,7 +59,7 @@ class Suite:
             self.counts['accepted'] += 1
         return reply, out
 
-    def reject(self, source, target, code, token, modes=('check',), *, limit=True, origin=None, detail=None):
+    def reject(self, source, target, code, token, modes=('check',), *, origin=None, detail=None):
         raw = source.encode()
         start = raw.index(token.encode())
         end = start + len(token.split(':')[0].encode())
@@ -74,13 +74,7 @@ class Suite:
                 expected, action = detail
                 assert expected in message and action in hint, doc
                 assert not any(word in (message + hint).lower() for word in ('branch', 'kernel', 'invalid term')), doc
-            elif limit:
-                assert LIMIT in message + hint and 'range0..range3' in hint, doc
-                if code != 'S323':
-                    assert LIMIT in message and 'x0..x3' in hint, doc
-                    assert not any(word in (message + hint).lower() for word in ('branch', 'kernel', 'invalid term')), doc
-            else:
-                assert LIMIT not in message + hint, doc
+            assert LIMIT not in message + hint, doc
 
     def published_limits(self):
         def cli(*args):
@@ -90,20 +84,24 @@ class Suite:
 
         for code in ('S320', 'S350', 'S357'):
             doc = json.loads(cli('explain', code))
-            assert doc['code'] == code and 'one to four i64 parameters' in doc['message'], doc
-        assert 'range0 through range3' in json.loads(cli('explain', 'S353'))['message']
+            assert doc['code'] == code and 'one or more scalar parameters' in doc['message'], doc
+        assert 'Count from range0' in json.loads(cli('explain', 'S353'))['message']
         spec = json.loads(cli('spec', '--json'))
         machine = json.loads(cli('capabilities', '--json'))['machine']
-        assert machine == spec['machine'] and 'range0..range3' in machine['scalarSpec']
+        assert machine == spec['machine'] and 'function signature' in machine['scalarSpec']
         lines = spec['grammar'] + spec['exportGrammar']
         guide = cli('context', '--budget', '1000000').decode()
         assert all(line in guide for line in lines)
         rules = dict(line.split(' = ', 1) for line in lines)
-        assert rules['scalarExport'].count('scalarParam') == 4
-        assert rules['scalarSpec'].count('inputRange') == 4
+        assert 'scalarParam,{",",scalarParam}' in rules['scalarExport']
+        assert 'scalarRange,{scalarRange}' in rules['scalarSpec']
+        assert '"range",digits' in rules['scalarRange']
+        assert '["nmh",":","data"]' in rules['scalarSpec']
+        assert machine['scalarChecks']['portableInputs'] == 'signature'
         assert 'inputRange' in rules['scalarField']
-        assert '"range3"' in rules['inputRange'] and '"range4"' not in rules['inputRange']
-        assert '"x3"' in rules['scalarFormula'] and '"x4"' not in rules['scalarFormula']
+        assert '"auto"' in rules['scalarSpec'] and '"poly"' in rules['scalarSpec']
+        assert '"range",digits' in rules['inputRange']
+        assert '"x",digits' in rules['scalarFormula']
         assert '"x3"' in rules['formula']
 
     def signatures(self, target):
@@ -111,13 +109,22 @@ class Suite:
         fn = 'fn same(a:i64)->i64 {return a;}\n'
         for declaration in (one, MACHINE, one + MACHINE):
             self.reject(declaration + 'fn same()->i64{return 0;}', target, 'S320', ')',
-                        ('check', 'proof'), detail=('at least one i64', 'a:i64'))
-            for ty in ('bool', 'f64', 'u32', 'i32'):
+                        ('check', 'proof'), detail=('at least one scalar', 'a:i64'))
+            for ty in ('bool', 'u32', 'i32'):
                 modes = MODES if ty == 'bool' else ('check', 'proof')
                 self.reject(declaration + fn.replace(':i64', ':' + ty), target, 'S350', ty, modes,
                             detail=('parameter must have type i64', 'name:i64'))
                 self.reject(declaration + fn.replace('->i64', '->' + ty), target, 'S324', ty, modes,
                             detail=('must return i64', '->i64'))
+            # A mixed signature is legal, but a wrong result still points
+            # to the expression. No implicit integer/float coercion.
+            for ty in ('f32', 'f64'):
+                for mark in (':', '->'):
+                    bad = fn.replace(mark+'i64', mark+ty)
+                    for mode in ('check', 'proof'):
+                        error, _ = self.run(declaration + bad, target, mode, 'S305')
+                        assert error['offset'] == (declaration + bad).index('a;'), error
+                        assert {error['expected'], error['actual']} == {ty, 'i64'}, error
             self.reject(declaration + fn.replace(':i64', ':unknown'), target, 'S202', 'unknown',
                         detail=('Unknown type', 'name:i64'))
         self.reject(THREE + 'fn add3(a:i64,b:bool,c:i64)->i64{return a+c;}', target, 'S350', 'bool',
@@ -125,7 +132,7 @@ class Suite:
         self.reject(MACHINE + fn.replace('->i64', '->unit'), target, 'S202', 'unit',
                     detail=('Unknown type', '->i64'))
 
-        # X positions below the global cap can still exceed the current signature.
+        # A valid position can exceed the current signature.
         for x in ('x1', 'x2'):
             formula = one.replace('x0', f'add(x0,mul({x},1))')
             self.reject(formula + fn, target, 'S357', x, MODES, detail=('no matching parameter', 'from x0'))
@@ -197,8 +204,14 @@ class Suite:
         boundary = FOUR.replace('0 1', '0 15')
         self.admitted_four(target, boundary + ADD4, 'add4(0,1,2,3)', 6, 4, 65536)
         too_wide = boundary.replace('range3: 0 15', 'range3: 0 16')
-        bad, _ = self.run(too_wide + ADD4, target, 'proof', 'S324')
-        assert bad['contractFailure']['reason'] == 'spec_budget', bad
+        for method in ('', 'proof:auto ', 'proof:poly '):
+            _, proof = self.run(too_wide.replace('result:', method+'result:') + ADD4,
+                                target, 'proof')
+            row, = json.loads(proof.read_bytes())['exports']
+            assert row['arithmetic'] == 'polynomial' and row['spec']['grid'] == [2]*4
+            self.reject(THREE.replace('result:', method+'result:') + ADD4,
+                        target, 'S353', 'd:i64', ('check', 'proof'),
+                        detail=('no @spec range', 'before result'))
         wrong, _ = self.run(FOUR + ADD4.replace('+ d;', '+ d + 1;'), target, 'proof', 'S324')
         failure = wrong['contractFailure']
         assert failure['reason'] == 'spec_mismatch' and failure['inputs'] == [0,0,0,0], failure
@@ -207,9 +220,16 @@ class Suite:
     def errors(self, target):
         self.current_limit(target)
         self.signatures(target)
-        five = ADD4.replace('d:i64', 'fourth:i64, fifth:i64').replace('+ d;', '+ fourth + fifth;')
-        for declaration in (MACHINE, FOUR, FOUR + MACHINE):
-            self.reject(declaration + five, target, 'S350', 'fifth:i64', MODES)
+        seven = ADD4.replace('d:i64', 'd:i64, e:i64, f:i64, extra:i64')
+        complete = FOUR.replace('result:', 'range4:0 1 range5:0 1 range6:0 1 result:')
+        for declaration in (MACHINE, complete, complete + MACHINE):
+            for mode in MODES:
+                source = declaration + seven
+                if mode == 'build':
+                    source += 'fn main()->i64{return add4(1,0,1,1,0,1,0);}'
+                self.run(source, target, mode)
+            self.reject(declaration + seven.replace('extra:i64', 'extra:u32'), target, 'S350', 'u32', MODES,
+                        detail=('parameter must have type i64', 'name:i64'))
         three = 'fn add3(a:i64,b:i64,c:i64)->i64{return a+b+c;}\n'
         four_ranges = RANGES + ' range3: 0 1'
         for declaration in (MACHINE.replace(' }', ' ' + four_ranges + ' }'), THREE.replace(RANGES, four_ranges)):
@@ -217,21 +237,24 @@ class Suite:
                         detail=('no matching scalar parameter', 'range0'))
         self.reject(THREE.replace('x2)', 'x3)') + three, target, 'S357', 'x3', MODES,
                     detail=('no matching parameter', 'from x0'))
-        self.reject(MACHINE.replace(' }', ' range4:0 1 }') + five, target, 'S323', 'range4')
-        self.reject(THREE.replace(RANGES, four_ranges + ' range4:0 1') + five, target, 'S353', 'range4')
-        for x in ('x4', 'x5', 'x123456789012345678901'):
+        self.run(MACHINE.replace(' }', ' range6:0 1 }') + seven, target, 'proof')
+        self.reject(MACHINE.replace(' }', ' range7:0 1 }') + seven, target, 'S353', 'range7',
+                    detail=('no matching scalar parameter', 'range0'))
+        self.reject(THREE.replace(RANGES, four_ranges + ' range6:0 1') + seven, target, 'S353', 'e:i64',
+                    detail=('no @spec range', 'range4:'))
+        for x in ('x6', 'x7', 'x123456789012345678901'):
             self.reject(THREE.replace('x2)', x + ')') + three, target, 'S357', x)
-        for x in ('x03', 'x3plus', 'x4(x1,x2)', 'x3_'):
-            self.reject(THREE.replace('x2)', x + ')') + three, target, 'S357', x.split('(')[0], limit=False)
-        self.reject(FOUR.replace('range0: 0 1', 'range0: 1 0') + ADD4, target, 'S353', 'range0', limit=False)
+        for x in ('x03', 'x3plus', 'x6(x1,x2)', 'x3_'):
+            self.reject(THREE.replace('x2)', x + ')') + three, target, 'S357', x.split('(')[0])
+        self.reject(FOUR.replace('range0: 0 1', 'range0: 1 0') + ADD4, target, 'S353', 'range0')
         self.reject(THREE.replace(' range1: 0 1', '') + three, target, 'S353', 'b:i64',
                     detail=('no @spec range', 'before result'))
-        self.reject(THREE.replace('x2)', 'bogus)') + ADD4, target, 'S357', 'bogus', limit=False)
+        self.reject(THREE.replace('x2)', 'bogus)') + ADD4, target, 'S357', 'bogus')
         # Match the actual token in a different physical input after a UTF-8 map and CRLF.
-        body = ('// 결 · 산술\n' + MACHINE + five).replace('\n', '\r\n')
-        pos = body.encode().index(b'fifth:i64')
-        mapped = f'\ufeff//%gy1 1\r\n//% {pos} {pos+5} 17 407 416\r\n' + body
-        self.reject(mapped, target, 'S350', 'fifth:i64', ('many', 'fix'), origin=dict(file=17, start=407, end=416))
+        body = ('// 결 · 산술\n' + MACHINE + seven.replace('extra:i64', 'extra:u32')).replace('\n', '\r\n')
+        pos = body.encode().index(b'u32')
+        mapped = f'\ufeff//%gy1 1\r\n//% {pos} {pos+3} 17 407 416\r\n' + body
+        self.reject(mapped, target, 'S350', 'u32', ('many', 'fix'), origin=dict(file=17, start=407, end=416))
 
     def positive(self, target):
         plain = ADD4 + '\nfn main()->i64 { return add4(1,2,3,4); }\n'
@@ -270,8 +293,13 @@ class Suite:
         bad = doc['contractFailure']
         assert (bad['reason'], bad['inputs'], bad['expected'], bad['actual']) == ('spec_mismatch', [0,0,0], 0, 1)
         wide = '@spec {range0:0 65536 result:x0}\nfn same(x:i64)->i64{return x;}'
-        doc, _ = self.run(wide, target, 'proof', 'S324')
-        assert doc['contractFailure']['reason'] == 'spec_budget', doc
+        _, proof = self.run(wide, target, 'proof')
+        row, = json.loads(proof.read_bytes())['exports']
+        assert row['arithmetic'] == 'polynomial' and row['spec']['grid'] == [2]
+        bounded = wide.replace('result:', 'work:2 proof:exhaustive result:')
+        doc, _ = self.run(bounded, target, 'proof', 'S324')
+        bad = doc['contractFailure']
+        assert (bad['reason'], bad['actual'], bad['limit']) == ('spec_budget', 65537, 65536), doc
 
 
 if __name__ == '__main__':

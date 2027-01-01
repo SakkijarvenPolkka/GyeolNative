@@ -1,3 +1,68 @@
+# 0.2.0 RC2
+
+This integration combines the RC1 resource checks, image replay and
+generalization tests with extended scalar proofs and the 64-bit linker
+and cache. For independently runnable proof and scalar-I/O checks,
+download [gyeol-verify and gyeol-recheck](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-verifiers.zip) or build them from source.
+
+* Windows builds now test the scalar work limit with a valid executable
+  path. A refusal must still report S359 and leave no artifact.
+* [Parallel validation](parallel.md) keeps the historical RC1 checks
+  against Preview 42. The RC2 70,000-function workload compares complete
+  files with an independent serial compiler issued from the seed.
+* Indexed byte operations preserve operand evaluation and the first
+  failing access. The stream workload checks changed business rules as
+  well as equivalent source edits and reuse of unchanged snapshots.
+
+* For [scalar contracts](spec-extended.md) the signature determines input
+  storage. The default sweep threshold is a policy setting. Larger input
+  boxes can use polynomial grids, exact bitvector reasoning, automatic
+  fallback or an explicitly funded sweep. [Piecewise proofs](scalar-pieces.md)
+  keep a split flag per axis and charge the actual partition and grid work.
+  Unsupported symbolic operations report `spec_path`. Exhausted work reports
+  `spec_budget`. An incomplete proof never authorizes publication.
+* Verify the object whenever a resource declaration supplies physical
+  evidence. Use the raw report with [linked image replay](scalar-image.md)
+  for resource or piecewise claims. [Portable bundles](scalar-portable.md)
+  include a separate trusted rebuild check. The existing native manifests
+  v1 through v8 still describe their published subsets.
+* Source and function tables retain their initial ABI layout. Address
+  calculations continue into separately allocated pages for additional
+  files, functions, dependency records and indexes. The 64-bit intermediate
+  image supports distant calls. PE and COFF fields retain their format widths.
+* [GIC2](incremental.md) compares the producing executable during the
+  checksum scan. The writer gathers the generated metadata from pages
+  and streams the other sections into a temporary file. A warm hit still
+  reads the snapshot. Use [external data](systems.md) for arbitrary
+  64-bit offsets in hosted programs and chunked UEFI data.
+
+## Rebuild and check RC2
+
+Start in `native/` with a trusted RC1 compiler. Choose fresh output paths.
+The platform workflow also rebuilds from pinned RC1 tool digests.
+
+~~~sh
+mkdir -p build
+/path/to/rc1/native/build/gyeol-linux-x64 rebuild -o build/stage
+build/stage rebuild -o build/gyeol-linux-x64
+build/gyeol-linux-x64 rebuild -o build/repeated
+cmp build/gyeol-linux-x64 build/repeated
+build/gyeol-linux-x64 build verify_scalar.gy -o build/gyeol-verify
+build/gyeol-linux-x64 build recheck_scalar.gy -o build/gyeol-recheck
+python3 -IBS bootstrap/catalog.py --check
+python3 -IBS tests/scalar_image_wide.py
+python3 -IBS tests/incremental_stream.py
+python3 -IBS tests/efi_boot.py --model
+~~~
+
+For the optional scale checks run `python3 -IBS tests/function_pages.py`
+and `python3 -IBS tests/unit_pages.py --large` separately. The latter uses
+a manifest with repeated empty units and a distinct last file. It tests
+file indexing and diagnostics. The firmware model checks file protocol
+behavior. Actual OVMF boot requires the separate QEMU run.
+
+---
+
 # 0.2.0 RC1 · No More Hardcoding
 
 RC1 compares the results of equivalent programs and checks optional

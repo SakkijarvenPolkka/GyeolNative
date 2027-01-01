@@ -53,14 +53,8 @@ def verify(compiler, work, target, reference, emulate):
     cases = []
     for size, source in bodies(compiler, work, target):
         label = target+'-'+str(size)
-        raw, issue = invoke_target(compiler, work, target, label, source, 'S405' if size > LIMIT else None)
-        if issue:
-            assert '128' in issue['message'] or '131072' in issue['message'], issue
-            lo, hi = issue['span']['start'], issue['span']['end']
-            assert lo == issue['offset'] and 0 <= lo < hi <= len(source.encode())
-            source.encode()[lo:hi].decode()
-            cases.append(dict(requested=size, issue=issue))
-            continue
+        raw, issue = invoke_target(compiler, work, target, label, source)
+        assert not issue, issue
         body = code(target, raw)
         assert len(body) == size, (label, len(body))
         row = dict(bytes=size, image=sha256(raw).hexdigest(), text=sha256(body).hexdigest())

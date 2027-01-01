@@ -6,21 +6,77 @@ fn coff_save(at:i64,store:bool,reg:i64)->bool {
     return (section_word(at) & 0xffffff) == opcode && section_byte(at+3) == 68+8*reg &&
            section_byte(at+4) == 36 && section_byte(at+5) == (reg-4)*16;
 }
-fn coff_args(at:i64,id:i64)->i64 {
+// Derive the outgoing byte interval from independently counted ABI
+// locations. Do not trust the encoder's spill count, frame or offsets.
+fn coff_checked_frame(base:i64)->i64 {
+    let n:i64 = get(base+1);
+    if n <= SYSV_I64_ARGS { return 72; }
+    var words:i64 = SYSV_I64_ARGS;
+    var real:i64 = SYSV_REAL_ARGS;
+    var offset:i64 = 0;
+    var i:i64 = 0;
+    while i < n {
+        let ty:i64 = get(formal(base,i)+1);
+        if !sc_word_type(ty) { return -1; }
+        if real_type(ty) && real > 0 { real = real-1; }
+        else if ty == IR_I64 && words > 0 { words = words-1; }
+        else { offset = offset+8; }
+        i = i+1;
+    }
+    return ((offset+15) & -16)+168;
+}
+fn coff_args(at:i64,id:i64,frame:i64)->i64 {
     let base:i64 = signature(id);
     let arity:i64 = get(base+1);
-    if arity < 1 || arity > 4 { return -1; }
+    if arity < 1 { return -1; }
+    var stack:i64 = 0;
     var p:i64 = at;
     var i:i64 = 0;
+    var words:i64 = 0;
+    var fp:i64 = 0;
     while i < arity {
         let ty:i64 = get(formal(base,i)+1);
-        if ty == OBJ_REG || ty == K_MUT_BYTES || ty == K_BYTE_COUNT {
-            var move:i64 = 0xcf8948;
-            if i == 1 { move = 0xd68948; }
-            if i == 2 { move = 0xc2894c; }
-            if i == 3 { move = 0xc9894c; }
-            if (section_word(p) & 0xffffff) != move { return -1; }
-            p = p+3;
+        if i >= 4 && (get(obj_meta(id)+SP_STYLE) != SP_RESULT || !sc_word_type(ty)) { return -1; }
+        let source:i64 = frame+24+8*i;
+        if (ty == IR_I64 && words == SYSV_I64_ARGS) || (real_type(ty) && fp == SYSV_REAL_ARGS) {
+            if i < 4 || section_word(p) != 0x24848b48 || section_word(p+4) != source ||
+               section_word(p+8) != 0x24848948 || section_word(p+12) != stack ||
+               stack+8 > frame-168 { return -1; }
+            stack = stack+8;
+            p = p+16;
+        } else if ty == OBJ_REG || ty == K_MUT_BYTES || ty == K_BYTE_COUNT {
+            let dst:i64 = sysv_arg(words);
+            var rex:i64 = 72+(dst >> 3);
+            if i < 4 {
+                let src:i64 = word_arg(i);
+                rex = rex+4*(src >> 3);
+                if section_byte(p) != rex || section_byte(p+1) != 137 ||
+                   section_byte(p+2) != 192+8*(src & 7)+(dst & 7) { return -1; }
+                p = p+3;
+            } else {
+                // MOV r64,[rsp+disp32], destination encoded by REX.R.
+                if section_byte(p) != 72+4*(dst >> 3) || section_byte(p+1) != 139 ||
+                   section_byte(p+2) != 132+8*(dst & 7) || section_byte(p+3) != 36 ||
+                   section_word(p+4) != source { return -1; }
+                p = p+8;
+            }
+            words = words+1;
+        } else if real_type(ty) {
+            var prefix:i64 = 242;
+            if ty == K_F32 { prefix = 243; }
+            if i >= 4 || i != fp {
+                if section_byte(p) != prefix || section_byte(p+1) != 15 ||
+                   section_byte(p+2) != 16 { return -1; }
+                if i < 4 {
+                    if section_byte(p+3) != 192+8*fp+i { return -1; }
+                    p = p+4;
+                } else {
+                    if section_byte(p+3) != 132+8*fp || section_byte(p+4) != 36 ||
+                       section_word(p+5) != source { return -1; }
+                    p = p+9;
+                }
+            }
+            fp = fp+1;
         } else {
             if ty != OBJ_VEC && ty != OBJ_PACKED_VEC { return -1; }
             if i < 2 {
@@ -35,17 +91,95 @@ fn coff_args(at:i64,id:i64)->i64 {
     }
     return p;
 }
-fn coff_checked_end(id:i64,start:i64,limit:i64)->i64 {
+fn coff_checked_vector(at:i64,r:i64,d:i64,store:bool)->i64 {
+    var p:i64 = at;
+    if section_byte(p) != 243 { return -1; }
+    if r >= 8 {
+        if section_byte(p+1) != 68 { return -1; }
+        p = p+1;
+    }
+    var op:i64 = 111;
+    if store { op = 127; }
+    if section_byte(p+1) != 15 || section_byte(p+2) != op ||
+       section_byte(p+3) != 132+8*(r & 7) || section_byte(p+4) != 36 ||
+       section_word(p+5) != d { return -1; }
+    return p+9;
+}
+fn coff_checked_end(id:i64,start:i64,limit:i64,record:i64)->i64 {
     if start < 144 || start+42 > limit || start%16 != 0 { return -1; }
-    if section_word(start) != 0x83485657 || (section_word(start+4)&65535) != 0x48ec { return -1; }
-    if !coff_save(start+6,true,6) || !coff_save(start+12,true,7) { return -1; }
-    let call:i64 = coff_args(start+18,id);
+    let frame:i64 = coff_checked_frame(signature(id));
+    if frame < 0 || (section_word(start) & 65535) != 0x5657 { return -1; }
+    var at:i64 = start+2;
+    if frame == 72 {
+        if record != 0 || section_word(at) != 0x48ec8348 ||
+           !coff_save(start+6,true,6) || !coff_save(start+12,true,7) { return -1; }
+        at = start+18;
+    } else {
+        let far:bool = frame >= 524288;
+        var slots:i64 = 24;
+        var stride:i64 = 4;
+        if far { slots = 35; stride = 6; }
+        if record <= 0 || section_byte(record) != 1 ||
+           (section_word(record+2) & 65535) != slots { return -1; }
+        var page:i64 = 4096;
+        if frame/4096 > 3 {
+            // MOV RAX,RSP; MOV R11D,pages; SUB RAX,4096; TEST byte
+            // [RAX],0; DEC R11D; JNZ back to the SUB.
+            if section_word(at) != 0x41e08948 || section_byte(at+4) != 187 ||
+               section_word(at+5) != frame/4096 || section_word(at+9) != 0x00e88148 ||
+               section_word(at+13) != 0xf6000010 || section_word(at+17) != 0xff410000 ||
+               (section_word(at+21)&0xffffff) != 0xf175cb { return -1; }
+            at = at+24;
+            page = frame+1;
+        }
+        while page <= frame {
+            if (section_word(at) & 0xffffff) != 0x2484f6 ||
+               section_word(at+3) != ((-page) & 0xffffffff) || section_byte(at+7) != 0 { return -1; }
+            at = at+8;
+            page = page+4096;
+        }
+        if (section_word(at) & 0xffffff) != 0xec8148 || section_word(at+3) != frame { return -1; }
+        at = at+7;
+        let alloc:i64 = record+4+10*stride;
+        if section_byte(alloc) != at-start { return -1; }
+        if far {
+            if section_byte(alloc+1) != 17 || section_word(alloc+2) != frame ||
+               section_word(alloc+6) != 0x70016002 || (section_word(alloc+10)&65535) != 0 { return -1; }
+        } else if section_byte(alloc+1) != 1 || (section_word(alloc+2)&65535)*8 != frame ||
+                  section_word(alloc+4) != 0x70016002 { return -1; }
+        var r:i64 = 6;
+        while r <= 15 {
+            let off:i64 = frame-168+16*(r-6);
+            at = coff_checked_vector(at,r,off,true);
+            let slot:i64 = record+4+stride*(15-r);
+            if at < 0 || section_byte(slot) != at-start { return -1; }
+            if far {
+                if section_byte(slot+1) != 16*r+9 || section_word(slot+2) != off { return -1; }
+            } else if section_byte(slot+1) != 16*r+8 ||
+                      (section_word(slot+2) & 65535)*16 != off { return -1; }
+            r = r+1;
+        }
+        if section_byte(record+1) != at-start { return -1; }
+    }
+    let call:i64 = coff_args(at,id,frame);
     if call < 0 || call+24 > limit || section_byte(call) != 0xe8 { return -1; }
     let distance:i64 = code_range(id).leaf-call-5;
     if distance < -2147483648 || distance > 2147483647 || section_word(call+1) != (distance & 0xffffffff) { return -1; }
-    if !coff_save(call+5,false,7) || !coff_save(call+11,false,6) { return -1; }
-    if section_word(call+17) != 0x48c48348 || (section_word(call+21)&0xffffff) != 0xc35f5e { return -1; }
-    return call+24;
+    if frame == 72 {
+        if !coff_save(call+5,false,7) || !coff_save(call+11,false,6) { return -1; }
+        if section_word(call+17) != 0x48c48348 || (section_word(call+21)&0xffffff) != 0xc35f5e { return -1; }
+        return call+24;
+    }
+    at = call+5;
+    var r:i64 = 15;
+    while r >= 6 {
+        at = coff_checked_vector(at,r,frame-168+16*(r-6),false);
+        if at < 0 { return -1; }
+        r = r-1;
+    }
+    if at+10 > limit || (section_word(at) & 0xffffff) != 0xc48148 ||
+       section_word(at+3) != frame || (section_word(at+7) & 0xffffff) != 0xc35f5e { return -1; }
+    return at+10;
 }
 fn coff_checked_name(id:i64,sym:i64,strings:i64,cursor:i64)->i64 {
     if section_word(sym) != 0 || section_word(sym+4) != cursor-strings { return -1; }
@@ -59,17 +193,17 @@ fn coff_checked_section(p:i64,first:i64,size:i64,flags:i64)->bool {
     return obj_clear(p+8,8) && section_word(p+16) == size && section_word(p+20) == first &&
            section_word(p+36) == flags;
 }
-fn coff_checked_tables(n:i64,u:i64,sym:i64)->bool {
+fn coff_checked_tables(symbols:i64,n:i64,u:i64,functions:i64,sym:i64)->bool {
     if section_word(0) != 0x38664 || section_word(4) != 0 || section_word(8) != sym ||
-       section_word(12) != n+2 || section_word(16) != 0 || section_word(140) != 0 { return false; }
+       section_word(12) != symbols+2 || section_word(16) != 0 || section_word(140) != 0 { return false; }
     if section_word(20) != 0x7865742e || section_word(24) != 0x74 || !obj_clear(44,12) ||
        section_word(60) != 0x6164782e || section_word(64) != 0x6174 || !obj_clear(84,12) ||
        section_word(100) != 0x6164702e || section_word(104) != 0x6174 || section_word(128) != 0 { return false; }
     if !coff_checked_section(20,144,u-144,0x60500020) ||
-       !coff_checked_section(60,u,20,0x40300040) { return false; }
+       !coff_checked_section(60,u,functions-u,0x40300040) { return false; }
     if section_word(u) != 0x071201 || section_word(u+4) != 0x37812 || section_word(u+8) != 0x2680c ||
        section_word(u+12) != 0x60028206 || section_word(u+16) != 0x7001 { return false; }
-    var reloc:i64 = u+20+12*n;
+    var reloc:i64 = functions+12*n;
     if section_word(124) != reloc { return false; }
     var flags:i64 = 0x40300040;
     var count:i64 = 3*n;
@@ -79,7 +213,7 @@ fn coff_checked_tables(n:i64,u:i64,sym:i64)->bool {
         count = 65535;
         reloc = reloc+10;
     }
-    if section_word(132) != count || !coff_checked_section(100,u+20,n*12,flags) || reloc+30*n != sym { return false; }
+    if section_word(132) != count || !coff_checked_section(100,functions,n*12,flags) || reloc+30*n != sym { return false; }
     var i:i64 = 0;
     while i < 3*n {
         let p:i64 = reloc+i*10;
@@ -101,11 +235,42 @@ fn coff_checked_tables(n:i64,u:i64,sym:i64)->bool {
 fn coff_check(n:i64,bodies:i64,table:i64)->bool {
     let unwind:i64 = section_word(80);
     if n <= 0 || bodies <= COFF_TEXT || unwind < bodies || unwind%4 != 0 ||
-       unwind-COFF_TEXT > K_CODE_BYTES || !link_u32(table) ||
+       !link_u32(unwind-COFF_TEXT) || !link_u32(table) ||
        !arena_fits(unwind+20,n,42,table) { return false; }
     let strings:i64 = arena_end(table,n+2,18,obj_at());
     if strings < 0 || obj_at()-strings < 4 || section_word(strings) != obj_at()-strings { return false; }
-    if !coff_checked_tables(n,unwind,table) { return false; }
+    let functions:i64 = section_word(120);
+    let entries:i64 = section_word(116)/12;
+    if entries < n || entries > 2*n || functions < unwind+20 || !arena_fits(functions,entries,42,table) ||
+       !coff_checked_tables(n,entries,unwind,functions,table) { return false; }
+    var next:i64 = unwind+20;
+    var runtime:i64 = functions;
+    var item:i64 = 0;
+    while item < n {
+        let id:i64 = export_id(item);
+        let meta:i64 = obj_meta(id);
+        let size:i64 = get(meta+OBJ_SC_FRAME);
+        if get(meta+SP_STYLE) == SP_RESULT && size != 0 {
+            let body:CodeRange = code_range(id);
+            var end:i64 = get(meta+OBJ_SC_PROLOG);
+            var start:i64 = body.leaf-144;
+            if end > 255 { start = start+end-7; end = 7; }
+            if end < 7 || next+8 > functions || section_word(runtime) != start ||
+               section_word(runtime+4) != body.limit-144 || section_word(runtime+8) != next-unwind { return false; }
+            if size <= 128 {
+                if section_word(next) != 65537+256*end || section_word(next+4) != end+256*(2*size-14) { return false; }
+            } else if size >= 524288 {
+                if next+12 > functions || section_word(next) != 196609+256*end ||
+                   (section_word(next+4)&65535) != end+4352 || section_word(next+6) != size ||
+                   (section_word(next+8)>>16) != 0 { return false; }
+                next = next+4;
+            } else if section_word(next) != 131073+256*end || section_word(next+4) != end+256+8192*size { return false; }
+            next = next+8;
+            runtime = runtime+12;
+        }
+        item = item+1;
+    }
+    if runtime != functions+(entries-n)*12 { return false; }
     var cursor:i64 = strings+4;
     var limit:i64 = bodies;
     var i:i64 = 0;
@@ -116,12 +281,19 @@ fn coff_check(n:i64,bodies:i64,table:i64)->bool {
         if cursor < 0 || section_word(sym+12) != 0x200001 || (section_word(sym+16)&65535) != 2 { return false; }
         let start:i64 = 144+section_word(sym+8);
         if start != coff_entry(id) || start >= unwind || !obj_padding(limit,start) { return false; }
-        limit = coff_checked_end(id,start,unwind);
-        if limit != start+coff_length(id) { return false; }
-        let row:i64 = unwind+20+i*12;
-        if limit < 0 || section_word(row) != start-144 || section_word(row+4) != limit-144 ||
-           section_word(row+8) != 0 { return false; }
+        let row:i64 = runtime+i*12;
+        var record:i64 = 0;
+        if section_word(row+8) != 0 {
+            var length:i64 = 52;
+            if coff_checked_frame(signature(id)) >= 524288 { length = 76; }
+            if section_word(row+8) != next-unwind || next+length > functions { return false; }
+            record = next;
+            next = next+length;
+        }
+        limit = coff_checked_end(id,start,unwind,record);
+        if limit != start+coff_length(id) || limit < 0 || section_word(row) != start-144 ||
+           section_word(row+4) != limit-144 { return false; }
         i = i+1;
     }
-    return cursor == obj_at() && unwind-limit < 4 && obj_clear(limit,unwind-limit);
+    return next == functions && cursor == obj_at() && unwind-limit < 4 && obj_clear(limit,unwind-limit);
 }

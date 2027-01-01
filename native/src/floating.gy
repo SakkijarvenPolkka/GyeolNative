@@ -57,7 +57,17 @@ fn f64_relative(prefix:i64,op:i64,dst:i64,place:i64)->i64 {
     if place < IR_LITERAL_BASE { return x64_byte(-1); }
     let offset:i64 = place-IR_LITERAL_BASE;
     if !arena_fits(offset,8,1,x64_pc()) { return x64_byte(-1); }
+    if x64_pc() > X64_OFFSET_MAX-8 { return x64_byte(-1); }
+    if !x64_rel32(x64_pc()+8,offset) && x64_far_mode() {
+        // A literal pool can be earlier in the same function. Preserve
+        // R11 and the arithmetic flags even if comparison follows.
+        _ = x64_displaced(KEY_st,11,4,0,0);
+        _ = x64_far_address(11,offset);
+        _ = x64_ext(prefix,65,op,3+(dst << 3));
+        return x64_displaced(KEY_ld,11,4,0,0);
+    }
     _ = x64_ext(prefix,0,op,5+(dst << 3));
+    if get(C_RESOLVE_PASS) == 0 { return x64_le(0,4); }
     return x64_relative(offset);
 }
 fn real_arithmetic(op:i64,ty:i64,dst:i64,src:i64,paired:bool)->i64 {

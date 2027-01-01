@@ -8,8 +8,8 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from variants import cc, host, invoke, root, suffix
 
-# Fixed inputs from the name-table overflow case in scale.py. Preserve
-# declaration order so the sixteen available cells have known owners.
+# The names from scale.py share the same starting bucket in the inline
+# table. Even its longest probe chain must retain exact scope information.
 NAMES = ('probe361 probe14988 probe48200 probe53590 probe97129 probe112507 '
          'probe117346 probe165736 probe200709 probe205548 probe244150 probe253938 '
          'probe258777 probe292540 probe293079 probe332352 probe337191 probe346979 '
@@ -69,11 +69,11 @@ def run(work, compiler, reference):
     reject('fn main()->i64{let one=bytes(1);if true{let two=byte_slice(one,0,1);|one|=two;}return 0;}',
            [('S304', 'cannot be reassigned')])
 
-    # The complete binding stack still resolves all names inside the block.
-    # Outside, the failed lookup can explain only names with recorded homes.
+    # Each reference outside the block extends the recorded lifetime of
+    # its own name, even for the last entries in the collision cluster.
     prefix = 'fn main()->i64{if true{'+''.join(f'let {n}={i};' for i, n in enumerate(NAMES))
-    for i, name in enumerate(NAMES):
-        reject(prefix+'}return |'+name+'|;}', [expired if i < 16 else unknown])
+    for name in NAMES:
+        reject(prefix+'}return |'+name+'|;}', [expired])
     unit.write_bytes((prefix+'return '+'+'.join(NAMES)+';}return 0;}').encode())
     live = work/('live'+suffix)
     assert cli(compiler, 'check', unit, '--json', status=0) == {'ok': True}

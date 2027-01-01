@@ -39,7 +39,7 @@ fn conditional()->i64 {
             let yes_end:i64 = ir_else(decision,yes);
             var done:i64 = 0;
             if yes == 0 { done = x64_branch(-1); }
-            _ = fix(otherwise,pc());
+            _ = x64_patch(otherwise,pc());
             let next:i64 = chained_condition();
             if next != 0 {
                 _ = jump_link(here()-1,next,done,pending);
@@ -52,12 +52,12 @@ fn conditional()->i64 {
                 let no:i64 = block();
                 if no < 0 { return no; }
                 _ = ir_join(0,yes_end,no);
-                if yes == 0 { _ = fix(done,pc()); }
+                if yes == 0 { _ = x64_patch(done,pc()); }
                 if yes == 1 && no == 1 { returns = 1; }
             }
         } else {
             _ = ir_join(decision,0,yes);
-            _ = fix(otherwise,pc());
+            _ = x64_patch(otherwise,pc());
         }
     }
     // The final arm has opened the common join. Target it directly
@@ -70,7 +70,7 @@ fn conditional()->i64 {
         }
         let done:i64 = get(auxiliary(arm));
         if done != 0 {
-            _ = fix(done,pc());
+            _ = x64_patch(done,pc());
             returns = 0;
         }
         pending = get(auxiliary(pending));
@@ -84,6 +84,7 @@ fn loop_block() -> i64 {
     let result:i64 = emit_schedule(start);
     if result < 0 { return result; }
     if result != 0 { return 0; }
+    let scan:i64 = byte_scan_code(start);
     _ = expect_at(start, 2);
     let top: i64 = pc();
     // The hosted scheduler can replay the complete checked predicate.
@@ -99,9 +100,10 @@ fn loop_block() -> i64 {
     if body < 0 { return body; }
     if body == 0 {
         let back: i64 = x64_branch(-1);
-        _ = fix(back, top);
+        _ = x64_patch(back, top);
     }
-    _ = fix(out, pc());
+    _ = x64_patch(out, pc());
+    if scan > 0 { _ = x64_patch(scan,pc()); }
     return close_loop(top);
 }
 
@@ -136,8 +138,11 @@ fn declaration(mutable: i64) -> i64 {
         if shape < 0 { return shape; }
     }
     if !take(59) { return syntax_help(201,here(),608); }
+    var maximum:i64 = -1;
+    if mutable == 0 && ty == IR_I64 { maximum = index_initializer(first); }
     let slot: i64 = bind_local(name,ty,mutable,true);
     if slot < 0 { return slot; }
+    if maximum >= 0 { _ = index_record(slot,maximum); }
     _ = ir_bind(slot,name,mutable);
     if ir_capture() { return 0; }
     // A call has already captured its result in this activation. A record
@@ -160,7 +165,7 @@ fn declaration(mutable: i64) -> i64 {
     return 0;
 }
 
-// A fully validated image that still exceeds its function budget gets
+// A fully validated image using the expanded layout can receive
 // one size pass. Only discard closed expressions made of scalar literals
 // and total operators. Calls, reads, indexing, division and remainder keep
 // their original evaluation and trap locations.
@@ -295,7 +300,7 @@ fn finish_return()->i64 {
     if get(C_TAIL_ENABLED) != 0 { _ = put(C_TAIL_BASES,get(C_TAIL_BASES)+1); }
     _ = function_text_end();
     _ = owner_checkpoint(false);
-    _ = fix(x64_branch(-1), get(C_RETURN_TARGET));
+    _ = x64_patch(x64_branch(-1), get(C_RETURN_TARGET));
     return 1;
 }
 
@@ -399,18 +404,22 @@ fn block_contents()->i64 {
 fn app_workspace(name:i64)->i64 {
     if get(C_STACK_GUARD) == 0 || get(C_HOST_KIND) != 0 { return word_workspace(); }
     if get(C_FRAMES_READY) != 0 && get(signature(get(C_ACTIVE_FN))+FN_FRAME) == 0 { return 0; }
-    // Every non-entry caller on this path owns a link. A sibling
-    // at the same depth can reuse its payload without a service call.
+    // The parent owns the link. Two words immediately precede each
+    // payload: byte capacity (including header) and the child link.
+    let charge:i64 = (frame_span()+2)*8;
+    _ = x64_lit(2,charge);
     var ready:i64 = 0;
     if get(C_ACTIVE_FN) != 0 {
         _ = x64_mem(139,11,4,K_CALLER_HOME+K_RECORD_AREA);
         _ = x64_address(KEY_ld,0,11,-8,true);
-        ready = x64_test_branch(5);
+        let empty:i64 = x64_test_branch(4);
+        _ = x64_address(KEY_cmp,2,0,-16,true);
+        ready = x64_branch(6);
+        _ = x64_patch(empty,pc());
     }
     _ = x64_address(KEY_lea,1,4,K_CALLER_HOME+K_RECORD_AREA,false);
-    _ = x64_lit(2,(K_FRAME_WORDS+1)*8);
     _ = service_invoke(K_ACTIVATION,name);
-    if ready != 0 { _ = fix(ready,pc()); }
+    if ready != 0 { _ = x64_patch(ready,pc()); }
     return x64_mem(137,0,4,K_RECORD_AREA);
 }
 
@@ -438,7 +447,7 @@ fn lower(id: i64) -> i64 {
     _ = put(C_BLOCK_DEPTH, 0);
     _ = put(C_STATEMENT_START, 0);
     let tracked:bool = get(C_IC_TRACK) != 0;
-    let reuse:bool = tracked && ic_can_copy(id);
+    let reuse:bool = tracked && get(C_FAR_CODE) == 0 && ic_selected_body(id);
     if reuse { _ = local_scope_start(); }
     else { _ = local_names(base); }
     let epilogue: i64 = begin_function(id);
@@ -464,6 +473,17 @@ fn lower(id: i64) -> i64 {
         return abi_outgoing(id);
     }
     if get(base+2) == K_BYTE_STATUS { return link_section(id,base); }
+    // A compiled wide scalar wrapper consumes the staged source words
+    // directly. Its formals were declared by section_parameters. Copying
+    // them again here would allocate unused private homes and code.
+    if get(base+1) > SYSV_I64_ARGS && get(obj_meta(id)+SP_STYLE) == SP_RESULT &&
+       get(obj_meta(id)+OBJ_START) != 0 {
+        // An export-only pass has already checked and written the leaf.
+        // Keep internal call targets balanced without building an unused
+        // hosted thunk that would charge the executable body budget.
+        if get(C_ARTIFACT_MODE) >= 3 || get(C_CHECK_ONLY) == 2 { return end_function(id); }
+        return link_section(id,base);
+    }
     if get(C_HAS_FRAME_STORAGE) == 1 && get(C_CALLBACK) == 0 {
         _ = app_workspace(get(base));
         _ = owner_checkpoint(true);
@@ -492,6 +512,15 @@ fn lower(id: i64) -> i64 {
         i = i + 1;
     }
     _ = tail_begin(id);
+    // ps_sections accepts only check and plan output. The checked
+    // declaration has no native body in this pass. Balance begin_function
+    // with end_function so uncalled declarations retain valid entry and
+    // return offsets while ordinary callers are checked. No placeholder
+    // is included in the published plan or in the software build.
+    if get(obj_meta(id)+SP_STYLE) == SP_RESULT && get(obj_meta(id)+SP_LAYOUT) == SC_PORTABLE &&
+       (get(C_ARTIFACT_MODE) == 5 || get(C_CHECK_ONLY) != 0) {
+        return end_function(id);
+    }
     if get(obj_meta(id)+OBJ_START) != 0 { return link_section(id,base); }
     if tracked {
         let node:i64 = ic_node(id);
@@ -542,7 +571,9 @@ fn generate_pass(expand:i64)->i64 {
 
 fn generate_body(expand: i64) -> i64 {
     _ = put(C_OPTIMIZE_PASS, expand);
+    _ = put(C_IC_BATCH,0);
     if expand == 1 && get(C_PAR_JOBS) > 1 && job_replayable() {
+        _ = ic_freeze_bodies();
         let jobs:i64 = select_fn(-JOB_PLAN);
         if jobs < 1 { return fault(501,0); }
         if jobs > 1 { return job_generate(jobs); }
@@ -591,7 +622,7 @@ fn generate_functions(expand:i64,first:i64,stop:i64)->i64 {
             _ = put(signature(id)+FN_FRAME,frame_used());
         } else {
             // A speculative rewrite must never use an omitted extension.
-            if frame_used() != 0 && get(signature(id)+FN_FRAME) == 0 { return fail_at(405,get(signature(id))); }
+            if frame_used() > get(signature(id)+FN_FRAME) { return fail_at(405,get(signature(id))); }
         }
         if get(C_SYSTEM_TARGET) != 0 {
             if bx_target() && get(C_BX_SCAN) != 0 { _ = bx_summarize(id); }
@@ -608,7 +639,10 @@ fn generate_functions(expand:i64,first:i64,stop:i64)->i64 {
 fn generate_seal()->i64 {
     let end:i64 = get(C_NEXT_ENTRY);
     if app_text_bytes(end) < 0 { return fault(405,0); }
-    let slide:i64 = app_link_delta(end,get(C_FUNCTION_COUNT));
+    let directory:AppDirectory = app_directory(get(C_FUNCTION_COUNT));
+    let reserve:i64 = app_reserve(directory);
+    if reserve < 0 || !link_u32(reserve) { return fault(411,0); }
+    let slide:i64 = app_link_delta(end,get(C_FUNCTION_COUNT)+reserve/12);
     if slide < 0 || slide > K_LAYOUT_BYTES-APP_WORK_RVA-APP_STORAGE ||
        (get(C_RESOLVE_PASS) != 0 && slide != get(C_LINK_DELTA)) { return fault(411,0); }
     _ = put(C_LINK_DELTA,slide);
@@ -617,8 +651,19 @@ fn generate_seal()->i64 {
     let sealed:i64 = seal_arrays();
     if sealed == -411 { return fault(411,0); }
     if sealed != 0 { return fault(501, 0); }
+    if get(C_HOST_KIND) == 0 && get(C_TABLE_FILE_SIZE) != get(C_PLACED_TABLES) { return fault(411,0); }
     if get(C_RESOLVE_PASS) != 0 {
-        if packed_seal(get(C_NEXT_ENTRY), get(C_FUNCTION_COUNT)) != 0 { return fault(501, 0); }
+        if get(C_ELF_MODE) != 0 && get(C_HOST_KIND) == 0 {
+            if packed_seal(end,get(C_FUNCTION_COUNT)) != 0 { return fault(501,0); }
+            return 0;
+        }
+        // Request directory reconstruction without changing the policy
+        // for subsequent code-size and dead-expression passes.
+        let large:i64 = get(C_CODE_LARGE);
+        if reserve != 0 { _ = put(C_CODE_LARGE,1); }
+        let status:i64 = packed_seal(end,get(C_FUNCTION_COUNT) | (reserve << 32));
+        if reserve != 0 { _ = put(C_CODE_LARGE,large); }
+        if status != 0 { return fault(501,0); }
     }
     return 0;
 }
@@ -630,6 +675,7 @@ fn parse_program() -> i64 {
         if select_fn(-JOB_RUN) != rank { return select_fn(-JOB_ABORT); }
         return job_worker(rank,get(C_PAR_JOBS),get(C_FUNCTION_COUNT));
     }
+    _ = put(C_FAR_CODE,0);
     if get(C_SYSTEM_TARGET) != 0 && (get(C_HOST_KIND) != 0 ||
        ((get(C_ARTIFACT_MODE) != 0 || get(C_CHECK_ONLY) == 2) && !bare_scalar_request()) ||
        get(C_GIR_TIMED) != 0 || get(C_HOST_TIMER) != 0 || get(C_QUERY_MODE) != 0 || gir_format() != 0) {
@@ -666,6 +712,19 @@ fn retry_compact()->i64 {
     return generate(0);
 }
 
+// After lifetime analysis all validation peaks are known. A shallow
+// module that crosses the direct workspace stride uses the same checked
+// per-depth arena as a recursive module.
+fn app_frame_chain()->bool {
+    if get(C_GRAPH_READY) == 2 { return true; }
+    if get(C_HOST_KIND) != 0 || get(C_HAS_FRAME_STORAGE) == 0 { return false; }
+    var id:i64 = 0;
+    while id < get(C_FUNCTION_COUNT) {
+        if get(signature(id)+FN_FRAME) > K_FRAME_WORDS { return true; }
+        id = id+1;
+    }
+    return false;
+}
 fn gy_module()->i64 {
     _ = put(C_DISCARD_MODE,0);
     var status:i64 = origin_tables();
@@ -695,7 +754,7 @@ fn gy_module()->i64 {
     if status < 0 { return status; }
     status = install_lifetimes();
     if status < 0 { return status; }
-    if get(C_GRAPH_READY) == 2 {
+    if app_frame_chain() {
         // Validate the guarded image before any substitutions. Capacity
         // fallback always regenerates with the very same stack checks.
         _ = put(C_STACK_GUARD,1);
@@ -719,12 +778,9 @@ fn gy_module()->i64 {
         } else { return status; }
     }
     if status < 0 || get(C_CODE_LARGE) == 0 { return status; }
-    status = selected_functions();
-    if status >= 0 || (-status)%LOCATED_ERROR != 405 || get(C_DISCARD_MODE) != DISCARD_SEEN {
-        return status;
-    }
-    // Both layout passes must see the same mode. All previously valid
-    // images already returned above, including the compact P37 layout.
+    if get(C_DISCARD_MODE) != DISCARD_SEEN { return selected_functions(); }
+    // Large compact images can shed dead pure expressions. Both
+    // layout passes must see the same mode.
     _ = put(C_DISCARD_MODE,DISCARD_TRIM);
     status = retry_compact();
     _ = put(C_DISCARD_MODE,0);
@@ -732,8 +788,7 @@ fn gy_module()->i64 {
     return selected_functions();
 }
 
-// Optimized bodies have the host's write-time cap. Check the final
-// unoptimized image here, including a retry after speculative expansion.
+// Validate actual packed offsets for the expanded unwind directory.
 // The ranges exclude alignment padding and include both ABI fragments.
 fn selected_functions()->i64 {
     var id:i64 = 0;
@@ -745,7 +800,6 @@ fn selected_functions()->i64 {
         if !arena_fits(start,29,1,end) || !arena_fits(end,18,1,get(C_NEXT_ENTRY)) {
             return fault(501,0);
         }
-        if end-start > K_BODY_BYTES-18 { return fail_at(405,get(row)); }
         id = id+1;
     }
     return 0;

@@ -154,22 +154,40 @@ def edges(p):
         older.write_bytes(encode(dict(schema="gyeol.scalar-proof", version=version)))
         p.check("unsupported-companion", doc, 2, "unsupported_version",
                 options=("--object", obj, "--manifest", older.name))
-    p.emit("explicit-poly-limits", signature("wide", [(0, 1)] * 4,
-           "v0+v3", "add(x0,x3)", "poly"), code="S357")
-    p.emit("plain-exhaustive-limit", signature("many", [(0, 65536)],
-           "v0", "x0", ""), dict(reason="spec_budget"), "S324")
-    five = signature("axis", [(0, 1)] * 5, "v4", "x0", "symbolic")
-    p.emit("fifth-argument", five.replace("range4: 0 1 ", ""), code="S350")
-    # A dense two-variable product escaped the cheap reduction here.
-    # Require no partial evidence if either exact solver runs out of space.
+    # The old four-axis boundary and sweep threshold no longer reject valid proofs.
+    for width in (4, 5, 9):
+        raw = p.emit("poly-wide", signature("wide", [(0, 1)] * width,
+                     f"v0+v{width-1}", f"add(x0,x{width-1})", "poly"))
+        require(raw["exports"][0]["spec"]["grid"] == [2]+[1]*(width-2)+[2],raw)
+        p.check("poly-wide-replay",raw)
+    large = signature("many", [(0, 65536)],"v0", "x0", "")
+    p.check("large-auto",p.emit("above-threshold",large))
+    p.emit("tight-sweep",large.replace("result:", "work: 1 proof: exhaustive result:"),
+           dict(reason="spec_budget"), "S324")
+    unsupported = signature("ratio", [(0,5)], "v0", "div(x0,1)", "symbolic")
+    p.emit("unsupported-operation",unsupported,dict(reason="spec_path"),"S324")
+    # Masked product is correct over this box. Reject an incomplete exact
+    # decision and expose the allowance rather than a spurious mismatch.
+    masked = signature("masked", [(0,65535)]*2, "(v0*v1)&4294967295", "mul(x0,x1)", "symbolic")
+    p.emit("tight-symbolic", masked.replace("proof:", "work: 1 proof:"),
+           dict(reason="spec_budget"),"S324")
+    failure = p.report[-1]["result"]["contractFailure"]
+    require(failure["actual"] > failure["limit"] > 0, failure)
+    five = signature("axis", [(0, 1)] * 5, "v4", "x4", "symbolic")
+    p.check("fifth-argument", p.emit("five",five))
+    p.emit("fifth-missing", five.replace("range4: 0 1 ", "").replace("x4","x0"), code="S353")
+    # A corner can disprove this multiplication without a full diagram.
+    # The witness must reproduce on the exact machine arithmetic.
     limits = [(-32768, 32767)] * 2
     source = signature("cost", limits, "v1*v0", "mul(x0,x1)", "symbolic")
     valid = p.emit("word", source)
     p.check("word-proof", valid)
-    p.emit("nodes", source.replace("result: mul(x0,x1)", "result: add(mul(x0,x1),1)"),
-           dict(reason="spec_budget"), "S324")
+    a, b = (axis[0] for axis in limits)
+    wrong = dict(reason="spec_mismatch",inputs=[a,b],actual=a*b,expected=a*b+1)
+    p.emit("product-mismatch", source.replace("result: mul(x0,x1)", "result: add(mul(x0,x1),1)"),
+           wrong, "S324")
     valid["exports"][0]["spec"]["result"] = "add(mul(x0,x1),1)"
-    p.check("independent-space", valid, 2, "spec_budget")
+    p.check("product-mismatch-replay", valid, 1, failure=wrong)
 
 
 def generated(p, seed, rounds):

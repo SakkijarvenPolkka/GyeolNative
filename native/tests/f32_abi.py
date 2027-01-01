@@ -53,8 +53,9 @@ def contracts(work, target, counts):
         'leaf': (LEAF, '', ''),
         'mismatch': (LEAF.replace('v+2', 'v+3'), 'S324', ''),
         'budget': (LEAF.replace('max_bytes:32', 'max_bytes:1'), 'S324', ''),
-        'parameter': (LEAF.replace('v:i64', 'v:f32').replace('v+2', 'trunc_i64(v)+2'), 'S350', 'f32'),
-        'result': (LEAF.replace('->i64', '->f32').replace('v+2', 'to_f32(v+2)'), 'S324', 'f32'),
+        # Mixed signatures are valid. Reject the explicit numeric conversions at the call.
+        'parameter': (LEAF.replace('v:i64', 'v:f32').replace('v+2', 'trunc_i64(v)+2'), 'S350', 'trunc_i64'),
+        'result': (LEAF.replace('->i64', '->f32').replace('v+2', 'to_f32(v+2)'), 'S350', 'to_f32'),
         'local': (LEAF.replace('return', 'let z=to_f32(v);return'), 'S350', 'to_f32'),
         'conversion': (LEAF.replace('v+2', 'trunc_i64(to_f32(v))+2'), 'S350', 'trunc_i64'),
         'machine': (LEAF.split('\n', 1)[1].replace('v+2', 'trunc_i64(to_f32(v))+2'), 'S350', 'trunc_i64'),

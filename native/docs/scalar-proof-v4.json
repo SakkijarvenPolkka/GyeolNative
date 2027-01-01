@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Gyeol scalar arithmetic proof manifest, version 4",
+  "description": "Opt-in companion to one raw proof and one object. See scalar-proof-v4.md for lexical, ordering, identity, binding and arithmetic obligations beyond this structural schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "version", "format", "abi", "objectBytes",
+    "proofSha256", "objectSha256", "exports"
+  ],
+  "properties": {
+    "schema": { "const": "gyeol.scalar-proof" },
+    "version": { "type": "integer", "const": 4 },
+    "format": { "enum": ["ELF64", "COFF"] },
+    "abi": { "enum": ["sysv-amd64", "ms-x64"] },
+    "objectBytes": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+    "proofSha256": { "$ref": "#/$defs/sha256" },
+    "objectSha256": { "$ref": "#/$defs/sha256" },
+    "exports": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/export" },
+      "contains": {
+        "anyOf": [
+          { "properties": { "inputRanges": { "minItems": 5 } } },
+          { "properties": {
+              "spec": {
+                "properties": {
+                  "result": {
+                    "description": "Shift or enough calls to need v4. The replay checker validates exact term count and nesting.",
+                    "pattern": "(?:shl|sar|shr)[(]|^(?:[^,]*,){13}"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "if": { "properties": { "format": { "const": "ELF64" } } },
+  "then": { "properties": { "abi": { "const": "sysv-amd64" } } },
+  "else": { "properties": { "abi": { "const": "ms-x64" } } },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "i64": {
+      "type": "integer",
+      "minimum": -9223372036854775808,
+      "maximum": 9223372036854775807
+    },
+    "count": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+    "interval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argument", "min", "max", "check"],
+      "properties": {
+        "argument": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "min": { "$ref": "#/$defs/i64" },
+        "max": { "$ref": "#/$defs/i64" },
+        "check": { "const": "GYEOL_DEBUG header" }
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["result", "cases", "domain", "evidence"],
+      "properties": {
+        "result": { "type": "string", "pattern": "^[a-zA-Z0-9(),-]+(?![\\s\\S])" },
+        "cases": { "$ref": "#/$defs/i64", "minimum": 0 },
+        "domain": { "const": "inputRanges" },
+        "evidence": { "const": "decoded-x86-64" },
+        "grid": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/count" }
+        }
+      }
+    },
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["symbol", "linkSymbol", "arithmetic", "inputRanges", "spec"],
+      "properties": {
+        "symbol": { "type": "string", "pattern": "^(?!gyeol_)(?!.*__)[A-Za-z][A-Za-z0-9_]*(?![\\s\\S])" },
+        "linkSymbol": {
+          "type": "string",
+          "pattern": "^gyeol_v1_[sw]i{2,7}_[0-9a-f]{16}_[0-9a-f]{16}_[A-Za-z][A-Za-z0-9_]*(?![\\s\\S])"
+        },
+        "arithmetic": { "enum": ["exhaustive", "polynomial", "bitvector"] },
+        "inputRanges": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/interval" }
+        },
+        "spec": { "$ref": "#/$defs/spec" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "arithmetic": { "const": "polynomial" } } },
+          "then": { "properties": { "spec": { "required": ["grid"] } } },
+          "else": { "properties": { "spec": { "not": { "required": ["grid"] } } } }
+        },
+        {
+          "if": { "properties": { "arithmetic": { "const": "bitvector" } } },
+          "then": { "properties": { "spec": { "properties": { "cases": { "const": 0 } } } } },
+          "else": { "properties": { "spec": { "properties": { "cases": { "minimum": 1 } } } } }
+        }
+      ]
+    }
+  }
+}

@@ -47,6 +47,7 @@ fn read_cell()->i64 {
 fn get(idx:i64)->i64 {print(1);print(idx);return read_cell();}
 fn put(idx:i64,v:i64)->i64 {print(2);print(idx);print(v);return v;}
 fn fix(site:i64,dest:i64)->i64 {print(3);print(site);print(dest);return 0;}
+fn x64_patch(site:i64,dest:i64)->i64 {return fix(site,dest);}
 fn x64_branch(cond:i64)->i64 {print(4);return read_cell();}
 fn peek(idx:i64)->i64 {print(5);print(idx);return -1;}
 fn fail_at(code:i64,at:i64)->i64 {return -code;}

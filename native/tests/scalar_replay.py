@@ -51,7 +51,7 @@ def fnv(data):
 
 
 def row(name="ident", axes=((LO, HI),), result="x0", code=IDENT, grid=(2,),
-        terms=((-1,),), offset=64, marker="s"):
+        terms=((-1,),), offset=64, marker="s", symbolic=False):
     """Only the fixture builder knows the intended postfix terms. No checker import."""
     args = [dict(argument=i, min=a, max=b, check="GYEOL_DEBUG header")
             for i, (a, b) in enumerate(axes)]
@@ -59,8 +59,12 @@ def row(name="ident", axes=((LO, HI),), result="x0", code=IDENT, grid=(2,),
     spec = dict(result=result, evidence="decoded-x86-64", domain="inputRanges", cases=cases)
     if grid is not None:
         spec["grid"] = list(grid)
-    words = [512, 65536, HI, 65536, 0, 0, 0, 0, (1 << len(axes)) - 1]
-    for part in (*axes, (5, int(grid is not None), len(terms)), *terms):
+    if symbolic:
+        assert grid is None
+        spec["cases"] = 0
+    bound = max(len(code)//2, (128 if len(code)//2 > 65536 else 64) << 10)
+    words = [512, bound, HI, bound, 0, 0, 0, 0, (1 << len(axes)) - 1]
+    for part in (*axes, (5, 2 if symbolic else int(grid is not None), len(terms)), *terms):
         words.extend(part)
     declaration = fnv(struct.pack("<" + "q" * len(words), *words))
     implementation = fnv(bytes.fromhex(code))
@@ -68,7 +72,7 @@ def row(name="ident", axes=((LO, HI),), result="x0", code=IDENT, grid=(2,),
     return dict(symbol=name, offset=offset, hex=code,
                 linkSymbol=f"gyeol_v1_{signature}_{declaration}_{implementation}_{name}",
                 inputRanges=args, proof=dict(scope="function", bytes=len(code) // 2),
-                arithmetic="polynomial" if grid is not None else "exhaustive",
+                arithmetic="bitvector" if symbolic else "polynomial" if grid is not None else "exhaustive",
                 spec=spec, performance="unmeasured")
 
 
@@ -125,7 +129,7 @@ def launch(args, cwd):
 
 
 class Scalar(unittest.TestCase):
-    def verify(self, data, reason=None, obj=None, companion=None):
+    def verify(self, data, reason=None, obj=None, companion=None, work=None, max_bytes=None):
         raw = data if isinstance(data, bytes) else encoded(data)
         args = [CHECKER, "my proof.json"]
         files = {args[-1]: raw}
@@ -135,6 +139,10 @@ class Scalar(unittest.TestCase):
         if companion is not None:
             args.extend(["--manifest", "claims.json"])
             files[args[-1]] = companion if isinstance(companion, bytes) else encoded(companion)
+        if work is not None:
+            args.extend(["--work", str(work)])
+        if max_bytes is not None:
+            args.extend(["--max-bytes", str(max_bytes)])
         with TemporaryDirectory() as name:
             folder = Path(name)
             for key, blob in files.items():
@@ -347,22 +355,92 @@ class Scalar(unittest.TestCase):
         self.verify(document(row(result=full, code=immediate(-1), grid=[1],
                                  terms=(literal(LO), literal(HI), (-64,)))))
         self.verify(document(row(result="00042", code=immediate(42), grid=[1], terms=((42,),))))
-        for value in ("", "x1", "(x0)", "x0+1", "0X1", "-x0", "x0 ", "x0\x00", "-0x",
+        for value in ("", "x1", "x3", "x5", "x6", "shl(x0,64)", "sar(x0,-1)", "shr(x0,-0)",
+                      "sar(x0,add(1,2))", "shl(x0,x0)", "(x0)", "x0+1", "0X1", "-x0", "x0 ", "x0\x00", "-0x",
                       "add(x0)", "add(x0,1,2)", "add(,x0)", "mul(x0, 2)", "01x", "x0)",
                       str(LO - 1), str(HI + 1), "0x8000000000000000", "1" * 10000):
             with self.subTest(text=value[:30]):
                 self.verify(document(row(result=value)), "invalid_formula")
-        for value in ("x", "x3", "x00", "shl(x0,2)", "bad(x0,1)"):
+        for value in ("x", "x00", "rol(x0,2)", "bad(x0,1)"):
             err = self.verify(document(row(result=value)), "unsupported_formula")
             self.assertEqual(err["formulaOffset"], 0)
         nested = "add(0," * 12 + "x0" + ")" * 12
         self.verify(document(row(result=nested, terms=((0,),)*12 + ((-1,),) + ((-64,),)*12)))
-        self.verify(document(row(result=f"add(0,{nested})")), "spec_budget")
+        nested = "add(0," * 48 + "x0" + ")" * 48
+        self.verify(document(row(result=nested, terms=((0,),)*48 + ((-1,),) + ((-64,),)*48)))
+        for depth in (49, 2048):
+            nested = "add(0," * depth + "x0" + ")" * depth
+            words = ((0,),)*depth + ((-1,),) + ((-64,),)*depth
+            self.verify(document(row(result=nested, terms=words)))
+            self.verify(document(row(result=nested[:-1], terms=words)), "invalid_formula")
         expr, terms = "x0", ((-1,),)
-        for _ in range(4):
+        for _ in range(7):
             expr, terms = f"add({expr},{expr})", terms + terms + ((-64,),)
-        self.verify(document(row("tree", [(2, 2)], expr, immediate(32), None, terms)))
-        self.verify(document(row(result=f"sub({expr},1)")), "spec_budget")
+        self.verify(document(row("tree", [(2, 2)], expr, immediate(256), None, terms)))
+        extra = terms + ((1,),(-65,))
+        result = f"sub({expr},1)"
+        self.verify(document(row("tree", [(2, 2)], result, immediate(255), None, extra)))
+        self.verify(document(row("tree", [(2, 2)], result, immediate(256), None, extra)),
+                    "spec_mismatch")
+
+    def test_register_and_shift_extensions(self):
+        # Read the true ABI positions and exercise both upper scratch registers.
+        for arity, moved in [(5, "4d89c24c89d0"), (6, "4d89cb4c89d8")]:
+            inputs = [(LO, HI)]*arity
+            grid = [1]*(arity-1)+[2]
+            claim = row("tail", inputs, f"x{arity-1}", moved+"c3", grid, ((-arity,),))
+            raw = encoded(document(claim))
+            obj = container(document(claim))
+            companion = dict(manifest(raw, obj), version=4)
+            self.verify(raw, obj=obj, companion=companion)
+            self.verify(raw, "unsupported_version", obj, dict(companion, version=3))
+            # Missing the final argument must invalidate either the move or the read.
+            bad = row("tail", inputs[:-1], code=moved+"c3", grid=grid[:-1])
+            self.verify(document(bad), "invalid_leaf")
+        # 2**384 exceeds built-in integer types. Check exact unsigned coverage.
+        item = row(axes=[(LO, HI)]*6, grid=None)
+        item["spec"]["cases"] = 2
+        err = self.verify(document(item), "spec_budget")
+        self.assertEqual(err["actual"], 1 << 384)
+        for op, word, modrm in [("shl", 74, "e0"), ("sar", 75, "f8"), ("shr", 76, "e8")]:
+            for count in (0, 1, 7, 32, 63):
+                code = "4889f848c1" + modrm + f"{count:02x}c3"
+                for symbolic, bounds in [(True, [(LO, HI)]), (False, [(LO+1, LO+7)])]:
+                    item = row("shift", bounds, f"{op}(x0,{count})", code, None,
+                               ((-1,), (count,), (-word,)), symbolic=symbolic)
+                    self.verify(document(item))
+                    changed = deepcopy(item)
+                    changed["spec"]["result"] = f"{op}(x0,{count ^ 1})"
+                    err = self.verify(document(changed), "spec_mismatch")
+                    x, = err["inputs"]
+                    def expected(n):
+                        if op == "shl":
+                            return ((x << n) + (1 << 63)) % (1 << 64) - (1 << 63)
+                        return x >> n if op == "sar" or n == 0 else (x & ((1 << 64)-1)) >> n
+                    self.assertEqual((err["expected"], err["actual"]), (expected(count ^ 1), expected(count)))
+        for bad in ("48c1e040", "48c1e0ff", "48c1d003", "4cc1e003", "48d1e0", "48d3e0", "48c1"):
+            self.verify(document(row(code="4889f8"+bad+"c3")), "invalid_leaf")
+
+    def test_leaf_and_local_work(self):
+        # MOV chains grow code without increasing expression-node counts.
+        for size in (65536, 65539, 131071, 131072, 131073):
+            # Mix 3-byte moves with one immediate-shift when required by alignment.
+            rotations = (size - 1) % 3
+            moves = (size - 1 - 4*rotations) // 3
+            code = "4889f8"*moves + "48c1e000"*rotations + "c3"
+            self.assertEqual(len(code)//2, size)
+            item = row(axes=[(0, 1)], code=code, grid=None)
+            self.pinned(document(item, size=140000))
+        claim = document(row(axes=[(0, 65536)], grid=None))
+        self.verify(claim, "spec_budget", work=2)
+        self.verify(claim, work=3)
+        self.verify(claim, work=HI//65536)
+        claim["exports"][0]["spec"]["cases"] = 1
+        self.verify(claim, "evidence_mismatch")
+        huge = row(axes=[(LO, HI)]*6, grid=None)
+        huge["spec"]["cases"] = HI
+        err = self.verify(document(huge), "spec_budget", work=HI//65536)
+        self.assertEqual(err["actual"], 1 << 384)
 
     def test_incomplete_arithmetic(self):
         raw = "48c7c6000000004839fe480f4cf74889f0c3"
@@ -426,28 +504,55 @@ class Scalar(unittest.TestCase):
             item = row(axes=axes, grid=None)
             actual = item["spec"]["cases"]
             item["spec"]["cases"] = 1
-            err = self.verify(document(item), "spec_budget")
+            err = self.verify(document(item), "spec_budget", work=2)
             self.assertEqual((err["actual"], err["limit"]), (actual, 65536))
 
     def test_module_and_node_budgets(self):
         rows = [row("x" + str(i), offset=64 + 16*i) for i in range(256)]
         self.verify(document(*rows))
         self.pinned(document(*rows, size=65536))
-        self.verify(document(*rows, row("extra", offset=5000)), "spec_budget")
+        self.verify(document(*rows, row("extra", offset=5000)))
         self.verify(document(row(), row()), "invalid_artifact")
         self.verify(document(row(), row("overlap", offset=67)), "invalid_artifact")
         full = row("last", [(0, 65535)], grid=None, offset=5000)
-        self.verify(document(*rows[:254], full))
-        err = self.verify(document(*rows[:255], full), "spec_budget")
-        self.assertEqual((err["actual"], err["limit"]), (257, 256))
-        for count, reason in [(253, None), (254, "spec_budget")]:
+        self.verify(document(*rows[:255], full))
+        self.verify(document(full), work=2)
+        err = self.verify(document(rows[0], full), "spec_budget", work=2)
+        self.assertEqual((err["actual"], err["limit"]), (65536, 65534))
+        for count in (254, 4093, 4094, 5000):
             code = "4889f8" + "4801f8"*count + "c3"
-            self.verify(document(row(axes=[(0, 0)], code=code, grid=None)), reason)
+            self.verify(document(row(axes=[(0, 0)], code=code, grid=None), size=16384))
+        self.verify(document(row(axes=[(0, 100)], code=code, grid=None), size=16384),
+                    "spec_budget", work=1)
+
+    def test_resource_policy(self):
+        # Exercise the same full arithmetic proof with different local policies.
+        caps = json.loads(launch([CHECKER, "capabilities", "--json"], NATIVE).stdout)
+        count = caps["workUnits"] + 1
+        rows = [row("z"+str(i),offset=64+16*i) for i in range(count)]
+        many = document(*rows, size=64+count*16)
+        self.verify(many)
+        self.verify(many, work=1)
+        rows[-1] = row("invalid", axes=[(7,7)], result="0", grid=None, terms=[(0,)], offset=64+16*count-16)
+        self.verify(document(*rows,size=64+count*16), "spec_mismatch", work=count)
+        limit = caps["readLimits"]["reportBytes"]
+        raw = encoded(document(row())).ljust(limit+1)
+        self.verify(raw,"spec_budget")
+        self.verify(raw,max_bytes=len(raw))
+        self.verify(raw,"spec_budget",max_bytes=len(raw)-1)
+        self.verify(b" "*len(raw), "invalid_json", max_bytes=len(raw))
+        obj = caps["readLimits"]["objectBytes"]+1
+        self.verify(document(row(),size=obj),"spec_budget")
+        self.verify(document(row(),size=obj),max_bytes=obj)
 
     def test_command_syntax(self):
         with TemporaryDirectory() as folder:
             for args in [[], ["--bad"], ["proof", "--object"], ["proof", "--manifest", "m"],
-                         ["proof", "--object", "a", "--object", "b"]]:
+                         ["proof", "--object", "a", "--object", "b"],
+                         ["proof", "--work", "1", "--work", "2"],
+                         ["proof", "--max-bytes", "1", "--max-bytes", "2"],
+                         *[["proof", "--max-bytes", n] for n in ("0","-1","", "3.5",str(HI+1))],
+                         *[["proof", "--work", n] for n in ("0", "-1", "12x", str(1 << 47))]]:
                 p = launch([CHECKER, *args], folder)
                 self.assertEqual(p.returncode, 2)
                 self.assertEqual(json.loads(p.stdout)["reason"], "usage")
@@ -505,7 +610,7 @@ class Scalar(unittest.TestCase):
             for spec, token, expected in [
                 ("range0:0 65535 result:min(x0,65534)", b"return",
                  dict(reason="spec_mismatch", inputs=[65535], expected=65534, actual=65535)),
-                ("range0:0 65536 result:x0", b"spec",
+                ("range0:0 65536 work:2 proof:exhaustive result:x0", b"spec",
                  dict(reason="spec_budget", actual=65537, limit=65536)),
             ]:
                 source = (f"// 결 산술\n@spec {{ {spec} }}\nfn cap(n:i64)->i64 {{ return n; }}\n"

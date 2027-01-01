@@ -3,6 +3,10 @@
 const KG_NAMES = 1;
 const KG_ROW = 2;
 const KG_BASE = 3;
+const KG_EXTRA = 4;
+// Live-out and failed-placement sentinels are beyond every addressable
+// IR value. Leave room for the allocator's exclusive end.
+const KG_END = 9223372036854775806;
 const KG_FIXED = 5;
 const KG_RETURN = 6;
 const KG_WIDTH = 7;
@@ -13,7 +17,7 @@ fn kg_state()->i64 {
     return region_row(Region(A_KERNEL_STATE,N_KERNEL_STATE,W_KERNEL_STATE),0);
 }
 fn kg_name(i:i64)->i64 {
-    return region_row(Region(A_KERNEL_NAMES,N_KERNEL_NAMES,W_KERNEL_NAMES),i);
+    return paged_row(Region(A_KERNEL_NAMES,N_KERNEL_NAMES,W_KERNEL_NAMES),i,K_PAGE_KG_NAMES);
 }
 fn kg_find(t:i64)->i64 {
     var i:i64 = get(kg_state()+KG_NAMES);
@@ -27,7 +31,7 @@ fn kg_find(t:i64)->i64 {
 fn kg_bind(t:i64,value:i64)->i64 {
     let s:i64 = kg_state();
     let count:i64 = get(s+KG_NAMES);
-    if count >= N_KERNEL_NAMES { return fail_at(359,t); }
+    if kg_name(count) < 0 { return fail_at(359,t); }
     if kg_find(t) != 0 { return fail_at(302,t); }
     if get(s+KG_ROW) != 0 {
         let base:i64 = get(s+KG_BASE);
@@ -38,7 +42,48 @@ fn kg_bind(t:i64,value:i64)->i64 {
     _ = put(p+1,value);
     return put(s+KG_NAMES,count+1);
 }
+// Leaf-only real operations have two word operands. Keep the explicit
+// IEEE width and order until selection. In particular, swapping inputs
+// of ADD or MUL may change the selected NaN payload.
+const KG_FADD64 = 128;
+const KG_FADD32 = 132;
+const KG_FMA64 = 136;
+const KG_FMA32 = 137;
+const KG_PAIR = 138;
+fn kg_result32(op:i64)->bool {
+    if op >= KG_MATH && op <= KG_MATH+SP_FLOG32-SP_FSIN64 { return sm_single(SP_FSIN64+op-KG_MATH); }
+    return (op >= KG_FADD32 && op < KG_FMA64) || op == KG_FMA32;
+}
+// MOVD on entry and binary32 arithmetic already clear the high bits.
+// Integer or binary64 arguments reinterpreted by f32_from_bits may not.
+fn kg_word32(v:i64)->bool {
+    let ins:IRInst = ir_node(v);
+    if ins.op == IR_ARG {
+        return get(formal(get(kg_state()+KG_BASE),ins.data)+1) == K_F32;
+    }
+    return kg_result32(ins.op);
+}
+fn kg_real_op(ir:i64)->bool { return ir >= KG_FADD64 && ir <= KG_FADD32+IR_DIV-IR_ADD; }
+fn kg_real(ins:IRInst,site:i64)->i64 {
+    let op:i64 = ins.op;
+    if op == IR_CONST { return sc_const(ins.data,site); }
+    if op == IR_BITS {
+        // MOVD zeroes the top half when a binary32 result returns to a
+        // general register. A pure bit cast has no arithmetic instruction.
+        if ins.ty == K_F32 && !kg_word32(ins.left) {
+            return sc_op(IR_AND,ins.left,sc_const(4294967295,site),site);
+        }
+        return ins.left;
+    }
+    if op == IR_NEG { return sc_op(IR_XOR,ins.left,sc_const(real_sign(ins.ty),site),site); }
+    if !f64_op(op) { return fail_at(350,site); }
+    var start:i64 = KG_FADD64;
+    if ins.ty == K_F32 { start = KG_FADD32; }
+    return sc_op(start+op-IR_ADD,ins.left,ins.right,site);
+}
 fn kg_commutes(ir:i64)->bool {
+    if ir >= KG_MATH && ir <= KG_MATH+SP_FLOG32-SP_FSIN64 { return false; }
+    if kg_real_op(ir) || ir == KG_PAIR || ir == KG_FMA64 || ir == KG_FMA32 { return false; }
     if ir < IR_VECTOR {
         return ir_extreme(ir) || ir == IR_ADD || ir == IR_MUL || ir == IR_AND || ir == IR_OR || ir == IR_XOR;
     }
@@ -53,7 +98,13 @@ fn kg_uniform(v:i64)->bool {
 // two unary forms before interning so there is no second scalar graph.
 fn ir_pure(ins:IRInst,site:i64)->i64 {
     var id:i64 = 0;
-    if ins.op == IR_NEG || ins.op == IR_INVERT {
+    if real_type(ins.ty) {
+        id = kg_real(ins,site);
+    } else if ins.op == IR_FROMBITS || ins.op == IR_FROM32 {
+        // A subsequent MOVD reads the low half only. A cast that escapes
+        // without arithmetic is masked by the corresponding IR_BITS.
+        id = ins.left;
+    } else if ins.op == IR_NEG || ins.op == IR_INVERT {
         var value:i64 = 0;
         var op:i64 = IR_SUB;
         if ins.op == IR_INVERT { value = -1; op = IR_XOR; }
@@ -71,13 +122,26 @@ fn ir_pure(ins:IRInst,site:i64)->i64 {
     _ = put(C_IR_LAST,id);
     return id;
 }
+fn kg_scalar()->bool {
+    let s:i64 = kg_state();
+    return get(s+KG_ROW) == 0 && sc_word_type(get(get(s+KG_BASE)+2));
+}
 fn kg_value(expr:IRInst,site:i64)->i64 {
     if expr.left < 0 { return expr.left; }
     if expr.right < 0 { return expr.right; }
     let op:i64 = expr.op;
     let n:i64 = get(C_IR_COUNT);
-    if n >= N_IR_INSTRUCTIONS-1 { return fail_at(359,site); }
+    if kg_scalar() {
+        if n >= sc_expansion_limit() || ir_addr(n+1) < 0 { return fail_at(359,site); }
+    } else if n >= N_IR_INSTRUCTIONS-1 { return fail_at(359,site); }
     let p:i64 = n+1;
+    if kg_scalar() && get(obj_meta(get(C_IR_FN))+SP_BITS) != 0 {
+        let origin:i64 = sc_origin(p);
+        if origin < 0 { return fail_at(359,site); }
+        _ = put(origin,0);
+        _ = put(origin+1,0);
+        _ = put(origin+2,0);
+    }
     _ = ir_record(p,expr,site,here(),site,0,p);
     _ = ir_define(p,expr.ty,0,p);
     _ = put(ir_batch(p)+IR_BATCH_LIFT,0);
@@ -88,6 +152,24 @@ fn kg_value(expr:IRInst,site:i64)->i64 {
     return p;
 }
 
+// The compiler's compactor and the final-byte replay build distinct
+// tables, each sized from its own input. A bucket is only an index.
+// Always compare the complete key before reusing a definition.
+fn kg_chain(i:i64)->i64 {
+    return paged_row(Region(0,0,2),i,K_PAGE_SC_HASH);
+}
+fn kg_table(n:i64)->i64 {
+    var i:i64 = 1;
+    while i <= n {
+        _ = put(kg_chain(i),0);
+        i = i+1;
+    }
+    return put(kg_chain(0),n);
+}
+fn kg_bucket(op:i64,a:i64,b:i64)->i64 {
+    let h:i64 = ((op*1000003+a)*1000003+b)*LINK_PRIME;
+    return kg_chain(1+((h ^ (h >>> 23)) >>> 1)%get(kg_chain(0)));
+}
 fn kg_intern(expr:IRInst,site:i64)->i64 {
     let op:i64 = expr.op;
     let a:i64 = expr.left;
@@ -95,20 +177,23 @@ fn kg_intern(expr:IRInst,site:i64)->i64 {
     let imm:i64 = expr.data;
     if a < 0 { return a; }
     if b < 0 { return b; }
-    let n:i64 = get(C_IR_COUNT);
-    var i:i64 = 0;
-    while i < n {
-        let old:i64 = i+1;
-        if get(ir_addr(old)) == op && get(ir_addr(old)+3) == imm && get(ir_addr(old)+4) == expr.ty {
-            let l:i64 = get(ir_addr(old)+1);
-            let r:i64 = get(ir_addr(old)+2);
-            if l == a && r == b { return old; }
-            if l == b && r == a && kg_commutes(op) { return old; }
+    var head:i64 = kg_bucket(op+imm,a,b);
+    if a > b && kg_commutes(op) { head = kg_bucket(op+imm,b,a); }
+    var old:i64 = get(head);
+    while old != 0 {
+        let q:IRInst = ir_node(old);
+        if q.op == op && q.data == imm && q.ty == expr.ty {
+            if q.left == a && q.right == b { return old; }
+            if q.left == b && q.right == a && kg_commutes(op) { return old; }
         }
-        i = i+1;
+        old = get(kg_chain(old)+1);
     }
-    if n >= K_REGION_VALUES { return fail_at(359,site); }
-    return kg_value(expr,site);
+    if get(C_IR_COUNT) >= K_REGION_VALUES && !kg_scalar() { return fail_at(359,site); }
+    let id:i64 = kg_value(expr,site);
+    if id < 0 { return id; }
+    _ = put(kg_chain(id)+1,get(head));
+    _ = put(head,id);
+    return id;
 }
 
 // Preserve source occurrences until reachability is known. A dead let
@@ -116,6 +201,7 @@ fn kg_intern(expr:IRInst,site:i64)->i64 {
 // Operand IDs precede their users, so the compact graph fits in place.
 fn kg_compact(root:i64)->i64 {
     if root < 1 { return root; }
+    _ = kg_table(get(C_IR_COUNT));
     let n:i64 = get(C_IR_COUNT);
     var i:i64 = 0;
     while i < n {
@@ -147,7 +233,14 @@ fn kg_compact(root:i64)->i64 {
                 let bits:i64 = ir_evaluate(q.op,ir_node(a).data,ir_node(b).data);
                 id = kg_intern(IRInst(IR_CONST,0,0,bits,q.ty),site);
             } else {
-                id = kg_intern(IRInst(q.op,a,b,q.data,q.ty),site);
+                // A checked shift count is part of the operation itself.
+                // No register or dynamic CL operand is needed.
+                if lane_shift(q.op) {
+                    let count:IRInst = ir_node(b);
+                    if count.op != IR_CONST || count.data < 0 || count.data >= 64 { return fail_at(350,site); }
+                    if count.data == 0 { id = a; }
+                    else { id = kg_intern(IRInst(q.op,a,0,count.data,q.ty),site); }
+                } else { id = kg_intern(IRInst(q.op,a,b,q.data,q.ty),site); }
             }
             if id < 0 { return id; }
             if fact.known != 0 { _ = ir_fact(id,fact.value); }
@@ -163,6 +256,7 @@ fn kg_begin(base:i64,row:i64)->i64 {
     var x:i64 = put(C_IR_COUNT,0);
     x = put(s+KG_NAMES,0);
     x = put(s+KG_FIXED,0);
+    x = put(s+KG_EXTRA,0);
     x = put(s+KG_ROW,row);
     x = put(s+KG_BASE,base);
     x = alloc_clear(ka_file());
@@ -173,11 +267,15 @@ fn kg_begin(base:i64,row:i64)->i64 {
     while i < get(base+1) {
         let token:i64 = get(formal(base,i));
         var ty:i64 = IR_V128;
-        if get(base+2) == 1 { ty = IR_I64; }
+        if sc_word_type(get(base+2)) { ty = IR_I64; }
         let v:i64 = kg_value(IRInst(IR_ARG,0,0,i,ty),token);
         if v < 0 { return v; }
-        x = kg_bind(token,v);
-        if x < 0 { return x; }
+        // Scalar expressions refer to these arguments through ir_local.
+        // Their names were already checked by section_parameters.
+        if get(obj_meta(get(C_ACTIVE_FN))+SP_STYLE) != SP_RESULT {
+            x = kg_bind(token,v);
+            if x < 0 { return x; }
+        }
         i = i+1;
     }
     return 0;
@@ -296,8 +394,15 @@ fn kg_before(a:i64,b:i64,inputs:bool)->bool {
     if left != 0 { return left < 0; }
     return kg_rank(get(ir_addr(a)+2)) < kg_rank(get(ir_addr(b)+2));
 }
+// Dense structural ranking and per-node reversal trials take quadratic
+// work. For large leaves break ties in post-compaction definition order
+// and still try both whole traversals, preserving the pressure weights.
+fn kg_detailed(n:i64)->bool {
+    return !kg_scalar() || n == 0 || n <= sc_expansion_limit()/n;
+}
 fn kg_mark(root:i64,inputs:bool)->i64 {
     let n:i64 = get(C_IR_COUNT);
+    let detailed:bool = kg_detailed(n);
     var i:i64 = 0;
     while i < n {
         let node:i64 = i+1;
@@ -315,19 +420,23 @@ fn kg_mark(root:i64,inputs:bool)->i64 {
             }
         }
         _ = put(ir_value(node)+IR_VALUE_WEIGHT,demand);
-        var rank:i64 = 1;
-        var j:i64 = 0;
-        while j < i {
-            if kg_before((j+1),node,inputs) { rank = rank+1; }
-            j = j+1;
+        if !detailed {
+            _ = ir_assign(node,node);
+        } else {
+            var rank:i64 = 1;
+            var j:i64 = 0;
+            while j < i {
+                if kg_before((j+1),node,inputs) { rank = rank+1; }
+                j = j+1;
+            }
+            j = 0;
+            while j < i {
+                let prev:i64 = j+1;
+                if kg_rank(prev) >= rank { _ = ir_assign(prev,kg_rank(prev)+1); }
+                j = j+1;
+            }
+            _ = ir_assign(node,rank);
         }
-        j = 0;
-        while j < i {
-            let prev:i64 = j+1;
-            if kg_rank(prev) >= rank { _ = ir_assign(prev,kg_rank(prev)+1); }
-            j = j+1;
-        }
-        _ = ir_assign(node,rank);
         i = i+1;
     }
     return kg_reorder(root,0);
@@ -340,7 +449,7 @@ fn kg_edge(child:i64,time:i64,variant:bool)->i64 {
     if child == 0 { return 0; }
     _ = ir_use(child,time);
     let end:i64 = ir_value(child)+IR_VALUE_LAST;
-    if variant && kg_uniform(child) { return put(end,N_IR_INSTRUCTIONS); }
+    if variant && kg_uniform(child) { return put(end,KG_END); }
     if get(end) < time { return put(end,time); }
     return 0;
 }
@@ -375,9 +484,16 @@ fn kg_reorder(root:i64,reverse:i64)->i64 {
             _ = put(ir_value(p)+IR_VALUE_BORN,time);
             _ = kg_edge(q.left,time,!kg_uniform(p));
             _ = kg_edge(q.right,time,!kg_uniform(p));
+            // A pair has no location of its own. Its two inputs remain
+            // live up to each consuming FMA, even for a shared pair.
+            if q.op == KG_FMA64 || q.op == KG_FMA32 {
+                let pair:IRInst = ir_node(q.right);
+                _ = kg_edge(pair.left,time,true);
+                _ = kg_edge(pair.right,time,true);
+            }
             p = parent;
         }
     }
-    _ = kg_edge(root,N_IR_INSTRUCTIONS,false);
+    _ = kg_edge(root,KG_END,false);
     return put(kg_state()+KG_LENGTH,time);
 }

@@ -46,7 +46,11 @@ fn query_function(id:i64)->i64 {
     _ = query_text(C_QUERY_ID,meta.identity - 1,5);
     _ = query_text(C_QUERY_INTENT,meta.intent - 1,9);
     _ = put(C_QUERY_BODY_START,local_offset(pos(fn_info.body)));
-    _ = put(C_QUERY_RESULT,source_result(base));
+    var result:i64 = source_result(base);
+    if abi_kind(id) == ABI_IMPORT || abi_kind(id) == ABI_CALLBACK {
+        result = abi_query_type(result,get(abi_row(id)+ABI_WIDTH));
+    }
+    _ = put(C_QUERY_RESULT,result);
     _ = put(C_QUERY_UNSAFE,abi_kind(id));
     _ = put(C_QUERY_ARITY,fn_info.arity);
     _ = put(C_QUERY_EDGE,get(base + 16));
@@ -95,10 +99,10 @@ fn query_function(id:i64)->i64 {
     _ = put(C_QUERY_TAIL,get(tail_info(id)+1));
     let metrics:i64 = ir_metrics(id);
     let peak:i64 = get(metrics+IR_VALIDATION_PEAK);
-    _ = put(C_QUERY_FRAME_LIMIT,K_FRAME_WORDS);
+    _ = put(C_QUERY_FRAME_LIMIT,frame_reach());
     _ = put(C_QUERY_PEAK,peak);
     _ = put(C_QUERY_STAGING,get(metrics+IR_ARGUMENT_STAGING));
-    _ = put(C_QUERY_REMAINING,K_FRAME_WORDS-peak);
+    _ = put(C_QUERY_REMAINING,frame_reach()-peak);
     var col:i64 = 0;
     while col < 8 {
         _ = put(C_QUERY_IR_COUNT+col,get(metrics+col));
@@ -176,7 +180,7 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
             return 0;
         }
         if mode != 4 || item >= get(layout + 1) { return -1; }
-        let field:i64 = layout + 8 + item * 3;
+        let field:i64 = record_field(layout,item);
         _ = query_text(C_QUERY_ITEM_NAME,get(field),0);
         _ = put(C_QUERY_ITEM_TYPE,get(field + 1));
         _ = put(C_QUERY_OFFSET,get(field + 2) * scale);
@@ -189,16 +193,20 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
         if item >= get(base + 1) { return -1; }
         let pair:i64 = formal(base,item);
         _ = query_text(C_QUERY_ITEM_NAME,get(pair),0);
-        _ = put(C_QUERY_ITEM_TYPE,source_parameter(base,pair));
+        var declared:i64 = source_parameter(base,pair);
+        if abi_kind(id) == ABI_IMPORT || abi_kind(id) == ABI_CALLBACK {
+            declared = abi_query_type(declared,abi_width_at(get(pair)+2));
+        }
+        _ = put(C_QUERY_ITEM_TYPE,declared);
         if get(base+2) == K_BYTE_STATUS && item == 0 { _ = put(C_QUERY_ITEM_TYPE,-4); }
         return 0;
     }
     if mode != 2 || item <= 0 || item >= get(C_END_TOKEN) || tk(item) != 1 { return -1; }
     let link:i64 = get(auxiliary(item)) - 1;
-    if link < 0 || link % N_FUNCTIONS >= get(C_FUNCTION_COUNT) { return -1; }
-    _ = put(C_QUERY_EDGE,link / N_FUNCTIONS);
-    if link % N_FUNCTIONS < get(C_QUERY_FIRST) { return -1; }
-    _ = put(C_QUERY_TARGET,link % N_FUNCTIONS-get(C_QUERY_FIRST));
+    if link < 0 || link >= get(C_FUNCTION_COUNT) { return -1; }
+    _ = put(C_QUERY_EDGE,get(call_link(item)));
+    if link < get(C_QUERY_FIRST) { return -1; }
+    _ = put(C_QUERY_TARGET,link-get(C_QUERY_FIRST));
     _ = put(C_QUERY_CALL_START,local_offset(pos(item)));
     _ = put(C_QUERY_CALL_END,local_offset(token_end(item)));
     return 0;
@@ -259,14 +267,14 @@ fn reverse_calls(root:i64)->i64 {
     while id < count {
         var call_site:i64 = get(signature(id) + 16);
         while call_site != 0 {
-            let link:i64 = get(auxiliary(call_site)) - 1;
-            let dest:i64 = link % N_FUNCTIONS;
+            let dest:i64 = get(auxiliary(call_site)) - 1;
             if dest < 0 || dest >= count || tk(call_site + 1) != 40 { return -1; }
             let incoming:i64 = reverse_entry(dest);
-            _ = put(auxiliary(call_site + 1),get(incoming) * N_FUNCTIONS + id + 1);
+            _ = put(call_link(call_site + 1),get(incoming));
+            _ = put(auxiliary(call_site + 1),id+1);
             _ = put(incoming,call_site);
             if id == root { _ = put(incoming + 1, 1); }
-            call_site = link / N_FUNCTIONS;
+            call_site = get(call_link(call_site));
         }
         id = id + 1;
     }
@@ -285,8 +293,7 @@ fn query_graph(root:i64)->i64 {
         first = first + 1;
         var edge:i64 = get(reverse_entry(active));
         while edge != 0 {
-            let reverse:i64 = get(auxiliary(edge + 1)) - 1;
-            let caller:i64 = reverse % N_FUNCTIONS;
+            let caller:i64 = get(auxiliary(edge + 1)) - 1;
             let tag:i64 = reverse_entry(caller) + 2;
             if get(tag) == 0 {
                 if last >= count { return -1; }
@@ -295,7 +302,7 @@ fn query_graph(root:i64)->i64 {
                 _ = put(tag,2);
             }
             if active == root { _ = put(tag,1); }
-            edge = reverse / N_FUNCTIONS;
+            edge = get(call_link(edge+1));
         }
     }
     return 0;

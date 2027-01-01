@@ -72,7 +72,8 @@ check(slots and min(slots)>=32 and max(slots)+8<=stat and stat+144<=frame,
 check(int(re.search(r'  ld32 rax rsp (\d+)',adapter[call.end():])[1])==stat+24,
       'Linux struct stat mode')
 state,ranges=validate()
-for old in ('lea r8 r14 8520136','st rax r14 8520224','cmpi r13 524288','lea rcx r13 88375296',
+for old in (f'cmpi rcx {state.N_UNITS}',f'imm r11 {state.K_PAGE_UNITS<<37}',
+            'lea r8 r14 8520136','st rax r14 8520224','cmpi r13 524288','lea rcx r13 88375296',
             'imm rcx 1924144824320','ld rbx r14 8520152'):
     try: host_buffers(state,adapter.replace(old,old+'0'))
     except ValueError: check(True)
@@ -94,7 +95,7 @@ for k,v in [('N_FUNCTIONS',2048),('N_UNITS',128),('A_IR_SPILLS',state.A_LINE_OVE
             ('A_OWNER_TYPES',LAST-1),('A_IR_BLOCKS',EXTRA_FIRST-1),
             ('K_REGION_VALUES',511),('K_REGION_VALUES',2048),('W_IR_SPANS',3),('N_IR_XMM',7),('K_LEAF_XMM',7),
             ('W_KERNEL_NAMES',1),('W_KERNEL_STATE',9),
-            ('N_SPEC_TEMP',64),('N_SPEC_OUTPUTS',39),('N_SPEC_NODES',4095),('N_DECODED',32767),('W_DECODED',6),('W_BUFFER_OPS',6),('N_TOKENS',0),('W_MACHINE_RANGES',1000000),
+            ('N_SPEC_TEMP',64),('N_SPEC_OUTPUTS',39),('N_SPEC_NODES',0),('N_DECODED',32767),('W_DECODED',6),('W_BUFFER_OPS',6),('N_TOKENS',0),('W_MACHINE_RANGES',1000000),
             ('W_STRUCTS',55),('W_FUNCTIONS',23),('W_FORMALS',1),('N_FORMALS',524287),('N_LOCAL_BINDINGS',4511),('W_METADATA',2),('W_REVERSE_EDGES',3),
             ('N_LIFETIME_FNS',2047),('N_MODULES',128),('N_LOCAL_ARRAYS',31),
             ('W_TOKEN_OVERFLOW',2),('N_IR_LOOPS',511),('N_IR_SPANS',4095),('W_IR_BLOCKS',15),

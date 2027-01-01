@@ -25,31 +25,94 @@ fn coff_entry(id:i64)->i64 { return get(obj_meta(id)+OBJ_ADAPTER); }
 fn coff_length(id:i64)->i64 {
     return get(obj_meta(id)+OBJ_ADAPTER_END)-coff_entry(id);
 }
+// Preserve the old compact entry and unwind spelling for legacy leaves.
+// A wider leaf can use the full System V vector register file, so its
+// entry saves every Microsoft nonvolatile vector register above the
+// outgoing argument area. Both pushes precede stack allocation.
+const COFF_FIRST_SAVED = 6;
+const COFF_VECTOR_COUNT = 16;
+fn coff_wide(base:i64)->bool { return get(base+1) > SYSV_I64_ARGS; }
+fn coff_frame(base:i64)->i64 {
+    if !coff_wide(base) { return 72; }
+    return sc_call_area(base)+16*(COFF_VECTOR_COUNT-COFF_FIRST_SAVED)+8;
+}
+fn coff_wide_prolog(frame:i64)->i64 {
+    // Two pushes, stack probes, SUB rsp,imm32, disp32 MOVDQU saves.
+    return 2+sc_probe_bytes(frame)+7+9*(COFF_VECTOR_COUNT-COFF_FIRST_SAVED)+(COFF_VECTOR_COUNT-8);
+}
+fn coff_vector(base:i64,frame:i64,reg:i64,op:i64)->i64 {
+    if !coff_wide(base) { return x64_displaced(op,reg,4,(reg-4)*16,1); }
+    return x64_displaced(op,reg,4,frame-8-16*(COFF_VECTOR_COUNT-reg),2);
+}
 fn coff_adapter(id:i64)->i64 {
     let base:i64 = signature(id);
     let arity:i64 = get(base+1);
     let start:i64 = obj_pad(16,0x90);
-    if start < 0 || arity < 1 || arity > 4 { return obj_abort(); }
+    if start < 0 || arity < 1 { return obj_abort(); }
+    let frame:i64 = coff_frame(base);
+    var last:i64 = 8;
+    var prolog:i64 = COFF_PROLOG;
+    if coff_wide(base) {
+        if get(obj_meta(id)+SP_STYLE) != SP_RESULT { return obj_abort(); }
+        last = COFF_VECTOR_COUNT;
+        prolog = coff_wide_prolog(frame);
+        // UNWIND_INFO stores byte offsets and scaled 16-bit stack slots.
+        if prolog > 255 || x64_stack_end(frame+24,arity) < 0 { return obj_abort(); }
+    }
     _ = put(obj_meta(id)+OBJ_ADAPTER,start);
-    // Protect the four nonvolatile registers the leaf may change.
-    // Reserve 32 home bytes, 32 bytes for XMM6/7 and eight for alignment.
     _ = x64_byte(0x57);
     _ = x64_byte(0x56);
-    _ = x64_alu(5,4,72);
-    _ = x64_displaced(X64_ST_128,6,4,32,1);
-    _ = x64_displaced(X64_ST_128,7,4,48,1);
-    if obj_at() != start+COFF_PROLOG { return obj_abort(); }
+    _ = sc_stack_probes(frame);
+    _ = x64_alu(5,4,frame);
+    var reg_save:i64 = COFF_FIRST_SAVED;
+    while reg_save < last {
+        _ = coff_vector(base,frame,reg_save,X64_ST_128);
+        reg_save = reg_save+1;
+    }
+    if obj_at() != start+prolog { return obj_abort(); }
     var i:i64 = 0;
-    // module_kernel admits matching register types or a byte pointer/count pair.
-    while i < arity {
+    // Windows uses one positional sequence. Pack floating and integer
+    // arguments separately for the System V leaf. Forward copies are safe
+    // because the destination rank never exceeds the source slot.
+    var xmm:i64 = 0;
+    while i < arity && i < WIN64_ARG_REGISTERS {
         let ty:i64 = get(formal(base,i)+1);
         let reg:i64 = word_arg(i);
         if ty == OBJ_VEC || ty == OBJ_PACKED_VEC {
             // The standard Windows ABI passes each __m128i by address.
             _ = x64_displaced(X64_LD_128,i,reg,0,0);
+        } else if real_type(ty) {
+            if xmm != i { _ = x64_ext(real_prefix(ty),0,16,192+8*xmm+i); }
+            xmm = xmm+1;
         } else {
             if ty != OBJ_REG && ty != K_MUT_BYTES && ty != K_BYTE_COUNT { return obj_abort(); }
-            _ = x64_rr(137,sysv_arg(i),reg);
+            _ = x64_rr(137,sysv_arg(i-xmm),reg);
+        }
+        i = i+1;
+    }
+    // The Windows caller puts the remaining values after its four home
+    // slots. Account for our two pushes, frame and return address.
+    var words:i64 = i-xmm;
+    var stack:i64 = 0;
+    while i < arity {
+        let ty:i64 = get(formal(base,i)+1);
+        if get(obj_meta(id)+SP_STYLE) != SP_RESULT || !sc_word_type(ty) { return obj_abort(); }
+        let offset:i64 = 16+frame+8+8*i;
+        if real_type(ty) && xmm < SYSV_REAL_ARGS {
+            // MOVSS / MOVSD from [rsp+disp32] reads only the argument.
+            _ = x64_ext(real_prefix(ty),0,16,132+8*xmm);
+            _ = x64_byte(36);
+            _ = obj_word(offset);
+            xmm = xmm+1;
+        } else if ty == IR_I64 && words < SYSV_I64_ARGS {
+            _ = x64_displaced(KEY_ld,sysv_arg(words),4,offset,2);
+            words = words+1;
+        } else {
+            // All stack slots are eight bytes even for binary32. The
+            // checked leaf reads only its declared operand width.
+            _ = x64_displaced(KEY_ld,0,4,offset,2);
+            _ = x64_displaced(KEY_st,0,4,stack,2);
+            stack = stack+8;
         }
         i = i+1;
     }
@@ -57,16 +120,18 @@ fn coff_adapter(id:i64)->i64 {
     let delta:i64 = code_range(id).leaf-obj_at()-4;
     if !x64_wide(delta) { return obj_abort(); }
     _ = obj_word(delta);
-    _ = x64_displaced(X64_LD_128,7,4,48,1);
-    _ = x64_displaced(X64_LD_128,6,4,32,1);
-    _ = x64_alu(0,4,72);
+    while reg_save > COFF_FIRST_SAVED {
+        reg_save = reg_save-1;
+        _ = coff_vector(base,frame,reg_save,X64_LD_128);
+    }
+    _ = x64_alu(0,4,frame);
     _ = x64_byte(0x5e);
     _ = x64_byte(0x5f);
     if x64_byte(0xc3) < 0 { return -1; }
     return put(obj_meta(id)+OBJ_ADAPTER_END,obj_at());
 }
 
-// One version-1 UNWIND_INFO describes every prologue. The unwind
+// A shared UNWIND_INFO describes the compact entries. The unwind
 // operations follow decreasing code offsets. XMM offsets use 16-byte units.
 fn coff_unwind()->i64 {
     let at:i64 = obj_pad(4,0);
@@ -81,10 +146,103 @@ fn coff_unwind()->i64 {
     _ = x64_le(0,2);
     return at;
 }
-fn coff_functions(n:i64)->i64 {
+// Each wide signature gets a record with its own allocation size.
+// SAVE_XMM128 records use offsets from the post-prologue stack pointer.
+// For allocations larger than the scaled UWOP_ALLOC_LARGE form,
+// encode unscaled allocation and SAVE_XMM128_FAR offsets together.
+fn coff_unwind_slots(frame:i64)->i64 {
+    let vectors:i64 = COFF_VECTOR_COUNT-COFF_FIRST_SAVED;
+    if frame/8 > 65535 { return 3*vectors+5; }
+    return 2*vectors+4;
+}
+fn coff_wide_unwind(base:i64)->i64 {
+    let frame:i64 = coff_frame(base);
+    var end:i64 = coff_wide_prolog(frame);
+    _ = obj_b(1);
+    _ = obj_b(end);
+    let far:bool = frame/8 > 65535;
+    _ = x64_le(coff_unwind_slots(frame),2);
+    var r:i64 = COFF_VECTOR_COUNT;
+    while r > COFF_FIRST_SAVED {
+        r = r-1;
+        _ = obj_b(end);
+        let offset:i64 = frame-8-16*(COFF_VECTOR_COUNT-r);
+        if far {
+            _ = obj_b(16*r+9);
+            _ = obj_word(offset);
+        } else {
+            _ = obj_b(16*r+8);
+            _ = x64_le(offset/16,2);
+        }
+        end = end-9;
+        if r >= 8 { end = end-1; }
+    }
+    _ = obj_b(end);
+    if far {
+        _ = obj_b(17);
+        _ = obj_word(frame);
+    } else {
+        _ = obj_b(1);
+        _ = x64_le(frame/8,2);
+    }
+    _ = x64_le(0x6002,2);
+    _ = x64_le(0x7001,2);
+    return obj_pad(4,0);
+}
+// A stack-using arithmetic body needs a separate RUNTIME_FUNCTION.
+// Emit these before all adapters, in increasing code order. If the page
+// probes exceed the byte-sized prologue field, start the covered range
+// at SUB. All preceding instructions preserve RSP and nonvolatile state.
+fn coff_body_frame(id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    if get(row+SP_STYLE) != SP_RESULT { return 0; }
+    return get(row+OBJ_SC_FRAME);
+}
+fn coff_body_unwind(id:i64,bytes:i64)->i64 {
+    var end:i64 = get(obj_meta(id)+OBJ_SC_PROLOG);
+    if end < 7 { return obj_abort(); }
+    if end > 255 { end = 7; }
+    _ = obj_b(1);
+    _ = obj_b(end);
+    if bytes <= 128 {
+        _ = x64_le(1,2);
+        _ = obj_b(end);
+        _ = obj_b(((bytes/8-1) << 4) | 2);
+        return x64_le(0,2);
+    }
+    if bytes/8 > 65535 {
+        _ = x64_le(3,2);
+        _ = obj_b(end);
+        _ = obj_b(17);
+        _ = obj_word(bytes);
+        return x64_le(0,2);
+    }
+    _ = x64_le(2,2);
+    _ = obj_b(end);
+    _ = obj_b(1);
+    return x64_le(bytes/8,2);
+}
+fn coff_functions(n:i64,bodies:i64)->i64 {
+    var record:i64 = COFF_UNWIND;
     let at:i64 = obj_at();
-    if !arena_fits(at,n,12,4294967295) { return obj_abort(); }
+    if !arena_fits(at,n+bodies,12,4294967295) { return obj_abort(); }
     var i:i64 = 0;
+    while i < n && bodies > 0 {
+        let id:i64 = export_id(i);
+        if coff_body_frame(id) != 0 {
+            let code:CodeRange = code_range(id);
+            let p:i64 = get(obj_meta(id)+OBJ_SC_PROLOG);
+            var first:i64 = code.leaf-COFF_TEXT;
+            if p > 255 { first = first+p-7; }
+            _ = obj_word(first);
+            _ = obj_word(code.limit-COFF_TEXT);
+            _ = obj_word(record);
+            record = record+8;
+            if coff_body_frame(id)/8 > 65535 { record = record+4; }
+        }
+        i = i+1;
+    }
+    i = 0;
     while i < n {
         let id:i64 = export_id(i);
         let offset:i64 = coff_entry(id)-COFF_TEXT;
@@ -92,7 +250,10 @@ fn coff_functions(n:i64)->i64 {
         if offset < 0 || limit <= offset { return obj_abort(); }
         _ = obj_word(offset);
         _ = obj_word(limit);
-        _ = obj_word(0);
+        if coff_wide(signature(id)) {
+            _ = obj_word(record);
+            record = record+4+4*((coff_unwind_slots(coff_frame(signature(id)))+1)/2);
+        } else { _ = obj_word(0); }
         i = i+1;
     }
     return at;
@@ -174,20 +335,37 @@ fn coff_layout(n:i64)->i64 {
         i = i+1;
     }
     let unwind:i64 = coff_unwind();
-    if unwind < COFF_TEXT || unwind-COFF_TEXT > K_CODE_BYTES { return obj_abort(); }
-    let functions:i64 = coff_functions(n);
-    let reloc:i64 = coff_relocations(n*3);
+    if unwind < COFF_TEXT || !link_u32(unwind-COFF_TEXT) { return obj_abort(); }
+    var bodies:i64 = 0;
+    i = 0;
+    while i < n {
+        let id:i64 = export_id(i);
+        let size:i64 = coff_body_frame(id);
+        if size > 0 {
+            if coff_body_unwind(id,size) < 0 { return -1; }
+            bodies = bodies+1;
+        }
+        i = i+1;
+    }
+    i = 0;
+    while i < n {
+        let base:i64 = signature(export_id(i));
+        if coff_wide(base) && coff_wide_unwind(base) < 0 { return -1; }
+        i = i+1;
+    }
+    let functions:i64 = coff_functions(n,bodies);
+    let reloc:i64 = coff_relocations((n+bodies)*3);
     let symbols:i64 = coff_symbols(n);
     if obj_at() < 0 || symbols < 0 { return -1; }
     _ = obj_put(0,0x38664);
     _ = obj_put32(8,symbols);
     _ = obj_put32(12,n+2);
     _ = coff_section(1,COFF_TEXT,unwind-COFF_TEXT,0x60500020);
-    _ = coff_section(2,unwind,COFF_UNWIND,COFF_READ);
-    var count:i64 = n*3;
+    _ = coff_section(2,unwind,functions-unwind,COFF_READ);
+    var count:i64 = (n+bodies)*3;
     var flags:i64 = COFF_READ;
     if count >= 65535 { flags = flags | COFF_OVERFLOW; count = 65535; }
-    _ = coff_section(3,functions,n*12,flags);
+    _ = coff_section(3,functions,(n+bodies)*12,flags);
     _ = obj_put32(124,reloc);
     _ = obj_put(132,count);
     return symbols;

@@ -17,7 +17,7 @@ fn current_limits()->LeafLimits {
         get(C_ALLOW_HEAP) != 0,get(C_ALLOW_CALLS) != 0,get(C_ALLOW_SPILL) != 0,get(C_CONTRACT_SIMD) != 0);
 }
 fn kernel_metrics(id:i64)->i64 {
-    return region_row(Region(A_KERNEL_METRICS,N_KERNEL_METRICS,W_KERNEL_METRICS),id);
+    return paged_row(Region(A_KERNEL_METRICS,N_KERNEL_METRICS,W_KERNEL_METRICS),id,K_PAGE_MODULE_KERNEL_METRICS);
 }
 fn save_proof(id:i64, fact:LeafProof, fields:i64)->i64 {
     let m:i64 = kernel_metrics(id);
@@ -78,6 +78,86 @@ fn leaf_u32(id:i64,at:i64,count:i64,v:Decoded,eax:bool,carry:bool)->U32State {
     return U32State(false,false,leaf_reject(id,at,count));
 }
 
+fn md_literal32(ref:i64)->bool {
+    if ref < 65536 { return ref >= 0; }
+    return get(ref+1) == SC_LITERAL && sv_get(ref) >= 0 && sv_get(ref) <= X64_U32_MAX;
+}
+// The last MOVD returns only 32 bits. Replaying the full word remains
+// sound only if the decoded producer already cleared its high half.
+fn md_canonical32(id:i64,ref:i64)->bool {
+    if md_literal32(ref) { return true; }
+    let op:i64 = get(ref+1);
+    if op == 0 {
+        let axis:i64 = (ref-sv_node(0))/W_SPEC_NODES;
+        let base:i64 = signature(id);
+        return axis >= 0 && axis < get(base+1) && get(formal(base,axis)+1) == K_F32;
+    }
+    if op == MD_WIDE+MD_FMA32 || (op >= MD_WIDE+MD_FADD32 && op <= MD_WIDE+MD_FDIV32) { return true; }
+    return op == MD_WIDE+MD_AND && (md_literal32(get(ref+2)) || md_literal32(get(ref+3)));
+}
+
+// Decode incoming slots from the declared signature alone. Zero is the
+// return address, never an argument. Keep integer and SSE banks separate.
+// Row zero records the sizes. Remaining rows hold 1-based source IDs.
+fn md_inbox(i:i64)->i64 {
+    return paged_row(Region(0,0,2),i,K_PAGE_SC_ABI);
+}
+fn md_incoming(base:i64,n:i64)->i64 {
+    var integer:i64 = 0;
+    var real:i64 = 0;
+    var extra:i64 = 0;
+    var i:i64 = 0;
+    while i < n {
+        _ = put(sv_node(i)+1,0);
+        let ty:i64 = get(formal(base,i)+1);
+        if ty == IR_I64 && integer < SYSV_I64_ARGS {
+            _ = put(sc_slot(sysv_arg(integer)),sv_node(i));
+            integer = integer+1;
+        } else if real_type(ty) && real < SYSV_REAL_ARGS {
+            real = real+1;
+            _ = put(md_inbox(real)+1,i+1);
+        } else {
+            extra = extra+1;
+            _ = put(md_inbox(extra),i+1);
+        }
+        i = i+1;
+    }
+    _ = put(md_inbox(0),extra);
+    return put(md_inbox(0)+1,real);
+}
+fn md_import(base:i64,v:Decoded)->bool {
+    if get(base+1) <= SYSV_I64_ARGS || !sc_reg_allowed(v.dst) { return false; }
+    var slot:i64 = 0;
+    if v.kind == MD_STACK_INPUT {
+        if v.src <= 0 || v.src % 8 != 0 || v.src/8 > get(md_inbox(0)) { return false; }
+        slot = get(md_inbox(v.src/8));
+    } else {
+        if v.src < 0 || v.src >= get(md_inbox(0)+1) { return false; }
+        slot = get(md_inbox(v.src+1)+1);
+    }
+    if slot < 1 || slot > get(base+1) { return false; }
+    if (get(formal(base,slot-1)+1) == K_F32) != (v.imm == 4) { return false; }
+    _ = put(sc_slot(v.dst),sv_node(slot-1));
+    _ = put(sc_slot(v.dst)+1,-1);
+    return true;
+}
+// Spill slots form a private, aligned array below the return address.
+// Decode the contiguous high-water mark from actual stores. A load may
+// only use an initialized slot of this invocation, never stale scratch.
+const K_PAGE_MD_SPILL = 165;
+fn md_spill(slot:i64)->i64 {
+    return paged_row(Region(0,0,2),slot,K_PAGE_MD_SPILL);
+}
+fn md_spill_move(v:Decoded,store:bool)->bool {
+    if !sc_reg_allowed(v.dst) || v.imm != 8 || (v.src & 7) != 0 { return false; }
+    var from:i64 = md_spill(v.src/8);
+    var into:i64 = sc_slot(v.dst);
+    if store { let r:i64 = from; from = into; into = r; }
+    if get(from) < 0 { return false; }
+    _ = put(into,get(from));
+    _ = put(into+1,get(from+1));
+    return true;
+}
 // RET is included in the byte and instruction limits. The implicit
 // return address does not consume the leaf's own stack budget.
 fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
@@ -99,46 +179,139 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
     var direct:i64 = 0;
     if scalar {
         _ = put(row+OBJ_DIRECT_OPS,0);
-        _ = sc_reset(id);
+        _ = sc_reset(id,get(C_DECODE_COUNT));
     }
     var live:i64 = (1 << info.arity)-1;
     var carry:bool = false;
     var eax:bool = false;
     var count:i64 = 0;
     var vectors:i64 = 0;
-    while count < stop {
+    var body_end:i64 = stop;
+    var stack:i64 = 0;
+    var saves:i64 = 0;
+    var high:i64 = 0;
+    if scalar {
+        if stop > 0 && bd_read(stop-1).kind == MD_FRAME_CLOSE {
+            stack = bd_read(stop-1).imm;
+            if stack <= 0 || stack > 2147483647 || stack%8 != 0 || stack/8 > stop {
+                return leaf_reject(id,bd_at(stop-1),stop-1);
+            }
+            body_end = body_end-1;
+        }
+        // The System V banks have independent cursors. Preserve the
+        // leading integer registers and admit only the prescribed MOVD
+        // or MOVQ transfers, before any arithmetic may use that bank.
+        let base:i64 = signature(id);
+        var words:i64 = 0;
+        var axis:i64 = 0;
+        while axis < info.arity {
+            if get(formal(base,axis)+1) == IR_I64 { words = words+1; }
+            axis = axis+1;
+        }
+        if real_type(info.result) {
+            var move:i64 = MD_XMM_IN64;
+            if info.result == K_F32 { move = MD_XMM_IN32; }
+            body_end = body_end-1;
+            if body_end < 0 || !md_is(body_end,move,0,0) { return leaf_reject(id,first,0); }
+            vectors = 1;
+        }
+        axis = 0;
+        if info.arity > SYSV_I64_ARGS {
+            while count < get(md_inbox(0)+1) {
+                if count >= body_end || !md_is(count,MD_KEEP_XMM,count,count) {
+                    return leaf_reject(id,bd_at(count),count);
+                }
+                count = count+1;
+                vectors = vectors+1;
+            }
+            axis = info.arity;
+        }
+        while axis < info.arity {
+            let input:i64 = get(formal(base,axis)+1);
+            if real_type(input) {
+                var transfer:i64 = MD_XMM_OUT64;
+                if input == K_F32 { transfer = MD_XMM_OUT32; }
+                if count >= body_end || !md_is(count,transfer,sysv_arg(words+count),count) {
+                    return leaf_reject(id,bd_at(count),count);
+                }
+                count = count+1;
+                vectors = vectors+1;
+            }
+            axis = axis+1;
+        }
+        if stack != 0 {
+            var page:i64 = 4096;
+            while page <= stack {
+                if count >= body_end || bd_read(count).kind != MD_FRAME_PROBE || bd_read(count).imm != page {
+                    return leaf_reject(id,bd_at(count),count);
+                }
+                page = page+4096;
+                count = count+1;
+            }
+            if count >= body_end || bd_read(count).kind != MD_FRAME_OPEN || bd_read(count).imm != stack ||
+               bd_read(count).next-first != get(row+OBJ_SC_PROLOG) {
+                return leaf_reject(id,bd_at(count),count);
+            }
+            count = count+1;
+        }
+        if stack != get(row+OBJ_SC_FRAME) { return leaf_reject(id,first,0); }
+    }
+    // The probe and frame instructions were checked above. Every body
+    // instruction passes one closed decoder arm. Charge physical counts
+    // before graph interning, including grouped operations and spills.
+    direct = count;
+    while count < body_end {
+        let begin:i64 = count;
         let at:i64 = bd_at(count);
         let v:Decoded = bd_read(count);
         let op:i64 = v.kind;
         if scalar {
-            // Consume a signed selection atomically. No path can use
-            // stale flags, different inputs or an unpaired CMOV.
-            let compare:bool = op == MD_WIDE+MD_CMP_RR;
-            if compare {
-                if count+1 >= stop { return leaf_reject(id,at,count); }
-                count = count+1;
+            if op == MD_STACK_SAVE || (op == MD_STACK_INPUT && v.src < stack) {
+                let save:bool = op == MD_STACK_SAVE;
+                if v.src >= stack || v.src > high || (!save && v.src == high) ||
+                   !md_spill_move(v,save) { return leaf_reject(id,at,count); }
+                if save {
+                    saves = saves+1;
+                    if v.src == high { high = high+8; }
+                }
+            } else if op == MD_STACK_INPUT || op == MD_REAL_INPUT {
+                var src:i64 = v.src;
+                if op == MD_STACK_INPUT {
+                    if v.src > 2147483647 { return leaf_reject(id,at,count); }
+                    src = v.src-stack;
+                }
+                if !md_import(signature(id),Decoded(op,v.dst,src,v.imm,v.next)) { return leaf_reject(id,at,count); }
+                if op == MD_REAL_INPUT { vectors = vectors+1; }
+            } else if (op == MD_XMM_IN64 && v.dst >= 3) || op == MD_XMM_OUT64 {
+                if !sc_transfer(v) { return leaf_reject(id,at,count); }
+                vectors = vectors+1;
+            } else if op == MD_XMM_IN64 || op == MD_XMM_IN32 {
+                let group:Decoded = md_real_group(count,body_end);
+                var step:i64 = 2;
+                if group.kind == MD_WIDE+MD_FMA64 || group.kind == MD_WIDE+MD_FMA32 { step = 3; }
+                if group.next < 0 || !sc_accept(group,bd_at(count+step),arithmetic) {
+                    return leaf_reject(id,at,count);
+                }
+                count = count+step+1;
+                vectors = vectors+step+2;
+            } else {
+                // Consume a signed selection atomically. No path can use
+                // stale flags, different inputs or an unpaired CMOV.
+                let compare:bool = op == MD_WIDE+MD_CMP_RR;
+                if compare {
+                    if count+1 >= body_end { return leaf_reject(id,at,count); }
+                    count = count+1;
+                }
+                let sel:Decoded = bd_read(count);
+                let select:bool = sel.kind == MD_WIDE+MD_CMOVL || sel.kind == MD_WIDE+MD_CMOVG;
+                if compare != select || sel.dst != v.dst || sel.src != v.src ||
+                   !sc_accept(sel,bd_at(count),arithmetic) { return leaf_reject(id,bd_at(count),count); }
             }
-            let sel:Decoded = bd_read(count);
-            let select:bool = sel.kind == MD_WIDE+MD_CMOVL || sel.kind == MD_WIDE+MD_CMOVG;
-            if compare != select || sel.dst != v.dst || sel.src != v.src {
-                return leaf_reject(id,bd_at(count),count);
-            }
-            let source:i64 = sc_accept(sel,bd_at(count),arithmetic);
-            if source == SC_LITERAL_SOURCE {
+            if op == MD_WIDE+MD_IMM {
                 if literals == allowance { excess = at; }
                 literals = literals+1;
-            } else {
-                if source != SC_REGISTER_SOURCE && source != SC_PAIR_SOURCE {
-                    return leaf_reject(id,bd_at(count),count);
-                }
             }
-            // Selection consumes the very same pair as the preceding CMP.
-            // Charge both physical instructions before any DAG sharing.
-            if compare {
-                if source != SC_PAIR_SOURCE { return leaf_reject(id,at,count-1); }
-                direct = direct+1;
-            }
-            direct = direct+1;
+            direct = direct+count-begin+1;
             eax = get(sc_slot(0)) >= 0;
         } else {
             if info.result == 1 {
@@ -160,9 +333,12 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
         }
         count = count+1;
     }
-    if info.result == 1 && !eax { return leaf_undefined(id,bd_at(stop),count); }
-    // md_decode returns the actual edge count before normalization.
-    let fact:LeafProof = LeafProof(end-first,count+1,0,decoded,0,0,0,vectors);
+    if sc_word_type(info.result) && !eax { return leaf_undefined(id,bd_at(stop),count); }
+    if arithmetic && info.result == K_F32 && !md_canonical32(id,get(sc_slot(0))) {
+        return leaf_reject(id,bd_at(body_end),body_end);
+    }
+    if high != stack { return leaf_reject(id,first,0); }
+    let fact:LeafProof = LeafProof(end-first,stop+1,stack,decoded,0,0,saves,vectors);
     var mask:i64 = 0;
     if contract != 0 {
         if !meets_limits(current_limits(),fact) {
@@ -172,7 +348,7 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
         if scalar && (mask & resource_mask()) != 0 {
             // The final RET was checked above. Do not publish an incomplete
             // census or reuse an arithmetic proof before checking resources.
-            _ = put(row+OBJ_DIRECT_OPS,direct+1);
+            _ = put(row+OBJ_DIRECT_OPS,direct+stop-body_end+1);
             let data:i64 = sc_data_bytes(row,fact.ops);
             if data < 0 { return leaf_reject(id,bd_at(stop),stop); }
             if resource_requested(row,CONTRACT_RODATA) && data > get(resource_cell(id,CONTRACT_RODATA)) {
@@ -277,6 +453,12 @@ fn obj_budget(id:i64,fact:LeafProof,contract:i64)->i64 {
                 at = get(obj_meta(id)+OBJ_BR_SITE);
             }
         }
+    }
+    if fact.stack > get(C_LIMIT_STACK) {
+        why = 17;
+        field = 2;
+        limit = get(C_LIMIT_STACK);
+        actual = fact.stack;
     }
     return budget_reject(id,contract,field,why,at,actual,limit);
 }
@@ -415,6 +597,30 @@ const MD_XOR = 58;
 const MD_CMP_RR = 59;
 const MD_CMOVL = 60;
 const MD_CMOVG = 61;
+const MD_SHL = 62;
+const MD_SAR = 63;
+const MD_SHR = 64;
+const MD_FADD64 = 65;
+const MD_FSUB64 = 66;
+const MD_FMUL64 = 67;
+const MD_FDIV64 = 68;
+const MD_FADD32 = 69;
+const MD_FSUB32 = 70;
+const MD_FMUL32 = 71;
+const MD_FDIV32 = 72;
+const MD_FMA64 = 77;
+const MD_FMA32 = 78;
+const MD_XMM_IN64 = 73;
+const MD_XMM_OUT64 = 74;
+const MD_XMM_IN32 = 75;
+const MD_XMM_OUT32 = 76;
+const MD_KEEP_XMM = 79;
+const MD_REAL_INPUT = 80;
+const MD_STACK_INPUT = 81;
+const MD_FRAME_OPEN = 82;
+const MD_FRAME_CLOSE = 83;
+const MD_STACK_SAVE = 84;
+const MD_FRAME_PROBE = 85;
 const MD_WIDE = 256;
 
 fn md_number(at:i64,n:i64)->i64 {
@@ -460,6 +666,16 @@ fn md_register(at:i64,end:i64)->Decoded {
     if op == 199 && wide != 0 && reg == 0 && cursor+4 <= end {
         return Decoded(wide+MD_IMM,rm,0,(md_number(cursor,4) << 32) >> 32,cursor+4);
     }
+    // C1 /4, /7 and /5 shift a register by an immediate byte. Reject
+    // noncanonical counts instead of masking them during verification.
+    if op == 193 && wide != 0 && cursor < end {
+        let bits:i64 = section_byte(cursor);
+        if bits >= 64 { return bd_bad(4); }
+        if reg == 4 { return Decoded(wide+MD_SHL,rm,rm,bits,cursor+1); }
+        if reg == 7 { return Decoded(wide+MD_SAR,rm,rm,bits,cursor+1); }
+        if reg == 5 { return Decoded(wide+MD_SHR,rm,rm,bits,cursor+1); }
+        return bd_bad(4);
+    }
     if op == 131 && ext == 0 && wide != 0 && cursor < end {
         let stride:i64 = section_byte(cursor);
         if m == 254 { return Decoded(MD_CMP,rm,0,stride,cursor+1); }
@@ -487,6 +703,115 @@ fn md_register(at:i64,end:i64)->Decoded {
     return Decoded(wide+k,rm,reg,0,cursor);
 }
 
+// MOVD/MOVQ transfer between a volatile integer register and a volatile XMM register.
+// Only register addressing and canonical prefixes are admissible. Keep
+// each physical instruction boundary for max_instructions diagnostics.
+fn md_real_step(at:i64,end:i64)->Decoded {
+    if at+4 > end { return bd_bad(4); }
+    let prefix:i64 = section_byte(at);
+    if prefix == 196 && at+5 <= end && section_byte(at+1) == 226 &&
+       section_byte(at+3) == 185 && section_byte(at+4) == 194 {
+        let mode:i64 = section_byte(at+2);
+        if mode == 241 { return Decoded(MD_FMA64,0,1,2,at+5); }
+        if mode == 113 { return Decoded(MD_FMA32,0,1,2,at+5); }
+        return bd_bad(4);
+    }
+    var p:i64 = at+1;
+    if prefix == 102 {
+        var ext:i64 = 0;
+        var op:i64 = MD_XMM_IN32;
+        let rex:i64 = section_byte(p);
+        if rex == 65 || rex == 72 || rex == 73 {
+            ext = (rex & 1) << 3;
+            if rex >= 72 { op = MD_XMM_IN64; }
+            p = p+1;
+        }
+        if p+3 > end || section_byte(p) != 15 { return bd_bad(4); }
+        let m:i64 = section_byte(p+2);
+        if m < 192 { return bd_bad(4); }
+        let xmm:i64 = (m >> 3) & 7;
+        let gpr:i64 = ext+(m & 7);
+        let move:i64 = section_byte(p+1);
+        if move == 110 { return Decoded(op,xmm,gpr,0,p+3); }
+        if move == 126 { return Decoded(op+1,gpr,xmm,0,p+3); }
+        return bd_bad(4);
+    }
+    if (prefix != 242 && prefix != 243) || section_byte(p) != 15 ||
+       section_byte(p+2) != 193 { return bd_bad(4); }
+    let byte:i64 = section_byte(p+1);
+    var first:i64 = MD_FADD64;
+    if prefix == 243 { first = MD_FADD32; }
+    if byte == 88 { return Decoded(first,0,1,0,at+4); }
+    if byte == 92 { return Decoded(first+1,0,1,0,at+4); }
+    if byte == 89 { return Decoded(first+2,0,1,0,at+4); }
+    if byte == 94 { return Decoded(first+3,0,1,0,at+4); }
+    return bd_bad(4);
+}
+fn md_leaf_step(at:i64,end:i64,scalar:bool)->Decoded {
+    if scalar {
+        let prefix:i64 = section_byte(at);
+        if prefix == 72 && at+7 <= end && section_byte(at+1) == 129 {
+            let op:i64 = section_byte(at+2);
+            if op == 236 { return Decoded(MD_FRAME_OPEN,0,0,md_number(at+3,4),at+7); }
+            if op == 196 { return Decoded(MD_FRAME_CLOSE,0,0,md_number(at+3,4),at+7); }
+        }
+        if prefix == 246 && at+8 <= end && section_byte(at+1) == 132 &&
+           section_byte(at+2) == 36 && section_byte(at+7) == 0 {
+            return Decoded(MD_FRAME_PROBE,0,0,4294967296-md_number(at+3,4),at+8);
+        }
+        if at+4 <= end && prefix == 68 && section_byte(at+1) == 15 && section_byte(at+2) == 40 {
+            let m:i64 = section_byte(at+3);
+            if m < 192 { return bd_bad(4); }
+            return Decoded(MD_KEEP_XMM,(m >> 3) & 7,m & 7,0,at+4);
+        }
+        if at+5 <= end && prefix == 102 && section_byte(at+2) == 15 && section_byte(at+3) == 126 {
+            let rex:i64 = section_byte(at+1);
+            let m:i64 = section_byte(at+4);
+            if (rex & 246) == 68 && m >= 192 {
+                return Decoded(MD_REAL_INPUT,(m & 7)+8*(rex & 1),(m >> 3) & 7,4+(rex & 8)/2,at+5);
+            }
+        }
+        // Only canonical MOV r32/64,[rsp+disp32] with no index.
+        var p:i64 = at;
+        var ext:i64 = 0;
+        if prefix == 68 || prefix == 72 || prefix == 76 { p = p+1; ext = prefix-64; }
+        if p+7 <= end && (ext & 8) != 0 && section_byte(p) == 137 &&
+           (section_byte(p+1) & 199) == 132 && section_byte(p+2) == 36 {
+            let src:i64 = ((section_byte(p+1) >> 3) & 7)+2*(ext & 4);
+            return Decoded(MD_STACK_SAVE,src,md_number(p+3,4),8,p+7);
+        }
+        if p+7 <= end && section_byte(p) == 139 && (section_byte(p+1) & 199) == 132 && section_byte(p+2) == 36 {
+            let dst:i64 = ((section_byte(p+1) >> 3) & 7)+2*(ext & 4);
+            return Decoded(MD_STACK_INPUT,dst,md_number(p+3,4),4+(ext & 8)/2,p+7);
+        }
+        if prefix == 102 || prefix == 242 || prefix == 243 || prefix == 196 { return md_real_step(at,end); }
+    }
+    return md_step(at,end);
+}
+// A real computation owns two or three XMM temporaries. No operand
+// may depend on preceding XMM contents.
+fn md_real_group(i:i64,stop:i64)->Decoded {
+    if i+4 > stop { return bd_bad(4); }
+    let a:Decoded = bd_read(i);
+    let b:Decoded = bd_read(i+1);
+    let op:Decoded = bd_read(i+2);
+    let out:Decoded = bd_read(i+3);
+    if op.kind == a.kind && i+5 <= stop {
+        let back:Decoded = bd_read(i+4);
+        var fused:i64 = MD_FMA64;
+        if a.kind == MD_XMM_IN32 { fused = MD_FMA32; }
+        if a.dst != 0 || b.kind != a.kind || b.dst != 1 || op.dst != 2 ||
+           out.kind != fused || back.kind != a.kind+1 || back.src != 0 ||
+           back.dst != a.src { return bd_bad(4); }
+        return Decoded(MD_WIDE+fused,a.src,b.src,op.src,back.next);
+    }
+    var first:i64 = MD_FADD64;
+    if a.kind == MD_XMM_IN32 { first = MD_FADD32; }
+    if a.dst != 0 || b.kind != a.kind || b.dst != 1 ||
+       op.kind < first || op.kind > first+3 || op.dst != 0 || op.src != 1 ||
+       out.kind != a.kind+1 || out.src != 0 || out.dst != a.src { return bd_bad(4); }
+    return Decoded(MD_WIDE+op.kind,a.src,b.src,0,out.next);
+}
 fn md_step(at:i64,end:i64)->Decoded {
     let a:i64 = section_byte(at);
     if a == 195 { return Decoded(MD_RET,0,0,0,at+1); }
@@ -500,7 +825,7 @@ fn md_step(at:i64,end:i64)->Decoded {
     if a == 64 && b == 246 && at+4 <= end && section_byte(at+2) == 198 {
         return Decoded(MD_MASK,6,0,section_byte(at+3),at+4);
     }
-    if at+4 <= end && b == 15 && (a == 102 || a == 242 || a == 243) && section_byte(at+3) >= 192 {
+    if at+4 <= end && b == 15 && (a == 102 || a == 242 || a == 243 || a == 196) && section_byte(at+3) >= 192 {
         let op:i64 = section_byte(at+2);
         let rm:i64 = section_byte(at+3) & 7;
         let reg:i64 = (section_byte(at+3) >> 3) & 7;
@@ -526,7 +851,7 @@ fn md_step(at:i64,end:i64)->Decoded {
 // The fallthrough successor is the next row. Every conditional edge is
 // resolved to a row before checking any profile. No interior byte can be
 // a landing site, even when it happens to be a legal opcode.
-fn bd_row(i:i64)->i64 { return region_row(Region(A_DECODED,N_DECODED,W_DECODED),i); }
+fn bd_row(i:i64)->i64 { return paged_row(Region(A_DECODED,N_DECODED,W_DECODED),i,K_PAGE_DECODE_SPILL); }
 fn bd_read(i:i64)->Decoded {
     let p:i64 = bd_row(i);
     return Decoded(get(p),get(p+1),get(p+2),get(p+3),get(p+4));
@@ -556,9 +881,10 @@ fn md_decode(id:i64,first:i64,end:i64,buffer:bool)->i64 {
     var i:i64 = 0;
     var at:i64 = first;
     _ = put(C_DECODE_COUNT,0);
+    let scalar:bool = !buffer && get(obj_meta(id)+SP_STYLE) == SP_RESULT;
     while at < end {
-        let v:Decoded = md_step(at,end);
-        if i >= N_DECODED || v.next <= at || v.next > end {
+        let v:Decoded = md_leaf_step(at,end,scalar);
+        if i >= end-first || bd_row(i) < 0 || v.next <= at || v.next > end {
             if !buffer { return leaf_reject(id,at,i); }
             if v.next < 0 { return bd_reject(-v.next,at); }
             return bd_reject(7,at);
@@ -944,12 +1270,26 @@ fn obj_window(at:i64)->i64 {
         if b == 57 { kind = 21; }
         if b == 15 && section_byte(at+2) == 76 { kind = 22; }
         if b == 15 && section_byte(at+2) == 79 { kind = 23; }
+        if b == 193 {
+            let v:Decoded = md_register(at,code.limit);
+            if v.kind >= MD_WIDE+MD_SHL && v.kind <= MD_WIDE+MD_SHR {
+                kind = 24+(v.kind-MD_WIDE-MD_SHL);
+            }
+        }
         if b == 41 { kind = 15; }
         if b == 15 && section_byte(at+2) == 175 { kind = 16; }
         if b == 33 { kind = 17; }
         if b == 9 { kind = 18; }
         if b == 49 { kind = 19; }
         if b == 137 || b == 199 || (b >= 184 && b <= 191) { kind = 20; }
+    }
+    if get(obj_meta(get(C_ACTIVE_FN))+SP_STYLE) == SP_RESULT && (a == 102 || a == 242 || a == 243 || a == 196) {
+        let fp:Decoded = md_real_step(at,code.limit);
+        if fp.kind >= MD_FADD64 && fp.kind <= MD_FDIV32 { kind = 27+fp.kind-MD_FADD64; }
+        if fp.kind == MD_FMA64 { kind = 37; }
+        if fp.kind == MD_FMA32 { kind = 38; }
+        if fp.kind == MD_XMM_IN64 || fp.kind == MD_XMM_OUT64 { kind = 35; }
+        if fp.kind == MD_XMM_IN32 || fp.kind == MD_XMM_OUT32 { kind = 36; }
     }
     _ = put(C_QUERY_ITEM_TYPE,kind);
     var i:i64 = 0;

@@ -1,0 +1,102 @@
+// Test volume only. Start the unmodified application through the firmware.
+// A ticket contains the runner's eight-byte nonce, a MEDIA_FILEPATH_DP
+// and an end-of-path node. No expected application status enters the VM.
+struct LaunchPrefix @layout(216,8) {
+    signature:i64, revision:u32, headerSize:u32, crc:u32, reserved:u32,
+    loadImage:i64 @offset(200), startImage:i64
+}
+
+// LoadImage(FALSE, parent, path, NULL, 0, &child) needs six arguments.
+// Align the stack with home space, two additional slots and one spare.
+// Args is the same context used for other calls. Slot 5 receives the handle.
+@unsafe fn load_child(entry:i64,args:i64)->i64 {
+    return asm(x86_64,entry,args) {
+        byte 0x52; byte 0x41; byte 0x50; byte 0x41; byte 0x51;
+        byte 0x48; byte 0x83; byte 0xec; byte 56;
+        byte 0x4c; byte 0x8d; byte 0x51; byte 40;   // lea r10,[rcx+40]
+        byte 0x4c; byte 0x89; byte 0x54; byte 0x24; byte 40;
+        byte 0x45; byte 0x31; byte 0xc9;            // xor r9d,r9d
+        byte 0x4c; byte 0x89; byte 0x4c; byte 0x24; byte 32;
+        byte 0x4c; byte 0x8b; byte 0x41; byte 16;
+        byte 0x48; byte 0x8b; byte 0x51; byte 8;
+        byte 0x31; byte 0xc9;
+        byte 0xff; byte 0xd0;
+        byte 0x48; byte 0x83; byte 0xc4; byte 56;
+        byte 0x41; byte 0x59; byte 0x41; byte 0x58; byte 0x5a;
+    };
+}
+
+@unsafe fn volume_path(ctx:i64,boot:i64,image:i64)->i64 {
+    let lookup=ptr(*i64,boot+offsetof(FileBoot,handleProtocol))[0];
+    let a=ptr(*mut i64,ctx);
+    a[6]=0x11d295625b1b31a1;
+    a[7]=0x3b7269c9a0003f8e;
+    let loaded=file_protocol(ctx,image,lookup);
+    if loaded==0 { return 0; }
+    let device=ptr(*i64,loaded+offsetof(LoadedPrefix,device))[0];
+    // EFI_DEVICE_PATH_PROTOCOL_GUID
+    a[6]=0x11d26d3f09576e91;
+    a[7]=0x3b7269c9a000398e;
+    return file_protocol(ctx,device,lookup);
+}
+
+@unsafe fn make_path(ctx:i64,prefix:i64,ticket:i64,size:i64)->i64 {
+    let tail=ptr(*u8,ticket+8);
+    let n=size-8;
+    if n<12 || n%2!=0 || tail[0]!=4 || tail[1]!=4 || tail[2]+256*tail[3]!=n-4 ||
+       tail[n-6]!=0 || tail[n-5]!=0 || tail[n-4]!=127 || tail[n-3]!=255 ||
+       tail[n-2]!=4 || tail[n-1]!=0 { return 0; }
+    // Firmware supplies a terminated device path. Omit its end node.
+    let bytes=ptr(*u8,prefix);
+    var i=0;
+    while bytes[i]!=127 {
+        let step=bytes[i+2]+256*bytes[i+3];
+        if step<4 || step>FileLimit-i { return 0; }
+        i=i+step;
+    }
+    if bytes[i+1]!=255 || n>FileLimit-i { return 0; }
+    let path=file_buffer(ctx,i+n);
+    if path!=0 {
+        let dst=ptr(*mut u8,path);
+        for k in 0..i { dst[k]=bytes[k]; }
+        for k in 0..n { dst[i+k]=tail[k]; }
+    }
+    return path;
+}
+
+@unsafe fn start_child(ctx:i64,boot:i64,image:i64,result:i64)->bool {
+    if ptr(*u32,boot+offsetof(LaunchPrefix,headerSize))[0]<sizeof(LaunchPrefix) { return false; }
+    let load=ptr(*i64,boot+offsetof(LaunchPrefix,loadImage))[0];
+    let start=ptr(*i64,boot+offsetof(LaunchPrefix,startImage))[0];
+    let prefix=volume_path(ctx,boot,image);
+    if load==0 || start==0 || prefix==0 { return false; }
+    let name=ptr(*mut u16,result);
+    name[0]='T'; name[1]='A'; name[2]='S'; name[3]='K'; name[4]=0;
+    let file=file_open(ctx,result);
+    if file==0 { return false; }
+    let size=file_extent(ctx,file);
+    var ticket=0;
+    if size>=8 && file_seek(ctx,file,0) { ticket=file_buffer(ctx,size); }
+    let ready=ticket!=0 && file_exact(ctx,file,ticket,size);
+    let closed=file_close(ctx,file);
+    if ticket==0 { return false; }
+    var path=0;
+    if ready && closed {
+        let report=ptr(*mut i64,result);
+        report[0]=ptr(*i64,ticket)[0];
+        path=make_path(ctx,prefix,ticket,size);
+    }
+    if !file_free(ctx,ticket) || path==0 { return false; }
+    let a=ptr(*mut i64,ctx);
+    a[1]=image;
+    a[2]=path;
+    a[5]=0;
+    let loaded=load_child(load,ctx)==0;
+    if !file_free(ctx,path) || !loaded || a[5]==0 { return false; }
+    a[0]=a[5];
+    a[1]=0;
+    a[2]=0;
+    let report=ptr(*mut i64,result);
+    report[1]=service(start,ctx);
+    return true;
+}

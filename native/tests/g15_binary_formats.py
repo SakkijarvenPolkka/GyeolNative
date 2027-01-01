@@ -11,7 +11,9 @@ from struct import unpack_from, pack
 import subprocess
 
 GIB = 1 << 30
-SPAN = 2 * GIB
+PE_SPAN = (1 << 32)-1  # PE SizeOfImage and RVAs are DWORDs.
+SPAN = (1 << 63)-1     # Common checked file and virtual positions.
+REL32 = 1 << 31      # A signed branch displacement is measured after the field.
 
 
 def check(ok, *details):
@@ -76,13 +78,13 @@ def pe(data, functions):
     stored = [(0, headers)] + [(s.off, s.size) for s in sections.values()]
     spans(stored, len(data))
     mapped = [(0, headers)] + [(s.va, max(s.mem, s.size)) for s in sections.values()]
-    top = spans(mapped, SPAN)
-    check(align(top, page) == image_size <= SPAN, 'PE virtual span', top, image_size)
+    top = spans(mapped, PE_SPAN)
+    check(align(top, page) == image_size <= PE_SPAN, 'PE virtual span', top, image_size)
     text, table, work = (sections[n] for n in ('.text', '.gconst', '.gwork'))
     check(text.flags & 0x20000000 and not text.flags & 0x80000000 and
           table.flags & 0xe0000000 == 0x40000000 and work.flags & 0xe0000000 == 0xc0000000,
           'PE permissions')
-    check(text.size == raw_code and text.va == rva and raw_code <= GIB, 'PE code size')
+    check(text.size == raw_code and text.va == rva and raw_code <= PE_SPAN, 'PE code size')
     text.file(entry)
     exc, nbytes = read(data, h + 136, 'II')
     check(nbytes % 12 == 0 and nbytes >= functions*12, 'PE exception directory', nbytes)
@@ -362,18 +364,19 @@ def boundary_vectors():
     """
     smax, umax = (1 << 63)-1, (1 << 64)-1
     lengths = sorted({-1, 0, 1, smax, smax+1, umax, umax+1} |
-                     {b+d for b in (GIB, SPAN, 1 << 32) for d in (-1, 0, 1)})
-    code = [dict(length=n, withinQuota=0 <= n <= GIB) for n in lengths]
+                     {b+d for b in (GIB, REL32, PE_SPAN, 1 << 32, SPAN) for d in (-1, 0, 1)})
+    code = [dict(length=n, withinQuota=0 <= n <= SPAN) for n in lengths]
     runs = [(GIB, GIB-4096, n) for n in (4095, 4096, 4097)]
+    runs += [(GIB, limit-GIB-4096, n) for limit in (PE_SPAN,SPAN) for n in (4095, 4096, 4097)]
     runs += [(GIB+1, 1, 0), (GIB, GIB, 0), (-1, 0, 1), (1, -1, 1),
              (1, 0, -1), (1, smax, 1), (1, umax, 0), (1, 1 << 32, GIB)]
     layout = [dict(text=a, dataAndGaps=b, constants=c,
-                   withinQuota=min(a,b,c) >= 0 and a <= GIB and a+b+c <= SPAN)
+                   withinQuota=min(a,b,c) >= 0 and a+b+c <= SPAN)
               for a,b,c in runs]
     displacements = []
-    for d in (-SPAN-1, -SPAN, -SPAN+1, -1, 0, 1, SPAN-1, SPAN, 1 << 32):
+    for d in (-REL32-1, -REL32, -REL32+1, -1, 0, 1, REL32-1, REL32, 1 << 32):
         at = 1 << 32
-        fits = -SPAN <= d < SPAN
+        fits = -REL32 <= d < REL32
         displacements.append(dict(nextIP=at, target=at+d, signedDelta=d, fits=fits,
                                   encoded=pack('<i', d).hex() if fits else None))
     allocations = []

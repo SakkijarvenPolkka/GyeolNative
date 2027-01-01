@@ -8,7 +8,6 @@ const IC_VERSION = 2;
 // This is independent of both the snapshot format and external manifests.
 const IC_VERIFIER = 2;
 const IC_HEADER = 208;
-const IC_LIMIT = 2147483647;
 const IC_BUILD = 1;
 const IC_HIT = 2;
 const IC_FINISH = 3;
@@ -20,13 +19,17 @@ const IC_SAVED = 4;
 const IC_READ = 1024;
 const IC_WRITE = 1025;
 const IC_SAME = 1026;
-const IC_COPY = 1027;
 const IC_DIGEST = 1028;
 const IC_RESERVE = 1029;
 const IC_SELECT = 1030;
 const IC_BYTE = 1031;
 const IC_FORGET = 1032;
 
+// The snapshot fields and file offsets are signed words. Test the
+// remaining extent before every product or sum, including dry runs.
+fn ic_extent(first:i64,count:i64,width:i64)->i64 {
+    return arena_end(first,count,width,(1 << 63)-1);
+}
 fn ic_get(at:i64)->i64 { return pattern(IC_READ,at); }
 fn ic_set(at:i64,v:i64)->i64 {
     _ = put(C_IC_WORD,v);
@@ -43,13 +46,6 @@ fn ic_same(at:i64,role:i64,from:i64,n:i64)->bool {
     _ = ic_window(role,from,n);
     return pattern(IC_SAME,at) == 1;
 }
-fn ic_copy(at:i64,role:i64)->i64 {
-    let n:i64 = get(role+1);
-    if n == 0 { return at; }
-    _ = ic_window(role,0,n);
-    if pattern(IC_COPY,at) != 1 { _ = put(C_IC_PHASE,0); }
-    return at+n;
-}
 fn ic_digest(role:i64,first:i64)->i64 {
     _ = ic_window(role,first,get(role+1)-first);
     return pattern(IC_DIGEST,0);
@@ -64,7 +60,7 @@ fn ic_boundaries(start:i64,save:bool)->bool {
     var at:i64 = start;
     var i:i64 = 1;
     while i <= get(C_IC_UNITS) {
-        let row:i64 = region_row(Region(A_UNITS,N_UNITS+N_HOST_UNITS,W_UNITS),i-1);
+        let row:i64 = file_cell(i);
         if save {
             _ = ic_set(at,get(row));
             _ = ic_set(at+8,get(row+1));
@@ -80,24 +76,25 @@ fn ic_prefix()->i64 {
     var at:i64 = IC_HEADER;
     var role:i64 = C_IC_EXE;
     while role <= C_IC_MANIFEST {
-        at = arena_end(at,get(role+1),1,IC_LIMIT);
+        at = ic_extent(at,get(role+1),1);
         role = role+2;
     }
-    return arena_end(at,get(C_IC_UNITS),16,IC_LIMIT);
+    return ic_extent(at,get(C_IC_UNITS),16);
 }
 fn ic_valid_snapshot()->bool {
     let n:i64 = get(C_IC_OLD_BYTES);
-    if n < IC_HEADER || n > IC_LIMIT || ic_get(0) != IC_MAGIC || ic_get(8) != n { return false; }
+    if n < IC_HEADER || ic_get(0) != IC_MAGIC || ic_get(8) != n { return false; }
     let check:i64 = ic_digest(C_IC_OLD,32);
     return check == ic_get(16) && get(C_IC_SECOND) == ic_get(24);
 }
 fn ic_identity()->bool {
-    if ic_get(32) != IC_VERSION || ic_get(144) != IC_VERIFIER || ic_get(40) != get(C_IC_COMPILER) ||
+    if ic_get(32) != IC_VERSION || ic_get(144) != IC_VERIFIER ||
        ic_get(48) != get(C_IC_EXE_BYTES) || ic_get(56) != get(C_IC_COMMAND) ||
        ic_get(64) != get(C_IC_ARGS_BYTES) || ic_get(72) != get(C_IC_MANIFEST_BYTES) ||
        ic_get(80) != get(C_IC_UNITS) || ic_get(96) != get(C_ELF_MODE) ||
        ic_get(104) != get(C_HOST_KIND) || ic_get(136) != get(C_GIR_TIMED) ||
        ic_get(200) != get(C_SYSTEM_TARGET) { return false; }
+    let key:i64 = ic_get(40);
     var at:i64 = IC_HEADER;
     var role:i64 = C_IC_EXE;
     while role <= C_IC_MANIFEST {
@@ -105,7 +102,7 @@ fn ic_identity()->bool {
         at = at+get(role+1);
         role = role+2;
     }
-    return true;
+    return key == ic_digest(C_IC_EXE,0);
 }
 // A corrupt or incompatible snapshot must not compete with compilation
 // for space. After generation only the current graph and output are needed.
@@ -128,20 +125,20 @@ fn ic_check_inputs()->bool {
     let prefix:i64 = ic_prefix();
     if prefix < 0 { return false; }
     _ = put(C_IC_PREFIX,prefix);
-    _ = put(C_IC_COMPILER,ic_digest(C_IC_EXE,0));
     if get(C_IC_OLD_BYTES) == 0 { _ = put(C_IC_PHASE,IC_BUILD); return false; }
     if !ic_valid_snapshot() { return false; }
     _ = put(C_IC_REPLACE,1);
     _ = put(C_IC_PHASE,IC_BUILD);
-    if !ic_identity() { return false; }
     let limit:i64 = get(C_IC_OLD_BYTES);
     let table:i64 = arena_end(prefix,ic_get(88),1,limit);
     let artifact:i64 = arena_end(table,ic_get(120),1,limit);
     let n:i64 = ic_get(128);
     if n <= 0 || arena_end(artifact,n,1,limit) != limit { return false; }
+    let input:i64 = ic_get(88);
+    if !ic_identity() { return false; }
     _ = put(C_IC_TABLE,table);
     _ = put(C_IC_ARTIFACT,artifact);
-    if ic_get(88) != get(C_IC_INPUT_BYTES) ||
+    if input != get(C_IC_INPUT_BYTES) ||
        !ic_boundaries(prefix-16*get(C_IC_UNITS),false) ||
        !ic_same(prefix,C_IC_INPUT,0,get(C_IC_INPUT_BYTES)) { return false; }
     // Same compiler (including verifier), options, all sources and complete
@@ -153,13 +150,20 @@ fn ic_check_inputs()->bool {
 }
 fn ic_finish()->i64 {
     _ = ic_forget();
-    let table:i64 = arena_end(get(C_IC_PREFIX),get(C_IC_INPUT_BYTES),1,IC_LIMIT);
+    let table:i64 = ic_extent(get(C_IC_PREFIX),get(C_IC_INPUT_BYTES),1);
+    if table < 0 { return 0; }
     let artifact:i64 = ic_graph(table,false);
     if artifact < 0 { return 0; }
     _ = put(C_IC_METADATA,artifact-table);
     let out:i64 = get(C_IC_OUTPUT_BYTES);
-    let n:i64 = arena_end(artifact,out,1,IC_LIMIT);
-    if n < 0 || out <= 0 || pattern(IC_RESERVE,n) != 1 { return 0; }
+    let n:i64 = ic_extent(artifact,out,1);
+    if n < 0 || out <= 0 { return 0; }
+    // Stage only generated words. The writer interleaves these pages
+    // with the original producer, arguments, manifest, source and code.
+    let index:i64 = ic_extent(IC_HEADER,get(C_IC_UNITS),16);
+    let generated:i64 = ic_extent(index,get(C_IC_METADATA),1);
+    if generated < IC_HEADER || pattern(IC_RESERVE,generated) != 1 { return 0; }
+    _ = put(C_IC_COMPILER,ic_digest(C_IC_EXE,0));
     _ = ic_set(0,IC_MAGIC);
     _ = ic_set(8,n);
     _ = ic_set(32,IC_VERSION);
@@ -184,15 +188,7 @@ fn ic_finish()->i64 {
     _ = ic_set(184,get(C_REGION_MODE));
     _ = ic_set(192,get(C_OPTIMIZE_PASS));
     _ = ic_set(200,get(C_SYSTEM_TARGET));
-    var at:i64 = ic_copy(IC_HEADER,C_IC_EXE);
-    at = ic_copy(at,C_IC_ARGS);
-    at = ic_copy(at,C_IC_MANIFEST);
-    let wrote:bool = ic_boundaries(at,true);
-    if !wrote || ic_copy(get(C_IC_PREFIX),C_IC_INPUT) != table ||
-       ic_graph(table,true) != artifact || ic_copy(artifact,C_IC_OUTPUT) != n { return 0; }
-    let check:i64 = ic_digest(C_IC_NEW,32);
-    _ = ic_set(16,check);
-    _ = ic_set(24,get(C_IC_SECOND));
+    if !ic_boundaries(IC_HEADER,true) || ic_graph(index,true) != generated { return 0; }
     if get(C_IC_PHASE) == IC_FINISH { _ = put(C_IC_PHASE,IC_SAVED); }
     return 0;
 }

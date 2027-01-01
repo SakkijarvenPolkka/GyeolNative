@@ -139,7 +139,7 @@ fn job_worker(rank:i64,jobs:i64,count:i64)->i64 {
         while id < stop {
             let row:i64 = signature(id);
             let bytes:i64 = get(row+14)-get(row+13);
-            if bytes < 29 || bytes > K_BODY_BYTES-18 || select_fn(-bytes) != 0 {
+            if bytes < 29 || !arena_fits(get(row+14),18,1,K_LAYOUT_BYTES) || select_fn(-bytes) != 0 {
                 return select_fn(-JOB_ABORT);
             }
             id = id+1;

@@ -129,7 +129,10 @@ def maps():
     compile_one(map_source('return pack_sat(add_wrap(p,splat(3)));'),'proof')
     aliases=''.join(f'let x{i} = p;' for i in range(127))
     compile_one(map_source(aliases+'return pack_sat(x126);'))
-    compile_one(map_source(aliases+'let more = p; return pack_sat(more);'),error='S359')
+    wide=aliases+'let more = p; return pack_sat(more);'
+    compile_one(map_source(wide,'c','a'))
+    compile_one(map_source(wide,'add(c,1)','a'),error='S324',reason='spec_mismatch')
+    compile_one(map_source(aliases+'let x126 = p; return pack_sat(x126);'),error='S302')
     chain='let v0 = p;'+''.join(f'let v{i+1} = add_wrap(add_wrap(add_wrap(add_wrap(add_wrap(v{i},p),p),p),p),p);' for i in range(110))
     compile_one(map_source(chain+'return pack_sat(v110);'),error='S359')
     cases=[

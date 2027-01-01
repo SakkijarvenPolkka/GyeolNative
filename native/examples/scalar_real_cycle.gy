@@ -1,0 +1,19 @@
+// The first five binary64 encodings are exact multiples of the
+// smallest subnormal. Each call crosses a checked domain boundary.
+@spec { range0:0 4 result:x0 }
+fn walk(x:f64)->f64 {
+    let unit = f64_from_bits(1);
+    if x <= unit { return x; }
+    return step(x - unit) + unit;
+}
+
+@spec { range0:0 3 result:x0 }
+fn step(x:f64)->f64 {
+    let unit = f64_from_bits(1);
+    if x < unit { return x; }
+    return walk(x - unit) + unit;
+}
+
+fn main(bits:i64)->i64 {
+    return f64_bits(walk(f64_from_bits(bits)));
+}

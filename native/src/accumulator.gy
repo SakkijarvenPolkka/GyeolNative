@@ -66,7 +66,7 @@ fn ir_install_builder(begin:i64, end:i64, slot:i64)->i64 {
     return 1;
 }
 fn ir_text_loop(begin:i64, words:i64)->i64 {
-    if !builder_policy() || words+5 > K_FRAME_WORDS { return 0; }
+    if !builder_policy() || words+5 > frame_reach() { return 0; }
     let aux:i64 = ir_loop_info(begin);
     // A for loop evaluates both bounds before installing the descriptor.
     // A general while loop may inspect the accumulated string in its test.
@@ -138,7 +138,7 @@ fn accumulator_append(name:i64, level:i64)->bool {
     _ = x64_rr(137,1,11);
     _ = move_word(2,temp_place(level),false);
     _ = service_invoke(9,name);
-    _ = fix(exists,pc());
+    _ = x64_patch(exists,pc());
     _ = x64_frame(frame);
     _ = x64_rr(137,1,11);
     _ = move_word(2,temp_place(level+1),false);
@@ -155,7 +155,7 @@ fn accumulator_end(key:i64)->i64 {
     _ = x64_rr(137,1,11);
     _ = service_invoke(11,get(C_IR_ACC_SITE));
     _ = move_word(local_place(get(key+4)-1),0,true);
-    _ = fix(empty,pc());
+    _ = x64_patch(empty,pc());
     _ = put(C_IR_ACC_SITE,0);
     _ = put(C_TEXT_ACCUMULATOR,0);
     let at:i64 = ir_metrics(get(C_ACTIVE_FN))+7;

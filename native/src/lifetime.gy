@@ -17,7 +17,7 @@ fn life_base(depth:i64)->i64 {
     return region_row(Region(A_LIFETIMES,N_LIFETIMES,W_LIFETIMES),depth);
 }
 fn life_stats(id:i64)->i64 {
-    return region_row(Region(A_LIFETIME_FNS,N_LIFETIME_FNS,W_LIFETIME_FNS),id);
+    return paged_row(Region(A_LIFETIME_FNS,N_LIFETIME_FNS,W_LIFETIME_FNS),id,K_PAGE_MODULE_LIFETIME_FNS);
 }
 fn loop_facts(at:i64)->LoopFacts {
     return LoopFacts(get(at),get(at+1),get(at+2),get(at+3),get(at+4),get(at+5));
@@ -98,7 +98,7 @@ fn carries_text(ty:i64)->bool {
     let record:i64 = row(element);
     var i:i64 = 0;
     while i < get(record+1) {
-        let field:i64 = get(record + 9 + 3*i);
+        let field:i64 = get(record_field(record,i)+1);
         if !scalar_type(field) || field == 3 { return true; }
         i = i + 1;
     }
@@ -222,13 +222,10 @@ fn life_leave(depth:i64)->i64 {
         var skip:i64 = 0;
         if (mask & REGION_GUARDED) != 0 {
             _ = x64_rr(133,1,1);
-            _ = x64_byte(15);
-            _ = x64_byte(136);
-            _ = x64_le(0,4);
-            skip = pc();
+            skip = x64_branch(8);
         }
         _ = restore_text(facts.site);
-        if skip != 0 { _ = fix(skip,pc()); }
+        if skip != 0 { _ = x64_patch(skip,pc()); }
     }
     return 0;
 }
@@ -298,7 +295,7 @@ fn restore_text(site:i64)->i64 {
     _ = x64_address(KEY_cmp,1,15,K_TEXT_CURSOR_OFFSET,false);
     let unchanged:i64 = x64_branch(4);
     _ = service_invoke(K_REWIND_SERVICE,site);
-    return fix(unchanged,pc());
+    return x64_patch(unchanged,pc());
 }
 
 fn text_checkpoint(displacement:i64)->i64 {

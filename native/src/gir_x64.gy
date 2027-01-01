@@ -212,54 +212,79 @@ fn gx_parameters(block:i64)->i64 {
     }
     return x64_pc();
 }
-// Both external forms call the canonical checked range. The word ABI
-// can keep other live values in RDI/RSI across a call. Stage all operands
-// in volatile registers before reusing those two for System V arguments.
+// The fixed scratch region also supplies shadow space for runtime calls.
+// Wide scalar calls use the full outgoing area following it, below spills.
+const GX_SCRATCH_BYTES = 64;
 const GX_SECTION_ENTRY = 5;
 const GX_RANGE_FAULT = 15;
+fn gx_scalar_kernel(args:i64,count:i64,site:i64,id:i64)->i64 {
+    let row:i64 = obj_meta(id);
+    let base:i64 = signature(id);
+    let staged:i64 = get(C_GX_ARG_BASE);
+    let saved:i64 = x64_stack_end(staged,count);
+    if saved < 0 || x64_stack_end(saved,2) < 0 { return hs_fail(); }
+    // Materialize inputs first. A later operand can share any preserved
+    // home with an earlier one, including RDI, RSI or a floating register.
+    var i:i64 = 0;
+    while i < count {
+        _ = gx_load(get(args+i),0);
+        _ = x64_address(KEY_st,0,4,staged+8*i,true);
+        if sc_has_range(row,i) {
+            _ = sc_test(row,i);
+            _ = gx_trap_unless(6,GX_RANGE_FAULT,site);
+        }
+        i = i+1;
+    }
+    _ = x64_address(KEY_st,7,4,saved,true);
+    _ = x64_address(KEY_st,6,4,saved+8,true);
+    // Compact stack arguments toward RSP in declaration order. The
+    // destination always precedes the next unread staging slot.
+    var gp:i64 = 0;
+    var fp:i64 = 0;
+    var stack:i64 = 0;
+    i = 0;
+    while i < count {
+        let ty:i64 = get(formal(base,i)+1);
+        let at:i64 = staged+8*i;
+        if ty == IR_I64 && gp < SYSV_I64_ARGS {
+            _ = x64_address(KEY_ld,sysv_arg(gp),4,at,true);
+            gp = gp+1;
+        } else {
+            _ = x64_address(KEY_ld,0,4,at,true);
+            if real_type(ty) && fp < SYSV_REAL_ARGS {
+                _ = sc_real_move(110,fp,0,ty);
+                fp = fp+1;
+            } else {
+                _ = x64_address(KEY_st,0,4,stack,true);
+                stack = stack+8;
+            }
+        }
+        i = i+1;
+    }
+    _ = gx_go(-2,get(code_entry(id)+GX_SECTION_ENTRY));
+    _ = x64_address(KEY_ld,7,4,saved,true);
+    _ = x64_address(KEY_ld,6,4,saved+8,true);
+    if real_type(get(base+2)) { _ = sc_real_move(126,0,0,get(base+2)); }
+    return x64_pc();
+}
 fn gx_kernel(index:i64,site:i64,callee:i64)->i64 {
     let first:i64 = gir_edge_row(index);
     let args:i64 = gir_operands(first);
     let count:i64 = get(first+G_EDGE_COUNT);
-    let row:i64 = obj_meta(-callee);
-    let scalar:bool = get(row+SP_STYLE) == SP_RESULT;
-    var rejected:i64 = 0;
-    if scalar {
-        var i:i64 = 0;
-        while i < count {
-            let dst:i64 = word_arg(i);
-            _ = gx_load(get(args+i),dst);
-            if (get(row+OBJ_RANGES) & (1 << i)) != 0 {
-                _ = move_word(0,dst,true);
-                _ = sc_test(row,i);
-                _ = gx_trap_unless(6,GX_RANGE_FAULT,site);
-            }
-            i = i+1;
-        }
-    } else {
-        _ = gx_load(get(args),0);
-        _ = gx_load(get(args+1),10);
-        _ = gx_region(site);
-        _ = x64_address(KEY_ld,1,11,8,true);
-        _ = x64_rr(57,10,1);
-        rejected = x64_branch(7);
-    }
+    if get(obj_meta(-callee)+SP_STYLE) == SP_RESULT { return gx_scalar_kernel(args,count,site,-callee); }
+    _ = gx_load(get(args),0);
+    _ = gx_load(get(args+1),10);
+    _ = gx_region(site);
+    _ = x64_address(KEY_ld,1,11,8,true);
+    _ = x64_rr(57,10,1);
+    let rejected:i64 = x64_branch(7);
     _ = x64_address(KEY_st,7,4,32,true);
     _ = x64_address(KEY_st,6,4,40,true);
-    if scalar {
-        var axis:i64 = 0;
-        while axis < count {
-            _ = move_word(sysv_arg(axis),word_arg(axis),true);
-            axis = axis+1;
-        }
-    } else {
-        _ = x64_address(KEY_ld,7,11,0,true);
-        _ = move_word(6,10,true);
-    }
+    _ = x64_address(KEY_ld,7,11,0,true);
+    _ = move_word(6,10,true);
     _ = gx_go(-2,get(code_entry(-callee)+GX_SECTION_ENTRY));
     _ = x64_address(KEY_ld,7,4,32,true);
     _ = x64_address(KEY_ld,6,4,40,true);
-    if scalar { return x64_pc(); }
     let success:i64 = x64_branch(-1);
     _ = x64_patch(rejected,x64_pc());
     _ = x64_lit(0,1);
@@ -269,8 +294,8 @@ fn gx_edge(id:i64,call:bool,callee:i64)->i64 {
     let count:i64 = get(gir_edge_row(id)+G_EDGE_COUNT);
     let args:i64 = gir_operands(gir_edge_row(id));
     var i:i64 = 0;
-    // The extra words belong to the caller. Their area follows every
-    // live spill and remains disjoint until the callee has read it.
+    // The extra words belong to the caller. Their area lies below
+    // live spills and remains disjoint until the callee has read it.
     // Capture all operands before any block parameter is reassigned.
     let base:i64 = get(C_GX_ARG_BASE);
     if !gx_arguments_fit(base,count) { return hs_fail(); }
@@ -375,11 +400,10 @@ fn gx_frame(id:i64,f:GirFn)->i64 {
         }
         i = i+1;
     }
-    let base:i64 = x64_stack_end(64,f.spills);
     let extra:i64 = gx_extra(id);
-    if base < 0 || extra < 0 { return hs_fail(); }
-    _ = put(C_GX_ARG_BASE,base);
-    if extra != 0 { need = x64_stack_end(extra,8); }
+    if extra < 0 { return hs_fail(); }
+    _ = put(C_GX_ARG_BASE,GX_SCRATCH_BYTES);
+    if extra != 0 { need = x64_stack_end(GX_SCRATCH_BYTES,extra/8); }
     return image_frame(mask,need,0);
 }
 

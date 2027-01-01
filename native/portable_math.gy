@@ -1,0 +1,362 @@
+// Software elementary functions. The precision grows until both ends
+// of a closed interval have the same nearest-even binary encoding.
+// Scratch slots for a nonnegative value are [lower,upper], little
+// endian, with one integer limb. Products have a double-length buffer.
+const PM_W = 30;
+const PM_X = 0;
+const PM_C = 2;
+const PM_R = 4;
+const PM_Y = 6;
+const PM_Z = 8;
+const PM_Q = 10;
+const PM_POWER = 12;
+const PM_TERM = 14;
+const PM_POS = 16;
+const PM_NEG = 18;
+const PM_PRODUCT = 20;
+fn pm_set(v:mut vec[i64],n:i64,d:i64,x:i64)->unit {
+    for i in 0..(2*n) { v[d*n+i]=0; }
+    v[(d+1)*n-1]=x;
+    v[(d+2)*n-1]=x;
+}
+fn pm_copy(v:mut vec[i64],n:i64,d:i64,a:i64)->unit {
+    for i in 0..(2*n) { v[d*n+i]=v[a*n+i]; }
+}
+fn pm_bump(v:mut vec[i64],n:i64,d:i64,x:i64)->unit {
+    var c=x;
+    var i=d*n;
+    while c!=0 {
+        if i>=(d+1)*n { exit(2); }
+        c=c+v[i];
+        v[i]=c & ((1 << PM_W)-1);
+        c=c >>> PM_W;
+        i=i+1;
+    }
+}
+fn pm_cmp(v:vec[i64],n:i64,a:i64,b:i64)->i64 {
+    var i=n;
+    while i>0 {
+        i=i-1;
+        let z=v[a*n+i]-v[b*n+i];
+        if z!=0 { return z; }
+    }
+    return 0;
+}
+fn pm_add(v:mut vec[i64],n:i64,d:i64,a:i64,b:i64)->unit {
+    for s in 0..2 {
+        var c=0;
+        for i in 0..n {
+            let j=s*n+i;
+            c=c+v[a*n+j]+v[b*n+j];
+            v[d*n+j]=c & ((1 << PM_W)-1);
+            c=c >>> PM_W;
+        }
+        if c!=0 { exit(2); }
+    }
+}
+// d may alias a but must be disjoint from b.
+fn pm_sub(v:mut vec[i64],n:i64,d:i64,a:i64,b:i64)->unit {
+    for s in 0..2 {
+        var c=0;
+        for i in 0..n {
+            let j=s*n+i;
+            c=c+v[a*n+j]-v[(b+1-s)*n+i];
+            v[d*n+j]=c & ((1 << PM_W)-1);
+            c=c >> PM_W;
+        }
+        if c!=0 { exit(2); }
+    }
+}
+fn pm_scale(v:mut vec[i64],n:i64,d:i64,m:i64)->unit {
+    for s in 0..2 {
+        var c=0;
+        for i in 0..n {
+            let j=(d+s)*n+i;
+            c=c+v[j]*m;
+            v[j]=c & ((1 << PM_W)-1);
+            c=c >>> PM_W;
+        }
+        if c!=0 { exit(2); }
+    }
+}
+fn pm_ratio(v:mut vec[i64],n:i64,d:i64,num:i64,den:i64)->unit {
+    pm_set(v,n,d,0);
+    var r=num;
+    var k=(n-1)*PM_W;
+    while k>0 && r!=0 {
+        k=k-1;
+        r=r*2;
+        if r>=den {
+            r=r-den;
+            let j=d*n+k/PM_W;
+            v[j]=v[j] | (1 << (k%PM_W));
+        }
+    }
+    for i in 0..n { v[(d+1)*n+i]=v[d*n+i]; }
+    if r!=0 { pm_bump(v,n,d+1,1); }
+}
+fn pm_div(v:mut vec[i64],n:i64,d:i64,a:i64,m:i64)->unit {
+    for s in 0..2 {
+        var r=0;
+        var i=n;
+        while i>0 {
+            i=i-1;
+            let j=s*n+i;
+            let z=r*(1 << PM_W)+v[a*n+j];
+            v[d*n+j]=z/m;
+            r=z%m;
+        }
+        if s==1 && r!=0 { pm_bump(v,n,d+1,1); }
+    }
+}
+fn pm_mul(v:mut vec[i64],n:i64,d:i64,a:i64,b:i64)->unit {
+    let t=PM_PRODUCT*n;
+    for s in 0..2 {
+        for i in 0..(2*n) { v[t+i]=0; }
+        for i in 0..n {
+            let x=v[(a+s)*n+i];
+            if x!=0 {
+                var c=0;
+                for j in 0..n {
+                    let k=t+i+j;
+                    c=c+v[k]+x*v[(b+s)*n+j];
+                    v[k]=c & ((1 << PM_W)-1);
+                    c=c >>> PM_W;
+                }
+                v[t+i+n]=c;
+            }
+        }
+        if v[t+2*n-1]!=0 { exit(2); }
+        for i in 0..n { v[(d+s)*n+i]=v[t+n-1+i]; }
+        if s==1 {
+            var tail=0;
+            for i in 0..(n-1) { tail=tail | v[t+i]; }
+            if tail!=0 { pm_bump(v,n,d+1,1); }
+        }
+    }
+}
+const PM_ATAN = 0;
+const PM_ATANH = 1;
+const PM_SIN = 2;
+const PM_COS = 3;
+const PM_EXP = 4;
+const PM_DECAY = 5;
+const PM_LOG = 6;
+fn pm_series(v:mut vec[i64],n:i64,d:i64,kind:i64)->bool {
+    let inverse=kind==PM_ATAN || kind==PM_ATANH;
+    let exponential=kind==PM_EXP || kind==PM_DECAY;
+    let odd=inverse || kind==PM_SIN;
+    let alternating=kind!=PM_ATANH && kind!=PM_EXP;
+    pm_set(v,n,PM_POS,0);
+    pm_set(v,n,PM_NEG,0);
+    pm_set(v,n,PM_POWER,1);
+    var k=0;
+    if odd { pm_copy(v,n,PM_POWER,PM_X); k=1; }
+    if exponential { pm_copy(v,n,PM_Q,PM_X); }
+    else { pm_mul(v,n,PM_Q,PM_X,PM_X); }
+    var side=PM_POS;
+    while true {
+        if inverse { pm_div(v,n,PM_TERM,PM_POWER,k); }
+        else { pm_copy(v,n,PM_TERM,PM_POWER); }
+        // From degree four on, successive absolute ratios are <1/2
+        // (z^2<=1/9, r<2 for trig, r<1 for exp). Enclose the entire
+        // omitted tail including this term by twice its upper bound.
+        var high=0;
+        for i in 1..n { high=high | v[(PM_TERM+1)*n+i]; }
+        let bound=v[(PM_TERM+1)*n];
+        if k>=4 && high==0 && bound<=2 {
+            pm_bump(v,n,PM_POS+1,2*bound);
+            pm_bump(v,n,PM_NEG+1,2*bound);
+            if pm_cmp(v,n,PM_POS,PM_NEG+1)<=0 { return false; }
+            pm_sub(v,n,d,PM_POS,PM_NEG);
+            return true;
+        }
+        pm_add(v,n,side,side,PM_TERM);
+        if alternating { side=PM_POS+PM_NEG-side; }
+        pm_mul(v,n,PM_POWER,PM_POWER,PM_Q);
+        k=k+1;
+        if !inverse { pm_div(v,n,PM_POWER,PM_POWER,k); }
+        if !exponential {
+            k=k+1;
+            if !inverse { pm_div(v,n,PM_POWER,PM_POWER,k); }
+        }
+    }
+    return false;
+}
+fn pm_constant(v:mut vec[i64],n:i64,trig:bool)->bool {
+    if trig {
+        // Machin's identity, pi/2 = 8 atan(1/5) - 2 atan(1/239).
+        pm_ratio(v,n,PM_X,1,5);
+        if !pm_series(v,n,PM_C,PM_ATAN) { return false; }
+        pm_scale(v,n,PM_C,8);
+        pm_ratio(v,n,PM_X,1,239);
+        if !pm_series(v,n,PM_Z,PM_ATAN) { return false; }
+        pm_scale(v,n,PM_Z,2);
+        pm_sub(v,n,PM_C,PM_C,PM_Z);
+    } else {
+        pm_ratio(v,n,PM_X,1,3);
+        if !pm_series(v,n,PM_C,PM_ATANH) { return false; }
+        pm_scale(v,n,PM_C,2);
+    }
+    return true;
+}
+fn pm_reduce(v:mut vec[i64],n:i64,trig:bool,m:i64,e:i64,f:i64)->i64 {
+    // Binary long division of the exact significand including implicit
+    // trailing zeroes. Never convert a huge quotient to floating point.
+    var q=0;
+    pm_set(v,n,PM_R,0);
+    pm_set(v,n,PM_X,1);
+    var j=e;
+    if j<0 { j=-1; }
+    while j>=-1 {
+        if j>=0 {
+            q=q*2;
+            pm_scale(v,n,PM_R,2);
+            let k=f-e+j;
+            if k>=0 && ((m >>> k) & 1)!=0 { pm_add(v,n,PM_R,PM_R,PM_X); }
+        } else {
+            let shift=f-e;
+            if shift>0 {
+                for k in 0..(f+1) {
+                    if shift>k && ((m >>> k) & 1)!=0 {
+                        let pos=(n-1)*PM_W-shift+k;
+                        if pos<0 { return -1; }
+                        let i=pos/PM_W;
+                        let bit=1 << (pos%PM_W);
+                        pm_set(v,n,PM_X,0);
+                        v[PM_X*n+i]=bit;
+                        v[(PM_X+1)*n+i]=bit;
+                        pm_add(v,n,PM_R,PM_R,PM_X);
+                    }
+                }
+            }
+        }
+        while pm_cmp(v,n,PM_R+1,PM_C)>=0 {
+            if pm_cmp(v,n,PM_R,PM_C+1)<0 { return -1; }
+            pm_sub(v,n,PM_R,PM_R,PM_C);
+            q=q+1;
+        }
+        if trig { q=q & 3; }
+        j=j-1;
+    }
+    pm_copy(v,n,PM_X,PM_R);
+    return q;
+}
+fn pm_bit(v:vec[i64],n:i64,d:i64,j:i64)->i64 {
+    if j<0 || j>=n*PM_W { return 0; }
+    return (v[d*n+j/PM_W] >>> (j%PM_W)) & 1;
+}
+fn pm_round(v:vec[i64],n:i64,d:i64,f:i64,bias:i64,scale:i64)->i64 {
+    var t=n*PM_W-1;
+    while t>=0 && pm_bit(v,n,d,t)==0 { t=t-1; }
+    if t<0 { return 0; }
+    let offset=scale-(n-1)*PM_W;
+    var e=t+offset;
+    if e>bias { return (2*bias+1) << f; }
+    if e<1-bias { e=1-bias; }
+    let shift=e-f-offset;
+    var mant=0;
+    while t>=shift { mant=mant*2+pm_bit(v,n,d,t); t=t-1; }
+    if pm_bit(v,n,d,shift-1)!=0 {
+        var sticky=mant & 1;
+        var j=shift-2;
+        while j>=0 && sticky==0 { sticky=pm_bit(v,n,d,j); j=j-1; }
+        mant=mant+sticky;
+    }
+    return ((e+bias-1) << f)+mant;
+}
+// For |x| >= 2^e, exp(+|x|) rounds to infinity and exp(-|x|)
+// rounds to zero once 2^e exceeds (bias + fraction bits) * ln 2.
+// Use 3/4 > ln 2 so this shortcut only fires on a proven bound.
+fn pm_exp_saturated(e:i64,f:i64,bias:i64)->bool {
+    var p=4;
+    var remaining=e;
+    let limit=3*(bias+f);
+    while p<limit && remaining>0 { p=p*2; remaining=remaining-1; }
+    return p>=limit;
+}
+fn pm_exact(kind:i64,single:bool,word:i64)->i64 {
+    var f=52;
+    var bias=1023;
+    if single { f=23; bias=127; }
+    let trig=kind==PM_SIN || kind==PM_COS;
+    if !trig && kind!=PM_EXP && kind!=PM_LOG { exit(2); }
+    let unit=1 << f;
+    let one=bias << f;
+    let inf=(2*bias+1) << f;
+    let sign=(2*bias+2) << f;
+    // The word ABI may carry unrelated bits above a binary32 input.
+    // Reconstruct only the target sign and magnitude before fast returns.
+    let x=word & (sign-1);
+    let bits=(word & sign) | x;
+    let neg=(bits & sign)!=0;
+    if x>inf { return bits | (unit >>> 1); }
+    if kind==PM_LOG && x==0 { return sign | inf; }
+    if (kind==PM_LOG && neg) || (trig && x==inf) { return sign | inf | (unit >>> 1); }
+    if kind==PM_LOG && x==one { return 0; }
+    if kind==PM_LOG && x==inf { return inf; }
+    var m=x & (unit-1);
+    var e=(x >>> f)-bias;
+    if kind!=PM_LOG && e<=-f-4 {
+        if kind==PM_SIN { return bits; }
+        return one;
+    }
+    if kind==PM_EXP && pm_exp_saturated(e,f,bias) {
+        if neg { return 0; }
+        return inf;
+    }
+    if e== -bias {
+        e=e+1;
+        while m<unit { m=m*2; e=e-1; }
+    } else { m=m+unit; }
+    var precision=2*(f+4);
+    if trig && e>0 { precision=precision+e; }
+    vec v:i64;
+    while true {
+        let n=1+(precision+PM_W-1)/PM_W;
+        while vec_len(v)<(PM_PRODUCT+2)*n { vec_push(v,0); }
+        var ok=pm_constant(v,n,trig);
+        var negative=false;
+        var scale=0;
+        if ok && kind==PM_LOG {
+            negative=e<0;
+            if negative {
+                pm_scale(v,n,PM_C,-e-1);
+                pm_ratio(v,n,PM_X,2*unit-m,2*unit+m);
+            } else {
+                pm_scale(v,n,PM_C,e);
+                pm_ratio(v,n,PM_X,m-unit,m+unit);
+            }
+            if m==unit && !negative { pm_copy(v,n,PM_Y,PM_C); }
+            else {
+                ok=pm_series(v,n,PM_Y,PM_ATANH);
+                if ok {
+                    pm_scale(v,n,PM_Y,2);
+                    pm_add(v,n,PM_Y,PM_Y,PM_C);
+                }
+            }
+        } else if ok {
+            let q=pm_reduce(v,n,trig,m,e,f);
+            if q<0 { ok=false; }
+            else if trig {
+                var quadrant=q;
+                if kind==PM_COS { quadrant=(q+1) & 3; }
+                negative=(quadrant>=2)!=(neg && kind==PM_SIN);
+                var series=PM_SIN;
+                if (quadrant & 1)!=0 { series=PM_COS; }
+                ok=pm_series(v,n,PM_Y,series);
+            } else if neg { scale= -q; ok=pm_series(v,n,PM_Y,PM_DECAY); }
+            else { scale=q; ok=pm_series(v,n,PM_Y,PM_EXP); }
+        }
+        if ok {
+            let lo=pm_round(v,n,PM_Y,f,bias,scale);
+            let hi=pm_round(v,n,PM_Y+1,f,bias,scale);
+            if lo==hi {
+                if negative { return lo | sign; }
+                return lo;
+            }
+        }
+        precision=precision*2;
+    }
+    exit(2);
+}

@@ -40,7 +40,7 @@ def compare(info, size, align, fields):
 def firmware(work, records):
     # Check the declarations actually used by the shipped loader. A prefix
     # ends at the last consumed member, before the rest of the C table.
-    info = inspect(work, examples/'pages.gy', examples/'efi-pages.gy')
+    info = inspect(work, examples/'pages.gy', examples/'efi-services.gy', examples/'efi-pages.gy')
     descriptor = records['EFI_MEMORY_DESCRIPTOR']
     aliases = {'Type': 'kind', 'NumberOfPages': 'pages', 'Attribute': 'attributes',
                'CRC32': 'crc', 'FirmwareVendor': 'vendor', 'ConsoleInHandle': 'inHandle',

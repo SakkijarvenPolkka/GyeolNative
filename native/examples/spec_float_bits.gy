@@ -1,0 +1,24 @@
+// The contracts cover raw bit transformations. Floating-point wrappers
+// are ordinary functions, outside the verified integer leaves.
+@spec { range0: -9223372036854775808 9223372036854775807
+        result: band(x0,9223372036854775807) }
+fn clearSign64(bits:i64)->i64 {
+    return (bits << 1) >>> 1;
+}
+
+@spec { range0: 0 4294967295 result: band(x0,2147483647) }
+fn clearSign32(bits:i64)->i64 {
+    return (bits << 33) >>> 33;
+}
+
+fn magnitude64(value:f64)->f64 {
+    return f64_from_bits(clearSign64(f64_bits(value)));
+}
+fn magnitude32(value:f32)->f32 {
+    return f32_from_bits(clearSign32(f32_bits(value)));
+}
+
+fn main(a:i64,b:i64)->i64 {
+    print(f64_bits(magnitude64(f64_from_bits(a))));
+    return f32_bits(magnitude32(f32_from_bits(b)));
+}

@@ -1,8 +1,5 @@
-// Disjoint integer boxes for explicitly selected piecewise polynomials.
-// The argument capacity comes from the polynomial degree workspace.
-// The two sparse banks are also used by the mutually exclusive bitvector
-// method. A fresh proof initializes every range and tuple before reading it.
-// No unique-table or generation metadata lives in these scratch banks.
+// Disjoint signed boxes for min/max polynomials. The mutually exclusive
+// bitvector evaluator uses the same two scratch banks with fresh rows.
 const SC_PIECES = 4;
 const TXT_PIECEWISE = 132;
 const TXT_PIECES = 133;
@@ -10,10 +7,10 @@ fn sc_pieces(row:i64)->bool {
     return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) == SC_PIECES;
 }
 fn piece_box(index:i64)->i64 {
-    return paged_row(Region(0,0,2*poly_capacity()),index,K_PAGE_BV_BITS);
+    return paged_row(Region(0,0,2*sc_axis_count()),index,K_PAGE_BV_BITS);
 }
 fn piece_point(index:i64)->i64 {
-    return paged_row(Region(0,0,poly_capacity()),index,K_PAGE_BV_NODES);
+    return paged_row(Region(0,0,sc_axis_count()),index,K_PAGE_BV_NODES);
 }
 fn piece_inputs(pair:i64,axes:i64)->i64 {
     let point:i64 = piece_point(pair);
@@ -38,13 +35,13 @@ fn piece_precedes(a:i64,b:i64,axes:i64)->bool {
 // Return the first congruent predecessor. Both compiler issuers parse
 // an ordinary early return. The current node represents a new class.
 fn piece_representative(first:i64,p:i64)->i64 {
-    let op:i64 = bv_kind(get(p+1));
+    let op:i64 = bv_word_op(get(p+1));
     let a:i64 = get(p+2);
     let b:i64 = get(p+3);
     let commute:bool = op == SP_ADD || op == SP_MUL || op == SP_MIN || op == SP_MAX;
     var q:i64 = first;
     while q != p {
-        if bv_kind(get(q+1)) == op {
+        if bv_word_op(get(q+1)) == op {
             let c:i64 = get(q+2);
             let d:i64 = get(q+3);
             if (piece_equal(a,c) && piece_equal(b,d)) ||
@@ -59,10 +56,13 @@ fn piece_representative(first:i64,p:i64)->i64 {
 // in the temporary rebinding cell before the inline pass reuses it.
 // Avoid repeated recursive comparison of shared subgraphs. Inputs retain
 // their distinct identities even when their declared intervals match.
+fn piece_literal(id:i64)->bool {
+    return id < SP_WIDE_LITERAL || get(id+1) == SC_LITERAL;
+}
 fn piece_equal(a:i64,b:i64)->bool {
     if a == b { return true; }
-    if bv_literal(a) || bv_literal(b) {
-        return bv_literal(a) && bv_literal(b) && sv_get(a) == sv_get(b);
+    if piece_literal(a) || piece_literal(b) {
+        return piece_literal(a) && piece_literal(b) && sv_get(a) == sv_get(b);
     }
     return get(a+6) == get(b+6);
 }
@@ -83,32 +83,63 @@ fn piece_classes(first:i64,axes:i64)->i64 {
 // Full bounds on decoded operands are necessary here. A wrapping machine
 // expression is polynomial over the word ring but its signed ordering can
 // flip at a wrap. Never choose a branch from such a bound.
-fn piece_choices(first:i64,axes:i64)->i64 {
-    var needs:i64 = 0;
-    var node:i64 = first;
-    while node != 0 {
-        let op:i64 = bv_kind(get(node+1));
-        let a:i64 = get(node+2);
-        let b:i64 = get(node+3);
-        let select:bool = op == SP_MIN || op == SP_MAX;
-        if !select && op != SP_ADD && op != SP_SUB && op != SP_MUL { return -1; }
-        if !poly_bounds(poly_cell(node),op,a,b) { return -1; }
-        _ = poly_degrees(node,axes);
-        if select && !piece_equal(a,b) && poly_limit(a,1) > poly_limit(b,0) && poly_limit(b,1) > poly_limit(a,0) {
-            var axis:i64 = 0;
-            while axis < axes {
-                if poly_degree(node,axis) != 0 { needs = needs | (1 << axis); }
-                axis = axis+1;
-            }
-        }
-        node = get(node+5);
+// Keep one degree column, shared with the polynomial checker. The
+// split flags live in separate per-axis rows so no host-word bit mask
+// limits the number of arguments. Revisit every operation on each axis.
+const K_PAGE_PIECE_FLAGS = 169;
+fn piece_flag(axis:i64)->i64 {
+    return paged_row(Region(0,0,1),axis,K_PAGE_PIECE_FLAGS);
+}
+fn piece_choices(row:i64,first:i64,box:i64,axes:i64,limit:i64)->i64 {
+    var axis:i64 = 0;
+    while axis < axes {
+        let cell:i64 = poly_cell(sv_node(axis));
+        _ = put(cell,get(box+2*axis));
+        _ = put(cell+1,get(box+2*axis+1));
+        _ = put(cell+2,0);
+        axis = axis+1;
     }
-    return needs;
+    var points:i64 = 1;
+    var unresolved:bool = false;
+    axis = 0;
+    while axis < axes {
+        if axis > 0 { _ = put(poly_cell(sv_node(axis-1))+2,0); }
+        _ = put(poly_cell(sv_node(axis))+2,1);
+        _ = put(piece_flag(axis),0);
+        var node:i64 = first;
+        while node != 0 {
+            let op:i64 = bv_word_op(get(node+1));
+            let a:i64 = get(node+2);
+            let b:i64 = get(node+3);
+            let select:bool = op == SP_MIN || op == SP_MAX;
+            if axis == 0 {
+                if !select && op != SP_ADD && op != SP_SUB && op != SP_MUL { return -1; }
+                if !poly_bounds(poly_cell(node),op,a,b) { return -1; }
+            }
+            let degree:i64 = poly_merge(a,b,op == SP_MUL,limit);
+            _ = put(poly_cell(node)+2,degree);
+            if select && degree != 0 && !piece_equal(a,b) &&
+               poly_limit(a,1) > poly_limit(b,0) && poly_limit(b,1) > poly_limit(a,0) {
+                _ = put(piece_flag(axis),1);
+                unresolved = true;
+            }
+            node = get(node+5);
+        }
+        let root:i64 = sv_output(0);
+        var width:i64 = poly_merge(get(root),get(root+1),false,limit)+1;
+        let span:i64 = get(box+2*axis+1)-get(box+2*axis);
+        if span >= 0 && span < width { width = span+1; }
+        if width > limit/points { points = limit+1; } else { points = points*width; }
+        _ = put(sc_axis(row,axis)+3,width);
+        axis = axis+1;
+    }
+    if unresolved { return 0; }
+    return points;
 }
 
 // Select by unsigned span. Subtracting signed endpoints can wrap, including
 // on the complete signed domain. The lower child keeps the midpoint.
-fn piece_split(box:i64,other:i64,axes:i64,needs:i64)->bool {
+fn piece_split(box:i64,other:i64,axes:i64)->bool {
     var split:i64 = -1;
     var span:i64 = 0;
     var i:i64 = 0;
@@ -117,7 +148,7 @@ fn piece_split(box:i64,other:i64,axes:i64,needs:i64)->bool {
         let high:i64 = get(box+2*i+1);
         _ = put(other+2*i,low);
         _ = put(other+2*i+1,high);
-        if (needs & (1 << i)) != 0 && low < high {
+        if get(piece_flag(i)) != 0 && low < high {
             let size:i64 = high-low;
             if (size ^ (1 << 63)) >= (span ^ (1 << 63)) {
                 split = 2*i;
@@ -139,7 +170,7 @@ fn piece_emit(row:i64,box:i64,axes:i64,start:i64,count:i64)->i64 {
         let point:i64 = piece_point(start+i);
         var axis:i64 = 0;
         while axis < axes {
-            let width:i64 = get(row+SP_MASKS+axis);
+            let width:i64 = get(sc_axis(row,axis)+3);
             _ = put(point+axis,get(box+2*axis)+k%width);
             k = k/width;
             axis = axis+1;
@@ -149,61 +180,46 @@ fn piece_emit(row:i64,box:i64,axes:i64,start:i64,count:i64)->i64 {
     return start+count;
 }
 
-fn piece_plan(row:i64,first:i64,cost:i64)->i64 {
+// Each work debit is checked by division before forming its product.
+// A negative result is a refusal. No partial list is a successful proof.
+fn piece_plan(row:i64,first:i64,cost:i64,allowance:i64)->i64 {
     let at:i64 = get(row+OBJ_BODY);
-    let axes:i64 = sv_scalar_axes();
-    if axes < 1 || axes > poly_capacity() { return sp_reject(SP_PATH,at,0,0); }
+    let axes:i64 = sc_axis_count();
+    if axes < 1 || cost < 1 { return sp_reject(SP_PATH,at,0,0); }
+    if cost > allowance/cost { return sp_reject(SP_BUDGET,at,cost,allowance/cost); }
+    var left:i64 = allowance/cost-cost;
     let root:i64 = piece_box(0);
+    if root < 0 { return sp_reject(SP_BUDGET,at,axes,left); }
     var i:i64 = 0;
     while i < axes {
-        _ = put(root+2*i,get(row+OBJ_RANGE_LOW+i));
-        _ = put(root+2*i+1,get(row+OBJ_RANGE_HIGH+i));
+        _ = put(root+2*i,sc_bound_at(row,i,0));
+        _ = put(root+2*i+1,sc_bound_at(row,i,1));
         i = i+1;
     }
-    let spent:i64 = get(C_SPEC_WORK);
-    let allowance:i64 = (SV_BUDGET-spent)*SC_CASES;
     var pending:i64 = 1;
-    var visited:i64 = 0;
+    var leaves:i64 = 0;
     var total:i64 = 0;
-    var work:i64 = cost*cost;
-    if work > allowance { return sp_reject(SP_BUDGET,at,work,allowance); }
     _ = piece_classes(first,axes);
     while pending > 0 {
         pending = pending-1;
         let box:i64 = piece_box(pending);
-        visited = visited+1;
-        // Pay for four interval corners and one degree per axis, even
-        // if the box has to be subdivided again.
-        work = work+cost*(4+axes);
-        if work > allowance { return sp_reject(SP_BUDGET,at,work,allowance); }
-        _ = poly_inputs(row,axes,box);
-        let needs:i64 = piece_choices(first,axes);
-        if needs < 0 { return sp_reject(SP_PATH,at,0,0); }
-        if needs == 0 {
-            let count:i64 = poly_points(row,axes);
-            if count <= 0 { return sp_reject(SP_PATH,at,0,0); }
-            if count > SC_CASES-total-pending {
-                return sp_reject(SP_BUDGET,at,total+pending+count,SC_CASES);
-            }
-            work = work+cost*count;
-            if work > allowance { return sp_reject(SP_BUDGET,at,work,allowance); }
-            total = piece_emit(row,box,axes,total,count);
-        } else {
-            // Each outstanding child needs at least one point. No
-            // depth-first path can halve a 64-bit axis over 64 times.
-            if total+pending+2 > SC_CASES {
-                return sp_reject(SP_BUDGET,at,total+pending+2,SC_CASES);
-            }
-            if pending >= 64*axes || !piece_split(box,piece_box(pending+1),axes,needs) {
-                return sp_reject(SP_PATH,at,0,0);
-            }
+        if axes+4 > left { return sp_reject(SP_BUDGET,at,axes+4,left); }
+        left = left-axes-4;
+        let count:i64 = piece_choices(row,first,box,axes,left);
+        if count < 0 { return sp_reject(SP_PATH,at,0,0); }
+        if count == 0 {
+            let other:i64 = piece_box(pending+1);
+            if other < 0 || pending+2 > left { return sp_reject(SP_BUDGET,at,pending+2,left); }
+            if !piece_split(box,other,axes) { return sp_reject(SP_PATH,at,0,0); }
             pending = pending+2;
+        } else {
+            if count > left || piece_point(total+count-1) < 0 { return sp_reject(SP_BUDGET,at,count,left); }
+            left = left-count;
+            total = piece_emit(row,box,axes,total,count);
+            leaves = leaves+1;
         }
     }
-    if total < 1 || (visited & 1) != 1 { return sp_reject(SP_PATH,at,0,0); }
-    _ = put(C_SPEC_WORK,spent+(work+SC_CASES-1)/SC_CASES);
-    // The widths are only temporary. The number of leaves of a full
-    // binary split tree is (visited+1)/2.
-    _ = put(row+SP_MASKS,(visited+1)/2);
+    if leaves < 1 || total < leaves { return sp_reject(SP_PATH,at,0,0); }
+    _ = put(row+SP_MASKS,leaves);
     return put(row+SP_ELEMENT,total);
 }

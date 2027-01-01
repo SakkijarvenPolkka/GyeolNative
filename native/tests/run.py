@@ -52,7 +52,7 @@ def main():
         'owner_returns_g74','owner_recovery_g74','scalar_owner_builds',
         'partial_slices','partial_slice_boundaries','slice_windows','slice_alias',
         'lifetime_diagnostics','lifetime_boundaries','lifetime_scope_controls',
-        'binary','reproduction','builders','textindex','residency','scale','pages',
+        'binary','read_bytes_at','reproduction','builders','textindex','residency','scale','pages',
         'records','record_values','struct_layout','layout_read','layout_read_edges','layout_store','layout_store_edges',
         'distinct','distinct_edges','distinct_usage','static_assert','static_assert_oracle',
         'distinct_assertions','domain_boundaries','layout_constants_cli',
@@ -66,12 +66,36 @@ def main():
         'call_effects','modules','syntax','else_if_chain','branch_order','seed_else_if','seed_host_bounds_g11','template_relocations','host_cursor','workspace_startup','query','inspect_targets',
         'transactions','packages',
         'build_determinism','build_determinism_bounds','preview_cli_evidence','cli_output_reasons',
-        'x64_code_growth','size_replay',
+        'x64_code_growth','x64_far_edges','x64_far_layout','incremental_wide','size_replay',
     ]
     if WIN: tests.append('history')
     for name in tests: execute(name,'tests/'+name+'.py')
     execute('bare_scalar_arithmetic','tests/bare_scalar_arithmetic.py')
     execute('scalar_four','tests/scalar_four.py')
+    execute('spec_auto','tests/spec_auto.py')
+    execute('scalar_six','tests/scalar_six.py')
+    execute('scalar_shifts','tests/scalar_shifts.py')
+    execute('scalar_expand','tests/scalar_expand.py')
+    execute('scalar_float','tests/scalar_float.py')
+    execute('scalar_fp_decode','tests/scalar_fp_decode.py')
+    execute('scalar_mutual','tests/scalar_mutual.py')
+    execute('scalar_direct','tests/scalar_direct.py')
+    execute('scalar_math','tests/scalar_math.py')
+    execute('scalar_mixed','tests/scalar_mixed.py')
+    execute('scalar_stack','tests/scalar_stack.py')
+    execute('scalar_spill','tests/scalar_spill.py')
+    execute('scalar_pe_unwind','tests/scalar_pe_unwind.py')
+    execute('scalar_stack_adapter','tests/scalar_stack_adapter.py')
+    execute('scalar_stack_gir','tests/scalar_stack_gir.py')
+    execute('scalar_real_cycle','tests/scalar_real_cycle.py')
+    execute('scalar_capacity','tests/scalar_capacity.py')
+    execute('scalar_portable','tests/scalar_portable.py')
+    execute('scalar_series_bounds','tests/scalar_series_bounds.py')
+    execute('scalar_typed_manifest','tests/scalar_typed_manifest.py')
+    execute('scalar_flow','tests/scalar_flow.py')
+    execute('scalar_fallback','tests/scalar_fallback.py')
+    execute('scalar_image_wide','tests/scalar_image_wide.py')
+    execute('scalar_recovery','tests/scalar_recovery.py')
     execute('scalar_cli','tests/scalar_cli.py')
     execute('scalar_proof_targets','tests/scalar_proof_targets.py','--selector')
     execute('scalar_object_metadata','tests/scalar_object_metadata.py')

@@ -113,7 +113,7 @@ def exercise(compiler, work):
     invalid = [
         ("wrong", source.replace(b"return max(delta,-delta);", b"return max(delta,-delta)+1;"),
          dict(reason="spec_mismatch", inputs=[-7, -5], expected=2, actual=3)),
-        ("budget", b"@spec { range0:0 65536 result:x0 }\nfn ident(x:i64)->i64 { return x; }\n",
+        ("budget", b"@spec { range0:0 65536 work:2 proof:exhaustive result:x0 }\nfn ident(x:i64)->i64 { return x; }\n",
          dict(reason="spec_budget", actual=65537, limit=65536)),
         ("domain", b"@spec { range0:9223372036854775807 9223372036854775807 result:add(x0,1) }\n"
          b"fn overflow(x:i64)->i64 { return x+1; }\n", dict(reason="spec_domain", inputs=[(1 << 63)-1])),

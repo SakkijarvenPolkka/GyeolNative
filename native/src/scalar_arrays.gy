@@ -123,7 +123,7 @@ fn sum_real(n:i64,ty:i64)->i64 {
         _ = add_real_terms(width,ty,step);
         _ = integer_imm(IR_ADD,0,step*width);
         _ = integer_imm(IR_SUB,10,1);
-        _ = fix(x64_branch(5),top);
+        _ = x64_patch(x64_branch(5),top);
         tail = n % width;
     }
     _ = add_real_terms(tail,ty,step);
@@ -150,15 +150,15 @@ fn find_f64(n:i64)->i64 {
     _ = integer_imm(IR_ADD,0,16);
     _ = integer_imm(IR_ADD,11,2);
     _ = x64_alu(7,11,n-1);
-    _ = fix(x64_branch(12),top);
+    _ = x64_patch(x64_branch(12),top);
     if n % 2 != 0 { _ = find_f64_mask(242); }
     _ = x64_literal(0,-1);
     _ = x64_rr(133,1,1);
     let empty:i64 = x64_branch(4);
-    _ = fix(found,pc());
+    _ = x64_patch(found,pc());
     _ = x64_ext(0,0,188,193); // bsf eax,ecx, lowest matching lane
     _ = x64_rr(1,0,11);
-    return fix(empty,pc());
+    return x64_patch(empty,pc());
 }
 
 // Search uses the same equality as a scalar expression. A byte comparison
@@ -181,8 +181,8 @@ fn find_scalar(ty:i64, level:i64)->i64 {
     _ = integer_imm(IR_ADD,11,1);
     _ = x64_rr(129,11,7);
     _ = x64_le(n,4);
-    _ = fix(x64_branch(12),top);
+    _ = x64_patch(x64_branch(12),top);
     _ = x64_literal(11,-1);
-    _ = fix(found,pc());
+    _ = x64_patch(found,pc());
     return x64_rr(137,0,11);
 }

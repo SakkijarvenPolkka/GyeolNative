@@ -47,7 +47,7 @@ fn owner_layouts()->i64 {
         var count:i64 = 0;
         var i:i64 = 0;
         while i < get(base+1) {
-            if collection_owner(get(base+9+3*i)) { count = count+1; }
+            if collection_owner(get(record_field(base,i)+1)) { count = count+1; }
             i = i+1;
         }
         _ = put(base+6,count);
@@ -61,7 +61,7 @@ fn owner_layouts()->i64 {
             var i:i64 = 0;
             var words:i64 = 0;
             while i < get(base+1) {
-                let at:i64 = base+8+3*i;
+                let at:i64 = record_field(base,i);
                 let ty:i64 = get(at+1);
                 let site:i64 = field_site(at);
                 _ = put(at+2,words);
@@ -143,6 +143,7 @@ fn layout_scalar(storage:i64)->i64 {
     return IR_I64;
 }
 fn layout_lane(storage:i64)->i64 {
+    if storage == K_BYTE_STATUS { return 2; }
     if is_distinct(storage) {
         let width:i64 = get(row(storage)+2);
         var lane:i64 = 0;
@@ -153,15 +154,45 @@ fn layout_lane(storage:i64)->i64 {
     return storage-LAYOUT_U8;
 }
 
-// Layout offsets are byte counts. Use the full aligned element index
-// even for a sparse layout that cannot fit in a signed displacement.
-fn layout_load(base:i64,at:i64,site:i64)->i64 {
-    _ = checked_layout_view(base,site);
-    _ = x64_address(KEY_ld,0,0,K_VIEW_DATA,true);
+// Dynamic indices are checked before converting to a byte offset. Only
+// the validated element index crosses later argument evaluations.
+fn layout_index(storage:i64,level:i64)->i64 {
+    let site:i64 = here();
+    if !take(91) { return syntax_detail(370,site,694); }
+    let value:i64 = checked_operand(1,level+1);
+    if value < 0 { return value; }
+    if !take(93) { return missing(); }
+    _ = x64_alu(7,0,storage & K_SCALAR_ARRAY_MASK);
+    return bounds_unless(2,site);
+}
+fn layout_access(at:i64,store:bool,level:i64)->i64 {
     let field:FieldInfo = field_info(at);
-    let lane:i64 = layout_lane(field.kind_id);
-    _ = x64_lit(10,field.word >> lane);
-    return raw_memory(RAW_READ+lane,false,0,10);
+    let element:i64 = layout_element(field.kind_id);
+    let lane:i64 = layout_lane(element);
+    if layout_array(field.kind_id) {
+        // Add the byte offset to the checked view, then scale only the index.
+        _ = x64_lit(11,field.word);
+        _ = x64_rr(1,10,11);
+        if store {
+            _ = move_word(11,temp_place(level),false);
+            return raw_memory(RAW_WRITE+lane,true,10,11);
+        }
+        _ = raw_memory(RAW_READ+lane,false,10,0);
+    } else {
+        // Retain the compact aligned load/store. For packed scalars include
+        // the unscaled low bytes that would otherwise be rounded down.
+        let tail:i64 = field.word & ((1<<lane)-1);
+        if store {
+            if tail != 0 { _ = x64_alu(0,10,tail); }
+            _ = x64_lit(11,field.word >> lane);
+            return raw_memory(RAW_WRITE+lane,true,10,11);
+        }
+        if tail != 0 { _ = x64_alu(0,0,tail); }
+        _ = x64_lit(10,field.word >> lane);
+        _ = raw_memory(RAW_READ+lane,false,0,10);
+    }
+    if element == K_BYTE_STATUS { return x64_rr(99,0,0); }
+    return 0;
 }
 
 // layout(Header,view).field consumes one hosted byte view. The projection
@@ -187,11 +218,19 @@ fn layout_read(name:i64,level:i64)->i64 {
     if at < 0 { return at; }
     let temporary:bool = get(C_FRESH_VIEW) != 0;
     _ = put(C_FRESH_VIEW,0);
-    if temporary { _ = save_temp(level); }
+    let storage:i64 = get(at+1);
+    if temporary || layout_array(storage) { _ = save_temp(level); }
     _ = ir_effect(name);
-    _ = layout_load(base,at,name);
+    _ = checked_layout_view(base,name);
+    if layout_array(storage) {
+        let index:i64 = layout_index(storage,level);
+        if index < 0 { return index; }
+        _ = move_word(10,temp_place(level),false);
+        _ = x64_address(KEY_ld,10,10,K_VIEW_DATA,true);
+    } else { _ = x64_address(KEY_ld,0,0,K_VIEW_DATA,true); }
+    _ = layout_access(at,false,level);
     if temporary { _ = view_rewind(temp_place(level)); }
-    let result:i64 = layout_scalar(get(at+1));
+    let result:i64 = layout_scalar(layout_element(storage));
     _ = ir_opaque(name,result);
     return result;
 }
@@ -208,30 +247,40 @@ fn layout_store(name:i64)->i64 {
     if !take(44) { return missing(); }
     let at:i64 = named_member(base,here());
     if at < 0 { return at; }
+    let storage:i64 = get(at+1);
+    let element:i64 = layout_element(storage);
+    var position:i64 = 0;
+    if layout_array(storage) {
+        let index:i64 = layout_index(storage,0);
+        if index < 0 { return index; }
+        _ = save_temp(0);
+        position = 1;
+    }
     if kind() == 41 { return arity_error(name,4); }
     if !take(44) { return missing(); }
-    let view:i64 = checked_argument(K_MUT_BYTES,1,name,3);
+    let view:i64 = checked_argument(K_MUT_BYTES,position+1,name,3);
     if view < 0 { return view; }
     let owned:bool = get(C_FRESH_VIEW) != 0;
     _ = put(C_FRESH_VIEW,0);
-    _ = save_temp(0);
+    _ = save_temp(position);
     _ = checked_layout_view(base,name);
     if kind() == 41 { return arity_error(name,4); }
     if !take(44) { return missing(); }
-    let value:i64 = checked_argument(layout_scalar(get(at+1)),1,name,4);
+    let value:i64 = checked_argument(layout_scalar(element),position+1,name,4);
     if value < 0 { return value; }
     if kind() == 44 { return arity_error(name,4); }
     if !take(41) { return missing(); }
     if !take(59) { return syntax_help(201,here(),608); }
-    let field:FieldInfo = field_info(at);
-    let lane:i64 = layout_lane(field.kind_id);
-    _ = checked_storage(0,lane,name);
-    _ = move_word(10,temp_place(0),false);
+    if element == K_BYTE_STATUS {
+        _ = x64_rr(137,11,0);
+        _ = x64_rr(99,11,11);
+        _ = x64_rr(57,0,11);
+        _ = bounds_unless(4,name);
+    } else { _ = checked_storage(0,layout_lane(element),name); }
+    _ = move_word(10,temp_place(position),false);
     _ = x64_address(KEY_ld,10,10,K_VIEW_DATA,true);
-    // Every checked offset is an exact multiple of its lane width.
-    _ = x64_lit(11,field.word >> lane);
-    _ = raw_memory(RAW_WRITE+lane,true,10,11);
-    if owned { _ = view_rewind(temp_place(0)); }
+    _ = layout_access(at,true,0);
+    if owned { _ = view_rewind(temp_place(position)); }
     return 0;
 }
 
@@ -355,7 +404,7 @@ fn named_member(base:i64,first:i64)->i64 {
     if !take(1) { return missing(); }
     var i:i64 = 0;
     while i < get(base + 1) {
-        let field:i64 = base + 8 + i * 3;
+        let field:i64 = record_field(base,i);
         if same(name, get(field)) {
             return field;
         }
@@ -441,7 +490,7 @@ fn construct(name:i64, level:i64, ty:i64)->i64 {
     while i < count {
         if kind() == 41 { return arity_error(name, count); }
         if i > 0 && !take(44) { return missing(); }
-        let field:i64 = base + 8 + i * 3;
+        let field:i64 = record_field(base,i);
         let field_ty:i64 = get(field+1);
         let start:i64 = out+1+get(field+2);
         if collection_owner(field_ty) {

@@ -12,14 +12,15 @@ from variants import cc, root, invoke, suffix
 from freestanding import efi, targets
 
 MIN, MAX = -(1 << 63), (1 << 63)-1
-CODE, LAYOUT = 1 << 30, 1 << 31
+CODE, LAYOUT, PE = 1 << 30, MAX, (1 << 32)-1
+SIGN32 = 1 << 31
 
 
 def actual_functions(sources):
     """Use the shipped arithmetic and encoders, replacing only the output sink."""
     files = {
         'arena': 'arena_fits arena_end',
-        'link': 'link_status link_align',
+        'link': 'link_status link_align link_u32',
         'host_scan': 'hs_round',
         'word_x64': 'x64_wide x64_rel32',
         'bare_image': 'native_frame_size native_word_sites native_rel32 bare_extent bare_function_end',
@@ -30,7 +31,7 @@ def actual_functions(sources):
     for unit, names in files.items():
         text = (sources/'src'/(unit+'.gy')).read_text('utf8')
         if unit == 'arena':
-            for k in ('K_CODE_BYTES', 'K_LAYOUT_BYTES', 'K_BODY_BYTES'):
+            for k in ('K_LAYOUT_BYTES', 'C_CALLBACK', 'C_RESOLVE_PASS'):
                 parts.append(re.search(r'^const '+k+r'\s*=[^;]+;', text, re.M)[0])
         for name in names.split():
             start = text.index('fn '+name+'(')
@@ -42,7 +43,9 @@ def actual_functions(sources):
                     break
             else:
                 raise AssertionError(name)
-    parts.append('fn hs_i(v:i64)->i64 { print(v & 4294967295); return 0; }\n'
+    # Test resolved instructions in a plain device function.
+    parts.append('fn get(cell:i64)->i64 { if cell == C_RESOLVE_PASS { return 1; } return 0; }\n'
+                 'fn hs_i(v:i64)->i64 { print(v & 4294967295); return 0; }\n'
                  'fn hs_fail()->i64 { return -1; }')
     return '\n'.join(parts)
 
@@ -53,23 +56,22 @@ def signed(v, width):
 
 def checks():
     for n in [MIN, -1, 0, 3, 4, 511, 512, 513, 4095, 4096, 4097, CODE-1,
-              CODE, CODE+1, LAYOUT-1, LAYOUT, 1 << 32, MAX]:
+              CODE, CODE+1, SIGN32, SIGN32+1, PE-12287, PE-8191, PE, 1 << 32, MAX-1, MAX]:
         for firmware in (False, True):
             size = n if not firmware else ((n+4095)//4096+2)*4096
-            yield f'bare_extent({n},{str(firmware).lower()})', (size if 4 <= n <= CODE else -1)
+            yield f'bare_extent({n},{str(firmware).lower()})', (size if 4 <= n and size <= (PE if firmware else LAYOUT) else -1)
     for first in (0, 1024, -1, CODE, CODE+1, MIN, MAX):
-        for at in (0, 1024, CODE-(128 << 10), CODE-1, CODE, CODE+1023, CODE+1024, MAX):
-            end = first+CODE
-            valid = first >= 0 and first <= at < end <= LAYOUT
-            want = min(at+(128 << 10), end) if valid else -1
+        for at in (0, 1024, CODE-(128 << 10), CODE-1, CODE, CODE+1023, CODE+1024, LAYOUT-1, LAYOUT, MAX):
+            want = LAYOUT if 0 <= first <= at < LAYOUT else -1
             yield f'bare_function_end({first},{at})', want
     for n, d, t in [(CODE, CODE, 0), (CODE, CODE-1, 1), (CODE, CODE, 1),
-                    (CODE+1, 0, 0), (CODE, -1, 1), (4, MAX, MAX), (4, 0, MIN)]:
-        ok = 0 <= n <= CODE and min(d, t) >= 0 and n+d+t <= LAYOUT
+                    (CODE+1, 0, 0), (CODE, LAYOUT-CODE, 0), (CODE, LAYOUT-CODE, 1),
+                    (CODE, -1, 1), (4, MAX, MAX), (4, 0, MIN)]:
+        ok = min(n, d, t) >= 0 and n+d+t <= LAYOUT
         yield f'link_status({n},{d},{t})', 0 if ok else 411
     for n, step, limit in [(MIN, 512, LAYOUT), (0, 0, LAYOUT), (CODE-1, 512, CODE),
                            (CODE+1, 4096, CODE), (LAYOUT-1, 4096, LAYOUT),
-                           (LAYOUT+1, 4096, LAYOUT), (MAX-4095, 4096, MAX),
+                           (PE+1, 4096, LAYOUT), (MAX-4095, 4096, MAX),
                            (MAX, 4096, MAX), (MAX, 1, MAX)]:
         end = (n+step-1)//step*step if n >= 0 and step > 0 else -1
         yield f'link_align({n},{step},{limit})', end if end <= limit else -1
@@ -78,34 +80,39 @@ def checks():
         for words in [MIN, -1, 0, 1, 2, 255, 256, 4095, 4096, (1 << 28)-1,
                       1 << 28, 1 << 31, 1 << 32, (MAX-23)//8, MAX//8, MAX]:
             n = ((prefix+words*8+bias+15)//16)*16-bias
-            ok = words >= 0 and n <= (MAX if wide else LAYOUT-1)
+            ok = words >= 0 and n <= (MAX if wide else SIGN32-1)
             yield f'native_frame_size({prefix},{words},{str(wide).lower()})', n if ok else -1
     for n in [MIN, MIN+16, -4096, -4080, -16, -1, 0, 16, 4080, 4096, 8160,
               1 << 31, 1 << 32, MAX-15, MAX]:
         size = max(1, (abs(n)+4079)//4080)*4
         yield f'arm_adjust_bytes({n})', size if n != MIN and n % 16 == 0 else -1
-    for a, b in [(0, 0), (100, 4), (0, LAYOUT-4), (LAYOUT-4, 0), (1, 1),
+    for a, b in [(0, 0), (100, 4), (0, SIGN32), (SIGN32+4, 0),
+                 (0, (LAYOUT-4) & -4), ((LAYOUT-4) & -4, 0),
+                 (0, LAYOUT & -4), (LAYOUT & -4, 0), (1, 1),
                  (0, 2), (MIN, 0), (0, MAX), (LAYOUT, 0), (1 << 32, 0)]:
-        good = 0 <= a < LAYOUT and 0 <= b < LAYOUT and a % 4 == b % 4 == 0
+        good = 0 <= min(a, b) and max(a, b)+4 <= LAYOUT and a % 4 == b % 4 == 0
         yield f'word_test({a},{b})', int(good)
 
 
 def encodings():
-    for site, dest in [(0, 4), (LAYOUT-4, 0), (0, LAYOUT-1), (LAYOUT-3, 0),
+    for site, dest in [(0, 4), (SIGN32-4, 0), (SIGN32-3, 0), (0, SIGN32+3), (0, SIGN32+4),
+                       (LAYOUT-4, 0), (LAYOUT-4, LAYOUT-1), (0, LAYOUT-1), (LAYOUT-3, 0),
                        (-1, 0), (1 << 32, 0), (0, MAX), (0, LAYOUT), (MAX, MIN)]:
-        ok = 0 <= site <= LAYOUT-4 and 0 <= dest < LAYOUT
+        ok = 0 <= site <= LAYOUT-4 and 0 <= dest < LAYOUT and -SIGN32 <= dest-site-4 < SIGN32
         yield f'native_rel32({site},{dest})', 'x64', ok, dest-site-4, False
     # A late function may still have unresolved zero placeholders. Only
     # sizing can defer the range check. A resolved branch to zero must fail.
     for site, dest, resolve in [(CODE-16, 0, False), (CODE-16, 0, True),
                                 (CODE-16, CODE-4, True), (CODE-4, CODE-16, True),
-                                (CODE-3, 0, False), (CODE, MAX, False)]:
-        valid = min(site, dest) >= 0 and max(site, dest) < LAYOUT and (site | dest) % 4 == 0
+                                (CODE-3, 0, False), (CODE, MAX, False),
+                                (LAYOUT & -4, (LAYOUT-4) & -4, True),
+                                ((LAYOUT-4) & -4, LAYOUT & -4, False)]:
+        valid = min(site, dest) >= 0 and max(site, dest)+4 <= LAYOUT and (site | dest) % 4 == 0
         delta = dest-site if resolve else 0
         expr = f'arm_jump_at({site},{dest},true,{str(resolve).lower()})'
         yield expr, 'arm', valid and -(1 << 27) <= delta < (1 << 27), delta, True
     for machine, lo, hi in [('arm', -(1 << 27), (1 << 27)-4),
-                             ('rv', -LAYOUT, LAYOUT-2052)]:
+                             ('rv', -SIGN32, SIGN32-2052)]:
         for d in [MIN, lo-4, lo, -2048, -4, -1, 0, 2, 4, 2044, 2048, hi, hi+4,
                   LAYOUT, 1 << 32, MAX]:
             for call in (False, True):

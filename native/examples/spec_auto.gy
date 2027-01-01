@@ -1,0 +1,52 @@
+// The largest legal difference is INT64_MAX. Extending either end by
+// one makes the reference invalid for at least one pair of inputs.
+@spec {
+    range0: -4611686018427387904 4611686018427387903
+    range1: -4611686018427387904 4611686018427387903
+    proof: auto
+    result: sub(max(x0,x1),min(x0,x1))
+}
+fn gap(a:i64,b:i64)->i64 {
+    let delta = a - b;
+    return max(delta,-delta);
+}
+
+// Each argument covers 65536 values. Degree one along each axis is
+// sufficient to prove the reassociated expression at 16 grid points.
+@spec {
+    range0: -32768 32767 range1: -32768 32767
+    range2: -32768 32767 range3: -32768 32767
+    proof: auto
+    result: add(mul(x0,x1),mul(x2,x3))
+}
+fn dot(a:i64,b:i64,c:i64,d:i64)->i64 {
+    return d*c + b*a;
+}
+
+@spec {
+    range0: -9223372036854775808 9223372036854775807
+    proof: auto
+    result: min(max(x0,-100),100)
+}
+fn clamp(x:i64)->i64 {
+    if x < -100 { return -100; }
+    if x > 100 { return 100; }
+    return x;
+}
+
+// Full signed i64 inputs, including the sign bit of the mask.
+@spec {
+    range0: -9223372036854775808 9223372036854775807
+    range1: -9223372036854775808 9223372036854775807
+    range2: -9223372036854775808 9223372036854775807
+    range3: -9223372036854775808 9223372036854775807
+    proof: auto
+    result: bxor(bor(band(x0,x2),band(x1,bxor(x2,-1))),x3)
+}
+fn select_bits(a:i64,b:i64,mask:i64,extra:i64)->i64 {
+    return (b ^ ((a ^ b) & mask)) ^ extra;
+}
+
+fn main()->i64 {
+    return clamp(gap(-10,10) + dot(3,4,2,5) + select_bits(0,0,-1,0));
+}

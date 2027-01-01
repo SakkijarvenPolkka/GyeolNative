@@ -1,7 +1,12 @@
 # Scalar proof manifest v2
 
-For standalone scalar proofs use version 2 of `gyeol.scalar-proof` exactly
-when one or more exports have four inputs. Use [v1](scalar-proof-v1.md) when every
+Apply the [module selection rules](scalar-proof-targets.md) first to
+check for typed signatures and floating operations. Among integer claims,
+check [v4](scalar-proof-v4.md) for five or six inputs, reference shifts
+and extended formulas. Then check [v3](scalar-proof-v3.md) for bitvector
+proofs, four-input polynomials and larger concrete runs. Among the remaining modules,
+use version 2 of `gyeol.scalar-proof` exactly when at least one export has four
+inputs. Use [v1](scalar-proof-v1.md) when every
 export has one to three inputs. This choice applies to the complete module.
 For example, a two-input polynomial and a four-input exhaustive claim share
 one v2 manifest. Tools reject either version if the raw file requires the
@@ -15,7 +20,7 @@ arithmetic, with these changes.
   i64 ranges. Each index `argument` is its position, from 0 through 3.
   Its formula may use `x3` for the fourth input. The product of all four
   widths is `cases`, from 1 through 65,536. Argument 0 varies fastest.
-* A polynomial still has at most three inputs. Only polynomial claims have
+* In v2 a polynomial has at most three inputs. Only polynomial claims have
   a `grid`. Additional machine contracts remain outside this checker.
 * The object and raw report retain their formats. The link prefix remains
   `gyeol_v1_`. For a four-input function the ABI marker is followed by five

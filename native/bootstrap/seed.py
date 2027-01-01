@@ -164,7 +164,6 @@ class Emitter(Parser):
         self.need(self.block(),'missing return')
         self.need(not self.peek(),'trailing tokens')
         a.mark(self.exit); a.end(f)
-        self.need(f.end-f.start<=128*1024,'bootstrap function exceeds 128 KiB')
 
     def temp(self,index):
         index+=len(self.env)
@@ -343,7 +342,7 @@ def core_object(work):
     a.symbols['stack-fault']=56
     # The checked host reserves the core up to its writable section.
     # Bound the complete aligned image independently of any one body.
-    limit=min(work-CORE_RVA,1<<30)
+    limit=work-CORE_RVA
     for name in names:
         Emitter(a,decls,name,records,constants)
         if align(a.pos,512)>limit: raise ValueError('bootstrap core outside host layout')

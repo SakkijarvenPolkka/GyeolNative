@@ -218,6 +218,11 @@ default to zero. With `@spec` alone the compiler still decodes the
 leaf and checks the selected scalar or slice profile. The proof
 reports measured resources and omits undeclared machine limits.
 Operations outside the profile are always rejected.
+A standalone scalar spec may use a [private scratch frame](scalar-proof-v8.md).
+For an explicit machine contract, enable `allow_spill: true` and declare
+a sufficient `max_stack` in bytes. Check `proof.stackBytes` and
+`proof.spills` for the measured frame and number of stack stores.
+A failed placement under a no-spill contract still reports S325.
 A [linked GIR entry](target-v1.md#embedded-declarations) can supply
 the checked definitions in the same input.
 
@@ -248,57 +253,87 @@ signature and contract produce the same exported leaf and header.
 ## Ordinary integer expressions
 
 See [affine](../examples/affine.gy) and [signed offset](../examples/signed_offset.gy).
-Scalar `@spec` and `@machine_contract` each accept one to four explicit
-i64 arguments. A four-input arithmetic claim uses exhaustive checking.
-The `proof: poly` profile accepts one to three inputs.
-Inputs use RDI, RSI, RDX and RCX on
-System V or RCX, RDX, R8 and R9 on Windows, in order. Both return an i64
-in RAX.
+Native scalar `@spec` and `@machine_contract` each accept one or more explicit i64
+arguments and return an i64 in RAX. The System V leaf takes its inputs in
+RDI, RSI, RDX, RCX, R8 and R9, then in successive eight-byte slots
+starting at RSP + 8. A Windows caller supplies the
+first four in RCX, RDX, R8 and R9 and any remaining arguments on the stack.
+The [adapter](#microsoft-x64-entry-and-unwind-records) transfers them to
+the same leaf registers and incoming slots. Hosted scalar contracts can also use
+[floating or mixed signatures](#floating-point-scalar-signatures).
 
-Number inputs from zero in declaration order. Use `range0` through
-`range3` for the declared inputs and `x0` through `x3` in the formula.
+Number inputs from zero in declaration order. Use `rangeN` for input N
+and `xN` in the formula.
 A one-parameter function has only `range0` and `x0`. The lane indices
 in a layout formula have a separate meaning.
+
+The table below describes hosted scalar declaration diagnostics.
 
 | Problem | Diagnostic site |
 |---|---|
 | Empty parameter list | S320 at the closing parenthesis |
-| Excess parameter or non-i64 parameter | S350 at the first excess name or the incorrect type |
-| Non-i64 result | S324 at the result type, before proof generation |
+| Unsupported parameter type | S350 at the incorrect type |
+| Unsupported result type | S324 at the result type, before proof generation |
+| Return expression of the wrong type | S305 at the expression |
 | Unknown type | S202 at the unknown type name |
 | Extra or duplicate range | S353 at the offending key, or S323 for an unknown machine key |
 | Missing scalar spec range | S353 at the parameter that lacks a range |
 | Out-of-range formula input | S357 at the input token |
 
-The compiler reads the formula before the signature. A scalar `x4`
-therefore produces S357 before it reaches a fifth parameter. See
+The compiler resolves positional references against the signature. A
+scalar `x6` requires a seventh parameter and its matching range. See
 the [diagnostic examples](../tests/scalar_arity_diagnostics.py).
 On bare-x64 a mismatch between a signature and its declared domain
 or formula still points at the spec clause. The diagnostic identifies
 which relation failed.
 
-Use immutable `let` bindings and explicit returns. Supported operators are
-addition, subtraction, multiplication, bitwise AND/OR/XOR, unary minus,
-complement, signed `min` and `max`. User-defined calls, loops, updates,
-division, remainder, shifts and effects fail even in unused expressions.
+Use explicit returns, `let` bindings and local `var` updates. The body
+supports addition, subtraction, multiplication, bitwise AND/OR/XOR, unary
+minus, complement, signed `min` and `max`. The shift operators `<<`, `>>`
+and `>>>` correspond to `shl`, `sar` and `shr` in the reference. Use a
+direct integer literal from 0 through 63 for the count. Left shift keeps
+the low 64 bits. Right shifts copy the sign bit with `>>` and fill with
+zeros with `>>>`. The result is interpreted as signed i64. Integer division
+and remainder are available only in the reference.
 
-A standalone exhaustive scalar `@spec` also accepts `if`, `else if`, `else`
+[Loops and recursion](../examples/scalar_flow.gy) may depend on the
+arguments. A `for i in lo..hi` evaluates both bounds once and excludes
+`hi`. A `while` tests its condition before each iteration. Loop
+bodies may bind values, update locals and nest loops. They cannot return
+early. Even an empty range must have a valid body. The compiler masks
+updates for inputs that have already left the loop.
+
+A standalone scalar spec may use guarded direct or mutual recursion
+with pure helpers. See the [integer](../examples/scalar_mutual.gy) and
+[floating-point](../examples/scalar_real_cycle.gy) cycles. Calls inside return expressions can use a work queue.
+Intermediate calculations that affect local control flow may still require
+eager evaluation.
+Every reachable call to a contracted peer must stay in that peer's own
+declared ranges. The compiler must establish termination for the entire
+input box within the [expansion limits](spec-extended.md).
+Register and expression limits still apply. The final leaf contains no
+calls or loop branches. Input-dependent selections exclude `proof: poly`.
+
+A standalone scalar `@spec` outside `proof: poly` accepts `if`, `else if`, `else`
 and early returns. See [distance and clipping](../examples/scalar_branches.gy).
-Each condition compares two i64 expressions with one of `==`, `!=`, `<`,
-`<=`, `>` or `>=`. Parentheses may enclose the comparison or either operand.
+Each condition compares two expressions of the same type with `==`,
+`!=`, `<`, `<=`, `>` or `>=`. Integer comparisons are signed. For
+`f32` and `f64`, negative and positive zero compare equal. If either
+operand is NaN, only `!=` is true. Parentheses may enclose the
+comparison or either operand.
 Use braces. Each explicit arm must contain at least one return. An arm can
 fall through an inner condition to a later statement. A binding in an arm
-is local to it. The first matching return wins, and every path through the
+is local to it. An arm can update variables declared inside the arm.
+The first matching return wins, and every path through the
 function must return. The checker also validates arms outside the declared
 ranges and rejects statements after a complete return.
 
-The compiler converts these decisions to pure integer selections and checks
-the same decoded arithmetic over every input tuple. The reference formula
+For native leaves the compiler converts decisions to pure integer
+selections and checks the decoded arithmetic over the full domain. The reference formula
 stays unchanged. A counterexample can point at the comparison that selects
-the result. A decision chain shares the depth limit of 48 with its function
-body. Complex selections can still exceed the expression or register budget
-and fail with S359 or S325. Keep scalar bodies straight-line when requesting
-`proof: poly` or adding a machine contract.
+the result. Decision chains use explicit paged continuations. Complex selections can still exceed the expression or register budget
+and fail with S359 or S325. Conditional returns are unavailable with
+`proof: poly` or an additional machine contract.
 
 A scalar reference uses zero-based argument positions. For example,
 this standalone declaration compares an interval width with the
@@ -312,10 +347,10 @@ fn distance(a:i64,b:i64)->i64 {
 }
 ~~~
 
-Give each `rangeN` once before `result` in `@spec`. Four inputs need
-`range0` through `range3`. The variables `x0` through `x3` refer to the parameters in signature
-order, regardless of the order of the range declarations. Every axis counts,
-even when the formula ignores one. The first axis varies fastest.
+Give each `rangeN` once before `result` in `@spec`. Input positions follow
+the signature regardless of the order of the range declarations. A sweep
+counts every axis, even when the formula ignores one. The first axis
+varies fastest.
 The [grid delay](../examples/pop_delay.gy) checks 7 × 7 × 7 × 7 = 2,401
 tuples. Both opposite corners differ by twelve steps, so the delay is
 480 milliseconds. A mismatch reports all four input values in order.
@@ -325,11 +360,17 @@ For a straight-line function, put the optional `@machine_contract` after
 just before the definition of `popDelayMs` to limit its code size as well.
 A machine contract without `@spec` may include ranges but makes no
 arithmetic claim. The independent scalar checker accepts only standalone
-arithmetic claims. Endpoints are inclusive signed i64 values. Scalar result formulas allow signed i64 constants.
-By default the range widths can multiply to at most 65,536. The compiler
-evaluates that exact Cartesian product by decoding the final x86-64 bytes.
-Reference intermediates and results must fit signed 64 bits. Overflow and
-division by zero reject the proof. This includes the minimum signed integer
+arithmetic claims. Endpoints are inclusive signed i64 values. Scalar
+references allow signed i64 constants and use paged term and operand stacks.
+[Portable plans](scalar-portable.md) derive argument count from the signature.
+Use `nmh: data` before `result` for the optional source data-flow check.
+
+The default checks every tuple when the product of the inclusive widths
+is at most 65,536. Larger domains enter [automatic selection](#automatic-scalar-proofs).
+Use `proof: exhaustive` to require every tuple even above that threshold.
+All native methods use the final decoded x86-64 operations.
+Integer reference intermediates and results must fit signed 64 bits.
+Integer overflow and division by zero reject the proof. This includes the minimum signed integer
 divided by negative one. Buffer formulas retain signed 32-bit bounds. Native
 operations keep their 64-bit semantics. The Gyeol caller checks the ranges
 and traps with R008 before entry. The debug C header checks int64_t
@@ -358,6 +399,99 @@ For example, if a three-byte instruction starts after three bytes and
 the limit is four bytes, `objectOffset` points to that instruction's
 start. The source span still covers the name of the exceeded field.
 
+## Floating-point scalar signatures
+
+Hosted native scalar contracts accept one or more arguments. Choose `i64`,
+`f32` or `f64` independently for each argument and the result.
+The C header uses `int64_t`, `float` and `double` respectively.
+The link symbol records the result first and the parameters in
+declaration order using `i`, `f` and `r`. See the
+[direct floating-point](../examples/scalar_direct.gy),
+[mixed](../examples/scalar_mixed.gy) and
+[i64 bit-cast](../examples/scalar_float.gy) examples.
+
+| Public type | Inclusive range of permitted encodings | System V inputs | Result |
+|---|---|---|---|
+| `i64` | signed i64 | RDI, RSI, RDX, RCX, R8, R9 | RAX |
+| `f32` | 0 through 4,294,967,295 | low 32 bits of XMM0 through XMM7 | low 32 bits of XMM0 |
+| `f64` | signed i64 | low 64 bits of XMM0 through XMM7 | low 64 bits of XMM0 |
+
+System V numbers the integer and floating arguments separately.
+For example, `fn combine(n:i64,z:f32)->f32` takes `n` in RDI and
+`z` in XMM0. A Windows caller supplies them in RCX and XMM1.
+The COFF adapter maps the first four positional slots and any further
+stack arguments to the System V register banks and incoming stack slots.
+
+Gyeol callers and the debug C header check the declared ranges using
+the original IEEE encodings. For up to six parameters, MOVD or MOVQ copies each
+floating input into the next free integer register, RSI for `z` in the
+example. The leaf transfers a floating result from RAX to XMM0 before
+any scratch frame restoration and RET. The decoder checks each transfer and counts it toward the
+instruction limits. For binary32 it also checks that MOVD cannot discard
+significant high bits. See [manifest v7](scalar-proof-v7.md).
+Larger signatures preserve the floating inputs in XMM8 through XMM15.
+[Manifest v8](scalar-proof-v8.md) describes typed incoming stack reads.
+
+The [SSE2 arithmetic rules](scalar-proof-v5.md) apply to native leaves.
+Keep exceptions masked, rounding nearest with ties to even and gradual
+underflow enabled. Each `+`, `-`, `*` or `/` uses two input transfers,
+one scalar operation and one output transfer. A [fused multiply-add](../examples/scalar_fused.gy)
+uses three inputs and one rounding. Executing it requires FMA3 and
+operating-system support for AVX. The [v6 contract](scalar-proof-v6.md)
+also defines the bounded rounded recurrences for `sin`, `cos`, `exp` and
+`log`. The [portable proof mode](scalar-portable.md) uses full-domain
+software arithmetic. Its operation plan carries no native ABI or
+machine-resource claim.
+
+## Automatic scalar proofs
+
+Use `proof: auto` before `result` to request automatic selection at any size.
+The compiler derives the proof from the live reference operations and the decoded
+machine operations. [The example](../examples/spec_auto.gy) includes a
+signed distance, a dot product, a clamp and a four-input bit selection.
+
+1. Try the polynomial argument below. Every reference intermediate needs
+   safe signed bounds. A failed bound can be conservative.
+2. Check whole-word congruence by matching operators and their operand
+   classes. If the results match, check reference safety over the entire
+   input box. Split uncertain ranges into disjoint regions and require
+   every region to pass. Counterexample probes can refute a claim only.
+3. For supported integer operations, try an exact reduced ordered binary
+   decision diagram. Constrain every signed input to its declared range. The violation predicate is the
+   disjunction of reference overflow and any differing output bit.
+   Only a false predicate on the entire domain proves equivalence.
+   Re-evaluate a satisfying assignment concretely for diagnostics.
+4. If symbolic methods are unavailable or the diagram is incomplete, try
+   a full sweep when it fits. Integer division and remainder in the
+   reference require this path. A partial sweep never discharges a claim.
+
+Each export gets at least 256 work units by default, each worth 65,536
+elementary operations. To specify a strict allowance, write `work: N`
+after the ranges, before the optional `proof` field. Use a positive integer
+whose product with 65,536 fits signed i64. For example,
+`range0: 0 65536 work: 3 proof: exhaustive result: x0` pays for all 65,537
+tuples of an identity function.
+
+For a grid or sweep with a given number of live operations per point,
+the charge in operations is `points * (2 + live)`. The automatic allowance in units is
+the larger of the catalog minimum and `2 + live + arity`.
+Symbolic work charges for word comparisons, interval checks,
+counterexample searches, decision operations, node creation and table probes.
+When a full sweep fits, its cost is reserved during symbolic search.
+An exhausted search with no complete fallback returns `S324 spec_budget`.
+Changing the dimensions of an input box or the order of the decisions can
+change the cost. Module limits also apply to private kernels.
+
+The proof records the chosen method. `bitvector` has zero enumerated cases.
+The independent Gyeol checker runs its own word and interval checks and
+uses a different input encoding and variable order for its diagrams.
+When a diagram cannot finish, a reserved full sweep can still complete
+replay. The verdict then reports `replayCases`. Local limits can still
+prevent verification. Set `--work N` on `gyeol-verify` to adjust its
+own allowance for the entire report. A producer's `work` setting cannot
+increase the checker's budget. See [the manifest rules](scalar-proof-targets.md).
+Layout budgets and explicit machine constraints apply separately.
+
 ## Polynomial scalar proofs
 
 [Weighted interpolation](../examples/polynomial.gy) checks two different
@@ -372,8 +506,8 @@ Physical word arithmetic retains its wraparound semantics.
 For each input, derive a degree bound from both graphs. Addition and
 subtraction take the larger bound and multiplication adds bounds. Check
 consecutive integers from the low endpoint through degree plus one
-points, or the entire interval when shorter. The grid must fit 65,536
-tuples. A polynomial of degree d has zero forward difference of order
+points, or the entire interval when shorter. The grid must fit the
+available work budget. A polynomial of degree d has zero forward difference of order
 d+1, also over the ring of words modulo 2⁶⁴. Thus d+1 consecutive zeros
 force the difference of the two answers to stay zero along that axis.
 Apply this argument once per axis to cover the input box. No inversion
@@ -438,9 +572,14 @@ x0 through x3 select an input in this group. For example, the expression
 `@spec { layout: u8x2 lanes: [x1,x0] }` specifies a byte swap.
 The verifier takes the union of the formula and physical input dependencies
 per output. Each proof covers both paths and all lane positions.
-The default maximum is 16 input bits per output. Acceptable values of
-`budget` after the layout are 8, 16 and 24. See [luma](../examples/luma.gy)
-for an opt-in sweep over three independent bytes.
+The default maximum is 16 input bits per output. A positive `budget`
+after the layout changes the upper bound in bits. The actual dependency
+product must fit a positive i64 counter. Use `work: N` after the optional
+budget for a separate operation allowance. Signed lanes preserve the raw
+bits for decoding and a signed input for the reference formula.
+The packed formula, operand stack and physical value graph grow in pages.
+The ordinary buffer instruction stream is still separately bounded.
+See [luma](../examples/luma.gy) for a sweep over three independent bytes.
 
 The older layout names are shorthand for specific contracts. For RGBA8 the RGB formula can use
 the current component `c` and the same pixel's alpha `a`. The alpha formula
@@ -462,12 +601,13 @@ one sweep after the physical masks of **all** positions have passed.
 No native code is executed during the check.
 
 A reference has at most 32 nodes and depth 12, starting at zero.
-The proof supports 128 vector computations and 256 scalar nodes per
-function. Across a module, at most 256 units of work are accepted.
-A function uses one unit plus the number of live computed nodes and
-distinct expression pairs for a full 16-bit sweep. Smaller domains are
-charged proportionally, rounded up. An extended sweep reserves 192 extra
-units. Exceeding a bound rejects the export.
+The decoder walks the full instruction sequence within its node storage.
+For packed arithmetic the rate is one plus the number of live computed
+nodes and distinct expression pairs. An explicit `work: N` pays the rate
+on every tuple before any results are shared. With the automatic per-export allowance
+a sweep up to one work unit of tuples pays that exact charge. For a larger
+sweep the extended profile charges the larger of the tuple count and the
+rate times one unit. Exceeding a bound rejects the export.
 
 The result `arithmetic: "exhaustive"` covers the declared formula over
 this domain. An unannotated function reports `unverified`. A failed
@@ -515,9 +655,9 @@ does not decide arbitrary algebraic identities.
 The slice form uses xmm0 through xmm7. Self-xor and self-compare can
 initialize a register. A module has a shared budget of
 4,096 buffer stream entries including loop delimiters. The independent
-decoder still limits each verified kernel leaf to 65,536 bytes. A
-declaration can impose a tighter bound. The [ordinary function
-limit](selfhost.md#source-and-image-storage) applies separately.
+decoder follows the emitted span for standalone scalar objects. Hosted bodies
+and buffer kernels use the same growing code storage.
+Any declared machine limits are enforced on decoded bytes.
 
 ## Artifact contract
 
@@ -537,17 +677,19 @@ symbol points there directly.
 
 COFF reports `format` as `COFF`, `abi` as `ms-x64` and `scope` as
 `verified-leaf`. Each external symbol points to an adapter at file
-position `entryOffset` with length `adapterBytes`. It saves RDI and RSI,
-reserves 72 bytes including 32 bytes of home space, saves XMM6 and XMM7,
-and maps arguments into the leaf registers. Its direct relative call
-targets the first verified instruction. It restores the nonvolatile
-registers and stack before returning. Each adapter uses 88 bytes before
-the call, plus the return address pushed by that call. A leaf with
+position `entryOffset` with length `adapterBytes`. It saves RDI and RSI.
+The compact adapter reserves 72 more bytes and saves XMM6 and XMM7.
+For a wide scalar signature, the adapter reserves the System V outgoing
+area rounded up to a multiple of 16 bytes, 160 bytes to preserve XMM6
+through XMM15, and eight bytes for alignment. Its prologue probes each
+full stack page before allocation. Each adapter maps all arguments to
+the shared leaf and restores the saved registers after the direct call.
+The call itself pushes a return address. A leaf with
 `max_stack: 0` can therefore have a Windows entry that uses stack space.
 
 The COFF checker reads back every transfer, call destination, save and
 restore from the completed object. It also checks each symbol name and
-value, the shared `.xdata` unwind recipe, the `.pdata` records and all
+value, the corresponding `.xdata` unwind recipe, the `.pdata` records and all
 three image-relative relocations per entry. The table switches to the
 extended count at 65,535 relocations. A structural failure stops
 publication. The arithmetic proof and resource limits apply to the

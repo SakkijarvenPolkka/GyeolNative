@@ -107,8 +107,8 @@ fn string_call(name: i64, level: i64) -> i64 {
         let in_range: i64 = index_guard(true);
         _ = emit_location(0,pos(name));
         _ = move_word(1,0,false);
-        _ = fix(x64_branch(-2), address(10));
-        _ = fix(in_range, pc());
+        _ = x64_patch(x64_branch(-2), address(10));
+        _ = x64_patch(in_range, pc());
         _ = index_read(3);
     } else {
         _ = x64_address(KEY_ld32,0,0,(id-13)*4,true);
@@ -191,7 +191,7 @@ fn pass_arguments(count:i64,level:i64,top:i64)->i64 {
                 _ = x64_address(KEY_st,0,4,(i-4)*8,true);
             } else {
                 _ = x64_mem(139,11,4,K_RECORD_AREA);
-                _ = x64_address(KEY_lea,11,11,8*(K_FRAME_WORDS-1-top+K_HOME_WORDS),true);
+                _ = x64_address(KEY_lea,11,11,8*(frame_span()-1-top+K_HOME_WORDS),true);
                 return x64_address(KEY_st,11,4,0,true);
             }
         }
@@ -284,12 +284,12 @@ fn call_expression(level: i64) -> i64 {
     if get(C_UNSAFE) == 0 && raw_signature(target) { return syntax_help(360,name,675); }
     if get(C_CALLBACK) == 0 && abi_kind(target) == ABI_CALLBACK { return fail_at(363,name); }
     if get(C_CALLBACK) != 0 && abi_kind(target) != ABI_CALLBACK && abi_kind(target) != ABI_IMPORT {
-        return fail_at(363,name);
+        return syntax_detail(363,name,692);
     }
     _ = record_call(target, name);
     _ = advance();
     _ = advance();
-    let expanded:i64 = inline_target(fn_data,level);
+    let expanded:i64 = inline_call_target(fn_data,level);
     var staged:i64 = 0;
     if expanded == 0 { staged = stage_arguments(count,name); }
     if staged < 0 { return staged; }
@@ -300,6 +300,8 @@ fn call_expression(level: i64) -> i64 {
     let recur:bool = get(C_TAIL_ENABLED) != 0 && get(C_ACTIVE_FN) == target;
     let guarded:bool = get(fn_data+15) != 0 && get(obj_meta(target)+SP_STYLE) == SP_RESULT && get(obj_meta(target)+OBJ_RANGES) != 0;
     let inline_real:bool = expanded != 0 && get(expanded+2) == K_F64;
+    let local_args:bool = expanded != 0 && get(expanded) < 0 && !inline_real &&
+                          !guarded && inline_locals(here(),count);
     let direct:bool = get(C_SYSTEM_TARGET) == 0 && !guarded && !recur &&
                       (expanded == 0 || inline_real) && count <= 4 && simple_arguments(here());
     if kind() != 41 {
@@ -318,14 +320,15 @@ fn call_expression(level: i64) -> i64 {
             }
             _ = expect_at(first,want);
             var ty: i64 = 0;
-            if direct && kind() == 1 && !owner_type(want) {
+            if (direct || local_args) && kind() == 1 && !owner_type(want) &&
+               (tk(first+1) == 44 || tk(first+1) == 41) {
                 let local: i64 = find_local(first);
                 if local < 0 { return unresolved_local(303,first); }
                 ty = get(binding(local) + 1);
                 if ty == K_BUILDER { return fail_at(327, first); }
                 if collection_owner(ty) { return fail_at(334, first); }
                 _ = advance();
-                _ = move_word(word_arg(i),local_place(local),true);
+                if !local_args { _ = move_word(word_arg(i),local_place(local),true); }
                 _ = ir_read(first,local);
             } else {
                 var depth:i64 = level+1;
@@ -356,7 +359,7 @@ fn call_expression(level: i64) -> i64 {
                     if staged != 0 { temporary = frame_home(staged-i); }
                 }
                 _ = put(C_FRESH_VIEW,0);
-                if guarded && ty == 1 {
+                if guarded && sc_word_type(ty) {
                     let range_check:i64 = sc_argument(obj_meta(target),i,first);
                     if range_check < 0 { return range_check; }
                 }
@@ -385,10 +388,21 @@ fn call_expression(level: i64) -> i64 {
     }
     if expanded != 0 {
         _ = put(C_IR_COUNT,0);
-        let root:i64 = inline_replay(InlineSite(expanded,0,level,name));
-        if root <= 0 { return fail_at(501,name); }
+        var key:i64 = 0;
+        if local_args { key = -(name+2); }
+        let ctx:InlineSite = InlineSite(expanded,key,level,name);
+        if get(expanded) < 0 && get(expanded+3) > 255 {
+            _ = ordered_load(ctx);
+            if temporary != 0 { _ = view_rewind(temporary); }
+            _ = ir_note(5,1);
+            return result;
+        }
+        let root:i64 = inline_replay(ctx);
+        if root < 0 || (root == 0 && result != 0) { return fail_at(501,name); }
         _ = put(C_INLINE_TOP,(K_SAVED_RESULT-K_FRAME_TEMP_BASE)/8);
-        _ = inline_value(root,level+count);
+        if get(expanded) < 0 { _ = ordered_emit(root,level+count); }
+        else { _ = inline_value(root,level+count); }
+        if temporary != 0 { _ = view_rewind(temporary); }
         _ = ir_note(5,1);
         return get(fn_data+2);
     }
@@ -422,15 +436,16 @@ fn checked_user_call(target:i64)->i64 {
             _ = x64_mem(139,0,15,K_STACK_FLOOR_OFFSET);
             _ = x64_rr(57,11,0);
         }
-        let enough: i64 = x64_branch(3);
+        // Keep the local skip direct so staged stack arguments remain intact.
+        let enough: i64 = x64_near_branch(3);
         _ = emit_location(0,pos(get(fn_data)));
         _ = move_word(1,0,false);
         let limit: i64 = x64_branch(-2);
-        _ = fix(limit, address(9));
+        _ = x64_patch(limit, address(9));
         _ = fix(enough, pc());
     }
     let site: i64 = x64_branch(-2);
-    return fix(site,user_address(target));
+    return x64_patch(site,user_address(target));
 }
 
 // A bare instruction is still invalid. Only the call-shaped prefix can
@@ -464,15 +479,27 @@ fn atom(level:i64,expected:i64)->i64 {
                     if builtin_call(token,id) { return utility_call(token,level,id); }
                     return syntax_help(350,token,625);
                 }
+                let target:i64 = find_function(token);
+                if target >= 0 { return sc_call(token,target,level); }
+                let math:i64 = sc_math_kind(key);
+                if math != 0 && nominal(token) == 0 { return sc_math_call(token,level,math); }
+                // Real values remain typed inside the expression. The public
+                // leaf receives and returns only their bit-preserving words.
+                let real:i64 = real_builtin(token,key);
+                if (real == K_WORD_BITS || real == K_WORD_FROM_BITS ||
+                    real == KEY_f32_bits || real == KEY_f32_from) && nominal(token) == 0 {
+                    if polynomial(obj_meta(get(C_IR_FN))) { return syntax_detail(350,token,633); }
+                    return real_call(token,level,real);
+                }
                 return fail_at(350,token);
             }
             if tk(token+1) == 46 || tk(token+1) == 91 { return fail_at(350,token); }
             let local:i64 = local_read(0);
             if local < 0 { return local; }
-            if local != 1 { return mismatch(token,1,local); }
+            if local != 1 && !real_type(local) { return mismatch(token,1,local); }
             return local;
         }
-        if tag != 2 && tag != 40 && tag != 45 && tag != 126 { return fail_at(350,token); }
+        if tag != 2 && tag != 5 && tag != 40 && tag != 45 && tag != 126 { return fail_at(350,token); }
     }
     if tag == 309 && tk(token+1) == 40 { return distinct_cast(token,level,1); }
     if tag == 91 { return array_literal(level,expected); }
@@ -480,7 +507,7 @@ fn atom(level:i64,expected:i64)->i64 {
     if tag == 5 {
         _ = advance();
         _ = ir_constant(token,get(auxiliary(token)),K_F64);
-        _ = x64_movabs(0,get(auxiliary(token)));
+        if !ir_capture() { _ = x64_movabs(0,get(auxiliary(token))); }
         return K_F64;
     }
     if tag == 4 {
@@ -493,7 +520,7 @@ fn atom(level:i64,expected:i64)->i64 {
         _ = advance();
         // RIP-relative pointer to the unique immutable record for this value.
         _ = ir_constant(token,get(auxiliary(token)),3);
-        _ = emit(K_LITERAL_REF,get(auxiliary(token)));
+        _ = x64_data_address(K_LITERAL_REF,get(auxiliary(token)));
         return 3;
     }
     if tag == 1 {
@@ -634,17 +661,32 @@ fn typed_expression(minimum:i64,level:i64,expected:i64)->i64 {
             let next:i64 = expression(prio+1,level+1);
             if next < 0 { return next; }
             if next != 2 { return mismatch(second,2,next); }
-            _ = fix(skip_other,pc());
+            _ = x64_patch(skip_other,pc());
             if edge != 0 { _ = ir_emit(IRInst(IR_JOIN,edge,get(C_IR_LAST),0,2),start,op_site); }
             else { _ = ir_opaque(start,2); }
         } else {
             if ty != IR_I64 || !replay_binary(op_site,-1,op) {
                 var rhs:i64 = 0;
                 if ir_capture() {
-                    if !sc_operator(op) {
-                        return sp_unsupported(obj_meta(get(C_ACTIVE_FN)),350,op_site,op);
+                    // A helper expands into the enclosing scalar contract.
+                    let row:i64 = obj_meta(get(C_IR_FN));
+                    if real_type(ty) {
+                        if polynomial(row) { return syntax_detail(350,op_site,633); }
+                        if !f64_op(op) { return fail_at(350,op_site); }
+                    } else if !sc_operator(op) {
+                        return sp_unsupported(row,350,op_site,op);
+                    }
+                    if lane_shift(op) {
+                        if polynomial(row) { return syntax_detail(350,op_site,633); }
+                        if kind() != 2 { return syntax_detail(350,second,SP_SHIFT_HINT); }
                     }
                     rhs = expression(prio+1,level+1);
+                    if rhs == IR_I64 && lane_shift(op) && get(C_IR_TRUNCATED) == 0 {
+                        let count:IRInst = ir_node(get(C_IR_LAST));
+                        if here() != second+1 || count.op != IR_CONST || count.data < 0 || count.data >= 64 {
+                            return syntax_detail(350,second,SP_SHIFT_HINT);
+                        }
+                    }
                 } else { rhs = right_value(prio,level); }
                 if rhs < 0 { return rhs; }
                 if rhs != ty { return mismatch(second,ty,rhs); }
@@ -657,7 +699,7 @@ fn typed_expression(minimum:i64,level:i64,expected:i64)->i64 {
         tag = tk(op_site);
         prio = priority(tag);
     }
-    if get(C_IR_MODE) == 1 && (ty == K_F64 || ty == 2 ||
+    if get(C_IR_MODE) == 1 && !ir_capture() && (ty == K_F64 || ty == 2 ||
        (ty == IR_I64 && get(C_IR_LAST) > base && get(ir_addr(get(C_IR_LAST))) == IR_TO_I64)) {
         _ = f64_plan(start,base,ty);
     }

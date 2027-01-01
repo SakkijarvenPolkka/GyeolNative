@@ -1,0 +1,31 @@
+// Signed i64 values carry the complete bit pattern of a binary64.
+// A binary32 occupies the low word. The result has zero upper bits.
+@spec {
+    range0: -9223372036854775808 9223372036854775807
+    range1: -9223372036854775808 9223372036854775807
+    range2: -9223372036854775808 9223372036854775807
+    result: f64add(f64mul(x0,x1),x2)
+}
+fn affine64(sample:i64, gain:i64, offset:i64)->i64 {
+    let a = f64_from_bits(sample);
+    let b = f64_from_bits(gain);
+    let c = f64_from_bits(offset);
+    return f64_bits(a*b+c);
+}
+
+@spec {
+    range0: 0 4294967295 range1: 0 4294967295 range2: 0 4294967295
+    result: f32div(f32sub(x0,x1),x2)
+}
+fn normalize32(sample:i64, center:i64, scale:i64)->i64 {
+    let a = f32_from_bits(sample);
+    let b = f32_from_bits(center);
+    let c = f32_from_bits(scale);
+    return f32_bits((a-b)/c);
+}
+
+fn main()->i64 {
+    let y = affine64(f64_bits(3.0),f64_bits(2.0),f64_bits(1.0));
+    let z = normalize32(f32_bits(to_f32(9)),f32_bits(to_f32(1)),f32_bits(to_f32(2)));
+    return trunc_i64(f64_from_bits(y))+trunc_i64(to_f64(f32_from_bits(z)));
+}

@@ -229,9 +229,9 @@ class Audit:
                 ('no-prefix-match','«shl_more»(x0,1)','unknown'),
                 ('inner-shift','add(x0,(mul(x0,2) «>>» 1))','signed'),
                 ('word','«shr_words»(x0,1)','word'),
-                ('named','add(0,«shl»(x0,1))','left'),
-                ('signed-name','«sar»(x0,1)','signed'),
-                ('logical-name','«shr»(x0,1)','logical'),
+                ('named','add(0,shl(x0,«64»))','body-shift'),
+                ('signed-name','sar(x0,«64»)','body-shift'),
+                ('logical-name','shr(x0,«64»)','body-shift'),
                 ('before-later','add(0,x0 «^» (x0 << 1))','bxor'),
                 ('multiline','add(0, // >> 결\n x0\n  «+» 2)','add'),
                 ('comparison-first','add(0,x0 «!=» (x0 << 2))','comparison'),
@@ -270,17 +270,17 @@ class Audit:
         self.reject('budget-product','@spec {layout:u8 budget:8 «*» 2 each:x}\nfn main()->unit{}','constant')
         self.reject('overflow-first',scalar('x0',domain='0 «9223372036854775808» << 1'),'earlier','S104')
         self.reject('overflow-in-group',scalar('add(0,(«9223372036854775808» << 1))'),'earlier','S104')
-        for name,op,ref,key in [('body-left','<<','mul(x0,2)','left'),
+        for name,op,ref,key in [('body-left','<<','mul(x0,2)','body-shift'),
                                 ('body-right','>>','div(x0,2)','body-shift'),
                                 ('body-logical','>>>','div(x0,2)','body-shift'),
                                 ('body-div','/','div(x0,2)','body-div'),
                                 ('body-rem','%','mod(x0,2)','body-rem')]:
-            count=2 if op in ('/','%') else 1
-            self.reject(name,scalar(ref,f'x «{op}» {count}'),key,'S350',
+            body=f'x «{op}» 2' if op in ('/','%') else f'x {op} «64»'
+            self.reject(name,scalar(ref,body),key,'S350',
                         ALL+MANY if op in ('<<','/') else ('check','fix-many'))
         self.reject('unknown-before-body',scalar('«unknown»(x0,2)','x << 1'),'earlier')
-        self.reject('unused-shift',scalar('x0').replace('return x;','let dead=x «<<» 0;return x;'),
-                    'left','S350')
+        self.reject('unused-shift',scalar('x0').replace('return x;','let dead=x << «x»;return x;'),
+                    'body-shift','S350')
 
     def positives(self):
         # Each proposed prefix form is compiled with the same body, inputs
@@ -383,7 +383,7 @@ class Audit:
             ('zero-divisor','spec_domain',scalar('div(x0,0)')),
             ('poly-division','spec_path',scalar('div(x0,1)',poly=True)),
             ('poly-mask','spec_path',scalar('x0','x&7',poly=True)),
-            ('past-budget','spec_budget',scalar('x0','x','0 65536'))]:
+            ('past-budget','spec_budget',scalar('x0','x','0 65536 work:2 proof:exhaustive'))]:
             for mode in ('check',*EXPORTS):
                 row,d,_=self.launch(name,mode,[text.encode()],reject=True)
                 if d.get('code')!='S324' or d.get('contractFailure',{}).get('reason')!=reason:

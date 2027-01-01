@@ -120,14 +120,19 @@ fn gir_check_call(i:i64,ty:i64,b:i64,callee:i64)->i64 {
         let args:i64 = gir_edge_row(2*i);
         let count:i64 = get(args+G_EDGE_COUNT);
         let slice:bool = get(formal_base+2) == K_BYTE_STATUS;
-        if ty != IR_I64 || count != get(formal_base+1) { return 345; }
+        var result:i64 = get(formal_base+2);
+        if slice { result = IR_I64; }
+        if ty != result || count != get(formal_base+1) { return 345; }
         if !slice && get(obj_meta(-callee)+SP_STYLE) != SP_RESULT { return 345; }
         var j:i64 = 0;
         while j < count {
             let actual:i64 = gir_use(get(gir_operands(args)+j),i,b);
             if actual == 0 { return 344; }
-            var expected:i64 = IR_I64;
-            if slice && j == 0 { expected = IR_PTR; }
+            var expected:i64 = get(formal(formal_base,j)+1);
+            if slice {
+                expected = IR_I64;
+                if j == 0 { expected = IR_PTR; }
+            }
             if actual != expected { return 345; }
             j = j+1;
         }

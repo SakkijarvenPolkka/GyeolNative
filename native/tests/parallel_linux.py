@@ -50,8 +50,8 @@ fn main(n:i64)->i64 { return sum(n,0); }
 
 def retry_fixture():
     # A closed scalar leaf is inexpensive as a call, but its repeated
-    # inline expansion exceeds the 128 KiB function limit. The compact
-    # retry remains legal. Compute the result independently modulo 2**64.
+    # inline expansion crosses the former 128 KiB threshold.
+    # Compute the result independently modulo 2**64.
     rounds = 1100
     expr = 'z'
     for i in range(6):
@@ -129,10 +129,18 @@ for target in linux-x64 windows-x64; do
         run ./old build "$unit.gy" -o "$file.base" --target "$target"
         cp stdout reference-log
         run ./cc build "$unit.gy" -o "$file.default" --target "$target"
-        same "$file.base" "$file.default"
+        if test "$unit" = retry; then
+            # The prior compiler retried the oversized inline expansion
+            # using a smaller call sequence. Compare current serial and
+            # parallel binaries, then check both programs independently.
+            cmp reference-log stdout
+            test "$(wc -c <"$file.default")" -gt 131072
+        else
+            same "$file.base" "$file.default"
+        fi
         for n in 1 2 4; do
             run ./cc build --jobs "$n" "$unit.gy" -o "$file.$n" --target "$target"
-            same "$file.base" "$file.$n"
+            same "$file.default" "$file.$n"
         done
         echo "PASS full $unit $target"
     done
@@ -198,6 +206,7 @@ for n in 1 2 4; do
     test "$(products/linux-x64.contract."$n" 3)" = 7
     test "$(products/linux-x64.retry."$n" 3)" = "$(cat retry.expected)"
 done
+test "$(products/linux-x64.retry.base 3)" = "$(cat retry.expected)"
 echo 'PASS execution'
 base=products/linux-x64.test.base
 ./cc build --jobs 2 test.gy -o out-a >a-log & a=$!
@@ -321,9 +330,9 @@ printf '100000 100000\n' >cpu.max
 limit_case outside 4
 
 ./reorder build --jobs 2 retry.gy -o order-retry >stdout 2>trace-retry
-cmp products/linux-x64.retry.base order-retry
-grep -Eq '^(R2|2R)$' trace-retry
-echo 'PASS typed optimizer retry preserves compact output'
+cmp products/linux-x64.retry.default order-retry
+grep -Eq '^2121$' trace-retry
+echo 'PASS both worker phases preserve the expanded inline body'
 mkdir interrupted
 run ./procfd build --jobs 2 test.gy -o proc-output
 cmp "$base" proc-output
@@ -399,7 +408,7 @@ for width in 511 512 513 4094; do
         image="$name$jobs"
         run ./cc build --jobs "$jobs" test.gy -o "$image"
         cmp "$base" "$image"
-        (cd "$name"; test "$(./"$jobs" 5)" = 42)
+        (cd -P "$name"; test "$(./"$jobs" 5)" = 42)
         reject ./cc build --jobs "$jobs" test.gy -o "$image"
         grep -q S503 error
         cmp "$base" "$image"
@@ -407,7 +416,7 @@ for width in 511 512 513 4094; do
     if test "$width" = 4094; then
         reject ./cc build --jobs 4 test.gy -o "${name}zz"
         grep -q S503 error
-        (cd "$name"; test ! -e zz)
+        (cd -P "$name"; test ! -e zz)
     fi
     echo "PASS parent length $width physical path and competing writer"
 done

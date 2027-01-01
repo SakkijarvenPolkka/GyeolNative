@@ -104,7 +104,9 @@ fn array_length(name: i64, level: i64) -> i64 {
     if !borrowed_view(ty) && !array_kind(ty) && !record_array(ty) { return argument_mismatch(first, -1, ty, name,1); }
     if kind() == 44 { return arity_error(name, 1); }
     if !take(41) { return missing(); }
-    if byte_slice(ty) || loop_array(ty) { _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,ty),name,name); }
+    if byte_slice(ty) || loop_array(ty) || (array_kind(ty) && index_analysis()) {
+        _ = ir_emit(IRInst(IR_LENGTH,get(C_IR_LAST),0,0,ty),name,name);
+    }
     if byte_slice(ty) && get(C_FRESH_VIEW) != 0 {
         _ = view_rewind(0);
         _ = put(C_FRESH_VIEW,0);
@@ -137,7 +139,7 @@ fn index_read(ty:i64)->i64 {
 fn bounds_unless(cond:i64,site:i64)->i64 {
     let ok:i64 = x64_branch(cond);
     _ = replacement_error(site);
-    return fix(ok,pc());
+    return x64_patch(ok,pc());
 }
 
 // A descriptor starts with an immutable byte length or a current vector
@@ -172,9 +174,9 @@ fn word_subview(ty:i64,start:i64,bracket:i64)->i64 {
     let reversed:i64 = x64_branch(7);
     _ = x64_address(KEY_cmp,8,1,0,true);
     let ok:i64 = x64_branch(6);
-    _ = fix(reversed,pc());
+    _ = x64_patch(reversed,pc());
     _ = replacement_error(bracket);
-    _ = fix(ok,pc());
+    _ = x64_patch(ok,pc());
     var result:i64 = ty;
     if word_view(ty) {
         _ = x64_address(KEY_ld,1,1,K_VIEW_DATA,true);
@@ -245,6 +247,117 @@ fn postfix(level:i64,expected:i64)->i64 {
     return ty;
 }
 
+// The ordinary validation pass records a nonnegative, inclusive maximum.
+// A negative key cannot be consumed as an exact constant by ir_read.
+// ir_clear_local invalidates both kinds of fact when a slot is reused.
+const PLAN_INDEX = 41;
+fn index_analysis()->bool {
+    return get(C_IR_MODE) == 1 && get(C_IR_TRUNCATED) == 0 &&
+           get(C_SYSTEM_TARGET) == 0 && get(C_UNSAFE) == 0 && !ir_capture();
+}
+fn index_span(id:i64,first:i64,end:i64)->bool {
+    if id <= 0 || get(ir_value(id)+2) != IR_I64 { return false; }
+    let at:i64 = ir_addr(id);
+    return get(at+5) == first && get(at+6) == end;
+}
+// Return a nonnegative upper bound or a negative sentinel. Keep this
+// local to range analysis: a fixed length never permits skipping the
+// evaluation of the array expression, which may have side effects.
+fn index_atom_limit(id:i64)->i64 {
+    if id <= 0 || get(ir_value(id)+2) != IR_I64 { return -1; }
+    let c:IRConst = ir_known(id);
+    if c.known != 0 { return c.value; }
+    let q:IRInst = ir_node(id);
+    if q.op == IR_READ {
+        let info:i64 = ir_local(q.data);
+        if get(info) == -1-get(binding(q.data)) { return get(info+1); }
+    }
+    if q.op == IR_LD && byte_slice(q.ty) { return 255; }
+    if q.op == IR_LENGTH && array_kind(q.ty) { return array_count(q.ty); }
+    if q.op == IR_SUB && q.left > 0 && q.right > 0 {
+        let length:IRInst = ir_node(q.left);
+        if length.op != IR_LENGTH || !array_kind(length.ty) { return -1; }
+        let delta:IRConst = ir_known(q.right);
+        if delta.known != 0 && delta.value >= 0 { return array_count(length.ty)-delta.value; }
+    }
+    if q.op == IR_SHR {
+        let shift:IRConst = ir_known(q.right);
+        if shift.known != 0 { return (-1) >>> (shift.value & 63); }
+    }
+    return -1;
+}
+fn index_limit(id:i64)->i64 {
+    if id <= 0 { return -1; }
+    let op:i64 = get(ir_addr(id));
+    if op != IR_AND && op != IR_ADD { return index_atom_limit(id); }
+    let q:IRInst = ir_node(id);
+    let a:i64 = index_atom_limit(q.left);
+    let b:i64 = index_atom_limit(q.right);
+    // AND only clears bits. Either nonnegative operand is an upper
+    // bound, even when the other word is negative or unknown.
+    if op == IR_AND {
+        if a < 0 { return b; }
+        if b < 0 || a < b { return a; }
+        return b;
+    }
+    // For sums both facts must hold and cover every possible carry.
+    if a >= 0 && b >= 0 && a <= 9223372036854775807-b { return a+b; }
+    return -1;
+}
+fn index_record(slot:i64,limit:i64)->i64 {
+    if limit < 0 { return 0; }
+    let info:i64 = ir_local(slot);
+    _ = put(info,-1-get(binding(slot)));
+    return put(info+1,limit);
+}
+// Inspect an immutable initializer before bind_local can retire its last
+// source operand and recycle that local's home for the new declaration.
+fn index_initializer(first:i64)->i64 {
+    if !index_analysis() { return -1; }
+    let id:i64 = get(C_IR_LAST);
+    if !index_span(id,first,here()-1) { return -1; }
+    return index_limit(id);
+}
+// Both endpoints are evaluated before the induction variable is bound.
+// A body entry entails 0 <= lo <= i < hi, including after continue.
+fn index_induction(slot:i64,lower:i64,split:i64)->i64 {
+    if !index_analysis() { return 0; }
+    let upper:i64 = get(C_IR_LAST);
+    if !index_span(lower,get(binding(slot))+2,split) || !index_span(upper,split+1,here()) { return 0; }
+    if index_limit(lower) < 0 { return 0; }
+    let limit:i64 = index_limit(upper);
+    if limit <= 0 { return 0; }
+    return index_record(slot,limit-1);
+}
+// Only replay omits the unsigned check. Keep evaluating receiver, index
+// and value at the original sites even when the mask itself is zero.
+fn fixed_index(ty:i64,site:i64)->bool {
+    if get(C_SYSTEM_TARGET) != 0 || get(C_UNSAFE) != 0 || !array_kind(ty) { return false; }
+    return within_extent(ty,site,site+1,array_count(ty));
+}
+// A byte store has two independent checks. The descriptor length is
+// dynamic, while the legal value domain is the fixed unsigned byte range.
+// K_MUT_BYTES distinguishes a value proof from a fixed-array index proof.
+fn within_extent(ty:i64,site:i64,first:i64,count:i64)->bool {
+    if count <= 0 || get(C_SYSTEM_TARGET) != 0 || get(C_UNSAFE) != 0 { return false; }
+    if get(C_IR_MODE) == 2 {
+        if get(ir_metrics(get(C_ACTIVE_FN))+8) != 0 { return false; }
+        let plan:i64 = ir_lookup(site,PLAN_INDEX,false);
+        return plan != 0 && get(plan+4) == ty;
+    }
+    if !index_analysis() { return false; }
+    let id:i64 = get(C_IR_LAST);
+    if !index_span(id,first,here()-1) { return false; }
+    let limit:i64 = index_limit(id);
+    if limit < 0 || limit >= count { return false; }
+    let plan:i64 = ir_lookup(site,PLAN_INDEX,true);
+    if plan != 0 {
+        _ = put(plan+4,ty);
+        _ = put(C_WANT_OPTIMIZE,1);
+    }
+    return false;
+}
+
 fn indexed_value(ty:i64,start:i64,bracket:i64,level:i64,base:i64,temporary:bool)->i64 {
     if kind() == 91 { return mismatch(here(), -1, element_type(ty)); }
     _ = restore_temp(level);
@@ -273,10 +386,15 @@ fn indexed_value(ty:i64,start:i64,bracket:i64,level:i64,base:i64,temporary:bool)
         if kind() == 46 { return member(record_type(ty)); }
         return record_type(ty);
     }
+    // Only a private local array gives this function direct control of
+    // its backing storage. Keep the checked load for table references,
+    // readonly descriptors, returned arrays and borrowed views. The
+    // independent image checker also authenticates the table guard.
+    let proven:bool = mutable_array_name(start,bracket) && fixed_index(ty,bracket);
     if loop_array(ty) { _ = ir_emit(IRInst(IR_LD,base,get(C_IR_LAST),0,ty),start,bracket); }
     // Unsigned comparison rejects negative indices and i >= N before
     // scaling, pointer addition or an element load. Empty arrays always fail.
-    _ = checked_index(0,10,bracket);
+    if !proven { _ = checked_index(0,10,bracket); }
     _ = index_read(ty);
     return element_type(ty);
 }

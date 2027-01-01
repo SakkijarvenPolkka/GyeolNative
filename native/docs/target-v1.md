@@ -66,8 +66,7 @@ GIR1 has no separate four-argument, 512-block or 4,095-operation quota.
 Resource checks still apply. Input coordinates use signed 64-bit words
 and reserve a one-based EOF. The combined input must fit 9,223,372,036,854,775,806
 bytes and the available address space. Each length in a GIB1LINK header
-still uses an unsigned 32-bit field. The 128 KiB limit on ordinary Gyeol
-functions does not apply to GIR1 blocks or functions. Relative machine
+still uses an unsigned 32-bit field. Relative machine
 offsets and stack displacements must fit signed 32 bits. The OS limits argument lists and memory. The
 [execution suite](../tests/gir.py) covers wide block transfers, 1,025
 arguments, stale handles and a function with 65,600 live values. The
@@ -206,8 +205,12 @@ function status. A stale handle traps with R007. A count beyond the region
 or a non-multiple of the element size returns failure and leaves the data
 untouched. The source file and span on the call travel with the diagnostic.
 Use ordinary numeric targets for local calls. The [scalar caller](../examples/ir-affine.gir) also passes word arguments
-by position to an ordinary contracted i64 function. A scalar input outside
-the declared range traps with R008 at the call. Both adapters reuse the
+by position to an ordinary contracted i64 function. The adapter also
+supports [mixed i64 and f64 parameters and results](../tests/scalar_mixed.py).
+Supply each operand in declaration order using its exact GIR type.
+The adapter maps integer and floating arguments into the two register
+banks of the checked leaf. GIR1 has no f32 operand type. A scalar input
+outside the declared range traps with R008 at the call. Both adapters reuse the
 verified symbol. Other signatures and external linking of GIR entry
 points are outside the current ABI. The [foreign function ABI](foreign.md) is
 for hosted Gyeol modules. GIR calls can only use the adapters above.
