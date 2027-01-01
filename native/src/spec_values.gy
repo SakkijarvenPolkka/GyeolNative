@@ -10,17 +10,20 @@ const SV_ALIGN = 40;
 const SV_SIGN = 48;
 const SV_NODES = 256;
 const SV_BUDGET = 256;
-// This fixed prefix also sets the degree count in each five-cell
-// polynomial row. A fourth exhaustive input is reserved separately.
-const SV_INPUTS = 3;
+// The packed evaluator has three independent byte counters. Preserve the
+// historical expression budget for smaller declarations. This reservation
+// does not select a scalar domain or define polynomial storage.
+const SV_SWEEP_WORDS = 3;
 const SV_PHYSICAL = 272;
 const SV_STORES = 20;
 
-// Preserve the three reserved slots and the full previous node budget
-// for packed proofs, polynomials and scalars with at most three inputs.
+fn sv_scalar_axes()->i64 { return sp_population(get(C_SPEC_BINDINGS)); }
 fn sv_input_slots()->i64 {
-    if get(C_SPEC_STYLE) == SP_RESULT && get(C_SPEC_BINDINGS) == SC_FOUR_MASK { return SC_AXES; }
-    return SV_INPUTS;
+    if get(C_SPEC_STYLE) == SP_RESULT {
+        let n:i64 = sv_scalar_axes();
+        if n > SV_SWEEP_WORDS { return n; }
+    }
+    return SV_SWEEP_WORDS;
 }
 
 // Final instruction expressions use a dedicated store with one
@@ -372,7 +375,7 @@ fn sv_pair(row:i64,p:i64)->i64 {
 }
 fn sv_prepare(row:i64)->i64 {
     let count:i64 = get(C_SPEC_OUTPUTS);
-    var x:i64 = put(C_SPEC_TOP,SV_INPUTS);
+    var x:i64 = put(C_SPEC_TOP,SV_SWEEP_WORDS);
     x = put(C_SPEC_OUTPUTS,0);
     var j:i64 = 0;
     while j < count {
@@ -432,7 +435,8 @@ fn sv_case(pair:i64,mask:i64)->i64 {
     }
     _ = put(C_SPEC_COLOR,get(sv_node(0)));
     _ = put(C_SPEC_ALPHA,get(sv_node(1)));
-    if sv_input_slots() == SC_AXES {
+    // The diagnostic ABI uses separately named cells, unlike the DAG.
+    if get(C_SPEC_STYLE) == SP_RESULT && sv_scalar_axes() > 3 {
         _ = put(C_SPEC_FOURTH,get(sv_node(3)));
     }
     return put(C_SPEC_THIRD,get(sv_node(2)));
@@ -518,7 +522,9 @@ fn sv_check(row:i64)->i64 {
     let plan:Sweep = sv_order(first,!scalar && cases > 65536);
     let outputs:i64 = sv_output(0);
     let end:i64 = outputs+get(C_SPEC_OUTPUTS)*W_SPEC_OUTPUTS;
-    let inputs:i64 = sv_input_slots();
+    // Iterate only declared axes. Axis zero varies fastest, including
+    // with reversed range declarations. Padded DAG slots are not values.
+    let inputs:i64 = sv_scalar_axes();
     var pair:i64 = 0;
     while pair < cases {
         var p:i64 = plan.full;

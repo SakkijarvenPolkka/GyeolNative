@@ -7,6 +7,10 @@
 // Only the decoded machine path may wrap.
 const TXT_POLYNOMIAL = 105;
 const TXT_GRID = 106;
+// One lower and one upper bound precede the degree vector. This capacity
+// is an independent proof workspace limit, unrelated to the packed sweep.
+const POLY_BOUNDS = 2;
+fn poly_capacity()->i64 { return W_POLYNOMIAL-POLY_BOUNDS; }
 fn polynomial(row:i64)->bool {
     return get(row+SP_STYLE) == SP_RESULT && get(row+SP_LAYOUT) != 0;
 }
@@ -21,7 +25,7 @@ fn poly_limit(node:i64,side:i64)->i64 {
 }
 fn poly_degree(node:i64,axis:i64)->i64 {
     if node < 65536 || get(node+1) == SC_LITERAL { return 0; }
-    return get(poly_cell(node)+2+axis);
+    return get(poly_cell(node)+POLY_BOUNDS+axis);
 }
 fn poly_bounds(out:i64,op:i64,a:i64,b:i64)->bool {
     var lo:i64 = 9223372036854775807;
@@ -41,7 +45,7 @@ fn poly_bounds(out:i64,op:i64,a:i64,b:i64)->bool {
     return true;
 }
 
-fn poly_node(node:i64)->bool {
+fn poly_node(node:i64,axes:i64)->bool {
     let op:i64 = get(node+1);
     let a:i64 = get(node+2);
     let b:i64 = get(node+3);
@@ -53,7 +57,7 @@ fn poly_node(node:i64)->bool {
         if op != MD_WIDE+MD_ADD && op != MD_WIDE+MD_SUB && op != MD_WIDE+MD_MUL { return false; }
     }
     var axis:i64 = 0;
-    while axis < SV_INPUTS {
+    while axis < axes {
         let x:i64 = poly_degree(a,axis);
         let y:i64 = poly_degree(b,axis);
         var degree:i64 = x;
@@ -64,7 +68,7 @@ fn poly_node(node:i64)->bool {
             // Only a full sweep of a shorter interval can still succeed.
             if degree > SC_CASES { degree = SC_CASES; }
         }
-        _ = put(out+2+axis,degree);
+        _ = put(out+POLY_BOUNDS+axis,degree);
         axis = axis+1;
     }
     return true;
@@ -72,29 +76,31 @@ fn poly_node(node:i64)->bool {
 
 fn poly_grid(row:i64,first:i64)->i64 {
     let at:i64 = get(row+OBJ_BODY);
+    let axes:i64 = sv_scalar_axes();
+    if axes < 1 || axes > poly_capacity() { return sp_reject(SP_PATH,at,0,0); }
     var i:i64 = 0;
-    while i < SV_INPUTS {
+    while i < axes {
         let input:i64 = poly_cell(sv_node(i));
         _ = put(input,get(row+OBJ_RANGE_LOW+i));
         _ = put(input+1,get(row+OBJ_RANGE_HIGH+i));
         var j:i64 = 0;
-        while j < SV_INPUTS {
+        while j < axes {
             var exponent:i64 = 0;
             if i == j { exponent = 1; }
-            _ = put(input+2+j,exponent);
+            _ = put(input+POLY_BOUNDS+j,exponent);
             j = j+1;
         }
         i = i+1;
     }
     var node:i64 = first;
     while node != 0 {
-        if !poly_node(node) { return sp_reject(SP_PATH,at,0,0); }
+        if !poly_node(node,axes) { return sp_reject(SP_PATH,at,0,0); }
         node = get(node+5);
     }
     let root:i64 = sv_output(0);
     var cases:i64 = 1;
     i = 0;
-    while i < SV_INPUTS {
+    while i < axes {
         var width:i64 = poly_degree(get(root),i)+1;
         let reference:i64 = poly_degree(get(root+1),i)+1;
         if width < reference { width = reference; }

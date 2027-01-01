@@ -8,7 +8,6 @@ const TXT_RESULT_END = 3;
 // graph, scheduler and register allocator as the SIMD operators. Only the
 // target register bank, instruction selection and ABI adaptation differ.
 const SC_AXES = 4;
-const SC_FOUR_MASK = 15;
 const SC_CASES = 65536;
 // One positional hint per input, in range order in host/program.gya.
 const SC_MISSING_RANGE_HINT = 660;
@@ -67,8 +66,8 @@ fn sc_signature(id:i64,row:i64)->i64 {
     if ranges >= (1 << n) { return sc_range_error(base,spec,n); }
     if spec == 0 { return 0; }
     // Polynomial degree rows keep their original number of columns.
-    if n > SV_INPUTS && polynomial(row) {
-        return syntax_detail(357,get(formal(base,SV_INPUTS)),658);
+    if n > poly_capacity() && polynomial(row) {
+        return syntax_detail(357,get(formal(base,poly_capacity())),658);
     }
     var i:i64 = 0;
     if ranges != (1 << n)-1 {
@@ -445,6 +444,16 @@ fn sc_emit(op:i64,dst:i64,src:i64,imm:i64,t:i64)->i64 {
 // Verification starts again from the physical System V registers. Never
 // consult the expression graph, assigned registers or selected opcodes.
 fn sc_slot(reg:i64)->i64 { return sv_temp(40+reg); }
+// Independently decode the established leaf ABI in the reverse direction.
+// This table belongs to the checker. Never call the instruction selector
+// here, even when the encoder uses the same physical registers.
+fn sc_input_axis(reg:i64)->i64 {
+    if reg == 7 { return 0; } // RDI
+    if reg == 6 { return 1; } // RSI
+    if reg == 2 { return 2; } // RDX
+    if reg == 1 { return 3; } // RCX
+    return -1;
+}
 fn sc_reset(id:i64)->i64 {
     let n:i64 = get(signature(id)+1);
     _ = put(C_SPEC_ELEMENT,KM_BYTE);
@@ -455,17 +464,16 @@ fn sc_reset(id:i64)->i64 {
     _ = put(C_SPEC_TOP,sv_input_slots());
     var i:i64 = 0;
     while i < 16 {
-        _ = put(sc_slot(i),-1);
+        let axis:i64 = sc_input_axis(i);
+        var value:i64 = -1;
+        if axis >= 0 && axis < n {
+            value = sv_node(axis);
+            // An input may reuse an expression slot from the last export.
+            _ = put(value+1,0);
+        }
+        _ = put(sc_slot(i),value);
         _ = put(sc_slot(i)+1,-1);
         i = i+1;
-    }
-    _ = put(sc_slot(7),sv_node(0));
-    if n >= 2 { _ = put(sc_slot(6),sv_node(1)); }
-    if n >= 3 { _ = put(sc_slot(2),sv_node(2)); }
-    if n == SC_AXES {
-        // Slot 3 may have held a wide literal in the previous export.
-        _ = put(sv_node(3)+1,0);
-        _ = put(sc_slot(1),sv_node(3));
     }
     return 0;
 }
@@ -481,9 +489,12 @@ fn sc_literal(value:i64)->i64 {
     return p;
 }
 fn sc_reg_allowed(r:i64)->bool {
-    // RCX is an input only at arity four. There are two scratch registers.
-    if r == 1 { return get(C_SPEC_BINDINGS) == SC_FOUR_MASK; }
-    return r == 0 || r == 2 || r == 6 || r == 7 || r == 8 || r == 9;
+    // The return and two scratch registers are independent of the domain.
+    // The v1 register bank reserves the first three argument registers
+    // even at lower arity. A read still requires a defined value.
+    if r == 0 || r == 8 || r == 9 { return true; }
+    let axis:i64 = sc_input_axis(r);
+    return axis >= 0 && axis < sv_input_slots();
 }
 fn sc_accept(v:Decoded,at:i64,arithmetic:bool)->bool {
     if !sc_reg_allowed(v.dst) { return false; }
