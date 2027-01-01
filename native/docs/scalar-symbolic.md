@@ -20,11 +20,11 @@ Save this as `sum.gy` in the native tree. Use new output names each time.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" build verify_scalar.gy -o build/gyeol-verify
-"$cc" check sum.gy --json
-"$cc" proof sum.gy -o build/sum.json
-"$cc" object sum.gy -o build/sum.o
-"$cc" build sum.gy -o build/sum
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
+"$cc" dev check sum.gy --json
+"$cc" dev proof sum.gy -o build/sum.json
+"$cc" dev object sum.gy -o build/sum.o
+"$cc" dev build sum.gy -o build/sum
 ./build/sum
 ./build/gyeol-verify build/sum.json --object build/sum.o
 ~~~

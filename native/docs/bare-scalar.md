@@ -5,18 +5,18 @@ The compiler accepts a module of independent scalar formulas. Run from
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" check examples/bare_scalar.gy --json --target bare-x64
-"$cc" check --export examples/bare_scalar.gy --json --target bare-x64
-"$cc" proof examples/bare_scalar.gy -o build/scale.json --target bare-x64
+"$cc" dev check examples/bare_scalar.gy --json --target bare-x64
+"$cc" dev check --export examples/bare_scalar.gy --json --target bare-x64
+"$cc" dev proof examples/bare_scalar.gy -o build/scale.json --target bare-x64
 ~~~
 
 On Windows, run the same checks from the extracted `native` directory.
 Use a fresh file name for each report.
 
 ~~~powershell
-.\build\gyeol.exe check examples\bare_scalar.gy --json --target bare-x64
-.\build\gyeol.exe check --export examples\bare_scalar.gy --json --target bare-x64
-.\build\gyeol.exe proof examples\bare_scalar.gy -o build\scale.json --target bare-x64
+.\build\gyeol.exe dev check examples\bare_scalar.gy --json --target bare-x64
+.\build\gyeol.exe dev check --export examples\bare_scalar.gy --json --target bare-x64
+.\build\gyeol.exe dev proof examples\bare_scalar.gy -o build\scale.json --target bare-x64
 ~~~
 
 In this example, the 16 input values and 5 possible biases give 80 pairs.
@@ -45,8 +45,8 @@ body multiplies the row index by the byte stride. The reference counts
 pixels from the start of the surface and then converts that count to bytes.
 
 ~~~sh
-"$cc" check --export examples/pixel_offset.gy --json --target bare-x64
-"$cc" proof examples/pixel_offset.gy -o build/pixels.json --target bare-x64
+"$cc" dev check --export examples/pixel_offset.gy --json --target bare-x64
+"$cc" dev proof examples/pixel_offset.gy -o build/pixels.json --target bare-x64
 ~~~
 
 The default sweep checks 32 × 32 × 16 × 4 = 65,536 tuples. Raising the

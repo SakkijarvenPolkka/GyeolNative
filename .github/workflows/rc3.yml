@@ -1,0 +1,116 @@
+name: Qualify Gyeol RC3
+on:
+  push:
+    branches: [rc3-release, native-next]
+    paths:
+      - 'native/**'
+      - '.github/scripts/rc3/**'
+      - '.github/scripts/rc2_cli.py'
+      - '.github/workflows/rc3.yml'
+      - '.github/generalization-reviews/**'
+      - 'README.md'
+      - 'GPT.md'
+      - 'AGENTS.md'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: RC3 ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: windows-x64
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check Python and process tracing
+        shell: bash
+        run: |
+          python -IBS -c 'import sys; print(sys.version); assert sys.version_info >= (3,11)'
+          if [ "$RUNNER_OS" = Linux ] && ! command -v strace; then
+            sudo apt-get update
+            sudo apt-get install -y strace
+          fi
+      - name: Verify RC2 issuers and rebuild four generations twice
+        id: construct
+        run: python -X utf8 -IBS .github/scripts/rc3/assemble.py "${{ runner.temp }}/r3"
+      - name: Trace default CLI, independent verification and omissions
+        run: python -X utf8 -IBS .github/scripts/rc3/stages.py "${{ runner.temp }}/r3" cert
+      - name: Exercise approved dependencies, recovery and post-freeze applications
+        if: ${{ !cancelled() && steps.construct.outcome == 'success' }}
+        run: python -X utf8 -IBS .github/scripts/rc3/stages.py "${{ runner.temp }}/r3" applications
+      - name: Compare diagnostics and program output against RC2
+        if: ${{ !cancelled() && steps.construct.outcome == 'success' }}
+        run: python -X utf8 -IBS .github/scripts/rc3/stages.py "${{ runner.temp }}/r3" diagnostics
+      - name: Check 70000 functions and actual worker overlap for jobs 1 through 4
+        if: ${{ !cancelled() && steps.construct.outcome == 'success' }}
+        run: python -X utf8 -IBS .github/scripts/rc3/stages.py "${{ runner.temp }}/r3" workers
+      - name: Run unchanged 174-suite regression and 146 additional CLI cases
+        if: ${{ !cancelled() && steps.construct.outcome == 'success' }}
+        run: python -X utf8 -IBS .github/scripts/rc3/stages.py "${{ runner.temp }}/r3" suite
+      - name: Rebuild, unpack and exercise each edition
+        if: ${{ !cancelled() && steps.construct.outcome == 'success' }}
+        run: python -X utf8 -IBS .github/scripts/rc3/stages.py "${{ runner.temp }}/r3" delivery
+      - name: Select verified records
+        run: python -X utf8 -IBS .github/scripts/rc3/export.py "${{ runner.temp }}/r3" "${{ runner.temp }}/packet"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: records-${{ matrix.target }}
+          path: ${{ runner.temp }}/packet
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve test diagnostics on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: diagnostics-${{ matrix.target }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/r3/test/round/*.json*
+            ${{ runner.temp }}/r3/test/round/logs/*.err
+            ${{ runner.temp }}/r3/test/round/traces/*.json
+            ${{ runner.temp }}/r3/workers/*.json
+            ${{ runner.temp }}/r3/acceptance/report.json
+            ${{ runner.temp }}/r3/boundaries/result.json
+            ${{ runner.temp }}/r3/holdout/result.json
+            ${{ runner.temp }}/r3/diagnostics/logs/*.err
+            ${{ runner.temp }}/r3/delivery/*.json
+
+  qualify:
+    name: Require complete evidence on both hosts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    needs: host
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: records-*
+          path: packets
+      - name: Verify source and product identity and audit all recorded decisions
+        run: |
+          python -X utf8 -IBS .github/scripts/rc3/evidence.py packets/records-windows-x64/records packets/records-linux-x64/records --commit "$GITHUB_SHA" --require-all
+          python -X utf8 -IBS .github/scripts/rc3/bundle.py packets/records-windows-x64 packets/records-linux-x64 candidate --commit "$GITHUB_SHA" --require-all
+          python -X utf8 -IBS .github/scripts/rc3/check_packages.py candidate
+          (cd candidate && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Gyeol-0.2.0-rc.3-candidate
+          path: candidate
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

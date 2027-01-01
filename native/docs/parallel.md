@@ -1,12 +1,14 @@
 # Parallel builds on x64
 
+> RC3 users should start with [the release guide](rc3.md). Historical comparison commands below describe the original protocols. For RC3, run the unchanged test scripts through the development adapter in the source checkout. The release workflow also checks unmodified replies and default certification separately.
+
 The Linux and Windows compilers accept a positive decimal job limit on `build` or `build-many`. Keep `--jobs` and the count together.
 
 ```sh
-build/gyeol-linux-x64 build --jobs 4 examples/affine.gy -o result
-build/gyeol-linux-x64 build-many --jobs 2 -o program main.gy helpers.gy
-build/gyeol.exe build --jobs 2 main.gy -o program.exe --target windows-x64
-build/gyeol.exe build-many --jobs 4 -o program main.gy helpers.gy --target linux-x64
+build/gyeol-linux-x64 dev build --jobs 4 examples/affine.gy -o result
+build/gyeol-linux-x64 dev build-many --jobs 2 -o program main.gy helpers.gy
+build/gyeol.exe dev build --jobs 2 main.gy -o program.exe --target windows-x64
+build/gyeol.exe dev build-many --jobs 4 -o program main.gy helpers.gy --target linux-x64
 ```
 
 Add [`--incremental FILE`](incremental.md) before or after `--jobs N` to combine the two options. A whole-image hit launches no workers.
@@ -57,8 +59,8 @@ To replace an existing regular output, pass either `--force` or `--overwrite` on
 From `native/`, choose a fresh name for the first build and use the same name after editing the source.
 
 ```sh
-./build/gyeol-linux-x64 build examples/sum.gy -o build/answer
-./build/gyeol-linux-x64 build examples/sum.gy -o build/answer --overwrite
+./build/gyeol-linux-x64 dev build examples/sum.gy -o build/answer
+./build/gyeol-linux-x64 dev build examples/sum.gy -o build/answer --overwrite
 ```
 
 On Windows use `build/gyeol.exe` and an output such as `build/answer.exe`. A compile or write failure preserves the previous file. A successful replacement installs a complete new file with the usual output permissions. Its identity and metadata can change. A cache hit follows the same output rules.
@@ -101,7 +103,7 @@ The command exits with status 1.
 | `parent_open_failed`, `path_resolution_failed`, `temporary_creation_failed`, `publication_failed` | Check the reported step and native error on that host. |
 
 For example, in a fresh test directory containing a disposable `main.gy`,
-`gyeol build main.gy -o main.gy --target linux-x64 --force`
+`gyeol dev build main.gy -o main.gy --target linux-x64 --force`
 reports `input_alias`. The explicit target keeps the example independent
 of host-specific executable suffix checks. See the
 [refusal tests](../tests/cli_output_reasons.py) for both spellings,

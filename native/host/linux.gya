@@ -8,8 +8,67 @@ label entry
   ld rsi rbx 0
   cmpi rsi 2
   jb usage
-  st rsi rsp 32
   addi rbx 8
+# Normal build and check are policy-bearing. A development command is explicit.
+  ld rcx rbx 8
+  addr rdx cert:dev
+  call same-string
+  test rax
+  jne cert:developer
+  ld rcx rbx 8
+  addr rdx @472
+  call same-string
+  test rax
+  jne cert:enter
+  ld rcx rbx 8
+  addr rdx @474
+  call same-string
+  test rax
+  jne cert:enter
+  ld rcx rbx 8
+  addr rdx @449
+  call same-string
+  test rax
+  jne cert:enter
+  ld rcx rbx 8
+  addr rdx @461
+  call same-string
+  test rax
+  jne cert:enter
+# Require the closed project for final exports as well as execution.
+  ld rcx rbx 8
+  addr rdx @467
+  call same-string
+  test rax
+  jne cert:enter
+  ld rcx rbx 8
+  addr rdx @469
+  call same-string
+  test rax
+  jne cert:enter
+  ld rcx rbx 8
+  addr rdx @471
+  call same-string
+  test rax
+  jne cert:enter
+  ld rcx rbx 8
+  addr rdx cert:verify
+  call same-string
+  test rax
+  jne cert:enter
+  jmp cert:ready
+label cert:developer
+  cmpi rsi 3
+  jb usage
+  ld rax rbx 0
+  addi rbx 8
+  st rax rbx 0
+  subi rsi 1
+  imm rax 1
+  putrip rax cert:development
+label cert:ready
+  cmpi rsi 2
+  st rsi rsp 32
   st rbx rsp 40
   imm rax 0
   st rax rsp 48
@@ -63,6 +122,55 @@ label cli-banner
   int3
 label @4
   jmp usage
+# Reuse this executable's directory. A missing policy service is a refusal.
+# argv[0] is not the identity of the compiler. Keep the original environment.
+label cert:enter
+  mov r12 rsi
+  mov r13 rbx
+  subi rsp 8192
+  addr rdi ic:self
+  mov rsi rsp
+  imm rdx 4096
+  imm rax 89
+  syscall
+  cmpi rax 4096
+  jae cert:no-gate
+  add rax rsp
+label cert:parent
+  cmp rax rsp
+  jbe cert:no-gate
+  ld8 r10 rax -1
+  cmpi r10 47
+  je cert:found
+  subi rax 1
+  jmp cert:parent
+label cert:found
+  addr rdx cert:gate
+label cert:append
+  ld8 r10 rdx 0
+  st8 r10 rax 0
+  addi rax 1
+  addi rdx 1
+  test r10
+  jne cert:append
+  mov rdi rsp
+  mov rsi r13
+  mov rdx r12
+  muli rdx 8
+  add rdx r13
+  addi rdx 8
+  imm rax 59
+  syscall
+label cert:no-gate
+  addr rcx cert:unavailable
+  call ic:len
+  lea rdx rax -1
+  imm r8 1
+  call write
+  imm rdi 2
+  imm rax 60
+  syscall
+  int3
 label cli-more
   mov rcx rbx
   mov rdx rsi
@@ -1446,7 +1554,8 @@ label ic:publish-ready
   test rax
   je exists
   addr rcx ic:stats
-  imm rdx 35
+  call ic:len
+  lea rdx rax -1
   imm r8 1
   call write
   ld rax r14 8524424
@@ -5785,8 +5894,17 @@ label @817
   syscall
   int3
 label @1456
+  getrip rax cert:development
+  test rax
+  je cert:unchanged
+  addr rcx cert:dev-ok
+  call ic:len
+  lea rdx rax -1
+  jmp cert:print
+label cert:unchanged
   addr rcx @1458
   imm rdx 12
+label cert:print
   imm r8 1
   call write
   imm rdi 0
@@ -11540,6 +11658,11 @@ label numbered-done
 end 1
 data
 imports 0 0
+text cert:dev dev\00
+text cert:verify verify\00
+text cert:gate gyeol-cert\00
+text cert:unavailable {"ok":false,"certified":false,"reason":"certifier_unavailable","mode":"policy"}\0a\00
+text cert:dev-ok {"ok":true,"certified":false,"mode":"development"}\0a\00
 text @2 --version\00
 text @5 --help\00
 text @10 spec\00
@@ -11552,7 +11675,7 @@ text @24 explain\00
 text @25 array\00
 text @27 context\00
 text @28 --budget\00
-text ic:stats {"ok":true,"incremental":{"cache":"\00
+text ic:stats {"ok":true,"certified":false,"mode":"development","incremental":{"cache":"\00
 text ic:dirty ","invalidated":\00
 text ic:bodies ,"reusedBodies":\00
 text ic:proofs ,"reusedProofs":\00
@@ -11614,9 +11737,9 @@ text @479 platform/words.txt\00
 text @480 host/program.gya\00
 text @481 host/services.gya\00
 wordabi packed-prologue packed-epilogue
-bytes cli-version 0.2.0-rc.2\0a
+bytes cli-version 0.2.0-rc.3\0a
 text cli-version-end \00
-bytes @6 Gyeol\200.2.0-rc.2\20Linux\20x64\0agyeol\20CMD\0a\20\20--version|--help\0a\20\20Place\20compiler\20options\20anywhere\20after\20the\20command.\20Keep\20values\20adjacent\20and\20files\20in\20order.\20Use\20each\20option\20once\20and\20./-name\20for\20dash\20paths.\0a\20\20Use\20a\20new\20path\20for\20-o\20by\20default\20(S503).\20To\20replace,\20use\20--force\20or\20--overwrite\20once\20on\20build,\20build-many,\20object,\20header,\20proof,\20ir-pack\20and\20ir-dump.\0a\20\20spec|capabilities|stdlib\20--json\0a\20\20context\20--budget\20N\0a\20\20examples\20--compact\0a\20\20explain\20S305\0a\20\20check\20FILE\20[OPT]\0a\20\20check-many\20FILE\20...\20[OPT]\0a\20\20OPT\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20Flat\20bare-x64,\20bare-arm64/AArch64,\20bare-rv64/RV64IM\0a\20\20check\20--export\20FILE\20[--json]\20[--target\20OS]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20OS]\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64,\20export\20default)\0a\20\20\20\20\20windows-x64\20(COFF\20Microsoft\20x64)\0a\20\20Standalone\20i64\20@spec\20only,\20no\20image\0a\20\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20Scalar\20@spec:\201..4\20i64\20inputs,\20poly\201..3,\20up\20to\2065536\20cases\0a\20\20Separate\20tools:\20gyeol-verify\20(hosted\20proofs),\20gyeol-recheck\20(observed\20rows)\0a\20\20Use\20capabilities\20--json\20on\20each\20tool\20for\20its\20limits.\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20extract|query\20FILE\20...\20--function\20NAME|@ID\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a
+bytes @6 Gyeol\200.2.0-rc.3\20Linux\20x64\0agyeol\20CMD\0a\20\20Default\20check/build/export/verify\20require\20an\20installed\20project\20policy.\0a\20\20Keep\20gyeol.policy.json,\20@spec,\20@machine_contract\20and\20nmh:data.\0a\20\20Each\20certified\20build\20replays\20five\20cases\20with\20independent\20gyeol-verify.\0a\20\20The\20v1\20project\20profile\20supports\20closed\20pure\20i64\20trees\20on\20hosted\20x64.\0a\20\20Install\20with\20bootstrap/certify.py\20from\20the\20matching\20tools\20archive.\0a\20\20Review\20docs/closed-project.md\20before\20approving\20a\20project\20policy.\0a\20\20Use\20dev\20only\20for\20explicit\20uncertified\20work.\20No\20automatic\20fallback.\0a\20\20Choose\20fresh\20relative\20paths.\20Verify\20the\20.gyeol.json\20receipt\20with\20its\20image.\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64)\20or\20windows-x64\20(COFF\20Microsoft\20x64).\0a\20\20Development\20options\20follow\20the\20command.\20Keep\20option\20values\20adjacent.\0a\20\20In\20development\20use\20--overwrite\20or\20--force\20once\20to\20replace\20regular\20outputs.\0a\20\20Without\20--target\20use\20the\20host\20for\20builds\20and\20Linux\20for\20standalone\20exports.\0a\20\20--version|--help\0a\20\20spec\20--json\0a\20\20capabilities\20--json\0a\20\20context\20--budget\20N\0a\20\20stdlib\20--json\0a\20\20examples\20--compact\0a\20\20explain\20array\0a\20\20explain\20S305\0a\20\20check\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20build\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\20[--incremental\20FILE]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\0a\20\20verify\20FILE\20-o\20IMAGE\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20dev\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20query\20FILE\20...\20--function\20NAME|@ID\0a\20\20extract\20FILE\20...\20--function\20NAME|@ID\0a\20\20Run\20rebuild\20from\20native/.\20The\20seed\20bootstraps\20the\20compiler.\0a\20\20Use\20dev\20for\20FFI,\20bare\20targets,\20general\20programs\20and\20standalone\20exports.\0a\20\20Standalone\20leaf\20reports\20and\20copied\20receipts\20do\20not\20certify\20a\20project.\0a\20\20For\20profile\20limits\20run\20capabilities\20--json\20and\20see\20docs/closed-project.md.\0a
 text job-help-end \00
 bytes @115 \0a
 bytes @485 {"ok":false,"diagnostics":[
@@ -12161,6 +12284,7 @@ virtual output-error 36700544
 virtual output-stage 36700552
 # Explicit consent survives the transition to exclusive creation for a fresh name.
 virtual output-request 36700560
+virtual cert:development 36700568
 virtual size 36700176
 virtual workspace 36700184
 virtual library-size 36700192

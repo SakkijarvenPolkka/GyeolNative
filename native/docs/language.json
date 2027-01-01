@@ -1,6 +1,6 @@
 {
   "name": "Gyeol",
-  "version": "0.2.0-rc.2",
+  "version": "0.2.0-rc.3",
   "schema": 1,
   "targets": [
     "windows-x64",
@@ -266,14 +266,18 @@
       "examples --compact",
       "explain array",
       "explain S305",
-      "check FILE [--json [--fix-suggestions]] [--target TARGET]",
-      "check --export FILE [--json] [--target linux-x64|windows-x64]",
-      "check --export FILE [--json] --target bare-x64",
-      "check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]",
-      "build [--jobs N] FILE -o NEW [--timed] [--target TARGET] [--incremental FILE]",
-      "build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]",
+      "check FILE [--json] [--target linux-x64|windows-x64]",
+      "build FILE -o NEW [--target linux-x64|windows-x64] [--incremental FILE]",
       "object|header|proof FILE -o NEW [--target linux-x64|windows-x64]",
-      "proof FILE -o NEW --target bare-x64",
+      "verify FILE -o IMAGE [--target linux-x64|windows-x64]",
+      "dev check FILE [--json [--fix-suggestions]] [--target TARGET]",
+      "dev check --export FILE [--json] [--target linux-x64|windows-x64]",
+      "dev check --export FILE [--json] --target bare-x64",
+      "dev check-many FILE ... [--json [--fix-suggestions]] [--target TARGET]",
+      "dev build [--jobs N] FILE -o NEW [--timed] [--target TARGET] [--incremental FILE]",
+      "dev build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]",
+      "dev object|header|proof FILE -o NEW [--target linux-x64|windows-x64]",
+      "dev proof FILE -o NEW --target bare-x64",
       "ir-pack|ir-dump FILE -o NEW",
       "rebuild -o NEW [--target OS] [--incremental FILE]",
       "rebuild-seed -o NEW [--target OS]",
@@ -283,27 +287,81 @@
       "extract FILE ... --function NAME|@ID"
     ],
     "windowsOnly": [
-      "run FILE [i64 ...]",
-      "run-text FILE [TEXT ...]",
-      "test FILE ..."
+      "dev run FILE [i64 ...]",
+      "dev run-text FILE [TEXT ...]",
+      "dev test FILE ..."
     ],
     "notes": [
+      "Default check, build, object, header, proof and verify require a trusted project installation. Each enforces @spec, @machine_contract, nmh:data, grammar variants and independent gyeol-verify replay. Missing, unknown or unapproved inputs fail closed.",
+      "Use a separately reviewed gyeol.policy.json in the current directory. Certified v1 accepts one relative ASCII .gy source with a closed pure i64 call tree, an annotated main, 1..4 live inputs and at most 65536 tuples. See docs/closed-project.md.",
+      "Use verify FILE -o IMAGE to replay the image and its .gyeol.json receipt. Use a fresh output name for each certified export. Do not trust a copied receipt without a trusted replay.",
+      "Use dev explicitly for uncertified development, FFI, bare targets, general programs, the catalog examples and legacy standalone exports. Never downgrade a failed certification automatically. Rebuild commands are bootstrap operations.",
       "Windows compiler rebuilds require .exe. Run rebuild from the compiler source directory with a new output path. Both hosts assemble their own platform sources.",
-      "By default, -o requires a new path (S503). On build, build-many, object, header, proof, ir-pack and ir-dump, use --force or --overwrite once to replace an existing regular output after success. A failed build keeps the previous file. Keep inputs, output and cache separate. A plain name collision keeps the compact S503 response. With --force or --overwrite, S503 includes outputReason and message. OS failures can include outputStage and the native errno or win32 error. See docs/parallel.md.",
-      "Place compiler options anywhere after the command. Keep each value immediately after its option. Give each option once. Input files retain their order. Write ./-data.gy for a path starting with a dash. Build and build-many use the exact output path. On Windows without --target, use .exe or omit the suffix. An explicit application target accepts other suffixes. An invalid option produces S500 with a message and usage.",
-      "For build, build-many and rebuild, pass --incremental FILE to use a private snapshot. Store it in a trusted directory, separate from every input and output. See docs/incremental.md.",
-      "On Linux and Windows x64, build and build-many accept --jobs N. N limits independent workers and defaults to 1. The documented range is 1 to 9223372036854775807 (positive decimal, signed 64-bit). See docs/parallel.md for serial phases and output filesystem requirements.",
+      "Development mode. By default, -o requires a new path (S503). On build, build-many, object, header, proof, ir-pack and ir-dump, use --force or --overwrite once to replace an existing regular output after success. A failed build keeps the previous file. Keep inputs, output and cache separate. A plain name collision keeps the compact S503 response. With --force or --overwrite, S503 includes outputReason and message. OS failures can include outputStage and the native errno or win32 error. See docs/parallel.md.",
+      "Development mode. Place compiler options anywhere after the command. Keep each value immediately after its option. Give each option once. Input files retain their order. Write ./-data.gy for a path starting with a dash. Build and build-many use the exact output path. On Windows without --target, use .exe or omit the suffix. An explicit application target accepts other suffixes. An invalid option produces S500 with a message and usage.",
+      "Development mode. For build, build-many and rebuild, pass --incremental FILE to use a private snapshot. Store it in a trusted directory, separate from every input and output. See docs/incremental.md.",
+      "Development mode. On Linux and Windows x64, build and build-many accept --jobs N. N limits independent workers and defaults to 1. The documented range is 1 to 9223372036854775807 (positive decimal, signed 64-bit). See docs/parallel.md for serial phases and output filesystem requirements.",
       "The nominal structs mentioned by explain array must have only scalar fields. A struct that owns a vec or map cannot be an array element.",
-      "Windows help for test FILE ... specifies 1 to 64 no-argument programs.",
-      "--timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.",
+      "Development mode. Windows help for test FILE ... specifies 1 to 64 no-argument programs.",
+      "Development mode. --timed executes a silent warmup then a measured invocation. The final output line is ticks and ticks per second.",
       "context budgets are conservative UTF-8 byte ceilings from 32 to 1000000. They are not observed GPT token counts.",
       "For inspect, --target selects the output format. With main, offsets refer to the selected executable and default to the host. Without main, exports use ELF64 (linux-x64, default) or COFF (windows-x64). The top-level format and abi identify the object. For each export, machine.offsetBasis is object and machine.leaf covers the verified body. COFF adds machine.entryOffset and machine.adapterBytes for the public adapter. Private functions have null body, leaf and proof in an object. reservedWords and finalReserved count the emitted frame extension in words. validationPeak includes call staging before optimization. argumentStaging counts peak staged arguments. remainingBeforeOptimization equals frameLimit minus validationPeak.",
       "query returns direct dependencies, direct callers and transitive impact including the selected function. extract emits its exact declaration bytes without an extra line ending. Use module.name for a named module or @id for a stable target. Unknown selectors fail with S509.",
-      "Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.",
-      "OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols.",
-      "Use --target bare-x64 with check, check --export or proof for standalone scalar @spec functions. A successful arithmetic report covers the checked symbols only. This source profile has no build, object or header output.",
+      "Development mode. Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.",
+      "Development mode. OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols.",
+      "Development mode. Use --target bare-x64 with check, check --export or proof for standalone scalar @spec functions. A successful arithmetic report covers the checked symbols only. This source profile has no build, object or header output.",
       "Run capabilities --json on gyeol-verify for hosted scalar proofs or on gyeol-recheck for scalar-io v1 rows. Both programs are built from public Gyeol sources. Neither accepts a bare report."
-    ]
+    ],
+    "certification": {
+      "profile": "closed-i64-v1",
+      "policy": "gyeol.policy.json",
+      "version": 1,
+      "default": true,
+      "commands": [
+        "check",
+        "build",
+        "object",
+        "header",
+        "proof",
+        "verify"
+      ],
+      "requires": [
+        "@spec",
+        "@machine_contract",
+        "gyeol-verify",
+        "nmh:data",
+        "grammar-v1"
+      ],
+      "targets": [
+        "linux-x64",
+        "windows-x64"
+      ],
+      "inputs": [
+        1,
+        4
+      ],
+      "functions": [
+        1,
+        8
+      ],
+      "maxTuples": 65536,
+      "maxSourceBytes": 65536,
+      "maxPolicyBytes": 65536,
+      "holdoutFamilies": 2,
+      "developmentPrefix": "dev",
+      "trustedInstallationRequired": true,
+      "unsupported": [
+        "partial coverage",
+        "unbounded domains",
+        "dynamic calls",
+        "recursion",
+        "FFI",
+        "floating point",
+        "dynamic LUT",
+        "multiple modules",
+        "bare targets"
+      ]
+    }
   },
   "intrinsics": [
     "assert(bool)->unit",

@@ -153,8 +153,8 @@ or use `.\build\gyeol.exe` with the same arguments on Windows.
 cc=./build/gyeol-linux-x64
 "$cc" inspect examples/pcm_double.gy --symbols --json
 "$cc" inspect examples/pcm_double.gy --symbols --json --target windows-x64
-"$cc" object examples/pcm_double.gy -o build/pcm-win64.obj --target windows-x64
-"$cc" proof examples/pcm_double.gy -o build/pcm-win64.json --target windows-x64
+"$cc" dev object examples/pcm_double.gy -o build/pcm-win64.obj --target windows-x64
+"$cc" dev proof examples/pcm_double.gy -o build/pcm-win64.json --target windows-x64
 ~~~
 
 The first report describes ELF64 on both hosts. Use the second report
@@ -171,6 +171,8 @@ shown above for COFF offsets.
 
 ## Optional project driver
 
+Workspace tests and edits require explicit `--dev`. Their `verified` field reports workspace tests only. The helper always returns `certified:false`. Use the native compiler to verify a project certificate.
+
 `project.py` uses the Python standard library for file transactions and
 test supervision. The native compiler performs all language parsing,
 typing, call resolution and machine code generation. The project file
@@ -178,10 +180,10 @@ contains explicitly ordered sources, test cases, and optional objective,
 constraints and pending work. See [checkout.json](../examples/checkout.json).
 
 ~~~sh
-python3 -I -B -S project.py check examples/checkout.json --json
-python3 -I -B -S project.py verify examples/checkout.json --record
+python3 -I -B -S project.py --dev check examples/checkout.json --json
+python3 -I -B -S project.py --dev verify examples/checkout.json --record
 python3 -I -B -S project.py query examples/checkout.json --function '@prices.net'
-printf '%s' '{return amount + -discount;}' | python3 -I -B -S project.py replace examples/checkout.json --function '@prices.net' --stdin --dry-run
+printf '%s' '{return amount + -discount;}' | python3 -I -B -S project.py --dev replace examples/checkout.json --function '@prices.net' --stdin --dry-run
 python3 -I -B -S project.py resume examples/checkout.json
 ~~~
 

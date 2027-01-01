@@ -47,10 +47,10 @@ Work from `native/` with the matching [Linux compiler](selfhost.md) and new outp
 ~~~sh
 cc=./build/gyeol-linux-x64
 src=examples/scalar_proof.gy
-"$cc" check --export "$src" --json --target linux-x64
-"$cc" proof "$src" -o build/scalar.json --target linux-x64
-"$cc" object "$src" -o build/scalar.o --target linux-x64
-"$cc" build verify_scalar.gy -o build/gyeol-verify
+"$cc" dev check --export "$src" --json --target linux-x64
+"$cc" dev proof "$src" -o build/scalar.json --target linux-x64
+"$cc" dev object "$src" -o build/scalar.o --target linux-x64
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
 ./build/gyeol-verify build/scalar.json --object build/scalar.o
 ~~~
 

@@ -134,7 +134,7 @@ In the native directory with a rebuilt compiler and verifier, use a new
 output directory for each emission.
 
 ```sh
-python3 -IBS bootstrap/scalar_proof.py emit examples/scalar_math.gy \
+python3 -IBS bootstrap/scalar_proof.py emit --dev examples/scalar_math.gy \
   --compiler build/gyeol-linux-x64 --target linux-x64 -o build/elementary
 (cd build/elementary && ../gyeol-verify proof.json --object object.bin --manifest manifest.json)
 python3 -IBS tests/scalar_series_bounds.py

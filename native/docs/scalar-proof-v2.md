@@ -34,11 +34,11 @@ directory. Substitute the Windows executable names when running on Windows.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" check examples/pop_delay.gy --json
-"$cc" build examples/pop_delay.gy -o build/delay
+"$cc" dev check examples/pop_delay.gy --json
+"$cc" dev build examples/pop_delay.gy -o build/delay
 ./build/delay 0 0 6 6
-"$cc" build verify_scalar.gy -o build/gyeol-verify
-python3 -I -B -S bootstrap/scalar_proof.py emit examples/pop_delay.gy --compiler "$cc" --target linux-x64 -o build/delay-proof
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
+python3 -I -B -S bootstrap/scalar_proof.py emit --dev examples/pop_delay.gy --compiler "$cc" --target linux-x64 -o build/delay-proof
 d=build/delay-proof
 python3 -I -B -S bootstrap/scalar_proof.py check "$d/manifest.json" --proof "$d/proof.json" --object "$d/object.bin" --checker build/gyeol-verify
 ~~~

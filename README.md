@@ -1,10 +1,24 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-rc.2** · [변경 내역](native/docs/changes.md) · [0.2.0 RC2 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.2) · [MIT](LICENSE)
+**0.2.0-rc.3** · [변경 내역](native/docs/changes.md) · [0.2.0 RC3 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.3) · [MIT](LICENSE)
 
 **결**(Gyeol)은 Windows와 Linux의 x86-64 환경에서 실행되는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. 두 환경에서 모두 x86-64 실행 파일과 오브젝트, x86-64·AArch64·RV64IM용 보드 이미지, x64 UEFI 응용 프로그램을 만들 수 있습니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 *Gyeol (결) is a low-level language with a self-hosted compiler for Windows and Linux x86-64. It also emits flat images for x86-64, AArch64 and RV64IM. [Read this in English](native/README.md).*
+
+## 0.2.0 RC3에서 시작하기
+
+기본 `check`, `build`, `proof`, `object`, `header`, `verify`는 검토한 정책이 있는 프로젝트용입니다.
+모든 함수의 `@spec`, `@machine_contract`, `nmh:data`를 확인하고 독립 실행 파일 `gyeol-verify`가 완성된 기계어와 증거를 대조합니다.
+필수 파일이나 선언이 빠지면 거절합니다. 일반 빌드에 필요한 프로젝트 도구는 [설치와 이전 안내](native/docs/rc3.md)에서 확인하세요.
+
+첫 인증 프로필은 Windows와 Linux x64의 단일 파일 순수 i64 호출 트리에 한정됩니다.
+반복문, FFI, 재귀, 부동소수점, 동적 표 조회와 여러 파일은 명시적인 미인증 개발 모드에서 사용하세요.
+기존 코드를 시험하려면 `native` 폴더에서 Windows는 `.\build\gyeol.exe dev build examples\sum.gy -o build\sum.exe`, Linux는 `./build/gyeol-linux-x64 dev build examples/sum.gy -o build/sum`을 실행하세요.
+실행 인수 `99`의 결과는 `4950`입니다. 개발 성공에는 인증 영수증이 없습니다.
+
+[인증 범위와 신뢰 경계](native/docs/closed-project.md) · [RC3 검증과 정식 출시 조건](native/docs/release-readiness.md)
+아래의 이전 기능별 예제는 개발 모드를 사용합니다. 단독 산술 검증의 지원 범위와 프로젝트 인증의 지원 범위는 다릅니다.
 
 ## 0.2.0 RC2 통합판
 
@@ -54,8 +68,8 @@ RC2는 [스칼라 `@spec` 확장](native/docs/spec-extended.md)을 지원합니�
 컴파일러 옵션은 명령 뒤에서 입력 파일 앞뒤로 옮길 수 있습니다. 기본값은 기존 파일을 보존합니다. 아래 두 번째 명령처럼 [`--overwrite`를 명시](native/docs/parallel.md#replacing-an-output)하면 새 파일을 완성한 뒤 교체합니다. Windows용 ZIP의 `native` 폴더에서 처음에는 새 이름을 사용하세요.
 
 ```powershell
-.\build\gyeol.exe build examples\affine.gy -o build\affine43.exe
-.\build\gyeol.exe build --overwrite -o build\affine43.exe examples\affine.gy
+.\build\gyeol.exe dev build examples\affine.gy -o build\affine43.exe
+.\build\gyeol.exe dev build --overwrite -o build\affine43.exe examples\affine.gy
 .\build\affine43.exe
 ```
 
@@ -76,19 +90,19 @@ RC2는 [스칼라 `@spec` 확장](native/docs/spec-extended.md)을 지원합니�
 [격자 지연 시간](native/examples/pop_delay.gy)은 두 점의 좌표 네 개를 받아 한 칸마다 40밀리초를 더합니다. 좌표가 각각 0부터 6까지여서 `@spec`은 2,401가지 조합을 전부 확인합니다. 두 점이 양끝에 있으면 실행 결과는 `480`입니다. `native`에서 [현재 소스를 빌드](native/docs/spec-extended.md)한 뒤 새 출력 이름으로 실행하세요.
 
 ~~~powershell
-.\build\gyeol.exe check examples\pop_delay.gy --json
-.\build\gyeol.exe build examples\pop_delay.gy -o build\delay.exe
+.\build\gyeol.exe dev check examples\pop_delay.gy --json
+.\build\gyeol.exe dev build examples\pop_delay.gy -o build\delay.exe
 .\build\delay.exe 0 0 6 6
-.\build\gyeol.exe build verify_scalar.gy -o build\gyeol-verify.exe
+.\build\gyeol.exe dev build verify_scalar.gy -o build\gyeol-verify.exe
 .\build\gyeol-verify.exe capabilities --json
-.\build\gyeol.exe proof examples\pop_delay.gy -o build\delay.json --target windows-x64
-.\build\gyeol.exe object examples\pop_delay.gy -o build\delay.obj --target windows-x64
+.\build\gyeol.exe dev proof examples\pop_delay.gy -o build\delay.json --target windows-x64
+.\build\gyeol.exe dev object examples\pop_delay.gy -o build\delay.obj --target windows-x64
 .\build\gyeol-verify.exe build/delay.json --object build/delay.obj
 ~~~
 
 | 검사 | 지원 범위 |
 |---|---|
-| `gyeol check`와 `proof` | 네이티브와 [Portable](native/docs/scalar-portable.md) 모두 선언한 매개변수 수를 따릅니다. [네이티브 검증 예제](native/examples/scalar_stack.gy)는 레지스터와 스택을 함께 씁니다. 작은 범위에서도 [자동 증명](native/examples/spec_auto.gy)을 쓰려면 `proof: auto`를 지정하세요. 범위 선언 다음에 `work: N`을 쓰면 해당 함수에 별도 작업 예산을 배정합니다. |
+| `gyeol dev check`와 `proof` | 네이티브와 [Portable](native/docs/scalar-portable.md) 모두 선언한 매개변수 수를 따릅니다. [네이티브 검증 예제](native/examples/scalar_stack.gy)는 레지스터와 스택을 함께 씁니다. 작은 범위에서도 [자동 증명](native/examples/spec_auto.gy)을 쓰려면 `proof: auto`를 지정하세요. 범위 선언 다음에 `work: N`을 쓰면 해당 함수에 별도 작업 예산을 배정합니다. |
 | `gyeol-verify` | Windows·Linux 단독 산술 증명을 다시 계산합니다. 한 함수의 인자와 반환값에 두 가지 이상의 형식을 섞으면 모듈 전체에 [v7](native/docs/scalar-proof-v7.md) 매니페스트를 씁니다. 그 밖에는 [선택 규칙](native/docs/scalar-proof-targets.md)에 따라 v1~v6을 유지합니다. 검사기 예산은 `--work N`으로 따로 지정합니다. |
 | `gyeol-recheck` | [관측값 파일](native/docs/scalar-io.md)의 행을 대조합니다. 선언에 맞춰 입력 개수를 정하고 `--work`와 `--max-bytes`로 검사 예산을 지정할 수 있습니다. |
 | `--target bare-x64` | [픽셀 바이트 위치](native/examples/pixel_offset.gy)의 65,536개 조합을 검사합니다. 단독 보고서는 두 독립 검사기의 입력으로 쓸 수 없습니다. |
@@ -100,12 +114,12 @@ RC2는 [스칼라 `@spec` 확장](native/docs/spec-extended.md)을 지원합니�
 [선택형 개발 도구](native/docs/scalar-io.md#one-command-for-three-checks)를 함께 설치하면 `bootstrap/scalar.py`에서 검사 방식을 고를 수 있습니다. 위에서 만든 `delay.json`, `delay.obj`와 `gyeol-verify.exe`를 그대로 씁니다. 결과는 한 줄의 JSON입니다.
 
 ~~~powershell
-.\build\gyeol.exe build recheck_scalar.gy -o build\gyeol-recheck.exe
-.\build\gyeol.exe build examples\scalar_io.gy -o build\gap.exe
+.\build\gyeol.exe dev build recheck_scalar.gy -o build\gyeol-recheck.exe
+.\build\gyeol.exe dev build examples\scalar_io.gy -o build\gap.exe
 .\build\gap.exe | Out-File -NoClobber -Encoding ascii build\observed.jsonl
 
 py -3 -I -B -S bootstrap/scalar.py --help
-py -3 -I -B -S bootstrap/scalar.py source examples/pixel_offset.gy --target bare-x64
+py -3 -I -B -S bootstrap/scalar.py source --dev examples/pixel_offset.gy --target bare-x64
 py -3 -I -B -S bootstrap/scalar.py verify build/delay.json --object build/delay.obj
 py -3 -I -B -S bootstrap/scalar.py recheck examples/scalar_io.json build/observed.jsonl
 ~~~
@@ -117,8 +131,8 @@ py -3 -I -B -S bootstrap/scalar.py recheck examples/scalar_io.json build/observe
 [정수 산술 예제](native/examples/bare_scalar.gy)는 `x * 3 + y`를 계산합니다. `native`에서 다음 명령을 실행하면 `bare-x64`용으로 두 인자의 가능한 조합 80개를 확인합니다. 본문의 `x * 3`을 `x * 4`로 바꾸면 컴파일러가 첫 반례 `[-8, -2]`와 기대값 `-26`, 실제값 `-34`를 알려 줍니다.
 
 ~~~powershell
-.\build\gyeol.exe check examples\bare_scalar.gy --json --target bare-x64
-.\build\gyeol.exe proof examples\bare_scalar.gy -o build\scale.json --target bare-x64
+.\build\gyeol.exe dev check examples\bare_scalar.gy --json --target bare-x64
+.\build\gyeol.exe dev proof examples\bare_scalar.gy -o build\scale.json --target bare-x64
 ~~~
 
 [단독 산술 보고서](native/docs/bare-scalar.md)는 기계어의 산술 결과를 기준식과 대조합니다. 보드 이미지나 실물 장치의 동작은 검증 범위 밖입니다. 프로그램을 실행해 얻은 정수 입출력은 [별도 검사기](native/docs/scalar-io.md)로 대조할 수 있습니다. [Linux 명령과 165개 입력 예제](native/docs/changes.md)를 참고하세요.
@@ -130,9 +144,9 @@ py -3 -I -B -S bootstrap/scalar.py recheck examples/scalar_io.json build/observe
 `native`에서 다음 명령으로 산술 증명을 다시 확인할 수 있습니다. 출력에는 새 이름을 쓰세요.
 
 ~~~powershell
-.\build\gyeol.exe build verify_scalar.gy -o build\gyeol-verify.exe
-.\build\gyeol.exe proof examples\scalar_branches.gy -o build\branch.json --target windows-x64
-.\build\gyeol.exe object examples\scalar_branches.gy -o build\branch.obj --target windows-x64
+.\build\gyeol.exe dev build verify_scalar.gy -o build\gyeol-verify.exe
+.\build\gyeol.exe dev proof examples\scalar_branches.gy -o build\branch.json --target windows-x64
+.\build\gyeol.exe dev object examples\scalar_branches.gy -o build\branch.obj --target windows-x64
 .\build\gyeol-verify.exe build/branch.json --object build/branch.obj
 ~~~
 
@@ -143,27 +157,27 @@ py -3 -I -B -S bootstrap/scalar.py recheck examples/scalar_io.json build/observe
 [Preview 44.1 배포본으로 새 컴파일러를 빌드](native/docs/selfhost.md#preview-441-to-rc1)한 뒤 `native`에서 실행하세요. 아래 명령은 같은 입력을 작업자 수만 바꿔 두 번 빌드합니다. 처음에는 전용 캐시 파일을 만들고, 두 번째에는 완성된 실행 파일을 재사용합니다. 두 출력 파일은 내용이 같으며 실행 결과는 `41`입니다.
 
 ~~~powershell
-.\build\gyeol.exe build --jobs 2 examples\affine.gy -o build\a.exe --incremental build\affine.gic
-.\build\gyeol.exe build --jobs 1 examples\affine.gy -o build\b.exe --incremental build\affine.gic
+.\build\gyeol.exe dev build --jobs 2 examples\affine.gy -o build\a.exe --incremental build\affine.gic
+.\build\gyeol.exe dev build --jobs 1 examples\affine.gy -o build\b.exe --incremental build\affine.gic
 .\build\b.exe
 ~~~
 
 ~~~sh
-./build/gyeol-linux-x64 build --jobs 2 examples/affine.gy -o build/a --incremental build/affine.gic
-./build/gyeol-linux-x64 build --jobs 1 examples/affine.gy -o build/b --incremental build/affine.gic
+./build/gyeol-linux-x64 dev build --jobs 2 examples/affine.gy -o build/a --incremental build/affine.gic
+./build/gyeol-linux-x64 dev build --jobs 1 examples/affine.gy -o build/b --incremental build/affine.gic
 cmp build/a build/b
 ./build/b
 ~~~
 
 출력에는 새 파일 이름을 쓰세요. [증분 캐시](native/docs/incremental.md)에는 원본 코드와 실행 파일이 들어가므로 본인만 관리하는 디렉터리에 두세요. [병렬 빌드](native/docs/parallel.md)의 `--jobs` 값은 작업자 수의 상한입니다. 단일 함수나 장치용 코드는 직렬로 생성합니다. [`bare-x64` 예제](native/docs/changes.md#flat-x64-images)는 같은 알고리즘을 운영체제 없이 호출할 수 있는 코드로 만듭니다.
 
-## 0.2.0 RC2 다운로드
+## 0.2.0 RC3 다운로드
 
-Windows와 Linux용 ZIP에는 실행 파일과 결 소스가 들어 있습니다. 소스만 받는 경우 [RC1에서 다시 빌드하는 방법](native/docs/changes.md#rebuild-and-check-rc2)을 따르세요.
+Windows와 Linux용 ZIP에는 실행 파일과 결 소스가 들어 있습니다. 정책 설치에는 같은 버전의 개발 도구가 필요합니다. [설치 및 RC2에서 재빌드](native/docs/rc3.md)를 참고하세요.
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-bmp.zip)
 
-[독립 검증기 2종](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-verifiers.zip) · [커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/SHA256SUMS)
+[독립 검증기 2종](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-verifiers.zip) · [커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/SHA256SUMS)
 
 ## 대상 선택하기
 
@@ -187,10 +201,10 @@ Preview 37에서는 헤더를 포함해도 같은 이름의 구조체 멤버나 
 [세 정수로 곱셈과 덧셈을 하는 함수](native/examples/affine.gy)를 Windows x64 오브젝트로 내보낼 수 있습니다. `native`에서 다음 명령을 실행하세요.
 
 ~~~powershell
-.\build\gyeol.exe check --export examples\affine.gy --json --target windows-x64
-.\build\gyeol.exe object examples\affine.gy -o build\affine.obj --target windows-x64
-.\build\gyeol.exe header examples\affine.gy -o build\affine.h --target windows-x64
-.\build\gyeol.exe proof examples\affine.gy -o build\affine-win64.json --target windows-x64
+.\build\gyeol.exe dev check --export examples\affine.gy --json --target windows-x64
+.\build\gyeol.exe dev object examples\affine.gy -o build\affine.obj --target windows-x64
+.\build\gyeol.exe dev header examples\affine.gy -o build\affine.h --target windows-x64
+.\build\gyeol.exe dev proof examples\affine.gy -o build\affine-win64.json --target windows-x64
 ~~~
 
 [호출 예제](native/docs/kernel-abi.md#call-a-gyeol-function-from-windows)에서 `affine(12, 3, 5)`의 결과는 `41`입니다. 커널 묶음의 `win64/`에 Windows용 오브젝트와 헤더, 검증 기록이 함께 들어 있습니다. 위 보고서의 `format`은 `COFF`, `abi`는 `ms-x64`입니다. [Linux용 내보내기](native/docs/kernel-abi.md#export-a-system-v-object)에서는 각각 `ELF64`와 `sysv-amd64`입니다.
@@ -218,12 +232,12 @@ Windows에서는 첫 줄을 `@extern("KERNEL32.dll","GetCurrentProcessId") fn pr
 [센서 예제](native/examples/device/samples.gy)는 16비트 측정값을 앞선 값과의 차이로 바꿉니다. 같은 함수를 Windows·Linux 프로그램에서 호출하거나 AArch64·RV64IM 가상 보드에 올릴 수 있습니다. `native`에서 다음 명령으로 실행 파일과 보드 이미지를 만듭니다.
 
 ~~~sh
-./build/gyeol-linux-x64 build-many -o build/samples examples/device/samples.gy examples/device/host.gy
+./build/gyeol-linux-x64 dev build-many -o build/samples examples/device/samples.gy examples/device/host.gy
 ./build/samples
-./build/gyeol-linux-x64 check-many examples/device/samples.gy examples/device/virt-arm64.gy --json --target bare-arm64
-./build/gyeol-linux-x64 build-many -o build/arm.bin examples/device/samples.gy examples/device/virt-arm64.gy --target bare-arm64
-./build/gyeol-linux-x64 check-many examples/device/samples.gy examples/device/virt-rv64.gy --json --target bare-rv64
-./build/gyeol-linux-x64 build-many -o build/rv.bin examples/device/samples.gy examples/device/virt-rv64.gy --target bare-rv64
+./build/gyeol-linux-x64 dev check-many examples/device/samples.gy examples/device/virt-arm64.gy --json --target bare-arm64
+./build/gyeol-linux-x64 dev build-many -o build/arm.bin examples/device/samples.gy examples/device/virt-arm64.gy --target bare-arm64
+./build/gyeol-linux-x64 dev check-many examples/device/samples.gy examples/device/virt-rv64.gy --json --target bare-rv64
+./build/gyeol-linux-x64 dev build-many -o build/rv.bin examples/device/samples.gy examples/device/virt-rv64.gy --target bare-rv64
 ~~~
 
 Windows에서는 `build/gyeol.exe`로 같은 보드 이미지를 생성할 수 있습니다. 일반 프로그램은 `42`를 출력합니다. 두 가상 보드는 값이 42인 바이트 하나(`*`)와 줄바꿈을 전송합니다. [기기별 빌드와 QEMU 실행](native/docs/systems.md)에 메모리 배치와 진입 조건을 설명했습니다.
@@ -267,18 +281,18 @@ fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
 배포본의 `native` 디렉터리에서 실행하세요. 같은 이름의 출력이 있으면 새 이름을 사용하세요.
 
 ~~~sh
-./build/gyeol-linux-x64 build examples/frontend.gy -o build/translate
+./build/gyeol-linux-x64 dev build examples/frontend.gy -o build/translate
 ./build/translate examples/contrast.txt build/contrast.gir
-./build/gyeol-linux-x64 proof build/contrast.gir -o build/contrast.json
-./build/gyeol-linux-x64 build build/contrast.gir -o build/contrast
+./build/gyeol-linux-x64 dev proof build/contrast.gir -o build/contrast.json
+./build/gyeol-linux-x64 dev build build/contrast.gir -o build/contrast
 ./build/contrast 10752
 ~~~
 
 ~~~powershell
-.\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
+.\build\gyeol.exe dev build examples\frontend.gy -o build\translate.exe
 .\build\translate.exe examples/contrast.txt build/contrast.gir
-.\build\gyeol.exe proof build\contrast.gir -o build\contrast.json
-.\build\gyeol.exe build build\contrast.gir -o build\contrast.exe
+.\build\gyeol.exe dev proof build\contrast.gir -o build\contrast.json
+.\build\gyeol.exe dev build build\contrast.gir -o build\contrast.exe
 .\build\contrast.exe 10752
 ~~~
 
@@ -295,12 +309,12 @@ fn distance(a: 0..255, b: 0..255) @spec max(a,b) - min(a,b) {
 [결로 작성한 BMP 필터](native/examples/bmp.gy)는 24비트와 32비트 비압축 BMP의 색상만 회색조로 바꿉니다. `native`에서 실행하세요. 아래 예시는 `src/input.bmp`와 `build` 디렉터리가 있는 상태를 가정합니다. 같은 이름의 출력 파일이 있으면 원본을 보존합니다.
 
 ~~~powershell
-.\build\gyeol.exe build examples\bmp.gy -o build\bmp.exe
+.\build\gyeol.exe dev build examples\bmp.gy -o build\bmp.exe
 .\build\bmp.exe src/input.bmp build/gray.bmp
 ~~~
 
 ~~~sh
-./build/gyeol-linux-x64 build examples/bmp.gy -o build/bmp
+./build/gyeol-linux-x64 dev build examples/bmp.gy -o build/bmp
 ./build/bmp src/input.bmp build/gray.bmp
 ./build/bmp < src/input.bmp > build/stream.bmp
 ~~~
@@ -398,19 +412,19 @@ fn gy_premultiply(row:*mut u8, byte_len:usize)->i32 {
 **Windows PowerShell**
 
 ~~~powershell
-.\build\gyeol.exe check examples\affine.gy --json
-.\build\gyeol.exe build examples\affine.gy -o build\affine.exe
+.\build\gyeol.exe dev check examples\affine.gy --json
+.\build\gyeol.exe dev build examples\affine.gy -o build\affine.exe
 .\build\affine.exe
-.\build\gyeol.exe proof examples\affine.gy -o build\affine.json
+.\build\gyeol.exe dev proof examples\affine.gy -o build\affine.json
 ~~~
 
 **Linux x86-64**
 
 ~~~sh
-./build/gyeol-linux-x64 check examples/affine.gy --json
-./build/gyeol-linux-x64 build examples/affine.gy -o build/affine
+./build/gyeol-linux-x64 dev check examples/affine.gy --json
+./build/gyeol-linux-x64 dev build examples/affine.gy -o build/affine
 ./build/affine
-./build/gyeol-linux-x64 proof examples/affine.gy -o build/affine.json
+./build/gyeol-linux-x64 dev proof examples/affine.gy -o build/affine.json
 ~~~
 
 실행 결과는 `41`입니다. Linux에서 압축을 푸는 과정에 실행 권한이 사라졌다면 `chmod +x build/gyeol-linux-x64`를 먼저 실행하세요.
@@ -421,12 +435,12 @@ fn gy_premultiply(row:*mut u8, byte_len:usize)->i32 {
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" check --export examples/byte_pipeline.gy --json
-"$cc" build examples/byte_pipeline.gy -o build/pipeline
+"$cc" dev check --export examples/byte_pipeline.gy --json
+"$cc" dev build examples/byte_pipeline.gy -o build/pipeline
 ./build/pipeline
-"$cc" object examples/byte_pipeline.gy -o build/pipeline.o
-"$cc" header examples/byte_pipeline.gy -o build/pipeline.h
-"$cc" proof examples/byte_pipeline.gy -o build/pipeline.json
+"$cc" dev object examples/byte_pipeline.gy -o build/pipeline.o
+"$cc" dev header examples/byte_pipeline.gy -o build/pipeline.h
+"$cc" dev proof examples/byte_pipeline.gy -o build/pipeline.json
 ~~~
 
 | 직접 확인할 내용 | 예제 |

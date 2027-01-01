@@ -97,7 +97,7 @@ on a Windows host. Both object formats run in a single invocation.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" build verify_scalar.gy -o build/gyeol-verify
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
 python3 -I -B -S tests/leaf_resources.py --compiler "$cc" --verifier build/gyeol-verify --seed 91863242431 --report build/resource-replay.json
 python3 -I -B -S tests/decoded_evidence.py --compiler "$cc" --verifier build/gyeol-verify --seed 917451187 --report build/decoded-evidence.json
 ~~~

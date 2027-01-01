@@ -10,11 +10,11 @@ package has already completed these steps.
 mkdir -p build
 /path/to/rc1/gyeol-linux-x64 rebuild -o build/gyeol-linux-x64
 cc=./build/gyeol-linux-x64
-"$cc" build verify_scalar.gy -o build/gyeol-verify
-"$cc" build examples/scalar_expand.gy -o build/sum
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
+"$cc" dev build examples/scalar_expand.gy -o build/sum
 ./build/sum
-"$cc" proof examples/scalar_expand.gy -o build/sum.json
-"$cc" object examples/scalar_expand.gy -o build/sum.o
+"$cc" dev proof examples/scalar_expand.gy -o build/sum.json
+"$cc" dev object examples/scalar_expand.gy -o build/sum.o
 ./build/gyeol-verify build/sum.json --object build/sum.o
 ```
 
@@ -98,8 +98,8 @@ input box. Resource exhaustion is inconclusive. It supplies no proof.
 
 ```sh
 cc=./build/gyeol-linux-x64
-"$cc" proof examples/scalar_recovery.gy -o build/recovery.json
-"$cc" object examples/scalar_recovery.gy -o build/recovery.o
+"$cc" dev proof examples/scalar_recovery.gy -o build/recovery.json
+"$cc" dev object examples/scalar_recovery.gy -o build/recovery.o
 ./build/gyeol-verify build/recovery.json --object build/recovery.o --work 1
 ```
 

@@ -1,0 +1,16 @@
+// Metered bill in whole cents. The second input is an approved rebate.
+const BASE_FEE = 500;
+const UNIT_PRICES = [11,17,23];
+
+@spec { range0:0 50 range1:0 7 proof:exhaustive nmh:data result:sub(mul(x0,17),x1) }
+@machine_contract { target:x86_64 max_bytes:64 max_instructions:16 max_branches:0 max_literals:3 max_rodata_bytes:0 branchless:true }
+fn usage_charge(units:i64, rebate:i64)->i64 {
+    let energy = units * UNIT_PRICES[1];
+    return energy - rebate;
+}
+
+@spec { range0:0 50 range1:0 7 proof:exhaustive nmh:data result:add(sub(mul(x0,17),x1),500) }
+@machine_contract { target:x86_64 max_bytes:80 max_instructions:20 max_branches:0 max_literals:4 max_rodata_bytes:0 branchless:true }
+fn main(units:i64, rebate:i64)->i64 {
+    return usage_charge(units, rebate) + BASE_FEE;
+}

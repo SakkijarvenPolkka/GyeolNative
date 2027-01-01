@@ -3377,7 +3377,7 @@ fn standalone_observations(doc:vec[Json],list:i64,counts:vec[Census])->unit {
     }
 }
 
-fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, units:i64, maximum:i64, paths:ImagePaths)->unit {
+fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, units:i64, maximum:i64, paths:ImagePaths)->str {
     vec doc:Json;
     read_json(raw,read_limit(maximum,REPORT_LIMIT),doc);
     let abi=header(doc);
@@ -3441,7 +3441,7 @@ fn verify(raw:[]u8, object:[]u8, compare:bool, manifest_path:str, units:i64, max
                          proof_hash,"\"",binding_info,",\"manifestCompared\":",compared,
                          linked,",\"exports\":[",finish(results),"]}");
     if paths.certificate!="" { compare_certificate(paths.certificate,verdict); }
-    print(verdict);
+    return verdict;
 }
 fn usage()->unit {
     refuse("usage","gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json] [--image EXE --reference FRESH --symbols MAP.json [--certificate FILE]]] [--work N] [--max-bytes N]","");
@@ -4800,9 +4800,1392 @@ fn portable_emit(doc:vec[Json],source:str,proof:str,original:str,emit:bool)->uni
     write(finish(out));
 }
 
+
+// Closed projects. This parser is deliberately independent of the producer.
+// It accepts a smaller, unambiguous language; unknown syntax is never skipped.
+// All positions in a project source diagnostic are half-open UTF-8 byte spans.
+const PROJECT_CASES = 5;
+const PROJECT_AXES = 4;
+const PROJECT_FUNCTIONS = 8;
+const PROJECT_VOLUME = 65536;
+const PROJECT_NODES = 512;
+const PROJECT_BYTES = 65536;
+const PROJECT_WORK = 33554432;
+const SOURCE_ARGUMENT = -1;
+const SOURCE_LITERAL = -2;
+const SOURCE_ALIAS = -3;
+const SOURCE_CALL = -4;
+const SOURCE_DATA = -5;
+struct PToken { word:str, first:i64, past:i64 }
+struct PFunction {
+    row:i64, name:str, symbol:str, axes:i64, arity:i64, volume:i64,
+    equation:str, limits:i64, calls:i64, begin:i64, output:i64
+}
+struct PConstant { name:str, values:i64, table:bool }
+struct PStep { origin:i64, owner:i64, op:i64, left:i64, right:i64, value:i64, code:str }
+struct PMode { variant:i64, tag:str, choices:str }
+struct PUnit { source:str, next:i64 }
+struct PHeader { spec:str, contract:str, next:i64 }
+
+fn project_error(reason:str,message:str)->unit {
+    print(str_join("","{\"ok\":false,\"scope\":\"closed-scalar-v1\",\"certified\":false,\"reason\":\"",reason,"\",\"message\":\"",message,"\"}"));
+    exit(2);
+}
+fn syntax_error(t:PToken,reason:str,message:str)->unit {
+    refuse(reason,message,str_join("",",\"span\":{\"start\":",int_text(t.first),",\"end\":",int_text(t.past),"}"));
+}
+fn checked_name(name:str)->bool {
+    return identifier(name) && byte_len(name)<=48 && name!="certified_entry" && !starts(name,"pcv") &&
+           name!="let" && name!="fn" && name!="return" && name!="var" && name!="const" && name!="i64";
+}
+fn project_lex(raw:[]u8,tokens:mut vec[PToken])->unit {
+    let n=array_len(raw);
+    if n==0 || n>PROJECT_BYTES { budget("Project source must contain 1..65536 bytes."); }
+    for k in 0..n {
+        if raw[k]>127 || raw[k]==0 { pos_error("unsupported_profile","Expected ASCII project source.",k); }
+    }
+    let s=bytes_text(raw);
+    var i=0;
+    while i<n {
+        let c=at_char(s,i);
+        if c==32 || c==9 || c==13 || c==10 { i=i+1; continue; }
+        if c=='/' && at_char(s,i+1)=='/' {
+            while i<n && at_char(s,i)!=10 && at_char(s,i)!=13 { i=i+1; }
+            continue;
+        }
+        let first=i;
+        i=i+1;
+        if letter(c) || c=='_' {
+            while letter(at_char(s,i)) || digit(at_char(s,i)) || at_char(s,i)=='_' { i=i+1; }
+        } else if digit(c) {
+            while digit(at_char(s,i)) { i=i+1; }
+        } else if c=='-' && at_char(s,i)=='>' { i=i+1; }
+        else if !(c=='@' || c=='{' || c=='}' || c=='(' || c==')' || c==':' || c==';' || c=='=' ||
+                  c=='[' || c==']' || c==',' || c=='+' || c=='-' || c=='*' || c=='&' || c=='|' || c=='^') {
+            pos_error("unsupported_profile","Unsupported project token.",first);
+        }
+        vec_push(tokens,PToken(str_slice(s,first,i),first,i));
+        if vec_len(tokens)>8192 { budget("Too many project tokens."); }
+    }
+    // Two sentinels allow one-token lookahead at EOF.
+    vec_push(tokens,PToken("",n,n));
+    vec_push(tokens,PToken("",n,n));
+}
+fn require_word(t:vec[PToken],i:i64,word:str)->i64 {
+    if t[i].word!=word { syntax_error(t[i],"unsupported_profile","Expected a closed scalar declaration or expression."); }
+    return i+1;
+}
+fn project_int(t:vec[PToken],i:i64)->Number {
+    var j=i;
+    var sign="";
+    if t[j].word=="-" { sign="-"; j=j+1; }
+    if !digit(at_char(t[j].word,0)) { syntax_error(t[j],"unsupported_profile","Expected a decimal constant."); }
+    let s=str_concat(sign,t[j].word);
+    let value=signed_literal(s,0,true);
+    if value.next!=byte_len(s) || int_text(value.value)!=s { syntax_error(t[i],"unsupported_profile","Expected a canonical i64 literal."); }
+    return Number(value.value,j+1);
+}
+fn project_axis(doc:vec[Json],axes:i64,i:i64)->Axis {
+    let at=axes+1+3*i;
+    if doc[at].kind!=ARRAY || doc[at].value!=2 || doc[at+1].kind!=NUMBER || doc[at+2].kind!=NUMBER {
+        project_error("invalid_policy","Each range requires two signed integer bounds.");
+    }
+    return Axis(doc[at+1].value,doc[at+2].value);
+}
+fn check_limits(doc:vec[Json],limits:i64,complexity:i64)->unit {
+    shape(doc,limits,6);
+    let size=number(doc,limits,"maxBytes");
+    let count=number(doc,limits,"maxInstructions");
+    let loads=number(doc,limits,"maxLiterals");
+    // Independent installation ceilings and a formula-relative limit. These
+    // limit what can be admitted even with a freshly approved policy digest.
+    if size<1 || size>min(256,16*(complexity+1)) ||
+       count<1 || count>min(64,8*(complexity+1)) ||
+       loads<0 || loads>min(16,2+complexity/2) ||
+       number(doc,limits,"maxBranches")!=0 || number(doc,limits,"maxRodataBytes")!=0 ||
+       doc[field(doc,limits,"branchless",OTHER)].text!="true" {
+        project_error("budget_unacceptable","Require bounded code, instructions and literals with no branches or data references.");
+    }
+}
+fn project_policy(doc:vec[Json],target:str,funcs:mut vec[PFunction],constants:mut vec[PConstant])->unit {
+    shape(doc,0,9);
+    if text(doc,0,"schema")!="gyeol.project" || number(doc,0,"version")!=1 ||
+       number(doc,0,"revision")<1 || !identifier(text(doc,0,"project")) ||
+       text(doc,0,"profile")!="closed-i64-v1" {
+        project_error("unsupported_profile","Expected a named, versioned closed-i64-v1 project.");
+    }
+    let targets=field(doc,0,"targets",ARRAY);
+    var contains=false;
+    map seen:str,bool;
+    for i in (targets+1)..doc[targets].past {
+        let x=doc[i];
+        if x.kind!=STRING || (x.text!="windows-x64" && x.text!="linux-x64") || map_has(seen,x.text) {
+            project_error("unsupported_target","Expected distinct hosted x64 targets.");
+        }
+        seen[x.text]=true;
+        if x.text==target { contains=true; }
+    }
+    if !contains { project_error("target_not_approved","Target missing from policy."); }
+    let nmh=field(doc,0,"nmh",OBJECT);
+    shape(doc,nmh,3);
+    if text(doc,nmh,"mode")!="data" || text(doc,nmh,"suite")!="grammar-v1" || number(doc,nmh,"holdoutFamilies")!=2 {
+        project_error("nmh_required","Require data flow, grammar-v1 and two challenge families.");
+    }
+    map names:str,bool;
+    let data=field(doc,0,"constants",ARRAY);
+    var item=data+1;
+    while item<doc[data].past {
+        shape(doc,item,3);
+        let key=text(doc,item,"name");
+        let kind=text(doc,item,"kind");
+        let vals=field(doc,item,"values",ARRAY);
+        if !checked_name(key) || map_has(names,key) || (kind!="scalar" && kind!="table") ||
+           doc[vals].value<1 || doc[vals].value>256 || (kind=="scalar" && doc[vals].value!=1) {
+            project_error("invalid_policy","Expected distinct named scalars or finite tables.");
+        }
+        for i in (vals+1)..doc[vals].past {
+            if doc[i].kind!=NUMBER { project_error("invalid_policy","Expected integer table values."); }
+        }
+        names[key]=true;
+        vec_push(constants,PConstant(key,vals,kind=="table"));
+        item=doc[item].past;
+    }
+    let list=field(doc,0,"functions",ARRAY);
+    let count=doc[list].value;
+    if count<1 || count>PROJECT_FUNCTIONS { project_error("unsupported_profile","Expected one to eight functions including main."); }
+    var row=list+1;
+    for index in 0..count {
+        shape(doc,row,7);
+        let name=text(doc,row,"name");
+        if !checked_name(name) || map_has(names,name) || (name=="main")!=(index==count-1) {
+            project_error("coverage_mismatch","Require unique functions in dependency order ending in main.");
+        }
+        names[name]=true;
+        if text(doc,row,"proof")!="exhaustive" || text(doc,row,"nmh")!="data" {
+            project_error("unsupported_profile","Require exhaustive integer evidence and nmh:data for every function.");
+        }
+        let axes=field(doc,row,"ranges",ARRAY);
+        let arity=doc[axes].value;
+        if arity<1 || arity>PROJECT_AXES { project_error("unsupported_profile","Require one to four i64 inputs."); }
+        var volume=1;
+        for i in 0..arity {
+            let axis=project_axis(doc,axes,i);
+            if axis.low < -2147483648 || axis.high>2147483647 || axis.low>=axis.high {
+                project_error("invalid_range","Require nondegenerate inclusive signed-32 guard bounds.");
+            }
+            let width=axis.high-axis.low+1;
+            if width>PROJECT_VOLUME/volume { budget("Project domain exceeds 65536 tuples."); }
+            volume=volume*width;
+            if index>0 {
+                let first=funcs[0];
+                if first.arity!=arity { project_error("coverage_mismatch","Every call must forward the complete input tuple."); }
+                let approved=project_axis(doc,first.axes,i);
+                if axis.low!=approved.low || axis.high!=approved.high {
+                    project_error("coverage_mismatch","Every call must preserve the independently approved domain.");
+                }
+            }
+        }
+        let eq=text(doc,row,"result");
+        if byte_len(eq)==0 || byte_len(eq)>1024 { budget("Invalid project formula length."); }
+        vec nodes:Node;
+        vec terms:Term;
+        for i in 0..input_slots(arity) { vec_push(nodes,Node(0,0,0,0,false,0,0)); }
+        let ref=formula(eq,arity,nodes,terms);
+        for k in 0..vec_len(nodes) {
+            if nodes[k].op>=FADD64 { project_error("unsupported_profile","Floating and transcendental formulas are outside closed-i64-v1."); }
+        }
+        let limits=field(doc,row,"budget",OBJECT);
+        check_limits(doc,limits,vec_len(terms));
+        let calls=field(doc,row,"calls",ARRAY);
+        map edges:str,bool;
+        for j in (calls+1)..doc[calls].past {
+            let x=doc[j];
+            if x.kind!=STRING || map_has(edges,x.text) || !map_has(names,x.text) || x.text==name {
+                project_error("unsupported_call","Require distinct direct calls to earlier functions.");
+            }
+            edges[x.text]=true;
+        }
+        var symbol=name;
+        if name=="main" { symbol="certified_entry"; }
+        vec_push(funcs,PFunction(row,name,symbol,axes,arity,volume,eq,limits,calls,0,-1));
+        row=doc[row].past;
+    }
+}
+
+// Both declarations are required in the original bytes. Re-emit their
+// validated tokens, never a formula inferred from the implementation.
+fn project_annotation(doc:vec[Json],f:PFunction,t:vec[PToken],start:i64,spec:bool)->PUnit {
+    var i=start;
+    if t[i].word!="@" { syntax_error(t[i],"declaration_missing","Each function requires @spec and @machine_contract."); }
+    i=i+1;
+    builder output;
+    if spec {
+        i=require_word(t,i,"spec");
+        append(output,"@spec {");
+    } else {
+        i=require_word(t,i,"machine_contract");
+        append(output,"@machine_contract {");
+    }
+    i=require_word(t,i,"{");
+    map seen:str,bool;
+    var count=0;
+    while t[i].word!="}" {
+        let key=t[i].word;
+        if key=="" || map_has(seen,key) { syntax_error(t[i],"declaration_mismatch","Missing terminator or duplicate declaration field."); }
+        seen[key]=true;
+        count=count+1;
+        i=require_word(t,i+1,":");
+        append(output,str_join(""," ",key,":"));
+        if spec {
+            let axis=axis_suffix(key,"range",f.arity);
+            if axis>=0 {
+                let low=project_int(t,i);
+                let high=project_int(t,low.next);
+                let limits=project_axis(doc,f.axes,axis);
+                if limits.low!=low.value || limits.high!=high.value {
+                    syntax_error(t[i],"range_mismatch","Declared range differs from the complete policy domain.");
+                }
+                append(output,str_join("",int_text(low.value)," ",int_text(high.value)));
+                i=high.next;
+            } else if key=="proof" || key=="nmh" {
+                if t[i].word!=text(doc,f.row,key) { syntax_error(t[i],"unsupported_profile","Require exhaustive proof and nmh:data."); }
+                append(output,t[i].word);
+                i=i+1;
+            } else if key=="result" {
+                var p=0;
+                let n=byte_len(f.equation);
+                var adjacent=false;
+                while p<n {
+                    let word=t[i].word;
+                    let len=byte_len(word);
+                    let atom=letter(at_char(word,0)) || digit(at_char(word,0));
+                    if len==0 || p+len>n || (adjacent && atom) || str_slice(f.equation,p,p+len)!=word {
+                        syntax_error(t[i],"spec_mismatch","Source formula differs from the approved independent result.");
+                    }
+                    adjacent=atom;
+                    append(output,word);
+                    p=p+len;
+                    i=i+1;
+                }
+            } else { syntax_error(t[i],"unsupported_profile","Unknown @spec field."); }
+        } else {
+            if key=="target" || key=="branchless" {
+                if (key=="target" && t[i].word!="x86_64") || (key=="branchless" && t[i].word!="true") {
+                    syntax_error(t[i],"budget_mismatch","Require the approved x86_64 branchless profile.");
+                }
+                append(output,t[i].word);
+                i=i+1;
+            } else {
+                var field_name="";
+                if key=="max_bytes" { field_name="maxBytes"; }
+                else if key=="max_instructions" { field_name="maxInstructions"; }
+                else if key=="max_branches" { field_name="maxBranches"; }
+                else if key=="max_literals" { field_name="maxLiterals"; }
+                else if key=="max_rodata_bytes" { field_name="maxRodataBytes"; }
+                else { syntax_error(t[i],"unsupported_profile","Unsupported or unknown physical contract field."); }
+                let bound=project_int(t,i);
+                if bound.value!=number(doc,f.limits,field_name) {
+                    syntax_error(t[i],"budget_mismatch","The physical limit differs from the reviewed policy.");
+                }
+                append(output,int_text(bound.value));
+                i=bound.next;
+            }
+        }
+    }
+    if spec && !map_has(seen,"nmh") { syntax_error(t[i],"nmh_required","Missing nmh:data."); }
+    if (spec && count!=f.arity+3) || (!spec && count!=7) {
+        syntax_error(t[i],"declaration_missing","Incomplete specification, domain or physical contract.");
+    }
+    append(output," }\n");
+    return PUnit(finish(output),i+1);
+}
+fn project_header(doc:vec[Json],f:PFunction,t:vec[PToken],start:i64)->PHeader {
+    if t[start].word!="@" || (t[start+1].word!="spec" && t[start+1].word!="machine_contract") {
+        syntax_error(t[start],"declaration_missing","Missing @spec or @machine_contract, or unsupported source profile.");
+    }
+    let spec=t[start+1].word=="spec";
+    let a=project_annotation(doc,f,t,start,spec);
+    let b=project_annotation(doc,f,t,a.next,!spec);
+    if spec { return PHeader(a.source,b.source,b.next); }
+    return PHeader(b.source,a.source,b.next);
+}
+fn project_constants(doc:vec[Json],constants:vec[PConstant],t:vec[PToken])->i64 {
+    var i=0;
+    for j in 0..vec_len(constants) {
+        let c=constants[j];
+        if t[i].word!="const" || t[i+1].word!=c.name {
+            syntax_error(t[i],"constant_mismatch","Missing declared constant or wrong declaration order.");
+        }
+        i=require_word(t,i+2,"=");
+        if c.table { i=require_word(t,i,"["); }
+        for k in 0..doc[c.values].value {
+            if k!=0 { i=require_word(t,i,","); }
+            let value=project_int(t,i);
+            if value.value!=doc[c.values+1+k].value {
+                syntax_error(t[i],"constant_mismatch","Constant or table value differs from policy.");
+            }
+            i=value.next;
+        }
+        if c.table { i=require_word(t,i,"]"); }
+        i=require_word(t,i,";");
+    }
+    if t[i].word=="const" { syntax_error(t[i],"unapproved_constant","Unlisted scalar or table."); }
+    return i;
+}
+fn project_operator(word:str)->i64 {
+    if word=="+" { return ADD; }
+    if word=="-" { return SUB; }
+    if word=="*" { return MUL; }
+    if word=="&" { return BAND; }
+    if word=="|" { return BOR; }
+    if word=="^" { return BXOR; }
+    return 0;
+}
+fn project_binding(op:i64)->i64 {
+    if op==BOR { return 1; }
+    if op==BXOR { return 2; }
+    if op==BAND { return 3; }
+    if op==ADD || op==SUB { return 4; }
+    if op==MUL { return 5; }
+    return 0;
+}
+fn project_append(steps:mut vec[PStep],s:PStep)->i64 {
+    let id=vec_len(steps);
+    if id>=PROJECT_NODES || byte_len(s.code)>8192 { budget("Project expression budget exceeded."); }
+    vec_push(steps,s);
+    return id;
+}
+fn project_label(mode:PMode,name:str,index:i64)->str {
+    if mode.variant==0 || mode.variant==2 { return name; }
+    return str_join("","pcv",mode.tag,"v",int_text(index));
+}
+fn project_choice(mode:PMode,position:i64)->i64 {
+    return hex_digit(at_char(mode.choices,position%byte_len(mode.choices)));
+}
+fn project_atom(doc:vec[Json],funcs:vec[PFunction],constants:vec[PConstant],t:vec[PToken],owner:i64,
+                scope:map[str,i64],steps:mut vec[PStep],start:i64)->Expr {
+    let token=t[start];
+    let name=token.word;
+    var i=start+1;
+    if digit(at_char(name,0)) || name=="-" {
+        let v=project_int(t,start);
+        return Expr(project_append(steps,PStep(0,owner,SOURCE_LITERAL,-1,-1,v.value,int_text(v.value))),v.next);
+    }
+    if t[i].word=="(" {
+        var callee=-1;
+        for j in 0..owner { if funcs[j].name==name { callee=j; } }
+        if callee<0 {
+            syntax_error(token,"unsupported_call","Unknown, dynamic, recursive, intrinsic or forward call.");
+        }
+        let f=funcs[callee];
+        i=i+1;
+        builder call;
+        append(call,str_concat(name,"("));
+        for k in 0..f.arity {
+            if k!=0 { i=require_word(t,i,","); append(call,","); }
+            let id=map_get_or(scope,t[i].word,-1);
+            if id<0 || steps[id].op!=SOURCE_ARGUMENT || steps[id].value!=k {
+                syntax_error(t[i],"coverage_mismatch","Call must forward every input exactly once in the reviewed order.");
+            }
+            append(call,steps[id].code);
+            i=i+1;
+        }
+        i=require_word(t,i,")");
+        append(call,")");
+        return Expr(project_append(steps,PStep(0,owner,SOURCE_CALL,f.output,-1,callee,finish(call))),i);
+    }
+    if map_has(scope,name) { return Expr(scope[name],i); }
+    for j in 0..vec_len(constants) {
+        let c=constants[j];
+        if name==c.name {
+            var offset=0;
+            if c.table {
+                i=require_word(t,i,"[");
+                if !digit(at_char(t[i].word,0)) { syntax_error(t[i],"unsupported_profile","Table index must be a fixed reviewed integer."); }
+                let pos=project_int(t,i);
+                offset=pos.value;
+                if offset>=doc[c.values].value { syntax_error(t[i],"invalid_range","Table index outside the approved table."); }
+                i=require_word(t,pos.next,"]");
+            }
+            // This is an authenticated scalar projection. No arbitrary loads,
+            // addresses or dynamic table operations enter the executable.
+            let value=doc[c.values+1+offset].value;
+            return Expr(project_append(steps,PStep(c.values+1+offset,owner,SOURCE_DATA,-1,-1,value,int_text(value))),i);
+        }
+    }
+    syntax_error(token,"unsupported_profile","Expected local, literal, approved constant or direct call.");
+    return Expr(0,i);
+}
+fn project_expression(doc:vec[Json],funcs:vec[PFunction],constants:vec[PConstant],t:vec[PToken],owner:i64,
+                      scope:map[str,i64],steps:mut vec[PStep],start:i64,prec:i64,depth:i64,mode:PMode)->Expr {
+    if depth>48 { budget("Expression nesting exceeds project profile."); }
+    var i=start;
+    var root=0;
+    if t[i].word=="(" {
+        let nested=project_expression(doc,funcs,constants,t,owner,scope,steps,i+1,1,depth+1,mode);
+        root=nested.root;
+        i=require_word(t,nested.next,")");
+    } else {
+        if t[i].word=="" { syntax_error(t[i],"unsupported_profile","Missing operand."); }
+        let atom=project_atom(doc,funcs,constants,t,owner,scope,steps,i);
+        root=atom.root;
+        i=atom.next;
+    }
+    while true {
+        let symbol=t[i].word;
+        let op=project_operator(symbol);
+        let rank=project_binding(op);
+        if rank<prec { break; }
+        let rhs=project_expression(doc,funcs,constants,t,owner,scope,steps,i+1,rank+1,depth+1,mode);
+        var a=steps[root].code;
+        var b=steps[rhs.root].code;
+        // Only exchange operands where the source operation is commutative.
+        // Evaluation remains checked against the independent policy on all tuples.
+        if mode.variant==3 && op!=SUB && (project_choice(mode,i)&1)!=0 {
+            let tmp=a;
+            a=b;
+            b=tmp;
+        }
+        let code=str_join("","(",a," ",symbol," ",b,")");
+        root=project_append(steps,PStep(0,owner,op,root,rhs.root,0,code));
+        i=rhs.next;
+    }
+    return Expr(root,i);
+}
+
+fn project_name(t:PToken,scope:map[str,i64],constants:vec[PConstant],funcs:vec[PFunction])->unit {
+    if !checked_name(t.word) || map_has(scope,t.word) { syntax_error(t,"unsupported_profile","Unsupported or shadowed local name."); }
+    for k in 0..vec_len(constants) { if constants[k].name==t.word { syntax_error(t,"constant_mismatch","Shadowed approved constant."); } }
+    for k in 0..vec_len(funcs) { if funcs[k].name==t.word { syntax_error(t,"unsupported_call","Shadowed function."); } }
+}
+fn project_function(doc:vec[Json],funcs:mut vec[PFunction],constants:vec[PConstant],t:vec[PToken],
+                    owner:i64,steps:mut vec[PStep],start:i64,mode:PMode)->PUnit {
+    let f=funcs[owner];
+    let annotations=project_header(doc,f,t,start);
+    var i=require_word(t,annotations.next,"fn");
+    if t[i].word!=f.name { syntax_error(t[i],"coverage_mismatch","Function name, order or complete coverage differs from policy."); }
+    i=require_word(t,i+1,"(");
+    map scope:str,i64;
+    builder output;
+    builder params;
+    builder args;
+    builder aliases;
+    funcs[owner].begin=vec_len(steps);
+    for k in 0..f.arity {
+        if k!=0 { i=require_word(t,i,","); append(params,","); append(args,","); }
+        project_name(t[i],scope,constants,funcs);
+        let name=t[i].word;
+        let renamed=project_label(mode,name,vec_len(steps));
+        append(params,str_concat(renamed,":i64"));
+        append(args,renamed);
+        var local=renamed;
+        if mode.variant==4 {
+            // Capture each argument through an independently selected chain.
+            // All generated names use a namespace forbidden to the source.
+            let n=1+project_choice(mode,k+7*owner)%3;
+            for j in 0..n {
+                let alias=str_join("","pcv",mode.tag,"a",int_text(k),"p",int_text(j));
+                append(aliases,str_join("","let ",alias,"=",local,";\n"));
+                local=alias;
+            }
+        }
+        let slot=project_append(steps,PStep(0,owner,SOURCE_ARGUMENT,-1,-1,k,local));
+        scope[name]=slot;
+        i=require_word(t,i+1,":");
+        i=require_word(t,i,"i64");
+    }
+    i=require_word(t,i,")");
+    i=require_word(t,i,"->");
+    i=require_word(t,i,"i64");
+    i=require_word(t,i,"{");
+    let signature_text=finish(params);
+    let forwarded=finish(args);
+    append(output,str_join("",annotations.spec,annotations.contract,"fn ",f.symbol,"(",signature_text,")->i64 {\n",finish(aliases)));
+    while t[i].word=="let" {
+        i=i+1;
+        project_name(t[i],scope,constants,funcs);
+        let name=t[i].word;
+        let renamed=project_label(mode,name,vec_len(steps));
+        i=i+1;
+        if t[i].word==":" { i=require_word(t,i+1,"i64"); }
+        i=require_word(t,i,"=");
+        let expr=project_expression(doc,funcs,constants,t,owner,scope,steps,i,1,0,mode);
+        i=require_word(t,expr.next,";");
+        append(output,str_join("","let ",renamed,"=",steps[expr.root].code,";\n"));
+        let slot=project_append(steps,PStep(0,owner,SOURCE_ALIAS,expr.root,-1,0,renamed));
+        scope[name]=slot;
+    }
+    i=require_word(t,i,"return");
+    let result=project_expression(doc,funcs,constants,t,owner,scope,steps,i,1,0,mode);
+    i=require_word(t,result.next,";");
+    i=require_word(t,i,"}");
+    funcs[owner].output=result.root;
+    var code=steps[result.root].code;
+    if mode.variant==2 {
+        append(output,str_join("","let pcvresult=",code,";\n"));
+        code="pcvresult";
+    }
+    if mode.variant==3 {
+        let choice=project_choice(mode,owner+23)%4;
+        if choice==0 { code=str_join("","(",code," + 0)"); }
+        if choice==1 { code=str_join("","(0 + ",code,")"); }
+        if choice==2 { code=str_join("","(",code," - 0)"); }
+        if choice==3 { code=str_join("","(",code," ^ 0)"); }
+    }
+    append(output,str_join("","return ",code,";\n}\n"));
+    if f.name=="main" {
+        // Entry symbols cannot carry scalar contracts in the host ABI. Only
+        // this generated range-checked forwarding thunk remains outside the
+        // checked leaves. Its actual instructions are decoded below.
+        append(output,str_join("","fn main(",signature_text,")->i64 {return ",f.symbol,"(",forwarded,");}\n"));
+    }
+    return PUnit(finish(output),i);
+}
+fn project_graph(doc:vec[Json],funcs:vec[PFunction],steps:vec[PStep])->unit {
+    let n=vec_len(funcs);
+    let count=vec_len(steps);
+    if count*funcs[n-1].volume*(n+1)>PROJECT_WORK { budget("Project data-flow work limit exceeded."); }
+    vec incoming:i64;
+    vec outgoing:i64;
+    vec live:bool;
+    for k in 0..n { vec_push(incoming,0); vec_push(outgoing,0); }
+    for i in 0..count { vec_push(live,false); }
+    live[funcs[n-1].output]=true;
+    var i=count;
+    while i>0 {
+        i=i-1;
+        let node=steps[i];
+        if !live[i] { refuse("dead_evidence","A binding, input or function does not reach main.",context(funcs[node.owner].name)); }
+        if node.op==SOURCE_CALL {
+            // Direct calls use all caller parameters, position for position.
+            let caller=funcs[node.owner];
+            for axis in 0..caller.arity { live[caller.begin+axis]=true; }
+        }
+        if node.left>=0 { live[node.left]=true; }
+        if node.right>=0 { live[node.right]=true; }
+    }
+    for k in 0..count {
+        let node=steps[k];
+        if node.op==SOURCE_CALL {
+            let parent=funcs[node.owner];
+            let pos=outgoing[node.owner];
+            if pos>=doc[parent.calls].value || doc[parent.calls+1+pos].text!=funcs[node.value].name {
+                refuse("coverage_mismatch","Unapproved call edge or changed source order.",context(parent.name));
+            }
+            outgoing[node.owner]=pos+1;
+            incoming[node.value]=incoming[node.value]+1;
+        }
+    }
+    for k in 0..n {
+        let f=funcs[k];
+        if outgoing[k]!=doc[f.calls].value || (k<n-1 && incoming[k]!=1) {
+            refuse("coverage_mismatch","Expected a complete single-use tree rooted at main.",context(f.name));
+        }
+    }
+}
+fn project_module(doc:vec[Json],funcs:mut vec[PFunction],constants:vec[PConstant],t:vec[PToken],
+                  steps:mut vec[PStep],mode:PMode)->str {
+    var i=project_constants(doc,constants,t);
+    builder out;
+    for j in 0..vec_len(funcs) {
+        let unit_code=project_function(doc,funcs,constants,t,j,steps,i,mode);
+        i=unit_code.next;
+        append(out,unit_code.source);
+    }
+    if t[i].word!="" { syntax_error(t[i],"coverage_mismatch","Unexpected declaration or uncovered source after main."); }
+    project_graph(doc,funcs,steps);
+    return finish(out);
+}
+
+// Independently interpret the source tree. Compare every function to the
+// externally approved formula for every tuple, before trusting any machine
+// artifact. Perturb one call at a time and propagate through the entire tree.
+// Non-influence is a refusal, not evidence of general absence of hardcoding.
+fn project_value(steps:vec[PStep],inputs:vec[i64],values:mut vec[i64],first:i64,past:i64,perturb:i64,mask:i64)->bool {
+    for k in first..past {
+        let s=steps[k];
+        var v=s.value;
+        if s.op==SOURCE_ARGUMENT { v=inputs[s.value]; }
+        else if s.op==SOURCE_ALIAS || s.op==SOURCE_CALL { v=values[s.left]; }
+        else if s.op>=ADD {
+            let a=values[s.left];
+            let b=values[s.right];
+            if !defined(s.op,a,b) { return false; }
+            v=reference(s.op,a,b);
+        }
+        if k==perturb || (s.op==SOURCE_DATA && perturb== -1-s.origin) { v=v ^ mask; }
+        values[k]=v;
+    }
+    return true;
+}
+fn project_oracle(doc:vec[Json],funcs:vec[PFunction],steps:vec[PStep],owner:i64)->unit {
+    let f=funcs[owner];
+    let where=context(f.name);
+    vec nodes:Node;
+    vec terms:Term;
+    vec plan:Step;
+    vec inputs:i64;
+    vec axes:Axis;
+    vec witnesses:bool;
+    vec history:i64;
+    vec values:i64;
+    let slots=input_slots(f.arity);
+    for i in 0..slots { vec_push(nodes,Node(0,0,0,0,false,0,0)); }
+    let ref=formula(f.equation,f.arity,nodes,terms);
+    schedule(nodes,slots,ref,ref,plan);
+    for k in 0..vec_len(nodes) { vec_push(inputs,nodes[k].value); }
+    for k in 0..f.arity {
+        vec_push(axes,project_axis(doc,f.axes,k));
+        vec_push(witnesses,false);
+    }
+    for k in 0..vec_len(steps) { vec_push(values,0); }
+    for index in 0..f.volume {
+        var remaining=index;
+        for k in 0..f.arity {
+            let axis=axes[k];
+            let width=axis.high-axis.low+1;
+            inputs[k]=axis.low+remaining%width;
+            remaining=remaining/width;
+        }
+        let expected=observe(nodes,plan,inputs,f.arity,ref,ref,where).expected;
+        if !project_value(steps,inputs,values,0,f.output+1,-1,0) {
+            refuse("spec_domain","Overflow in source expression.",str_join("",where,",\"inputs\":",tuple_json(inputs,f.arity)));
+        }
+        let actual=values[f.output];
+        if expected!=actual { mismatch(where,inputs,f.arity,Observed(actual,expected)); }
+        var stride=1;
+        for k in 0..f.arity {
+            let axis=axes[k];
+            if inputs[k]!=axis.low && actual!=history[index-stride] { witnesses[k]=true; }
+            stride=stride*(axis.high-axis.low+1);
+        }
+        vec_push(history,actual);
+    }
+    for k in 0..f.arity {
+        if !witnesses[k] { refuse("inactive_input","No semantic influence over the entire declared domain.",str_join("",where,",\"argument\":",int_text(k))); }
+    }
+}
+fn project_influence(doc:vec[Json],funcs:vec[PFunction],steps:vec[PStep])->unit {
+    let entry=funcs[vec_len(funcs)-1];
+    vec values:i64;
+    vec inputs:i64;
+    vec axes:Axis;
+    for i in 0..vec_len(steps) { vec_push(values,0); }
+    for k in 0..entry.arity {
+        vec_push(inputs,0);
+        vec_push(axes,project_axis(doc,entry.axes,k));
+    }
+    var remaining=PROJECT_WORK;
+    for i in 0..vec_len(steps) {
+        if steps[i].op!=SOURCE_CALL { continue; }
+        var influences=false;
+        for index in 0..entry.volume {
+            var q=index;
+            for k in 0..entry.arity {
+                let axis=axes[k];
+                let width=axis.high-axis.low+1;
+                inputs[k]=axis.low+q%width;
+                q=q/width;
+            }
+            if !project_value(steps,inputs,values,0,vec_len(steps),-1,0) { project_error("spec_domain","Invalid source arithmetic."); }
+            let base=values[entry.output];
+            // This is a positive witness on the actual domain, never
+            // the equality proof. A valid caller may consume a higher bit.
+            remaining=remaining-vec_len(steps);
+            for bit in 0..64 {
+                remaining=remaining-(vec_len(steps)-i);
+                if remaining<0 { budget("Call influence check exhausted its work allowance."); }
+                if project_value(steps,inputs,values,i,vec_len(steps),i,1<<bit) && values[entry.output]!=base {
+                    influences=true;
+                    break;
+                }
+            }
+            if influences { break; }
+        }
+        if !influences { refuse("inactive_call","Could not establish call influence on main.",context(funcs[steps[i].value].name)); }
+    }
+}
+
+// Project dependency proofs. Check equality with independent 64-bit words
+// for every direct result and authenticated data projection. A match after
+// substituting only the installed prices or real child results is insufficient.
+// Source overflow and externally approved domains are checked separately.
+const PROJECT_WORDS = 32;
+fn dep_read(v:vec[i64],id:i64)->i64 {
+    if id<0 { return -1-id; }
+    return v[id];
+}
+fn dep_degree(v:vec[i64],id:i64)->i64 {
+    if id<0 { return 0; }
+    return v[id];
+}
+fn dep_classes(nodes:mut vec[Node],arity:i64,classes:mut vec[i64])->unit {
+    vec axes:Axis;
+    for i in 0..arity { vec_push(axes,Axis(I64_LOW,I64_HIGH)); }
+    for k in 0..vec_len(nodes) { nodes[k].live=true; }
+    if !classify_words(nodes,axes,classes) {
+        project_error("dependency_unsupported","Unknown word operation in policy or program.");
+    }
+}
+// Normalize total bit-vector identities before comparing the two DAGs.
+// In particular, a grammar variant may contain a neutral XOR. It must
+// neither create a dependency on a word nor invalidate valid arithmetic.
+fn dep_reduced(nodes:mut vec[Node],arity:i64,op:i64,a:i64,b:i64)->i64 {
+    if op==0 || op>=FADD64 { project_error("dependency_unsupported","Unsupported integer word operation."); }
+    if a==b {
+        if op==BXOR || op==SUB { return -1; }
+        if op==BAND || op==BOR || op==MINIMUM || op==MAXIMUM { return a; }
+    }
+    if a== -1 && (op==ADD || op==BOR || op==BXOR) { return b; }
+    if b== -1 && (op==ADD || op==SUB || op==BOR || op==BXOR || op==SHL || op==SHR || op==SAR) { return a; }
+    if (a== -1 || b== -1) && (op==MUL || op==BAND) { return -1; }
+    if op==MUL && a== -2 { return b; }
+    if op==MUL && b== -2 { return a; }
+    if op==SHL && b<0 && b>= -64 {
+        let factor=literal(nodes,1<<(-1-b));
+        return operation(nodes,arity,MUL,a,factor);
+    }
+    return operation(nodes,arity,op,a,b);
+}
+fn dep_equivalent(original:vec[Node],arity:i64,ref:i64,body:i64)->bool {
+    vec nodes:Node;
+    vec ids:i64;
+    let slots=input_slots(arity);
+    for k in 0..slots {
+        vec_push(nodes,Node(0,0,0,0,false,0,0));
+        vec_push(ids,k);
+    }
+    for k in slots..vec_len(original) {
+        let s=original[k];
+        var id=0;
+        if s.op==0 { id=literal(nodes,s.value); }
+        else {
+            let a=word_class(ids,s.left);
+            let b=word_class(ids,s.right);
+            id=dep_reduced(nodes,arity,word_operator(s.op),a,b);
+        }
+        vec_push(ids,id);
+    }
+    return dep_compare(nodes,arity,word_class(ids,ref),word_class(ids,body));
+}
+fn dep_compare(nodes:mut vec[Node],arity:i64,expected:i64,actual:i64)->bool {
+    vec classes:i64;
+    dep_classes(nodes,arity,classes);
+    if word_class(classes,expected)==word_class(classes,actual) { return true; }
+    // For polynomials the forward difference of order d+1 is zero over
+    // any commutative ring, including Z/(2^64). Test all consecutive
+    // points through the higher degree along each axis. No division,
+    // probabilistic challenge or substitution of a single bit is involved.
+    // Non-polynomial identities require congruence, otherwise fail closed.
+    vec plan:Step;
+    vec widths:i64;
+    vec values:i64;
+    vec degrees:i64;
+    let slots=input_slots(arity);
+    for k in 0..vec_len(nodes) {
+        nodes[k].live=false;
+        vec_push(degrees,0);
+        vec_push(values,nodes[k].value);
+    }
+    schedule(nodes,slots,expected,actual,plan);
+    var count=1;
+    let limit=PROJECT_WORK/(1+arity+vec_len(plan));
+    for axis in 0..arity {
+        if axis>0 { degrees[axis-1]=0; }
+        degrees[axis]=1;
+        for k in 0..vec_len(plan) {
+            let s=plan[k];
+            let op=word_operator(s.op);
+            if op!=ADD && op!=SUB && op!=MUL { return false; }
+            degrees[s.dest]=degree(op,dep_degree(degrees,s.left),dep_degree(degrees,s.right));
+        }
+        let width=1+max(dep_degree(degrees,expected),dep_degree(degrees,actual));
+        if width>limit/count { budget("Independent dependency grid exceeds the work limit."); }
+        count=count*width;
+        vec_push(widths,width);
+    }
+    for point in 0..count {
+        var p=point;
+        for axis in 0..arity {
+            values[axis]=p%widths[axis];
+            p=p/widths[axis];
+        }
+        for k in 0..vec_len(plan) {
+            let s=plan[k];
+            // Deliberately modular. The real source was checked for defined
+            // arithmetic over every approved input by project_oracle.
+            values[s.dest]=reference(word_operator(s.op),dep_read(values,s.left),dep_read(values,s.right));
+        }
+        if dep_read(values,actual)!=dep_read(values,expected) { return false; }
+    }
+    return true;
+}
+fn dep_constant(value:i64,origins:map[i64,i64],symbols:map[i64,i64],nodes:mut vec[Node])->i64 {
+    if !map_has(origins,value) { return literal(nodes,value); }
+    let origin=origins[value];
+    if origin<=0 { project_error("dependency_ambiguous","A policy literal has multiple named sources."); }
+    if !map_has(symbols,origin) { project_error("inactive_constant","Missing a required named projection in this function."); }
+    return symbols[origin];
+}
+fn dep_operand(id:i64,rewritten:vec[i64],origins:map[i64,i64],symbols:map[i64,i64],nodes:mut vec[Node])->i64 {
+    if id>=0 { return rewritten[id]; }
+    return dep_constant(-1-id,origins,symbols,nodes);
+}
+fn dep_context(doc:vec[Json],funcs:vec[PFunction],f:PFunction,arity:i64,
+               origins:map[i64,i64],symbols:map[i64,i64],nodes:mut vec[Node])->i64 {
+    // The policy names edges and gives closed formulas. Recover a context
+    // exclusively from those formulas, never from the submitted source.
+    vec terms:Term;
+    vec policy_nodes:Node;
+    vec children:i64;
+    vec results:i64;
+    let slots=input_slots(f.arity);
+    for i in 0..slots { vec_push(policy_nodes,Node(0,0,0,0,false,0,0)); }
+    let root=formula(f.equation,f.arity,policy_nodes,terms);
+    let past=vec_len(policy_nodes);
+    for k in (f.calls+1)..doc[f.calls].past {
+        var child=-1;
+        for j in 0..vec_len(funcs) { if funcs[j].name==doc[k].text { child=j; } }
+        if child<0 || !map_has(symbols,-1-child) { project_error("coverage_mismatch","Unknown dependency."); }
+        vec_push(children,child);
+        vec_push(results,formula(funcs[child].equation,f.arity,policy_nodes,terms));
+    }
+    vec classes:i64;
+    dep_classes(policy_nodes,f.arity,classes);
+    map cuts:i64,i64;
+    for j in 0..vec_len(results) {
+        let key=word_class(classes,results[j]);
+        if map_has(cuts,key) { project_error("dependency_ambiguous","Distinct child formulas have indistinguishable roles."); }
+        cuts[key]=symbols[-1-children[j]];
+    }
+    // Stop at each matched child. Its own constants belong to its own
+    // local obligation, even when a common subexpression was interned.
+    map seen:i64,bool;
+    vec live:bool;
+    for i in 0..past { vec_push(live,false); }
+    if root<0 { project_error("inactive_input","A literal cannot cover an input."); }
+    live[root]=true;
+    var i=past;
+    var matches=0;
+    while i>0 {
+        i=i-1;
+        if !live[i] { continue; }
+        let key=classes[i];
+        if map_has(cuts,key) {
+            if !map_has(seen,key) { seen[key]=true; matches=matches+1; }
+            continue;
+        }
+        let s=policy_nodes[i];
+        if s.op!=0 {
+            if s.left>=0 { live[s.left]=true; }
+            if s.right>=0 { live[s.right]=true; }
+        }
+    }
+    if matches!=vec_len(results) {
+        // The other unambiguous v1 composition is an exact additive fold
+        // of all declared children. Prove the fold, including the case of
+        // separately simplified coefficients. Never infer residual terms.
+        var closed=results[0];
+        var opened=symbols[-1-children[0]];
+        for k in 1..vec_len(results) {
+            closed=operation(policy_nodes,f.arity,ADD,closed,results[k]);
+            opened=operation(nodes,arity,ADD,opened,symbols[-1-children[k]]);
+        }
+        if !dep_equivalent(policy_nodes,f.arity,root,closed) {
+            refuse("dependency_unsupported","The policy has no provable context for all declared calls.",context(f.name));
+        }
+        return opened;
+    }
+    vec rewritten:i64;
+    for j in 0..past {
+        if !live[j] { vec_push(rewritten,0); continue; }
+        let key=classes[j];
+        let s=policy_nodes[j];
+        var id=j;
+        if map_has(cuts,key) { id=cuts[key]; }
+        else if j>=slots {
+            if s.op==0 { id=dep_constant(s.value,origins,symbols,nodes); }
+            else {
+                let a=dep_operand(s.left,rewritten,origins,symbols,nodes);
+                let b=dep_operand(s.right,rewritten,origins,symbols,nodes);
+                id=operation(nodes,arity,s.op,a,b);
+            }
+        }
+        vec_push(rewritten,id);
+    }
+    return rewritten[root];
+}
+fn dep_key(step:PStep)->i64 {
+    if step.op==SOURCE_CALL { return -1-step.value; }
+    return step.origin;
+}
+fn dep_function(doc:vec[Json],funcs:vec[PFunction],f:PFunction,steps:vec[PStep],origins:map[i64,i64])->unit {
+    map symbols:i64,i64;
+    var arity=f.arity;
+    for k in f.begin..(f.output+1) {
+        let s=steps[k];
+        if s.op==SOURCE_CALL || s.op==SOURCE_DATA {
+            let key=dep_key(s);
+            if !map_has(symbols,key) {
+                if arity>=PROJECT_WORDS { budget("Too many independent words in one function."); }
+                symbols[key]=arity;
+                arity=arity+1;
+            }
+        }
+    }
+    vec nodes:Node;
+    vec ids:i64;
+    for k in 0..input_slots(arity) { vec_push(nodes,Node(0,0,0,0,false,0,0)); }
+    let expected=dep_context(doc,funcs,f,arity,origins,symbols,nodes);
+    for k in f.begin..(f.output+1) {
+        let s=steps[k];
+        var id=s.value;
+        if s.op==SOURCE_ALIAS { id=ids[s.left-f.begin]; }
+        else if s.op==SOURCE_CALL || s.op==SOURCE_DATA { id=symbols[dep_key(s)]; }
+        else if s.op==SOURCE_LITERAL { id=literal(nodes,s.value); }
+        else if s.op>=ADD {
+            id=operation(nodes,arity,s.op,ids[s.left-f.begin],ids[s.right-f.begin]);
+        } else if s.op!=SOURCE_ARGUMENT { project_error("dependency_unsupported","Unknown source operation."); }
+        vec_push(ids,id);
+    }
+    if !dep_equivalent(nodes,arity,expected,ids[f.output-f.begin]) {
+        refuse("dependency_mismatch","The program does not implement the approved context with independent calls and data.",context(f.name));
+    }
+}
+fn project_dependencies(doc:vec[Json],funcs:vec[PFunction],constants:vec[PConstant],steps:vec[PStep])->unit {
+    // A table declaration approves a set of values, not a promise that
+    // every cell must be used. The formula selects unique cells by value.
+    // Distinct declarations with the same literal need a richer policy.
+    map origins:i64,i64;
+    map data:i64,bool;
+    vec selected:i64;
+    for k in 0..vec_len(steps) {
+        let s=steps[k];
+        if s.op==SOURCE_DATA && !map_has(data,s.origin) {
+            data[s.origin]=true;
+            vec_push(selected,s.origin);
+        }
+    }
+    for k in 0..vec_len(constants) {
+        let c=constants[k];
+        var used=false;
+        for pos in (c.values+1)..doc[c.values].past {
+            let value=doc[pos].value;
+            if map_has(origins,value) { origins[value]=0; } else { origins[value]=pos; }
+            if map_has(data,pos) { used=true; }
+        }
+        if !used { refuse("inactive_constant","Declared data is not used by the project.",context(c.name)); }
+    }
+    for k in 0..vec_len(funcs) { dep_function(doc,funcs,funcs[k],steps,origins); }
+    // Also require a semantic witness on the real input domain. Change
+    // every occurrence of one selected cell together, including aliases.
+    let entry=funcs[vec_len(funcs)-1];
+    vec values:i64;
+    vec inputs:i64;
+    vec axes:Axis;
+    for i in 0..vec_len(steps) { vec_push(values,0); }
+    for k in 0..entry.arity {
+        vec_push(inputs,0);
+        vec_push(axes,project_axis(doc,entry.axes,k));
+    }
+    var remaining=PROJECT_WORK;
+    for j in 0..vec_len(selected) {
+        var witnessed=false;
+        for index in 0..entry.volume {
+            var q=index;
+            for k in 0..entry.arity {
+                let axis=axes[k];
+                let width=axis.high-axis.low+1;
+                inputs[k]=axis.low+q%width;
+                q=q/width;
+            }
+            remaining=remaining-vec_len(steps);
+            if !project_value(steps,inputs,values,0,vec_len(steps),-1,0) { project_error("spec_domain","Undefined data evaluation."); }
+            let base=values[entry.output];
+            for bit in 0..64 {
+                remaining=remaining-vec_len(steps);
+                if remaining<0 { budget("Data influence check exhausted its work allowance."); }
+                if project_value(steps,inputs,values,0,vec_len(steps),-1-selected[j],1<<bit) && values[entry.output]!=base {
+                    witnessed=true;
+                    break;
+                }
+            }
+            if witnessed { break; }
+        }
+        if !witnessed { project_error("inactive_constant","No witness of data influence on the entry result."); }
+    }
+}
+fn dep_linked_leaf(x:[]u8,first:i64,past:i64,f:PFunction,link:str)->unit {
+    // The verified word context specializes to this policy formula when
+    // calls are inlined and approved constants are folded. Decode the
+    // actual linked bytes again. Prove equality over *all* input words in
+    // addition to the existing exhaustive, defined-domain checks.
+    if first<0 || first>=past || past>array_len(x) { pi_bad("Dependency interval escapes the image."); }
+    vec nodes:Node;
+    vec terms:Term;
+    vec records:i64;
+    for k in 0..input_slots(f.arity) { vec_push(nodes,Node(0,0,0,0,false,0,0)); }
+    let equation=formula(f.equation,f.arity,nodes,terms);
+    let code=decode(byte_slice(x,first,past),f.arity,link,nodes,records);
+    if !dep_equivalent(nodes,f.arity,equation,code.value) {
+        refuse("dependency_image_mismatch","Linked calculation does not prove the policy specialization.",context(f.name));
+    }
+}
+
+// Verify the hosted x64 path independently from the producer. The register
+// numbers, REX/SIB fields, stack slots and nonvolatile set below describe the
+// internal hosted ABI. No image addresses or program-specific sizes are fixed.
+const HOST_FRAME = 1056;
+const HOST_ARGUMENTS = 288;
+const HOST_IN = [1,2,8,9];
+const HOST_SAVED = [3,6,7,12];
+const HOST_PUSH = [3,6,7,12,13,14,5];
+const LEAF_IN = [7,6,2,1];
+fn bridge_require(ok:bool)->unit {
+    if !ok { pi_bad("Unexpected instruction, register, displacement or edge on the certified entry path."); }
+}
+fn bridge_move(x:[]u8,p:i64,src:i64,dst:i64)->i64 {
+    let rex=pi_word(x,p,1);
+    let mod=pi_word(x,p+2,1);
+    bridge_require((rex&250)==72 && pi_word(x,p+1,1)==0x89 && mod>=192);
+    bridge_require(((mod>>3)&7)+2*(rex&4)==src && (mod&7)+8*(rex&1)==dst);
+    return p+3;
+}
+fn bridge_stack(x:[]u8,p:i64,opcode:i64,reg:i64,slot:i64,wide:bool)->i64 {
+    let rex=pi_word(x,p,1);
+    let mod=pi_word(x,p+2,1);
+    bridge_require((rex&251)==72 && pi_word(x,p+1,1)==opcode && pi_word(x,p+3,1)==0x24);
+    bridge_require(((mod>>3)&7)+2*(rex&4)==reg);
+    if wide {
+        bridge_require((mod&199)==132 && pi_word(x,p+4,4)==slot);
+        return p+8;
+    }
+    bridge_require((mod&199)==68 && pi_word(x,p+4,1)==slot);
+    return p+5;
+}
+fn bridge_group(x:[]u8,p:i64,mod:i64,expected:i64)->i64 {
+    let op=pi_word(x,p+1,1);
+    bridge_require(pi_word(x,p,1)==0x48 && (op==0x83 || op==0x81) && pi_word(x,p+2,1)==mod);
+    if op==0x83 {
+        bridge_require(((pi_word(x,p+3,1)<<56)>>56)==expected);
+        return p+4;
+    }
+    bridge_require(((pi_word(x,p+3,4)<<32)>>32)==expected);
+    return p+7;
+}
+fn bridge_frame(x:[]u8,body:Part)->i64 {
+    // One REX.W stack adjustment, four register moves and matched saves.
+    var first=body.start-7-3*array_len(HOST_IN);
+    var end=bridge_group(x,body.past,0xc4,HOST_FRAME);
+    for i in 0..array_len(HOST_PUSH) {
+        let reg=HOST_PUSH[array_len(HOST_PUSH)-1-i];
+        first=first-1;
+        if reg>=8 {
+            first=first-1;
+            bridge_require(pi_word(x,first,1)==0x41 && pi_word(x,end,1)==0x41);
+            end=end+1;
+            bridge_require(pi_word(x,first+1,1)==0x50+(reg&7));
+        } else { bridge_require(pi_word(x,first,1)==0x50+reg); }
+        bridge_require(pi_word(x,end,1)==0x58+(reg&7));
+        end=end+1;
+    }
+    bridge_require(pi_word(x,end,1)==0xc3);
+    var p=bridge_group(x,body.start-7-3*array_len(HOST_IN),0xec,HOST_FRAME);
+    for i in 0..array_len(HOST_IN) { p=bridge_move(x,p,HOST_IN[i],HOST_SAVED[i]); }
+    bridge_require(p==body.start);
+    return first;
+}
+fn bridge_runtime(x:[]u8,layout:PiLayout,first:i64)->i64 {
+    // The runtime has a plain invocation and a measurement invocation.
+    // Both must enter the same checked main, loading the same argument slots.
+    var plain=0;
+    var measured=0;
+    for p in (layout.code+20)..(first-5) {
+        if x[p]!=0xe8 { continue; }
+        let call=pi_decode(x,p);
+        if call.value!=first { continue; }
+        var pos=p-20;
+        for k in 0..array_len(HOST_IN) { pos=bridge_stack(x,pos,0x8b,HOST_IN[k],64+8*k,false); }
+        bridge_require(pos==p);
+        if pi_word(x,call.past,2)==0xc031 { measured=measured+1; }
+        else {
+            let after=bridge_stack(x,call.past,0x89,0,104,false);
+            plain=plain+1;
+        }
+    }
+    bridge_require(plain==1 && measured==1);
+    return plain+measured;
+}
+fn bridge_guard(x:[]u8,layout:PiLayout,body:Part,doc:vec[Json],f:PFunction,dst:i64)->unit {
+    var p=body.start;
+    var trap=-1;
+    for i in 0..f.arity {
+        let axis=project_axis(doc,f.axes,i);
+        p=bridge_move(x,p,HOST_SAVED[i],0);
+        p=bridge_stack(x,p,0x89,0,HOST_ARGUMENTS+8*i,true);
+        if axis.low!=0 { p=bridge_group(x,p,0xe8,axis.low); }
+        p=bridge_group(x,p,0xf8,axis.high-axis.low);
+        let ok=pi_decode(x,p);
+        bridge_require(ok.op==0xf86 && ok.past==p+6);
+        let location=pi_decode(x,ok.past);
+        bridge_require(location.op==0xb8 && location.past==ok.past+10 && pi_word(x,ok.past,1)==0x48);
+        p=bridge_move(x,location.past,0,1);
+        let failure=pi_decode(x,p);
+        bridge_require(failure.op==0xe8 && failure.past==p+5 && failure.past==ok.value);
+        bridge_require(failure.value>=layout.code && failure.value<body.start && (trap<0 || trap==failure.value));
+        trap=failure.value;
+        p=ok.value;
+    }
+    for i in 0..f.arity { p=bridge_stack(x,p,0x8b,HOST_IN[i],HOST_ARGUMENTS+8*i,true); }
+    let call=pi_decode(x,p);
+    let done=pi_decode(x,call.past);
+    bridge_require(call.op==0xe8 && call.past==p+5 && call.value==dst &&
+                   done.op==0xe9 && done.past==p+10 && done.value==body.past && done.past==body.past);
+}
+fn bridge_leaf(x:[]u8,body:Part,leaf:i64,arity:i64)->unit {
+    var p=body.start;
+    var i=arity;
+    while i>0 {
+        i=i-1;
+        if HOST_SAVED[i]!=LEAF_IN[i] { p=bridge_move(x,p,HOST_SAVED[i],LEAF_IN[i]); }
+    }
+    let call=pi_decode(x,p);
+    bridge_require(call.op==0xe8 && call.past==p+5 && call.past==body.past && call.value==leaf);
+}
+fn project_edges(doc:vec[Json],funcs:vec[PFunction],symbols:vec[Json],row:i64,ordinal:i64)->unit {
+    let list=field(symbols,row,"calls",ARRAY);
+    let n=vec_len(funcs);
+    if ordinal==0 {
+        if symbols[list].value!=1 || number(symbols,list+1,"target")!=n { pi_bad("Entry does not call the approved root."); }
+        return;
+    }
+    let f=funcs[ordinal-1];
+    if symbols[list].value!=doc[f.calls].value { pi_bad("Effective call graph differs from policy."); }
+    map used:i64,bool;
+    var edge=list+1;
+    while edge<symbols[list].past {
+        let target=number(symbols,edge,"target");
+        if target<1 || target>=ordinal || map_has(used,target) { pi_bad("Unexpected or ambiguous call edge."); }
+        used[target]=true;
+        var matches=false;
+        for j in (f.calls+1)..doc[f.calls].past {
+            if funcs[target-1].name==doc[j].text { matches=true; }
+        }
+        if !matches { pi_bad("Call edge absent from policy."); }
+        edge=symbols[edge].past;
+    }
+}
+fn project_bind(doc:vec[Json],funcs:vec[PFunction],proof:vec[Json],symbols:vec[Json],x:[]u8,target:str)->str {
+    let count=vec_len(funcs);
+    let entry=funcs[count-1];
+    let reports=field(proof,0,"exports",ARRAY);
+    let functions=field(symbols,0,"functions",ARRAY);
+    let structs=field(symbols,0,"structs",ARRAY);
+    if symbols[functions].value!=count+1 || symbols[structs].value!=0 ||
+       proof[reports].value!=count || text(symbols,0,"target")!=target {
+        pi_bad("Project does not cover the full effective symbol set.");
+    }
+    var layout=PiLayout(0,0,0,0,0,0,0,0);
+    if target=="linux-x64" { layout=pi_elf(x); } else { layout=pi_pe(x); }
+    var row=functions+1;
+    var claim_row=reports+1;
+    var wrapper=Part(0,0);
+    var callee=-1;
+    var runtime=0;
+    var total_bytes=0;
+    var total_ops=0;
+    for i in 0..(count+1) {
+        let machine=field(symbols,row,"machine",OBJECT);
+        let body=linked_interval(symbols,field(symbols,machine,"body",OBJECT),layout.code,layout.code+layout.length);
+        let begin=bridge_frame(x,body);
+        let params=field(symbols,row,"parameters",ARRAY);
+        if symbols[params].value!=entry.arity || text(symbols,row,"result")!="i64" ||
+           number(symbols,row,"index")!=i || number(symbols,machine,"tailTransfers")!=0 ||
+           number(symbols,field(symbols,machine,"ir",OBJECT),"inlinedCalls")!=0 {
+            pi_bad("Unknown ABI, inlining or uncovered transfer.");
+        }
+        var arg=params+1;
+        while arg<symbols[params].past {
+            if text(symbols,arg,"type")!="i64" { pi_bad("Only i64 inputs are supported."); }
+            arg=symbols[arg].past;
+        }
+        project_edges(doc,funcs,symbols,row,i);
+        if i==0 {
+            if text(symbols,row,"name")!="main" || symbols[field(symbols,machine,"leaf",OTHER)].text!="null" {
+                pi_bad("Missing generated hosted entry.");
+            }
+            wrapper=body;
+            runtime=bridge_runtime(x,layout,begin);
+        } else {
+            let f=funcs[i-1];
+            if i==count { callee=begin; }
+            let leaf=field(symbols,machine,"leaf",OBJECT);
+            bridge_leaf(x,body,number(symbols,leaf,"start"),f.arity);
+            vec ranges:Axis;
+            let item=claim(proof,claim_row,ranges);
+            if item.name!=f.symbol || text(symbols,row,"name")!=f.symbol || item.method!="exhaustive" ||
+               vec_len(ranges)!=f.arity || item.cases!=f.volume || item.result!=f.equation {
+                pi_bad("Wrong symbol, formula, proof mode or domain volume.");
+            }
+            for j in 0..f.arity {
+                let axis=project_axis(doc,f.axes,j);
+                if ranges[j].low!=axis.low || ranges[j].high!=axis.high { pi_bad("Proof range differs from project policy."); }
+            }
+            let observed=field(proof,claim_row,"proof",OBJECT);
+            let size=number(proof,observed,"bytes");
+            let limits=policy(proof,observed,true,size);
+            if limits.mask!=(DECLARATION|JUMPS|OPERATIONS|LITERALS|DATA_BYTES|BRANCHLESS) ||
+               limits.maxCode!=number(doc,f.limits,"maxBytes") || limits.maxOps!=number(doc,f.limits,"maxInstructions") ||
+               limits.maxJumps!=0 || limits.maxLoads!=number(doc,f.limits,"maxLiterals") ||
+               limits.maxData!=0 || limits.noJumps!=1 || number(proof,observed,"stackBytes")!=0 ||
+               number(proof,observed,"calls")!=0 || number(proof,observed,"heapAllocations")!=0 ||
+               number(proof,observed,"spills")!=0 {
+                pi_bad("Policy is not enforced by the exact decoded leaf contract.");
+            }
+            dep_linked_leaf(x,number(symbols,leaf,"start"),number(symbols,leaf,"end"),f,item.link);
+            total_bytes=total_bytes+size;
+            total_ops=total_ops+number(proof,observed,"instructions");
+            claim_row=proof[claim_row].past;
+        }
+        row=symbols[row].past;
+    }
+    bridge_guard(x,layout,wrapper,doc,entry,callee);
+    return str_join("","\"entry\":{\"runtimeCalls\":",int_text(runtime),",\"guardedInputs\":",int_text(entry.arity),
+        ",\"mainBodyStart\":",int_text(wrapper.start),",\"mainBodyEnd\":",int_text(wrapper.past),
+        ",\"logicalEntry\":",int_text(callee),",\"functions\":",int_text(count),",\"policyEdges\":",int_text(count-1),
+        "},\"staticCost\":{\"leafBytes\":",int_text(total_bytes),",\"leafInstructions\":",int_text(total_ops),"}");
+}
+fn project_audit(doc:vec[Json],funcs:vec[PFunction],root:str,base:str,variant:i64,digest:str,target:str)->str {
+    let raw=read_bytes(str_concat(base,".json"));
+    let object=read_bytes(str_concat(base,".obj"));
+    let image=str_concat(base,".bin");
+    let fresh=str_join("",root,"r",int_text(variant),".bin");
+    let map_path=str_concat(base,".map");
+    let symbols_data=read_bytes(map_path);
+    let x=read_bytes(image);
+    let header_data=read_bytes(str_concat(base,".h"));
+    let fresh_header=read_bytes(str_join("",root,"r",int_text(variant),".h"));
+    if array_len(header_data)==0 || file_digest(header_data)!=file_digest(fresh_header) {
+        project_error("header_mismatch","The header differs from the fresh export.");
+    }
+    let verdict=verify(raw,object,true,"",0,0,ImagePaths(image,fresh,map_path,""));
+    vec proof:Json;
+    vec symbols:Json;
+    read_json(raw,REPORT_LIMIT,proof);
+    read_json(symbols_data,MANIFEST_LIMIT,symbols);
+    let binding=project_bind(doc,funcs,proof,symbols,x,target);
+    let encoded=bytes(byte_len(verdict));
+    for j in 0..array_len(encoded) { encoded[j]=codepoint_at(verdict,j); }
+    vec result:Json;
+    read_json(encoded,MANIFEST_LIMIT,result);
+    if text(result,0,"imageSha256")!=file_digest(x) || text(result,0,"referenceSha256")!=file_digest(x) ||
+       text(result,0,"objectSha256")!=file_digest(object) || text(result,0,"proofSha256")!=file_digest(raw) ||
+       text(result,0,"symbolsSha256")!=file_digest(symbols_data) || text(result,0,"target")!=target ||
+       boolean(result,0,"imageCompared")!=1 || boolean(result,0,"objectCompared")!=1 ||
+       boolean(result,0,"referenceCompared")!=1 || boolean(result,0,"symbolsCompared")!=1 {
+        project_error("binding_mismatch","The replay did not cover these exact artifacts.");
+    }
+    if file_digest(x)!=file_digest(read_bytes(image)) || file_digest(symbols_data)!=file_digest(read_bytes(map_path)) {
+        project_error("inputs_changed","Image or symbols changed during independent replay.");
+    }
+    return str_join("","{\"family\":\"",project_family(variant),"\",\"loweredSha256\":\"",digest,
+        "\",\"headerSha256\":\"",file_digest(header_data),"\",",binding,",\"replay\":",verdict,"}");
+}
+
+fn project_hex(word:str)->bool {
+    if byte_len(word)!=64 { return false; }
+    for i in 0..64 { if hex_digit(at_char(word,i))<0 { return false; } }
+    return true;
+}
+fn project_hash(text_value:str)->str {
+    let n=byte_len(text_value);
+    let data=bytes(n);
+    for i in 0..n { data[i]=codepoint_at(text_value,i); }
+    return file_digest(data);
+}
+fn project_family(index:i64)->str {
+    if index==0 { return "original"; }
+    if index==1 { return "alpha"; }
+    if index==2 { return "result-binding"; }
+    if index==3 { return "holdout-commutation-identity"; }
+    return "holdout-input-aliases";
+}
+fn project_check()->unit {
+    if arg_count()!=8 { project_error("usage","Project protocol requires a stage, target and five identities."); }
+    let planning=arg_text(0)=="--project-plan";
+    let stage=arg_text(1);
+    let target=arg_text(2);
+    if !starts(stage,"gyeol-stage-") || byte_len(stage)<=12 || byte_len(stage)>32 {
+        project_error("usage","Expected private project stage.");
+    }
+    for i in 12..byte_len(stage) { if !digit(at_char(stage,i)) { project_error("usage","Invalid stage identifier."); } }
+    for i in 3..8 { if !project_hex(arg_text(i)) { project_error("usage","Expected SHA-256 identities."); } }
+    let root=str_concat(stage,"/");
+    let policy_data=read_bytes(str_concat(root,"policy.json"));
+    let source_data=read_bytes(str_concat(root,"original.gy"));
+    if file_digest(policy_data)!=arg_text(3) || file_digest(source_data)!=arg_text(7) {
+        project_error("inputs_changed","Policy or source differs from the frozen input.");
+    }
+    let seed=project_hash(str_join("","gyeol.project/1 ",arg_text(3),arg_text(4),arg_text(5),arg_text(6),arg_text(7),target));
+    vec doc:Json;
+    vec funcs:PFunction;
+    vec constants:PConstant;
+    vec tokens:PToken;
+    read_json(policy_data,PROJECT_BYTES,doc);
+    project_policy(doc,target,funcs,constants);
+    project_lex(source_data,tokens);
+    builder cases;
+    map seen:str,bool;
+    for i in 0..PROJECT_CASES {
+        let choices=project_hash(str_join("",seed,"/",project_family(i)));
+        let mode=PMode(i,str_slice(choices,0,10),choices);
+        vec steps:PStep;
+        let source=project_module(doc,funcs,constants,tokens,steps,mode);
+        let digest=project_hash(source);
+        if map_has(seen,digest) { project_error("nmh_incomplete","Duplicate transformed source."); }
+        seen[digest]=true;
+        if i==0 {
+            for k in 0..vec_len(funcs) { project_oracle(doc,funcs,steps,k); }
+            project_influence(doc,funcs,steps);
+            project_dependencies(doc,funcs,constants,steps);
+        }
+        let base=str_join("",root,"u",int_text(i));
+        let path=str_concat(base,".gy");
+        if planning {
+            if !write_file_new(path,source) { project_error("stage_collision","Unable to reserve variant source."); }
+        } else {
+            if read_file(path)!=source { project_error("nmh_mismatch","Submitted transformation differs from its independent reconstruction."); }
+            let record=project_audit(doc,funcs,root,base,i,digest,target);
+            if i>0 { append(cases,","); }
+            append(cases,record);
+        }
+    }
+    if planning { print("gyeol.project-plan/1"); return; }
+    let executable=file_digest(read_bytes(str_concat(root,"u0.bin")));
+    let output=str_join("","{\"schema\":\"gyeol.project-receipt\",\"version\":1,\"scope\":\"closed-scalar-v1\",",
+        "\"dependencyProof\":\"independent-words-v1\",\"requiresTrustedReplay\":true,\"trustedBoundary\":\"installation, hosted runtime, OS and loader\",",
+        "\"policySha256\":\"",arg_text(3),"\",\"compilerSha256\":\"",arg_text(4),
+        "\",\"verifierSha256\":\"",arg_text(5),"\",\"challenge\":\"",arg_text(6),
+        "\",\"sourceSha256\":\"",arg_text(7),"\",\"target\":\"",target,
+        "\",\"imageSha256\":\"",executable,"\",\"challengeDigest\":\"",seed,
+        "\",\"policy\":",bytes_text(policy_data),",\"cases\":[",finish(cases),"]}\n");
+    let receipt=str_concat(root,"receipt.json");
+    if !write_file_new(receipt,output) { project_error("stage_collision","Receipt must be new."); }
+    let report=file_digest(read_bytes(receipt));
+    if report!=project_hash(output) { project_error("receipt_mismatch","Receipt differs from the replay."); }
+    print(str_join("","gyeol.project-audit/1 ",executable," ",report," ",
+        file_digest(read_bytes(str_concat(root,"u0.json")))," ",
+        file_digest(read_bytes(str_concat(root,"u0.obj")))," ",
+        file_digest(read_bytes(str_concat(root,"u0.h")))));
+}
+
 fn main()->unit {
+    if arg_count()>0 && (arg_text(0)=="--project-plan" || arg_text(0)=="--project-audit") { project_check(); return; }
     let argc=arg_count();
     if argc==1 && arg_text(0)=="--help" {
+        print("Use gyeol verify FILE.gy -o IMAGE for closed projects and their installed policy.");
+        print("The internal --project-plan and --project-audit protocols require a trusted broker.");
+        print("Raw proof and image reports below certify no whole project on their own.");
         print("gyeol-verify PROOF.json [--object FILE [--manifest MANIFEST.json]] [--work N] [--max-bytes N]");
         print("gyeol-verify PROOF.json --object OBJ [--manifest JSON] --image EXE --reference FRESH --symbols MAP.json [--certificate FILE]");
         print("Scalar-image checks hosted leaves against the whole trusted rebuild and its symbol map.");
@@ -4826,6 +6209,7 @@ fn main()->unit {
     }
     if argc==2 && arg_text(0)=="capabilities" && arg_text(1)=="--json" {
         print(str_join("","{\"tool\":\"gyeol-verify\",\"scope\":\"scalar-arithmetic\",\"caseLimit\":",int_text(AUTO_THRESHOLD),
+                       ",\"project\":{\"profile\":\"closed-i64-v1\",\"protocol\":1,\"trustedBrokerRequired\":true,\"families\":5}",
                        ",\"exhaustiveInputs\":\"signature\",\"polynomialInputs\":\"signature\"",
                        ",\"bitvectorInputs\":\"signature\",\"workUnits\":",int_text(DEFAULT_WORK),
                        ",\"caseLimitRole\":\"autoThreshold\",\"workUnitSize\":",int_text(WORK_UNIT),
@@ -4891,9 +6275,9 @@ fn main()->unit {
     let raw=read_bytes(path);
     if object_path=="" {
         let empty=bytes(0);
-        verify(raw,empty,false,"",units,maximum,paths);
+        print(verify(raw,empty,false,"",units,maximum,paths));
         return;
     }
     let object=read_bytes(object_path);
-    verify(raw,object,true,manifest_path,units,maximum,paths);
+    print(verify(raw,object,true,manifest_path,units,maximum,paths));
 }

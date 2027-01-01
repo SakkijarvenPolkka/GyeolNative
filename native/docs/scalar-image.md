@@ -11,13 +11,13 @@ cc=./build/gyeol-linux-x64
 src=examples/scalar_proof.gy
 target=linux-x64
 mkdir build/new-replay
-"$cc" build verify_scalar.gy -o build/new-replay/gyeol-verify
-"$cc" check "$src" --target "$target" --json
-"$cc" proof "$src" --target "$target" -o build/new-replay/proof.json
-"$cc" object "$src" --target "$target" -o build/new-replay/claims.o
+"$cc" dev build verify_scalar.gy -o build/new-replay/gyeol-verify
+"$cc" dev check "$src" --target "$target" --json
+"$cc" dev proof "$src" --target "$target" -o build/new-replay/proof.json
+"$cc" dev object "$src" --target "$target" -o build/new-replay/claims.o
 "$cc" inspect "$src" --target "$target" --symbols > build/new-replay/map.json
-"$cc" build "$src" --target "$target" -o build/new-replay/program
-"$cc" build "$src" --target "$target" -o build/new-replay/fresh
+"$cc" dev build "$src" --target "$target" -o build/new-replay/program
+"$cc" dev build "$src" --target "$target" -o build/new-replay/fresh
 cd build/new-replay
 ./gyeol-verify proof.json --object claims.o --image program --reference fresh --symbols map.json > receipt.json
 ./gyeol-verify proof.json --object claims.o --image program --reference fresh --symbols map.json --certificate receipt.json

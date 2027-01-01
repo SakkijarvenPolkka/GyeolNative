@@ -15,8 +15,8 @@ Run the optional [manifest tool](../bootstrap/scalar_proof.py) from the native d
 ~~~sh
 cc=./build/gyeol-linux-x64
 src=examples/scalar_proof.gy
-"$cc" check --export "$src" --json
-python3 -I -B -S bootstrap/scalar_proof.py emit "$src" --compiler "$cc" --target linux-x64 -o build/example-proof
+"$cc" dev check --export "$src" --json
+python3 -I -B -S bootstrap/scalar_proof.py emit --dev "$src" --compiler "$cc" --target linux-x64 -o build/example-proof
 ~~~
 
 `emit` runs the public `proof` and `object` commands on the same temporary copy of one self-contained source file. It checks the field relationships and compares the reported arithmetic bytes with the object. On success the new directory contains `proof.json`, `object.bin` and `manifest.json`. The first two files are byte-for-byte compiler output. The status reports `independentReplay=false`. A refusal by the compiler includes its diagnostic under `diagnostic`, preserving the original half-open UTF-8 byte span.
@@ -26,7 +26,7 @@ python3 -I -B -S bootstrap/scalar_proof.py emit "$src" --compiler "$cc" --target
 Build the [independent checker](../verify_scalar.gy) with Gyeol. It can replay a proof and its object directly without Python. From the directory containing the files, pass relative paths. The checker exits with 0 for a complete replay, 1 for rejected evidence and 2 for an unsupported profile, budget or syntax. A runtime I/O error is reported separately on stderr.
 
 ~~~sh
-"$cc" build verify_scalar.gy -o build/gyeol-verify
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
 (cd build/example-proof && ../gyeol-verify proof.json --object object.bin --manifest manifest.json)
 ~~~
 
@@ -35,8 +35,8 @@ On Windows build `build/gyeol-verify.exe`. The optional `check` and `create` com
 ~~~sh
 d=build/example-proof
 python3 -I -B -S bootstrap/scalar_proof.py check "$d/manifest.json" --proof "$d/proof.json" --object "$d/object.bin"
-"$cc" proof "$src" -o build/legacy.json
-"$cc" object "$src" -o build/legacy.o
+"$cc" dev proof "$src" -o build/legacy.json
+"$cc" dev object "$src" -o build/legacy.o
 python3 -I -B -S bootstrap/scalar_proof.py create --proof build/legacy.json --object build/legacy.o -o build/legacy-v1.json
 ~~~
 

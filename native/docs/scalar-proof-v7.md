@@ -57,7 +57,7 @@ arithmetic definitions and domain requirements continue to apply.
 Run in the native directory with a rebuilt compiler and verifier.
 
 ```sh
-python3 -IBS bootstrap/scalar_proof.py emit examples/scalar_mixed.gy \
+python3 -IBS bootstrap/scalar_proof.py emit --dev examples/scalar_mixed.gy \
   --compiler build/gyeol-linux-x64 --target linux-x64 -o build/mixed
 (cd build/mixed && ../gyeol-verify proof.json --object object.bin --manifest manifest.json)
 python3 -IBS tests/scalar_mixed.py

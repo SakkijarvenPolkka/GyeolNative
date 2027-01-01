@@ -35,10 +35,10 @@ arguments work with `.\build\gyeol.exe` on Windows. Use fresh names.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" check --export examples/affine.gy --json --target linux-x64
-"$cc" object examples/affine.gy -o build/affine-sysv.o --target linux-x64
-"$cc" header examples/affine.gy -o build/affine-sysv.h --target linux-x64
-"$cc" proof examples/affine.gy -o build/affine-sysv.json --target linux-x64
+"$cc" dev check --export examples/affine.gy --json --target linux-x64
+"$cc" dev object examples/affine.gy -o build/affine-sysv.o --target linux-x64
+"$cc" dev header examples/affine.gy -o build/affine-sysv.h --target linux-x64
+"$cc" dev proof examples/affine.gy -o build/affine-sysv.json --target linux-x64
 ~~~
 
 The report identifies `ELF64` and `sysv-amd64`. Omitting `--target`
@@ -103,10 +103,10 @@ From `native` in a Windows x64 developer shell, choose fresh output
 names and run the following commands.
 
 ~~~powershell
-.\build\gyeol.exe check --export examples\affine.gy --json --target windows-x64
-.\build\gyeol.exe object examples\affine.gy -o build\affine.obj --target windows-x64
-.\build\gyeol.exe header examples\affine.gy -o build\affine.h --target windows-x64
-.\build\gyeol.exe proof examples\affine.gy -o build\affine.json --target windows-x64
+.\build\gyeol.exe dev check --export examples\affine.gy --json --target windows-x64
+.\build\gyeol.exe dev object examples\affine.gy -o build\affine.obj --target windows-x64
+.\build\gyeol.exe dev header examples\affine.gy -o build\affine.h --target windows-x64
+.\build\gyeol.exe dev proof examples\affine.gy -o build\affine.json --target windows-x64
 ~~~
 
 Save this optional consumer as `build/caller.c`.

@@ -49,6 +49,7 @@ def arguments(argv):
     source.add_argument("unit", metavar="FILE.gy")
     source.add_argument("--target", choices=(*TARGETS, "bare-x64"), action=Once,
                         help="export target, default linux-x64")
+    source.add_argument("--dev", action="store_true", help="use the explicit uncertified development compiler")
     source.add_argument("--compiler", type=Path, action=Once, help="path to gyeol")
     source.add_argument("--max-bytes", metavar="N", action=Once, help="local byte limit for the report")
     verify = command("verify", "Independently replay a hosted ELF64 or COFF arithmetic proof.")
@@ -111,7 +112,7 @@ def source(opts):
     require(Path(opts.unit).is_file(), "io_error")
     with TemporaryDirectory() as work:
         report = Path(work) / "report.json"
-        reply, status = invoke(compiler, ["proof", opts.unit, "-o", report, "--target", target], "compiler")
+        reply, status = invoke(compiler, [*(["dev"] if opts.dev else []), "proof", opts.unit, "-o", report, "--target", target], "compiler")
         if status:
             detail = reply.get("contractFailure", {})
             require(type(detail) is dict, "compiler_failed")
@@ -119,6 +120,8 @@ def source(opts):
             if reply.get("code") == "S362":
                 why = "unsupported_profile"
             return dict(ok=False, reason=why, diagnostic=reply), 2 if why in ("unsupported_profile", "spec_budget") else status
+        if opts.dev:
+            require(reply.get("certified") is False and reply.get("mode") == "development", "compiler_failed")
         doc = decode(read(report, maximum), maximum)
     require(type(doc) is dict and type(doc.get("exports")) is list and doc["exports"], "invalid_proof")
     if target == "bare-x64":
@@ -164,6 +167,8 @@ def main(argv):
     try:
         opts = arguments(argv)
         reply, status = source(opts) if opts.mode == "source" else replay(opts)
+        if opts.mode == "source" and opts.dev:
+            reply.update(certified=False, mode="development")
     except Refusal as err:
         reply, status = dict(ok=False, **err.details), 2
     except OSError:

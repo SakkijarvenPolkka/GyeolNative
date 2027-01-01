@@ -1,0 +1,293 @@
+// The ordinary CLI enters this broker before interpreting any build flags.
+// Policy admission is an installation operation. Project files cannot select
+// a verifier, modify its arguments, supply a reference or opt out of a pass.
+const CASES = 5;
+
+fn certificate_failure(reason:str,detail:str)->unit {
+    builder b;
+    for i in 0..min(4096,codepoint_count(detail)) {
+        let c=codepoint_at(detail,i);
+        if c=='"' || c=='\\' { append(b,"\\"); }
+        if c>=32 && c<=126 { append(b,char_text(c)); } else { append(b," "); }
+    }
+    print(str_join("","{\"ok\":false,\"certified\":false,\"reason\":\"",reason,"\",\"diagnostic\":\"",finish(b),"\"}"));
+    exit(2);
+}
+fn suffix(s:str,tail:str)->bool {
+    let n=byte_len(s);
+    let k=byte_len(tail);
+    return n>=k && str_slice(s,n-k,n)==tail;
+}
+fn safe_component(s:str)->bool {
+    if s=="" || codepoint_at(s,0)=='.' || codepoint_at(s,0)=='-' || suffix(s,".") { return false; }
+    builder b;
+    for i in 0..byte_len(s) {
+        let c=codepoint_at(s,i);
+        if c=='.' { break; }
+        if c>='A' && c<='Z' { append(b,char_text(c+32)); } else { append(b,char_text(c)); }
+    }
+    let stem=finish(b);
+    if stem=="con" || stem=="prn" || stem=="aux" || stem=="nul" { return false; }
+    if byte_len(stem)==4 {
+        let name=str_slice(stem,0,3);
+        let c=codepoint_at(stem,3);
+        if (name=="com" || name=="lpt") && c>='0' && c<='9' { return false; }
+    }
+    return true;
+}
+@unsafe fn local_path(s:str)->bool {
+    let n=byte_len(s);
+    if n==0 || n>180 || codepoint_count(s)!=n { return false; }
+    var first=0;
+    for i in 0..n {
+        let c=codepoint_at(s,i);
+        if c=='/' || (c=='\\' && system_target()=="windows-x64") {
+            if (!(first==0 && i==1 && codepoint_at(s,0)=='.') && !safe_component(str_slice(s,first,i))) || !directory_ok(str_slice(s,0,i)) { return false; }
+            first=i+1;
+        } else if !(c>='A' && c<='Z' || c>='a' && c<='z' || c>='0' && c<='9' || c=='.' || c=='_' || c=='-') {
+            return false;
+        }
+    }
+    return safe_component(str_slice(s,first,n));
+}
+@unsafe fn clear_stage(stage:str)->unit {
+    if stage=="" { return; }
+    let base=str_concat(stage,"/");
+    erase(str_concat(base,"log"));
+    erase(str_concat(base,"original.gy"));
+    erase(str_concat(base,"policy.json"));
+    erase(str_concat(base,"cache.gic"));
+    erase(str_concat(base,"receipt.json"));
+    for i in 0..CASES {
+        let path=str_join("",base,"u",int_text(i));
+        erase(str_concat(path,".gy"));
+        erase(str_concat(path,".json"));
+        erase(str_concat(path,".obj"));
+        erase(str_concat(path,".h"));
+        erase(str_concat(path,".map"));
+        erase(str_concat(path,".bin"));
+        erase(str_join("",base,"r",int_text(i),".bin"));
+        erase(str_join("",base,"r",int_text(i),".h"));
+    }
+    drop_stage(stage);
+    if !occupied(stage) { erase(str_concat(stage,".lease")); }
+}
+@unsafe fn stop(stage:str,reason:str,detail:str)->unit {
+    clear_stage(stage);
+    certificate_failure(reason,detail);
+}
+@unsafe fn invoke(stage:str,tool:str,args:str,phase:str)->str {
+    let log=str_concat(stage,"/log");
+    let status=child(tool,args,log);
+    if status<0 { certificate_failure("tool_wait_failed","Could not confirm child termination. Stage retained."); }
+    if !regular(log) { stop(stage,"missing_tool_response",phase); }
+    let response=read_file(log);
+    erase(log);
+    if status!=0 || response=="" {
+        if byte_len(response)>12 && str_slice(response,0,12)=="{\"ok\":false," &&
+           (suffix(response,"}\n") || suffix(response,"}\r\n") || suffix(response,"}")) {
+            clear_stage(stage);
+            print(str_join("","{\"ok\":false,\"certified\":false,\"reason\":\"",phase,"\",\"cause\":",response,"}"));
+            if status==1 { exit(1); }
+            exit(2);
+        }
+        stop(stage,phase,response);
+    }
+    return response;
+}
+@unsafe fn compile_stage(stage:str,cmd:str,tgt:str,cache:str,output:str)->str {
+    let compiler=driver_name();
+    let flags=str_concat(" --target ",tgt);
+    var cache_info="null";
+    for i in 0..CASES {
+        let base=str_join("",stage,"/u",int_text(i));
+        let args=str_join(""," ",base,".gy",flags);
+        let check=invoke(stage,compiler,str_join("","dev check",args," --json"),"check_rejected");
+        let proof=invoke(stage,compiler,str_join("","dev proof",args," -o ",base,".json"),"proof_rejected");
+        let obj=invoke(stage,compiler,str_join("","dev object",args," -o ",base,".obj"),"object_rejected");
+        let header=invoke(stage,compiler,str_join("","dev header",args," -o ",base,".h"),"header_rejected");
+        let header_again=invoke(stage,compiler,str_join("","dev header",args," -o ",stage,"/r",int_text(i),".h"),"header_rejected");
+        let symbols=invoke(stage,compiler,str_join("","dev inspect",args," --symbols"),"symbols_rejected");
+        if !write_file_new(str_concat(base,".map"),symbols) { stop(stage,"stage_collision","symbols"); }
+        let image=str_concat(base,".bin");
+        if i==0 && cmd=="verify" {
+            if !write_bytes_new(image,read_bytes(output)) { stop(stage,"stage_collision","image"); }
+        } else {
+            var incremental="";
+            if i==0 && cache!="" { incremental=str_join(""," --incremental ",stage,"/cache.gic"); }
+            let built=invoke(stage,compiler,str_join("","dev build",args," -o ",image,incremental),"build_rejected");
+            if incremental!="" { cache_info=built; }
+        }
+        // Never let a cache entry or an old receipt stand in for this build.
+        let clean=invoke(stage,compiler,str_join("","dev build",args," -o ",stage,"/r",int_text(i),".bin"),"reference_rejected");
+    }
+    return cache_info;
+}
+@unsafe fn tools_present()->bool {
+    return installed(driver_name(),compiler_size(),compiler_hash()) &&
+           installed(check_name(),verifier_size(),verifier_hash());
+}
+
+// The incremental cache keys the ordered relative source names. Reserve a
+// stable slot under an OS lease instead of using a PID to infer liveness.
+// A slot without our marker (including older releases) is never reclaimed.
+const STAGE_SLOTS = 32;
+struct Reservation { path:str, recovered:str }
+@unsafe fn stage_key(cache:str)->i64 {
+    if cache=="" { return process_id(); }
+    let policy=approved_policy();
+    var key=1;
+    for i in 0..14 {
+        let c=codepoint_at(policy,i);
+        if c<='9' { key=key*16+c-'0'; } else { key=key*16+10+c-'a'; }
+    }
+    return key;
+}
+@unsafe fn quarantine(path:str)->str {
+    // Preserve every old byte, even unknown files. Reserve a fresh parent
+    // first, then move the abandoned directory in one same-filesystem step.
+    for slot in 0..STAGE_SLOTS {
+        let parent=str_join("","gyeol-recovered-",int_text(process_id()),"-",int_text(slot));
+        if !make_stage(parent) { continue; }
+        let target=str_concat(parent,"/interrupted");
+        if directory_ok(path) && directory_ok(parent) && !occupied(target) && park_stage(path,target) { return target; }
+        drop_stage(parent);
+        break;
+    }
+    certificate_failure("stage_recovery","Could not preserve abandoned work. No existing inputs were removed.");
+    return "";
+}
+@unsafe fn reserve_stage(cache:str)->Reservation {
+    let key=stage_key(cache);
+    for i in 0..STAGE_SLOTS {
+        let path=str_concat("gyeol-stage-",int_text(key+i));
+        let guard=str_concat(path,".lease");
+        let marker=str_join("","gyeol.stage/1 ",approved_policy()," ",path);
+        if !occupied(guard) {
+            if occupied(path) { continue; }
+            if !write_file_new(guard,marker) && !occupied(guard) { continue; }
+        }
+        if !regular(guard) { continue; }
+        let status=stage_lease(guard,marker);
+        if status<0 { continue; }
+        if status==0 { certificate_failure("stage_busy","Cannot prove exclusive ownership. Retry after the active build exits."); }
+        var recovered="";
+        if occupied(path) {
+            if !directory_ok(path) { certificate_failure("stage_recovery","Refusing to move a link or unrelated object."); }
+            recovered=quarantine(path);
+        }
+        if !make_stage(path) { certificate_failure("stage_collision","Reservation failed. Existing entries were preserved."); }
+        return Reservation(path,recovered);
+    }
+    certificate_failure("stage_collision","No safe staging slot. Existing entries were preserved.");
+    return Reservation("","");
+}
+@unsafe fn main()->unit {
+    let argc=arg_count();
+    if argc<1 { certificate_failure("usage","Use gyeol build, check or verify."); }
+    let cmd=arg_text(0);
+    let emits=cmd=="build" || cmd=="object" || cmd=="header" || cmd=="proof";
+    if !emits && cmd!="check" && cmd!="verify" {
+        certificate_failure("unsupported_profile","Certified v1 requires a single closed project file. Use explicit dev for uncertified work.");
+    }
+    var file="";
+    var output="";
+    var cache="";
+    var target="";
+    var json_mode=false;
+    var i=1;
+    while i<argc {
+        let key=arg_text(i);
+        i=i+1;
+        if (key=="--target" || key=="--incremental" || key=="-o") && i<argc && arg_text(i)=="" { certificate_failure("unsupported_argument","An explicit option needs a value."); }
+        if key=="--json" && !json_mode { json_mode=true; }
+        else if key=="--target" && i<argc && target=="" { target=arg_text(i); i=i+1; }
+        else if key=="--incremental" && i<argc && cache=="" && cmd=="build" { cache=arg_text(i); i=i+1; }
+        else if key=="-o" && i<argc && output=="" && cmd!="check" { output=arg_text(i); i=i+1; }
+        else if file=="" && local_path(key) && suffix(key,".gy") { file=key; }
+        else { certificate_failure("unsupported_argument","Expected a single relative .gy source, --target, -o or --incremental for build."); }
+    }
+    if target=="" { target=system_target(); }
+    if target!="windows-x64" && target!="linux-x64" { certificate_failure("unsupported_target","Use a hosted x64 target."); }
+    if file=="" || !regular(file) { certificate_failure("missing_source","Use an existing relative .gy file."); }
+    if cmd!="check" && !local_path(output) { certificate_failure("output_required","Use -o with a relative path."); }
+    let receipt=str_concat(output,".gyeol.json");
+    if emits && (occupied(output) || occupied(receipt)) { certificate_failure("output_exists","Choose fresh image and receipt names."); }
+    if cmd=="verify" && (!regular(output) || !regular(receipt)) { certificate_failure("evidence_missing","Need both the image and its receipt."); }
+    if cache!="" && (!local_path(cache) || !suffix(cache,".gic") || output==cache || (occupied(cache) && !regular(cache))) {
+        certificate_failure("cache_path","Choose a separate relative .gic cache.");
+    }
+    let policy="gyeol.policy.json";
+    if !regular(policy) { certificate_failure("policy_missing","Supply the independently approved gyeol.policy.json. Use dev only for uncertified work."); }
+    if !fits_file(file,65536) || !fits_file(policy,65536) ||
+       (cache!="" && regular(cache) && !fits_file(cache,33554432)) ||
+       (cmd=="verify" && (!fits_file(output,33554432) || !fits_file(receipt,4194304))) {
+        certificate_failure("input_limit","Source or policy above 64 KiB, cache or image above 32 MiB, or receipt above 4 MiB.");
+    }
+    let intent=read_bytes(policy);
+    if file_digest(intent)!=approved_policy() { certificate_failure("policy_unapproved","Policy bytes differ from the installed approval."); }
+    if !tools_present() { certificate_failure("tool_identity","The installed compiler and independent verifier must match the approved digests."); }
+    let original=read_bytes(file);
+    let frozen=file_digest(original);
+    let reservation=reserve_stage(cache);
+    let stage=reservation.path;
+    if !write_bytes_new(str_concat(stage,"/policy.json"),intent) ||
+       !write_bytes_new(str_concat(stage,"/original.gy"),original) { stop(stage,"stage_collision","inputs"); }
+    let cache_exists=cache!="" && regular(cache);
+    if cache_exists && !write_bytes_new(str_concat(stage,"/cache.gic"),read_bytes(cache)) {
+        stop(stage,"stage_collision","cache");
+    }
+    let args=str_join(""," ",stage," ",target," ",approved_policy()," ",compiler_hash()," ",verifier_hash()," ",challenge()," ",frozen);
+    let planned=invoke(stage,check_name(),str_concat("--project-plan",args),"policy_rejected");
+    if planned!="gyeol.project-plan/1\n" && planned!="gyeol.project-plan/1\r\n" { stop(stage,"plan_protocol","Missing independent plan."); }
+    var engine=compile_stage(stage,cmd,target,cache,output);
+    let audit=invoke(stage,check_name(),str_concat("--project-audit",args),"verification_rejected");
+    let image=str_concat(stage,"/u0.bin");
+    let report=str_concat(stage,"/receipt.json");
+    if !regular(report) { stop(stage,"audit_protocol","Missing independent decision."); }
+    let report_digest=file_digest(read_bytes(report));
+    if !tools_present() || file_digest(read_bytes(file))!=frozen || file_digest(read_bytes(policy))!=approved_policy() {
+        stop(stage,"inputs_changed","Compiler, verifier, policy or source changed during certification.");
+    }
+    let digest=file_digest(read_bytes(image));
+    let proof=str_concat(stage,"/u0.json");
+    let object=str_concat(stage,"/u0.obj");
+    let header=str_concat(stage,"/u0.h");
+    let expected=str_join("","gyeol.project-audit/1 ",digest," ",report_digest," ",file_digest(read_bytes(proof)),
+        " ",file_digest(read_bytes(object))," ",file_digest(read_bytes(header)));
+    if audit!=str_concat(expected,"\n") && audit!=str_concat(expected,"\r\n") {
+        stop(stage,"audit_protocol","Independent decision is not bound to this image and receipt.");
+    }
+    if cmd=="verify" && (file_digest(read_bytes(output))!=digest || file_digest(read_bytes(receipt))!=report_digest) {
+        stop(stage,"receipt_mismatch","Replayed image or receipt differs from the submitted pair.");
+    }
+    var product=image;
+    if cmd=="proof" { product=proof; }
+    if cmd=="object" { product=object; }
+    if cmd=="header" { product=header; }
+    let selected=file_digest(read_bytes(product));
+    var stored=false;
+    if emits {
+        if !publish(report,receipt) { stop(stage,"publication_failed","Receipt destination unavailable."); }
+        if !publish(product,output) {
+            erase(receipt);
+            stop(stage,"publication_failed","Artifact destination unavailable.");
+        }
+        if cache!="" && !cache_exists {
+            stored=publish(str_concat(stage,"/cache.gic"),cache);
+        }
+        if cache_exists && regular(str_concat(stage,"/cache.gic")) && regular(cache) {
+            stored=file_digest(read_bytes(cache))==file_digest(read_bytes(str_concat(stage,"/cache.gic")));
+        }
+    }
+    clear_stage(stage);
+    var recovered="";
+    if reservation.recovered!="" { recovered=str_join("",",\"recoveredStage\":\"",reservation.recovered,"\""); }
+    var snapshot="null";
+    if cache!="" {
+        snapshot="false";
+        if stored { snapshot="true"; }
+    }
+    print(str_join("","{\"ok\":true,\"certified\":true,\"scope\":\"closed-scalar-v1\",\"command\":\"",cmd,
+        "\",\"artifactSha256\":\"",selected,"\",\"imageSha256\":\"",digest,"\",\"policySha256\":\"",approved_policy(),"\",\"cacheSnapshotPresent\":",snapshot,",\"developmentEngine\":",engine,recovered,"}"));
+}

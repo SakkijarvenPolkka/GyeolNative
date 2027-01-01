@@ -16,6 +16,7 @@ def encoded(obj): return (json.dumps(obj,sort_keys=True,indent=2,ensure_ascii=Fa
 def allowed_source(name):
     if name in {'.gitignore','.gitattributes','LICENSE','README.md','GPT.md','project.py','portable_math.gy','recheck_scalar.gy','verify_scalar.gy'}:
         return True
+    if name in {'cert/driver.gy','cert/windows.gy','cert/linux.gy'}: return True
     parts=name.split('/')
     if len(parts)<2 or parts[0] not in {'bench','bootstrap','docs','examples','host','platform','seed','src','stdlib','tests'}:
         return False
@@ -23,7 +24,8 @@ def allowed_source(name):
     # for compiler inputs. Each component must be valid on both hosts.
     if len(parts)>2 and parts[0]!='examples':
         return False
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*\.(?:gy|gya|gir|py|txt|json|md|ebnf|c|cpp|S)',parts[-1]):
+    policy=parts[0]=='examples' and len(parts)>2 and parts[-1]=='gyeol.policy.json'
+    if not policy and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*\.(?:gy|gya|gir|py|txt|json|md|ebnf|c|cpp|S)',parts[-1]):
         return False
     if any(not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',p) for p in parts[1:-1]):
         return False
@@ -38,6 +40,8 @@ def source_files():
     required={'LICENSE','README.md','GPT.md','portable_math.gy','recheck_scalar.gy','verify_scalar.gy','docs/language.json','docs/spec-lock.json',
               'bootstrap/portable_scalar.py','host/history.gya','seed/sources.txt','platform/distribution.txt','platform/inputs.txt','platform/sources.txt','bootstrap/package.py'}
     required.update((ROOT/'platform'/'inputs.txt').read_text('ascii').splitlines())
+    required.update({'bootstrap/certify.py','cert/driver.gy','cert/windows.gy','cert/linux.gy','docs/closed-project.md','docs/rc3.md','docs/release-readiness.md',
+                     'tests/certification.py','tests/certification_bootstrap.py'})
     required.update((ROOT/'platform'/'sources.txt').read_text('ascii').splitlines())
     required.update((ROOT/'seed/sources.txt').read_text('ascii').splitlines())
     if not required.issubset(names): raise ValueError('incomplete distribution manifest')
@@ -86,7 +90,7 @@ def standalone(sources,version):
 def packages(source_only=False):
     sources=source_files()
     version=canonical()['version']
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-(?:preview\.[0-9]+(?:\.[0-9]+)?(?:-dev)?|rc\.[1-9][0-9]*)',version):
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-(?:preview\.[0-9]+(?:\.[0-9]+)?(?:-dev)?|rc\.[1-9][0-9]*(?:\.cert-dev\.[1-9][0-9]*)?)',version):
         raise ValueError('unexpected version')
     core=standalone(sources,version)
     tools={k:v for k,v in sources.items() if k not in core}
@@ -114,6 +118,13 @@ def packages(source_only=False):
             command=r'.\build\gyeol-seed.exe rebuild -o stage.exe' if platform=='win64' else './build/gyeol-seed-linux-x64 rebuild -o stage'
             intro+='\n~~~\ncd native\n'+command+'\n~~~\n'
             intro+='\nSee [the build guide](native/docs/selfhost.md) for promotion and verification. Links to omitted developer files open the matching source on GitHub. The separate tools archive includes those files for offline use.\n'
+        if platform != 'tools':
+            intro+='\nRead [installation and migration](native/docs/rc3.md). Default builds require a reviewed project installation. '
+            intro+='Use the matching tools ZIP for issuance. For ordinary uncertified code, explicitly use dev build.\n'
+        if '.cert-dev.' in version:
+            intro+='\nPrivate certification development build. Do not publish. '
+            intro+='For policy installation use the matching tools archive and see native/docs/closed-project.md. '
+            intro+='Use explicit dev commands only for uncertified work.\n'
         files['README.md']=intro.encode()
         files['SHA256SUMS']=manifest(files)
         yield label+'.zip',encode_zip(label,files)

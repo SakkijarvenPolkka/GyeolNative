@@ -66,7 +66,8 @@ def revision(manifest,units):
     # Include file order, file names, tests, intent and constraints.
     return digest(encode([digest(manifest),[[k,digest(v)] for k,v in units.items()]]))
 def compiler(work,*args):
-    p=subprocess.run([CC,*args],cwd=work,env=ENV,input=b'',capture_output=True,timeout=60)
+    prefix=['dev'] if args[0] in {'check','check-many','build','build-many'} else []
+    p=subprocess.run([CC,*prefix,*args],cwd=work,env=ENV,input=b'',capture_output=True,timeout=60)
     ensure(p.returncode in (0,1) and not p.stderr,'unexpected native compiler failure')
     out=json.loads(p.stdout)
     ensure(out.get('ok')==(p.returncode==0),'malformed compiler status')
@@ -278,6 +279,8 @@ def restored(state,entries,before,units):
     return key,{**units,key:old},last
 
 def main(args):
+    if args.command not in ('query', 'resume', 'history'):
+        ensure(args.dev, 'This transaction is uncertified. Use --dev or the native compiler with an approved project policy.')
     path=Path(args.project).absolute()
     plain(path)
     path=path.resolve()
@@ -378,6 +381,7 @@ if __name__=='__main__':
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('command',choices=['check','query','test','verify','replace','fix','history','resume','rollback'])
     cli.add_argument('project',type=Path)
+    cli.add_argument('--dev',action='store_true',help='Run an uncertified workspace transaction. Use the native verify command for project certification.')
     cli.add_argument('--json',action='store_true',help='JSON is always enabled')
     cli.add_argument('--function'); cli.add_argument('--expect')
     cli.add_argument('--choose',type=int,action='append',help='repeat for distinct spans in one file'); cli.add_argument('--stdin',action='store_true')
@@ -387,5 +391,6 @@ if __name__=='__main__':
     try: reply=main(cli.parse_args())
     except (Problem,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as error:
         reply=dict(ok=False,code='PROJECT',reason=str(error))
+    reply.update(certified=False,mode='development')
     sys.stdout.buffer.write(encode(reply))
     raise SystemExit(0 if reply.get('ok') else 1)

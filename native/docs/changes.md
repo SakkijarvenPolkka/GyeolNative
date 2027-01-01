@@ -1,3 +1,11 @@
+# 0.2.0 RC3
+
+[Installation and migration](rc3.md) · [Profile and evidence](closed-project.md) · [Release gates](release-readiness.md)
+
+The hosted compiler now requires an approved policy, per-function specification, physical budget, NMH variants and independent final image replay by default.
+Applications outside the supported pure integer profile use explicit `dev`. A successful development build reports `"certified":false`. Existing standalone proof profiles remain available in development mode.
+Use the matching RC2 seed and compiler for the upgrade. Each host reissues four generations and compares the optimized compiler, small seed and cross-target products. Earlier release notes below describe their respective releases.
+
 # 0.2.0 RC2
 
 This integration combines the RC1 resource checks, image replay and
