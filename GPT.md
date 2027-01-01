@@ -36,7 +36,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Parameters and let bindings are immutable. Use var for assignment. An initializer determines the local type. A type annotation checks a required type or restricts a mutable view to read-only access. Conditions require bool. && and || short-circuit. Arguments evaluate once from left to right.
 - i64 wraps modulo 2^64. Division truncates toward zero. INT64_MIN/-1 wraps, remainder 0. Zero divisor raises R001. No implicit bool/int conversion.
 - Bitwise &, |, ^ and ~ operate on all 64 bits of i64. << wraps, >> sign-extends and >>> zero-fills. All shift counts use count & 63, including negative counts. Addition binds tighter than shifts. Bitwise operations bind tighter than comparisons.
-- Ranges ascend and exclude the upper bound. Both bounds evaluate once. The induction variable is immutable. In an ordinary function without a contract, adding else if arms to a flat chain does not increase block depth. A final else is optional. In a standalone exhaustive scalar @spec, each decision counts toward the depth limit. Test conditions once in order until the first true one. Each arm has its own braced scope.
+- Ranges ascend and exclude the upper bound. Both bounds evaluate once. The induction variable is immutable. In an ordinary function without a contract, adding else if arms to a flat chain does not increase block depth. A final else is optional. In a scalar @spec supporting conditional selection, each decision counts toward the depth limit. Test conditions once in order until the first true one. Each arm has its own braced scope.
 - UTF-8 byte counts differ from Unicode scalar counts. Indexing and slicing use zero-based scalar indices. Slice end is exclusive. stdin_text caches a complete redirected stream. bytes_text(view) copies the exact view into a UTF-8 str, preserving embedded zeroes and rejecting malformed input with R013.
 - Fixed arrays have value semantics. Use one scalar or scalar-only record type, or a supported named lane vector. array_replace returns a new value. Negative or out-of-range indices stop with R007. A mutable local supports xs[i]=v with the same checks and private value semantics.
 - A statement assert(false) raises R008 even if a program declares a function called assert. The intrinsic is not a value. Other intrinsics can be shadowed.
@@ -69,7 +69,7 @@ Read contractFailure and origin before editing. Preserve the declared ranges, re
 - Byte buffers and collections grow in separate, stable OS mappings. A call or proven temporary scope can rewind either cursor independently. Vectors and maps double from 8 slots. Clear keeps capacity. String keys are copied on insertion. Text values retain their own lifetime. Capacity arithmetic overflow traps R022. Invalid allocation sizes or unavailable storage trap R023. A timed second call starts with fresh cursors.
 - An unbound _ on the left of _ = expr evaluates the value once and discards it. All effects and traps remain. A declared _ still names its binding.
 - Use the 0x prefix for hexadecimal integers. The same signed i64 limits apply as for decimal integers. Exponents, floating literals and command line arguments stay decimal.
-- File-scope const accepts a signed i64, f64, character or a table of integer and character literals. const T = [42,-1]; stores i64 values. const LUT: []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward references and local shadowing are allowed.
+- File-scope const accepts an i64 static expression, an f64 literal, a character or a table of integer and character literals. Refer to i64 constants and layout queries by name. Cycles and invalid constant evaluation are errors. This syntax is for application sources. const T = [42,-1]; stores i64 values. const LUT: []u8 = [0,0xff]; packs one byte per element and requires 0..255. Each table has a length word and rounds its payload to eight bytes. Large i64 tables beyond the by-value limit support read-only bindings, indexing, length, sum and search. Forward references and local shadowing are allowed.
 - Use [Row;N] for a fixed nominal array. N times the record width including header and padding must fit 2048 words. [Row(2);n] needs a literal n. The initializer runs once even for zero. Array copies include inline records. array_sum takes i64, f32 or f64 arrays. A field store first checks its target. Recheck the target if the right side may move or remove it. A stable index or key can reuse one check or probe within a statement.
 - The compiler tracks escapes at loop boundaries, while tests and function returns. Eligible temporary text and local owner storage are released at iteration exit, break and continue. A possible escape can retain the entire region and still cause R014. Returning text preserves its backing storage. Discarded UTF-8 addresses invalidate the index. There is no manual release operation.
 - Single quotes denote one Unicode scalar as i64. Character escapes include \', \", \\, \n, \r, \t and \0. Strings compare in unsigned UTF-8 byte order, including embedded NULs. No implicit case folding or normalization.
@@ -268,7 +268,7 @@ idCharacter = asciiLetterOrUnderscore | digit | "-" | "." ;
 intentText = oneOrMorePrintableUtf8BytesExceptDoubleQuoteAndBackslash ;
 functionBody = block | "{",kernel,"}" ;
 terminator = ";" ;
-constant = "const",name,("=", (["-"],(uint | decimal) | character | integerTable | layoutQuery) | ":", "[", "]", "u8", "=", integerTable),";" ;
+constant = "const",name,("=", (["-"],decimal | staticExpr | integerTable) | ":", "[", "]", "u8", "=", integerTable),";" ;
 integerTable = "[",[integerEntry,{",",integerEntry}],"]" ;
 integerEntry = ["-"],uint | character ;
 conditional = "if",expr,block,{"else","if",expr,block},["else",block] ;
@@ -322,7 +322,7 @@ layout = "u8" | "u8x2" | "u8x4" | "u16" | "u16x2" | "u16x4" | "i16" | "i16x2" | 
 bytesKernel = "asm","bytes","{",["init","{",{instruction},"}"],"loop",uint,"{",{byteOp},"}",{"loop",uint,"{",{byteOp},"}"},"ret",";","}" ;
 byteOp = instruction | "ld",width,name,",",name,",",uint,";" | "st",width,name,",",uint,",",name,";" ;
 width = "u8" | "u16" | "u32" | "v128" ;
-scalarSpec = "@spec","{",inputRange,[inputRange,[inputRange,[inputRange]]],["proof",":","poly"],"result",":",scalarFormula,"}" ;
+scalarSpec = "@spec","{",inputRange,[inputRange,[inputRange,[inputRange]]],["proof",":",("poly" | "auto" | "symbolic")],"result",":",scalarFormula,"}" ;
 scalarFormula = "x0" | "x1" | "x2" | "x3" | bound | formulaOp,"(",scalarFormula,",",scalarFormula,")" ;
 laneSpec = layout,["budget",":",("8" | "16" | "24")],("each",":",formula | "lanes",":","[",formula,{",",formula},"]") | "rgba8","rgb",":",formula,"alpha",":",formula | "pcm16","sample",":",formula ;
 formula = "x" | "x0" | "x1" | "x2" | "x3" | "c" | "a" | "s" | bound | formulaOp,"(",formula,",",formula,")" ;
@@ -509,8 +509,8 @@ text_count(s: str, part: str) -> i64
 
 ~~~json
 {
-  "ordinaryFunctions": "Scalar @spec and @machine_contract accept one to four explicit i64 inputs and an i64 result. With four inputs use exhaustive arithmetic. Polynomial proofs accept at most three inputs. Use immutable let bindings and returns with + - * & | ^, unary - or ~, min and max. The body also accepts i64.add, i64.sub, i64.and and i64.or with two scalar expressions. In the reference formula use add, sub, band and bor, respectively. A standalone exhaustive scalar @spec also permits if, else if, else and early returns. Use one signed i64 comparison per condition. Each braced arm must contain a return. A chain of decisions, including else if, shares the depth limit of 48 with the function body. Other limits can apply sooner. Every path through the function must return. Check all arms, including those outside the input ranges. Other scalar profiles require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavailable. Both application and external entry points use the same checked bytes.",
-  "scalarSpec": "Use x0..x3 for declared inputs in order. Declare one inclusive i64 range per input, range0..range3 as needed, in @spec before result. With one input only x0 and range0 exist. Layout lane indices are separate. Without @spec, ranges in @machine_contract are optional and give no arithmetic proof. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. Exhaustive checking covers the product of all inclusive range widths, including unused inputs, up to 65536 tuples. For integer add, sub and mul on up to three inputs, put proof: poly between the ranges and result to check the entire box using a degree grid of at most 65536 points. The reference must have safe signed interval bounds. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves.",
+  "ordinaryFunctions": "Scalar @spec and @machine_contract accept one to four explicit i64 inputs and an i64 result. Four inputs support exhaustive or bitvector checking. Polynomial proofs accept at most three inputs. Use immutable let bindings and returns with + - * & | ^, unary - or ~, min and max. The body also accepts i64.add, i64.sub, i64.and and i64.or with two scalar expressions. In the reference formula use add, sub, band and bor, respectively. A standalone scalar @spec and a hosted @spec with explicit leaf resources also permit if, else if, else and early returns except in explicit poly mode. Use one signed i64 comparison per condition. Each braced arm must contain a return. A chain of decisions, including else if, shares the depth limit of 48 with the function body. Other limits can apply sooner. Every path through the function must return. Check all arms, including those outside the input ranges. Other scalar profiles require straight-line bodies. User-defined calls, loops, updates, division, remainder, shifts and effects are unavailable. Both application and external entry points use the same checked bytes.",
+  "scalarSpec": "Use x0..x3 for declared inputs in order. Declare one inclusive i64 range per input, range0..range3 as needed, in @spec before result. With one input only x0 and range0 exist. Layout lane indices are separate. Without @spec, ranges in @machine_contract are optional and give no arithmetic proof. For example, @spec { range0: -8 8 result: max(x0,0) } needs no machine annotation. Exhaustive checking covers the product of all inclusive range widths, including unused inputs, up to 65536 tuples. For integer add, sub and mul on up to three inputs, put proof: poly between the ranges and result to check the entire box using a degree grid of at most 65536 points. The reference must have safe signed interval bounds. Scalar literals, intermediates and results must fit signed i64. Overflow and division by zero reject the proof. The decoder evaluates actual register operations, including paired signed comparisons and conditional moves. Use proof: symbolic for an exact, budgeted bitvector decision. Use proof: auto to try the existing exhaustive box first, then a legal complete grid, then bitvectors. Neither selector enables division, remainder or shifts. The bitvector result reports cases 0 because it does not enumerate concrete points. Unsupported operations, undefined reference values and insufficient budgets are errors.",
   "expressionKernels": "One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.",
   "mapOperations": "Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be resolved without spilling reports S325.",
   "arithmeticSpec": "Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula. By default at most 16 bits per output are allowed. An explicit budget of 8, 16 or 24 bits sets the limit. The compiler also limits total module work. Legacy rgba8 and pcm16 layouts remain supported.",
@@ -561,7 +561,7 @@ text_count(s: str, part: str) -> i64
   ],
   "lowering": "In applications, acyclic calls to validated SIMD leaves of at most 32 operations can be inlined. Simple single-update range loops keep the accumulator and read-only inputs in XMM registers. Zero iterations preserve all i64 bits. Other shapes retain per-call conversion or the regular ABI.",
   "immediate": "Word kernels use literal shift counts (0..255). Counts >=16 zero each u16 for logical shifts and replicate its sign for arithmetic right shift. No masking to 4 bits. @spec formulas reject shifts (S357), including shl, sar, shr and kernel operations. Contracted scalar bodies reject <<, >> and >>> (S350). For x << 1 use mul(x0,2) with x * 2 only if doubling fits i64 across the full declared range. Division truncates toward zero and cannot generally replace a right shift.",
-  "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields is a bit mask in constraints order, least significant first.",
+  "verification": "The decoder checks bytes through final RET and rejects unsupported or incomplete instructions with S324. max_instructions, max_stack and max_branches are upper bounds. True allow_* permits an effect without requiring it. Current leaves use zero stack bytes, branches, heap allocations, calls and spills. Count each physical instruction including RET. A compare and conditional move count as two. The instruction limit is optional. require_simd needs a vector instruction for leaves. In asm bytes it needs a computed vector store for every store of each loop with stride >=16 and at least one such loop. inspect reports machine.proof for each application leaf. checkedFields uses bits 0 through 8 in constraints order. Bit 9 is reserved for a standalone scalar specification internally. Hosted leafResources declares the optional higher bits. The signed declarationWord binds an extended inspection to the declaration in the object.",
   "wordMap": "kernel i16 loads a signed little-endian word with load(data). Use i16 locals, splat(0..65535) for raw bit patterns, signed add_sat/sub_sat/mul_hi and word operations. Each iteration processes 16 or 2 bytes. In a pcm16 spec, s is signed. Formulas use literals 0..65535 and 32-bit signed intermediates (nonnegative for rgba8). Division truncates toward zero.",
   "systems": {
     "bare-x64": "x86-64 System V, six word arguments",
@@ -587,7 +587,32 @@ text_count(s: str, part: str) -> i64
     "polynomialInputs": 3,
     "bareReport": "gyeol-bare-arithmetic-v1",
     "proofTool": "gyeol-verify",
-    "observationTool": "gyeol-recheck"
+    "observationTool": "gyeol-recheck",
+    "bitvectorInputs": 4,
+    "bitvectorManifest": false,
+    "image": {
+      "scope": "scalar-image",
+      "version": 1,
+      "requires": [
+        "object",
+        "image",
+        "reference",
+        "symbols"
+      ]
+    }
+  },
+  "leafResources": {
+    "bits": {
+      "max_literals": 10,
+      "max_rodata_bytes": 11,
+      "branchless": 12
+    },
+    "requires": [
+      "target",
+      "max_bytes"
+    ],
+    "scope": "Count decoded immediate loads including repeats and the union of referenced read-only bytes. The supported ordinary i64 grammar is register-only. Table reads are unsupported. branchless:true forbids actual branch instructions but allows CMOV and the final RET. Only the branchless field also applies to checked byte loops.",
+    "replay": "Supply the object with the raw scalar proof. A verified arithmetic leaf may declare these fields with target, max_bytes, optional max_instructions and optional max_branches. Existing v1 and v2 manifests cannot represent these bounds. The arithmetic verifier does not replay byte loops or machine-only contracts."
   }
 }
 ~~~
