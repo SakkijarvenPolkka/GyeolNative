@@ -43,23 +43,39 @@ fn raw_memory(ty:i64,store:bool,base:i64,index:i64)->i64 {
     return x64_indexed(op,0,base,index,0);
 }
 
+// A named pointer already lives in a binding home. A cast has no
+// binding. Preserve its single evaluated value below the index and RHS
+// temporaries without introducing a new lifetime or an extra memory read.
 fn raw_store(slot:i64,name:i64,ty:i64)->i64 {
-    if get(C_UNSAFE) == 0 { return fail_at(360,name); }
-    if ty < RAW_WRITE { return fail_at(304,name); }
-    _ = put(C_TOKEN_CURSOR,name+2);
+    _ = put(C_TOKEN_CURSOR,name+1);
     _ = ir_read(name,slot);
+    return pointer_store(name,ty,local_place(slot),0);
+}
+
+fn cast_store(name:i64)->i64 {
+    let ty:i64 = raw_call(name,0,KEY_ptr);
+    if ty < 0 { return ty; }
+    _ = save_temp(0);
+    return pointer_store(name,ty,temp_place(0),1);
+}
+
+fn pointer_store(name:i64,ty:i64,home:i64,level:i64)->i64 {
+    if get(C_UNSAFE) == 0 { return fail_at(360,name); }
+    if !raw_type(ty) || ty < RAW_WRITE { return fail_at(304,name); }
+    let bracket:i64 = here();
+    if !take(91) { return missing(); }
     let pointer:i64 = get(C_IR_LAST);
-    let index:i64 = checked_operand(1,0);
+    let index:i64 = checked_operand(1,level);
     if index < 0 { return index; }
     let offset:i64 = get(C_IR_LAST);
     if !take(93) || !take(61) { return missing(); }
-    _ = save_temp(0);
-    let value:i64 = checked_operand(1,1);
+    _ = save_temp(level);
+    let value:i64 = checked_operand(1,level+1);
     if value < 0 { return value; }
     if !take(59) { return missing(); }
-    _ = ir_emit(IRInst(IR_RAW_STORE,pointer,offset,get(C_IR_LAST),ty),name,name+1);
-    _ = move_word(10,local_place(slot),false);
-    _ = move_word(11,temp_place(0),false);
+    _ = ir_emit(IRInst(IR_RAW_STORE,pointer,offset,get(C_IR_LAST),ty),name,bracket);
+    _ = move_word(10,home,false);
+    _ = move_word(11,temp_place(level),false);
     _ = raw_memory(ty,true,10,11);
     return 0;
 }
