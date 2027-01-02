@@ -17,6 +17,7 @@ import re
 import shutil
 import struct
 import subprocess
+from tempfile import TemporaryDirectory
 
 
 def require(ok, problem):
@@ -24,8 +25,8 @@ def require(ok, problem):
         raise ValueError(problem)
 
 
-def run(*args):
-    p = subprocess.run(args, capture_output=True, timeout=90)
+def run(*args, cwd=None):
+    p = subprocess.run(args, cwd=cwd, capture_output=True, timeout=90)
     require(p.returncode == 0 and not p.stderr, (args, p.returncode, p.stdout[:400], p.stderr[:400]))
     return p.stdout.decode('utf8').replace('\r', '')
 
@@ -60,11 +61,35 @@ class Ins:
     args: tuple
 
 
+def disassembly(tool, path, raw, lo, hi):
+    args = ('-D', '-z', '-w', '-b', 'binary', '-m', 'i386:x86-64', '-M', 'intel',
+            '--start-address='+str(lo), '--stop-address='+str(hi))
+    path = Path(path)
+    if str(path).isascii():
+        return run(tool, *args, path)
+
+    # Some objdump builds use the local code page both to open the operand
+    # and to echo it. Let the OS set the Unicode working directory and pass
+    # only an ASCII operand. Keep the same decoder and strict output checks.
+    program = Path(shutil.which(tool) or tool).resolve(strict=True)
+    require(path.read_bytes() == raw, 'image changed before disassembly')
+    if path.name.isascii():
+        text = run(program, *args, './'+path.name, cwd=path.parent)
+    else:
+        with TemporaryDirectory(prefix='gyeol-decode-') as tmp:
+            image = Path(tmp)/'image.bin'
+            image.write_bytes(raw)
+            require(image.read_bytes() == raw, 'incomplete disassembly copy')
+            text = run(program, *args, image.name, cwd=tmp)
+            require(image.read_bytes() == raw, 'disassembly copy changed')
+    require(path.read_bytes() == raw, 'image changed during disassembly')
+    return text
+
+
 def decode(tool, path, raw, lo, hi):
     # Binary mode makes all addresses file offsets, including relative branches
     # within the same mapped code range. Decode zeros and require full coverage.
-    text = run(tool, '-D', '-z', '-w', '-b', 'binary', '-m', 'i386:x86-64', '-M', 'intel',
-               '--start-address='+str(lo), '--stop-address='+str(hi), path)
+    text = disassembly(tool, path, raw, lo, hi)
     rows, cursor = {}, lo
     for line in text.splitlines():
         match = re.match(r'^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2}\s+)+)(\S+)\s*(.*)$', line.lower())
