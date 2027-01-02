@@ -48,8 +48,8 @@ Host-side comparisons inspect the actual PE and ELF code.
 bytes to one element of a fixed array. Build it from the native directory.
 
 ~~~sh
-./build/gyeol-linux-x64 check examples/partial_slices.gy --json
-./build/gyeol-linux-x64 build examples/partial_slices.gy -o build/partial
+./build/gyeol-linux-x64 dev check examples/partial_slices.gy --json
+./build/gyeol-linux-x64 dev build examples/partial_slices.gy -o build/partial
 ./build/partial
 ~~~
 
@@ -218,8 +218,8 @@ buffers. The [example](../examples/endian.gy) reads a big-endian field at
 byte 1 of a constant record. It prints `42`. From `native/` on Linux, run
 
 ~~~sh
-./build/gyeol-linux-x64 check-many examples/endian.gy stdlib/endian.gy --json
-./build/gyeol-linux-x64 build-many -o build/endian examples/endian.gy stdlib/endian.gy
+./build/gyeol-linux-x64 dev check-many examples/endian.gy stdlib/endian.gy --json
+./build/gyeol-linux-x64 dev build-many -o build/endian examples/endian.gy stdlib/endian.gy
 ./build/endian
 ~~~
 

@@ -9,7 +9,7 @@ Pass all units in their usual build order. Choose a new destination.
 
 ~~~sh
 python3 -I -B -S bootstrap/migrate.py --previous "$old/build/gyeol-linux-x64" -o build/moved "$old/examples/checkout.gy" "$old/examples/prices.gy"
-./build/gyeol-linux-x64 build-many -o build/checkout build/moved/checkout.gy build/moved/prices.gy
+./build/gyeol-linux-x64 dev build-many -o build/checkout build/moved/checkout.gy build/moved/prices.gy
 ./build/checkout 50 8
 ~~~
 
@@ -119,18 +119,18 @@ cover the loop and its calls.
 Run from `native` with a matching platform archive and fresh output names.
 
 ~~~sh
-./build/gyeol-linux-x64 build examples/frontend.gy -o build/translate
+./build/gyeol-linux-x64 dev build examples/frontend.gy -o build/translate
 ./build/translate examples/contrast.txt build/contrast.gir
-./build/gyeol-linux-x64 proof build/contrast.gir -o build/contrast.json
-./build/gyeol-linux-x64 build build/contrast.gir -o build/contrast
+./build/gyeol-linux-x64 dev proof build/contrast.gir -o build/contrast.json
+./build/gyeol-linux-x64 dev build build/contrast.gir -o build/contrast
 ./build/contrast 10752
 ~~~
 
 ~~~powershell
-.\build\gyeol.exe build examples\frontend.gy -o build\translate.exe
+.\build\gyeol.exe dev build examples\frontend.gy -o build\translate.exe
 .\build\translate.exe examples/contrast.txt build/contrast.gir
-.\build\gyeol.exe proof build\contrast.gir -o build\contrast.json
-.\build\gyeol.exe build build\contrast.gir -o build\contrast.exe
+.\build\gyeol.exe dev proof build\contrast.gir -o build\contrast.json
+.\build\gyeol.exe dev build build\contrast.gir -o build\contrast.exe
 .\build\contrast.exe 10752
 ~~~
 

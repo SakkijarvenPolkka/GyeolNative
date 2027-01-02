@@ -406,11 +406,15 @@ def emit(args):
     with TemporaryDirectory() as tmp:
         unit = Path(tmp) / "unit.gy"
         shutil.copyfile(args.source, unit)
+        expected = {"ok": True}
+        if args.dev:
+            expected.update(certified=False, mode="development")
         for verb, name in (("proof", "proof.json"), ("object", "object.bin")):
-            proc = subprocess.run([compiler, verb, unit, "-o", Path(tmp) / name, "--target", args.target],
+            proc = subprocess.run([compiler, *(["dev"] if args.dev else []), verb, unit, "-o", Path(tmp) / name, "--target", args.target],
                                   cwd=tmp, input=b"", capture_output=True)
             reply = decode(proc.stdout)
-            if proc.returncode or reply != {"ok": True} or reply["ok"] is not True or proc.stderr:
+            if (proc.returncode or reply != expected or reply["ok"] is not True or
+                    (args.dev and reply["certified"] is not False) or proc.stderr):
                 raise Refusal("compiler_refused", command=verb, diagnostic=reply)
         raw = read(Path(tmp) / "proof.json", args.max_bytes or JSON_LIMIT)
         obj = read(Path(tmp) / "object.bin", args.max_bytes or OBJECT_LIMIT)
@@ -481,6 +485,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="mode", required=True)
     emit_cmd = commands.add_parser("emit", help="compile a new three-file bundle", allow_abbrev=False)
+    emit_cmd.add_argument("--dev", action="store_true", help="use the explicit uncertified development compiler")
     emit_cmd.add_argument("source", type=Path)
     emit_cmd.add_argument("--compiler", type=Path, required=True)
     emit_cmd.add_argument("--target", choices=TARGETS, required=True)
@@ -500,7 +505,10 @@ def main():
         sub.add_argument("--proof", type=Path, required=True)
         sub.add_argument("--object", type=Path, required=True)
     try:
-        reply = execute(parser.parse_args())
+        args = parser.parse_args()
+        reply = execute(args)
+        if args.mode == "emit" and args.dev:
+            reply.update(certified=False, mode="development")
     except Refusal as error:
         reply = dict(ok=False, **error.details)
     except FileExistsError:

@@ -64,7 +64,7 @@ From the native directory on a Linux host with the rebuilt tools, use a
 fresh output directory.
 
 ```sh
-python3 -IBS bootstrap/scalar_proof.py emit examples/scalar_stack.gy \
+python3 -IBS bootstrap/scalar_proof.py emit --dev examples/scalar_stack.gy \
   --compiler build/gyeol-linux-x64 --target linux-x64 -o build/wide
 (cd build/wide && ../gyeol-verify proof.json --object object.bin --manifest manifest.json)
 python3 -IBS tests/scalar_stack.py --gcc

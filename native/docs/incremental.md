@@ -10,14 +10,14 @@ The compiler reads the usual source files on every invocation.
 Run these commands from `native/` after bootstrapping the compiler.
 
 ```powershell
-.\build\gyeol.exe build examples\sum.gy -o build\first.exe --incremental build\sum.gic
-.\build\gyeol.exe build examples\sum.gy -o build\next.exe --incremental build\sum.gic
+.\build\gyeol.exe dev build examples\sum.gy -o build\first.exe --incremental build\sum.gic
+.\build\gyeol.exe dev build examples\sum.gy -o build\next.exe --incremental build\sum.gic
 .\build\next.exe 100
 ```
 
 ```sh
-./build/gyeol-linux-x64 build examples/sum.gy -o build/first --incremental build/sum.gic
-./build/gyeol-linux-x64 build examples/sum.gy -o build/next --incremental build/sum.gic
+./build/gyeol-linux-x64 dev build examples/sum.gy -o build/first --incremental build/sum.gic
+./build/gyeol-linux-x64 dev build examples/sum.gy -o build/next --incremental build/sum.gic
 ./build/next 100
 ```
 

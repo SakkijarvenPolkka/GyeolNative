@@ -32,13 +32,13 @@ Run these commands from the native distribution on Linux x64.
 On Windows use the corresponding .exe tools and program.exe.
 
 ```sh
-build/gyeol-linux-x64 build verify_scalar.gy -o build/gyeol-verify
-build/gyeol-linux-x64 check examples/scalar_portable.gy
-build/gyeol-linux-x64 proof examples/scalar_portable.gy -o build/plan.json
+build/gyeol-linux-x64 dev build verify_scalar.gy -o build/gyeol-verify
+build/gyeol-linux-x64 dev check examples/scalar_portable.gy
+build/gyeol-linux-x64 dev proof examples/scalar_portable.gy -o build/plan.json
 build/gyeol-verify --portable build/plan.json
-python3 -IBS bootstrap/portable_scalar.py examples/scalar_portable.gy --bundle -o build/run
-python3 -IBS bootstrap/portable_scalar.py examples/scalar_portable.gy --image build/run/program
-python3 -IBS bootstrap/portable_scalar.py examples/scalar_portable.gy --verify-bundle build/run
+python3 -IBS bootstrap/portable_scalar.py --dev examples/scalar_portable.gy --bundle -o build/run
+python3 -IBS bootstrap/portable_scalar.py --dev examples/scalar_portable.gy --image build/run/program
+python3 -IBS bootstrap/portable_scalar.py --dev examples/scalar_portable.gy --verify-bundle build/run
 build/run/program
 ```
 

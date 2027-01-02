@@ -87,16 +87,16 @@ system. From the `native` directory choose fresh output names and use
 the binding file for the target.
 
 ~~~sh
-./build/gyeol-linux-x64 build-many -o build/thread examples/ffi/thread.gy examples/ffi/thread-linux.gy
+./build/gyeol-linux-x64 dev build-many -o build/thread examples/ffi/thread.gy examples/ffi/thread-linux.gy
 ./build/thread
-./build/gyeol-linux-x64 build-many -o build/udp examples/ffi/udp.gy examples/ffi/udp-linux.gy
+./build/gyeol-linux-x64 dev build-many -o build/udp examples/ffi/udp.gy examples/ffi/udp-linux.gy
 ./build/udp
 ~~~
 
 ~~~powershell
-.\build\gyeol.exe build-many -o build\thread.exe examples\ffi\thread.gy examples\ffi\thread-windows.gy
+.\build\gyeol.exe dev build-many -o build\thread.exe examples\ffi\thread.gy examples\ffi\thread-windows.gy
 .\build\thread.exe
-.\build\gyeol.exe build-many -o build\udp.exe examples\ffi\udp.gy examples\ffi\udp-windows.gy
+.\build\gyeol.exe dev build-many -o build\udp.exe examples\ffi\udp.gy examples\ffi\udp-windows.gy
 .\build\udp.exe
 ~~~
 

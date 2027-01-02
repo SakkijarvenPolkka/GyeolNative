@@ -88,8 +88,8 @@ cat > build/shift.gy <<'SOURCE'
 @spec {range0:0 65536 work:5 proof:exhaustive result:shr(x0,8)}
 fn highByte(v:i64)->i64{return v >>> 8;}
 SOURCE
-"$cc" build verify_scalar.gy -o build/gyeol-verify
-python3 -I -B -S bootstrap/scalar_proof.py emit build/shift.gy --compiler "$cc" --target linux-x64 -o build/shift-proof
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
+python3 -I -B -S bootstrap/scalar_proof.py emit --dev build/shift.gy --compiler "$cc" --target linux-x64 -o build/shift-proof
 (cd build/shift-proof && ../gyeol-verify proof.json --object object.bin --manifest manifest.json --work 5)
 ~~~
 

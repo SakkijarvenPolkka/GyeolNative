@@ -33,9 +33,9 @@ def record(value):
 
 def linked_units(work, cc, target, src, name):
     options = ['--target', target]
-    if not json.loads(run(work, cc, 'build', src, '-o', name, *options))['ok']:
+    if not json.loads(run(work, *cc, 'build', src, '-o', name, *options))['ok']:
         raise ValueError('Failed to link a portable image.')
-    info = json.loads(run(work, cc, 'inspect', src, '--symbols', '--json', *options))
+    info = json.loads(run(work, cc[0], 'inspect', src, '--symbols', '--json', *options))
     if not info['ok'] or info['target'] != target:
         raise ValueError('Failed to locate linked functions.')
     return [dict(name=f['name'], **f['machine']['body']) for f in info['functions']]
@@ -69,7 +69,7 @@ def compile_program(work, source, units, cc, checker, target, name, quota):
     work.mkdir()
     (work / 'module.gy').write_bytes(source)
     options = ['--target', target]
-    result = run(work, cc, 'proof', 'module.gy', '-o', 'plan.json', *options)
+    result = run(work, *cc, 'proof', 'module.gy', '-o', 'plan.json', *options)
     if not json.loads(result)['ok']:
         raise ValueError('No plan was produced.')
     check = [checker, '--portable', 'plan.json']
@@ -107,7 +107,9 @@ def stage(args):
         raise ValueError('--bundle requires --output.')
     name = 'program.exe' if args.target == 'windows-x64' else 'program'
     files = (*SIDECARS, name, 'image.json')
-    cc = args.compiler.resolve(strict=True)
+    cc = [args.compiler.resolve(strict=True)]
+    if args.dev:
+        cc.append('dev')
     checker = args.checker.resolve(strict=True)
     quota = [] if args.work is None else ['--work', str(args.work)]
     if args.max_bytes is not None:
@@ -182,10 +184,15 @@ def main():
     parser.add_argument('--max-bytes', help='Local checker per-file byte limit')
     parser.add_argument('--bundle', action='store_true',
                         help='Write a new directory with sources, plan, executable and evidence')
+    parser.add_argument('--dev', action='store_true', help='use the explicit uncertified development compiler')
     parser.add_argument('--compiler', type=Path, default=CC)
     parser.add_argument('--checker', type=Path, default=CHECKER)
     try:
-        print(json.dumps(stage(parser.parse_args())))
+        args = parser.parse_args()
+        result = stage(args)
+        if args.dev:
+            result.update(certified=False, mode='development')
+        print(json.dumps(result))
     except (OSError, KeyError, TypeError, ValueError) as e:
         print(json.dumps(dict(ok=False, scope='portable-image', error=str(e))))
         return 1

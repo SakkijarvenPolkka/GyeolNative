@@ -85,7 +85,7 @@ the checked leaf.
 From `native/` with the rebuilt compiler and verifier, use a new directory.
 
 ```sh
-python3 -I -B -S bootstrap/scalar_proof.py emit examples/scalar_float.gy \
+python3 -I -B -S bootstrap/scalar_proof.py emit --dev examples/scalar_float.gy \
   --compiler build/gyeol-linux-x64 --target linux-x64 -o build/float-proof
 (cd build/float-proof && ../gyeol-verify proof.json --object object.bin --manifest manifest.json)
 python3 -I -B -S tests/scalar_float.py

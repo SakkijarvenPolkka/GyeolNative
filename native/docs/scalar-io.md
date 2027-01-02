@@ -8,7 +8,7 @@ program producing observations. See the [runnable example](../README.md#recheck-
 | --- | --- | --- |
 | Did these rows match the reference? | `gyeol-recheck STATEMENT.json OBSERVATIONS.jsonl` | `scope="scalar-io"` |
 | Do the arithmetic claims match the exported code? | `gyeol-verify PROOF.json --object FILE --manifest MANIFEST.json` | `scope="scalar-arithmetic"` |
-| Did the compiler check the standalone formulas? | `gyeol proof FILE.gy -o REPORT.json --target bare-x64` | `scope="standalone-i64"` |
+| Did the compiler check the standalone formulas? | `gyeol dev proof FILE.gy -o REPORT.json --target bare-x64` | `scope="standalone-i64"` |
 
 The [object proof](scalar-proof-targets.md) can also be replayed with
 inline evidence alone. A [standalone report](bare-scalar.md) has no object
@@ -34,15 +34,15 @@ kinds of input. Redirect the observation program to a new file.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" build verify_scalar.gy -o build/gyeol-verify
-"$cc" build recheck_scalar.gy -o build/gyeol-recheck
-"$cc" proof examples/pop_delay.gy -o build/delay.json --target linux-x64
-"$cc" object examples/pop_delay.gy -o build/delay.o --target linux-x64
-"$cc" build examples/scalar_io.gy -o build/gap
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
+"$cc" dev build recheck_scalar.gy -o build/gyeol-recheck
+"$cc" dev proof examples/pop_delay.gy -o build/delay.json --target linux-x64
+"$cc" dev object examples/pop_delay.gy -o build/delay.o --target linux-x64
+"$cc" dev build examples/scalar_io.gy -o build/gap
 ./build/gap > build/observed.jsonl
 
 python3 -I -B -S bootstrap/scalar.py --help
-python3 -I -B -S bootstrap/scalar.py source examples/pixel_offset.gy --target bare-x64
+python3 -I -B -S bootstrap/scalar.py source --dev examples/pixel_offset.gy --target bare-x64
 python3 -I -B -S bootstrap/scalar.py verify build/delay.json --object build/delay.o
 python3 -I -B -S bootstrap/scalar.py recheck examples/scalar_io.json build/observed.jsonl
 ~~~

@@ -1078,6 +1078,9 @@ fn sc_node_value(base:i64,ref:i64)->i64 {
     return get(ref+6);
 }
 fn sc_inline(id:i64,root:i64)->i64 {
+    // Keep the independently decoded bytes on the actual call path for
+    // leaves with data-flow evidence. Replaying only their IR is insufficient.
+    if get(obj_meta(id)+SP_STYLE) == SP_RESULT && get(obj_meta(id)+SP_BITS) != 0 { return 0; }
     if !inline_policy() || !borrow_leaf() || get(signature(id)+1) > SYSV_I64_ARGS { return 0; }
     // Caller replay models pure integer IR only. A typed signature can
     // contain no arithmetic at all (for example a returned bit cast).

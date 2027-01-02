@@ -66,12 +66,12 @@ example, and the shell's own variable syntax.
 ~~~sh
 cc=./build/gyeol-linux-x64
 d=examples/device
-"$cc" build-many -o build/samples "$d/samples.gy" "$d/host.gy"
+"$cc" dev build-many -o build/samples "$d/samples.gy" "$d/host.gy"
 ./build/samples
-"$cc" check-many "$d/samples.gy" "$d/raw.gy" --json --target bare-x64
-"$cc" build-many -o build/samples.bin "$d/samples.gy" "$d/raw.gy" --target bare-x64
-"$cc" check "$d/efi.gy" --json --target uefi-x64
-"$cc" build "$d/efi.gy" -o build/BOOTX64.EFI --target uefi-x64
+"$cc" dev check-many "$d/samples.gy" "$d/raw.gy" --json --target bare-x64
+"$cc" dev build-many -o build/samples.bin "$d/samples.gy" "$d/raw.gy" --target bare-x64
+"$cc" dev check "$d/efi.gy" --json --target uefi-x64
+"$cc" dev build "$d/efi.gy" -o build/BOOTX64.EFI --target uefi-x64
 ~~~
 
 The hosted example prints `42`. The [callable entry](../examples/device/raw.gy)
@@ -123,7 +123,7 @@ adds no compiler command or stable assembly interface.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" build-many -o build/layout-constants examples/layout_constants.gy \
+"$cc" dev build-many -o build/layout-constants examples/layout_constants.gy \
     stdlib/text.gy stdlib/decimal.gy stdlib/json.gy
 "$cc" inspect examples/device/pages.gy examples/device/efi-services.gy examples/device/efi-pages.gy --json |
     ./build/layout-constants -o build/pages.inc
@@ -184,7 +184,7 @@ offset 7 across multiple small parts. Adjust the sizes for your input.
 ~~~sh
 cc=./build/gyeol-linux-x64
 d=examples/device
-"$cc" build-many "$d/efi-services.gy" "$d/efi-files.gy" "$d/efi-data.gy" \
+"$cc" dev build-many "$d/efi-services.gy" "$d/efi-files.gy" "$d/efi-data.gy" \
     --target uefi-x64 -o build/data.efi
 python3 -IBS "$d/efi_pack.py" "$d/pages.gy" build/parts \
     --part-bytes 13 --offset 7 --length 31
@@ -264,8 +264,8 @@ and boot services memory. It assumes the firmware's identity mappings.
 ~~~sh
 cc=./build/gyeol-linux-x64
 d=examples/device
-"$cc" check-many "$d/pages.gy" "$d/efi-services.gy" "$d/efi-pages.gy" --json --target uefi-x64
-"$cc" build-many -o build/pages.efi "$d/pages.gy" "$d/efi-services.gy" "$d/efi-pages.gy" --target uefi-x64
+"$cc" dev check-many "$d/pages.gy" "$d/efi-services.gy" "$d/efi-pages.gy" --json --target uefi-x64
+"$cc" dev build-many -o build/pages.efi "$d/pages.gy" "$d/efi-services.gy" "$d/efi-pages.gy" --target uefi-x64
 python3 -I -B -S tests/efi_pages.py
 python3 -I -B -S tests/efi_pages.py --ovmf /usr/share/OVMF
 ~~~
@@ -290,14 +290,14 @@ corresponding QEMU system emulator.
 ~~~sh
 cc=./build/gyeol-linux-x64
 d=examples/device
-"$cc" check-many "$d/samples.gy" "$d/virt-rv64.gy" --json --target bare-rv64
-"$cc" build-many -o build/rv.bin "$d/samples.gy" "$d/virt-rv64.gy" --target bare-rv64
+"$cc" dev check-many "$d/samples.gy" "$d/virt-rv64.gy" --json --target bare-rv64
+"$cc" dev build-many -o build/rv.bin "$d/samples.gy" "$d/virt-rv64.gy" --target bare-rv64
 qemu-system-riscv64 -machine virt -m 128M -bios none -nographic \
   -monitor none -serial stdio -net none \
   -device loader,file=build/rv.bin,addr=0x80000000,cpu-num=0,force-raw=on
 
-"$cc" check-many "$d/samples.gy" "$d/virt-arm64.gy" --json --target bare-arm64
-"$cc" build-many -o build/arm.bin "$d/samples.gy" "$d/virt-arm64.gy" --target bare-arm64
+"$cc" dev check-many "$d/samples.gy" "$d/virt-arm64.gy" --json --target bare-arm64
+"$cc" dev build-many -o build/arm.bin "$d/samples.gy" "$d/virt-arm64.gy" --target bare-arm64
 qemu-system-aarch64 -machine virt -cpu cortex-a57 -m 128M -nographic \
   -monitor none -serial stdio -net none \
   -device loader,file=build/arm.bin,addr=0x40200000,cpu-num=0,force-raw=on
@@ -306,10 +306,10 @@ qemu-system-aarch64 -machine virt -cpu cortex-a57 -m 128M -nographic \
 On Windows, build the images from `native` in PowerShell.
 
 ~~~powershell
-.\build\gyeol.exe check-many examples\device\samples.gy examples\device\virt-rv64.gy --json --target bare-rv64
-.\build\gyeol.exe build-many -o build\rv.bin examples\device\samples.gy examples\device\virt-rv64.gy --target bare-rv64
-.\build\gyeol.exe check-many examples\device\samples.gy examples\device\virt-arm64.gy --json --target bare-arm64
-.\build\gyeol.exe build-many -o build\arm.bin examples\device\samples.gy examples\device\virt-arm64.gy --target bare-arm64
+.\build\gyeol.exe dev check-many examples\device\samples.gy examples\device\virt-rv64.gy --json --target bare-rv64
+.\build\gyeol.exe dev build-many -o build\rv.bin examples\device\samples.gy examples\device\virt-rv64.gy --target bare-rv64
+.\build\gyeol.exe dev check-many examples\device\samples.gy examples\device\virt-arm64.gy --json --target bare-arm64
+.\build\gyeol.exe dev build-many -o build\arm.bin examples\device\samples.gy examples\device\virt-arm64.gy --target bare-arm64
 ~~~
 
 Each example transmits the single byte 42 (`*`) and a newline, then

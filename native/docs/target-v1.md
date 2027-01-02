@@ -194,8 +194,8 @@ Pass the text entry first. For an example run the following commands from
 `native`, using the compiler for your host.
 
 ```sh
-./build/gyeol-linux-x64 check-many examples/ir-call.gir examples/pcm_double.gy
-./build/gyeol-linux-x64 build-many -o build/ir-call examples/ir-call.gir examples/pcm_double.gy
+./build/gyeol-linux-x64 dev check-many examples/ir-call.gir examples/pcm_double.gy
+./build/gyeol-linux-x64 dev build-many -o build/ir-call examples/ir-call.gir examples/pcm_double.gy
 ./build/ir-call 18
 ```
 

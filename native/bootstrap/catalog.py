@@ -19,7 +19,9 @@ def first_contract(s):
 
 def context(s):
     yield 'Gyeol '+s['version']
-    yield 'Use check FILE --json before build FILE -o NEW. Inspect the first diagnostic and its UTF-8 byte range.'
+    yield 'Use check FILE --json before build FILE -o NEW. Recheck with verify FILE -o IMAGE.'
+    yield 'Require reviewed gyeol.policy.json, @spec, @machine_contract, nmh:data and independent replay. Never auto-downgrade.'
+    yield 'Use dev only for explicit uncertified work, including the standalone catalog examples.'
     yield 'Declare every parameter and result type. Use ->unit for procedures. Write blocks, explicit returns, semicolons and = updates.'
     yield 'Precedence, low to high, ' + ' / '.join(s['precedenceLowToHigh'])+'. Parenthesize mixed bit tests.'
     yield 'fn main(n:i64)->i64{var sum=0;for i in 0..n{sum=sum+i;}return sum;}'
@@ -29,7 +31,7 @@ def context(s):
     yield 'Use read_bytes("src/data"), byte_slice(view,start,end) and write_bytes_new("build/out",view).'
     yield 'fn main()->unit{write_bytes(stdin_bytes());}'
     yield 'Report a failed command with eprint("error"); exit(2);'
-    yield 'Use check --export FILE --json or proof FILE -o NEW.json. Keep each @spec and its machine limits.'
+    yield 'Use dev check --export FILE --json or dev proof FILE -o NEW.json for standalone exports. Keep each @spec and its machine limits.'
     yield from first_contract(s).splitlines()
     yield 'For S324, read contractFailure inputs, expected, actual, instruction and origin. S325 reports register pressure.'
     yield 'UTF-8 .gy | '+', '.join(s['types'])
@@ -120,8 +122,8 @@ def docs(root=ROOT):
            'Generated from [language.json](docs/language.json). Run `python -I -B -S bootstrap/catalog.py --write` after an intentional spec update.',
            '', '## Start', '',
            'Use `build/gyeol.exe` on Windows x64 and `build/gyeol-linux-x64` on Linux x64. Run `context --budget 2000` before generating source.',
-           'Use `check FILE --json` for programs or `check --export FILE --json` for exports. Keep `@spec` and `@machine_contract`. Use `proof FILE -o NEW.json` for verified exports. Inspect the first diagnostic. Apply byte offsets to the original UTF-8 bytes. Check the source again before building.',
-           '', '## First contract', '', '~~~gy',first_contract(s),'~~~','',
+           'Use check FILE --json and verify FILE -o IMAGE with an independently approved policy. Read docs/closed-project.md. For standalone exports use dev check --export FILE --json. Keep `@spec` and `@machine_contract`. Use `proof FILE -o NEW.json` for closed projects. Inspect the first diagnostic. Apply byte offsets to the original UTF-8 bytes. Check the source again before building.',
+           '', '## First contract', '', 'This standalone example uses dev check and dev build. See examples/certified-bill for a closed project.', '', '~~~gy',first_contract(s),'~~~','',
            'The executable prints 41. The same source can produce an object, header or proof for affine. Its reference covers 65,536 input tuples.',
            'Read contractFailure and origin before editing. Preserve the declared ranges, result formula and resource limits unless the requested behavior changes.',
            '', '## Language', '']
@@ -150,6 +152,8 @@ def docs(root=ROOT):
     locked=['docs/language.json','platform/words.txt','platform/sources.txt',
             'seed/sources.txt','host/history.gya','bootstrap/arena.py','bootstrap/catalog.py',
             'bootstrap/x64.py','bootstrap/seed.py','bootstrap/portable.py']
+    locked+=['bootstrap/certify.py','cert/driver.gy','cert/windows.gy','cert/linux.gy']
+    locked+=['examples/certified-bill/gyeol.policy.json','examples/certified-parcel/gyeol.policy.json']
     locked+=(root/'seed/sources.txt').read_text('ascii').splitlines()
     locked+=['platform/inputs.txt']+(root/'platform/inputs.txt').read_text('ascii').splitlines()
     locked+=(root/'platform/sources.txt').read_text('ascii').splitlines()

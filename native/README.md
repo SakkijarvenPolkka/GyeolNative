@@ -1,10 +1,16 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-rc.2** · [Changes](docs/changes.md) · [0.2.0 RC2 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.2) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
+**0.2.0-rc.3** · [Changes](docs/changes.md) · [0.2.0 RC3 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.3) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
-**RC2 integrates the extended proof profiles, paged storage and streamed snapshots.** See [changes](docs/changes.md). The [verifier archive](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.2/Gyeol-0.2.0-rc.2-verifiers.zip) contains the standalone x64 replay tools for Windows and Linux.
+## RC3 starts with project certification
+
+Ordinary check, build, proof, header, object and verify require a separately approved project policy. The native host starts a sibling policy driver and a separate verifier. Each function, including the entry point, needs `@spec`, `@machine_contract` and `nmh:data`. An unconfigured compiler refuses these commands. Install a reviewed toolchain using the matching tools archive.
+
+Read the [installation and migration guide](docs/rc3.md), [profile limits](docs/closed-project.md) and [release gates](docs/release-readiness.md). Project certification covers a closed tree of pure i64 functions in one file on Windows or Linux x64. The standalone language and scalar proofs described below have a wider scope. Use explicit `dev` for existing applications, loops, FFI, floating point, firmware and unsupported programs. A development result carries no project certificate.
+
+**RC2 integrates the extended proof profiles, paged storage and streamed snapshots.** See [changes](docs/changes.md). The [verifier archive](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-verifiers.zip) contains the standalone x64 replay tools for Windows and Linux.
 
 **0.2.0 RC1 introduces No More Hardcoding.** Try the
 [arithmetic and resource checks](docs/changes.md#try-the-rc1-checks)
@@ -39,7 +45,7 @@ standalone formulas with an i64 interface for
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
 The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
 selects source, proof or observation checks and returns one JSON verdict.
-The RC2 compiler includes the [extended checks](docs/spec-extended.md). To rebuild from source, start with an RC1 compiler.
+The RC3 compiler includes the [extended checks](docs/spec-extended.md). To rebuild from source, start with the released RC2 compiler.
 [Code and frame storage](docs/selfhost.md#source-and-image-storage) grows
 with each program. The linker checks nonnegative i64 offsets and emits position-independent distant references. ELF64 consumes the shared placement directly. PE and EFI retain their format-specific DWORD checks.
 Read external data with [read_bytes_at](docs/memory.md#binary-files-and-constant-tables)
@@ -164,7 +170,7 @@ Extract the Windows x64 or Linux x64 archive and open its `native` directory. Fo
 
 ~~~powershell
 .\build\gyeol.exe --version
-.\build\gyeol.exe build examples\affine.gy -o build\affine.exe
+.\build\gyeol.exe dev build examples\affine.gy -o build\affine.exe
 .\build\affine.exe
 ~~~
 
@@ -172,7 +178,7 @@ Extract the Windows x64 or Linux x64 archive and open its `native` directory. Fo
 
 ~~~sh
 ./build/gyeol-linux-x64 --version
-./build/gyeol-linux-x64 build examples/affine.gy -o build/affine
+./build/gyeol-linux-x64 dev build examples/affine.gy -o build/affine
 ./build/affine
 ~~~
 
@@ -185,12 +191,12 @@ Existing directories are supported. The no-argument form reads raw stdin
 and writes the complete result to stdout.
 
 ~~~powershell
-.\build\gyeol.exe build examples\bmp.gy -o build\bmp.exe
+.\build\gyeol.exe dev build examples\bmp.gy -o build\bmp.exe
 .\build\bmp.exe input.bmp gray.bmp
 ~~~
 
 ~~~sh
-./build/gyeol-linux-x64 build examples/bmp.gy -o build/bmp
+./build/gyeol-linux-x64 dev build examples/bmp.gy -o build/bmp
 ./build/bmp input.bmp build/gray.bmp
 ./build/bmp < input.bmp > build/pipe.bmp
 ~~~
@@ -224,8 +230,8 @@ From a Linux release directory, run the following commands. On Windows use `.\bu
 ~~~sh
 cc=./build/gyeol-linux-x64
 "$cc" context --budget 2000
-"$cc" check examples/affine.gy --json
-"$cc" proof examples/affine.gy -o build/affine.json
+"$cc" dev check examples/affine.gy --json
+"$cc" dev proof examples/affine.gy -o build/affine.json
 "$cc" inspect examples/affine.gy
 ~~~
 
@@ -250,12 +256,12 @@ A Gyeol call outside a declared input range traps with `R008`. External callers 
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" check --export examples/byte_pipeline.gy --json
-"$cc" build examples/byte_pipeline.gy -o build/pipeline
+"$cc" dev check --export examples/byte_pipeline.gy --json
+"$cc" dev build examples/byte_pipeline.gy -o build/pipeline
 ./build/pipeline
-"$cc" object examples/byte_pipeline.gy -o build/pipeline.o
-"$cc" header examples/byte_pipeline.gy -o build/pipeline.h
-"$cc" proof examples/byte_pipeline.gy -o build/pipeline.json
+"$cc" dev object examples/byte_pipeline.gy -o build/pipeline.o
+"$cc" dev header examples/byte_pipeline.gy -o build/pipeline.h
+"$cc" dev proof examples/byte_pipeline.gy -o build/pipeline.json
 ~~~
 
 The application prints `181`. The ELF object exports `swap_components` without application startup or a Gyeol runtime. A single symbol table drives both outputs. A module without `main` can be checked, queried, inspected, extracted and exported. The application build requires `main`.
@@ -282,9 +288,9 @@ Use relative input paths under the working directory. Create new outputs.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" build verify_scalar.gy -o build/gyeol-verify
-"$cc" proof examples/scalar_proof.gy -o build/scalar.json
-"$cc" object examples/scalar_proof.gy -o build/scalar.o
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
+"$cc" dev proof examples/scalar_proof.gy -o build/scalar.json
+"$cc" dev object examples/scalar_proof.gy -o build/scalar.o
 ./build/gyeol-verify build/scalar.json --object build/scalar.o
 ~~~
 
@@ -319,8 +325,8 @@ result. Use relative paths and fresh output names.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" build recheck_scalar.gy -o build/gyeol-recheck
-"$cc" build examples/scalar_io.gy -o build/gap
+"$cc" dev build recheck_scalar.gy -o build/gyeol-recheck
+"$cc" dev build examples/scalar_io.gy -o build/gap
 ./build/gap > build/gap.jsonl
 ./build/gyeol-recheck examples/scalar_io.json build/gap.jsonl
 ~~~
@@ -344,8 +350,8 @@ Use the [separate developer tools](#optional-development-checks) for this compar
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" object examples/premultiply_rgba8.gy -o build/rgba8.o
-"$cc" header examples/premultiply_rgba8.gy -o build/rgba8.h
+"$cc" dev object examples/premultiply_rgba8.gy -o build/rgba8.o
+"$cc" dev header examples/premultiply_rgba8.gy -o build/rgba8.h
 c++ -std=c++17 -O3 -march=x86-64 -msse2 -mno-avx -Ibuild bench/rgba.cpp build/rgba8.o -o build/rgba
 ./build/rgba
 ~~~
@@ -400,8 +406,9 @@ and assembly consumers. The separate verification archive includes replay script
 ~~~sh
 python3 -I -B -S bootstrap/catalog.py --check
 python3 -I -B -S bootstrap/portable.py
-python3 -I -B -S tests/run.py
-python3 -I -B -S bench/frontends.py
+# Run the pre-certification suite from a source checkout, inside native.
+python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/run.py
+python3 -I -B -S ../.github/scripts/rc3/legacy.py bench/frontends.py
 python3 -I -B -S bootstrap/package.py --write
 ~~~
 

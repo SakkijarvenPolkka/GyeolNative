@@ -51,8 +51,8 @@ From `native/`, choose a fresh output directory.
 
 ~~~sh
 cc=./build/gyeol-linux-x64
-"$cc" build verify_scalar.gy -o build/gyeol-verify
-python3 -I -B -S bootstrap/scalar_proof.py emit examples/spec_auto.gy --compiler "$cc" --target linux-x64 -o build/auto-proof
+"$cc" dev build verify_scalar.gy -o build/gyeol-verify
+python3 -I -B -S bootstrap/scalar_proof.py emit --dev examples/spec_auto.gy --compiler "$cc" --target linux-x64 -o build/auto-proof
 (cd build/auto-proof && ../gyeol-verify proof.json --object object.bin --manifest manifest.json)
 ~~~
 

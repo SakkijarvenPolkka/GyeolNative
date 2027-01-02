@@ -1,0 +1,176 @@
+// Process and publication boundary for Windows x64. No command interpreter.
+// Only the trusted compiler and the independent verifier are launched.
+@extern("KERNEL32.dll","GetModuleFileNameW") fn module_file(module:i64,path:i64,cap:u32)->u32;
+@extern("KERNEL32.dll","GetCurrentProcessId") fn process_id()->u32;
+@extern("KERNEL32.dll","CreateDirectoryW") fn directory_new(path:i64,attr:i64)->i32;
+@extern("KERNEL32.dll","RemoveDirectoryW") fn directory_drop(path:i64)->i32;
+@extern("KERNEL32.dll","DeleteFileW") fn remove_local(path:i64)->i32;
+@extern("KERNEL32.dll","MoveFileW") fn move_new(source:i64,destination:i64)->i32;
+@extern("KERNEL32.dll","GetFileAttributesW") fn attributes(path:i64)->u32;
+@extern("KERNEL32.dll","CreateFileW") fn open_win(path:i64,access:u32,share:u32,sa:i64,mode:u32,attr:u32,template:i64)->i64;
+@extern("KERNEL32.dll","ReadFile") fn read_win(file:i64,buffer:i64,size:u32,count:i64,ov:i64)->i32;
+@extern("KERNEL32.dll","GetFileSizeEx") fn size_win(file:i64,count:i64)->i32;
+@extern("KERNEL32.dll","CloseHandle") fn drop_handle(handle:i64)->i32;
+@extern("KERNEL32.dll","CreateProcessW") fn new_process(name:i64,line:i64,pa:i64,ta:i64,inherit:i32,flags:u32,environment:i64,dir:i64,startup:i64,info:i64)->i32;
+@extern("KERNEL32.dll","WaitForSingleObject") fn wait_process(handle:i64,timeout:u32)->u32;
+@extern("KERNEL32.dll","GetExitCodeProcess") fn process_code(handle:i64,code:i64)->i32;
+
+fn system_target()->str { return "windows-x64"; }
+fn driver_name()->str { return "gyeol.exe"; }
+fn check_name()->str { return "gyeol-verify.exe"; }
+
+fn wide(s:str,buf:[]mut u8)->unit {
+    let n=codepoint_count(s);
+    assert(array_len(buf)==2*(n+1));
+    for i in 0..n {
+        let c=codepoint_at(s,i);
+        assert(c>0 && c<128);
+        buf[2*i]=c;
+    }
+}
+@unsafe fn sibling(name:str,buf:[]mut u8)->unit {
+    assert(array_len(buf)==65536);
+    var p=module_file(0,addr(buf),32768);
+    assert(p>0 && p<32768);
+    while p>0 && (buf[p*2-2]!=92 || buf[p*2-1]!=0) { p=p-1; }
+    let tail=bytes(2*(byte_len(name)+1));
+    wide(name,tail);
+    assert(p>0 && 2*p+array_len(tail)<=array_len(buf));
+    for i in 0..array_len(tail) { buf[2*p+i]=tail[i]; }
+}
+@unsafe fn regular(path:str)->bool {
+    let p=bytes(2*(byte_len(path)+1));
+    wide(path,p);
+    let flags=attributes(addr(p));
+    return flags!=4294967295 && (flags & 1040)==0;
+}
+@unsafe fn fits_file(path:str,limit:i64)->bool {
+    let p=bytes(2*(byte_len(path)+1));
+    wide(path,p);
+    let h=open_win(addr(p),2147483648,1,0,3,128,0);
+    if h == -1 { return false; }
+    let meta=bytes(8);
+    let measured=size_win(h,addr(meta));
+    let closed=drop_handle(h);
+    let n=ptr(*mut i64,addr(meta))[0];
+    return measured!=0 && closed!=0 && n>=0 && n<=limit;
+}
+@unsafe fn directory_ok(path:str)->bool {
+    let p=bytes(2*(byte_len(path)+1));
+    wide(path,p);
+    return (attributes(addr(p)) & 1040)==16;
+}
+@unsafe fn occupied(path:str)->bool {
+    let p=bytes(2*(byte_len(path)+1));
+    wide(path,p);
+    return attributes(addr(p))!=4294967295;
+}
+@unsafe fn make_stage(path:str)->bool {
+    let p=bytes(2*(byte_len(path)+1));
+    wide(path,p);
+    return directory_new(addr(p),0)!=0;
+}
+@unsafe fn drop_stage(path:str)->unit {
+    let p=bytes(2*(byte_len(path)+1));
+    wide(path,p);
+    let ignored=directory_drop(addr(p));
+}
+@unsafe fn erase(path:str)->unit {
+    let p=bytes(2*(byte_len(path)+1));
+    wide(path,p);
+    let ignored=remove_local(addr(p));
+}
+@unsafe fn publish(src:str,dst:str)->bool {
+    let a=bytes(2*(byte_len(src)+1));
+    wide(src,a);
+    let b=bytes(2*(byte_len(dst)+1));
+    wide(dst,b);
+    return move_new(addr(a),addr(b))!=0;
+}
+@unsafe fn installed(name:str,size:i64,expected:str)->bool {
+    let bin=bytes(65536);
+    sibling(name,bin);
+    let h=open_win(addr(bin),2147483648,1,0,3,128,0);
+    if h==-1 { return false; }
+    let meta=bytes(8);
+    let word=ptr(*mut i64,addr(meta));
+    let data=bytes(size);
+    var ok=size_win(h,addr(meta))!=0 && word[0]==size;
+    word[0]=0;
+    if ok { ok=read_win(h,addr(data),size,addr(meta),0)!=0 && word[0]==size; }
+    if drop_handle(h)==0 { return false; }
+    return ok && file_digest(data)==expected;
+}
+@unsafe fn child(tool:str,arguments:str,log:str)->i64 {
+    let bin=bytes(65536);
+    sibling(tool,bin);
+    let cmd=bytes(2*(byte_len(str_concat("gyeol ",arguments))+1));
+    wide(str_concat("gyeol ",arguments),cmd);
+    let file=bytes(2*(byte_len(log)+1));
+    wide(log,file);
+    // SECURITY_ATTRIBUTES, STARTUPINFOW and PROCESS_INFORMATION are laid out
+    // according to the Windows x64 ABI. Redirect both output streams to this new log.
+    let attrs=bytes(24);
+    attrs[0]=24;
+    attrs[16]=1;
+    let h=open_win(addr(file),1073741824,1,addr(attrs),1,128,0);
+    if h == -1 { return -1; }
+    let startup=bytes(104);
+    startup[0]=104;
+    startup[61]=1;
+    let streams=ptr(*mut i64,addr(startup)+80);
+    streams[0]=0;
+    streams[1]=h;
+    streams[2]=h;
+    let info=bytes(24);
+    let handles=ptr(*mut i64,addr(info));
+    let started=new_process(addr(bin),addr(cmd),0,0,1,0,0,0,addr(startup),addr(info));
+    let close_log=drop_handle(h);
+    if started==0 { return -1; }
+    let close_thread=drop_handle(handles[1]);
+    let wait=wait_process(handles[0],4294967295);
+    let rc=bytes(8);
+    let success=process_code(handles[0],addr(rc));
+    let closed=drop_handle(handles[0]);
+    if wait!=0 || success==0 || closed==0 || close_thread==0 || close_log==0 { return -1; }
+    return ptr(*mut i64,addr(rc))[0];
+}
+
+// Keep the exclusive read handle in the broker and every CreateProcessW
+// child. Terminating the broker alone does not release a live child's lease.
+@extern("KERNEL32.dll","GetFileInformationByHandle") fn lease_info(file:i64,info:i64)->i32;
+
+// 1 holds the lease, 0 is busy or uncertain, -1 is unrelated data.
+@unsafe fn stage_lease(path:str,marker:str)->i64 {
+    let name=bytes(2*(byte_len(path)+1));
+    wide(path,name);
+    let attrs=bytes(24);
+    attrs[0]=24;
+    attrs[16]=1;
+    // GENERIC_READ, FILE_SHARE_DELETE (no other reads or writes),
+    // OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT. No path redirection.
+    let h=open_win(addr(name),2147483648,4,addr(attrs),3,2097152,0);
+    if h== -1 { return 0; }
+    let info=bytes(52);
+    // BY_HANDLE_FILE_INFORMATION: reject directories, reparse points and
+    // multiply linked files. dwNumberOfLinks is a DWORD at offset 40.
+    if lease_info(h,addr(info))==0 || (info[0]&16)!=0 || (info[1]&4)!=0 ||
+       info[40]!=1 || info[41]!=0 || info[42]!=0 || info[43]!=0 {
+        let ignored=drop_handle(h);
+        return 0;
+    }
+    let n=byte_len(marker);
+    let raw=bytes(n+1);
+    let got=bytes(8);
+    var valid=read_win(h,addr(raw),n+1,addr(got),0)!=0 && ptr(*mut i64,addr(got))[0]==n;
+    for i in 0..n { if raw[i]!=codepoint_at(marker,i) { valid=false; } }
+    if !valid {
+        let dropped=drop_handle(h);
+        return -1;
+    }
+    // One lease per invocation, released by the OS at process exit.
+    return 1;
+}
+@unsafe fn park_stage(src:str,dst:str)->bool {
+    return publish(src,dst);
+}
