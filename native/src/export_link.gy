@@ -2,6 +2,36 @@
 // Keep the ABI and the ordered signature explicit. The two FNV-1a
 // checksums detect stale artifacts, not deliberate forgery. They exclude
 // file names, comments, source coordinates, alignment and other exports.
+// Only the exported ABI spells a contracted main differently. The source
+// declaration keeps its name, span and place in the ordinary name table.
+const TXT_CERTIFIED_ENTRY = 139;
+struct ExportName { first:i64, length:i64, image:bool }
+fn sc_entry_export()->ExportName {
+    let first:i64 = image_start(TXT_CERTIFIED_ENTRY);
+    var length:i64 = 0;
+    while pattern(K_MESSAGE_TABLE,first+length) > 0 { length = length+1; }
+    return ExportName(first,length,true);
+}
+fn export_name(id:i64)->ExportName {
+    if sc_entry(id) { return sc_entry_export(); }
+    let t:i64 = get(signature(id));
+    return ExportName(pos(t),token_end(t)-pos(t),false);
+}
+fn export_byte(name:ExportName,index:i64)->i64 {
+    if name.image { return pattern(K_MESSAGE_TABLE,name.first+index); }
+    return peek(name.first+index);
+}
+fn sc_entry_name(token:i64)->bool {
+    let name:ExportName = sc_entry_export();
+    let start:i64 = pos(token);
+    if token_end(token)-start != name.length { return false; }
+    var i:i64 = 0;
+    while i < name.length {
+        if export_byte(name,i) != peek(start+i) { return false; }
+        i = i+1;
+    }
+    return true;
+}
 const TXT_LINK_SYMBOL = 117;
 const TXT_LINK_PREFIX = 118;
 const TXT_MS_BIND = 119;
@@ -157,7 +187,8 @@ fn link_name(id:i64)->i64 {
 // with separators + source name. The terminator is additional.
 fn link_size(id:i64)->i64 {
     let f:FunctionInfo = function_info(id);
-    return 46+f.arity+token_end(f.name)-pos(f.name);
+    let name:ExportName = export_name(id);
+    return 46+f.arity+name.length;
 }
 fn link_check_hex(at:i64,expected:i64)->bool {
     var v:i64 = 0;
@@ -190,14 +221,13 @@ fn link_check(id:i64)->bool {
     }
     let sep:i64 = at+11+f.arity;
     if section_byte(sep) != 95 || !link_check_hex(sep+1,link_contract(id)) || !link_check_hex(sep+18,link_leaf(id)) { return false; }
-    var p:i64 = pos(f.name);
-    var k:i64 = sep+35;
-    while k < end {
-        if section_byte(k) != peek(p) { return false; }
+    let name:ExportName = export_name(id);
+    var k:i64 = 0;
+    while k < name.length {
+        if section_byte(sep+35+k) != export_byte(name,k) { return false; }
         k = k+1;
-        p = p+1;
     }
-    return p == token_end(f.name);
+    return sep+35+k == end;
 }
 // Only a large automatic declaration has a provisional method. Validate
 // that field, rewrite its 16 digits, then subject the entire symbol to the

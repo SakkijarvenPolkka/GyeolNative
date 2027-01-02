@@ -23,7 +23,7 @@ def call(cwd, *args, good=True, timeout=180):
 
 def install(archives, products):
     edition = 'win64' if WIN else 'linux-x64'
-    with TemporaryDirectory(prefix='gyeol-rc3-') as tmp:
+    with TemporaryDirectory(prefix='gyeol-install-') as tmp:
         root = Path(tmp).resolve()
         n = root / 'native'
         name = FULL[HOST]
@@ -102,6 +102,7 @@ def build(home):
     reports.mkdir()
     for name, argv in [
             ('source', ['bootstrap/package.py', '--write']),
+            ('offline', ['bootstrap/package.py', '--offline', '--write']),
             ('examples', [HERE/'build_examples.py']),
             ('kernels', [HERE/'build_kernels.py']),
             ('verifiers', [HERE/'build_verifiers.py', '--out', archives])]:
@@ -113,8 +114,8 @@ def build(home):
         item = LABEL + label + '.zip'
         assert not (archives/item).exists()
         shutil.copyfile(n/'build'/folder/item, archives/item)
-    assert len(list(archives.iterdir())) == 7
-    summary = validate(archives, products)
+    assert len(list(archives.iterdir())) == len(EDITIONS)
+    summary = validate(archives, products, source_pins=read(home/'test/inputs.json'))
     record(reports/'packages.json', summary)
     for key, script, which in [('abi', 'check_kernel_archive', 'kernels'), ('images', 'smoke_bmp', 'bmp')]:
         print('Checking', key, flush=True)

@@ -183,7 +183,7 @@ def invalid(branch):
     yield 'fn main()->unit { ' + body + ' }', 'S402', None
 
 
-def exercise(work, compiler, nested):
+def exercise(work, compiler, nested, *, historical=False):
     branch = partial(chain, nested=nested)
     count = runs = 0
 
@@ -193,7 +193,7 @@ def exercise(work, compiler, nested):
             raise AssertionError((compiler, nested, detail))
         count += 1
 
-    make = partial(ModuleBuilder(work, check), compiler=compiler)
+    make = partial(ModuleBuilder(work, check), compiler=compiler, historical=historical)
     for name, src, rows in programs(branch):
         make(src, 'check')
         exe = make(src)
@@ -216,13 +216,14 @@ def exercise(work, compiler, nested):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--reference', type=Path, default=cc, help='compiler for nested blocks')
+    parser.add_argument('--reference', type=Path, help='pre-certification compiler for nested blocks')
     parser.add_argument('--compiler', type=Path, default=cc, help='compiler for else if')
     args = parser.parse_args()
     checks = runs = 0
-    for compiler, nested in [(args.reference, True), (args.compiler, False)]:
+    for compiler, nested in [(args.reference or cc, True), (args.compiler, False)]:
         with TemporaryDirectory(prefix='else-if-order-', dir=root/'build') as tmp:
-            count, ran = exercise(Path(tmp), compiler.resolve(), nested)
+            count, ran = exercise(Path(tmp), compiler.resolve(), nested,
+                                  historical=nested and args.reference is not None)
             checks += count
             runs += ran
     print(json.dumps(dict(host=host, passed=checks, executions=runs)))

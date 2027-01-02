@@ -42,7 +42,7 @@ def rejected(source,token,parts,code='S357',all_verbs=False):
         detail(other,source,token,parts)
     path=work/'unit.gy'
     for args in ([path],['--export',path,'--json'],[path,'--json','--fix-suggestions']):
-        report=json.loads(invoke([cc,'check',*args],work,1).stdout)
+        report=json.loads(invoke([cc,'dev','check',*args],work,1).stdout)
         if '--fix-suggestions' in args:
             check(not report['ok'] and not report['complete'],report)
             report,=report['diagnostics']
@@ -98,7 +98,7 @@ def failures():
     first.write_bytes(b'fn offset(x:i64)->i64{return x >>> 1;}\n')
     source=scalar('add(0,x0 << 1)')
     second.write_bytes(source.encode())
-    args=[cc,'check-many',first,second,'--json']
+    args=[cc,'dev','check-many',first,second,'--json']
     d=json.loads(invoke(args,work,1).stdout)
     check(d.get('fileIndex')==2 and d['code']=='S357',d)
     detail(d,source,'<<',left)

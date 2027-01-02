@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_command, dev_success
 
 HOSTED = ('linux-x64', 'windows-x64')
 DEVICE = ('bare-x64', 'bare-arm64', 'bare-rv64', 'uefi-x64')
@@ -88,7 +88,7 @@ def run(work, compiler, reference):
                  identicalArtifacts=0, checkedLeaves=0, executions=0, traps=0)
 
     def cli(*args, code=0, tool=compiler):
-        return json.loads(invoke([tool, *args], work, code).stdout)
+        return json.loads(invoke(dev_command(tool, *args) if tool == compiler else [tool, *args], work, code).stdout)
 
     def reject(target, code, hint, marked):
         hosted = target in HOSTED
@@ -129,12 +129,12 @@ def run(work, compiler, reference):
             reject(target, *case)
         opts = ['--target', target]
         unit.write_bytes((PREFIX+CONTRACT+LIVE).encode())
-        assert cli('check', unit, '--json', *opts) == {'ok': True}
-        assert cli('check', '--export', unit, '--json', *opts) == {'ok': True}
+        assert cli('check', unit, '--json', *opts) == dev_success()
+        assert cli('check', '--export', unit, '--json', *opts) == dev_success()
         product = {}
         for verb in ('build', 'object', 'header', 'proof'):
             path = work/(target+'-'+verb+suffix)
-            assert cli(verb, unit, '-o', path, *opts) == {'ok': True}
+            assert cli(verb, unit, '-o', path, *opts) == dev_success()
             product[verb] = path.read_bytes()
             if reference:
                 old = work/('old-'+path.name)
@@ -173,7 +173,7 @@ def run(work, compiler, reference):
 
     unit.write_bytes((PREFIX+CONTRACT+LIVE.replace('offset_by_two(root[2])', 'get(byte_slice(root,4,4))')).encode())
     trap = work/('trap'+suffix)
-    assert cli('build', unit, '-o', trap) == {'ok': True}
+    assert cli('build', unit, '-o', trap) == dev_success()
     result = invoke([trap, '1'], work, 2)
     assert not result.stdout and result.stderr.startswith(b'R007 '), result
     stats['traps'] += 1

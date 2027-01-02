@@ -3,6 +3,12 @@
 // a verifier, modify its arguments, supply a reference or opt out of a pass.
 const CASES = 5;
 
+// A failed request identifies the attempted scope, never a completed proof.
+// Nested failures keep the child decision intact. Only the origin classifies it.
+fn policy_refusal(reason:str)->str {
+    return str_join("","{\"ok\":false,\"certified\":false,\"mode\":\"policy\",",
+                    "\"scope\":\"closed-scalar-v1\",\"requestedScope\":\"closed-scalar-v1\",\"reason\":\"",reason,"\"");
+}
 fn certificate_failure(reason:str,detail:str)->unit {
     builder b;
     for i in 0..min(4096,codepoint_count(detail)) {
@@ -10,45 +16,29 @@ fn certificate_failure(reason:str,detail:str)->unit {
         if c=='"' || c=='\\' { append(b,"\\"); }
         if c>=32 && c<=126 { append(b,char_text(c)); } else { append(b," "); }
     }
-    print(str_join("","{\"ok\":false,\"certified\":false,\"reason\":\"",reason,"\",\"diagnostic\":\"",finish(b),"\"}"));
+    var kind="rejected";
+    if reason=="unsupported_artifact" || reason=="unsupported_profile" || reason=="unsupported_target" || reason=="unsupported_argument" {
+        kind="unsupported";
+    } else if reason=="input_limit" { kind="limit"; }
+    print(str_join("",policy_refusal(reason),",\"failureKind\":\"",kind,"\",\"diagnostic\":\"",finish(b),"\"}"));
     exit(2);
 }
-fn suffix(s:str,tail:str)->bool {
-    let n=byte_len(s);
-    let k=byte_len(tail);
-    return n>=k && str_slice(s,n-k,n)==tail;
+fn path_detail(detail:str)->str {
+    return str_join("",detail," Use an existing directory and up to ",int_text(PROJECT_PATH_BYTES),
+                    " UTF-8 bytes. Quote names with internal spaces.");
 }
-fn safe_component(s:str)->bool {
-    if s=="" || codepoint_at(s,0)=='.' || codepoint_at(s,0)=='-' || suffix(s,".") { return false; }
-    builder b;
-    for i in 0..byte_len(s) {
-        let c=codepoint_at(s,i);
-        if c=='.' { break; }
-        if c>='A' && c<='Z' { append(b,char_text(c+32)); } else { append(b,char_text(c)); }
-    }
-    let stem=finish(b);
-    if stem=="con" || stem=="prn" || stem=="aux" || stem=="nul" { return false; }
-    if byte_len(stem)==4 {
-        let name=str_slice(stem,0,3);
-        let c=codepoint_at(stem,3);
-        if (name=="com" || name=="lpt") && c>='0' && c<='9' { return false; }
-    }
-    return true;
+fn source_argument_error()->unit {
+    certificate_failure("unsupported_argument",path_detail("Expected a single relative .gy source, --target, -o or --incremental for build."));
 }
-@unsafe fn local_path(s:str)->bool {
-    let n=byte_len(s);
-    if n==0 || n>180 || codepoint_count(s)!=n { return false; }
-    var first=0;
-    for i in 0..n {
-        let c=codepoint_at(s,i);
-        if c=='/' || (c=='\\' && system_target()=="windows-x64") {
-            if (!(first==0 && i==1 && codepoint_at(s,0)=='.') && !safe_component(str_slice(s,first,i))) || !directory_ok(str_slice(s,0,i)) { return false; }
-            first=i+1;
-        } else if !(c>='A' && c<='Z' || c>='a' && c<='z' || c>='0' && c<='9' || c=='.' || c=='_' || c=='-') {
-            return false;
-        }
+@unsafe fn local_path(s:str)->str {
+    let windows=system_target()=="windows-x64";
+    let path=project_path(s,windows);
+    // The canonical spelling may have lost a single initial dot component.
+    if path!="" && codepoint_at(s,0)=='.' && !directory_ok(".") { return ""; }
+    for i in 0..codepoint_count(path) {
+        if codepoint_at(path,i)=='/' && !directory_ok(str_slice(path,0,i)) { return ""; }
     }
-    return safe_component(str_slice(s,first,n));
+    return path;
 }
 @unsafe fn clear_stage(stage:str)->unit {
     if stage=="" { return; }
@@ -57,10 +47,12 @@ fn safe_component(s:str)->bool {
     erase(str_concat(base,"original.gy"));
     erase(str_concat(base,"policy.json"));
     erase(str_concat(base,"cache.gic"));
+    erase(str_concat(base,"snapshot.gic"));
     erase(str_concat(base,"receipt.json"));
     for i in 0..CASES {
         let path=str_join("",base,"u",int_text(i));
         erase(str_concat(path,".gy"));
+        erase(str_concat(path,".gev"));
         erase(str_concat(path,".json"));
         erase(str_concat(path,".obj"));
         erase(str_concat(path,".h"));
@@ -76,18 +68,74 @@ fn safe_component(s:str)->bool {
     clear_stage(stage);
     certificate_failure(reason,detail);
 }
-@unsafe fn invoke(stage:str,tool:str,args:str,phase:str)->str {
+// A preceding writer can publish a new snapshot while we wait. Check its
+// type and size again under the lease before reading any cache bytes.
+@unsafe fn cache_present(stage:str,cache:str)->bool {
+    if cache=="" || !occupied(cache) { return false; }
+    if !regular(cache) { stop(stage,"cache_path","Choose a separate relative .gic cache."); }
+    if !fits_file(cache,CACHE_LIMIT) { stop(stage,"input_limit","Cache above 32 MiB or unreadable."); }
+    return true;
+}
+// child returns a nonnegative exit code, -1 for an uncertain wait, or
+// a distinct launch, log or signal failure. Keep partial logs for review.
+const TOOL_START_FAILED = -2;
+const TOOL_LOG_FAILED = -3;
+const TOOL_CLOSE_FAILED = -4;
+const TOOL_SIGNAL_BASE = -256;
+// A project response can contain a JSON document printed by a child.
+// Physical CR/LF are JSON whitespace. Escaped newlines in strings stay intact.
+// Keep raw bytes until after all native protocol comparisons.
+struct ProjectRun { stage:str, single_line:bool, trial:i64 }
+fn trial_context(trial:i64)->str {
+    if trial<0 { return ""; }
+    var purpose="equivalence";
+    if trial==0 { purpose="shipment"; }
+    return str_join("",",\"trial\":",int_text(trial),",\"purpose\":\"",purpose,"\"");
+}
+fn nested_json(response:str,single_line:bool)->str {
+    // Native children emit one record. Remove its line terminator even in default mode.
+    let n=codepoint_count(response);
+    builder result;
+    var start=0;
+    for i in 0..n {
+        let c=codepoint_at(response,i);
+        if c=='\n' || c=='\r' {
+            if start<i { append(result,str_slice(response,start,i)); }
+            if !single_line && i+1<n && c=='\n' { append(result," "); }
+            start=i+1;
+        }
+    }
+    if start<n { append(result,str_slice(response,start,n)); }
+    return finish(result);
+}
+@unsafe fn invoke(run:ProjectRun,tool:str,args:str,phase:str)->str {
+    let stage=run.stage;
     let log=str_concat(stage,"/log");
     let status=child(tool,args,log);
+    if status==TOOL_START_FAILED { stop(stage,"tool_start_failed",phase); }
+    if status==TOOL_LOG_FAILED { certificate_failure("tool_log_failed","Cannot confirm tool log. Stage retained."); }
+    if status==TOOL_CLOSE_FAILED { certificate_failure("tool_close_failed","Could not close tool handles. Stage retained."); }
+    if status>255 {
+        // Only a confirmed exit reaches this branch. Do not reinterpret a
+        // partial log as an independent decision.
+        print(str_join("",policy_refusal("tool_abnormal_exit"),",\"tool\":\"",tool,"\",\"exitCode\":",int_text(status),"}"));
+        exit(2);
+    }
+    if status<TOOL_SIGNAL_BASE {
+        certificate_failure("tool_signaled",str_join("",phase," signal ",int_text(TOOL_SIGNAL_BASE-status),". Stage retained."));
+    }
     if status<0 { certificate_failure("tool_wait_failed","Could not confirm child termination. Stage retained."); }
     if !regular(log) { stop(stage,"missing_tool_response",phase); }
     let response=read_file(log);
     erase(log);
+    if status==127 && response=="" && system_target()=="linux-x64" { stop(stage,"tool_start_failed",phase); }
     if status!=0 || response=="" {
-        if byte_len(response)>12 && str_slice(response,0,12)=="{\"ok\":false," &&
+        let failure_prefix="{\"ok\":false,";
+        let size=codepoint_count(failure_prefix);
+        if codepoint_count(response)>size && str_slice(response,0,size)==failure_prefix &&
            (suffix(response,"}\n") || suffix(response,"}\r\n") || suffix(response,"}")) {
             clear_stage(stage);
-            print(str_join("","{\"ok\":false,\"certified\":false,\"reason\":\"",phase,"\",\"cause\":",response,"}"));
+            print(str_join("",policy_refusal(phase),trial_context(run.trial),",\"cause\":",nested_json(response,run.single_line),"}"));
             if status==1 { exit(1); }
             exit(2);
         }
@@ -95,53 +143,121 @@ fn safe_component(s:str)->bool {
     }
     return response;
 }
-@unsafe fn compile_stage(stage:str,cmd:str,tgt:str,cache:str,output:str)->str {
+// The project receipt covers the entire audit. The consumer selects a
+// particular product by role, never by filename or by an untrusted receipt.
+fn export_kind(kind:str)->bool {
+    return kind=="proof" || kind=="object" || kind=="header";
+}
+struct Artifact { path:str, digest:str }
+@unsafe fn staged_artifact(stage:str,suffix_text:str)->Artifact {
+    let path=str_concat(stage,suffix_text);
+    if !regular(path) { stop(stage,"audit_protocol","Missing audited product."); }
+    return Artifact(path,file_digest(read_bytes(path)));
+}
+// The compiler writes the checked object, proof and header followed by
+// a GEV1 trailer. All sizes are unsigned 32-bit little-endian byte counts.
+// These are transport boundaries only. The independent verifier still
+// consumes and binds each original artifact, including the symbol map.
+fn evidence_word(raw:[]u8,at:i64)->i64 {
+    return raw[at] | (raw[at+1]<<8) | (raw[at+2]<<16) | (raw[at+3]<<24);
+}
+@unsafe fn stage_evidence(run:ProjectRun,base:str,args:str)->unit {
+    let stage=run.stage;
+    let packet=str_concat(base,".gev");
+    let symbols=invoke(run,driver_name(),str_join("","dev evidence",args," -o ",packet),"check_rejected");
+    if !regular(packet) || !fits_file(packet,33554432) { stop(stage,"evidence_protocol","Missing checked exports."); }
+    let data=read_bytes(packet);
+    let end=array_len(data)-16;
+    if end<0 || evidence_word(data,end)!=0x31564547 {
+        stop(stage,"evidence_protocol","Missing GEV1 trailer.");
+    }
+    let object=evidence_word(data,end+4);
+    let proof=evidence_word(data,end+8);
+    let header=evidence_word(data,end+12);
+    if object==0 || proof==0 || header==0 || object+proof+header!=end {
+        stop(stage,"evidence_protocol","Invalid checked export lengths.");
+    }
+    if !write_bytes_new(str_concat(base,".obj"),byte_slice(data,0,object)) ||
+       !write_bytes_new(str_concat(base,".json"),byte_slice(data,object,object+proof)) ||
+       !write_bytes_new(str_concat(base,".h"),byte_slice(data,object+proof,end)) ||
+       !write_file_new(str_concat(base,".map"),symbols) {
+        stop(stage,"stage_collision","checked exports");
+    }
+    erase(packet);
+}
+@unsafe fn compile_stage(run:ProjectRun,submitted_image:bool,tgt:str,cache:str,output:str)->str {
+    let stage=run.stage;
     let compiler=driver_name();
     let flags=str_concat(" --target ",tgt);
     var cache_info="null";
     for i in 0..CASES {
         let base=str_join("",stage,"/u",int_text(i));
         let args=str_join(""," ",base,".gy",flags);
-        let check=invoke(stage,compiler,str_join("","dev check",args," --json"),"check_rejected");
-        let proof=invoke(stage,compiler,str_join("","dev proof",args," -o ",base,".json"),"proof_rejected");
-        let obj=invoke(stage,compiler,str_join("","dev object",args," -o ",base,".obj"),"object_rejected");
-        let header=invoke(stage,compiler,str_join("","dev header",args," -o ",base,".h"),"header_rejected");
-        let header_again=invoke(stage,compiler,str_join("","dev header",args," -o ",stage,"/r",int_text(i),".h"),"header_rejected");
-        let symbols=invoke(stage,compiler,str_join("","dev inspect",args," --symbols"),"symbols_rejected");
-        if !write_file_new(str_concat(base,".map"),symbols) { stop(stage,"stage_collision","symbols"); }
+        // Packed candidate, separately checked clean header and image.
+        let trial=ProjectRun(stage,run.single_line,i);
+        stage_evidence(trial,base,args);
+        let header_again=invoke(trial,compiler,str_join("","dev header",args," -o ",stage,"/r",int_text(i),".h"),"header_rejected");
         let image=str_concat(base,".bin");
-        if i==0 && cmd=="verify" {
+        if i==0 && submitted_image {
             if !write_bytes_new(image,read_bytes(output)) { stop(stage,"stage_collision","image"); }
         } else {
             var incremental="";
             if i==0 && cache!="" { incremental=str_join(""," --incremental ",stage,"/cache.gic"); }
-            let built=invoke(stage,compiler,str_join("","dev build",args," -o ",image,incremental),"build_rejected");
+            let built=invoke(trial,compiler,str_join("","dev build",args," -o ",image,incremental),"build_rejected");
             if incremental!="" { cache_info=built; }
         }
         // Never let a cache entry or an old receipt stand in for this build.
-        let clean=invoke(stage,compiler,str_join("","dev build",args," -o ",stage,"/r",int_text(i),".bin"),"reference_rejected");
+        let clean=invoke(trial,compiler,str_join("","dev build",args," -o ",stage,"/r",int_text(i),".bin"),"reference_rejected");
     }
     return cache_info;
 }
-@unsafe fn tools_present()->bool {
-    return installed(driver_name(),compiler_size(),compiler_hash()) &&
-           installed(check_name(),verifier_size(),verifier_hash());
+// Retain the exact bytes authenticated by the installation. After the
+// audit reopen the siblings and compare every byte against those snapshots.
+// No path, metadata tuple or cache hit can stand in for a fresh read.
+@unsafe fn approve_tool(name:str,expected:str,snapshot:[]mut u8)->bool {
+    return read_tool(name,snapshot) && file_digest(byte_slice(snapshot,0,array_len(snapshot)-1))==expected;
+}
+@unsafe fn same_tool(name:str,snapshot:[]u8)->bool {
+    let current=bytes(array_len(snapshot));
+    return read_tool(name,current) && identical_bytes(snapshot,current);
 }
 
-// The incremental cache keys the ordered relative source names. Reserve a
-// stable slot under an OS lease instead of using a PID to infer liveness.
-// A slot without our marker (including older releases) is never reclaimed.
+// Separate cache destinations can build in parallel. For a shared cache,
+// preserve the relative source names and wait for its current writer.
+// The wait budget bounds this invocation. Time never establishes ownership.
 const STAGE_SLOTS = 32;
+const STAGE_WAIT_MS = 5000;
+const STAGE_POLL_MS = 20;
+const LEASE_OTHER = -1;
+const LEASE_UNCERTAIN = 0;
+const LEASE_OWNED = 1;
+const LEASE_RETRY = 2;
+struct StageKey { base:i64, marker:str }
 struct Reservation { path:str, recovered:str }
-@unsafe fn stage_key(cache:str)->i64 {
-    if cache=="" { return process_id(); }
-    let policy=approved_policy();
+// Exclusive creation can expose a name before its contents are complete.
+// A matching prefix, even an empty file, cannot justify choosing a second
+// slot for the same cache. Only a full match under the OS lock proves ownership.
+fn marker_status(raw:[]u8,count:i64,marker:str)->i64 {
+    if count<0 { return LEASE_UNCERTAIN; }
+    let n=byte_len(marker);
+    if count>n { return LEASE_OTHER; }
+    for i in 0..count {
+        if raw[i]!=codepoint_at(marker,i) { return LEASE_OTHER; }
+    }
+    if count<n { return LEASE_RETRY; }
+    return LEASE_OWNED;
+}
+@unsafe fn stage_key(cache:str)->StageKey {
+    if cache=="" { return StageKey(process_id(),str_join("","gyeol.stage/1 ",approved_policy()," ")); }
+    let identity=cache_identity(cache);
+    // A short decimal name satisfies the project protocol. Recovery also
+    // requires the full identity so overlapping slot ranges remain distinct.
     var key=1;
     for i in 0..14 {
-        let c=codepoint_at(policy,i);
+        let c=codepoint_at(identity,i);
         if c<='9' { key=key*16+c-'0'; } else { key=key*16+10+c-'a'; }
     }
-    return key;
+    return StageKey(key,str_join("","gyeol.stage/2 ",approved_policy()," ",identity," "));
 }
 @unsafe fn quarantine(path:str)->str {
     // Preserve every old byte, even unknown files. Reserve a fresh parent
@@ -157,20 +273,39 @@ struct Reservation { path:str, recovered:str }
     certificate_failure("stage_recovery","Could not preserve abandoned work. No existing inputs were removed.");
     return "";
 }
+@unsafe fn claim_stage(path:str,marker:str)->i64 {
+    let guard=str_concat(path,".lease");
+    if !occupied(guard) {
+        if occupied(path) {
+            if occupied(guard) { return LEASE_RETRY; }
+            return LEASE_OTHER;
+        }
+        if !write_file_new(guard,marker) {
+            if occupied(guard) { return LEASE_RETRY; }
+            return LEASE_UNCERTAIN;
+        }
+    }
+    if !regular(guard) {
+        if !occupied(guard) { return LEASE_RETRY; }
+        return LEASE_OTHER;
+    }
+    return stage_lease(guard,marker);
+}
 @unsafe fn reserve_stage(cache:str)->Reservation {
     let key=stage_key(cache);
+    var remaining=STAGE_WAIT_MS;
     for i in 0..STAGE_SLOTS {
-        let path=str_concat("gyeol-stage-",int_text(key+i));
-        let guard=str_concat(path,".lease");
-        let marker=str_join("","gyeol.stage/1 ",approved_policy()," ",path);
-        if !occupied(guard) {
-            if occupied(path) { continue; }
-            if !write_file_new(guard,marker) && !occupied(guard) { continue; }
+        let path=str_concat("gyeol-stage-",int_text(key.base+i));
+        let marker=str_concat(key.marker,path);
+        var status=claim_stage(path,marker);
+        while status==LEASE_RETRY && remaining>=STAGE_POLL_MS && stage_pause(STAGE_POLL_MS) {
+            remaining=remaining-STAGE_POLL_MS;
+            // A finished writer removes the old guard. Always reopen and
+            // revalidate its replacement at the same relative source path.
+            status=claim_stage(path,marker);
         }
-        if !regular(guard) { continue; }
-        let status=stage_lease(guard,marker);
-        if status<0 { continue; }
-        if status==0 { certificate_failure("stage_busy","Cannot prove exclusive ownership. Retry after the active build exits."); }
+        if status==LEASE_OTHER { continue; }
+        if status!=LEASE_OWNED { certificate_failure("stage_busy","Cannot prove exclusive ownership. Retry after the active build exits."); }
         var recovered="";
         if occupied(path) {
             if !directory_ok(path) { certificate_failure("stage_recovery","Refusing to move a link or unrelated object."); }
@@ -182,112 +317,274 @@ struct Reservation { path:str, recovered:str }
     certificate_failure("stage_collision","No safe staging slot. Existing entries were preserved.");
     return Reservation("","");
 }
+
+// Only the broker owns the envelope. The compiler still validates every
+// byte of the enclosed GIC through the ordinary development engine. An
+// approval is an ownership namespace, never evidence for certification.
+const CACHE_LIMIT = 33554432;
+fn cache_format()->str { return "gyeol.cert-cache/1 "; }
+fn cache_header()->str { return str_join("",cache_format(),approved_policy(),"\n"); }
+fn cache_prefix(data:[]u8,prefix:str)->bool {
+    let n=byte_len(prefix);
+    if array_len(data)<=n { return false; }
+    for i in 0..n { if data[i]!=codepoint_at(prefix,i) { return false; } }
+    return true;
+}
+fn identical_bytes(a:[]u8,b:[]u8)->bool {
+    if array_len(a)!=array_len(b) { return false; }
+    for i in 0..array_len(a) { if a[i]!=b[i] { return false; } }
+    return true;
+}
+// This is the installed compiler's compact, ASCII incremental reply.
+// An unknown response must never authorize a replacement.
+fn cache_result(engine:str,state:str)->bool {
+    let prefix=str_join("","{\"ok\":true,\"certified\":false,\"mode\":\"development\",\"incremental\":{\"cache\":\"",state,"\",");
+    return codepoint_count(engine)>=byte_len(prefix) && str_slice(engine,0,byte_len(prefix))==prefix;
+}
+@unsafe fn seed_cache(stage:str,prior:[]u8)->unit {
+    let path=str_concat(stage,"/cache.gic");
+    var start=0;
+    if cache_prefix(prior,cache_format()) {
+        // Use a cold, private compilation for a different approval.
+        if !cache_prefix(prior,cache_header()) { return; }
+        start=byte_len(cache_header());
+    }
+    // A legacy raw GIC can still hit, but is never replaced.
+    if !write_bytes_new(path,byte_slice(prior,start,array_len(prior))) {
+        stop(stage,"stage_collision","cache");
+    }
+}
+@unsafe fn prepare_cache(stage:str,cache:str,exists:bool,prior:[]u8,engine:str)->str {
+    if cache=="" { return ""; }
+    if cache_result(engine,"bypass") { return "bypass"; }
+    let hit=cache_result(engine,"hit");
+    if !hit && !cache_result(engine,"written") { return "unavailable"; }
+    let header=cache_header();
+    let width=byte_len(header);
+    let bound=cache_prefix(prior,header);
+    if exists && !bound && !hit { return "preserved"; }
+    let path=str_concat(stage,"/cache.gic");
+    if !regular(path) || !fits_file(path,CACHE_LIMIT) { return "unavailable"; }
+    let snapshot=read_bytes(path);
+    if array_len(snapshot)==0 { return "unavailable"; }
+    if hit {
+        var offset=0;
+        if bound { offset=width; }
+        if !exists || !identical_bytes(byte_slice(prior,offset,array_len(prior)),snapshot) { return "unavailable"; }
+        return "hit";
+    }
+    let size=width+array_len(snapshot);
+    if size>CACHE_LIMIT { return "unavailable"; }
+    let wrapped=bytes(size);
+    for i in 0..width { wrapped[i]=codepoint_at(header,i); }
+    for i in 0..array_len(snapshot) { wrapped[width+i]=snapshot[i]; }
+    if !write_bytes_new(str_concat(stage,"/snapshot.gic"),wrapped) { return "unavailable"; }
+    if exists { return "replace"; }
+    return "create";
+}
+// Recheck the exact generation after publishing the certified pair.
+// A cache I/O failure here must not undo or invalidate that pair.
+@unsafe fn commit_cache(stage:str,cache:str,prior:[]u8,action:str)->str {
+    if action!="create" && action!="replace" && action!="hit" { return action; }
+    if local_path(cache)!=cache { return "unavailable"; }
+    let candidate=str_concat(stage,"/snapshot.gic");
+    if action=="create" {
+        if publish(candidate,cache) { return "created"; }
+        return "unavailable";
+    }
+    if action=="hit" { return current_cache(cache,prior,""); }
+    return current_cache(cache,prior,candidate);
+}
+
+struct Project {
+    cmd:str, target:str, file:str, output:str, cache:str, policy:str, receipt:str,
+    frozen:str, emits:bool, cache_exists:bool, kind:str, single_line:bool
+}
+
+fn project_usage(cmd:str,emits:bool)->str {
+    var destination="";
+    if emits { destination=" -o NEW"; }
+    if cmd=="verify" { destination=" -o IMAGE [--artifact executable|object|header|proof]"; }
+    var cache_option="";
+    if cmd=="build" { cache_option=" [--incremental FILE]"; }
+    return str_join("","gyeol ",cmd," FILE",destination,
+        " [--json] [--target linux-x64|windows-x64]",cache_option);
+}
+fn project_help(cmd:str,usage:str,json_mode:bool)->unit {
+    let note="Use a relative .gy source and an approved project policy. Responses are JSON by default. Use --json for one line.";
+    // cmd is a recognized project verb. The usage and note contain no user data.
+    if json_mode {
+        print(str_join("","{\"ok\":true,\"certified\":false,\"mode\":\"help\",\"command\":\"",
+            cmd,"\",\"usage\":\"",usage,"\",\"description\":\"",note,"\"}"));
+    } else {
+        print(usage);
+        print(note);
+    }
+}
+
 @unsafe fn main()->unit {
     let argc=arg_count();
     if argc<1 { certificate_failure("usage","Use gyeol build, check or verify."); }
     let cmd=arg_text(0);
-    let emits=cmd=="build" || cmd=="object" || cmd=="header" || cmd=="proof";
+    let emits=cmd=="build" || export_kind(cmd);
     if !emits && cmd!="check" && cmd!="verify" {
-        certificate_failure("unsupported_profile","Certified v1 requires a single closed project file. Use explicit dev for uncertified work.");
+        certificate_failure("unsupported_profile","Certified builds require one closed project file. Use explicit dev for uncertified work.");
     }
+    let usage=project_usage(cmd,emits);
+    var show_help=false;
     var file="";
     var output="";
     var cache="";
     var target="";
+    var kind="";
+    if export_kind(cmd) { kind=cmd; }
     var json_mode=false;
     var i=1;
     while i<argc {
         let key=arg_text(i);
         i=i+1;
         if (key=="--target" || key=="--incremental" || key=="-o") && i<argc && arg_text(i)=="" { certificate_failure("unsupported_argument","An explicit option needs a value."); }
-        if key=="--json" && !json_mode { json_mode=true; }
+        if key=="--artifact" {
+            if cmd!="verify" || kind!="" || i>=argc {
+                certificate_failure("unsupported_argument","Only verify accepts one --artifact KIND.");
+            }
+            kind=arg_text(i);
+            i=i+1;
+            if kind!="executable" && !export_kind(kind) {
+                certificate_failure("unsupported_artifact","Expected executable, object, header or proof.");
+            }
+        }
+        else if key=="--json" && !json_mode { json_mode=true; }
+        else if key=="--help" && !show_help { show_help=true; }
         else if key=="--target" && i<argc && target=="" { target=arg_text(i); i=i+1; }
         else if key=="--incremental" && i<argc && cache=="" && cmd=="build" { cache=arg_text(i); i=i+1; }
         else if key=="-o" && i<argc && output=="" && cmd!="check" { output=arg_text(i); i=i+1; }
-        else if file=="" && local_path(key) && suffix(key,".gy") { file=key; }
-        else { certificate_failure("unsupported_argument","Expected a single relative .gy source, --target, -o or --incremental for build."); }
+        else if file=="" {
+            file=local_path(key);
+            if !suffix(file,".gy") { source_argument_error(); }
+        }
+        else { source_argument_error(); }
     }
+    if show_help {
+        if file!="" || target!="" || output!="" || cache!="" || (cmd=="verify" && kind!="") {
+            certificate_failure("unsupported_argument",usage);
+        }
+        project_help(cmd,usage,json_mode);
+        return;
+    }
+    if kind=="" { kind="executable"; }
     if target=="" { target=system_target(); }
     if target!="windows-x64" && target!="linux-x64" { certificate_failure("unsupported_target","Use a hosted x64 target."); }
     if file=="" || !regular(file) { certificate_failure("missing_source","Use an existing relative .gy file."); }
-    if cmd!="check" && !local_path(output) { certificate_failure("output_required","Use -o with a relative path."); }
+    if cmd!="check" {
+        output=local_path(output);
+        if output=="" { certificate_failure("output_required",path_detail("Use -o with a relative path.")); }
+    }
     let receipt=str_concat(output,".gyeol.json");
-    if emits && (occupied(output) || occupied(receipt)) { certificate_failure("output_exists","Choose fresh image and receipt names."); }
-    if cmd=="verify" && (!regular(output) || !regular(receipt)) { certificate_failure("evidence_missing","Need both the image and its receipt."); }
-    if cache!="" && (!local_path(cache) || !suffix(cache,".gic") || output==cache || (occupied(cache) && !regular(cache))) {
-        certificate_failure("cache_path","Choose a separate relative .gic cache.");
+    if emits && (occupied(output) || occupied(receipt)) { certificate_failure("output_exists","Choose fresh artifact and receipt names."); }
+    if cmd=="verify" && (!regular(output) || !regular(receipt)) { certificate_failure("evidence_missing","Need both the artifact and its receipt."); }
+    if cache!="" {
+        cache=local_path(cache);
+        if !suffix(cache,".gic") || same_destination(output,cache) || (occupied(cache) && !regular(cache)) {
+            certificate_failure("cache_path",path_detail("Choose a separate relative .gic cache."));
+        }
     }
     let policy="gyeol.policy.json";
     if !regular(policy) { certificate_failure("policy_missing","Supply the independently approved gyeol.policy.json. Use dev only for uncertified work."); }
     if !fits_file(file,65536) || !fits_file(policy,65536) ||
-       (cache!="" && regular(cache) && !fits_file(cache,33554432)) ||
+       (cache!="" && regular(cache) && !fits_file(cache,CACHE_LIMIT)) ||
        (cmd=="verify" && (!fits_file(output,33554432) || !fits_file(receipt,4194304))) {
-        certificate_failure("input_limit","Source or policy above 64 KiB, cache or image above 32 MiB, or receipt above 4 MiB.");
+        certificate_failure("input_limit","Source or policy above 64 KiB, cache or artifact above 32 MiB, or receipt above 4 MiB.");
     }
     let intent=read_bytes(policy);
     if file_digest(intent)!=approved_policy() { certificate_failure("policy_unapproved","Policy bytes differ from the installed approval."); }
-    if !tools_present() { certificate_failure("tool_identity","The installed compiler and independent verifier must match the approved digests."); }
+    let compiler=bytes(compiler_size()+1);
+    let verifier=bytes(verifier_size()+1);
+    if !approve_tool(driver_name(),compiler_hash(),compiler) || !approve_tool(check_name(),verifier_hash(),verifier) {
+        certificate_failure("tool_identity","The installed compiler and independent verifier must match the approved digests.");
+    }
     let original=read_bytes(file);
     let frozen=file_digest(original);
     let reservation=reserve_stage(cache);
     let stage=reservation.path;
     if !write_bytes_new(str_concat(stage,"/policy.json"),intent) ||
        !write_bytes_new(str_concat(stage,"/original.gy"),original) { stop(stage,"stage_collision","inputs"); }
-    let cache_exists=cache!="" && regular(cache);
-    if cache_exists && !write_bytes_new(str_concat(stage,"/cache.gic"),read_bytes(cache)) {
-        stop(stage,"stage_collision","cache");
+    let cache_exists=cache_present(stage,cache);
+    let job=Project(cmd,target,file,output,cache,policy,receipt,frozen,emits,cache_exists,kind,json_mode);
+    if cache_exists {
+        certify(job,reservation,read_bytes(cache),compiler,verifier);
+    } else {
+        certify(job,reservation,bytes(0),compiler,verifier);
     }
-    let args=str_join(""," ",stage," ",target," ",approved_policy()," ",compiler_hash()," ",verifier_hash()," ",challenge()," ",frozen);
-    let planned=invoke(stage,check_name(),str_concat("--project-plan",args),"policy_rejected");
+}
+@unsafe fn certify(job:Project,reservation:Reservation,prior:[]u8,compiler:[]u8,verifier:[]u8)->unit {
+    let stage=reservation.path;
+    let run=ProjectRun(stage,job.single_line,-1);
+    let cmd=job.cmd;
+    let kind=job.kind;
+    let target=job.target;
+    let output=job.output;
+    let cache=job.cache;
+    let receipt=job.receipt;
+    if job.cache_exists { seed_cache(stage,prior); }
+    let args=str_join(""," ",stage," ",job.target," ",approved_policy()," ",compiler_hash()," ",verifier_hash()," ",challenge()," ",job.frozen);
+    let planned=invoke(run,check_name(),str_concat("--project-plan",args),"policy_rejected");
     if planned!="gyeol.project-plan/1\n" && planned!="gyeol.project-plan/1\r\n" { stop(stage,"plan_protocol","Missing independent plan."); }
-    var engine=compile_stage(stage,cmd,target,cache,output);
-    let audit=invoke(stage,check_name(),str_concat("--project-audit",args),"verification_rejected");
-    let image=str_concat(stage,"/u0.bin");
+    // Only an executable belongs in the image slot. For other kinds rebuild
+    // the whole project and compare the submitted product after the audit.
+    var engine=compile_stage(run,cmd=="verify" && kind=="executable",target,cache,output);
+    let audit=invoke(run,check_name(),str_concat("--project-audit",args),"verification_rejected");
     let report=str_concat(stage,"/receipt.json");
     if !regular(report) { stop(stage,"audit_protocol","Missing independent decision."); }
     let report_digest=file_digest(read_bytes(report));
-    if !tools_present() || file_digest(read_bytes(file))!=frozen || file_digest(read_bytes(policy))!=approved_policy() {
+    if !same_tool(driver_name(),compiler) || !same_tool(check_name(),verifier) ||
+       file_digest(read_bytes(job.file))!=job.frozen || file_digest(read_bytes(job.policy))!=approved_policy() {
         stop(stage,"inputs_changed","Compiler, verifier, policy or source changed during certification.");
     }
-    let digest=file_digest(read_bytes(image));
-    let proof=str_concat(stage,"/u0.json");
-    let object=str_concat(stage,"/u0.obj");
-    let header=str_concat(stage,"/u0.h");
-    let expected=str_join("","gyeol.project-audit/1 ",digest," ",report_digest," ",file_digest(read_bytes(proof)),
-        " ",file_digest(read_bytes(object))," ",file_digest(read_bytes(header)));
+    let image=staged_artifact(stage,"/u0.bin");
+    let proof=staged_artifact(stage,"/u0.json");
+    let object=staged_artifact(stage,"/u0.obj");
+    let header=staged_artifact(stage,"/u0.h");
+    let expected=str_join("","gyeol.project-audit/1 ",image.digest," ",report_digest," ",proof.digest,
+        " ",object.digest," ",header.digest);
     if audit!=str_concat(expected,"\n") && audit!=str_concat(expected,"\r\n") {
         stop(stage,"audit_protocol","Independent decision is not bound to this image and receipt.");
     }
-    if cmd=="verify" && (file_digest(read_bytes(output))!=digest || file_digest(read_bytes(receipt))!=report_digest) {
-        stop(stage,"receipt_mismatch","Replayed image or receipt differs from the submitted pair.");
-    }
     var product=image;
-    if cmd=="proof" { product=proof; }
-    if cmd=="object" { product=object; }
-    if cmd=="header" { product=header; }
-    let selected=file_digest(read_bytes(product));
-    var stored=false;
-    if emits {
+    if kind=="proof" { product=proof; }
+    if kind=="object" { product=object; }
+    if kind=="header" { product=header; }
+    if cmd=="verify" {
+        if file_digest(read_bytes(output))!=product.digest {
+            stop(stage,"artifact_mismatch","Submitted artifact differs from the requested audited product.");
+        }
+        if file_digest(read_bytes(receipt))!=report_digest {
+            stop(stage,"receipt_mismatch","Submitted receipt differs from independent replay.");
+        }
+    }
+    var status=prepare_cache(stage,cache,job.cache_exists,prior,engine);
+    if job.emits {
         if !publish(report,receipt) { stop(stage,"publication_failed","Receipt destination unavailable."); }
-        if !publish(product,output) {
+        if !publish(product.path,output) {
             erase(receipt);
             stop(stage,"publication_failed","Artifact destination unavailable.");
         }
-        if cache!="" && !cache_exists {
-            stored=publish(str_concat(stage,"/cache.gic"),cache);
-        }
-        if cache_exists && regular(str_concat(stage,"/cache.gic")) && regular(cache) {
-            stored=file_digest(read_bytes(cache))==file_digest(read_bytes(str_concat(stage,"/cache.gic")));
-        }
+        status=commit_cache(stage,cache,prior,status);
     }
     clear_stage(stage);
     var recovered="";
     if reservation.recovered!="" { recovered=str_join("",",\"recoveredStage\":\"",reservation.recovered,"\""); }
+    var disposition="null";
     var snapshot="null";
     if cache!="" {
         snapshot="false";
-        if stored { snapshot="true"; }
+        if status=="hit" || status=="created" || status=="updated" { snapshot="true"; }
+        disposition=str_join("","\"",status,"\"");
+    }
+    var evidence="";
+    if job.emits || cmd=="verify" {
+        evidence=str_join("",",\"artifactKind\":\"",kind,"\",\"receiptSha256\":\"",report_digest,"\"");
     }
     print(str_join("","{\"ok\":true,\"certified\":true,\"scope\":\"closed-scalar-v1\",\"command\":\"",cmd,
-        "\",\"artifactSha256\":\"",selected,"\",\"imageSha256\":\"",digest,"\",\"policySha256\":\"",approved_policy(),"\",\"cacheSnapshotPresent\":",snapshot,",\"developmentEngine\":",engine,recovered,"}"));
+        "\",\"artifactSha256\":\"",product.digest,"\",\"imageSha256\":\"",image.digest,"\",\"policySha256\":\"",approved_policy(),"\",\"cacheSnapshotPresent\":",snapshot,",\"cacheStatus\":",disposition,",\"developmentEngine\":",nested_json(engine,run.single_line),recovered,evidence,"}"));
 }

@@ -29,7 +29,7 @@ def result(argv, work, ok=True, code=None):
 
 def command(compiler, jobs, output, src='test.gy', target='windows-x64'):
     options = [] if jobs is None else ['--jobs', str(jobs)]
-    return [compiler, 'build', *options, src, '-o', output, '--target', target]
+    return [compiler, 'dev', 'build', *options, src, '-o', output, '--target', target]
 
 
 def serial_comparisons(cc, ref, work):
@@ -41,7 +41,7 @@ def serial_comparisons(cc, ref, work):
               '18446744073709551617'):
         result(command(cc, n, rejected), work, False, 'S500')
         assert not rejected.exists()
-    result([cc, 'build', '--jobs', '2', '--jobs', '3', 'test.gy', '-o', rejected],
+    result([cc, 'dev', 'build', '--jobs', '2', '--jobs', '3', 'test.gy', '-o', rejected],
            work, False, 'S500')
     assert not rejected.exists()
     runs = {
@@ -70,10 +70,10 @@ def serial_comparisons(cc, ref, work):
             multi = ['--timed'] if timed else []
             tail = ['first.gy', 'last.gy', '--target', target]
             base = work / f'{target}.multi.{timed}.base.exe'
-            log = result([ref, 'build-many', *multi, '-o', base, *tail], work)
+            log = result([ref, 'dev', 'build-many', *multi, '-o', base, *tail], work)
             for jobs in (1, 2, 4):
                 out = work / f'{target}.multi.{timed}.{jobs}.exe'
-                assert result([cc, 'build-many', '--jobs', str(jobs), *multi,
+                assert result([cc, 'dev', 'build-many', '--jobs', str(jobs), *multi,
                                '-o', out, *tail], work) == log
                 assert out.read_bytes() == base.read_bytes()
                 count['wholeImages'] += 1
@@ -83,8 +83,8 @@ def serial_comparisons(cc, ref, work):
         for op in ('object', 'header', 'proof'):
             a = work / f'{target}.{op}.ref'
             b = work / f'{target}.{op}.new'
-            log = result([ref, op, 'contract.gy', '-o', a, '--target', target], work)
-            assert result([cc, op, 'contract.gy', '-o', b, '--target', target], work) == log
+            log = result([ref, 'dev', op, 'contract.gy', '-o', a, '--target', target], work)
+            assert result([cc, 'dev', op, 'contract.gy', '-o', b, '--target', target], work) == log
             assert a.read_bytes() == b.read_bytes()
             count['artifacts'] += 1
     for unit in ('bad.gy', 'wrong.gy'):
@@ -95,15 +95,15 @@ def serial_comparisons(cc, ref, work):
             assert not rejected.exists()
             count['diagnostics'] += 1
     tail = ['-o', rejected, 'first.gy', 'bad.gy']
-    error = result([ref, 'build-many', *tail], work, False)
+    error = result([ref, 'dev', 'build-many', *tail], work, False)
     for n in ('1', '2', '4'):
-        assert result([cc, 'build-many', '--jobs', n, *tail], work, False) == error
+        assert result([cc, 'dev', 'build-many', '--jobs', n, *tail], work, False) == error
         assert not rejected.exists()
         count['diagnostics'] += 1
     for op, unit, opts, valid in (('check', 'contract.gy', ['--json'], True),
                                   ('proof', 'wrong.gy', ['-o', rejected], False)):
-        expect = result([ref, op, unit, *opts], work, valid)
-        assert result([cc, op, unit, *opts], work, valid) == expect
+        expect = result([ref, 'dev', op, unit, *opts], work, valid)
+        assert result([cc, 'dev', op, unit, *opts], work, valid) == expect
         assert not rejected.exists()
         count['diagnostics'] += 1
     return count

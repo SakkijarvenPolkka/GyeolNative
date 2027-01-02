@@ -47,6 +47,7 @@ def engine_at(p,base):
     except (OSError,ValueError):return False
 assert engine_at(tool,root)
 counts=collections.Counter()
+explicit_calls=collections.Counter()
 rcs=collections.Counter()
 records={}
 shell=[];subs=[]
@@ -56,6 +57,7 @@ wrong=0
 class ExplicitDevelopment(orig):
     def __init__(self,args,*a,**kw):
         self._dev_verb=None
+        self._dev_explicit=False
         self._dev_mapped=False
         if isinstance(args,(list,tuple)) and len(args)>1 and isinstance(args[0],(str,bytes,os.PathLike)):
             v=list(args)
@@ -96,14 +98,19 @@ class ExplicitDevelopment(orig):
             at=k+1+int(explicit)
             if len(args)>at and isinstance(args[at],(str,bytes)) and os.fsdecode(args[at]) in verbs and engine_at(args[k],kw.get('cwd')):
                 self._dev_verb=os.fsdecode(args[at])
-                if not explicit:args=[*args[:at],'dev',*args[at:]]
+                self._dev_explicit=explicit
+                if explicit:explicit_calls[self._dev_verb]+=1
+                else:args=[*args[:at],'dev',*args[at:]]
                 counts[self._dev_verb]+=1
         super().__init__(args,*a,**kw)
     def communicate(self,*a,**kw):
         out,err=super().communicate(*a,**kw)
         if not self._dev_verb or self._dev_mapped:return out,err
         self._dev_mapped=True
-        return transport(self._dev_verb, self.returncode, out, err)
+        # Validate and record both wire forms even for a migrated helper
+        # imported by a legacy caller. Only an injected dev needs a legacy reply.
+        projected=transport(self._dev_verb, self.returncode, out, err)
+        return (out,err) if self._dev_explicit else projected
 
 def transport(verb, status, out, err):
     global changed,seen,wrong
@@ -164,5 +171,6 @@ finally:
     obj=dict(host=host,suite=suite,runner=sh(adapter.read_bytes()),test=sh(script.read_bytes()),mode=mode,engine=engine,
              engines=sorted(known),devCalls=dict(counts),returnCodes=dict(rcs),observations=seen,projected=changed,
              invalidSuccess=wrong,pairs=records,shell=shell,subscripts=subs)
+    if explicit_calls:obj['explicitDevCalls']=dict(explicit_calls)
     with trace.open('xb')as f:f.write((json.dumps(obj,ensure_ascii=True,sort_keys=True)+'\n').encode())
     assert not wrong and (changed==0 if mode=='raw' else changed==seen)

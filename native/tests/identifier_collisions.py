@@ -12,7 +12,7 @@ def main(work):
     def cli(*args, error=None):
         nonlocal calls
         calls += 1
-        result = json.loads(invoke([cc, *args], work, int(bool(error))).stdout)
+        result = json.loads(invoke([cc, 'dev', *args], work, int(bool(error))).stdout)
         if error:
             assert not result['ok'] and result['code'] == error, (args, result)
         else:

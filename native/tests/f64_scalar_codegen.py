@@ -24,9 +24,9 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-f64-') as folder:
     app=work/'source.gy'
     def build(name,source):
         app.write_bytes(source.encode())
-        check(json.loads(invoke([cc,'check',app,'--json'],work).stdout)['ok'])
+        check(json.loads(invoke([cc,'dev','check',app,'--json'],work).stdout)['ok'])
         out=work/(name+suffix)
-        invoke([cc,'build',app,'-o',out],work)
+        invoke([cc,'dev','build',app,'-o',out],work)
         return out
 
     # Inputs are signed bit patterns. Include a product that would round
@@ -168,7 +168,7 @@ fn sqrt_f64(x:f64)->f64 {print(7);return x+3.0;}
     check(int(invoke([exe],work).stdout)==bits(280.0**2+0.5))
     app.write_bytes((prefix+'return f64_bits(x+1);}').encode())
     invalid=work/('invalid'+suffix)
-    error=json.loads(invoke([cc,'build',app,'-o',invalid],work,1).stdout)
+    error=json.loads(invoke([cc,'dev','build',app,'-o',invalid],work,1).stdout)
     check(error['code']=='S305' and not invalid.exists(),error)
 
 print(json.dumps(dict(host=host,passed=passed,scalarSamples=len(rows))))

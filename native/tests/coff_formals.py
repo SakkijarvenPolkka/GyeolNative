@@ -5,7 +5,7 @@ import json, sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coff import validate_coff
-from variants import cc, copy_compiler, invoke, root, suffix
+from variants import cc, copy_compiler, invoke, root, suffix, dev_success
 
 
 def instrument(tree):
@@ -56,12 +56,12 @@ def regression(work):
         for verb in ('check','object','header','proof'):
             out = work/(str(passed)+'.'+verb)
             args = ['check','--export',src,'--json'] if verb == 'check' else [verb,src,'-o',out]
-            p = invoke([compiler,*args,'--target','windows-x64'],work,int(bool(error)))
+            p = invoke([compiler,'dev',*args,'--target','windows-x64'],work,int(bool(error)))
             info = json.loads(p.stdout)
             if error:
                 assert info.get('code') == error and not out.exists(), (mode,body,info)
             else:
-                assert info == {'ok':True}, info
+                assert info == dev_success(), info
                 if verb != 'check':
                     files[verb] = out.read_bytes()
             passed += 1

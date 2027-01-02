@@ -61,7 +61,7 @@ def exercise(cc, target, folder, peer):
         nonlocal serial, checks
         serial += 1
         out = folder / (str(serial)+suffix)
-        args = [compiler, 'build']
+        args = [compiler, *(['dev'] if compiler == cc else []), 'build']
         if jobs:
             args += ['--jobs', str(jobs)]
         args += [unit, '-o', out, '--target', target]

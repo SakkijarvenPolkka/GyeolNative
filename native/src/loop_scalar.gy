@@ -289,8 +289,7 @@ fn preload_real(i:i64,q:IRInst)->i64 {
     } else {
         if q.op != IR_CONST { return 0; }
         // A literal consumed only in the preheader needs no permanent home.
-        let use:IRInfo = ir_info(i);
-        if use.uses == 1 && use.last > i && (loop_flags(use.last) & LOOP_PREHEADER) != 0 { return 0; }
+        if loop_preheader_only(i) { return 0; }
     }
     let r:i64 = alloc_pick(xmm_file(),scalar_xmm_mask(),LiveSpan(0,2*N_IR_INSTRUCTIONS,0,0));
     if r < 0 { return 0; }
@@ -310,7 +309,9 @@ fn real_literals(count:i64)->i64 {
         let q:IRInst = ir_node(i);
         if q.op == IR_CONST && q.ty == K_F64 && q.data != 0 && ir_place(i) == IR_IMMEDIATE {
             let use:IRInfo = ir_info(i);
-            if use.uses == 1 && use.last > i {
+            // Preheader operands have already been emitted. Only body
+            // users can still reference a literal placed here.
+            if use.uses == 1 && use.last > i && (loop_flags(use.last) & LOOP_PREHEADER) == 0 {
                 let next:IRInst = ir_node(use.last);
                 if next.ty == K_F64 && (f64_op(next.op) || ir_compare(next.op)) {
                     if after == 0 { after = x64_branch(-1); }

@@ -143,7 +143,7 @@ def main():
     with TemporaryDirectory(prefix='pair-',dir=root/'build') as folder:
         work=Path(folder)
         translator=work/('translate'+suffix)
-        invoke([cc,'build',root/'examples/frontend.gy','-o',translator],work)
+        invoke([cc,'dev','build',root/'examples/frontend.gy','-o',translator],work)
         for index,(name,direct,upper,tests) in enumerate(examples()):
             row={'id':name,'inputs':len(tests)}
             proof=None
@@ -156,7 +156,7 @@ def main():
                     entry=src.with_suffix('.gir')
                     invoke([translator,src.name,entry.name],work)
                 exe=work/(prefix+suffix)
-                invoke([cc,'build',entry,'-o',exe],work)
+                invoke([cc,'dev','build',entry,'-o',exe],work)
                 checks+=1
                 for values,want in tests:
                     run=invoke([exe,*map(str,values)],work)
@@ -167,7 +167,7 @@ def main():
                 row[mode]=stats
                 if '@spec' in code:
                     path=work/(prefix+'.json')
-                    invoke([cc,'proof',entry,'-o',path],work)
+                    invoke([cc,'dev','proof',entry,'-o',path],work)
                     symbol,=json.loads(path.read_bytes())['exports']
                     facts=(symbol['spec'],symbol['inputRanges'],symbol['hex'])
                     assert exe.read_bytes().count(bytes.fromhex(symbol['hex']))==1

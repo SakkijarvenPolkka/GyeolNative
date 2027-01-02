@@ -37,8 +37,8 @@ fn main(n:i64)->i64 {
     for i, padding in enumerate(('', closed)):
         src.write_text(effect+padding+tail, encoding='ascii')
         exe = work/('run'+str(i)+suffix)
-        assert json.loads(invoke([compiler,'check',src,'--json'],work).stdout)['ok']
-        assert json.loads(invoke([compiler,'build',src,'-o',exe],work).stdout)['ok']
+        assert json.loads(invoke([compiler,'dev','check',src,'--json'],work).stdout)['ok']
+        assert json.loads(invoke([compiler,'dev','build',src,'-o',exe],work).stdout)['ok']
         current = []
         for n, code in [(2,None),(0,b'R001 5:10'),(1,b'R001 6:8'),(4,b'R007 8:10')]:
             proc = invoke([exe,str(n)],work,2 if code else 0)
@@ -62,7 +62,7 @@ fn main(n:i64)->i64 {
     # workload and execute it to check that replay kept every argument.
     src.write_text(calls(10000), encoding='ascii')
     many = work/('many'+suffix)
-    invoke([compiler,'build',src,'-o',many], work)
+    invoke([compiler,'dev','build',src,'-o',many], work)
     assert invoke([many,'42'],work).stdout == (b'42'+newline)*10001
     checks += 1
 
@@ -70,7 +70,7 @@ fn main(n:i64)->i64 {
     oversized = (128 << 10)//5+1
     src.write_text(calls(oversized), encoding='ascii')
     large = work/('large'+suffix)
-    invoke([compiler,'build',src,'-o',large], work)
+    invoke([compiler,'dev','build',src,'-o',large], work)
     assert invoke([large,'42'],work).stdout == (b'42'+newline)*(oversized+1)
     checks += 1
     for case, (body, issue) in enumerate([('_=42+false;', 'S305'), ('_=missing;', 'S303')]):
@@ -79,7 +79,7 @@ fn main(n:i64)->i64 {
                        encoding='ascii')
         path = work/(f'invalid{case}'+suffix)
         for verb, args in [('check',['--json']),('build',['-o',path])]:
-            bad = invoke([compiler,verb,src,*args],work,1)
+            bad = invoke([compiler,'dev',verb,src,*args],work,1)
             reply = json.loads(bad.stdout)
             assert not reply['ok'] and reply['code'] == issue and not path.exists(), reply
             checks += 1

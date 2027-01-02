@@ -73,8 +73,8 @@ with TemporaryDirectory(prefix='endian-views-',dir=root/'build') as folder:
     work=Path(folder)
     units=[root/'tests/endian_views.gy',root/'stdlib/endian.gy']
     exe=work/('views'+suffix)
-    invoke([cc,'check-many',*units,'--json'],work)
-    invoke([cc,'build-many','-o',exe,*units],work)
+    invoke([cc,'dev','check-many',*units,'--json'],work)
+    invoke([cc,'dev','build-many','-o',exe,*units],work)
     counts={}
     for group,view,offset,width,value in cases():
         args=list(map(str,(len(view),offset,width,value)))
@@ -106,7 +106,7 @@ with TemporaryDirectory(prefix='endian-views-',dir=root/'build') as folder:
         types=('bool','i64') if arg==4 else ('i64','bool')
         for command in (['check-many',units[1],bad,'--json'],
                         ['build-many','--jobs','2','-o',dest,units[1],bad]):
-            error=json.loads(invoke([cc,*command],work,1).stdout)
+            error=json.loads(invoke([cc,'dev',*command],work,1).stdout)
             assert error['code']=='S305' and not dest.exists(),error
             assert error['fileIndex']==2 and error['span']==span,error
             assert error['symbol']==name and error['argIndex']==arg,error

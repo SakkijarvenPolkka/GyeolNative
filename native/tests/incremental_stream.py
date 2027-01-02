@@ -58,7 +58,7 @@ def run_build(compiler, folder, cache=True, limit=None):
     def restrict():
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
-    cmd = [compiler, 'build', 'unit.gy', '-o', 'out']
+    cmd = [compiler, 'dev', 'build', 'unit.gy', '-o', 'out']
     if cache:
         cmd += ['--incremental', 'state.gic']
     p = subprocess.run(cmd, cwd=folder, input=b'', env={'PATH': ''}, capture_output=True,

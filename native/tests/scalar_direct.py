@@ -141,7 +141,7 @@ def reject(suite):
         (single.replace('return a;', 'return f32_bits(a);'), 'S305'),
     ]:
         unit.write_text(bad, encoding='ascii')
-        error = suite.cmd([cc, 'check', '--export', unit, '--json'], 1)
+        error = suite.cmd([cc, 'dev', 'check', '--export', unit, '--json'], 1)
         assert error['code'] == reason, error
         suite.counts['refused'] += 1
 

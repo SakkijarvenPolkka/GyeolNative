@@ -305,14 +305,14 @@ def programs(compiler, work, source, name):
     helpers.write_bytes(code[:split])
     entry.write_bytes(code[split:])
     for args in (['check', source], ['check-many', helpers, entry]):
-        check = json.loads(invoke([compiler, *args, '--json'], work).stdout)
+        check = json.loads(invoke([compiler, 'dev', *args, '--json'], work).stdout)
         if not check.get('ok'):
             raise AssertionError(check)
-    invoke([compiler, 'build', source, '-o', single], work)
-    invoke([compiler, 'build-many', '-o', merged, helpers, entry], work)
+    invoke([compiler, 'dev', 'build', source, '-o', single], work)
+    invoke([compiler, 'dev', 'build-many', '-o', merged, helpers, entry], work)
     commands = {'build': [single], 'build-many': [merged]}
     if win:  # Direct run is a Windows host command in Preview 36.
-        commands['run'] = [compiler, 'run', source]
+        commands['run'] = [compiler, 'dev', 'run', source]
     return commands
 
 

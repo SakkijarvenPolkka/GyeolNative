@@ -18,7 +18,7 @@ SCORE = b"""@spec { range0:0 63 result:add(x0,1) }
 fn score(x:i64)->i64 { return x+1; }
 fn main()->i64 { return score(6); }
 """
-GUIDE = """# Gyeol 0.2.0 RC3 verification tools
+GUIDE = """# Gyeol @VERSION@ verification tools
 
 Unpack the archive and run these commands from its top directory. On
 Windows use .\\win64\\gyeol-verify.exe or .\\win64\\gyeol-recheck.exe in
@@ -43,7 +43,7 @@ recheck_scalar.gy. Supply -o and the desired --target for each output.
 See native/docs/scalar-proof-targets.md, native/docs/leaf-resources.md
 and native/docs/scalar-io.md in the source distribution.
 """
-KO = """# 결 0.2.0 RC3 독립 검증기
+KO = """# 결 @VERSION@ 독립 검증기
 
 압축을 풀고 최상위 폴더에서 다음 명령을 실행하세요. Windows PowerShell에서는
 아래 두 명령으로 각각 기계어 증명과 정수 입력·출력 표를 검사할 수 있습니다.
@@ -67,8 +67,8 @@ Linux에서는 아래 명령을 사용하세요.
 
 독립 검증기는 지원하는 스칼라 산술과 특정 자원 선언만 검사합니다. 일반적인 메모리
 조회, 임의 재귀나 전체 프로그램의 동작까지 보증하지 않습니다. 지원하지 않는 형식,
-예산 초과, 증명 실패는 모두 미검증으로 취급하세요. 프로젝트를 인증하려면 플랫폼과
-도구 ZIP, 검토자가 별도로 승인한 정책이 필요합니다. native/docs/rc3.md를 참조하세요.
+예산 초과, 증명 실패는 모두 미검증으로 취급하세요. 프로젝트를 인증하려면 호스트용 오프라인 ZIP과
+검토자가 별도로 승인한 정책이 필요합니다. native/docs/closed-project.md를 참조하세요.
 """
 
 
@@ -91,10 +91,12 @@ def run(cwd, *args, reject=False):
 
 def make(native, dest):
     cc = native / 'build' / ('gyeol.exe' if HOST == 'win64' else 'gyeol-linux-x64')
-    name = 'Gyeol-0.2.0-rc.3-verifiers'
-    if subprocess.check_output([cc, '--version'], cwd=native).decode().strip() != '0.2.0-rc.3':
-        raise ValueError('expected an RC3 issuer')
-    files = {'README.md': GUIDE.encode(), 'README.ko.md': KO.encode(), 'LICENSE': (native/'LICENSE').read_bytes(),
+    version = json.loads((native/'docs/language.json').read_bytes())['version']
+    name = 'Gyeol-' + version + '-verifiers'
+    if subprocess.check_output([cc, '--version'], cwd=native).decode().strip() != version:
+        raise ValueError('issuer differs from the release catalog')
+    files = {'README.md': GUIDE.replace('@VERSION@', version).encode(),
+             'README.ko.md': KO.replace('@VERSION@', version).encode(), 'LICENSE': (native/'LICENSE').read_bytes(),
              'samples/score.gy': SCORE, 'samples/gap.json': (native/'examples/scalar_io.json').read_bytes()}
     rows = [[a, b, abs(a-b)] for b in range(-5, 6) for a in range(-7, 8)]
     files['samples/gap.jsonl'] = ''.join(json.dumps(row, separators=(',', ':'))+'\n' for row in rows).encode()

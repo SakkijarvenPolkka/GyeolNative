@@ -140,12 +140,12 @@ def edits():
                                          (header.replace('length:u32', 'length:u16'), 42),
                                          (header, 0xf123002a))):
         types.write_text(decl, encoding='utf8')
-        invoke([cc, 'check-many', entry, types, '--json'], work)
+        invoke([cc, 'dev', 'check-many', entry, types, '--json'], work)
         clean, cached = [work/(f'{key}{i}'+suffix) for key in ('serial', 'cached')]
-        invoke([cc, 'build-many', '-o', clean, entry, types], work)
+        invoke([cc, 'dev', 'build-many', '-o', clean, entry, types], work)
         for jobs, state in (('2', 'written'), ('1', 'hit')):
             out = cached if jobs == '2' else work/(f'hit{i}'+suffix)
-            report = invoke([cc, 'build-many', '--jobs', jobs, '-o', out, entry, types,
+            report = invoke([cc, 'dev', 'build-many', '--jobs', jobs, '-o', out, entry, types,
                              '--incremental', work/'edit.gic'], work)
             check(json.loads(report.stdout)['incremental']['cache'] == state, report.stdout)
             check(out.read_bytes() == clean.read_bytes(), (decl, i, jobs))
@@ -159,7 +159,7 @@ fn main()->i64 {let d=bytes(16);d[4]=38;return payload(layout(Header,d).length);
 """
     for target in ('linux-x64', 'windows-x64'):
         build(src, 'check', target=target)
-        invoke([cc, 'check', '--export', work/'unit.gy', '--json', '--target', target], work)
+        invoke([cc, 'dev', 'check', '--export', work/'unit.gy', '--json', '--target', target], work)
         app = build(src, target=target)
         obj = build(src, 'object', target=target)
         declarations = build(src, 'header', target=target)

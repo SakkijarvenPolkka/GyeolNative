@@ -131,7 +131,7 @@ def paged_formals(suite):
             suite.counts['alteredObjectsRejected'] += 1
     dup = suite.work/'duplicate.gy'
     dup.write_text(source.replace(f'a{n-1}:i64', 'a0:i64'), encoding='ascii')
-    result = suite.cmd([cc, 'check', dup, '--json', '--export'], 1)
+    result = suite.cmd([cc, 'dev', 'check', dup, '--json', '--export'], 1)
     assert result['code'] == 'S302'
 
 

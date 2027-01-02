@@ -24,7 +24,7 @@ sys.path.insert(0, str(HERE))
 from fp_loop_audit import executable_ranges, graph, natural_loops
 from meta_numeric import fixture_rows
 from nmh_loop_shapes import classify
-from variants import cc, root
+from variants import cc, root, dev_command
 
 WIN = sys.platform == 'win32'
 HOST = 'windows-x64' if WIN else 'linux-x64'
@@ -371,7 +371,7 @@ def grade(compiler, work, model, seed, length, report):
              code={},loss=[],unsupported=[],wrong=[],unscored=[],fallback=Counter())
     report['modules'].append(m)
     for cmd in (['check',src,'--json'],['build',src,'-o',exe],['inspect',src,'--symbols']):
-        rc,out,err = call([compiler,*cmd],work,report)
+        rc,out,err = call(dev_command(compiler,*cmd),work,report)
         if rc or err or (cmd[0]=='check' and not json.loads(out)['ok']):
             target='unsupported' if cmd[0]=='check' and rc==1 else 'unscored'
             m[target].append([cmd[0],rc,(err or out)[:700].decode('utf8','replace')])
@@ -489,7 +489,7 @@ fn main(lo:i64,hi:i64,d:i64)->unit {{
              wrong=[],unsupported=[],unscored=[],loss=[],trials=[])
     report['modules'].append(m)
     for cmd in (['check',src,'--json'],['build',src,'-o',exe]):
-        rc,out,err=call([compiler,*cmd],work,report)
+        rc,out,err=call(dev_command(compiler,*cmd),work,report)
         if rc or err or (cmd[0]=='check' and not json.loads(out)['ok']):
             m['unsupported' if cmd[0]=='check' and rc==1 else 'unscored'].append(
                 [cmd[0],rc,(err or out)[:500].decode('utf8','replace')])

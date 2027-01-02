@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from os_layout import Layout
 from os_layout_probe import compare, widths
 from struct_layout import decl
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_success
 
 # Same names in two different orders. Sparse leaves an explicit gap, a
 # displacement past 127, implicit alignment padding and final tail bytes.
@@ -144,12 +144,12 @@ def compile_many(work, compiler, label, name, main, reject=False):
     assert not exe.exists()
     errors = []
     for args in (['check-many', entry, types, '--json'], ['build-many', '-o', exe, entry, types]):
-        result = json.loads(invoke([compiler, *args], work, int(reject)).stdout)
+        result = json.loads(invoke([compiler, 'dev', *args], work, int(reject)).stdout)
         if reject:
             assert result['ok'] is False and result['code'] and not exe.exists(), (label, result)
             errors.append(result['code'])
         else:
-            assert result == {'ok': True}, (label, result)
+            assert result == dev_success(), (label, result)
     if reject:
         assert errors[0] == errors[1], (label, errors)
         return errors[0]

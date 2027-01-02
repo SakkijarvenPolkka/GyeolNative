@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from boot import CALCULATE, expected, word
 from freestanding import efi, examples, targets
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_success
 
 
 def entry(body):
@@ -52,7 +52,7 @@ floating = {
 }
 
 
-def compile_for(compiler, work, label, target, units, error=None):
+def compile_for(compiler, work, label, target, units, error=None, *, historical=False):
     files = []
     for i, unit in enumerate(units):
         if isinstance(unit, Path):
@@ -68,10 +68,10 @@ def compile_for(compiler, work, label, target, units, error=None):
     build = ['build-many', '-o', out, *files] if many else ['build', *files, '-o', out]
     diagnostics = []
     for command in (check, build):
-        args = [compiler, *command, '--target', target]
+        args = [compiler, *([] if historical else ['dev']), *command, '--target', target]
         info = json.loads(invoke(args, work, int(bool(error))).stdout)
         if not error:
-            assert info == {'ok': True}, (args, info)
+            assert info == ({'ok': True} if historical else dev_success()), (args, info)
             continue
         assert info['ok'] is False and info['code'] == error and not out.exists(), (args, info)
         assert info.get('message') and info.get('hint'), info
@@ -195,7 +195,7 @@ def run(work, compiler, reference, emulate):
                 code = image
             info = row['images'][label] = dict(sha256=sha256(image).hexdigest(), executed=0)
             if reference:
-                old = compile_for(reference, work, 'ref-'+label, target, units).read_bytes()
+                old = compile_for(reference, work, 'ref-'+label, target, units, historical=True).read_bytes()
                 info.update(reference=sha256(old).hexdigest(), identical=old == image)
             if emulate:
                 for a, b, data, want in inputs(oracle):

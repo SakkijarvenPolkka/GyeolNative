@@ -66,7 +66,7 @@ def gir_calls():
     for target in ('windows-x64','linux-x64'):
         entry.write_bytes(source.encode())
         path=work/('caller-'+target+suffix)
-        info=invoke([cc,'build-many','-o',path,entry,kernel_file,'--target',target],work)
+        info=invoke([cc,'dev','build-many','-o',path,entry,kernel_file,'--target',target],work)
         data=path.read_bytes()
         check(data.count(body)==1,(target,info))
         pos=data.index(body)
@@ -78,16 +78,16 @@ def gir_calls():
     for a,b,error in [('pcm_double','none_here','S349'),('2 3 1','2 2 1','S345'),
                       ('2 3 1','2 1 3','S345'),('2 3 1','1 3','S345'),('2 3 1','2 3 7','S344')]:
         entry.write_bytes(source.replace(a,b).encode())
-        info=json.loads(invoke([cc,'check-many',entry,kernel_file],work,1).stdout)
+        info=json.loads(invoke([cc,'dev','check-many',entry,kernel_file],work,1).stdout)
         check(info['code']==error and info['fileIndex']==1 and info['origin']==dict(file=7,start=44,end=52),info)
     entry.write_bytes(source.encode())
     kernel_file.write_bytes(pcm_source.replace('add_sat(','add_wrap(').encode())
-    info=json.loads(invoke([cc,'check-many',entry,kernel_file],work,1).stdout)
+    info=json.loads(invoke([cc,'dev','check-many',entry,kernel_file],work,1).stdout)
     check(info['code']=='S324' and info['fileIndex']==2 and info['contractFailure']['sample']==16384,info)
     kernel_file.write_bytes(pcm_source.encode())
     entry.write_bytes(source.replace('at 7','free ptr 3\nat 7').encode())
     path=work/('stale'+suffix)
-    invoke([cc,'build-many','-o',path,entry,kernel_file],work)
+    invoke([cc,'dev','build-many','-o',path,entry,kernel_file],work)
     check(invoke([path,'18'],work,2).stderr.startswith(b'R007 1007:44:52 '),'stale handle')
 
 def pipeline():
@@ -158,7 +158,7 @@ def pipeline():
     check(compile_one(base,'object')==compile_one(example[:before],'object'),'selection')
     a=work/'library.gy'; b=work/'caller.gy'; a.write_bytes(example[:before].encode()); b.write_bytes(example[before:].encode())
     o=work/('linked'+suffix)
-    invoke([cc,'build-many','-o',o,a,b],work)
+    invoke([cc,'dev','build-many','-o',o,a,b],work)
     check(invoke([o],work).stdout.strip()==b'181','two units')
 
 def gir_scalars():
@@ -170,7 +170,7 @@ def gir_scalars():
     body=bytes.fromhex(compile_one(gy.read_text('ascii'),'proof')['exports'][0]['hex'])
     for system in ('windows-x64','linux-x64'):
         dest=work/('scalar-'+system+suffix)
-        invoke([cc,'build-many','-o',dest,entry,gy,'--target',system],work)
+        invoke([cc,'dev','build-many','-o',dest,entry,gy,'--target',system],work)
         check(dest.read_bytes().count(body)==1,system)
         if system==host:
             for x in range(32):
@@ -179,7 +179,7 @@ def gir_scalars():
                 check(invoke([dest,str(x)],work,2).stderr.startswith(b'R008 1023:8:19 '),x)
     for a,b in [('affine 3 1 2 3','affine 2 1 2'),('imm i64 2','imm u8 2')]:
         entry.write_bytes(source.replace(a,b).encode())
-        info=json.loads(invoke([cc,'check-many',entry,gy],work,1).stdout)
+        info=json.loads(invoke([cc,'dev','check-many',entry,gy],work,1).stdout)
         check(info['code']=='S345' and info['origin']==dict(file=23,start=8,end=19),info)
     # Keep the same one-input GIR entry, load signed arguments from two live
     # temporaries, and reuse the original value on the far side of both calls.
@@ -187,7 +187,7 @@ def gir_scalars():
     entry.write_text(source.replace('add i64 5 4 1\nret i64 5',
         'imm i64 5 -17\ncall i64 6 signed_offset 2 4 5\nadd i64 7 6 1\nret i64 7'),encoding='ascii')
     dest=work/('composed'+suffix)
-    invoke([cc,'build-many','-o',dest,entry,gy],work)
+    invoke([cc,'dev','build-many','-o',dest,entry,gy],work)
     for x in (0,3,17,31):
         check(int(invoke([dest,str(x)],work).stdout)==x*4-12,x)
 

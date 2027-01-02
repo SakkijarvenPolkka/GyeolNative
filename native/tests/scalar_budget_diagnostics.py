@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root
+from variants import cc, host, invoke, root, dev_command
 
 OUTPUTS = ('proof', 'build', 'object', 'header')
 MODES = ('check', 'export', 'inspect', 'fix', *OUTPUTS)
@@ -48,7 +48,7 @@ class Suite:
             args = ['check', *(['--export'] if mode == 'export' else []), unit, '--json']
             if mode == 'fix':
                 args.append('--fix-suggestions')
-        result = invoke([self.compiler, *args, '--target', target], self.work, int(bool(error)))
+        result = invoke(dev_command(self.compiler, *args, '--target', target), self.work, int(bool(error)))
         reply = json.loads(result.stdout, object_pairs_hook=unique)
         assert unit.read_bytes() == source
         assert out.exists() == (not error and mode in OUTPUTS), (mode, reply)

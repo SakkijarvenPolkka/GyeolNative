@@ -16,13 +16,13 @@ with TemporaryDirectory(dir=root/'build',prefix='bits-') as folder:
     def put(text): path.write_bytes(text.encode())
     put('fn main(x:i64,y:i64)->unit{print(x&y);print(x|y);print(x^y);print(x<<y);print(x>>y);print(x>>>y);print(~x);}')
     exe=work/('bits'+suffix)
-    invoke([cc,'build',path,'-o',exe],work)
+    invoke([cc,'dev','build',path,'-o',exe],work)
     info=json.loads(invoke([cc,'inspect',path,'--symbols'],work).stdout)['functions'][0]['machine']['body']
     raw=exe.read_bytes()[info['start']:info['end']]
     encodings=['4c21d0','4c09d0','4c31d0','4c89d148d3e0','4c89d148d3f8','4c89d148d3e8','48f7d0']
     for op in encodings: assert bytes.fromhex(op) in raw,op
     other=work/('other.elf' if win else 'other.exe')
-    invoke([cc,'build',path,'-o',other,'--target','linux-x64' if win else 'windows-x64'],work)
+    invoke([cc,'dev','build',path,'-o',other,'--target','linux-x64' if win else 'windows-x64'],work)
     assert all(bytes.fromhex(op) in other.read_bytes() for op in encodings)
     values=[-(1<<63),-199,-1,0,1,(1<<63)-1]
     pairs=[(a,b) for a in values for b in (-65,-1,0,1,7,31,32,63,64,65,(1<<63)-1,-(1<<63))]
@@ -45,7 +45,7 @@ with TemporaryDirectory(dir=root/'build',prefix='bits-') as folder:
     print(a); print(b); print(c); print(d);
 }""")
     dst=work/('mask'+suffix)
-    invoke([cc,'build',path,'-o',dst],work)
+    invoke([cc,'dev','build',path,'-o',dst],work)
     machine=json.loads(invoke([cc,'inspect',path,'--symbols'],work).stdout)['functions'][0]['machine']
     assert machine['ir']['scheduledLoops']==1,machine
     span=machine['body']
@@ -67,12 +67,12 @@ with TemporaryDirectory(dir=root/'build',prefix='bits-') as folder:
         assert body['ir']['scheduledLoops']==1
         region = body['body']
         candidate = work/(f'order{j}'+suffix)
-        invoke([cc,'build',path,'-o',candidate],work)
+        invoke([cc,'dev','build',path,'-o',candidate],work)
         data = candidate.read_bytes()[region['start']:region['end']]
         assert low.to_bytes(8,'little') not in data
         bodies.append(data)
         cross = work/f'cross{j}.bin'
-        invoke([cc,'build',path,'-o',cross,'--target','linux-x64' if win else 'windows-x64'],work)
+        invoke([cc,'dev','build',path,'-o',cross,'--target','linux-x64' if win else 'windows-x64'],work)
         assert data in cross.read_bytes()
         for n in (0,1,2,31):
             for x in [-(1<<63),-1,low-1,(1<<63)-1]:
@@ -99,26 +99,26 @@ with TemporaryDirectory(dir=root/'build',prefix='bits-') as folder:
     for i,(src,want) in enumerate(programs):
         put(src)
         dst=work/(str(i)+suffix)
-        invoke([cc,'build',path,'-o',dst],work)
+        invoke([cc,'dev','build',path,'-o',dst],work)
         assert int(invoke([dst],work).stdout)==want,(src,want)
         count+=1
     put('fn left()->i64{print(1);return 42;} fn right()->i64{print(2);return 1;} fn main()->i64 { return left() >> right(); }')
     dst=work/('eval'+suffix)
-    invoke([cc,'build',path,'-o',dst],work)
+    invoke([cc,'dev','build',path,'-o',dst],work)
     assert invoke([dst],work).stdout.splitlines()==[b'1',b'2',b'21']
     count+=1
     for expr,bad in [('true & 1','true'),('false << 2','false'),('~true','true'),
                      ('1 | false','false'),('1 ^ "x"','"x"'),('2 >> true','true'),('1 >>> false','false')]:
         src='fn main()->i64{return '+expr+';}'
         put(src)
-        d=json.loads(invoke([cc,'check',path,'--json'],work,1).stdout)
+        d=json.loads(invoke([cc,'dev','check',path,'--json'],work,1).stdout)
         assert d['code']=='S305' and d['expected']=='i64',d
         assert src[d['span']['start']:d['span']['end']]==bad,d
         count+=1
     for expr in ('alpa+1','alpa & 7','alpa<<2','alpa>>>2','~alpa','(1+alpa)<<3','alpa*4==0'):
         src='fn main()->i64{let alpha=10;let alp=false;return '+expr+';}'
         put(src)
-        d=json.loads(invoke([cc,'check',path,'--json','--fix-suggestions'],work,1).stdout)['diagnostics'][0]
+        d=json.loads(invoke([cc,'dev','check',path,'--json','--fix-suggestions'],work,1).stdout)['diagnostics'][0]
         assert d['code']=='S303' and d['expected']=='i64' and d['ambiguous'] and not d['auto_fix'],d
         assert [(c['name'],c['compatible']) for c in d['suggestions']]==[('alpha',True),('alp',False)],d
         count+=1

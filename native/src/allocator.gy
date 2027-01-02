@@ -256,9 +256,8 @@ fn choose_bindings(slots:i64)->i64 {
     return 0;
 }
 
-// A conversion may move only when the actual input survives the loop.
-// weight_bindings marks the induction variable and all written/rebound
-// slots before this scan. A negation is nontrapping and preserves bits.
+// Binding stability is a whole-loop fact. It excludes the induction
+// variable, every written home and values introduced by the body.
 fn loop_stable_source(id:i64,active:i64)->bool {
     if id <= 0 { return false; }
     let q:IRInst = ir_node(id);
@@ -266,31 +265,45 @@ fn loop_stable_source(id:i64,active:i64)->bool {
            get(alloc_slot(q.data)+LOOP_WRITTEN) == 0);
 }
 
-fn loop_invariant(id:i64,active:i64,end:i64,straight:bool)->bool {
+// Replay orders definitions before uses. Only leaves and definitions
+// already assigned to the preheader are available there.
+fn loop_ready_operand(id:i64,active:i64)->bool {
+    if id <= 0 { return false; }
+    return (loop_flags(id) & LOOP_PREHEADER) != 0 || loop_stable_source(id,active);
+}
+
+fn loop_invariant(id:i64,active:i64,straight:bool)->bool {
     let ins:IRInst = ir_node(id);
-    // Move the conversion, not host-rounded bits. Both source widths
-    // retain the exact same scalar instruction as the checked path.
-    if ins.op == IR_TO_F32 || ins.op == IR_FROM32 {
+    if real_step(ins.op,ins.ty) {
+        // Keep the original instructions and rounding order. Runtime
+        // inputs require the guarded, unconditional body. Exclude loads,
+        // division, roots and truncation regardless of operand stability.
+        if !real_constructor(ins.op) && ins.op != IR_NEG && ins.op != IR_ADD &&
+           ins.op != IR_SUB && ins.op != IR_MUL { return false; }
         if ins.left <= 0 { return false; }
         let arg:IRInst = ir_node(ins.left);
         if ins.op == IR_TO_F32 && arg.op == IR_CONST { return true; }
         if !straight { return false; }
-        if loop_stable_source(ins.left,active) { return true; }
-        return arg.op == IR_NEG && (loop_flags(ins.left) & LOOP_PREHEADER) != 0 &&
-               loop_stable_source(arg.left,active);
+    } else {
+        if ins.ty != IR_I64 { return false; }
+        if ins.op == IR_CONST || ins.op == IR_READ { return loop_stable_source(id,active); }
+        if !ir_arithmetic(ins.op) { return false; }
+        if ins.op == IR_DIV || ins.op == IR_REM {
+            // A checked divmod pair must remain at its original site.
+            if ins.data != 0 || ins.right <= 0 { return false; }
+            let divisor:IRInst = ir_node(ins.right);
+            if divisor.op != IR_CONST || divisor.data == 0 { return false; }
+        }
     }
-    if ins.op == IR_NEG && ins.ty == K_F64 && straight {
-        let use:IRInfo = ir_info(id);
-        return use.uses == 1 && use.last > id && use.last <= end &&
-               ir_node(use.last).op == IR_TO_F32 && loop_stable_source(ins.left,active);
-    }
-    if ins.ty != IR_I64 { return false; }
-    if ins.op == IR_CONST { return true; }
-    if ins.op == IR_READ { return get(alloc_slot(ins.data)+LOOP_WRITTEN) == 0; }
-    if !ir_arithmetic(ins.op) || ins.left == 0 { return false; }
-    if (ins.op == IR_DIV || ins.op == IR_REM) && ins.data != 0 { return false; }
-    if (loop_flags(ins.left) & LOOP_INVARIANT) == 0 { return false; }
-    return ins.right == 0 || (loop_flags(ins.right) & LOOP_INVARIANT) != 0;
+    return loop_ready_operand(ins.left,active) &&
+           (ins.right == 0 || loop_ready_operand(ins.right,active));
+}
+
+// A private preheader operand expires before the body. Its location
+// may already hold a different result by the time packing starts.
+fn loop_preheader_only(id:i64)->bool {
+    let use:IRInfo = ir_info(id);
+    return use.uses == 1 && use.last > id && (loop_flags(use.last) & LOOP_PREHEADER) != 0;
 }
 
 // Birth-index buckets retain a linear walk even when LICM reorders values.
@@ -484,9 +497,9 @@ fn allocate_loop(header:LoopHeader)->bool {
         if loop_slot_type(q.ty) {
             if q.op == IR_CONST { _ = ir_assign(i,IR_IMMEDIATE); }
             if q.op == IR_READ || q.op == IR_STORE || q.op == IR_BIND { _ = ir_assign(i,slot_place(q.data)); }
-            if hoist_policy() && loop_invariant(i,header.active,end,straight) {
+            if hoist_policy() && loop_invariant(i,header.active,straight) {
                 _ = put(flags,LOOP_INVARIANT);
-                if ir_arithmetic(q.op) || q.op == IR_TO_F32 || q.op == IR_FROM32 {
+                if ir_arithmetic(q.op) || real_constructor(q.op) {
                     _ = put(flags,LOOP_INVARIANT | LOOP_PREHEADER);
                     _ = put(C_IR_LIFTED,get(C_IR_LIFTED)+1);
                 }
@@ -506,7 +519,7 @@ fn allocate_loop(header:LoopHeader)->bool {
             if (loop_flags(i) & LOOP_PREHEADER) != 0 {
                 birth = i;
                 death = 2*end+1;
-                if use.uses == 1 && use.last > i && (loop_flags(use.last) & LOOP_PREHEADER) != 0 { death = use.last; }
+                if loop_preheader_only(i) { death = use.last; }
             } else {
                 if use.uses == 1 && use.last == i+1 && i < end {
                     let consumer:IRInst = ir_node(i+1);

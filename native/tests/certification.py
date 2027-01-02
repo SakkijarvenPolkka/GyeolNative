@@ -20,13 +20,20 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'bootstrap'))
-from certify import HOST, PLATFORMS, digest, issue
+from certify import HOST, PLATFORMS, compile_native, digest, issue
 
 COMPILER, VERIFIER, BROKER, _ = PLATFORMS[HOST]
 SUFFIX = '.exe' if os.name == 'nt' else ''
 BILL = ROOT / 'examples/certified-bill'
 EXPECTED_POLICY = 'cb15d7906581421d99e7d29471679c789c05b869b88f09bbb309cd5f63c0037b'
 FAMILIES = ['original', 'alpha', 'result-binding', 'holdout-commutation-identity', 'holdout-input-aliases']
+
+
+def project_refusal(reply, phase=None):
+    assert reply['ok'] is False and reply['certified'] is False, reply
+    assert reply['scope'] == 'closed-scalar-v1' and reply['reason'], reply
+    if phase:
+        assert reply['phase'] == phase and reply['message'], reply
 
 
 def dump(path, data):
@@ -50,6 +57,30 @@ def invoke(cwd, *cmd):
     begin = time.perf_counter_ns()
     p = subprocess.run(list(map(str, cmd)), input=b'', capture_output=True, cwd=cwd, timeout=180)
     return p, time.perf_counter_ns() - begin
+
+
+def refusal_fixture(tools, info, before, box, rejection):
+    # Model an already admitted hash without creating an installation
+    # record or adding an unchecked issuance option to the product.
+    assert rejection['reason'] == 'policy_rejected'
+    assert rejection['cause']['reason'] in ('dependency_ambiguous', 'budget_unacceptable')
+    cc, verifier = tools/COMPILER, tools/VERIFIER
+    box.mkdir()
+    for name in (COMPILER, VERIFIER):
+        shutil.copy2(tools / name, box / name)
+        assert digest(box / name) == info['sha256'][name]
+    params = dict(approved_policy=before, compiler_hash=digest(cc),
+                  verifier_hash=digest(verifier), challenge=info['challenge'])
+    decl = [f'fn {k}()->str {{ return "{v}"; }}' for k, v in params.items()]
+    decl.extend(f'fn {key}_size()->i64 {{ return {tool.stat().st_size}; }}'
+                for key, tool in [('compiler', cc), ('verifier', verifier)])
+    authority = box / 'authority.gy'
+    authority.write_bytes(('\n'.join(decl)+'\n').encode())
+    cert = ROOT / 'cert'
+    compile_native(cc, HOST, box / BROKER,
+                   [cert / 'driver.gy', cert / 'paths.gy', authority, cert / 'sha256.gy', cert / PLATFORMS[HOST][3]])
+    assert not (box / 'installation.json').exists()
+    return box / COMPILER
 
 
 class Qualification:
@@ -89,6 +120,13 @@ class Qualification:
             accepted = [reject] if isinstance(reject, str) else reject
             assert proc.returncode in (1, 2) and result['ok'] is False and reason in accepted, detail
             assert result.get('certified', False) is False, detail
+            # The host can refuse a missing broker before entering any project scope.
+            if args[0] != 'dev' and result.get('reason') != 'certifier_unavailable':
+                project_refusal(result)
+                assert len(proc.stdout.splitlines()) == 1, detail
+                phase = {'policy_rejected': 'plan', 'verification_rejected': 'audit'}.get(result['reason'])
+                if phase:
+                    project_refusal(cause, phase)
             if args[0] in ('build', 'header', 'proof', 'object', 'build-many') and '-o' in args and reason != 'output_exists':
                 name = args[args.index('-o') + 1]
                 assert not (here / name).exists() and not (here / (name + '.gyeol.json')).exists(), detail
@@ -97,6 +135,7 @@ class Qualification:
             if args[0] == 'dev':
                 assert result['certified'] is False and result['mode'] == 'development', detail
             else:
+                assert len(proc.stdout.splitlines()) == 1, detail
                 assert result['certified'] is True and result['scope'] == 'closed-scalar-v1', detail
                 if '-o' in args:
                     name = args[args.index('-o') + 1]
@@ -146,7 +185,9 @@ class Qualification:
             assert (self.app / (out + '.gyeol.json')).read_bytes() == receipt.read_bytes()
         proof, _ = invoke(self.app, self.verifier, 'claims.json', '--object', 'code.obj')
         assert not proof.returncode and json.loads(proof.stdout)['objectCompared'], (proof.stdout, proof.stderr)
-        self.note('standalone-proof', result=json.loads(proof.stdout))
+        standalone = json.loads(proof.stdout)
+        assert standalone['scope'] == 'scalar-arithmetic' and 'certified' not in standalone
+        self.note('standalone-proof', result=standalone)
         rows = []
         for units in range(51):
             for rebate in range(8):
@@ -348,6 +389,7 @@ class Qualification:
                 r, elapsed = invoke(directory, *cmd)
                 assert r.returncode in [1, 2] and not cert.exists() and not r.stderr, (key, r)
                 reason = json.loads(r.stdout)
+                project_refusal(reason, 'audit')
                 assert reason['ok'] is False and reason['reason'] == wanted, (key, reason)
                 self.note('fault-' + target + '-' + key, exit=r.returncode, ns=elapsed, decision=reason)
             finally:
@@ -385,6 +427,19 @@ class Qualification:
                          ('leaf', raw['replay']['linked'][-1]['start'])]:
             pair = flip(file('u0.bin'), p)
             fault('both-images-' + label, {'u0.bin': pair, 'r0.bin': pair}, 'image_mismatch')
+        # Independent checks of entry stack allocation, argument
+        # transfer, deallocation and register restoration. Change the
+        # candidate and the reference together, retaining all evidence.
+        stop = raw['entry']['mainBodyEnd']
+        body = raw['entry']['mainBodyStart']
+        spill = file('u0.bin').rindex(b'\x48\x81\xec', 0, body)
+        # One SUB rsp,imm32 and four register moves in the word ABI.
+        assert spill + 7 + 4*3 == body
+        assert file('u0.bin')[stop:stop+3] == b'\x48\x81\xc4'
+        for role, offset in [('allocation', spill+3), ('input', body-1),
+                             ('deallocation', stop+3), ('restore', stop+7)]:
+            pair = flip(file('u0.bin'), offset)
+            fault('both-images-' + role, {'u0.bin': pair, 'r0.bin': pair}, 'image_mismatch')
         r, _ = invoke(directory, *cmd)
         assert not r.returncode and cert.read_bytes() == signed
         self.note('fault-restoration-' + target, sha256=digest(cert))
@@ -424,7 +479,15 @@ class Qualification:
             p, _ = invoke(directory, self.verifier, '--project-plan', *args)
             assert p.returncode and not (stage / 'u0.gy').exists(), (label, p)
             message = json.loads(p.stdout)
+            project_refusal(message, 'plan')
             assert message['reason'] == error, (label, message)
+            if error == 'budget_unacceptable':
+                assert message['field'] == path[-1] and message['symbol'] == policy['functions'][path[1]]['name']
+                assert message['actual'] == value
+                if type(value) is bool:
+                    assert message['expected'] is True
+                else:
+                    assert not (message['minimum'] <= value <= message['maximum'])
             self.note('admission-' + label, exit=p.returncode, decision=message)
 
     def development(self):
@@ -458,6 +521,27 @@ class Qualification:
         info = issue(self.cc, HOST, box, path, digest(path))
         self.note('issue-' + label, installation=info)
         return box / COMPILER
+
+    def exercise_rejected_policy(self, folder, policy, label):
+        # The reviewer cannot issue this policy anymore. Require the actual
+        # issuer to reject it, then reproduce the old authority input in this
+        # test directory only. Build against the exact candidate tools so the
+        # original CLI check still exercises the whole broker and verifier.
+        path = folder / 'gyeol.policy.json'
+        dump(path, policy)
+        rejected = self.output / (label + '-installation')
+        before = digest(path)
+        p, _ = invoke(folder, sys.executable, '-I', '-B', '-S',
+                      ROOT / 'bootstrap/certify.py', '--compiler', self.cc,
+                      '--policy', path, '--approve-sha256', before, '--out', rejected)
+        assert p.returncode == 2 and not p.stderr and not rejected.exists(), p
+        rejection = json.loads(p.stdout)
+        assert rejection['ok'] is False and rejection['certified'] is False
+        assert rejection['reason'] == 'policy_rejected' and digest(path) == before
+        assert rejection['cause']['reason'] == 'budget_unacceptable'
+        self.note('issue-' + label, decision=rejection, exit=p.returncode)
+        box = self.output / (label + '-authority-fixture')
+        return refusal_fixture(self.tools, self.info, before, box, rejection)
 
     def maintenance(self):
         folder = self.output / 'changed-contract'
@@ -506,7 +590,7 @@ class Qualification:
         loose = json.loads(self.approved)
         loose['revision'] = 4
         loose['functions'][1]['budget']['maxInstructions'] = 100000
-        loose_cc = self.install_fixture(policy, loose, 'too-loose')
+        loose_cc = self.exercise_rejected_policy(policy, loose, 'too-loose')
         (policy / 'bill.gy').write_bytes(self.source.replace('max_instructions:20', 'max_instructions:100000').encode())
         self.call('admitted-hash-still-insufficient', *cmd, cc=loose_cc, cwd=policy, reject='budget_unacceptable')
         print('revised requirements and budget boundaries', flush=True)

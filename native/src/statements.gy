@@ -438,6 +438,36 @@ fn app_stack_floor(id:i64)->i64 {
     return x64_mem(137,0,15,K_STACK_FLOOR_OFFSET);
 }
 
+// This ABI adapter has no unchecked body. Each external word needs a
+// runtime guard even when an optimized internal call could elide it.
+// Preserve the ordinary argument staging, call, return and trap paths.
+fn sc_entry_adapter(target:i64)->i64 {
+    let base:i64 = signature(target);
+    let row:i64 = obj_meta(target);
+    let count:i64 = get(base+1);
+    let site:i64 = sc_entry_site();
+    if auxiliary(site+1) < 0 || call_link(site+1) < 0 { return fail_at(406,get(base)); }
+    _ = record_call(target,site);
+    var args:i64 = 0;
+    var i:i64 = 0;
+    while i < count {
+        let param:i64 = get(formal(base,i));
+        _ = move_word(0,local_place(i),true);
+        _ = ir_read(param,i);
+        _ = save_temp(i);
+        let checked:i64 = sc_argument(row,i,param,0);
+        if checked < 0 { return checked; }
+        args = ir_argument(args,i,IR_I64,param);
+        i = i+1;
+    }
+    _ = ir_call(get(base),target,args,IR_I64);
+    _ = pass_arguments(count,0,0);
+    _ = checked_user_call(target);
+    _ = ir_return(get(base),IR_I64);
+    _ = finish_return();
+    return end_function(0);
+}
+
 fn lower(id: i64) -> i64 {
     let base: i64 = signature(id);
     _ = put(C_TOKEN_CURSOR, get(base + 3));
@@ -530,6 +560,10 @@ fn lower(id: i64) -> i64 {
             _ = put(node+IC_SHORT,get(base+14)-start);
         }
         if reuse { return ic_replay(id); }
+    }
+    if id == 0 {
+        let target:i64 = sc_entry_id();
+        if target > 0 { return sc_entry_adapter(target); }
     }
     let result:i64 = block();
     if result < 0 { return result; }
@@ -689,6 +723,15 @@ fn parse_program() -> i64 {
     if get(C_ARTIFACT_MODE) == 6 { return hs_tool(); }
     if get(C_DIAGNOSTIC_MODE) == 2 { return recover_body(); }
     let format:i64 = gir_format();
+    if get(C_ARTIFACT_MODE) == ART_EVIDENCE {
+        // The broker needs both checked exports and application offsets.
+        // Keep the ordinary inspect path and its call-graph collection.
+        if format != 0 || get(C_SYSTEM_TARGET) != 0 { return fault(350,0); }
+        _ = put(C_QUERY_MODE,1);
+        let checked:i64 = gy_module();
+        _ = put(C_ARTIFACT_MODE,ART_EVIDENCE);
+        return checked;
+    }
     var first:i64 = 4;
     if format != 0 && get(C_HOST_KIND) == 0 {
         first = gir_entry(format);
@@ -741,6 +784,12 @@ fn gy_module()->i64 {
     if get(C_IC_PHASE) == IC_BUILD { _ = ic_index(); }
     status = module_sections();
     if status < 0 { return status; }
+    if get(C_ARTIFACT_MODE) == ART_EVIDENCE {
+        if get(signature(0)) == 0 { return fail_at(308,here()); }
+        // The export bytes are sealed. Check the executable in normal
+        // application mode, including full wrappers and PE unwind layout.
+        _ = put(C_ARTIFACT_MODE,0);
+    }
     if object_output() && get(signature(0)) == 0 && get(C_EXPORT_COUNT)+1 == get(C_FUNCTION_COUNT) { return 0; }
     _ = put(C_IMAGE_LAYOUT,1);
     _ = put(C_EXTENDED_TEXT,1);

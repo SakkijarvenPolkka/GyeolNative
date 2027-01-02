@@ -11,7 +11,7 @@ script=root/'project.py'
 n=0
 def command(op,*args,body=None,code=0):
     global n
-    p=run([sys.executable,'-I','-B','-S',script,op,project,*args],
+    p=run([sys.executable,'-I','-B','-S',script,'--dev',op,project,*args],
           cwd=work,capture_output=True,input=(body or '').encode(),timeout=45)
     info=json.loads(p.stdout)
     assert not p.stderr and p.returncode==int(not info['ok']),(p,info)

@@ -64,11 +64,11 @@ def generate(work, target):
     for label, text in fixtures.items():
         src = work/(label+'.gy')
         src.write_bytes(text.encode())
-        invoke([cc,'check','--export',src,'--json','--target',target], work)
+        invoke([cc,'dev','check','--export',src,'--json','--target',target], work)
         obj = src.with_suffix('.obj' if windows else '.o')
         header, proof = src.with_suffix('.h'), src.with_suffix('.json')
         for verb, path in [('header',header),('object',obj),('proof',proof)]:
-            invoke([cc,verb,src,'-o',path,'--target',target], work)
+            invoke([cc,'dev',verb,src,'-o',path,'--target',target], work)
         report = json.loads(proof.read_bytes())
         row, = report['exports']
         link = row['linkSymbol']
@@ -122,7 +122,7 @@ def generate(work, target):
                  source.replace('max_bytes: 32','max_bytes: 10')):
         invalid.write_bytes(text.encode())
         for verb in ('object','header','proof'):
-            p = invoke([cc,verb,invalid,'-o',out,'--target',target],work,1)
+            p = invoke([cc,'dev',verb,invalid,'-o',out,'--target',target],work,1)
             assert json.loads(p.stdout)['code'] == 'S324' and not out.exists()
     return records
 
@@ -138,6 +138,6 @@ if __name__ == '__main__':
             elf, coff = (records[t][label][2] for t in targets)
             assert elf.replace('gyeol_v1_s','gyeol_v1_w',1) == coff
         exe = work/('affine'+suffix)
-        invoke([cc,'build',work/host/'full.gy','-o',exe],work)
+        invoke([cc,'dev','build',work/host/'full.gy','-o',exe],work)
         assert invoke([exe],work).stdout.strip() == b'41'
         print(json.dumps(dict(passed=len(targets)*(len(fixtures)+6)+1,host=host)))

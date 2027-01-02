@@ -125,7 +125,7 @@ def run(compiler, work):
                    kernel(661, 512, True) + 'fn main()->unit {}\n', encoding='ascii')
     def build(command, name, *options):
         dest = work/name
-        invoke([compiler, command, src, '--target', 'windows-x64', '-o', dest, *options], work)
+        invoke([compiler, 'dev', command, src, '--target', 'windows-x64', '-o', dest, *options], work)
         return dest.read_bytes()
 
     exports = json.loads(build('proof', 'proof.json'))['exports']

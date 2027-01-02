@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_command, dev_success
 
 # The names from scale.py share the same starting bucket in the inline
 # table. Even its longest probe chain must retain exact scope information.
@@ -21,7 +21,7 @@ def run(work, compiler, reference):
     counts = dict(passed=0, diagnostics=0, referenceDiagnostics=0, noArtifact=0, values=0)
 
     def cli(tool, *args, status=1):
-        return json.loads(invoke([tool, *args], work, status).stdout)
+        return json.loads(invoke(dev_command(tool, *args) if tool == compiler else [tool, *args], work, status).stdout)
 
     def reject(marked, expected):
         # Mark only the offending uses, including adjacent statements.
@@ -76,8 +76,8 @@ def run(work, compiler, reference):
         reject(prefix+'}return |'+name+'|;}', [expired])
     unit.write_bytes((prefix+'return '+'+'.join(NAMES)+';}return 0;}').encode())
     live = work/('live'+suffix)
-    assert cli(compiler, 'check', unit, '--json', status=0) == {'ok': True}
-    assert cli(compiler, 'build', unit, '-o', live, status=0) == {'ok': True}
+    assert cli(compiler, 'check', unit, '--json', status=0) == dev_success()
+    assert cli(compiler, 'build', unit, '-o', live, status=0) == dev_success()
     if reference:
         old = work/('reference'+suffix)
         assert cli(reference, 'build', unit, '-o', old, status=0) == {'ok': True}

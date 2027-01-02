@@ -115,20 +115,20 @@ same() {
     cmp reference-log stdout
 }
 for n in '' 0 -1 +1 2.0 4x 9223372036854775808 18446744073709551617; do
-    reject ./cc build --jobs "$n" test.gy -o unexpected
+    reject ./cc dev build --jobs "$n" test.gy -o unexpected
     grep -q '"code":"S500"' error
     test ! -e unexpected
 done
-reject ./cc build --jobs 2 --jobs 3 test.gy -o unexpected
+reject ./cc dev build --jobs 2 --jobs 3 test.gy -o unexpected
 grep -q '"code":"S500"' error
 test ! -e unexpected
 echo 'PASS invalid job requests'
 for target in linux-x64 windows-x64; do
     for unit in test single arith array rec affine contract retry; do
         file=products/"$target.$unit"
-        run ./old build "$unit.gy" -o "$file.base" --target "$target"
+        run ./old dev build "$unit.gy" -o "$file.base" --target "$target"
         cp stdout reference-log
-        run ./cc build "$unit.gy" -o "$file.default" --target "$target"
+        run ./cc dev build "$unit.gy" -o "$file.default" --target "$target"
         if test "$unit" = retry; then
             # The prior compiler retried the oversized inline expansion
             # using a smaller call sequence. Compare current serial and
@@ -139,58 +139,58 @@ for target in linux-x64 windows-x64; do
             same "$file.base" "$file.default"
         fi
         for n in 1 2 4; do
-            run ./cc build --jobs "$n" "$unit.gy" -o "$file.$n" --target "$target"
+            run ./cc dev build --jobs "$n" "$unit.gy" -o "$file.$n" --target "$target"
             same "$file.default" "$file.$n"
         done
         echo "PASS full $unit $target"
     done
     file=products/"$target.many"
-    run ./old build-many -o "$file.base" first.gy last.gy --target "$target"
+    run ./old dev build-many -o "$file.base" first.gy last.gy --target "$target"
     cp stdout reference-log
     for n in 1 2 4; do
-        run ./cc build-many --jobs "$n" -o "$file.$n" first.gy last.gy --target "$target"
+        run ./cc dev build-many --jobs "$n" -o "$file.$n" first.gy last.gy --target "$target"
         same "$file.base" "$file.$n"
     done
-    run ./old build-many --timed -o "$file.tbase" first.gy last.gy --target "$target"
+    run ./old dev build-many --timed -o "$file.tbase" first.gy last.gy --target "$target"
     cp stdout reference-log
-    run ./cc build-many --jobs 4 --timed -o "$file.t4" first.gy last.gy --target "$target"
+    run ./cc dev build-many --jobs 4 --timed -o "$file.t4" first.gy last.gy --target "$target"
     same "$file.tbase" "$file.t4"
     echo "PASS ordered timed and ordinary multi-unit $target"
     for cmd in object proof header; do
         file=products/"$target.$cmd"
-        run ./old "$cmd" contract.gy -o "$file.base" --target "$target"
+        run ./old dev "$cmd" contract.gy -o "$file.base" --target "$target"
         cp stdout reference-log
-        run ./cc "$cmd" contract.gy -o "$file.current" --target "$target"
+        run ./cc dev "$cmd" contract.gy -o "$file.current" --target "$target"
         same "$file.base" "$file.current"
     done
     echo "PASS independent artifacts $target"
 done
-run ./old check contract.gy --json
+run ./old dev check contract.gy --json
 cp stdout reference-log
-run ./cc check contract.gy --json
+run ./cc dev check contract.gy --json
 cmp reference-log stdout
-reject ./old proof wrong.gy -o unexpected
+reject ./old dev proof wrong.gy -o unexpected
 test ! -e unexpected
 cp error wrong-proof
-reject ./cc proof wrong.gy -o unexpected
+reject ./cc dev proof wrong.gy -o unexpected
 test ! -e unexpected
 cmp wrong-proof error
 grep -q S324 error
 for unit in bad wrong; do
-    reject ./old build "$unit.gy" -o unexpected
+    reject ./old dev build "$unit.gy" -o unexpected
     test ! -e unexpected
     cp error "$unit.error"
     for n in 1 2 4; do
-        reject ./cc build --jobs "$n" "$unit.gy" -o unexpected
+        reject ./cc dev build --jobs "$n" "$unit.gy" -o unexpected
         cmp "$unit.error" error
         test ! -e unexpected
     done
     echo "PASS rejected $unit"
 done
-reject ./old build-many -o unexpected first.gy bad.gy
+reject ./old dev build-many -o unexpected first.gy bad.gy
 cp error multi-error
 for n in 1 2 4; do
-    reject ./cc build-many --jobs "$n" -o unexpected first.gy bad.gy
+    reject ./cc dev build-many --jobs "$n" -o unexpected first.gy bad.gy
     cmp multi-error error
     test ! -e unexpected
 done
@@ -209,15 +209,15 @@ done
 test "$(products/linux-x64.retry.base 3)" = "$(cat retry.expected)"
 echo 'PASS execution'
 base=products/linux-x64.test.base
-./cc build --jobs 2 test.gy -o out-a >a-log & a=$!
-./cc build --jobs 2 test.gy -o out-b >b-log & b=$!
+./cc dev build --jobs 2 test.gy -o out-a >a-log & a=$!
+./cc dev build --jobs 2 test.gy -o out-b >b-log & b=$!
 wait "$a"
 wait "$b"
 cmp "$base" out-a
 cmp "$base" out-b
 mkdir race
-./cc build --jobs 2 test.gy -o race/same >a-race & a=$!
-./cc build --jobs 2 test.gy -o race/same >b-race & b=$!
+./cc dev build --jobs 2 test.gy -o race/same >a-race & a=$!
+./cc dev build --jobs 2 test.gy -o race/same >b-race & b=$!
 x=0
 y=0
 wait "$a" || x=$?
@@ -227,7 +227,7 @@ cat a-race b-race | grep -q S503
 cmp "$base" race/same
 test "$(ls -A race)" = same
 ln -s out-a existing
-reject ./cc build --jobs 2 test.gy -o existing
+reject ./cc dev build --jobs 2 test.gy -o existing
 grep -q S503 error
 test -L existing
 cmp out-a "$base"
@@ -235,14 +235,14 @@ echo 'PASS concurrent and exclusive publication'
 
 # One ordinary host and three job counts at the same address-space limits.
 for n in 1 2 4; do
-    if (ulimit -v 49152 && exec ./cc build --jobs "$n" test.gy -o vm-denied) >vm-error; then
+    if (ulimit -v 49152 && exec ./cc dev build --jobs "$n" test.gy -o vm-denied) >vm-error; then
         echo "unexpected success under 48 MiB RLIMIT_AS"; exit 1
     else
         test "$?" = 1
     fi
     grep -q '"code":"S501"' vm-error
     test ! -e vm-denied
-    (ulimit -v 77824 && exec ./cc build --jobs "$n" test.gy -o "vm-ok-$n") >vm-log
+    (ulimit -v 77824 && exec ./cc dev build --jobs "$n" test.gy -o "vm-ok-$n") >vm-log
     cmp "$base" "vm-ok-$n"
     test "$(./vm-ok-"$n" 5)" = 42
 done
@@ -251,9 +251,9 @@ echo 'PASS 48 MiB rejected and 76 MiB successful for jobs 1/2/4'
 
 FAULT = r'''
 for bad in fail empty short signal postsignal launch late wrongrow nomem spurious wrongextent; do
-    run "./$bad" build --jobs 1 test.gy -o "$bad-ok"
+    run "./$bad" dev build --jobs 1 test.gy -o "$bad-ok"
     cmp "$base" "$bad-ok"
-    reject "./$bad" build --jobs 4 test.gy -o unexpected
+    reject "./$bad" dev build --jobs 4 test.gy -o unexpected
     grep -q '"code":"S501"' error
     test ! -e unexpected
     case "$bad" in
@@ -263,10 +263,10 @@ for bad in fail empty short signal postsignal launch late wrongrow nomem spuriou
     esac
     echo "PASS faulty $bad"
 done
-run ./fail build --jobs 4 single.gy -o unpartitioned
+run ./fail dev build --jobs 4 single.gy -o unpartitioned
 cmp products/linux-x64.single.base unpartitioned
 for n in 2 4 5 9223372036854775807; do
-    ./reorder build --jobs "$n" test.gy -o "order$n" >stdout 2>"trace$n"
+    ./reorder dev build --jobs "$n" test.gy -o "order$n" >stdout 2>"trace$n"
     cmp "$base" "order$n"
     order=$(cat "trace$n")
     echo "ORDER $n $order"
@@ -276,7 +276,7 @@ for n in 2 4 5 9223372036854775807; do
         *) echo "$order" | grep -Eq 'MAXIMUM_ORDER' ;;
     esac
 done
-./reorder build --jobs 4 contract.gy -o order-leaf >stdout 2>trace-leaf
+./reorder dev build --jobs 4 contract.gy -o order-leaf >stdout 2>trace-leaf
 cmp products/linux-x64.contract.base order-leaf
 grep -Eq '^(231|321)$' trace-leaf
 echo 'PASS checked leaf replay and phase order'
@@ -286,7 +286,7 @@ echo 'PASS checked leaf replay and phase order'
 mkdir -p quotas/pool/group
 printf '0::/pool/group\n' >membership
 limit_case() {
-    ./limits build --jobs 4 test.gy -o "limits-$1" >stdout 2>limit-ranks
+    ./limits dev build --jobs 4 test.gy -o "limits-$1" >stdout 2>limit-ranks
     cmp "$base" "limits-$1"
     case "$2" in
         1) test ! -s limit-ranks ;;
@@ -329,25 +329,25 @@ printf '0::/..\n' >membership
 printf '100000 100000\n' >cpu.max
 limit_case outside 4
 
-./reorder build --jobs 2 retry.gy -o order-retry >stdout 2>trace-retry
+./reorder dev build --jobs 2 retry.gy -o order-retry >stdout 2>trace-retry
 cmp products/linux-x64.retry.default order-retry
 grep -Eq '^2121$' trace-retry
 echo 'PASS both worker phases preserve the expanded inline body'
 mkdir interrupted
-run ./procfd build --jobs 2 test.gy -o proc-output
+run ./procfd dev build --jobs 2 test.gy -o proc-output
 cmp "$base" proc-output
-reject ./procfd build --jobs 2 test.gy -o proc-output
+reject ./procfd dev build --jobs 2 test.gy -o proc-output
 grep -q S503 error
 cmp "$base" proc-output
-reject ./unsupported build --jobs 2 test.gy -o interrupted/unsupported
+reject ./unsupported dev build --jobs 2 test.gy -o interrupted/unsupported
 grep -q 'output filesystem lacks anonymous temporary files' error
 test -z "$(ls -A interrupted)"
 echo 'PASS unprivileged link fallback and unsupported filesystem'
-if ./partial build --jobs 2 test.gy -o interrupted/file >partial-log 2>&1; then exit 1; fi
+if ./partial dev build --jobs 2 test.gy -o interrupted/file >partial-log 2>&1; then exit 1; fi
 test ! -e interrupted/file
 test -z "$(ls -A interrupted)"
 echo 'PASS interrupted publication'
-if cancelled=$(./cancel build --jobs 4 test.gy -o interrupted/cancelled 2>trap-log); then exit 1; fi
+if cancelled=$(./cancel dev build --jobs 4 test.gy -o interrupted/cancelled 2>trap-log); then exit 1; fi
 test "$cancelled" = P
 test -z "$(ls -A interrupted)"
 echo 'PASS no worker survives a cancelled coordinator'
@@ -360,7 +360,7 @@ force_stop() {
     shift 4
     mkdir "$dir"
     if test "$old" = yes; then printf prior >"$dir/image"; fi
-    "./$probe" build --jobs 4 "$input" -o "$dir/image" "$@" >"$dir.log" 2>"$dir.err" &
+    "./$probe" dev build --jobs 4 "$input" -o "$dir/image" "$@" >"$dir.log" 2>"$dir.err" &
     compiler_pid=$!
     delay=0
     while ! test -s "$dir.log"; do
@@ -391,7 +391,7 @@ for victim in halt haltwrite; do
         force_stop "$victim" "$victim-$old_destination" "$old_destination" test.gy
     done
 done
-if (ulimit -f 8 && ./cc build --jobs 2 test.gy -o interrupted/cutoff) >cutoff-log 2>&1; then exit 1; fi
+if (ulimit -f 8 && ./cc dev build --jobs 2 test.gy -o interrupted/cutoff) >cutoff-log 2>&1; then exit 1; fi
 test -z "$(ls -A interrupted)"
 echo 'PASS no visible image at file-size limit'
 # Include the separator in the measured parent prefix. Check publication
@@ -406,15 +406,15 @@ for width in 511 512 513 4094; do
     mkdir -p "$name"
     for jobs in 1 4; do
         image="$name$jobs"
-        run ./cc build --jobs "$jobs" test.gy -o "$image"
+        run ./cc dev build --jobs "$jobs" test.gy -o "$image"
         cmp "$base" "$image"
         (cd -P "$name"; test "$(./"$jobs" 5)" = 42)
-        reject ./cc build --jobs "$jobs" test.gy -o "$image"
+        reject ./cc dev build --jobs "$jobs" test.gy -o "$image"
         grep -q S503 error
         cmp "$base" "$image"
     done
     if test "$width" = 4094; then
-        reject ./cc build --jobs 4 test.gy -o "${name}zz"
+        reject ./cc dev build --jobs 4 test.gy -o "${name}zz"
         grep -q S503 error
         (cd -P "$name"; test ! -e zz)
     fi
@@ -424,26 +424,26 @@ done
 
 CACHE = r'''
 cp test.gy initial.gy
-run ./cc build --jobs 1 test.gy -o cold1 --incremental state1
+run ./cc dev build --jobs 1 test.gy -o cold1 --incremental state1
 test -s state1
 cmp "$base" cold1
-run ./cc build --jobs 4 test.gy -o cold4 --incremental state4
+run ./cc dev build --jobs 4 test.gy -o cold4 --incremental state4
 test -s state4
 cmp "$base" cold4
 cmp state1 state4
 cp stdout cold-log
 for n in 1 2 4; do
-    run ./cc build --jobs "$n" test.gy -o "warm$n" --incremental state1
+    run ./cc dev build --jobs "$n" test.gy -o "warm$n" --incremental state1
     cmp "$base" "warm$n"
     cmp state1 state4
     grep -q '"cache":"hit"' stdout
 done
 echo 'PASS cache-independent output and cross-count reuse'
 cp edited.gy test.gy
-run ./old build test.gy -o editbase
-run ./cc build --jobs 1 test.gy -o edit1 --incremental state1
+run ./old dev build test.gy -o editbase
+run ./cc dev build --jobs 1 test.gy -o edit1 --incremental state1
 cp stdout serial-edit-log
-run ./cc build --jobs 4 test.gy -o edit4 --incremental state4
+run ./cc dev build --jobs 4 test.gy -o edit4 --incremental state4
 cmp edit1 editbase
 cmp edit4 editbase
 cmp state1 state4
@@ -451,11 +451,11 @@ cat serial-edit-log stdout
 cmp serial-edit-log stdout
 grep -q '"reusedBodies":2' stdout
 test "$(./edit4 5)" = 41
-run ./cc build --jobs 2 test.gy -o edit2 --incremental state4
+run ./cc dev build --jobs 2 test.gy -o edit2 --incremental state4
 cmp edit2 editbase
 grep -q '"cache":"hit"' stdout
 cp wrong.gy test.gy
-reject ./cc build --jobs 4 test.gy -o unexpected --incremental state4
+reject ./cc dev build --jobs 4 test.gy -o unexpected --incremental state4
 grep -q S324 error
 test ! -e unexpected
 cmp state1 state4
@@ -463,14 +463,14 @@ cp initial.gy test.gy
 echo 'PASS cached edit and failed contract'
 cp contract.gy live.gy
 for n in 1 4; do
-    run ./cc build --jobs "$n" live.gy -o "p$n" --incremental "proof$n"
+    run ./cc dev build --jobs "$n" live.gy -o "p$n" --incremental "proof$n"
     cat stdout
     cmp proof1 "proof$n"
 done
 cp proof-edit.gy live.gy
-run ./old build live.gy -o new-p
+run ./old dev build live.gy -o new-p
 for n in 1 4; do
-    run ./cc build --jobs "$n" live.gy -o "p-edit$n" --incremental "proof$n"
+    run ./cc dev build --jobs "$n" live.gy -o "p-edit$n" --incremental "proof$n"
     cp stdout "p-log$n"
     cat stdout
     cmp "p-edit$n" new-p
@@ -480,62 +480,62 @@ cmp proof1 proof4
 cmp p-log1 p-log4
 grep -q '"reusedProofs":1' p-log1
 cp proof-wrong.gy live.gy
-reject ./old build live.gy -o unexpected
+reject ./old dev build live.gy -o unexpected
 cp error invalid-contract
 for n in 1 4; do
-    reject ./cc build --jobs "$n" live.gy -o unexpected --incremental "proof$n"
+    reject ./cc dev build --jobs "$n" live.gy -o unexpected --incremental "proof$n"
     cmp invalid-contract error
     test ! -e unexpected
 done
 cmp proof1 proof4
 echo 'PASS reuse proof then reject changed implementation'
 mkdir cache-race
-./cc build --jobs 2 test.gy -o cache-race/one --incremental cache-race/shared >cache-log1 & q1=$!
-./cc build --jobs 2 test.gy -o cache-race/two --incremental cache-race/shared >cache-log2 & q2=$!
+./cc dev build --jobs 2 test.gy -o cache-race/one --incremental cache-race/shared >cache-log1 & q1=$!
+./cc dev build --jobs 2 test.gy -o cache-race/two --incremental cache-race/shared >cache-log2 & q2=$!
 wait "$q1"
 wait "$q2"
 cat cache-log1 cache-log2
 cmp "$base" cache-race/one
 cmp "$base" cache-race/two
-run ./cc build --jobs 1 test.gy -o cache-hit --incremental cache-race/shared
+run ./cc dev build --jobs 1 test.gy -o cache-hit --incremental cache-race/shared
 grep -q '"cache":"hit"' stdout
 cmp "$base" cache-hit
 test "$(ls -A cache-race | wc -l)" = 3
 echo 'PASS simultaneous incremental publication'
 cp cache-race/shared saved-state
 mkdir cutoff-cache
-if (ulimit -f 8 && ./cc build --jobs 4 test.gy -o cutoff-cache/hit --incremental cache-race/shared) >cut-log 2>&1; then exit 1; fi
+if (ulimit -f 8 && ./cc dev build --jobs 4 test.gy -o cutoff-cache/hit --incremental cache-race/shared) >cut-log 2>&1; then exit 1; fi
 cmp cache-race/shared saved-state
 test -z "$(ls -A cutoff-cache)"
-if (ulimit -f 8 && ./cc build --jobs 4 edited.gy -o cutoff-cache/cold --incremental cutoff-cache/new) >cold-cut-log 2>&1; then exit 1; fi
+if (ulimit -f 8 && ./cc dev build --jobs 4 edited.gy -o cutoff-cache/cold --incremental cutoff-cache/new) >cold-cut-log 2>&1; then exit 1; fi
 test -z "$(ls -A cutoff-cache)"
-reject ./cc build --jobs 4 test.gy -o cache-hit --incremental cache-race/shared
+reject ./cc dev build --jobs 4 test.gy -o cache-hit --incremental cache-race/shared
 grep -q 'S503' error
 cmp "$base" cache-hit
 cmp saved-state cache-race/shared
 echo 'PASS interrupted or competing cached executable publication'
-run ./old build-many --timed -o grouped-ref first.gy last.gy --target windows-x64
+run ./old dev build-many --timed -o grouped-ref first.gy last.gy --target windows-x64
 for n in 1 4; do
-    run ./cc build-many --jobs "$n" --timed -o "grouped$n" first.gy last.gy --target windows-x64 --incremental "units$n"
+    run ./cc dev build-many --jobs "$n" --timed -o "grouped$n" first.gy last.gy --target windows-x64 --incremental "units$n"
     cmp "grouped$n" grouped-ref
 done
 cmp units1 units4
-run ./cc build-many --jobs 2 --timed -o grouped-hit first.gy last.gy --target windows-x64 --incremental units1
+run ./cc dev build-many --jobs 2 --timed -o grouped-hit first.gy last.gy --target windows-x64 --incremental units1
 grep -q '"cache":"hit"' stdout
 cmp grouped-hit grouped-ref
 cp first.gy first-original
 cp first-edit.gy first.gy
-run ./old build-many --timed -o grouped-edit-ref first.gy last.gy --target windows-x64
+run ./old dev build-many --timed -o grouped-edit-ref first.gy last.gy --target windows-x64
 for n in 1 4; do
-    run ./cc build-many --jobs "$n" --timed -o "grouped-edit$n" first.gy last.gy --target windows-x64 --incremental "units$n"
+    run ./cc dev build-many --jobs "$n" --timed -o "grouped-edit$n" first.gy last.gy --target windows-x64 --incremental "units$n"
     cmp "grouped-edit$n" grouped-edit-ref
     cp stdout "grouped-log$n"
 done
 cmp grouped-log1 grouped-log4
 cmp units1 units4
-reject ./old build-many --timed -o unexpected first.gy bad.gy --target windows-x64
+reject ./old dev build-many --timed -o unexpected first.gy bad.gy --target windows-x64
 cp error grouped-diagnostic
-reject ./cc build-many --jobs 4 --timed -o unexpected first.gy bad.gy --target windows-x64 --incremental units4
+reject ./cc dev build-many --jobs 4 --timed -o unexpected first.gy bad.gy --target windows-x64 --incremental units4
 cmp error grouped-diagnostic
 test ! -e unexpected
 cmp units1 units4
@@ -547,27 +547,27 @@ echo 'PASS cached multi-unit PE, timed edit and exact rejection'
 CACHE_FAULT = r'''
 mkdir interrupted-cache
 for failing in fail launch empty short signal postsignal late nomem spurious; do
-    run "./$failing" build --jobs 1 test.gy -o "$failing-cache-ok" --incremental interrupted-cache/state
+    run "./$failing" dev build --jobs 1 test.gy -o "$failing-cache-ok" --incremental interrupted-cache/state
     cmp "$base" "$failing-cache-ok"
     cp interrupted-cache/state previous-state
     cp edited.gy test.gy
-    reject "./$failing" build --jobs 4 test.gy -o interrupted-cache/program --incremental interrupted-cache/state
+    reject "./$failing" dev build --jobs 4 test.gy -o interrupted-cache/program --incremental interrupted-cache/state
     grep -q '"code":"S501"' error
     cmp previous-state interrupted-cache/state
     test "$(ls -A interrupted-cache)" = state
     cp initial.gy test.gy
-    run "./$failing" build --jobs 4 test.gy -o "$failing-hit" --incremental interrupted-cache/state
+    run "./$failing" dev build --jobs 4 test.gy -o "$failing-hit" --incremental interrupted-cache/state
     grep -q '"cache":"hit"' stdout
     cmp "$base" "$failing-hit"
 done
-./reorder build --jobs 4 test.gy -o cache-order --incremental cache-order-state >stdout 2>cache-trace
+./reorder dev build --jobs 4 test.gy -o cache-order --incremental cache-order-state >stdout 2>cache-trace
 cmp "$base" cache-order
 grep -Eq '^(234|243|324|342|423|432)1$' cache-trace
 echo 'PASS worker failure preserves prior snapshots and warm hits'
 
 for victim in halt haltwrite; do
     cp test.gy trigger.gy
-    run "./$victim" build --jobs 1 trigger.gy -o "$victim-control" --incremental "$victim-state"
+    run "./$victim" dev build --jobs 1 trigger.gy -o "$victim-control" --incremental "$victim-state"
     cmp "$base" "$victim-control"
     cp "$victim-state" "$victim-clean"
     if test "$victim" = halt; then cp edited.gy trigger.gy; fi

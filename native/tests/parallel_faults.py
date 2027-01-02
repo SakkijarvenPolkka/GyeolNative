@@ -6,6 +6,43 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from variants import cc, copy_compiler, invoke
 
 
+def interrupt_publication(host, failure, rendezvous):
+    """Stop only after half a private image, including a streamed cache hit."""
+    # A serial job creates the intact control. The stream checks the total
+    # length first. Then cap both the total and the final window, which can
+    # end part way through a page. Preserve the original transfer checks.
+    def replace(needle, patch):
+        nonlocal host
+        assert host.count(needle) == 1, needle
+        host = host.replace(needle, patch)
+
+    dispatch = '  jl publish-stream\n'
+    replace(dispatch, dispatch + """  getrip rax job-request
+  cmpi rax 2
+  jb test-whole
+  shr r8 1
+label test-whole
+""")
+    start = 'label ic:stream-next\n'
+    replace(start, """  getrip rax job-request
+  cmpi rax 2
+  jb ic:stream-next
+  shr r12 1
+""" + start)
+    transfer = '  mov r8 r13\n  call ic:transfer\n  test rax\n  je ic:stream-bad\n'
+    replace(transfer, """  cmp r13 r12
+  jbe test-window
+  mov r13 r12
+label test-window
+""" + transfer)
+    complete = 'label publish-complete\n  test rax\n  je '+failure+'\n'
+    replace(complete, complete + """  getrip rax job-request
+  cmpi rax 2
+  jb test-continue
+""" + rendezvous + 'label test-continue\n')
+    return host
+
+
 def variant(host, name):
     child = 'label job-child\n'
     done = '  st rdi rbx 0\n  imm rdi 0\n  jmp job-exit\n'
@@ -66,17 +103,7 @@ label observed
             source = variant(host, 'cancel')
             assert source.count(ready+'  int3\n') == 1
             return source.replace(ready+'  int3\n', ready+pause)
-        normal = '  mov rdx rbx\n  call write-all\n'
-        assert host.count(normal) == 1
-        return host.replace(normal, """  getrip rax job-request
-  cmpi rax 2
-  jb test-whole
-  mov rdx rbx
-  shr rdx 1
-  call write-all
-  test rax
-  jne io
-""" + ready + pause + 'label test-whole\n' + normal)
+        return interrupt_publication(host, 'io', ready+pause)
     if name == 'cancel':
         # Rendezvous after PR_SET_PDEATHSIG and the parent-ID check.
         # Deliberately interrupt the coordinator. The pipe stays open
@@ -175,8 +202,8 @@ label cancel-ready
                    '  imm rax -1\n  test rax\n  je publish-finished'),
         'unsupported': ('  imm rdx 4784129\n  imm rax 257\n  syscall\n  test rax\n  jl publish-unavailable',
                         '  imm rax -95\n  test rax\n  jl publish-unavailable'),
-        'partial': ('  mov rdx rbx\n  call write-all\n',
-                    '  mov rdx rbx\n  shr rdx 1\n  call write-all\n  int3\n'),
+        'partial': ('  call ic:transfer\n  jmp publish-complete\n',
+                    '  shr r8 1\n  call ic:transfer\n  test rax\n  je io\n  int3\n'),
     }[name]
     assert host.count(a) == 1
     return host.replace(a, b)

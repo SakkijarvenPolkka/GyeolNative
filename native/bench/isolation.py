@@ -53,7 +53,8 @@ def run(cmd):
     return p.stdout
 
 
-def prepare(work,compiler,label):
+def prepare(work,compiler,label,*,historical=False):
+    command=[compiler] if historical else [compiler,'dev']
     out={}
     for kind in KINDS:
         for index,variant in enumerate(VARIANTS):
@@ -61,7 +62,7 @@ def prepare(work,compiler,label):
             src=work/(key+'.gy')
             exe=work/(key+('.exe' if WIN else ''))
             src.write_bytes(program(kind,index&1,index&2).encode())
-            run([compiler,'build',src,'-o',exe])
+            run([*command,'build',src,'-o',exe])
             functions=json.loads(run([compiler,'inspect',src,'--json']))['functions']
             meta=next(f['machine'] for f in functions if f['name']=='main')
             for n,expected in [(0,3 if index&1 else 0),(-7,7 if index&2 else 0),(1049,oracle(kind,1049))]:
@@ -87,7 +88,7 @@ def main():
     with TemporaryDirectory(dir=ROOT/'build') as folder:
         jobs={}
         for label,compiler in compilers.items():
-            jobs.update(prepare(Path(folder),compiler,label))
+            jobs.update(prepare(Path(folder),compiler,label,historical=label=='peer'))
         order=list(jobs)
         rng=Random(310031)
         samples={name:[] for name in order}

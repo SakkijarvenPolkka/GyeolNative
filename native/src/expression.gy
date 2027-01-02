@@ -28,6 +28,35 @@ fn layout_literal(name:i64,key:i64)->i64 {
     return integer_literal(name,value,0);
 }
 
+// Only an immutable, file-scope word table can supply a scalar constant.
+// The same expression reader and exact IR facts handle literal, named and
+// folded indices. A range estimate never selects an element.
+fn sc_table_value(site:i64,level:i64)->i64 {
+    if find_local(site) >= 0 { return syntax_detail(350,site,695); }
+    let name:i64 = lookup_constant(site);
+    if name < 0 { return syntax_detail(350,site,695); }
+    let ty:i64 = constant_type(name);
+    if !array_kind(ty) || element_type(ty) != IR_I64 { return syntax_detail(350,site,695); }
+    _ = put(C_TOKEN_CURSOR,site+2);
+    let first:i64 = here();
+    let index:i64 = sc_value(1,level+1);
+    if index < 0 { return index; }
+    if !take(93) { return missing(); }
+    let count:i64 = checked_table_length(constant_value(name),ty);
+    if count < 0 { return count; }
+    let fact:IRConst = ir_known(index);
+    if fact.known == 0 || fact.value < 0 || fact.value >= count {
+        var reason:i64 = 696;
+        if fact.known != 0 { reason = 697; }
+        let err:i64 = syntax_detail(350,first,reason);
+        _ = put(C_SPAN_END,local_offset(token_end(here()-2)));
+        return err;
+    }
+    let cell:i64 = table_word(constant_value(name)+1+fact.value);
+    if cell < 0 { return fail_at(408,site); }
+    return integer_literal(site,get(cell),0);
+}
+
 fn local_read(destination: i64) -> i64 {
     let slot: i64 = find_local(here());
     if slot < 0 {
@@ -360,7 +389,7 @@ fn call_expression(level: i64) -> i64 {
                 }
                 _ = put(C_FRESH_VIEW,0);
                 if guarded && sc_word_type(ty) {
-                    let range_check:i64 = sc_argument(obj_meta(target),i,first);
+                    let range_check:i64 = sc_argument(obj_meta(target),i,first,auxiliary(here()));
                     if range_check < 0 { return range_check; }
                 }
             }
@@ -493,7 +522,8 @@ fn atom(level:i64,expected:i64)->i64 {
                 }
                 return fail_at(350,token);
             }
-            if tk(token+1) == 46 || tk(token+1) == 91 { return fail_at(350,token); }
+            if tk(token+1) == 91 { return sc_table_value(token,level); }
+            if tk(token+1) == 46 { return fail_at(350,token); }
             let local:i64 = local_read(0);
             if local < 0 { return local; }
             if local != 1 && !real_type(local) { return mismatch(token,1,local); }

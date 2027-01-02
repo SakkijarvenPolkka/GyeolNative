@@ -46,7 +46,7 @@ def run(compiler, bits, folder):
     def build(label, state, answer):
         start = time.monotonic()
         out = folder / (label+SUFFIX)
-        cmd = [producer, 'build', source.name, '-o', out.name]
+        cmd = [producer, 'dev', 'build', source.name, '-o', out.name]
         if state:
             cmd.extend(['--incremental', cache.name])
         result = json.loads(execute(cmd, folder))
@@ -118,7 +118,7 @@ def seams(compiler, folder):
         source.write_bytes(SOURCE + b' ' * extra)
         cache = folder / 'seams.gic'
         out = folder / ('program'+SUFFIX)
-        cmd = [compiler, 'build', source.name, '-o', out.name, '--incremental', cache.name]
+        cmd = [compiler, 'dev', 'build', source.name, '-o', out.name, '--incremental', cache.name]
         for mode in ('written','hit'):
             result = json.loads(execute(cmd, folder))
             assert result['incremental']['cache'] == mode, result

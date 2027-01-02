@@ -16,7 +16,7 @@ from assemble import PY, ROOT, read, record, digest
 from evidence import qualify
 from check_packages import LABEL, manifest, validate, contents
 
-GUIDE = """# Gyeol 0.2.0-rc.3 검증 기록
+GUIDE = """# Gyeol 0.2.0 검증 기록
 
 공식 릴리스의 SHA256SUMS와 ZIP을 먼저 대조한다. 내부 SHA256SUMS는 각 파일의 무결성 확인용이다.
 발행자 신원을 증명하지 않는다. 독립적으로 확인한 소스 커밋과 아래 명령을 함께 사용한다.
@@ -25,24 +25,26 @@ GUIDE = """# Gyeol 0.2.0-rc.3 검증 기록
 
     python -IBS scripts/evidence.py records/windows-x64 records/linux-x64 --require-all --summary verification.json --commit COMMIT
 
-모든 배포 파일 10개만 들어 있는 디렉터리를 검사한다.
+모든 배포 파일 12개만 들어 있는 디렉터리를 검사한다.
 
     python -IBS scripts/check_packages.py PATH_TO_DOWNLOADS
 
-원본 소스 저장소에서 각 x64 호스트의 빈 경로 OUT을 사용한다. Python 3.11 이상과 curl이
+전체 Git 이력이 있는 원본 저장소에서 호스트마다 새 경로 OUT을 정한다. Python 3.11 이상과 curl이
 필요하다. Linux에는 strace가 있어야 한다. Windows에서는 원본 심볼릭 링크 시험이
 동작하는 환경이어야 한다. 보안 설정은 변경하지 않는다. 대규모 시험은 충분한 RAM과
 실제 병렬 작업자가 있는 머신에서 실행한다.
 
     python -IBS .github/scripts/rc3/assemble.py OUT
-    python -IBS .github/scripts/rc3/stages.py OUT cert integrity applications diagnostics suite workers delivery
+    python -IBS .github/scripts/rc3/stages.py OUT cert integrity applications additional diagnostics suite workers delivery direct
     python -IBS .github/scripts/rc3/export.py OUT NEW_PACKET
 
 개별 기록을 재생하면 실제 실행 시간, 임의 선택, PID와 임시 경로는 달라질 수 있다.
 보고서는 현재 시점의 인증 권한이 아니다. 저장된 프로젝트와 승인 정책은 공개 예제 전용이다.
 새 프로젝트에는 구현과 독립적으로 검토한 의도와 예산, 신뢰할 수 있는 새 도구 발급이 필요하다.
 
-The two record sets contain original suite counts and paired development responses,
+Each platform executes the preserved tests and the installed CLI independently.
+Both include the old suite totals plus two checks for each added diagnostic.
+The two record sets contain the original suite counts and paired development responses,
 separate default certification checks, post-freeze exercises, worker schedules,
 package digests and installation tests. Compiler and checker execution are separate.
 The closed-scalar-v1 profile covers bounded pure i64 projects. It excludes general
@@ -63,7 +65,8 @@ def bundle(windows, linux, root, commit):
     for name, pin in read(folders[0]/'test/inputs.json').items():
         source = ROOT/name
         assert source.resolve() == source and source.is_relative_to(ROOT) and digest(source) == pin
-    assert validate(linux/'assets',summary['products'])['packages'] == summary['packages']
+    built = validate(linux/'assets',summary['products'],source_pins=read(folders[0]/'test/inputs.json'))
+    assert built['packages']==summary['packages'] and built['sourceManifestSHA256']==summary['sourceManifestSHA256']
     root.mkdir(parents=True, exist_ok=False)
     for name in summary['packages']:
         shutil.copyfile(linux/'assets'/name, root/name)
@@ -90,6 +93,8 @@ def bundle(windows, linux, root, commit):
             z.writestr(item,data,compress_type=ZIP_DEFLATED,compresslevel=9)
     (root/'SHA256SUMS').write_bytes(manifest({f.name:f.read_bytes() for f in root.iterdir()}))
     validate(root, summary['products'], True)
+    subprocess.run([*PY, ROOT/'.github/scripts/stable/website.py', '--root', ROOT,
+                    '--assets', root], cwd=ROOT, check=True)
     # Test the same offline entry point as the release reader. Only the audited
     # checkout supplies executable scripts. The exported records remain data.
     with TemporaryDirectory() as temp:

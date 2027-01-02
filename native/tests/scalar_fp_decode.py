@@ -117,7 +117,7 @@ def change_encoder(suite):
         for mode in ('check','build','object','header','proof'):
             dest = suite.work/('absent'+suffix)
             flags = ['--json'] if mode == 'check' else ['-o',dest]
-            error = suite.cmd([compiler,mode,unit,*flags],1)
+            error = suite.cmd([compiler,'dev',mode,unit,*flags],1)
             assert error['code']=='S324' and not dest.exists(), error
             failure = error['contractFailure']
             assert failure['reason']==why, failure

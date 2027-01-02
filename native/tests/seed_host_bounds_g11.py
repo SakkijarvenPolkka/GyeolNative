@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from branch_seed_probe import stage_inputs
-from variants import cc, host, invoke, root, suffix, win
+from variants import cc, host, invoke, root, suffix, win, dev_success
 
 
 def rebuild(tool, tree, out, verb='rebuild-seed', reject=None, target=None):
@@ -176,7 +176,7 @@ def linux_workspace(w):
             for flag in ('--version', '--help'):
                 assert run(binary, flag) == invoke([binary, flag], w).stdout
         (w/'small.gy').write_bytes(b'fn main()->i64{return 6*7;}')
-        assert json.loads(run(elf, 'build', 'small.gy', '-o', 'app')) == {'ok': True}
+        assert json.loads(run(elf, 'dev', 'build', 'small.gy', '-o', 'app')) == dev_success()
         assert run(w/'app') == b'42\n'
     return writable[6]
 

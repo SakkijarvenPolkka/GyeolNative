@@ -182,7 +182,7 @@ end
     builds = []
     for source in (unit, packed):
         exe = source.with_name(source.name + '.exe')
-        suite.cmd([cc, 'build', source, '--target', target, '-o', exe])
+        suite.cmd([cc, 'dev', 'build', source, '--target', target, '-o', exe])
         builds.append(exe.read_bytes())
         if target == host:
             actual = invoke([exe, '4'], suite.work)
@@ -192,7 +192,7 @@ end
     assert builds[0] == builds[1]
     wrong = records.replace('7 apply 2 2 6', '7 apply 2 6 2')
     unit.write_bytes(f'gir1\nlink {len(wrong)}\n{wrong}{decl}'.encode('ascii'))
-    assert suite.cmd([cc, 'check', unit, '--target', target, '--json'], 1)['code'] == 'S345'
+    assert suite.cmd([cc, 'dev', 'check', unit, '--target', target, '--json'], 1)['code'] == 'S345'
     suite.counts['linkedRefused'] += 1
 
 

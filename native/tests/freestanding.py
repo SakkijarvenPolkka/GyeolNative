@@ -10,7 +10,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, root, host, suffix, invoke
+from variants import cc, root, host, suffix, invoke, dev_success
 
 raw_targets = ('bare-x64', 'bare-arm64', 'bare-rv64')
 targets = (*raw_targets, 'uefi-x64')
@@ -44,7 +44,7 @@ def compile_for(target, units, error=None, timed=False):
                 else [verb, *options, *units])
         if not single:
             args[0] += '-many'
-        cmd = [cc, *args, '--target', target]
+        cmd = [cc, 'dev', *args, '--target', target]
         result = invoke(cmd, work, int(bool(error)))
         info = json.loads(result.stdout)
         if error:
@@ -56,7 +56,7 @@ def compile_for(target, units, error=None, timed=False):
                 src[:a].decode()
                 src[:b].decode()
         else:
-            check(info == {'ok': True}, (args, info))
+            check(info == dev_success(), (args, info))
     if not error:
         raw = output.read_bytes()
         check(len(raw) > 0, target)
@@ -136,12 +136,12 @@ def main():
         work = Path(folder)
         sample = examples/'samples.gy'
         app = work/('meter'+suffix)
-        invoke([cc, 'build-many', '-o', app, sample, examples/'host.gy'], work)
+        invoke([cc, 'dev', 'build-many', '-o', app, sample, examples/'host.gy'], work)
         check(invoke([app], work).stdout.strip() == b'42', 'hosted sample')
         entry = 'fn main(a:i64,b:i64)->i64{return a+2*b;}'
         if sys.platform == 'win32':
             invalid_path = work/'host.bin'
-            result = invoke([cc,'build-many','-o',invalid_path,sample,examples/'host.gy'],work,1)
+            result = invoke([cc,'dev','build-many','-o',invalid_path,sample,examples/'host.gy'],work,1)
             check(json.loads(result.stdout)['code']=='S500' and not invalid_path.exists(), 'host extension')
         hashes = {}
         for t in targets:

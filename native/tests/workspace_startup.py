@@ -52,7 +52,7 @@ def growth(compiler, folder, control_mib):
     padding = b' ' * (piece*MiB)
     left.write_bytes(b'fn main(x:i64)->i64{return other(x)+1;}\n'+padding)
     right.write_bytes(padding+b'fn other(x:i64)->i64{return x*2-1;}\n')
-    cmd = ('build-many', '-o', out, left, right)
+    cmd = ('dev', 'build-many', '-o', out, left, right)
     invoke([compiler, *cmd], folder)
     expected = digest(out)
     out.unlink()
@@ -108,11 +108,11 @@ def validate(compiler, folder):
         src = folder/'small.gy'
         src.write_text('fn main(x:i64)->i64 { return 2*x+2; }\n', encoding='ascii')
         reference = folder/'control'
-        invoke([compiler,'build',src,'-o',reference], folder)
+        invoke([compiler,'dev','build',src,'-o',reference], folder)
         working = (72, 76)
         for mib in (START//MiB, *working):
             dest = folder/f'limited-{mib}'
-            result = constrained(compiler, folder, mib, 'build', src, '-o', dest)
+            result = constrained(compiler, folder, mib, 'dev', 'build', src, '-o', dest)
             if mib * MiB == START:
                 assert result.returncode == 1 and not dest.exists(), result
                 assert json.loads(result.stdout)['code'] == 'S501', result

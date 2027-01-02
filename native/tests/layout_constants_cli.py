@@ -34,8 +34,8 @@ if __name__ == '__main__':
     with TemporaryDirectory(dir=root/'build', prefix='layout-cli-') as temp:
         cli.work = work = Path(temp)
         cli.writer = work/('layout-constants'+suffix)
-        invoke([cc, 'check-many', *cli.sources, '--json'], work)
-        invoke([cc, 'build-many', '-o', cli.writer, *cli.sources], work)
+        invoke([cc, 'dev', 'check-many', *cli.sources, '--json'], work)
+        invoke([cc, 'dev', 'build-many', '-o', cli.writer, *cli.sources], work)
         cli.check(b'NEW.inc' in invoke([cli.writer, '--help'], work).stdout, 'help')
         cli.check(b'usage' in invoke([cli.writer], work, 2).stderr, 'missing arguments')
         for target in ('linux-x64', 'windows-x64'):

@@ -1,6 +1,6 @@
 {
   "name": "Gyeol",
-  "version": "0.2.0-rc.3",
+  "version": "0.2.0",
   "schema": 1,
   "targets": [
     "windows-x64",
@@ -267,9 +267,10 @@
       "explain array",
       "explain S305",
       "check FILE [--json] [--target linux-x64|windows-x64]",
-      "build FILE -o NEW [--target linux-x64|windows-x64] [--incremental FILE]",
-      "object|header|proof FILE -o NEW [--target linux-x64|windows-x64]",
-      "verify FILE -o IMAGE [--target linux-x64|windows-x64]",
+      "build FILE -o NEW [--json] [--target linux-x64|windows-x64] [--incremental FILE]",
+      "object|header|proof FILE -o NEW [--json] [--target linux-x64|windows-x64]",
+      "verify FILE -o IMAGE [--artifact executable|object|header|proof] [--json] [--target linux-x64|windows-x64]",
+      "check|build|object|header|proof|verify --help [--json]",
       "dev check FILE [--json [--fix-suggestions]] [--target TARGET]",
       "dev check --export FILE [--json] [--target linux-x64|windows-x64]",
       "dev check --export FILE [--json] --target bare-x64",
@@ -278,6 +279,7 @@
       "dev build-many [--jobs N] [--timed] -o NEW FILE ... [--target TARGET] [--incremental FILE]",
       "dev object|header|proof FILE -o NEW [--target linux-x64|windows-x64]",
       "dev proof FILE -o NEW --target bare-x64",
+      "dev evidence FILE -o NEW --target linux-x64|windows-x64",
       "ir-pack|ir-dump FILE -o NEW",
       "rebuild -o NEW [--target OS] [--incremental FILE]",
       "rebuild-seed -o NEW [--target OS]",
@@ -293,8 +295,8 @@
     ],
     "notes": [
       "Default check, build, object, header, proof and verify require a trusted project installation. Each enforces @spec, @machine_contract, nmh:data, grammar variants and independent gyeol-verify replay. Missing, unknown or unapproved inputs fail closed.",
-      "Use a separately reviewed gyeol.policy.json in the current directory. Certified v1 accepts one relative ASCII .gy source with a closed pure i64 call tree, an annotated main, 1..4 live inputs and at most 65536 tuples. See docs/closed-project.md.",
-      "Use verify FILE -o IMAGE to replay the image and its .gyeol.json receipt. Use a fresh output name for each certified export. Do not trust a copied receipt without a trusted replay.",
+      "Use a separately reviewed gyeol.policy.json in the current directory. Both profiles accept one relative UTF-8 path, one closed pure i64 call tree, an annotated main, 1..4 live inputs and at most 65536 tuples. Version 2 binds names and positions. Review ambiguous v1 formulas and approve a new policy digest before migration. See docs/closed-project.md.",
+      "Use verify with the artifact, --artifact executable|object|header|proof and its .gyeol.json receipt. Executable is the default. Use fresh output names. The six policy commands support --help and one JSON record with --json.",
       "Use dev explicitly for uncertified development, FFI, bare targets, general programs, the catalog examples and legacy standalone exports. Never downgrade a failed certification automatically. Rebuild commands are bootstrap operations.",
       "Windows compiler rebuilds require .exe. Run rebuild from the compiler source directory with a new output path. Both hosts assemble their own platform sources.",
       "Development mode. By default, -o requires a new path (S503). On build, build-many, object, header, proof, ir-pack and ir-dump, use --force or --overwrite once to replace an existing regular output after success. A failed build keeps the previous file. Keep inputs, output and cache separate. A plain name collision keeps the compact S503 response. With --force or --overwrite, S503 includes outputReason and message. OS failures can include outputStage and the native errno or win32 error. See docs/parallel.md.",
@@ -310,7 +312,8 @@
       "Development mode. Mixed .gy modules share one symbol table. build needs main. object, header and proof select contracted functions. check --export requires an export. build-many accepts an entry .gir followed by .gy modules for named calls to contracted byte regions and scalar functions, including checked signed arguments. A text GIR1 entry can embed checked declarations after its records. The link length counts bytes with LF line endings. Use check, build, object, header or proof. ir-pack preserves names and declarations in GIB1LINK. Plain GIB1 uses numeric calls.",
       "Development mode. OS is windows-x64 or linux-x64. TARGET also accepts bare-x64, bare-arm64, bare-rv64 or uefi-x64 for .gy sources. Select the same target for check and build. Bare and UEFI images do not support --timed, GIR input, or contracted symbols.",
       "Development mode. Use --target bare-x64 with check, check --export or proof for standalone scalar @spec functions. A successful arithmetic report covers the checked symbols only. This source profile has no build, object or header output.",
-      "Run capabilities --json on gyeol-verify for hosted scalar proofs or on gyeol-recheck for scalar-io v1 rows. Both programs are built from public Gyeol sources. Neither accepts a bare report."
+      "Run capabilities --json on gyeol-verify for hosted scalar proofs or on gyeol-recheck for scalar-io v1 rows. Both programs are built from public Gyeol sources. Neither accepts a bare report.",
+      "dev evidence combines the checked object, proof and header in a GEV1 packet and prints the application symbol map. Its output is uncertified. A trusted broker still obtains independent clean references."
     ],
     "certification": {
       "profile": "closed-i64-v1",
@@ -360,6 +363,21 @@
         "dynamic LUT",
         "multiple modules",
         "bare targets"
+      ],
+      "profiles": [
+        "closed-i64-v1",
+        "closed-i64-v2"
+      ],
+      "scope": "closed-scalar-v1",
+      "policyVersions": [
+        1,
+        2
+      ],
+      "artifactKinds": [
+        "executable",
+        "object",
+        "header",
+        "proof"
       ]
     }
   },
@@ -447,7 +465,7 @@
   ],
   "machine": {
     "ordinaryFunctions": "Native scalar @spec and @machine_contract accept one or more explicit scalar inputs and a scalar result. The signature determines the input count. The native leaf uses separate integer and floating register banks plus read-only incoming stack slots. Under register pressure a standalone scalar spec may spill to checked private stack slots. A machine contract must permit spills and supply enough max_stack. Use let, var, updates and returns with + - * & | ^, immediate << >> >>> (counts 0..63), unary - or ~, min and max. The body also accepts i64.add, i64.sub, i64.and and i64.or with two scalar expressions. In the reference formula use add, sub, band and bor, respectively. A standalone scalar @spec without proof: poly also permits if, else if, else and early returns. Use one i64, f32 or f64 comparison per condition with operands of the same type. Each braced arm must contain a return. Branch continuations, loop frames and scalar reference operators have paged storage. Every path through the function must return. Check all arms, including those outside the input ranges. Input-dependent for ranges and while loops expand under interval bounds. Loops may bind, update and nest loops. Ranges evaluate both bounds once. A standalone scalar spec may use guarded direct and mutual recursion. Every call to an annotated peer must stay inside its declared ranges. The compiler must establish all exits within its expansion resources. Pure local scalar helpers expand in their own scope. Runtime calls, early returns inside loops, integer division, remainder and effects are unavailable. Native application and external entry points use the same checked bytes. Calls in return expressions use queued expansion. Work bounds still apply.",
-    "scalarSpec": "Use xN in declaration order with one inclusive i64 rangeN per input. Indices are canonical zero-based decimals. Native and Portable input counts follow the function signature. Layout lanes have separate indices. Ranges alone in @machine_contract give no arithmetic proof. The default sweeps domains up to scalarChecks.caseLimit tuples, then selects a proof automatically. Use proof: auto to try a polynomial grid, exact bitvector equivalence or a complete sweep even on small domains. Bitvector proofs report zero enumerated cases. Use proof: poly for add, sub and mul with safe reference intervals. Use proof: exhaustive to require every tuple. After the ranges, work: N assigns this export its own allowance in units of scalarChecks.workUnitSize operations. Automatic work units per export are the larger of scalarChecks.workUnits and the live schedule cost plus arity. Expansion adds the declaration size to its automatic reserve. Explicit allowances remain strict. Word congruence and interval subdivision can finish a proof before bit expansion. When affordable, reserve a complete sweep to recover from an exhausted decision diagram. Reject any unfinished proof. Reference arithmetic is checked signed i64. shl, sar and shr are 64-bit word shifts with literal counts 0..63. The decoder evaluates final register operations and conditional moves. Scalar expansion and replay grow in pages. An explicit work allowance also controls expansion. Use proof: portable on every export in a hosted module for a checked software plan. Use gyeol-verify --portable PLAN.json for plan replay. Use bootstrap/portable_scalar.py with the original source and --verify-bundle DIR to compare the final image. See docs/scalar-portable.md. This mode cannot assert a machine contract. Optional nmh: data before result requires live data dependence beyond selecting constants. It is a source policy and can reject valid tables. Use proof: symbolic for a complete bitvector decision or proof: pieces for disjoint signed polynomial boxes selected by min and max. These hosted modes use the declared signature and work allowance. Unfinished proofs are rejected.",
+    "scalarSpec": "Use xN in declaration order with one inclusive i64 rangeN per input. Indices are canonical zero-based decimals. Native and Portable input counts follow the function signature. Layout lanes have separate indices. Ranges alone in @machine_contract give no arithmetic proof. The default sweeps domains up to scalarChecks.caseLimit tuples, then selects a proof automatically. Use proof: auto to try a polynomial grid, exact bitvector equivalence or a complete sweep even on small domains. Bitvector proofs report zero enumerated cases. Use proof: poly for add, sub and mul with safe reference intervals. Use proof: exhaustive to require every tuple. After the ranges, work: N assigns this export its own allowance in units of scalarChecks.workUnitSize operations. Automatic work units per export are the larger of scalarChecks.workUnits and the live schedule cost plus arity. Expansion adds the declaration size to its automatic reserve. Explicit allowances remain strict. Word congruence and interval subdivision can finish a proof before bit expansion. When affordable, reserve a complete sweep to recover from an exhausted decision diagram. Reject any unfinished proof. Reference arithmetic is checked signed i64. shl, sar and shr are 64-bit word shifts with literal counts 0..63. The decoder evaluates final register operations and conditional moves. Scalar expansion and replay grow in pages. An explicit work allowance also controls expansion. Use proof: portable on every export in a hosted module for a checked software plan. Use gyeol-verify --portable PLAN.json for plan replay. Use bootstrap/portable_scalar.py with the original source and --verify-bundle DIR to compare the final image. See docs/scalar-portable.md. This mode cannot assert a machine contract. Optional nmh: data before result requires a live input and two in-range outputs that differ along one active data path. This bounded word-level source check can reject valid tables and inconclusive searches. Arithmetic proof remains mandatory. Use proof: symbolic for a complete bitvector decision or proof: pieces for disjoint signed polynomial boxes selected by min and max. These hosted modes use the declared signature and work allowance. Unfinished proofs are rejected.",
     "expressionKernels": "One module can include scalar functions, ordinary callers, register leaves and in-place kernels. Choose kernel u8, u16 or i16, optionally with x2 or x4. Widen bytes using widen(data), compute in u16 lanes and use pack_sat to clamp signed words to 0..255. Read words with load(data). The compiler generates a 16-byte loop and an element-group tail.",
     "mapOperations": "Use splat(n), lane(i,n), shuffle(value,selectors) and the word operations. A shuffle selects within a group. The u16x8 leaf and mapped kernels share the expression graph, live-value scheduler and SIMD encoder. Maps may use XMM0..7 under the System V ABI. Register pressure that cannot be resolved without spilling reports S325.",
     "arithmeticSpec": "Use @spec { layout: u8 each: bxor(x,255) } or @spec { layout: u8x2 lanes: [x1,x0] }. A formula may use its own lane x and other lanes x0..x3 in its group. Per-output verification includes all dependencies of the decoded code and the formula. The default per-output bit allowance is scalarChecks.packedDefaultBits. Use budget: N for a positive bit allowance. Optional work: N allocates local execution units after the budget. A complete representable product must fit the available work. Legacy rgba8 and pcm16 layouts remain supported.",

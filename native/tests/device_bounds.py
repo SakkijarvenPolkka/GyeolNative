@@ -8,7 +8,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, root, invoke, suffix
+from variants import cc, root, invoke, suffix, dev_success
 from freestanding import efi, targets
 
 MIN, MAX = -(1 << 63), (1 << 63)-1
@@ -143,7 +143,7 @@ def arithmetic(compiler, sources, work):
     unit.write_bytes('\n'.join(lines).encode())
     binary = work/('device-calculations'+suffix)
     for args in [['check', unit, '--json'], ['build', unit, '-o', binary]]:
-        assert json.loads(invoke([compiler, *args], work).stdout) == {'ok': True}
+        assert json.loads(invoke([compiler, 'dev', *args], work).stdout) == dev_success()
     output = [int(x) for x in invoke([binary], work).stdout.splitlines()]
     for i, (expr, want) in enumerate(plain):
         assert output[i] == want, (expr, output[i], want)
@@ -160,19 +160,19 @@ def arithmetic(compiler, sources, work):
     return dict(sizes=len(plain), transfers=len(fields), source=sha256(unit.read_bytes()).hexdigest())
 
 
-def invoke_target(compiler, work, target, label, text, error=None):
+def invoke_target(compiler, work, target, label, text, error=None, *, historical=False):
     source = work/(label+'.gy')
     dest = work/(label+('.efi' if target == 'uefi-x64' else '.bin'))
     source.write_bytes(text.encode())
     rows = []
     for args in [['check', source, '--json'], ['build', source, '-o', dest]]:
-        p = invoke([compiler, *args, '--target', target], work, int(bool(error)))
+        p = invoke([compiler, *([] if historical else ['dev']), *args, '--target', target], work, int(bool(error)))
         row = json.loads(p.stdout)
         if error:
             assert not dest.exists() and row['ok'] is False and row['code'] == error, (label, row)
             assert 0 <= row['offset'] < len(text.encode()), (label, row)
         else:
-            assert row == {'ok': True}, (label, row)
+            assert row == ({'ok': True} if historical else dev_success()), (label, row)
         rows.append(row)
     assert rows[0] == rows[1], (label, rows)
     return (None, rows[0]) if error else (dest.read_bytes(), None)
@@ -198,7 +198,7 @@ def compare(compiler, reference, work, emulate):
             code = efi(raw) if target == 'uefi-x64' else raw
             item = results[name] = dict(text=sha256(code).hexdigest(), image=sha256(raw).hexdigest())
             if reference:
-                old, _ = invoke_target(reference, work, target, label+'-ref', source)
+                old, _ = invoke_target(reference, work, target, label+'-ref', source, historical=True)
                 old_code = efi(old) if target == 'uefi-x64' else old
                 assert old_code == code, (label, 'device machine code changed')
                 assert old == raw, (label, 'complete device image changed')
@@ -224,7 +224,7 @@ def compare(compiler, reference, work, emulate):
             label = target+'-invalid-'+str(i)
             _, issue = invoke_target(compiler, work, target, label, text, error)
             if reference:
-                _, original = invoke_target(reference, work, target, label+'-ref', text, error)
+                _, original = invoke_target(reference, work, target, label+'-ref', text, error, historical=True)
                 assert issue['span'] == original['span'], (label, issue, original)
         results['rejected'] = len(invalid)
     return summary

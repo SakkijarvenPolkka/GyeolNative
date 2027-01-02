@@ -34,13 +34,13 @@ with TemporaryDirectory(dir=root / 'build', prefix='f64-scans-') as folder:
     def exercise(name, code, expected, direct=False):
         global passed, observations
         src.write_bytes(code.encode())
-        assert json.loads(invoke([cc, 'check', src, '--json'], work).stdout)['ok']
+        assert json.loads(invoke([cc, 'dev', 'check', src, '--json'], work).stdout)['ok']
         exe = work / (name + suffix)
-        invoke([cc, 'build', src, '-o', exe], work)
+        invoke([cc, 'dev', 'build', src, '-o', exe], work)
         lines = [str(v).lower() for v in expected]
         commands = [[exe]]
         if direct and win:
-            commands.append([cc, 'run', src])
+            commands.append([cc, 'dev', 'run', src])
         for cmd in commands:
             got = invoke(cmd, work).stdout.decode().splitlines()
             assert len(got) == len(lines), (name, len(got), len(lines))
@@ -81,7 +81,7 @@ with TemporaryDirectory(dir=root / 'build', prefix='f64-scans-') as folder:
             assert (ordered in native) == (n >= 8), n
             other = 'linux-x64' if host == 'windows-x64' else 'windows-x64'
             cross = work / ('cross'+str(n))
-            invoke([cc, 'build', src, '-o', cross, '--target', other], work)
+            invoke([cc, 'dev', 'build', src, '-o', cross, '--target', other], work)
             image = cross.read_bytes()
             assert image.startswith(b'\x7fELF' if win else b'MZ'), other
             assert native in image, (n, other)
@@ -118,7 +118,7 @@ with TemporaryDirectory(dir=root / 'build', prefix='f64-scans-') as folder:
     src.write_text('fn main()->i64{return array_find([0.0;8],1);}', encoding='ascii')
     out = work / ('bad'+suffix)
     for args in (['check', src, '--json'], ['build', src, '-o', out]):
-        diag = json.loads(invoke([cc, *args], work, 1).stdout)
+        diag = json.loads(invoke([cc, 'dev', *args], work, 1).stdout)
         assert diag['code'] == 'S305' and not out.exists(), diag
         passed += 1
 

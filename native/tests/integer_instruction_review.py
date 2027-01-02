@@ -43,7 +43,7 @@ def type_errors(work):
             at = text.encode().index(value.encode())
             out = work/f'refused-{op}-{index}{suffix}'
             for args in (['check-many', lib, entry, '--json'], ['build-many', '-o', out, lib, entry]):
-                err = json.loads(invoke([cc, *args], work, 1).stdout)
+                err = json.loads(invoke([cc, 'dev', *args], work, 1).stdout)
                 assert not out.exists() and err['code'] == 'S305' and err['fileIndex'] == 2, err
                 assert (err['symbol'], err['argIndex'], err['expected'], err['actual']) == (op, index, 'i64', ty), err
                 assert err['span'] == dict(start=at, end=at+len(value.encode())), err
@@ -73,7 +73,7 @@ def review(work, reference):
             if reference:
                 infix = prefix + f'a{sign}b' + tail
                 assert build(good, 'object', target=target) == build(
-                    infix, 'object', target=target, compiler=reference)
+                    infix, 'object', target=target, compiler=reference, historical=True)
             for verb in ('check', 'build', 'object', 'header', 'proof'):
                 err = build(wrong, verb, 'S324', target)
                 assert err['span'] == dict(start=at, end=at+len(other)), err
@@ -95,7 +95,7 @@ def review(work, reference):
 
     executables = [build(program(typed))]
     if reference:
-        executables.append(build(program(infix), compiler=reference))
+        executables.append(build(program(infix), compiler=reference, historical=True))
     values = (-EDGE, -EDGE+1, -(1 << 32), -1, 0, 1, 1 << 32, EDGE-2, EDGE-1)
     for a, b in product(values, repeat=2):
         expected = [word(f(word(g(a, b)), word(g(b, 1)))) for f, g in models]

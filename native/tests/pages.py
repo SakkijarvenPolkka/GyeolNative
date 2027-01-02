@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys,json,hashlib
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,host,win,suffix,invoke
+from variants import root,cc,host,win,suffix,invoke,dev_success
 count=0
 M=1<<20
 def run(*args,code=0):
@@ -16,11 +16,11 @@ def file(name,data):
     return path
 def build(data,code=None):
     src=file('page',data); out=work/(str(count)+suffix)
-    info=json.loads(run(cc,'build',src,'-o',out,code=int(bool(code))).stdout)
+    info=json.loads(run(cc,'dev','build',src,'-o',out,code=int(bool(code))).stdout)
     if code:
         assert info.get('code')==code and not out.exists(),(info,code)
         return info
-    assert info=={'ok':True}
+    assert info==dev_success()
     return out
 
 with TemporaryDirectory(prefix='pages-',dir=root/'build') as tmp:
@@ -47,10 +47,10 @@ with TemporaryDirectory(prefix='pages-',dir=root/'build') as tmp:
     second=file('second',b'\xef\xbb\xbf'+b' '*(4*M+19)+b'fn extra()->i64{return helper(0);}')
     third=file('third',b'\xef\xbb\xbffn main()->i64{return extra();}')
     out=work/('multi'+suffix)
-    run(cc,'build-many','-o',out,first,second,third)
+    run(cc,'dev','build-many','-o',out,first,second,third)
     assert run(out).stdout.strip()==b'42'
     bad=file('bad',b'\xef\xbb\xbf'+b' '*far+tail)
-    error=json.loads(run(cc,'check-many',first,second,bad,code=1).stdout)
+    error=json.loads(run(cc,'dev','check-many',first,second,bad,code=1).stdout)
     assert error['code']=='S305' and error['line']==1 and error['column']==1+far+tail.index(b'false'),error
     assert error['offset']==3+far+tail.index(b'false'),error
     for n in (M-1,M,M+7):
@@ -69,7 +69,7 @@ fn main()->i64{var sum:i64=0;for n in 0..8{
     assert run(exe).stdout.strip()==b'404'
     assert exe.read_bytes()==build(data).read_bytes()
     if win:
-        p=run(cc,'test',file('largeA',data),file('largeB',data))
+        p=run(cc,'dev','test',file('largeA',data),file('largeB',data))
         assert json.loads(p.stdout.splitlines()[-1])==dict(ok=True,total=2,failed=0)
     late=build(padding+tail.replace('pair(n,','pair(false,'),'S305')
     assert late['symbol']=='pair' and late['argIndex']==1 and late['actual']=='bool',late
@@ -82,7 +82,7 @@ fn main()->i64{var sum:i64=0;for n in 0..8{
     assert error['symbol']=='pair' and error['actual']=='bool',error
     if win:
         longfile=file('batch_source',b' '*(5*M)+large.encode())
-        assert json.loads(run(cc,'test',longfile,file('small_again',good),longfile).stdout.splitlines()[-1])==dict(ok=True,total=3,failed=0)
+        assert json.loads(run(cc,'dev','test',longfile,file('small_again',good),longfile).stdout.splitlines()[-1])==dict(ok=True,total=3,failed=0)
     repeat=build('fn main(i:i64)->i64{var a:[i64;2048]=[7;2048];a=array_replace(a,i,19);return a[i]+array_len(a);}')
     for i in (0,1023,1024,2047): assert run(repeat,str(i)).stdout.strip()==b'2067'
     for i in (-1,2048,2**63-1): assert run(repeat,str(i),code=2).stderr.startswith(b'R007 ')

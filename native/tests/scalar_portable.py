@@ -23,8 +23,8 @@ def bits(w, x):
 def run(work):
     counts = Counter()
     checker = work/('verify.exe' if win else 'verify')
-    invoke([cc, 'build', root/'verify_scalar.gy', '-o', checker], work)
-    driver = [*DRIVER, '--checker', checker]
+    invoke([cc, 'dev', 'build', root/'verify_scalar.gy', '-o', checker], work)
+    driver = [*DRIVER, '--dev', '--checker', checker]
     unit = work/'unit.gy'
 
     def sample(src, dest, target=host):
@@ -49,7 +49,7 @@ def run(work):
         unit.write_bytes(src.encode())
         for mode in modes:
             opt = [] if mode == 'check' else ['-o', 'refused.out']
-            data = json.loads(invoke([cc, mode, 'unit.gy', *opt], work, 1).stdout)
+            data = json.loads(invoke([cc, 'dev', mode, 'unit.gy', *opt], work, 1).stdout)
             assert not data['ok'] and not (work/'refused.out').exists(), data
             counts['refused'] += 1
 
@@ -285,7 +285,7 @@ def run(work):
             execute(exe, [], [9])
         bad = exports.replace('return x;', 'return x+1;', 1)
         unit.write_text(bad+'fn main()->i64 {return 9;}', 'ascii')
-        failed = json.loads(invoke([cc,'proof',unit.name,'-o','bad.json','--target',target],work,1).stdout)
+        failed = json.loads(invoke([cc,'dev','proof',unit.name,'-o','bad.json','--target',target],work,1).stdout)
         assert failed['code']=='S350' and not (work/'bad.json').exists(), failed
         counts['refused'] += 1
     refuse(source, ('build', 'object', 'header'))
@@ -367,7 +367,7 @@ fn main(n:i64)->i64 {return rotate(n);}'''
                     proof = work/'nested.json'
                     proof.unlink(missing_ok=True)
                     valid = not error
-                    d = json.loads(invoke([cc, 'proof', unit.name, '-o', proof.name],
+                    d = json.loads(invoke([cc, 'dev', 'proof', unit.name, '-o', proof.name],
                                           work, int(not valid)).stdout)
                     assert d['ok'] == valid and proof.exists() == valid, d
                     if valid:

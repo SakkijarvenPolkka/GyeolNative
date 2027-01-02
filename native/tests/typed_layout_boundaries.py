@@ -161,7 +161,7 @@ def rejections(work, compiler, source, counts):
         right = left+len(token.encode())
         errors = []
         for args in (['check', unit, '--json'], ['build', unit, '-o', dest]):
-            err = json.loads(invoke([compiler, *args], work, 1).stdout)
+            err = json.loads(invoke([compiler, 'dev', *args], work, 1).stdout)
             assert err['ok'] is False and err['code'] and not dest.exists(), err
             assert err['code'] == code, err
             a, b = err['span']['start'], err['span']['end']

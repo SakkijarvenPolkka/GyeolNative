@@ -62,7 +62,7 @@ fn main()->i64 {
 """
     source, driver = suite.work/'trials.gy', suite.work/('trials'+suffix)
     source.write_text(unit, 'ascii')
-    suite.cmd([cc,'build-many',source,numeric,'-o',driver])
+    suite.cmd([cc,'dev','build-many',source,numeric,'-o',driver])
     output = invoke([driver],suite.work).stdout.strip()
     assert output == b'1607200', output
     suite.counts['modelCompared'] += 1
@@ -129,7 +129,7 @@ def sweep(suite,target):
     src=suite.work/'badpoly.gy'
     src.write_text(DEMO.replace('result: f64add','proof:poly result: f64add'),'ascii')
     out=suite.work/'absent'
-    error=suite.cmd([cc,'proof',src,'-o',out,'--target',target],1)
+    error=suite.cmd([cc,'dev','proof',src,'-o',out,'--target',target],1)
     assert error['code']=='S357' and not out.exists(),error
     suite.counts['invalidMode']+=1
 

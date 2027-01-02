@@ -31,7 +31,7 @@ def program():
 def exercise(suite, target):
     files = suite.compile(program(), target, ("build", "proof", "object"))
     fresh = suite.work / ("rebuilt-" + target)
-    suite.cmd([cc, "build", files["source"], "--target", target, "-o", fresh])
+    suite.cmd([cc, "dev", "build", files["source"], "--target", target, "-o", fresh])
     view = suite.cmd([cc, "inspect", "--symbols", files["source"], "--target", target])
     symbols = suite.work / "map.json"
     symbols.write_text(json.dumps(view), "ascii")

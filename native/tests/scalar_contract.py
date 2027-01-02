@@ -500,8 +500,8 @@ def selections():
     module=work/'clamp.gy'
     module.write_text(source.split('fn main')[0],'ascii')
     code=work/('caller'+suffix)
-    invoke([cc,'check-many',gir,module],work)
-    invoke([cc,'build-many','-o',code,gir,module],work)
+    invoke([cc,'dev','check-many',gir,module],work)
+    invoke([cc,'dev','build-many','-o',code,gir,module],work)
     check(code.read_bytes().count(body)==1,gir)
     check(int(invoke([code,'4294967264'],work).stdout)==4294967296,gir)
     for x in (0,4294967360):

@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys, json, struct, hashlib
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root, cc, win, host, suffix, invoke, prologue, epilogue
+from variants import root, cc, win, host, suffix, invoke, prologue, epilogue, dev_success
 
 count=0
 def run(*cmd,code=0):
@@ -16,11 +16,11 @@ def build(source,err=None,target=host):
     src=work/'t.gy'
     src.write_bytes(source if isinstance(source,bytes) else source.encode())
     dst=work/(str(count)+suffix)
-    info=json.loads(run(cc,'build',src,'-o',dst,'--target',target,code=int(bool(err))).stdout)
+    info=json.loads(run(cc,'dev','build',src,'-o',dst,'--target',target,code=int(bool(err))).stdout)
     if err:
         assert not dst.exists() and info.get('code')==err,(info,err)
         return info
-    assert info=={'ok':True} and dst.exists()
+    assert info==dev_success() and dst.exists()
     return dst
 
 def output(program,*args,expected):
@@ -229,11 +229,11 @@ with TemporaryDirectory(prefix='limits-',dir=root/'build') as temp:
         if i==0: source='fn main()->i64{return u64()+u128()+u256()+u512();}'
         (work/name).write_bytes((b'\xef\xbb\xbf' if i%2==0 else b'')+source.encode())
     joined=work/('many'+suffix)
-    run(cc,'build-many','-o',joined,*names)
+    run(cc,'dev','build-many','-o',joined,*names)
     output(joined,expected=[960])
     last=b'\xef\xbb\xbf// \xe2\x98\x83\nfn u512()->i64{return false;}'
     (work/names[-1]).write_bytes(last)
-    err=json.loads(run(cc,'check-many',*names,code=1).stdout)
+    err=json.loads(run(cc,'dev','check-many',*names,code=1).stdout)
     assert (err['code'],err['fileIndex'])==('S305',len(names)),err
     assert last[err['span']['start']:err['span']['end']]==b'false',err
     # A very long DAG needs guards regardless of cycle detection.

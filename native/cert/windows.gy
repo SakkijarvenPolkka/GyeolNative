@@ -19,15 +19,43 @@ fn system_target()->str { return "windows-x64"; }
 fn driver_name()->str { return "gyeol.exe"; }
 fn check_name()->str { return "gyeol-verify.exe"; }
 
-fn wide(s:str,buf:[]mut u8)->unit {
-    let n=codepoint_count(s);
-    assert(array_len(buf)==2*(n+1));
-    for i in 0..n {
-        let c=codepoint_at(s,i);
-        assert(c>0 && c<128);
-        buf[2*i]=c;
-    }
+// Win32 W functions take a NUL-terminated sequence of UTF-16 code units.
+// Each scalar needs at most as many UTF-16 units as its UTF-8 byte length.
+fn wide_unit(buf:[]mut u8,offset:i64,value:i64)->unit {
+    buf[offset]=value & 255;
+    buf[offset+1]=value >> 8;
 }
+fn wide(s:str,buf:[]mut u8)->unit {
+    assert(array_len(buf)==2*(byte_len(s)+1));
+    var p=0;
+    for i in 0..codepoint_count(s) {
+        let c=codepoint_at(s,i);
+        assert(c>0 && c<=0x10ffff && (c<0xd800 || c>0xdfff));
+        if c<0x10000 {
+            wide_unit(buf,p,c);
+        } else {
+            let pair=c-0x10000;
+            wide_unit(buf,p,0xd800+(pair >> 10));
+            p=p+2;
+            wide_unit(buf,p,0xdc00+(pair & 0x3ff));
+        }
+        p=p+2;
+    }
+    wide_unit(buf,p,0);
+}
+
+// CSTR_EQUAL denotes the same ordinal spelling under Win32 case folding.
+// Treat an indeterminate comparison as a collision, never as distinct.
+@extern("KERNEL32.dll","CompareStringOrdinal") fn compare_ordinal(a:i64,alen:i32,b:i64,blen:i32,fold:i32)->i32;
+@unsafe fn same_destination(a:str,b:str)->bool {
+    let left=bytes(2*(byte_len(a)+1));
+    let right=bytes(2*(byte_len(b)+1));
+    wide(a,left);
+    wide(b,right);
+    let order=compare_ordinal(addr(left),-1,addr(right),-1,1);
+    return order==0 || order==2;
+}
+
 @unsafe fn sibling(name:str,buf:[]mut u8)->unit {
     assert(array_len(buf)==65536);
     var p=module_file(0,addr(buf),32768);
@@ -87,19 +115,20 @@ fn wide(s:str,buf:[]mut u8)->unit {
     wide(dst,b);
     return move_new(addr(a),addr(b))!=0;
 }
-@unsafe fn installed(name:str,size:i64,expected:str)->bool {
+// The broker reserves one extra byte to detect growth during the read.
+@unsafe fn read_tool(name:str,data:[]mut u8)->bool {
+    let size=array_len(data)-1;
+    if size<=0 { return false; }
     let bin=bytes(65536);
     sibling(name,bin);
     let h=open_win(addr(bin),2147483648,1,0,3,128,0);
     if h==-1 { return false; }
     let meta=bytes(8);
     let word=ptr(*mut i64,addr(meta));
-    let data=bytes(size);
     var ok=size_win(h,addr(meta))!=0 && word[0]==size;
     word[0]=0;
-    if ok { ok=read_win(h,addr(data),size,addr(meta),0)!=0 && word[0]==size; }
-    if drop_handle(h)==0 { return false; }
-    return ok && file_digest(data)==expected;
+    if ok { ok=read_win(h,addr(data),array_len(data),addr(meta),0)!=0 && word[0]==size; }
+    return drop_handle(h)!=0 && ok;
 }
 @unsafe fn child(tool:str,arguments:str,log:str)->i64 {
     let bin=bytes(65536);
@@ -114,7 +143,7 @@ fn wide(s:str,buf:[]mut u8)->unit {
     attrs[0]=24;
     attrs[16]=1;
     let h=open_win(addr(file),1073741824,1,addr(attrs),1,128,0);
-    if h == -1 { return -1; }
+    if h == -1 { return TOOL_LOG_FAILED; }
     let startup=bytes(104);
     startup[0]=104;
     startup[61]=1;
@@ -126,13 +155,18 @@ fn wide(s:str,buf:[]mut u8)->unit {
     let handles=ptr(*mut i64,addr(info));
     let started=new_process(addr(bin),addr(cmd),0,0,1,0,0,0,addr(startup),addr(info));
     let close_log=drop_handle(h);
-    if started==0 { return -1; }
+    if started==0 {
+        if close_log==0 { return TOOL_CLOSE_FAILED; }
+        return TOOL_START_FAILED;
+    }
     let close_thread=drop_handle(handles[1]);
     let wait=wait_process(handles[0],4294967295);
     let rc=bytes(8);
-    let success=process_code(handles[0],addr(rc));
+    // STILL_ACTIVE is not a completed DWORD until the wait succeeds.
+    let success=wait==0 && process_code(handles[0],addr(rc))!=0;
     let closed=drop_handle(handles[0]);
-    if wait!=0 || success==0 || closed==0 || close_thread==0 || close_log==0 { return -1; }
+    if !success { return -1; }
+    if closed==0 || close_thread==0 || close_log==0 { return TOOL_CLOSE_FAILED; }
     return ptr(*mut i64,addr(rc))[0];
 }
 
@@ -140,7 +174,12 @@ fn wide(s:str,buf:[]mut u8)->unit {
 // child. Terminating the broker alone does not release a live child's lease.
 @extern("KERNEL32.dll","GetFileInformationByHandle") fn lease_info(file:i64,info:i64)->i32;
 
-// 1 holds the lease, 0 is busy or uncertain, -1 is unrelated data.
+@extern("KERNEL32.dll","Sleep") fn lease_sleep(ms:u32)->unit;
+@extern("KERNEL32.dll","GetLastError") fn lease_error()->u32;
+@unsafe fn stage_pause(ms:i64)->bool {
+    lease_sleep(ms);
+    return true;
+}
 @unsafe fn stage_lease(path:str,marker:str)->i64 {
     let name=bytes(2*(byte_len(path)+1));
     wide(path,name);
@@ -150,27 +189,78 @@ fn wide(s:str,buf:[]mut u8)->unit {
     // GENERIC_READ, FILE_SHARE_DELETE (no other reads or writes),
     // OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT. No path redirection.
     let h=open_win(addr(name),2147483648,4,addr(attrs),3,2097152,0);
-    if h== -1 { return 0; }
+    if h== -1 {
+        let code=lease_error();
+        // ERROR_SHARING_VIOLATION, ERROR_FILE_NOT_FOUND, ERROR_DELETE_PENDING.
+        if code==32 || code==2 || code==303 { return LEASE_RETRY; }
+        return LEASE_UNCERTAIN;
+    }
     let info=bytes(52);
     // BY_HANDLE_FILE_INFORMATION: reject directories, reparse points and
     // multiply linked files. dwNumberOfLinks is a DWORD at offset 40.
     if lease_info(h,addr(info))==0 || (info[0]&16)!=0 || (info[1]&4)!=0 ||
        info[40]!=1 || info[41]!=0 || info[42]!=0 || info[43]!=0 {
         let ignored=drop_handle(h);
-        return 0;
+        return LEASE_UNCERTAIN;
     }
     let n=byte_len(marker);
     let raw=bytes(n+1);
     let got=bytes(8);
-    var valid=read_win(h,addr(raw),n+1,addr(got),0)!=0 && ptr(*mut i64,addr(got))[0]==n;
-    for i in 0..n { if raw[i]!=codepoint_at(marker,i) { valid=false; } }
-    if !valid {
-        let dropped=drop_handle(h);
-        return -1;
+    var status=LEASE_UNCERTAIN;
+    if read_win(h,addr(raw),n+1,addr(got),0)!=0 {
+        status=marker_status(raw,ptr(*mut i64,addr(got))[0],marker);
+    }
+    if status!=LEASE_OWNED {
+        if drop_handle(h)==0 { return LEASE_UNCERTAIN; }
+        return status;
     }
     // One lease per invocation, released by the OS at process exit.
-    return 1;
+    return LEASE_OWNED;
 }
 @unsafe fn park_stage(src:str,dst:str)->bool {
     return publish(src,dst);
+}
+
+// The invariant uppercase map is used only for lease scheduling. Never
+// open a path through its folded spelling. LOCALE_INVARIANT, LCMAP_UPPERCASE.
+@extern("KERNEL32.dll","LCMapStringW") fn mapped_name(locale:u32,flags:u32,src:i64,n:i32,dst:i64,m:i32)->i32;
+@unsafe fn cache_identity(cache:str)->str {
+    let name=bytes(2*(byte_len(cache)+1));
+    wide(cache,name);
+    let count=mapped_name(0x7f,0x200,addr(name),-1,0,0);
+    if count<=1 { certificate_failure("cache_path","Cannot map this cache destination."); }
+    let folded=bytes(2*count);
+    if mapped_name(0x7f,0x200,addr(name),-1,addr(folded),count)!=count {
+        certificate_failure("cache_path","Cannot map this cache destination.");
+    }
+    return file_digest(byte_slice(folded,0,2*(count-1)));
+}
+
+@extern("KERNEL32.dll","MoveFileExW") fn move_cache(source:i64,destination:i64,flags:u32)->i32;
+@unsafe fn current_cache(path:str,prior:[]u8,candidate:str)->str {
+    let name=bytes(2*(byte_len(path)+1));
+    wide(path,name);
+    // OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT. Check a replacement
+    // exclusively and release our own handle before the ordinary rename.
+    var share=0;
+    if candidate=="" { share=1; }
+    let h=open_win(addr(name),2147483648,share,0,3,2097152,0);
+    if h== -1 { return "unavailable"; }
+    let info=bytes(52);
+    let n=array_len(prior);
+    let raw=bytes(n+1);
+    let count=bytes(8);
+    let valid=lease_info(h,addr(info))!=0 && (info[0]&16)==0 && (info[1]&4)==0 &&
+              read_win(h,addr(raw),n+1,addr(count),0)!=0;
+    let same=valid && ptr(*mut i64,addr(count))[0]==n && identical_bytes(prior,byte_slice(raw,0,n));
+    if drop_handle(h)==0 || !valid { return "unavailable"; }
+    if !same { return "changed"; }
+    if candidate=="" { return "hit"; }
+    // Refuse a read-only destination or more than one file link.
+    if (info[0]&1)!=0 || info[40]!=1 || info[41]!=0 || info[42]!=0 || info[43]!=0 { return "unavailable"; }
+    let from=bytes(2*(byte_len(candidate)+1));
+    wide(candidate,from);
+    // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH. Never copy.
+    if move_cache(addr(from),addr(name),9)!=0 { return "updated"; }
+    return "unavailable";
 }

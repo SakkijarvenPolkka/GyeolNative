@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_success
 
 
 def reference(pairs):
@@ -35,11 +35,11 @@ def exercise(work):
             stem = phase+'-'+target
             baseline = work/(stem+suffix)
             args = [source, library, '--target', target]
-            result = invoke([cc, 'build-many', '-o', baseline, *args], work)
-            assert json.loads(result.stdout) == {'ok': True}
+            result = invoke([cc, 'dev', 'build-many', '-o', baseline, *args], work)
+            assert json.loads(result.stdout) == dev_success()
             for mode, jobs, expected in [('parallel', 4, None), ('update', 2, 'written'), ('warm', 1, 'hit')]:
                 dest = work/(stem+mode+suffix)
-                cmd = [cc, 'build-many', '--jobs', str(jobs), '-o', dest, *args]
+                cmd = [cc, 'dev', 'build-many', '--jobs', str(jobs), '-o', dest, *args]
                 if expected:
                     cmd += ['--incremental', cache]
                 report = json.loads(invoke(cmd, work).stdout)
@@ -73,7 +73,7 @@ def exercise(work):
         snapshot = cache.read_bytes()
         source.write_bytes(original.replace(b'== 8);', b'== 9);'))
         invalid = work/(target+'-invalid'+suffix)
-        report = json.loads(invoke([cc, 'build-many', '--jobs', '4', '-o', invalid, *args,
+        report = json.loads(invoke([cc, 'dev', 'build-many', '--jobs', '4', '-o', invalid, *args,
                                     '--incremental', cache], work, 1).stdout)
         assert report['code'] == 'S380' and not invalid.exists() and cache.read_bytes() == snapshot, report
         rejects += 1

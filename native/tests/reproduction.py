@@ -6,6 +6,8 @@ import json,sys
 root=Path(__file__).resolve().parents[1]
 cc=root/'build'/('gyeol.exe' if sys.platform=='win32' else 'gyeol-linux-x64')
 if len(sys.argv)>1: cc=root/sys.argv[1]
+# The optional pre-fix compiler predates the development prefix.
+command=[cc] if len(sys.argv)>1 else [cc,'dev']
 with TemporaryDirectory(prefix='text-repro-',dir=root/'build') as folder:
     work=Path(folder)
     def call(*args,code=0):
@@ -15,7 +17,7 @@ with TemporaryDirectory(prefix='text-repro-',dir=root/'build') as folder:
     def make(name,text):
         src=work/(name+'.gy'); src.write_bytes(text.encode())
         out=work/(name+'.exe')
-        call(cc,'build',src,'-o',out)
+        call(*command,'build',src,'-o',out)
         return out
     old=make('old','fn main(n:i64)->i64{var s:str="";for i in 0..n {s=str_concat(s,"x");}return byte_len(s);}')
     assert call(old,'3661').stdout.strip()==b'3661'
@@ -28,7 +30,7 @@ with TemporaryDirectory(prefix='text-repro-',dir=root/'build') as folder:
         assert call(old,'1048577').stdout.strip()==b'1048577'
     src=work/'err.gy'
     src.write_bytes(b'fn main()->i64 {return true + 1;}')
-    failure=json.loads(call(cc,'check',src,code=1).stdout)
+    failure=json.loads(call(*command,'check',src,code=1).stdout)
     span=failure['span']
     selected=src.read_bytes()[span['start']:span['end']].decode()
     if len(sys.argv)==1: assert selected=='true',selected

@@ -59,8 +59,8 @@ with tempfile.TemporaryDirectory(prefix='joins-g03-',dir=root/'build') as tmp:
 }
 """)
     exe=work/('links'+suffix)
-    assert json.loads(invoke([compiler,'check',path,'--json'],work).stdout)['ok']
-    assert json.loads(invoke([compiler,'build',path,'-o',exe],work).stdout)['ok']
+    assert json.loads(invoke([compiler,'dev','check',path,'--json'],work).stdout)['ok']
+    assert json.loads(invoke([compiler,'dev','build',path,'-o',exe],work).stdout)['ok']
     results=[]
     for n in (0,1,2,3,4,5,6,7,9,10):
         expected=0
@@ -83,6 +83,6 @@ with tempfile.TemporaryDirectory(prefix='joins-g03-',dir=root/'build') as tmp:
     mutant=work/('narrow'+suffix)
     invoke([cc,'rebuild','-o',mutant],work,timeout=150)
     artifact=work/('rejected'+suffix)
-    error=json.loads(invoke([mutant,'build',path,'-o',artifact],work,1).stdout)
+    error=json.loads(invoke([mutant,'dev','build',path,'-o',artifact],work,1).stdout)
     assert error['code']=='S501' and not artifact.exists()
 print(json.dumps(dict(passed=len(results)+2,host=host,results=results,counterexample=error['code'])))

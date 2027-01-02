@@ -70,7 +70,7 @@ def contracts(suite, target, source, proof):
     out = suite.work/'absent'
     for mode in ('check', 'proof', 'object', 'build'):
         opts = ['--json'] if mode == 'check' else ['-o', out]
-        issue = suite.cmd([cc, mode, unit, *opts, '--target', target], 1)
+        issue = suite.cmd([cc, 'dev', mode, unit, *opts, '--target', target], 1)
         assert not out.exists() and issue['code'] == 'S325', issue
         pressure = issue['registerPressure']
         assert pressure['requiredAtSite'] > pressure['available']

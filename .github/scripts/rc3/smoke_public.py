@@ -1,4 +1,4 @@
-"""Exercise the pinned RC3 binaries and both target objects using only distributed inputs."""
+"""Exercise the pinned release binaries and both target objects using only distributed inputs."""
 from argparse import ArgumentParser
 from pathlib import Path
 from tempfile import TemporaryDirectory

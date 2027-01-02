@@ -322,15 +322,17 @@ fn sc_contains(row:i64,index:i64,id:i64)->bool {
     return (a.known != 0 && a.value >= 0 && a.value <= hi) ||
            (b.known != 0 && b.value >= 0 && b.value <= hi);
 }
-fn sc_argument(row:i64,index:i64,site:i64)->i64 {
-    if !sc_has_range(row,index) { return 0; }
-    // The delimiter following each scalar argument is private to
-    // this call. Both validation layouts still emit every guard.
-    let at:i64 = auxiliary(here());
+// A source call owns a private delimiter for a proven range. The
+// external entry has no such proof cell and must guard every input.
+fn sc_argument(row:i64,index:i64,site:i64,at:i64)->i64 {
+    if !sc_has_range(row,index) {
+        if at == 0 { return fail_at(353,site); }
+        return 0;
+    }
     if get(C_IR_MODE) == 1 {
         let value:i64 = get(C_IR_LAST);
-        _ = put(at,0);
-        if sc_contains(row,index,value) {
+        if at != 0 { _ = put(at,0); }
+        if at != 0 && sc_contains(row,index,value) {
             _ = put(at,1);
             _ = put(C_WANT_OPTIMIZE,1);
         } else {
@@ -340,7 +342,7 @@ fn sc_argument(row:i64,index:i64,site:i64)->i64 {
             _ = put(C_IR_LAST,value);
         }
     }
-    if get(C_IR_MODE) == 2 && get(at) == 1 { return 0; }
+    if at != 0 && get(C_IR_MODE) == 2 && get(at) == 1 { return 0; }
     if get(C_CHECK_ASSERT) == 0 { return -598; }
     _ = sc_test(row,index);
     return assertion_guard(x64_branch(6),site);
@@ -399,7 +401,7 @@ fn sc_groups()->i64 {
 }
 
 fn sc_op(op:i64,a:i64,b:i64,t:i64)->i64 {
-    return kg_value(IRInst(op,a,b,0,IR_I64),t);
+    return kg_capture(IRInst(op,a,b,0,IR_I64),t,KG_GENERATED);
 }
 fn sc_const(n:i64,t:i64)->i64 {
     return kg_value(IRInst(IR_CONST,0,0,n,IR_I64),t);
@@ -558,13 +560,16 @@ fn sc_return()->SCFlow {
 // between a predicate and its selected values. Never infer a violation
 // from a name, a sample, the size of a domain or a count of comparisons.
 fn sc_origin(id:i64)->i64 {
-    return paged_row(Region(0,0,4),id,K_PAGE_SC_ORIGIN);
+    return paged_row(Region(0,0,SW_WIDTH),id,K_PAGE_SC_ORIGIN);
 }
-fn sc_arms(row:i64,value:SCFlow,a:i64,b:i64)->SCFlow {
-    if get(row+SP_BITS) != 0 && value.value > 0 && value.value != a && value.value != b {
+fn sc_arms(row:i64,value:SCFlow,a:i64,b:i64,test:SCTest)->SCFlow {
+    if get(row+SP_BITS) != 0 && a > 0 && b > 0 && value.value > 0 && value.value != a && value.value != b {
         let p:i64 = sc_origin(value.value);
         _ = put(p,a);
         _ = put(p+1,b);
+        _ = put(p+SW_TEST,test.op);
+        _ = put(p+SW_LEFT,test.left);
+        _ = put(p+SW_RIGHT,test.right);
     }
     return value;
 }
@@ -576,7 +581,8 @@ fn sc_visit(id:i64,n:i64)->i64 {
     _ = put(sc_origin(n)+3,id);
     return n+1;
 }
-// Only data flow is checked here. The full arithmetic proof still runs.
+// A structural data path is necessary. Check its semantic witness
+// before lowering. The full arithmetic proof still runs independently.
 // Existing deliberate decision tables can keep the ordinary contract.
 fn sc_data_root(row:i64,root:i64)->i64 {
     let site:i64 = get(row+SP_BITS);
@@ -591,7 +597,7 @@ fn sc_data_root(row:i64,root:i64)->i64 {
             n = sc_visit(get(origin+1),n);
         } else {
             let q:IRInst = ir_node(id);
-            if q.op == IR_ARG { return root; }
+            if q.op == IR_ARG { return sc_witness(row,root); }
             if q.op != IR_CONST {
                 var erased:bool = false;
                 if q.op == IR_SUB || q.op == IR_XOR { erased = sc_same(q.left,q.right); }
@@ -658,7 +664,7 @@ fn sc_sequence(row:i64,depth:i64)->SCFlow {
             let site:i64 = get(p+6);
             let first:SCFlow = SCFlow(get(p+9),get(p+10));
             if state == SC_REST {
-                let rest:SCFlow = sc_arms(row,sc_follow(first,result,site),first.value,result.value);
+                let rest:SCFlow = sc_arms(row,sc_follow(first,result,site),first.value,result.value,SCTest(site,IR_NE,first.mask,0));
                 output = rest.value;
                 coverage = rest.mask;
                 _ = put(cursor,get(cursor)-1);
@@ -695,7 +701,7 @@ fn sc_sequence(row:i64,depth:i64)->SCFlow {
                         var right:i64 = other;
                         if !sc_possible(cond.op,cond.left,cond.right) { left = other; }
                         if !sc_possible(sc_negate(cond.op),cond.left,cond.right) { right = first.value; }
-                        let origin:SCFlow = sc_arms(row,merged,left,right);
+                        let origin:SCFlow = sc_arms(row,merged,left,right,cond);
                         output = origin.value;
                         coverage = origin.mask;
                     }

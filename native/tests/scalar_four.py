@@ -61,7 +61,7 @@ def run(compiler, checker, work, trace):
             else:
                 out = fresh(".exe" if mode == "build" and target == "windows-x64" else "." + mode)
                 args = [mode, source, "-o", out]
-            doc = reply([compiler, *args, "--target", target], int(code is not None))
+            doc = reply([compiler, 'dev', *args, "--target", target], int(code is not None))
             if code:
                 assert doc["code"] == code, (mode, text, doc)
                 why = doc.get("contractFailure", {})
@@ -76,7 +76,7 @@ def run(compiler, checker, work, trace):
                 if mode not in ("check", "export"):
                     assert not out.exists(), (mode, doc)
             else:
-                assert doc == {"ok": True}, doc
+                assert doc == {"ok": True, "certified": False, "mode": "development"}, doc
                 if mode not in ("check", "export"):
                     files[mode] = out
         assert source.read_bytes() == raw
@@ -143,7 +143,7 @@ def run(compiler, checker, work, trace):
         assert [e["cases"] for e in expected] == cases
         if bundle:
             folder = fresh(".bundle")
-            status = reply([*TOOL, "emit", files["source"], "--target", target,
+            status = reply([*TOOL, "emit", "--dev", files["source"], "--target", target,
                             "--compiler", compiler, "-o", folder])
             assert status["version"] == version and status["independentReplay"] is False
             assert (folder/"proof.json").read_bytes() == files["proof"].read_bytes()
@@ -186,7 +186,7 @@ def run(compiler, checker, work, trace):
         # same scalar bytes passed a separate standalone arithmetic replay.
         check(files, failure="unsupported_profile", status=2)
         folder = fresh(".unsupported")
-        status = reply([*TOOL, "emit", files["source"], "--target", target,
+        status = reply([*TOOL, "emit", "--dev", files["source"], "--target", target,
                         "--compiler", compiler, "-o", folder], 1)
         assert status["reason"] == "unsupported_profile" and not folder.exists()
         totals["manifestRefusals"] += 1
@@ -198,7 +198,7 @@ def run(compiler, checker, work, trace):
     main = "fn main()->i64 { return add4(1,2,3,4); }\n"
     paired = unit().replace("fn add4", STATIC + "fn add4")
     translator = fresh(".exe" if HOST == "windows-x64" else ".bin")
-    reply([compiler, "build", ROOT / "examples/frontend.gy", "-o", translator])
+    reply([compiler, "dev", "build", ROOT / "examples/frontend.gy", "-o", translator])
     upper = fresh(".txt")
     upper.write_text("""fn digits(a: 0..6, b: 0..6, c: 0..6, d: 0..6) @spec a+b*10+c*100+d*1000 {
     return a+b*10+c*100+d*1000;
@@ -396,9 +396,9 @@ if __name__ == "__main__":
             checker = options.checker.resolve(strict=True)
         else:
             checker = root / ("checker.exe" if HOST == "windows-x64" else "checker")
-            p = subprocess.run([cc, "build", ROOT / "verify_scalar.gy", "-o", checker],
+            p = subprocess.run([cc, "dev", "build", ROOT / "verify_scalar.gy", "-o", checker],
                                cwd=root, capture_output=True, check=True, timeout=90)
-            assert not p.stderr and json.loads(p.stdout) == {"ok": True}
+            assert not p.stderr and json.loads(p.stdout) == {"ok": True, "certified": False, "mode": "development"}
         if options.trace:
             with options.trace.open("x", encoding="ascii", newline="\n") as stream:
                 report = run(cc, checker, root, stream)

@@ -130,17 +130,25 @@ fn repeat_value(out:i64,count:i64,width:i64,record:bool)->i64 {
     return 0;
 }
 
-// The type determines the physical width. Validate the complete span
-// before emitting a relocation. Packed bytes borrow a descriptor in this
-// activation. The payload itself stays in the read-only image.
-fn table_ref(start:i64,ty:i64,site:i64)->i64 {
+// Both constant projection and ordinary table references require a
+// complete pool record with the length and width of the declared type.
+fn checked_table_length(start:i64,ty:i64)->i64 {
     let end:i64 = get(C_ARRAY_POOL_TOP);
     if start < 0 || start >= end || end > table_capacity() { return fault(501,0); }
     let packed:bool = ty == K_READ_BYTES;
     let at:i64 = table_word(start);
+    if at < 0 { return fault(501,0); }
     let n:i64 = get(at);
     if n < 0 || n > (end-start-1)*8 || start+1+table_payload(n,packed) > end ||
        (!packed && n != array_count(ty)) { return fault(501,0); }
+    return n;
+}
+// Packed bytes borrow a descriptor in this activation. The payload
+// itself stays in the read-only image.
+fn table_ref(start:i64,ty:i64,site:i64)->i64 {
+    let size:i64 = checked_table_length(start,ty);
+    if size < 0 { return size; }
+    let packed:bool = ty == K_READ_BYTES;
     if packed && get(C_IMAGE_LAYOUT) != 2 { return -591; }
     _ = x64_data_address(K_LITERAL_REF,start);
     if packed {

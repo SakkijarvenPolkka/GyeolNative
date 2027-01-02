@@ -2,8 +2,8 @@ name: Native cache and firmware evidence
 on:
   workflow_dispatch:
   push:
-    branches: [rc3-release, rc2-main, rc2-verified-8f53100, native-next]
-    paths: ['.github/scripts/rc3/**', '.github/workflows/rc3.yml', 'native/**', '.github/generalization-reviews/**', '.github/workflows/native-platform.yml', '.github/scripts/rc2_cli.py']
+    branches: [rc3-release, stable-020-g01, rc2-main, rc2-verified-8f53100, native-next]
+    paths: ['.github/scripts/stable/**', '.github/scripts/rc3/**', '.github/workflows/rc3.yml', 'native/**', '.github/generalization-reviews/**', '.github/workflows/native-platform.yml', '.github/scripts/rc2_cli.py']
 
 permissions:
   contents: read
@@ -77,14 +77,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          python -I -B -S ../.github/scripts/rc3/legacy.py bootstrap/portable.py --write > build/portable.json
+          python -I -B -S bootstrap/portable.py --write > build/portable.json
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/native_cache_replay.py --require-windows --large-data --report build/replay.json
       - name: Confirm bootstrap convergence and replay on Linux
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          python3 -IBS ../.github/scripts/rc3/legacy.py bootstrap/portable.py --write > build/portable.json
+          python3 -IBS bootstrap/portable.py --write > build/portable.json
           python3 -IBS ../.github/scripts/rc3/legacy.py tests/native_cache_replay.py --large-data --report build/replay.json
       - name: Boot the data application and page allocator under OVMF
         if: runner.os == 'Linux'
@@ -96,7 +96,7 @@ jobs:
           python3 -IBS ../.github/scripts/rc3/legacy.py tests/efi_files.py > build/efi-files.json
           python3 -IBS ../.github/scripts/rc3/legacy.py tests/efi_boot.py --model > build/efi-model.json
           python3 -IBS ../.github/scripts/rc3/legacy.py tests/efi_boot.py --ovmf /usr/share/OVMF > build/efi-boot.json
-          python3 -IBS ../.github/scripts/rc3/legacy.py tests/efi_pages.py --ovmf /usr/share/OVMF > build/efi-pages.json
+          python3 -IBS tests/efi_pages.py --ovmf /usr/share/OVMF > build/efi-pages.json
       - name: Run native suites, linked images and independent arithmetic probes
         shell: python
         run: |
@@ -116,6 +116,8 @@ jobs:
           subprocess.run([cc,'dev','build','verify_scalar.gy','-o',verifier],check=True)
           subprocess.run([sys.executable, '-IBS', '../.github/scripts/rc3/legacy.py', '../.github/scripts/rc2_cli.py',
                           '--report', build/'cli-profile.json'], check=True)
+          subprocess.run([sys.executable, '-X', 'utf8', '-IBS', '../.github/scripts/stable/profile.py',
+                          '--report', build/'cli-profile-direct.json'], check=True)
           def test(name,*args):
               subprocess.run([sys.executable,'-IBS','../.github/scripts/rc3/legacy.py', 'tests/'+name+'.py',*args],check=True)
           common = ['--compiler',cc,'--verifier',verifier]
@@ -127,7 +129,7 @@ jobs:
           test('unit_pages')
           test('function_pages')
           with (build/'suites.jsonl').open('wb') as output:
-              run = subprocess.run([sys.executable,'-IBS','../.github/scripts/rc3/legacy.py', 'tests/run.py'],stdout=output)
+              run = subprocess.run([sys.executable,'-X','utf8','-IBS','tests/run.py','--mode','dev'],stdout=output)
           summary = json.loads((build/'suites.jsonl').read_bytes().splitlines()[-1])
           print(summary)
           (build/'summary.json').write_text(json.dumps(summary),encoding='utf8')

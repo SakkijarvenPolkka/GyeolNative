@@ -58,7 +58,7 @@ def test(work, compiler):
     def check(*flags):
         nonlocal extra
         extra += 1
-        return json.loads(invoke([compiler, 'check', *flags], work, 1).stdout)
+        return json.loads(invoke([compiler, 'dev', 'check', *flags], work, 1).stdout)
 
     # Ensure an export is available so every writer checks the ordinary
     # caller. The recovery path must neither lose nor invent a later error.

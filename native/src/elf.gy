@@ -243,10 +243,10 @@ fn obj_bound(v:i64)->i64 {
     return obj_num(v);
 }
 fn obj_name(id:i64)->i64 {
-    let token:i64 = get(signature(id));
-    var p:i64 = pos(token);
+    let name:ExportName = export_name(id);
+    var i:i64 = 0;
     var x:i64 = 0;
-    while p < token_end(token) { x = obj_b(peek(p)); p = p+1; }
+    while i < name.length { x = obj_b(export_byte(name,i)); i = i+1; }
     return x;
 }
 fn obj_section(name:i64,ty:i64,start:i64,size:i64)->i64 {
@@ -512,10 +512,13 @@ fn obj_proof(id:i64)->i64 {
     x = image_text(TXT_UNCHECKED);
     return x;
 }
-fn obj_view(n:i64)->i64 {
-    if get(C_SYSTEM_TARGET) == BARE_X64 { return bare_scalar_view(n); }
+// A single checked object supplies the standalone views and the broker's
+// evidence packet. Render the proof first so its object byte count and
+// offsets refer to the exact same prefix as a standalone proof.
+const ART_EVIDENCE = 7;
+const EVIDENCE_V1 = 0x31564547; // GEV1, little endian
+fn obj_append_view(n:i64,header:bool)->i64 {
     let base:i64 = obj_at();
-    let header:bool = get(C_ARTIFACT_MODE) == 4;
     var i:i64 = 0;
     if header {
         _ = image_text(TXT_INCLUDES);
@@ -540,7 +543,21 @@ fn obj_view(n:i64)->i64 {
     } else {
         _ = image_text(TXT_CLOSE);
     }
-    return publish_section(base,obj_at()-base);
+    return obj_at();
+}
+fn obj_view(n:i64)->i64 {
+    if get(C_SYSTEM_TARGET) == BARE_X64 { return bare_scalar_view(n); }
+    let base:i64 = obj_at();
+    let mode:i64 = get(C_ARTIFACT_MODE);
+    let end:i64 = obj_append_view(n,mode == 4);
+    if end <= base { return fail_at(352,here()); }
+    if mode != ART_EVIDENCE { return publish_section(base,end-base); }
+    let last:i64 = obj_append_view(n,true);
+    if base <= 0 || last <= end || !link_u32(base) || !link_u32(end-base) || !link_u32(last-end) ||
+       obj_word(EVIDENCE_V1) < 0 || obj_word(base) < 0 || obj_word(end-base) < 0 || obj_word(last-end) < 0 {
+        return fail_at(352,here());
+    }
+    return publish_section(0,obj_at());
 }
 // Only this writer can publish the section. Re-read each output word,
 // including the partial last one, before returning success to the host.

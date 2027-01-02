@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from hashlib import sha256
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import copy_compiler,cc,root,suffix,invoke
+from variants import copy_compiler,cc,root,suffix,invoke,dev_success
 from exports import changed_contract, validate_elf
 
 count=0
@@ -24,7 +24,7 @@ def compile_one(text,verb='proof',error='',reason='',compiler=cc):
     src=work/'input.gy'
     src.write_bytes(text.encode())
     out=work/('item-%d'%serial)
-    p=invoke([compiler,verb,src,'-o',out],work,int(bool(error)))
+    p=invoke([compiler,'dev',verb,src,'-o',out],work,int(bool(error)))
     msg=json.loads(p.stdout)
     if error:
         check(msg.get('code')==error and not out.exists(),(verb,error,msg,text[:200]))
@@ -32,7 +32,7 @@ def compile_one(text,verb='proof',error='',reason='',compiler=cc):
         check(0<=span['start']<=span['end']<=len(text.encode()),span)
         if reason:check(msg['contractFailure']['reason']==reason,msg)
         return msg
-    check(msg=={'ok':True} and out.is_file(),(msg,text[:200]))
+    check(msg==dev_success() and out.is_file(),(msg,text[:200]))
     if verb=='proof':return json.loads(out.read_bytes())
     return out.read_bytes()
 

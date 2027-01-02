@@ -174,7 +174,7 @@ def main():
         def cli(*opts, ok=True, target=TARGET):
             nonlocal runs
             runs += 1
-            p = invoke([cc, *opts, '--target', target], folder, 0 if ok else 1)
+            p = invoke([cc, 'dev', *opts, '--target', target], folder, 0 if ok else 1)
             answer = json.loads(p.stdout)
             assert answer['ok'] is ok, answer
             return answer
@@ -185,7 +185,7 @@ def main():
         for text, models in chain(examples(),p40_examples()):
             src.write_bytes(text.encode())
             for extra in ([], ['--export']):
-                assert cli('check', *extra, src, '--json') == {'ok':True}
+                assert cli('check', *extra, src, '--json') == {'ok': True, 'certified': False, 'mode': 'development'}
             verify(proof(TARGET), models, proof('linux-x64'))
             accepted += 1
         for code, marked, detail in chain(rejected(),p40_rejected()):
@@ -210,7 +210,7 @@ def main():
             assert not out.exists()
             unavailable += 1
         src.write_text(formula('nextValue', [(-3, 3)], 'add(x0,1)', 'x+1')[0], encoding='ascii')
-        assert cli('check-many', example, src, '--json') == {'ok':True}
+        assert cli('check-many', example, src, '--json') == {'ok': True, 'certified': False, 'mode': 'development'}
         assert cli('check', src, '--json', '--fix-suggestions') == dict(ok=True, diagnostics=[])
     print(json.dumps(dict(passed=accepted+refused+unavailable+2, accepted=accepted,
                           expectedRejections=refused, unsupportedArtifacts=unavailable,

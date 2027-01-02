@@ -1,16 +1,16 @@
 # Gyeol · An independent low-level language
 
-**0.2.0-rc.3** · [Changes](docs/changes.md) · [0.2.0 RC3 release](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.3) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
+**0.2.0** · [Changes](docs/changes.md) · [Download](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0) · [Preview 44](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-preview.44-dev) · [MIT](LICENSE)
 
 Gyeol is an independent low-level language. Its compiler runs on Windows and Linux x86-64 and can also generate code for AArch64 and RV64IM boards. The seed and the compiler are written in Gyeol and Gyeol assembly. The goal is to build a high-level language from the ground up on this foundation. Programmers and AI agents can use `@spec` and `@machine_contract` on supported functions to check arithmetic and resource limits against the final machine code.
 
-## RC3 starts with project certification
+## Project certification in 0.2.0
 
-Ordinary check, build, proof, header, object and verify require a separately approved project policy. The native host starts a sibling policy driver and a separate verifier. Each function, including the entry point, needs `@spec`, `@machine_contract` and `nmh:data`. An unconfigured compiler refuses these commands. Install a reviewed toolchain using the matching tools archive.
+Ordinary check, build, proof, header, object and verify require a separately approved project policy. The native host starts a sibling policy driver and a separate verifier. Each function, including the entry point, needs `@spec`, `@machine_contract` and `nmh:data`. An unconfigured compiler refuses these commands. Start with the [Windows offline kit](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-win64-offline.zip) or the [Linux offline kit](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-linux-x64-offline.zip). Verify its SHA-256, extract it into an empty directory and follow the top-level README. The smaller platform archive requires the matching tools overlay for the complete test suite.
 
-Read the [installation and migration guide](docs/rc3.md), [profile limits](docs/closed-project.md) and [release gates](docs/release-readiness.md). Project certification covers a closed tree of pure i64 functions in one file on Windows or Linux x64. The standalone language and scalar proofs described below have a wider scope. Use explicit `dev` for existing applications, loops, FFI, floating point, firmware and unsupported programs. A development result carries no project certificate.
+Read the [installation and migration guide](docs/rc4.md), [profile limits](docs/closed-project.md) and [release gates](docs/release-readiness.md). Project certification covers a closed tree of pure i64 functions in one file on Windows or Linux x64. The standalone language and scalar proofs described below have a wider scope. Use explicit `dev` for existing applications, loops, FFI, floating point, firmware and unsupported programs. A development result carries no project certificate.
 
-**RC2 integrates the extended proof profiles, paged storage and streamed snapshots.** See [changes](docs/changes.md). The [verifier archive](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-verifiers.zip) contains the standalone x64 replay tools for Windows and Linux.
+**The compiler also supports extended standalone proofs, paged storage and streamed snapshots.** See [changes](docs/changes.md). The [verifier archive](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-verifiers.zip) contains the standalone x64 replay tools for Windows and Linux.
 
 **0.2.0 RC1 introduces No More Hardcoding.** Try the
 [arithmetic and resource checks](docs/changes.md#try-the-rc1-checks)
@@ -45,7 +45,7 @@ standalone formulas with an i64 interface for
 or [replay a hosted scalar proof](docs/scalar-proof-targets.md).
 The [optional CLI](docs/scalar-io.md#one-command-for-three-checks)
 selects source, proof or observation checks and returns one JSON verdict.
-The RC3 compiler includes the [extended checks](docs/spec-extended.md). To rebuild from source, start with the released RC2 compiler.
+The 0.2.0 compiler includes the [extended checks](docs/spec-extended.md). To rebuild from source, start with the released RC3 compiler.
 [Code and frame storage](docs/selfhost.md#source-and-image-storage) grows
 with each program. The linker checks nonnegative i64 offsets and emits position-independent distant references. ELF64 consumes the shared placement directly. PE and EFI retain their format-specific DWORD checks.
 Read external data with [read_bytes_at](docs/memory.md#binary-files-and-constant-tables)
@@ -406,10 +406,11 @@ and assembly consumers. The separate verification archive includes replay script
 ~~~sh
 python3 -I -B -S bootstrap/catalog.py --check
 python3 -I -B -S bootstrap/portable.py
-# Run the pre-certification suite from a source checkout, inside native.
-python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/run.py
-python3 -I -B -S ../.github/scripts/rc3/legacy.py bench/frontends.py
+# Run these from native in a checkout or an extracted offline kit.
+python3 -I -B -S tests/run.py --mode dev
+python3 -I -B -S bench/frontends.py
 python3 -I -B -S bootstrap/package.py --write
+python3 -I -B -S bootstrap/package.py --offline --write
 ~~~
 
 The [paired examples](bench/frontends.py) run during the suite. Pass

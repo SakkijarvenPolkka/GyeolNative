@@ -5,7 +5,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import ModuleBuilder, cc, host, invoke, root, suffix
+from variants import ModuleBuilder, cc, host, invoke, root, suffix, dev_command, dev_success
 
 prefix = 'struct Prefix @layout(16,8) { code:u8, count:u32, tail:i64 }\n'
 targets = ('linux-x64', 'windows-x64')
@@ -20,7 +20,7 @@ def check(ok, why):
 
 
 def cli(*args, error=False):
-    return json.loads(invoke([cc, *args], work, int(error)).stdout)
+    return json.loads(invoke(dev_command(cc, *args), work, int(error)).stdout)
 
 
 def extent():
@@ -159,7 +159,7 @@ fn main()->unit { let b=bytes(16); put_count(b,6); write_bytes(b); }
     path.write_bytes(src.encode())
     for target in targets:
         flags = ['--target', target]
-        check(cli('check', '--export', path, '--json', *flags) == {'ok': True}, target)
+        check(cli('check', '--export', path, '--json', *flags) == dev_success(), target)
         info = cli('inspect', path, '--json', *flags)
         machine = {f['name']: f['machine'] for f in info['functions']}
         helper = machine['increase']['leaf']

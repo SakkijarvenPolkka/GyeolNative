@@ -14,6 +14,19 @@ prologue=bytes.fromhex('535657415441554156554881ec200400004889cb4889d64c89c74d89
 epilogue=bytes.fromhex('4881c4200400005d415e415d415c5f5e5bc3')
 profiles=('abi','inline','resident')
 
+def dev_command(compiler, verb, *args):
+    """Build argv for development tests that also query compiler metadata."""
+    if verb in ('check', 'check-many', 'build', 'build-many', 'proof', 'object',
+                'header', 'run', 'run-text', 'test'):
+        return [compiler, 'dev', verb, *args]
+    return [compiler, verb, *args]
+
+
+def dev_success(**extra):
+    """Expected fields of the full development reply. No stdout transformation."""
+    return dict(ok=True, certified=False, mode='development', **extra)
+
+
 def invoke(cmd,work,code=0,*,timeout=45,raw=b''):
     env={'PATH':''}
     if win: env.update({k:os.environ[k] for k in ('SystemRoot','windir') if k in os.environ})
@@ -122,19 +135,19 @@ class ModuleBuilder:
         self.check=check
         self.serial=0
 
-    def __call__(self,src,verb='build',err='',target=None,*,compiler=cc):
+    def __call__(self,src,verb='build',err='',target=None,*,compiler=cc,historical=False):
         work,check=self.work,self.check
         self.serial+=1
         gy=work/'unit.gy'
         gy.write_bytes(src.encode())
         out=work/(str(self.serial)+(suffix if verb=='build' else '.out'))
-        cmd=[compiler,verb,gy]+(['--json'] if verb=='check' else ['-o',out])
+        cmd=[compiler,*([] if historical else ['dev']),verb,gy]+(['--json'] if verb=='check' else ['-o',out])
         if target: cmd+=['--target',target]
         info=json.loads(invoke(cmd,work,int(bool(err))).stdout)
         if err:
             check(info.get('code')==err and not out.exists(),(verb,err,info,src[:240]))
             return info
-        check(info=={'ok':True},info)
+        check(info==({'ok':True} if historical else dev_success()),info)
         if verb=='check': return info
         check(out.is_file(),cmd)
         if verb=='build': return out

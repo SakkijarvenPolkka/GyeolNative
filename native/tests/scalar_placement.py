@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import ModuleBuilder, cc, host, invoke, root, suffix
+from variants import ModuleBuilder, cc, host, invoke, root, suffix, dev_success
 
 
 def require(ok, detail):
@@ -80,7 +80,7 @@ def saturated(limit):
 def independent(compiler, work, build):
     """Check both object formats with the standalone arithmetic decoder."""
     checker = work/('verify'+suffix)
-    invoke([compiler,'build',root/'verify_scalar.gy','-o',checker],work)
+    invoke([compiler,'dev','build',root/'verify_scalar.gy','-o',checker],work)
     count = tuples = 0
     # Split each axis into three bands with repeated thresholds. The
     # specification uses quotient and remainder without those thresholds.
@@ -129,8 +129,8 @@ def run(compiler, work):
         for n, body, ref, oracle, size, count in EXAMPLES:
             text = unit(n, body, ref, size, count)
             build(text, 'check', target=target)
-            export = [compiler, 'check', '--export', work/'unit.gy', '--json', '--target', target]
-            assert json.loads(invoke(export, work).stdout) == {'ok': True}
+            export = [compiler, 'dev', 'check', '--export', work/'unit.gy', '--json', '--target', target]
+            assert json.loads(invoke(export, work).stdout) == dev_success()
             row, = build(text, 'proof', target=target)['exports']
             assert row['arithmetic'] == 'exhaustive'
             assert row['spec']['result'] == ref and row['spec']['cases'] == 5**n

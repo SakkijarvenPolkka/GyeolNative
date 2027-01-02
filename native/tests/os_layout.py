@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from efi_pages import driver, examples
 from freestanding import efi
-from variants import cc, host, invoke, root, suffix, win
+from variants import cc, host, invoke, root, suffix, win, dev_success
 
 source = root/'tests/os_layout_oracle.c'
 snapshot = root/'tests/os_layout_x64.txt'
@@ -104,8 +104,8 @@ def compile_unit(work, name, units, firmware=False):
     check = ['check-many' if many else 'check', *units, '--json']
     build = ['build-many', '-o', output, *units] if many else ['build', *units, '-o', output]
     for args in (check, build):
-        info = json.loads(invoke([cc, *args, *flags], work).stdout)
-        assert info == {'ok': True}, (args, info)
+        info = json.loads(invoke([cc, 'dev', *args, *flags], work).stdout)
+        assert info == dev_success(), (args, info)
     if firmware:
         efi(output.read_bytes())
     return output

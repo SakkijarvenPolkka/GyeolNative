@@ -43,7 +43,7 @@ def test(work):
 
     def command(*args, error=None):
         nonlocal accepted, rejected
-        info = json.loads(invoke([cc, *args], work, int(error is not None)).stdout)
+        info = json.loads(invoke([cc, 'dev', *args], work, int(error is not None)).stdout)
         assert info['ok'] is (error is None), info
         if error:
             assert info['code'] == error, info

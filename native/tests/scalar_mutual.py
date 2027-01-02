@@ -68,7 +68,7 @@ class Mutual(Expansion):
         source.write_text(wrap(three), 'ascii')
         for label in ('written', 'hit', 'rejected'):
             dest = self.work/(label+suffix)
-            cmd = [cc, 'build', source, '--incremental', cache, '-o', dest]
+            cmd = [cc, 'dev', 'build', source, '--incremental', cache, '-o', dest]
             if label == 'rejected':
                 snapshot = cache.read_bytes()
                 source.write_text(wrap(three.replace('+k', '-k')), 'ascii')

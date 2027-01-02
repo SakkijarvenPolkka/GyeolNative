@@ -139,7 +139,7 @@ if __name__ == '__main__':
     with TemporaryDirectory() as folder:
         work = Path(folder)
         checker = work / ('checker'+suffix)
-        invoke([compiler, 'build', root/'verify_scalar.gy', '-o', checker], work)
+        invoke([compiler, 'dev', 'build', root/'verify_scalar.gy', '-o', checker], work)
         suite = Suite(compiler, work)
         test(suite, checker)
         print(json.dumps(dict(passed=sum(suite.counts.values()), host=host, **suite.counts)))

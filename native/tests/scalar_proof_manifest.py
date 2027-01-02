@@ -45,7 +45,7 @@ def run(compiler, work, checker, branch):
         return doc
 
     def emit(source, target, folder, error=None, version=1):
-        return tool("emit", source, "--compiler", compiler, "--target", target, "-o", folder,
+        return tool("emit", "--dev", source, "--compiler", compiler, "--target", target, "-o", folder,
                     error=error, version=version)
 
     def pair(folder):
@@ -86,12 +86,12 @@ def run(compiler, work, checker, branch):
                                        grid=[3, 3], evidence="decoded-x86-64", domain="inputRanges")
         assert doc["schema"] == "gyeol.scalar-proof" and type(doc["version"]) is int and doc["version"] == 1
         for args in ([], ["--export"]):
-            command([compiler, "check", *args, SAMPLE, "--json", "--target", target])
+            command([compiler, "dev", "check", *args, SAMPLE, "--json", "--target", target])
             totals["compiler"] += 1
         outputs = {}
         for verb in ("proof", "object", "header", "build"):
             dest = folder.with_name(target+"-"+verb+(".exe" if verb == "build" and target == "windows-x64" else ""))
-            command([compiler, verb, SAMPLE, "-o", dest, "--target", target])
+            command([compiler, 'dev', verb, SAMPLE, "-o", dest, "--target", target])
             totals["compiler"] += 1
             outputs[verb] = dest.read_bytes()
         assert outputs["proof"] == (folder/"proof.json").read_bytes()
@@ -390,8 +390,8 @@ if __name__ == "__main__":
             checker = options.checker.resolve(strict=True)
         else:
             checker = Path(tmp) / ("gyeol-verify.exe" if sys.platform == "win32" else "gyeol-verify")
-            built = subprocess.run([compiler, "build", ROOT / "verify_scalar.gy", "-o", checker],
+            built = subprocess.run([compiler, "dev", "build", ROOT / "verify_scalar.gy", "-o", checker],
                                    cwd=tmp, capture_output=True, timeout=90, check=True)
-            assert not built.stderr and json.loads(built.stdout) == {"ok": True}
+            assert not built.stderr and json.loads(built.stdout) == {"ok": True, "certified": False, "mode": "development"}
         print(json.dumps(run(compiler, Path(tmp), checker,
                              options.branches.resolve(strict=True))))

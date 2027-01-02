@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import ModuleBuilder, cc, host, invoke, root, suffix
+from variants import ModuleBuilder, cc, host, invoke, root, suffix, dev_command
 
 
 FRAME = ('const DEST_RIP=offsetof(SavedFrame,rip);\n'
@@ -41,7 +41,7 @@ def test(work, compiler):
         return result
 
     def cli(*args, code=''):
-        result = json.loads(invoke([compiler, *args], work, int(bool(code))).stdout)
+        result = json.loads(invoke(dev_command(compiler, *args), work, int(bool(code))).stdout)
         assert result['ok'] == (not code) and (not code or result['code'] == code), result
         record(code)
         return result

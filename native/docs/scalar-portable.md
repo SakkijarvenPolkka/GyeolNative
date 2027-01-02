@@ -17,14 +17,36 @@ rejected. The ordinary source, function frame, memory and work limits apply.
 fn squarePlus(n:i64)->i64 { return n*n+11; }
 ```
 
-Optional `nmh: data` works for native and portable scalar specs.
-The compiler follows live value operands, looking through return selections
-and common zeroing operations. At least one path to a formal input must
-remain. A chain selecting only fixed results fails, even if its arithmetic
-is correct. Omit this policy for intentional tables and constant results.
-The rule is structural. Algebraic masking can evade it. Arithmetic proof
-is still mandatory. The independent plan replay authenticates arithmetic
-only and cannot establish how the original source expressed a computation.
+The optional `nmh: data` source check works on native and portable word expressions.
+It first follows live data edges through return selections, excluding obvious
+erasures. It then needs two inputs in the declared box with different results
+on one active value path. Conditions select arms without counting as a value.
+The compiler evaluates the original choice graph and records the active decisions
+in an exact binary trie. It ignores decisions inside unselected arms.
+A table with one possible input per arm fails even if each answer adds
+a term that becomes zero on that arm. An intentional constant or decision
+table may omit this option in a standalone development contract.
+
+For a graph with N live nodes and A axes, the separate search admits at most
+`floor(allowance / (2*N + A))` points. The allowance uses the same unit size
+and the automatic width N+A or explicit work count. Small boxes keep
+their mixed-radix order. On a larger box, the search starts at its
+lower corner and raises one coordinate at a time to its upper bound.
+If the remaining allowance covers a full set of mixed corners and
+their inward neighbors, it tries those next. Each nonconstant input
+present in the live graph contributes two endpoint choices. A neighbor
+moves one coordinate by one unit into the open interval. The remaining
+points use the ordinary sweep. All probes count against the same limit.
+This finds witnesses for expressions such as overlapping intervals,
+where the two ends must be high while both starts are low. A positive
+witness suffices for this guard. Missing or unsupported evidence and
+exhaustion of the search allowance still cause refusal. This guard supports total i64 word operations and bit-preserving
+input casts. Floating arithmetic is outside its scope.
+
+The witness establishes some data contribution. Another axis can still be
+a selector. It cannot prove the absence of arbitrary hardcoding. Arithmetic
+proof is still mandatory. Independent portable plan replay checks the arithmetic
+and cannot authenticate how the source originally expressed a computation.
 
 ## Build and replay
 

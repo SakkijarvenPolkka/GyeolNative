@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json, re, sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import cc,root,invoke
+from variants import cc,root,invoke,dev_success
 from exports import changed_contract
 
 OPS='movdqa pxor pcmpeqw paddw psubw paddusw psubusw pmullw pmulhuw por pand packuswb punpcklbw punpckhbw paddusb psubusb pavgb'.split()
@@ -59,12 +59,12 @@ FIXTURES={
 def run_one(work,source,raw,tag):
     source.write_bytes(raw.encode('ascii'))
     obj=work/(tag+'.o')
-    p=invoke([cc,'object',source.name,'-o',obj.name],work,None)
+    p=invoke([cc,'dev','object',source.name,'-o',obj.name],work,None)
     msg=json.loads(p.stdout)
     if p.returncode:
         assert not obj.exists() and msg['ok'] is False
         return msg,None
-    assert msg=={'ok':True}
+    assert msg==dev_success()
     data=obj.read_bytes()
     assert data[:4]==b'\x7fELF'
     return msg,data

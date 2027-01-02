@@ -17,7 +17,7 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
     def compile_one(src,stats=None):
         path.write_bytes(src.encode())
         out=w/(str(count)+suffix)
-        invoke([cc,'build',path,'-o',out],w)
+        invoke([cc,'dev','build',path,'-o',out],w)
         graph=json.loads(invoke([cc,'inspect',path,'--symbols'],w).stdout)
         report=graph['functions'][0]['machine']['lifetimes']
         check(all(report[k]>=0 for k in ['textLoops','retainingLoops','ownerLoops']),graph)
@@ -67,7 +67,7 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
         for system in ('windows-x64','linux-x64'):
             for timed in (False,True):
                 out=w/('reservation'+str(count)+('.exe' if system=='windows-x64' else '.elf'))
-                invoke([cc,'build',path,'-o',out]+(['--timed'] if timed else [])+['--target',system],w)
+                invoke([cc,'dev','build',path,'-o',out]+(['--timed'] if timed else [])+['--target',system],w)
                 reserved=work_bytes(out.read_bytes(),system)
                 check(0<reserved<40<<20,(system,timed,local,reserved))
                 if system==host:
@@ -76,7 +76,7 @@ with TemporaryDirectory(dir=root/'build',prefix='lifetime-') as folder:
     # A caller cannot ask for a raw arena cursor or increment the epoch.
     for op in ('mark_tmp','free_tmp','rewind_temporaries','life_leave'):
         path.write_bytes(('fn main()->i64{return '+op+'();}').encode())
-        p=invoke([cc,'check',path,'--json'],w,1)
+        p=invoke([cc,'dev','check',path,'--json'],w,1)
         check(json.loads(p.stdout)['code']=='S306',p.stdout)
     old=b'old\nnew\n'
     test('fn main()->unit{let a=read_line();let old=str_slice(a,0,codepoint_count(a));let b=read_line();write(old);write(b);}',old,old)

@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import ModuleBuilder, cc, host, invoke, root
+from variants import ModuleBuilder, cc, host, invoke, root, dev_success
 
 
 def require(ok, detail):
@@ -33,8 +33,8 @@ def test(compiler, work):
 
     def exported(text, expected, target=host):
         compile_one(text, 'check', target=target)
-        assert json.loads(invoke([compiler, 'check', '--export', work/'unit.gy',
-                                  '--json', '--target', target], work).stdout) == {'ok': True}
+        assert json.loads(invoke([compiler, 'dev', 'check', '--export', work/'unit.gy',
+                                  '--json', '--target', target], work).stdout) == dev_success()
         rows = compile_one(text, 'proof', target=target)['exports']
         obj = compile_one(text, 'object', target=target)
         header = compile_one(text, 'header', target=target)
@@ -205,7 +205,7 @@ fn main()->i64 {
         for verb in ('check', 'proof', 'object', 'header', 'build'):
             diag = compile_one(source, verb, code)
             if verb == 'check':
-                args = [compiler, 'check', '--export', work/'unit.gy', '--json']
+                args = [compiler, 'dev', 'check', '--export', work/'unit.gy', '--json']
                 assert json.loads(invoke(args, work, 1).stdout) == diag
                 totals['refusals'] += 1
             if token:

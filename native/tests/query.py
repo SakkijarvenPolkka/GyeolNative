@@ -31,8 +31,8 @@ def index(*units,execute=True):
     assert result['ok'] and result['schema']==1 and result['target']==host
     assert all(p.read_bytes()==u.encode() for p,u in zip(files,units))
     output=work/(str(n)+suffix)
-    if len(files)>1: run(cc,'build-many','-o',output,*files)
-    else: run(cc,'build',files[0],'-o',output)
+    if len(files)>1: run(cc,'dev','build-many','-o',output,*files)
+    else: run(cc,'dev','build',files[0],'-o',output)
     image=output.read_bytes()
     fs=result['functions']
     for i,fn in enumerate(fs):
@@ -100,7 +100,7 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
         info=run(cc,'inspect',*prepare([decl]),'--symbols',code=1)
         assert info['code']==code and 'functions' not in info
     sources=['\ufefffn bad()->i64{return true;}','fn main()->i64{return 1;}','// 결\nfn err()->i64{return other;}']
-    info=run(cc,'check-many',*prepare(sources),'--json','--fix-suggestions',code=1)
+    info=run(cc,'dev','check-many',*prepare(sources),'--json','--fix-suggestions',code=1)
     errors=info['diagnostics']
     assert [d['fileIndex'] for d in errors]==[1,3],errors
     assert [part(sources[d['fileIndex']-1].encode(),d['span']) for d in errors]==[b'true',b'other']
@@ -162,9 +162,9 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
     assert view['offsetBasis']=='object' and view['body']==view['leaf'],view
     assert view['proof']['scope']=='function' and view['proof']['arithmetic']=='exhaustive',view
     obj=work/'audio.o'
-    run(cc,'object',*prepare([pcm]),'-o',obj)
+    run(cc,'dev','object',*prepare([pcm]),'-o',obj)
     p=work/'audio.json'
-    run(cc,'proof',*prepare([pcm]),'-o',p)
+    run(cc,'dev','proof',*prepare([pcm]),'-o',p)
     entry=json.loads(p.read_bytes())['exports'][0]
     assert part(obj.read_bytes(),view['body']).hex()==entry['hex']
     assert view['proof']['casesPerPath']==entry['spec']['casesPerPath']
@@ -184,13 +184,13 @@ with TemporaryDirectory(prefix='query-',dir=root/'build') as folder:
     for name,sym in [('byte_pipeline','swap_components'),('affine','affine')]:
         f=prepare([example(name)])[0]
         path=work/(name+suffix)
-        run(cc,'build',f,'-o',path)
+        run(cc,'dev','build',f,'-o',path)
         desc=run(cc,'inspect',f)
         meta=next(row['machine'] for row in desc['functions'] if row['name']==sym)
         assert meta['body']['start']>0 and 'offsetBasis' not in meta,meta
         assert meta['body']['end']<meta['leaf']['start']
         proof=work/(name+'.json')
-        run(cc,'proof',f,'-o',proof)
+        run(cc,'dev','proof',f,'-o',proof)
         data=json.loads(proof.read_bytes())['exports'][0]
         assert part(path.read_bytes(),meta['leaf']).hex()==data['hex'],meta
     print(json.dumps(dict(host=host,passed=n,maxSymbols=1024,kernelBytes=9)))

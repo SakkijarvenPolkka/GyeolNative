@@ -28,13 +28,15 @@ def run(*args, code=0):
 def verdict(*args, code=0):
     reply = json.loads(run(*args, code=code))
     assert reply['ok'] == (code == 0), reply
+    if args[0]==cc and not code:
+        assert args[1]=='dev' and reply==dict(ok=True,certified=False,mode='development'),reply
     return reply
 
 def reject(text, target, reason, witness=None):
     (work/'bad.gy').write_text(text, encoding='ascii')
     out = work/'bad.json'
     assert not out.exists()
-    bad = verdict(cc,'proof','bad.gy','--target',target,'-o',out,code=1)
+    bad = verdict(cc,'dev','proof','bad.gy','--target',target,'-o',out,code=1)
     assert not out.exists() and bad['code']==reason, bad
     if reason=='S324':
         f=bad['contractFailure']
@@ -50,14 +52,14 @@ def native(label, src, pairs, mutants):
             unit=tmp/'module.gy'
             unit.write_text(src, encoding='ascii')
             proof,obj=tmp/'proof.json',tmp/'module.o'
-            verdict(cc,'proof',unit,'--target',target,'-o',proof)
-            verdict(cc,'object',unit,'--target',target,'-o',obj)
+            verdict(cc,'dev','proof',unit,'--target',target,'-o',proof)
+            verdict(cc,'dev','object',unit,'--target',target,'-o',obj)
             checked=verdict(checker,proof.relative_to(work),'--object',obj.relative_to(work))
             assert checked['objectCompared'] and len(checked['exports'])==1
             runs=0
             if target=='linux-x64':
                 exe=tmp/'program'
-                verdict(cc,'build',unit,'--target',target,'-o',exe)
+                verdict(cc,'dev','build',unit,'--target',target,'-o',exe)
                 for x,want in pairs:
                     assert int(run(exe,str(x)))==want,(label,x,want)
                     runs+=1
@@ -100,7 +102,8 @@ def portable(n):
             unit=tmp/'module.gy'
             unit.write_text(src,encoding='ascii')
             bundle=tmp/'bundle'
-            out=verdict(sys.executable,'-IBS',driver,unit,'--target',target,'--bundle','-o',bundle)
+            out=verdict(sys.executable,'-IBS',driver,'--dev',unit,'--target',target,'--bundle','-o',bundle)
+            assert out['certified'] is False and out['mode']=='development',out
             assert out['scope']=='portable-image' and out['functions']==1 and not out['objectCompared']
             plan=json.loads((bundle/'plan.json').read_bytes())
             assert plan[1][2]==[x for bounds in limits for x in bounds]
@@ -193,7 +196,7 @@ with TemporaryDirectory() as folder:
         reject(unit,'linux-x64','S350')
         unit=unit.replace('nmh:data ','')
         (work/'cancel.gy').write_text(unit)
-        verdict(cc,'proof','cancel.gy','-o',f'cancel{last}.json')
+        verdict(cc,'dev','proof','cancel.gy','-o',f'cancel{last}.json')
         verdict(checker,'--portable',f'cancel{last}.json')
         rows.append(dict(kind=f'partition{last}',target='linux-x64',objectCompared=False,
                          executions=0,refused=['S350']))

@@ -22,11 +22,11 @@ def make(s,expect=None,system=target):
     src=work/'current.gy'
     src.write_text(s,encoding='utf8',newline='\n')
     out=work/('app'+str(count)+('.exe' if system=='windows-x64' else '.elf'))
-    result=json.loads(invoke(cc,'build',src,'-o',out,'--target',system,code=int(expect is not None)))
+    result=json.loads(invoke(cc,'dev','build',src,'-o',out,'--target',system,code=int(expect is not None)))
     if expect:
         assert result.get('code')==expect and result['column']>0 and not out.exists(),(s[:600],result,expect)
         return
-    assert result=={'ok':True} and out.exists()
+    assert result=={'ok': True, 'certified': False, 'mode': 'development'} and out.exists()
     return out
 def locate(path,pattern):
     data=path.read_bytes()

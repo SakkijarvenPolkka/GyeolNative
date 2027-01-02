@@ -246,8 +246,13 @@ The emitter saves and restores the pinned registers at the call and
 commits modified bindings when the loop exits.
 
 For an `i64`, `f32` or `f64` vector loop the [interval pass](../src/loop_affine.gy)
-recognizes an invariant offset plus a unit or scaled counter. It runs
-after the zero-trip test. An unsigned end check and a wrap check cover
+recognizes an invariant offset plus a unit or scaled counter. It collects
+coefficients modulo 2^64 by immutable binding. Equal runtime values do
+not merge two inputs. A dynamic stride needs a live preheader value.
+For unit stride, a missing bias can be reconstructed from a literal and
+unchanged input homes. Shared or unproven counter arithmetic stays on
+the checked path. Only private, total address operations can be skipped.
+The interval check runs after the zero-trip test. An unsigned end check and a wrap check cover
 unit strides. For another stride the pass computes the first index
 with ordinary wrapping arithmetic and checks the signed span and both
 endpoints. A failed guard enters the original checked loop before any
@@ -264,8 +269,12 @@ For nested counted loops, the [column pass](../src/loop_columns.gy)
 can group eight independent outputs of a strided sum of products.
 The checked graph must start each private accumulator at positive zero,
 visit the inner range from zero, and finish with one adjacent store.
-The row terms and stride must be invariant. Extra effects, projections
-or escaping values keep the ordinary schedule.
+The inner count, row terms and stride must be invariant. These checks
+follow local copies back to the latest definition preceding each read.
+An outer binding, a constant or an already supported row expression must
+explain each term. Reusing a local's storage later does not change the
+old definition. Extra effects, projections or escaping values keep the
+ordinary schedule.
 
 A full strip requires eight remaining outputs, a positive inner count
 and a stride of at least eight words. The preheader checks both input
@@ -281,7 +290,14 @@ There is no horizontal reduction. Integer lanes use low-word IMUL and
 ADD, saving and restoring borrowed homes around the entire prefix.
 The original inner schedule also remains available in the scalar tail.
 The [column tests](../tests/vec_column_loops.py) compare both targets
-and exercise the generated program on the host.
+and exercise the generated program on the host. The independent
+[matrix](../tests/columns_matrix.py) and [reduction](../tests/columns_reduction.py)
+tests also check copied dimensions, padding and sequential aliasing.
+[Affine differential tests](../tests/affine_differential.py) compare
+output and the first failing subscript against a source interpreter.
+The [invariant audit](../tests/invariant_differential.py) checks both
+machine images on Linux with GNU objdump. Its Windows image hash binds
+the [native replay](../tests/invariant_runtime.py) to the same inputs.
 
 The column pass requires eight-byte elements. The interval pass also
 accepts binary32 vectors and scales offsets and strides by four bytes.
@@ -318,17 +334,26 @@ The grouping checks still compare runtime addresses. An index with
 an additive zero or a multiplicative one needs no extra address
 arithmetic when the operation is private to that address.
 
-The compiler can lift an integer or binary64 conversion to binary32
-and a raw binary32 constructor from a stable scalar. It checks for
-writes and rebinding across the entire loop, including the induction
-variable. The body must run unconditionally after a nonempty-range
-guard to lift argument conversions. A sign change feeding the conversion
-can move with it.
+A counted loop can evaluate a stable scalar expression once after
+the nonempty-range guard. For runtime floating-point inputs the body
+must be unconditional and free of calls. The compiler checks for writes
+and rebinding across the entire loop, including the induction variable.
+Each operand must be a literal, an unchanged outer binding or a result
+already computed before the loop body. Eligible operations include
+conversion to either floating-point width, construction from raw bits,
+negation, addition, subtraction and multiplication. For example, in
+`y[i] = x[i] * to_f32((a + b) * 3);` the conversion can move with the
+integer expression. The multiplication by the loaded element stays in
+the loop. Each floating-point operation retains its original rounding
+and operand order. Floating-point division, square root, truncation,
+memory reads and potentially failing integer division stay in place.
+
 A single contiguous store can fill several elements from an immutable
-scalar in a dedicated register. Conversions of vector elements stay
-in the checked scalar loop. A potentially failing division keeps its
-source order. The allocator keeps the lifted result live across
-all iterations. Narrowing into an XMM home clears the upper bits first.
+scalar in a dedicated register. The allocator can retire a private
+intermediate after its only use in the preheader. A value used in
+the body remains live across all iterations, including the checked
+tail. The grouped loop broadcasts a live result at the store width.
+Narrowing into an XMM home clears the upper bits first.
 When the input shares that home, a scratch register preserves the input
 until conversion. The [vector tests](../tests/f32_stores.py) compare
 checked and scheduled execution, including overlap and failing offsets.

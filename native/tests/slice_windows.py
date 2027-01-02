@@ -82,7 +82,7 @@ def hosted(build, compiler, work):
         header = build(SOURCE, 'header', target=target).decode('ascii')
         proof = build(SOURCE, 'proof', target=target)
         source = work/'unit.gy'
-        export = invoke([compiler, 'check', '--export', source, '--json', '--target', target], work)
+        export = invoke([compiler, 'dev', 'check', '--export', source, '--json', '--target', target], work)
         assert json.loads(export.stdout)['ok'] is True, export
         info = json.loads(invoke([compiler, 'inspect', source, '--symbols', '--target', target], work).stdout)
         if target == 'linux-x64':

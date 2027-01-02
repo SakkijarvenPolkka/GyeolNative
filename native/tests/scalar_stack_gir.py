@@ -51,7 +51,7 @@ def run(work):
             images = []
             for unit in (source, packed):
                 exe = work/f'{unit.name}-{target}.exe'
-                invoke([cc, 'build', unit, '--target', target, '-o', exe], work)
+                invoke([cc, 'dev', 'build', unit, '--target', target, '-o', exe], work)
                 images.append(exe.read_bytes())
                 counts['built'] += 1
                 if target == host:

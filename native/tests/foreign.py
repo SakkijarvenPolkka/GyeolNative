@@ -8,7 +8,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, root, host, invoke
+from variants import cc, root, host, invoke, dev_command
 from runtime_deps import imports
 
 checks = serial = runs = 0
@@ -90,7 +90,7 @@ def image(target, source, label, repeat=1, expected=42):
         source = '\n'.join(p.read_text('utf8') for p in paths)
     exe = work/(str(serial)+('.exe' if target == 'windows-x64' else '.elf'))
     for cmd in (['check-many', *paths, '--json'], ['build-many', '-o', exe, *paths]):
-        response = invoke([cc, *cmd, '--target', target], work)
+        response = invoke(dev_command(cc, *cmd, '--target', target), work)
         check(json.loads(response.stdout)['ok'], response.stdout)
     libs = {}
     for lib,sym in re.findall(r'@extern\("([^"]+)","([^"]+)"\)', source):
@@ -131,7 +131,7 @@ def reject(s, code='S363', *, target=host, timed=False, token=None):
     out = work/f'bad{serial}.exe'
     for cmd in ([['build',path,'-o',out,'--timed']] if timed else
                 [['check',path,'--json'],['build',path,'-o',out]]):
-        p = invoke([cc,*cmd,'--target',target], work, 1)
+        p = invoke(dev_command(cc,*cmd,'--target',target), work, 1)
         err = json.loads(p.stdout)
         check(err['code'] == code and not out.exists(), (s,err))
         if token:
@@ -237,7 +237,7 @@ fn addtwo(x:i64)->i64 {return x+2;}
     main.write_bytes(b'@unsafe fn main()->i64{return a(1)+b(2);}\n')
 
     def probe(args, token, output=None):
-        p = invoke([cc, *args, *flags], work, int(token is not None))
+        p = invoke(dev_command(cc, *args, *flags), work, int(token is not None))
         data = json.loads(p.stdout)
         if token is None:
             check(data['ok'] and (output is None or output.stat().st_size > 0), (args, flags, data))

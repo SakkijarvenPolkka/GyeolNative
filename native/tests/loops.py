@@ -18,7 +18,7 @@ def build(compiler,source):
     path.write_bytes(source.encode())
     serial+=1
     out=work/(str(serial)+suffix)
-    invoke([compiler,'build',path,'-o',out],work)
+    invoke([compiler,'dev','build',path,'-o',out],work)
     index=json.loads(invoke([compiler,'inspect',path,'--symbols'],work).stdout)
     return out,{f['name']:f['machine']['ir'] for f in index['functions']}
 def run(out,*args,code=0):

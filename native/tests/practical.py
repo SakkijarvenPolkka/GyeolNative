@@ -33,7 +33,7 @@ with TemporaryDirectory(dir=root/'build',prefix='cli-') as tmp:
     def build(name,src,*units):
         files=[src,*[root/'stdlib'/(m+'.gy') for m in units]]
         out=work/(name+suffix)
-        invoke([cc,'build-many','-o',out,*files],work)
+        invoke([cc,'dev','build-many','-o',out,*files],work)
         return out
     def output(exe,raw,*args,folder=work):
         p=run([exe,*map(str,args)],cwd=folder,env=env,capture_output=True,input=raw,timeout=40)

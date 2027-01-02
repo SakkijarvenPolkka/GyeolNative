@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from random import Random
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,suffix,invoke
+from variants import root,cc,suffix,invoke,dev_success
 from exports import changed_contract, validate_elf
 
 serial=0
@@ -20,12 +20,12 @@ def compile_one(src,verb='proof',error='',reason=''):
     path=work/'candidate.gy'
     path.write_bytes(src.encode())
     out=work/(str(serial)+(suffix if verb=='build' else '.out'))
-    msg=json.loads(invoke([cc,verb,path,'-o',out],work,int(bool(error))).stdout)
+    msg=json.loads(invoke([cc,'dev',verb,path,'-o',out],work,int(bool(error))).stdout)
     if error:
         check(not out.exists() and msg.get('code')==error,(verb,error,msg,src[:320]))
         if reason: check(msg['contractFailure']['reason']==reason,msg)
         return msg
-    check(msg=={'ok':True} and out.is_file(),msg)
+    check(msg==dev_success() and out.is_file(),msg)
     if verb=='proof': return json.loads(out.read_bytes())
     if verb=='build': return out
     return out.read_bytes()

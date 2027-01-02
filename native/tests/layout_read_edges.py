@@ -113,15 +113,15 @@ def suggestions():
         for candidate in candidates:
             corrected = src.encode()[:start]+candidate.encode()+src.encode()[end:]
             gy.write_bytes(corrected)
-            result = invoke([cc, 'check', gy, '--json'], work, None)
+            result = invoke([cc, 'dev', 'check', gy, '--json'], work, None)
             report = json.loads(result.stdout)
             check(report['ok'] or report.get('code') == 'S305', report)
             verdicts[candidate] = report['ok'] if expected else None
         gy.write_bytes(src.encode())
-        first = json.loads(invoke([cc, 'check', gy, '--json'], work, 1).stdout)
-        detail = json.loads(invoke([cc, 'check', gy, '--json', '--fix-suggestions'], work, 1).stdout)
+        first = json.loads(invoke([cc, 'dev', 'check', gy, '--json'], work, 1).stdout)
+        detail = json.loads(invoke([cc, 'dev', 'check', gy, '--json', '--fix-suggestions'], work, 1).stdout)
         out = work/('unexpected'+suffix)
-        bad_build = json.loads(invoke([cc, 'build', gy, '-o', out], work, 1).stdout)
+        bad_build = json.loads(invoke([cc, 'dev', 'build', gy, '-o', out], work, 1).stdout)
         check(detail['diagnostics'] == [first] and bad_build == first, detail)
         check(not out.exists() and gy.read_bytes() == src.encode(), first)
         check(first['code'] == ('S329' if typo == 'ree' else 'S303') and
@@ -136,7 +136,7 @@ def suggestions():
     # type may leak to the next unresolved projection.
     gy.write_bytes((decl+'let a:i64='+nested+';let b:bool='+nested+';let c='+nested+
                     ';return layout(T,dat).red;}').encode())
-    errors = json.loads(invoke([cc, 'check', gy, '--json', '--fix-suggestions'], work, 1).stdout)
+    errors = json.loads(invoke([cc, 'dev', 'check', gy, '--json', '--fix-suggestions'], work, 1).stdout)
     check([d.get('expected') for d in errors['diagnostics']] == ['i64', 'bool', None, '[]u8'], errors)
     for count, args in enumerate(('', 'T')):
         src = decl+'return layout('+args+').red;}'

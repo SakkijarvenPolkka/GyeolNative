@@ -5,7 +5,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix, win
+from variants import cc, host, invoke, root, suffix, win, dev_command, dev_success
 
 
 def unique(pairs):
@@ -19,7 +19,7 @@ def main(work):
 
     def cli(*args, status=1):
         nonlocal calls
-        out = invoke([cc, *args], work, status).stdout
+        out = invoke(dev_command(cc, *args), work, status).stdout
         calls += 1
         return json.loads(out, object_pairs_hook=unique)
 
@@ -54,8 +54,8 @@ def main(work):
 
     # Only the author can choose the value for the remaining path.
     lib.write_bytes(raw[:insert]+b'return -n;'+raw[insert:])
-    assert cli('check-many', entry, lib, '--json', status=0) == {'ok': True}
-    assert cli('build-many', '-o', exe, entry, lib, status=0) == {'ok': True}
+    assert cli('check-many', entry, lib, '--json', status=0) == dev_success()
+    assert cli('build-many', '-o', exe, entry, lib, status=0) == dev_success()
     for n in (-7, 0, 9):
         assert int(invoke([exe, str(n)], work).stdout) == abs(n)
 

@@ -19,7 +19,7 @@ def build(src,timed=False,err=None):
     if isinstance(src,str):
         text=src; src=work/'input.gy'; src.write_bytes(text.encode())
     out=work/(str(total)+'.exe')
-    p=invoke(cc,'build',src,'-o',out,*(['--timed'] if timed else []),code=1 if err else 0)
+    p=invoke(cc,'dev','build',src,'-o',out,*(['--timed'] if timed else []),code=1 if err else 0)
     if err: assert json.loads(p)['code']==err and not out.exists(),p
     else: assert json.loads(p)['ok']
     return out
@@ -63,9 +63,9 @@ with TemporaryDirectory(prefix='services-',dir=root/'build') as tmp:
         status=work/'status.gy'
         status.write_bytes(b'fn main(n:i64)->unit{eprint(n);exit(n);}')
         for code in (0,1,2,42,128,255):
-            assert not invoke(cc,'run',status,str(code),code=code,stderr=f'{code}\n'.encode())
+            assert not invoke(cc,'dev','run',status,str(code),code=code,stderr=f'{code}\n'.encode())
         status.write_bytes(b'fn main(s:str)->unit{eprint(s);exit(73);}')
-        assert not invoke(cc,'run-text',status,'error',code=73,stderr=b'error\n')
+        assert not invoke(cc,'dev','run-text',status,'error',code=73,stderr=b'error\n')
         # Every invocation has a start record, then its completion record.
         # Compare the whole sequence to catch dropped or reordered tests.
         for codes in ((0,0),(255,0,1,2,42,127,128,0)):
@@ -78,11 +78,11 @@ with TemporaryDirectory(prefix='services-',dir=root/'build') as tmp:
                 expected.extend([dict(test=index),dict(test=index,exit=code)])
             failed=sum(code!=0 for code in codes)
             expected.append(dict(ok=failed==0,total=len(codes),failed=failed))
-            batch=invoke(cc,'test',*paths,code=int(failed!=0))
+            batch=invoke(cc,'dev','test',*paths,code=int(failed!=0))
             reports=[json.loads(row) for row in batch.splitlines()]
             assert reports==expected,reports
-        assert invoke(cc,'run-text',demo('arguments'),*args)==want
-        assert invoke(cc,'run-text',demo('matches'),'결결결','결결')==b'2\n'
+        assert invoke(cc,'dev','run-text',demo('arguments'),*args)==want
+        assert invoke(cc,'dev','run-text',demo('matches'),'결결결','결결')==b'2\n'
     else: invoke(argv,b'\x80',code=2,error='R009')
     for index in ('-1','1','9223372036854775807'):
         p=build('fn main()->unit{print(arg_text('+index+'));}')

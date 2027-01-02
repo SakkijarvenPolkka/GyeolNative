@@ -1,4 +1,4 @@
-"""Issue the exact release tool set from RC2 in a fresh working tree."""
+"""Issue the release tools from pinned RC2 and RC3 archives in a fresh workspace."""
 import argparse
 from pathlib import Path
 import hashlib
@@ -13,13 +13,14 @@ import zipfile
 if not __debug__:
     raise RuntimeError("Assertions are required")
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 ROOT = HERE.parent.parent.parent
 WIN = os.name == 'nt'
 HOST, OTHER = ('windows-x64', 'linux-x64') if WIN else ('linux-x64', 'windows-x64')
 FULL = {'windows-x64': 'gyeol.exe', 'linux-x64': 'gyeol-linux-x64'}
 SEED = {'windows-x64': 'gyeol-seed.exe', 'linux-x64': 'gyeol-seed-linux-x64'}
 SUFFIX = {'windows-x64': '.exe', 'linux-x64': '.elf'}
-VERSION = '0.2.0-rc.3'
+VERSION = '0.2.0'
 RELEASE = '0.2.0-rc.2'
 PREFIX = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v' + RELEASE + '/'
 # Exact published archive, full compiler and seed hashes. Do not derive these from a download.
@@ -30,6 +31,15 @@ ARCHIVES = {
     'linux-x64': ('linux-x64', '9847b43dae078562b1b04d3c8c3f00e3181aa4c4ae3d79d57409c459cd166240',
                   '9848d6f9754b578ae2405206c62a14f0bea955e0bbbf56b1556283cc094f99f1',
                   '5bca8f54cfee9bdecd216160b2214cd5807143e0ba9a84539290068e1c38d0a8'),
+}
+PRIOR = '0.2.0-rc.3'
+PREVIOUS = {
+    'win64': ('windows-x64', 'b0296f94a0616f8947281aa0bf3cd37a6848e0e875cea293e2b9ef7321081a12',
+              'd7d71fc2ff45c0f156a268dce47a9489c15831d4d32f4b633f26f18fef7d6838',
+              '449d5c6b000b19275199b880a06f50621a3237e46823f1835a968347d99ed386'),
+    'linux-x64': ('linux-x64', '65921ed7430f87042a940519ee785cf4d70de45818ecd8afdbdf1847f2c00f25',
+                  'aaaef74f89327a525a15f9e299320fc0a01e2a390a6c79a825009cb167ce5412',
+                  '967f9361f0dcd730ddd7344352c95e0cf48a7fe20b4bba9a6b4bc25455d65aae'),
 }
 # These independent approvals cover only the two bundled demonstration policies.
 BILL = 'cb15d7906581421d99e7d29471679c789c05b869b88f09bbb309cd5f63c0037b'
@@ -67,17 +77,18 @@ def run(cwd, *args, capture=False, timeout=1200):
     return proc.stdout
 
 
-def previous(home, local):
-    path = home / 'rc2'
+def issuers(home, local, folder, tag, archives):
+    path = home / folder
+    prefix = 'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v' + tag + '/'
     path.mkdir()
     pins = {}
-    for edition, (target, expected, full, small) in ARCHIVES.items():
-        name = 'Gyeol-' + RELEASE + '-' + edition
+    for edition, (target, expected, full, small) in archives.items():
+        name = 'Gyeol-' + tag + '-' + edition
         file = name + '.zip'
         archive = (local or path) / file
         if local is None:
             run(path, 'curl.exe' if WIN else 'curl', '--proto', '=https', '--proto-redir', '=https',
-                '-fsSL', '--retry', '3', '-o', archive, PREFIX + file)
+                '-fsSL', '--retry', '3', '-o', archive, prefix + file)
         assert digest(archive) == expected, file
         if local is not None and target == HOST:
             shutil.copyfile(archive, path/file)
@@ -88,7 +99,21 @@ def previous(home, local):
                 assert sha(data) == pin, item
                 executable(path / item, data)
                 pins[item] = pin
-    record(home / 'test/issuers.json', pins)
+    return pins
+
+
+def previous(home, local):
+    from retention import HISTORY
+    record(home / 'test/issuers.json', issuers(home, local, 'rc2', RELEASE, ARCHIVES))
+    record(home / 'test/previous.json', issuers(home, local, 'rc3', PRIOR, PREVIOUS))
+    summary = home / 'rc3/verification.json'
+    if local is not None:
+        shutil.copyfile(local / summary.name, summary)
+    else:
+        run(summary.parent, 'curl.exe' if WIN else 'curl', '--proto', '=https', '--proto-redir', '=https',
+            '-fsSL', '--retry', '3', '-o', summary,
+            'https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v' + PRIOR + '/' + summary.name)
+    assert digest(summary) == HISTORY and read(summary)['ok'] is True
 
 
 def snapshot(home):
@@ -100,6 +125,8 @@ def snapshot(home):
     assert manifest == sorted(set(manifest))
     inputs = {}
     extra = ['.github/scripts/rc2_cli.py', 'AGENTS.md', 'GPT.md', 'LICENSE', 'README.md']
+    extra.extend(['docs/index.html', '.github/scripts/stable/profile.py',
+                  '.github/scripts/stable/install.py', '.github/scripts/stable/website.py'])
     for item in ['native/' + x for x in manifest] + extra:
         src = ROOT / item
         assert src.resolve() == src and src.is_file() and src.is_relative_to(ROOT)
@@ -107,8 +134,17 @@ def snapshot(home):
         dest.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(src, dest)
         inputs[item] = digest(src)
-    base = read(HERE / 'baseline.json')
-    assert all(inputs[p] == pin for p, pin in base['publicTests'].items())
+    from retention import inventory, history, bytes_at
+    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT).decode().strip()
+    lock = inventory(revision)
+    assert all(inputs[p] == pin for p, pin in lock['current'].items())
+    assert all(inputs[p] == pin for p, pin in history()['publicTests'].items() if p not in lock['changed'])
+    committed = bytes_at(revision)
+    assert all(sha(committed[p]) == pin for p, pin in inputs.items())
+    assert all(sha(committed[p.relative_to(ROOT).as_posix()]) == digest(p)
+               for parent in (HERE, HERE.parent / 'stable') for p in parent.iterdir()
+               if p.is_file() and p.suffix in ('.py', '.json'))
+    record(tests/'lineage.json', lock)
     record(tests / 'inputs.json', inputs)
     for file in HERE.iterdir():
         if file.is_file() and file.suffix in ('.py', '.json'):
@@ -129,6 +165,10 @@ def assemble(home, archives):
     run(n, *cmd, '--issuers', home / 'rc2', '--out', boot)
     result = read(boot / 'report.json')
     assert result['ok'] and result['generations'] == 4 and not result['matching']
+    run(n, *cmd, '--issuers', home / 'rc3', '--out', home / 'prior')
+    reference = read(home / 'prior/report.json')
+    assert reference['ok'] and reference['generations'] == 4 and not reference['matching']
+    assert reference['products'] == result['products']
     for key, file, name in [
         ('full', 'full4' + SUFFIX[HOST], FULL[HOST]), ('seed', 'seed4' + SUFFIX[HOST], SEED[HOST]),
         ('fullCross', 'full-cross' + SUFFIX[OTHER], FULL[OTHER]),
@@ -178,12 +218,14 @@ def assemble(home, archives):
     record(test / 'commit.json', scope)
     record(test / 'post-freeze.json', dict(commit=pin, fixture=digest(source / 'bill.gy'),
           policy=BILL, installations=installers, salt=secrets.token_hex(32), caseCount=8))
-    print('Verified four generations from each issuer set', HOST, products, flush=True)
+    from compat import prepare
+    print('Separate regression workspace', prepare(home), flush=True)
+    print('Verified four generations from RC2, RC3 and current issuers', HOST, products, flush=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('destination', type=Path)
-    parser.add_argument('--archives', type=Path, help='Offline copy of the published RC2 platform ZIPs')
+    parser.add_argument('--archives', type=Path, help='Directory with pinned RC2 and RC3 platform ZIPs and the RC3 verification.json')
     opts = parser.parse_args()
     assemble(opts.destination.resolve(), opts.archives.resolve(strict=True) if opts.archives else None)

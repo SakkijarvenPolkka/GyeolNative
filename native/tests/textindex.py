@@ -4,16 +4,16 @@ from tempfile import TemporaryDirectory
 from subprocess import run
 import sys,json,random
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,host,suffix,invoke
+from variants import root,cc,host,suffix,invoke,dev_success
 n=0
 
 def make(s,timed=False,err=None):
     global n
     src=tmp/'main.gy'; src.write_bytes(s.encode())
     out=tmp/(str(n)+suffix)
-    info=json.loads(invoke([cc,'build',src,'-o',out,*(['--timed'] if timed else [])],tmp,int(bool(err))).stdout)
+    info=json.loads(invoke([cc,'dev','build',src,'-o',out,*(['--timed'] if timed else [])],tmp,int(bool(err))).stdout)
     if err: assert info.get('code')==err and not out.exists(),(s,info)
-    else: assert info=={'ok':True}
+    else: assert info==dev_success()
     n+=1
     return out
 

@@ -33,7 +33,11 @@ fn query_function(id:i64)->i64 {
     let base:i64 = signature(id);
     let meta:FunctionMeta = function_meta(id);
     let fn_info:FunctionInfo = function_info(id);
-    _ = query_text(C_QUERY_NAME,fn_info.name,0);
+    if sc_entry(id) {
+        let name:ExportName = export_name(id);
+        _ = put(C_QUERY_NAME,-1);
+        _ = put(C_QUERY_NAME_SIZE,name.length);
+    } else { _ = query_text(C_QUERY_NAME,fn_info.name,0); }
     _ = put(C_QUERY_PUBLIC_INDEX,id-get(C_QUERY_FIRST));
     _ = query_span(meta.first,fn_info.finish);
     _ = put(C_EXTRACT_AT,pos(meta.first));
@@ -201,14 +205,15 @@ fn query_node(id:i64, mode:i64, item:i64)->i64 {
         if get(base+2) == K_BYTE_STATUS && item == 0 { _ = put(C_QUERY_ITEM_TYPE,-4); }
         return 0;
     }
-    if mode != 2 || item <= 0 || item >= get(C_END_TOKEN) || tk(item) != 1 { return -1; }
+    let site:i64 = call_origin(item);
+    if mode != 2 || site <= 0 || site >= get(C_END_TOKEN) || tk(site) != 1 { return -1; }
     let link:i64 = get(auxiliary(item)) - 1;
     if link < 0 || link >= get(C_FUNCTION_COUNT) { return -1; }
     _ = put(C_QUERY_EDGE,get(call_link(item)));
     if link < get(C_QUERY_FIRST) { return -1; }
     _ = put(C_QUERY_TARGET,link-get(C_QUERY_FIRST));
-    _ = put(C_QUERY_CALL_START,local_offset(pos(item)));
-    _ = put(C_QUERY_CALL_END,local_offset(token_end(item)));
+    _ = put(C_QUERY_CALL_START,local_offset(pos(site)));
+    _ = put(C_QUERY_CALL_END,local_offset(token_end(site)));
     return 0;
 }
 
@@ -219,7 +224,10 @@ fn selector_part(offset:i64, cell:i64)->bool {
     if n <= 0 || offset + n > get(C_SELECTOR_SIZE) { return false; }
     var i:i64 = 0;
     while i < n {
-        if peek(get(cell) + i) != get(C_SELECTOR_BYTES + offset + i) { return false; }
+        var ch:i64 = 0;
+        if get(cell) < 0 { ch = export_byte(sc_entry_export(),i); }
+        else { ch = peek(get(cell)+i); }
+        if ch != get(C_SELECTOR_BYTES + offset + i) { return false; }
         i = i + 1;
     }
     return true;
@@ -268,7 +276,7 @@ fn reverse_calls(root:i64)->i64 {
         var call_site:i64 = get(signature(id) + 16);
         while call_site != 0 {
             let dest:i64 = get(auxiliary(call_site)) - 1;
-            if dest < 0 || dest >= count || tk(call_site + 1) != 40 { return -1; }
+            if dest < 0 || dest >= count || tk(call_origin(call_site) + 1) != 40 { return -1; }
             let incoming:i64 = reverse_entry(dest);
             _ = put(call_link(call_site + 1),get(incoming));
             _ = put(auxiliary(call_site + 1),id+1);

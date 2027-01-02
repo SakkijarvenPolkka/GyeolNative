@@ -83,7 +83,7 @@ def exercise(compiler, work):
         return result
 
     def compile_one(target, verb, source, name=None, reason=None):
-        args = [compiler, *verb.split(), source]
+        args = [compiler, 'dev', *verb.split(), source]
         if name:
             assert not (work/name).exists()
             args += ['-o', name]
@@ -186,7 +186,7 @@ def exercise(compiler, work):
     check('verify', 'linux-x64', [verify, 'linux-x64.proof', '--object', 'windows-x64.object'],
           1, 'object_mismatch')
     (work/'existing.json').write_bytes(b'preserve')
-    check('proof', BARE, [compiler, 'proof', 'bare.gy', '-o', 'existing.json', '--target', BARE], 1, 'S503')
+    check('proof', BARE, [compiler, 'dev', 'proof', 'bare.gy', '-o', 'existing.json', '--target', BARE], 1, 'S503')
     assert (work/'existing.json').read_bytes() == b'preserve'
     lines = observed.splitlines()
     assert len(lines) == 65536

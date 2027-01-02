@@ -153,13 +153,13 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
         print('Example',name,flush=True)
         units=[root/'examples'/(name+'.gy')]+[root/'stdlib'/(n+'.gy') for n in libs]
 
-        cc('check-many' if libs else 'check',*units)
+        cc('dev','check-many' if libs else 'check',*units)
         for timed in (False,True):
             for system in ['linux-x64','windows-x64']:
                 extra=['--timed'] if timed else []
                 dest=work/(name+('-time' if timed else '')+('.elf' if system=='linux-x64' else '.exe'))
                 cmd=['build-many',*extra,'-o',dest,*units] if libs else ['build',units[0],'-o',dest,*extra]
-                cc(*cmd,'--target',system)
+                cc('dev',*cmd,'--target',system)
                 (check_elf if system=='linux-x64' else check_pe)(dest)
                 hashes[dest.name]=digest(dest)
                 if TARGET==system:
@@ -181,8 +181,8 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
         p=work/(name+'.gy'); p.write_bytes(body.encode() if isinstance(body,str) else body); return p
     def local(name,body):
         src=source(name,body)
-        out=work/(name+'.exe'); cc('build',src,'-o',out)
-        assert cc('build',src,'-o',out,code=1)['code']=='S503'
+        out=work/(name+'.exe'); cc('dev','build',src,'-o',out)
+        assert cc('dev','build',src,'-o',out,code=1)['code']=='S503'
         return out
     reference=json.loads((root/'tests'/'target-hashes.json').read_bytes())
     assert len(reference)==len(cases)*4
@@ -191,14 +191,14 @@ with TemporaryDirectory(dir=build,prefix='targets-') as folder:
 
     print('Contract tests',flush=True)
     wrong=source('wrong','fn main()->i64 {\n    return "str";\n}')
-    wrong1=cc('check',wrong,code=1)
+    wrong1=cc('dev','check',wrong,code=1)
     assert dict(ok=False,code='S305',offset=28,line=2,column=12,expected='i64',actual='str').items()<=wrong1.items()
     before=source('a','fn h()->i64{return 1;}')
     after=source('b',b'\xef\xbb\xbf'+wrong.read_bytes())
-    wrong2=cc('check-many',before,after,code=1)
+    wrong2=cc('dev','check-many',before,after,code=1)
     assert dict(ok=False,code='S305',fileIndex=2,offset=31,line=2,column=12,expected='i64',actual='str').items()<=wrong2.items()
     broken=source('bad',b'\xa0')
-    assert cc('check',broken,code=1)['code']=='S105'
+    assert cc('dev','check',broken,code=1)['code']=='S105'
     bounds=local('bounds','fn main(i:i64)->i64 {let xs:[i64;2]=[3,5]; return xs[i];}')
     for i,want in [(0,3),(1,5)]:
         assert int(run(bounds,i).stdout)==want

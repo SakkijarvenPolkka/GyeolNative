@@ -36,7 +36,7 @@ with TemporaryDirectory(dir=root/'build',prefix='ir-') as tmp:
         test.write_bytes(source.encode())
         serial+=1
         program=work/(str(serial)+suffix)
-        invoke([compiler,'build',test,'-o',program],work)
+        invoke([compiler,'dev','build',test,'-o',program],work)
         data=json.loads(invoke([compiler,'inspect',test,'--symbols'],work).stdout)
         return program,data['functions']
     def body(exe,fn):

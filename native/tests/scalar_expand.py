@@ -20,7 +20,7 @@ class Expansion(Suite):
         for mode in ('check', 'proof', 'object', 'header', 'build'):
             out = self.work/('absent'+suffix)
             args = ['--json'] if mode == 'check' else ['-o', out]
-            doc = self.cmd([cc, mode, path, *args], 1)
+            doc = self.cmd([cc, 'dev', mode, path, *args], 1)
             assert doc['code'] == code and not out.exists(), (text[:160], doc)
             self.counts['refused'] += 1
 
@@ -55,7 +55,7 @@ class Expansion(Suite):
         src.write_text(demo, 'ascii')
         for label in ('written', 'hit', 'rejected'):
             dest = self.work/(label+suffix)
-            args = [cc,'build',src,'--incremental',cache,'-o',dest]
+            args = [cc,'dev','build',src,'--incremental',cache,'-o',dest]
             if label == 'rejected':
                 snapshot = cache.read_bytes()
                 src.write_text(demo.replace('x + y','x - y'), 'ascii')

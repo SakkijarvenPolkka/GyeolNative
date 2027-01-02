@@ -62,7 +62,7 @@ def artifacts():
     src = fixture.read_text('ascii')
     for target in ('linux-x64', 'windows-x64'):
         build(src, 'check', target=target)
-        invoke([cc, 'check', '--export', fixture, '--json', '--target', target], work)
+        invoke([cc, 'dev', 'check', '--export', fixture, '--json', '--target', target], work)
         app = build(src, target=target)
         obj = build(src, 'object', target=target)
         header = build(src, 'header', target=target)
@@ -155,8 +155,8 @@ if __name__ == '__main__':
     with TemporaryDirectory(dir=root/'build', prefix='layout-constants-') as temp:
         work = Path(temp)
         writer = work/'layout-constants'
-        invoke([cc, 'check-many', *sources, '--json'], work)
-        invoke([cc, 'build-many', '-o', writer, *sources], work)
+        invoke([cc, 'dev', 'check-many', *sources, '--json'], work)
+        invoke([cc, 'dev', 'build-many', '-o', writer, *sources], work)
         check(b'NEW.inc' in invoke([writer, '--help'], work).stdout, 'help')
         check(b'usage' in invoke([writer], work, 2).stderr, 'missing arguments')
         document, artifact = artifacts()

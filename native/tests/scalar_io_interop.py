@@ -34,8 +34,8 @@ def exercise(compiler, work):
 
     def build(src, name):
         executable = work / (name + SUFFIX)
-        invoke("check " + name, [compiler, "check", src, "--json"])
-        invoke("build " + name, [compiler, "build", src, "-o", executable])
+        invoke("check " + name, [compiler, "dev", "check", src, "--json"])
+        invoke("build " + name, [compiler, "dev", "build", src, "-o", executable])
         return executable
 
     verify = build(NATIVE / "verify_scalar.gy", "gyeol-verify")
@@ -44,15 +44,15 @@ def exercise(compiler, work):
     statement = (NATIVE / "examples/scalar_io.json").read_bytes()
     (work / "gap.gy").write_bytes(source)
     (work / "io.json").write_bytes(statement)
-    invoke("check --export", [compiler, "check", "--export", "gap.gy", "--json"])
+    invoke("check --export", [compiler, "dev", "check", "--export", "gap.gy", "--json"])
     gap = build("gap.gy", "gap")
-    invoke("header", [compiler, "header", "gap.gy", "-o", "gap.h"])
+    invoke("header", [compiler, "dev", "header", "gap.gy", "-o", "gap.h"])
     rows = invoke("gap", [gap], raw=True)
     expected = [[a, b, abs(a-b)] for b in range(-5, 6) for a in range(-7, 8)]
     assert [json.loads(line) for line in rows.splitlines()] == expected
     (work / "gap.jsonl").write_bytes(rows)
     tool = [sys.executable, "-I", "-B", "-S", TOOL]
-    emit = ["--compiler", compiler, "--target", TARGET, "-o"]
+    emit = ["--dev", "--compiler", compiler, "--target", TARGET, "-o"]
     generated = invoke("emit", [*tool, "emit", "gap.gy", *emit, "bundle"])
     assert generated["independentReplay"] is False and generated["exports"] == 1
     proof, obj, manifest = ["bundle/" + n for n in ("proof.json", "object.bin", "manifest.json")]
@@ -74,7 +74,9 @@ def exercise(compiler, work):
     pair = ["--proof", proof, "--object", obj]
     checked = invoke("check", [*tool, "check", manifest, *pair, "--checker", verify])
     created = invoke("create", [*tool, "create", *pair, "--checker", verify, "-o", "created.json"])
-    assert checked == created == dict(generated, independentReplay=True)
+    assert checked == created and checked["independentReplay"] is True
+    assert generated["certified"] is False and {"mode", "certified"}.isdisjoint(checked)
+    assert generated == dict(checked, independentReplay=False, certified=False, mode="development")
     assert (work / "created.json").read_bytes() == files[manifest]
     replayed = invoke("IO checker", [recheck, "io.json", "gap.jsonl"])
     assert replayed == dict(ok=True, scope="scalar-io", symbol="gap", coverage="exhaustive",
@@ -97,7 +99,7 @@ def exercise(compiler, work):
     # A standalone arithmetic report is a third format. It contains checked
     # symbols but supplies neither a hosted object ABI nor observed rows.
     bare = NATIVE / "examples/bare_scalar.gy"
-    invoke("bare report", [compiler, "proof", bare, "-o", "bare.json", "--target", "bare-x64"])
+    invoke("bare report", [compiler, "dev", "proof", bare, "-o", "bare.json", "--target", "bare-x64"])
     rejected = invoke("bare as proof", [verify, "bare.json"], "unsupported_profile", 2)
     assert rejected["scope"] == "scalar-arithmetic"
     error = invoke("bare as IO", [recheck, "bare.json", "gap.jsonl"], "unsupported_version", 2)

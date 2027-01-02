@@ -5,7 +5,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix, win
+from variants import cc, host, invoke, root, suffix, win, dev_success
 
 
 def unique(items):
@@ -23,7 +23,7 @@ def test(work):
 
     def cli(*args, status=1):
         nonlocal calls
-        result = invoke([cc, *args], work, status)
+        result = invoke([cc, 'dev', *args], work, status)
         calls += 1
         return json.loads(result.stdout, object_pairs_hook=unique)
 
@@ -105,9 +105,9 @@ def test(work):
 
     # The correction must be legal and still undergo the real proof.
     source.write_bytes(scalar('mul(x0,2)').encode())
-    assert cli('check', source, '--json', status=0) == {'ok': True}
+    assert cli('check', source, '--json', status=0) == dev_success()
     proof = work/'valid.json'
-    assert cli('proof', source, '-o', proof, status=0) == {'ok': True}
+    assert cli('proof', source, '-o', proof, status=0) == dev_success()
     export, = json.loads(proof.read_bytes())['exports']
     assert export['spec']['cases'] == 8 and export['spec']['evidence'] == 'decoded-x86-64'
     source.write_bytes(scalar('mul(x0,2)', 'x + 1').encode())

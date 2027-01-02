@@ -29,7 +29,7 @@ def test(compiler, folder, bits):
         nonlocal count
         source.write_text(text, encoding='ascii')
         result = folder/(name+suffix)
-        cmd = [compiler, 'build', source, '-o', result, '--target', target]
+        cmd = [compiler, 'dev', 'build', source, '-o', result, '--target', target]
         reply = json.loads(invoke(cmd, folder, int(bool(error))).stdout)
         assert reply.get('code') == error and result.exists() == (error is None), reply
         count += 1

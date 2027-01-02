@@ -51,14 +51,15 @@ def extract(data,name,out):
     check(meta['version']==version and meta['license']=='MIT')
     missing=missing_links(names)
     if missing: raise AssertionError(('broken archive links',missing))
-    files=standalone(allfiles,version)
+    files=standalone(allfiles,version,include_issuer=True)
     if meta['edition']=='tools':
         check(names.pop('LICENSE')==allfiles['native/LICENSE'] and not meta['binaries'])
         files={k:v for k,v in allfiles.items() if k not in files}
         check({'native/project.py','native/bootstrap/package.py','native/tests/run.py','native/bench/memory.c'}<=files.keys())
     else:
-        check(not any(k.endswith(('.py','.c','.cpp','.S','.gyt')) or k.startswith(
-            ('native/tests/','native/bench/','native/bootstrap/')) for k in names))
+        scripts={k for k in names if k.endswith(('.py','.c','.cpp','.S','.gyt')) or k.startswith(
+            ('native/tests/','native/bench/','native/bootstrap/'))}
+        check(scripts=={'native/bootstrap/certify.py'} and 'native/cert/sha256.gy' in names)
     check(meta['sourceManifestSHA256']==sha(manifest(files)) and meta['sourceCount']==len(files))
     check({k:names[k] for k in files}==files)
     check(set(names)==set(files)|{'README.md','RELEASE.json'}|set(meta['binaries']))
@@ -90,7 +91,7 @@ def smoke(work):
     decl=run(work,host,'extract',*units,'--function','@prices.net')
     check(decl==(work/units[1]).read_bytes().split(b'\n',1)[1].rstrip())
     program=work/'build'/('tiny'+suffix)
-    check(json.loads(run(work,host,'build','examples/sum.gy','-o',program))=={'ok':True})
+    check(json.loads(run(work,host,'dev','build','examples/sum.gy','-o',program))=={'ok': True, 'certified': False, 'mode': 'development'})
     check(run(work,program,'99').strip()==b'4950')
     for n in (1,2):
         dest=work/'build'/('rebuilt'+str(n)+suffix)
@@ -117,10 +118,10 @@ for bad in ('examples//clock.gy', 'examples/../clock.gy', 'examples/./clock.gy',
 
 allfiles=source_files()
 check('native/examples/device/samples.gy' in allfiles)
-archives=dict(packages())
+archives=dict(packages(include_issuer=True))
 check(len(archives)==4)
-check(dict(packages())==archives)
-check(next(iter(packages(True)))==next(iter(archives.items())))
+check(dict(packages(include_issuer=True))==archives)
+check(next(iter(packages(True,include_issuer=True)))==next(iter(archives.items())))
 with TemporaryDirectory(prefix='zip-roundtrip-',dir=root/'build') as tmp:
     folder=Path(tmp)
     for name,data in archives.items():
@@ -151,7 +152,13 @@ with TemporaryDirectory(prefix='zip-roundtrip-',dir=root/'build') as tmp:
                     dst=source_tree/rel
                     dst.parent.mkdir(parents=True,exist_ok=True)
                     with dst.open('xb') as f: f.write(z.read(info))
-            check(all((source_tree/k).is_file() for k in allfiles))
+            listing=json.loads(run(source_tree/'native',sys.executable,'-I','-B','-S',
+                                   'tests/run.py','--mode','dev','--list'))
+            needed={'native/tests/runner_modes.py','native/tests/certification.py','native/bootstrap/certify.py'}
+            check(needed<=allfiles.keys() and all((source_tree/k).is_file() for k in allfiles)
+                  and listing['mode']=='dev'
+                  and listing['partial'] is False and listing['plan']
+                  and all('native/'+row[0] in allfiles for row in listing['plan'].values()))
             run(source_tree/'native',sys.executable,'-I','-B','-S','bootstrap/catalog.py','--check')
         if local:
             work=target/'native'

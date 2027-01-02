@@ -12,7 +12,7 @@ def check(source,multi=False,fail=True,units=()):
     for i,s in enumerate([*units,source]):
         f=tmp/(str(i)+'.gy')
         f.write_bytes(s.encode()); inputs.append(f)
-    cmd=[cc,'check-many',*inputs] if units else [cc,'check',*inputs,'--json']
+    cmd=[cc,'dev','check-many',*inputs] if units else [cc,'dev','check',*inputs,'--json']
     if multi: cmd+=['--fix-suggestions']
     p=invoke(cmd,tmp,int(fail))
     assert all(f.read_bytes()==s.encode() for f,s in zip(inputs,[*units,source]))
@@ -159,10 +159,10 @@ with TemporaryDirectory(prefix='assist-',dir=root/'build') as folder:
         assert d['code']==code and span(s,d)==selection,d
     bad=tmp/'badbytes.gy'
     bad.write_bytes(b'fn main(){\xff}')
-    err=json.loads(invoke([cc,'check',bad,'--json','--fix-suggestions'],tmp,1).stdout)['diagnostics'][0]
+    err=json.loads(invoke([cc,'dev','check',bad,'--json','--fix-suggestions'],tmp,1).stdout)['diagnostics'][0]
     assert err['code']=='S105' and err['span']=={'start':10,'end':11},err
     n+=1
     out=tmp/('never'+suffix)
-    p=invoke([cc,'build',tmp/'0.gy','-o',out,'--fix-suggestions'],tmp,1)
+    p=invoke([cc,'dev','build',tmp/'0.gy','-o',out,'--fix-suggestions'],tmp,1)
     assert json.loads(p.stdout)['code']=='S500' and not out.exists(); n+=1
     print(json.dumps(dict(passed=n,host=host,ambiguity=results[0],recovered=[d['code'] for d in ds])))

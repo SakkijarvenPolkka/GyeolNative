@@ -45,8 +45,8 @@ def observe(exe,data,length,offset,width,value):
 
 def build(name,source,lib=library,target=host):
     exe=work/(name+suffix)
-    invoke([cc,'check-many',source,lib,'--json','--target',target],work)
-    invoke([cc,'build-many','-o',exe,source,lib,'--target',target],work)
+    invoke([cc,'dev','check-many',source,lib,'--json','--target',target],work)
+    invoke([cc,'dev','build-many','-o',exe,source,lib,'--target',target],work)
     return exe
 
 with TemporaryDirectory(prefix='endian-',dir=root/'build') as folder:
@@ -104,7 +104,7 @@ with TemporaryDirectory(prefix='endian-',dir=root/'build') as folder:
     lo=raw.index(b'123')
     dest=work/('invalid'+suffix)
     for args in (['check-many',source,library,'--json'],['build-many','-o',dest,source,library]):
-        err=json.loads(invoke([cc,*args],work,1).stdout)
+        err=json.loads(invoke([cc,'dev',*args],work,1).stdout)
         assert err['code']=='S305' and err['expected']=='[]u8' and err['actual']=='i64',err
         assert err['fileIndex']==1 and err['span']==dict(start=lo,end=lo+3),err
         assert not dest.exists()
@@ -114,7 +114,7 @@ with TemporaryDirectory(prefix='endian-',dir=root/'build') as folder:
     for target in ('linux-x64','windows-x64'):
         for verb in ('check','object','header','proof'):
             args=['check','--export',library,'--json'] if verb=='check' else [verb,library,'-o',dest]
-            err=json.loads(invoke([cc,*args,'--target',target],work,1).stdout)
+            err=json.loads(invoke([cc,'dev',*args,'--target',target],work,1).stdout)
             assert err['code']=='S350' and not dest.exists(),err
     print(json.dumps(dict(host=host,passed=len(cases)+14,oracleCases=len(cases),
                           counterexamples=2,rejectedExports=8)))
