@@ -17,7 +17,7 @@ FIXED = ['commit.json', 'post-freeze.json', 'inputs.json', 'issuers.json', 'tool
 REPORTS = [
     'acceptance/report.json', 'acceptance/metered-bill-results.json', 'acceptance/parcel-results.json',
     'trace/result.json', 'trace/executions.json', 'trace/rows.json', 'nodes/coverage.json', 'wire/wire.json',
-    'cert.json', 'boundaries/result.json', 'holdout/result.json', 'field/result.json',
+    'cert.json', 'integrity/report.json', 'boundaries/result.json', 'holdout/result.json', 'field/result.json',
     'diagnostics/report.json', 'workers/report.json', 'workers/audit.json',
 ] + ['delivery/'+stem+'.json' for stem in ('abi', 'examples', 'images', 'installed', 'kernels',
                                          'packages', 'source', 'standalone', 'verifiers')]

@@ -29,7 +29,9 @@ def phase(home, which):
         path = t/(script+'.py')
         assert digest(path) == digest(HERE/path.name)
         run(n, *PY, path, *args, timeout=seconds)
-    if which == 'cert':
+    if which == 'integrity':
+        test('integrity', n, home/'integrity', '--archives', home/'rc2', '--build')
+    elif which == 'cert':
         run(n, *PY, 'tests/certification.py', '--tools', tools, '--out', home/'acceptance')
         test('trace_cli', tools, sample, home/'trace')
         test('omissions', tools, sample, home/'nodes')

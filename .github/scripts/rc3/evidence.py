@@ -202,6 +202,38 @@ def packages(folder, host, tools):
     return info['packages']
 
 
+def integrity(folder, host, tools, previous):
+    from integrity import AUDITOR, LIN, WINHOST
+    report = read(folder/'integrity/report.json')
+    assert report['host'] == host and report['ok']
+    assert report['originalGate'] == AUDITOR == read(folder/'test/inputs.json')['native/tests/native_integrity.py']
+    assert report['role'] == digest(HERE/'broker_role.py')
+    assert report['originalHost'] == previous[FULL[host]] and report['candidateHost'] == tools[FULL[host]]
+    assert 'unreviewed Linux syscall 89' in report['originalRefusals'][LIN]
+    assert 'unexpected process reference call win:run' in report['originalRefusals'][WINHOST]
+    assert report['mutations'] == {LIN:11,WINHOST:11}
+    for role in ('original','actual'):
+        info = report[role]
+        assert info['ok'] and info['rejected'] == 13 and info['workerRejections'] == 18
+        assert info['sources']['workerFork'] and info['sources']['workerImage']
+        check = info['standalone']
+        assert check['emptyPath'] and check['executedInputs'] == [0,7,100]
+        assert check['changedSymbolRejected'] and check['importedImagesRejected'] == 2
+    assert report['actual']['standalone'] == report['original']['standalone']
+    profile = report['build']
+    assert profile['controls'] == 8 and profile['emptyPath'] and profile['importedImagesRejected'] == 4
+    assert profile['compiler'] == report['candidateHost']
+    if host == 'windows-x64':
+        assert profile['profile'] == 'combined' and profile['observer'] == 'Job Object'
+        assert len(profile['results']) == 18
+        assert [r['workers'] for r in profile['results']] == [0,0,0,0,4,2,0]*2+[0]*4
+    else:
+        assert profile['profile'] == 'cache' and profile['observer'] is None
+        assert len(profile['results']) == 12 and all(r['workers'] is None for r in profile['results'])
+    return dict(oldGate=AUDITOR, profile=report['extension'], brokerMutations=22, controls=13,
+                workerControls=18, builds=len(profile['results']), buildControls=8)
+
+
 def boot(folder, host, tools, issuers):
     other = next(t for t in FULL if t != host)
     one, two = [read(folder/(s+'.json')) for s in ('boot','matching')]
@@ -276,6 +308,7 @@ def gate(folder, host, commit):
     assert workers['matchedImages'] == 8 and workers['verifiedExecutions'] == 16
     assert [g['observed'] for g in workers['schedules'] if g['requested']==4] == [[4,4],[4,4]]
     return dict(metadata=meta, manifest=digest(paths['SHA256SUMS']), products=tools, packages=packages(folder,host,tools),
+                integrity=integrity(folder,host,tools,previous),
                 boot=boot(folder,host,tools,previous), regression=suite, workers=workers,
                 certification=examples(folder,host,settings,meta,tools), diagnostics=diagnostics(folder,host,tools,previous),
                 dependency=structures(folder,settings['installations'][host]), applications=apps(folder,host,settings,meta,tools))

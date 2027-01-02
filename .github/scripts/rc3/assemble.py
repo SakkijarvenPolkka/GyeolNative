@@ -79,6 +79,8 @@ def previous(home, local):
             run(path, 'curl.exe' if WIN else 'curl', '--proto', '=https', '--proto-redir', '=https',
                 '-fsSL', '--retry', '3', '-o', archive, PREFIX + file)
         assert digest(archive) == expected, file
+        if local is not None and target == HOST:
+            shutil.copyfile(archive, path/file)
         with zipfile.ZipFile(archive) as source:
             assert not source.testzip() and len(source.namelist()) == len(set(source.namelist()))
             for item, pin in [(FULL[target], full), (SEED[target], small)]:

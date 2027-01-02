@@ -91,6 +91,7 @@ class ExplicitDevelopment(orig):
             k=0
             if args[:5]==[sys.executable,'-I','-B','-S','-c']:k=6
             if args[:7]==['strace','-f','-q','-ttt','-e','trace=process','-o']:k=8
+            if args[0]=='strace' and '--' in args:k=list(args).index('--')+1
             explicit=len(args)>k+2 and args[k+1]=='dev'
             at=k+1+int(explicit)
             if len(args)>at and isinstance(args[at],(str,bytes)) and os.fsdecode(args[at]) in verbs and engine_at(args[k],kw.get('cwd')):
@@ -99,37 +100,64 @@ class ExplicitDevelopment(orig):
                 counts[self._dev_verb]+=1
         super().__init__(args,*a,**kw)
     def communicate(self,*a,**kw):
-        global changed,seen,wrong
         out,err=super().communicate(*a,**kw)
         if not self._dev_verb or self._dev_mapped:return out,err
         self._dev_mapped=True
-        rcs[str(self.returncode)]+=1
-        if self.returncode or err or not out or self._dev_verb in ('test','run','run-text'):return out,err
-        data=out if isinstance(out,bytes)else out.encode()
-        marker=b'{"ok":true,"certified":false,"mode":"development"'
-        if not data.startswith(marker):
-            if not (self._dev_verb in ('check','check-many') and json.loads(data)=={'ok':True,'diagnostics':[]}):wrong+=1
-            return out,err
-        seen+=1
-        # This is an exact two-field transport extension; no semantic, error,
-        # numerical or timing fields may be replaced, omitted or invented.
-        candidate=b'{"ok":true'+data[len(marker):]
-        obj=json.loads(data);legacy=json.loads(candidate)
-        assert obj['certified'] is False and obj['mode']=='development' and obj['ok'] is True
-        assert set(obj)==set(legacy)|{'certified','mode'} and len(obj)==len(legacy)+2
-        assert {**legacy,'certified':False,'mode':'development'}==obj
-        assert data==marker+candidate[len(b'{"ok":true'):]
-        key=sh(data)
-        if key not in records:
-            records[key]=dict(count=0,dev=data.decode('utf8'),legacy=candidate.decode('utf8'),legacySha256=sh(candidate))
-        records[key]['count']+=1
-        if mode=='paired':
-            changed+=1
-            return (candidate if isinstance(out,bytes)else candidate.decode('utf8')),err
+        return transport(self._dev_verb, self.returncode, out, err)
+
+def transport(verb, status, out, err):
+    global changed,seen,wrong
+    rcs[str(status)]+=1
+    if status or err or not out or verb in ('test','run','run-text'):return out,err
+    data=out if isinstance(out,bytes)else out.encode()
+    marker=b'{"ok":true,"certified":false,"mode":"development"'
+    if not data.startswith(marker):
+        if not (verb in ('check','check-many') and json.loads(data)=={'ok':True,'diagnostics':[]}):wrong+=1
         return out,err
+    seen+=1
+    # This is an exact two-field transport extension; no semantic, error,
+    # numerical or timing fields may be replaced, omitted or invented.
+    candidate=b'{"ok":true'+data[len(marker):]
+    obj=json.loads(data);legacy=json.loads(candidate)
+    assert obj['certified'] is False and obj['mode']=='development' and obj['ok'] is True
+    assert set(obj)==set(legacy)|{'certified','mode'} and len(obj)==len(legacy)+2
+    assert {**legacy,'certified':False,'mode':'development'}==obj
+    assert data==marker+candidate[len(b'{"ok":true'):]
+    key=sh(data)
+    if key not in records:
+        records[key]=dict(count=0,dev=data.decode('utf8'),legacy=candidate.decode('utf8'),legacySha256=sh(candidate))
+    records[key]['count']+=1
+    if mode=='paired':
+        changed+=1
+        return (candidate if isinstance(out,bytes)else candidate.decode('utf8')),err
+    return out,err
 sp.Popen=ExplicitDevelopment
 sys.argv=[str(script),*sys.argv[6:]]
 sys.path.insert(0,str(script.parent))
+# Direct Windows jobs bypass subprocess.Popen. Preserve the original suspended
+# launch, stream handles, process identity checks, limits, timestamps and exit
+# codes. Only the compiler verb and the same verified response pair differ.
+if os.name=='nt' and script.name in ('build_integrity.py','parallel_scale.py','parallel_windows.py','parallel_windows_cache.py'):
+    import _winapi
+    import parallel_tree as jobs
+    suspend=jobs._suspended
+    class Reply:
+        def __init__(self,stream,handle,verb):
+            self.stream,self.handle,self.verb=stream,handle,verb
+        def __getattr__(self,name):
+            return getattr(self.stream,name)
+        def read(self):
+            raw=self.stream.read()
+            status=_winapi.GetExitCodeProcess(self.handle)
+            return transport(self.verb,status,raw,b'')[0]
+    def launch(stack,job,argv,where,mask):
+        if len(argv)<2 or argv[1] not in verbs or not engine_at(argv[0],where):
+            return suspend(stack,job,argv,where,mask)
+        proc,th,pid,streams=suspend(stack,job,[argv[0],'dev',*argv[1:]],where,mask)
+        counts[argv[1]]+=1
+        streams[1]=Reply(streams[1],proc,argv[1])
+        return proc,th,pid,streams
+    jobs._suspended=launch
 try:runpy.run_path(str(script),run_name='__main__')
 finally:
     sp.Popen=orig

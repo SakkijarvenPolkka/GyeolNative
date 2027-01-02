@@ -35,7 +35,7 @@ GUIDE = """# Gyeol 0.2.0-rc.3 검증 기록
 실제 병렬 작업자가 있는 머신에서 실행한다.
 
     python -IBS .github/scripts/rc3/assemble.py OUT
-    python -IBS .github/scripts/rc3/stages.py OUT cert applications diagnostics suite workers delivery
+    python -IBS .github/scripts/rc3/stages.py OUT cert integrity applications diagnostics suite workers delivery
     python -IBS .github/scripts/rc3/export.py OUT NEW_PACKET
 
 개별 기록을 재생하면 실제 실행 시간, 임의 선택, PID와 임시 경로는 달라질 수 있다.
