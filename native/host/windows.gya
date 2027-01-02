@@ -153,6 +153,8 @@ label cert:parent
   ld16 r10 rax -2
   cmpi r10 92
   je cert:found
+  cmpi r10 47
+  je cert:found
   subi rax 2
   jmp cert:parent
 label cert:found
@@ -173,13 +175,28 @@ label cert:append
   mov rdx r12
   lea r8 rsp 160
   call win:run
+  # Only a pre-launch failure means the certifier was unavailable.
+  # A completed process always supplies a zero-extended DWORD, even when
+  # its exit code has the same low 32 bits as a negative sentinel.
+  cmpi rax -1
+  je cert:no-gate
+  cmpi rax -2
+  je cert:wait-error
   cmpi rax 255
-  ja cert:no-gate
+  ja cert:abnormal
   mov rcx rax
   invoke iat:ExitProcess
   int3
+label cert:abnormal
+  mov rdx rax
+  addr rcx cert:abnormal-message
+  jmp cert:refuse
+label cert:wait-error
+  addr rcx cert:wait-message
+  jmp cert:refuse
 label cert:no-gate
   addr rcx cert:unavailable
+label cert:refuse
   call win:report
   imm rcx 2
   invoke iat:ExitProcess
@@ -501,6 +518,22 @@ label job-mapped
   mov rsi rax
   cmpi rsi 5
   jb no-target
+  # Evidence is development-only. Require an explicit hosted target so
+  # the export ABI and the application's symbol offsets agree.
+  ld rcx rbx 8
+  addr rdx cert:evidence
+  call win:wide-different
+  test rax
+  jne cert:other-command
+  getrip rax cert:development
+  test rax
+  je usage
+  cmpi rsi 7
+  jne usage
+  imm rax 7
+  st rax r14 8523720
+  jmp target-arg
+label cert:other-command
   ld rcx rbx 8
   addr rdx W145
   call win:wide-different
@@ -750,6 +783,9 @@ label @319
   st rax rsp 536
   jmp load
 label @320
+  ld rax r14 8523720
+  cmpi rax 7
+  je cert:export-path
   ld rcx rbx 8
   addr rdx W131
   call win:wide-different
@@ -762,6 +798,7 @@ label @320
   jne usage
   imm rax 3
   st rax r14 8523720
+label cert:export-path
   imm rdx 4259840
   call win:reserve
   test rax
@@ -3630,8 +3667,7 @@ label @604
   addr rcx @496
   call win:report
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   addr rcx @448
   call win:report
   addr rcx @496
@@ -4246,8 +4282,7 @@ label @738
   addr rcx @496
   call win:report
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   addr rcx @448
   call win:report
   addr rcx @496
@@ -4351,8 +4386,7 @@ label @749
   addr rcx @496
   call win:report
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   addr rcx @448
   call win:report
   addr rcx @496
@@ -4456,8 +4490,7 @@ label @760
   addr rcx @496
   call win:report
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   addr rcx @448
   call win:report
   addr rcx @496
@@ -4560,8 +4593,7 @@ label @769
   addr rcx @496
   call win:report
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   addr rcx @448
   call win:report
   addr rcx @496
@@ -5173,8 +5205,7 @@ label @848
   addr rcx @496
   call win:report
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   addr rcx @448
   call win:report
   addr rcx @496
@@ -5756,7 +5787,16 @@ frame extra-store 0 3 rbx rsi rdi
   add rbx rcx
   ld rax rbx 0
   test rax
-  jne extra-ready
+  je extra-new
+  ld rcx r14 8524256
+  test rcx
+  je extra-ready
+  mov rcx rbx
+  call job-writable-page
+  test rax
+  je extra-error
+  jmp extra-ready
+label extra-new
   imm rdx 262144
   call win:reserve
   test rax
@@ -8198,7 +8238,18 @@ frame sparse-page 0 3 rbx rsi rdi
   mov rbx rcx
   ld rax rbx 0
   test rax
-  jne sparse-ready
+  je sparse-new
+  test rdi
+  je sparse-ready
+  ld rcx r14 8524256
+  test rcx
+  je sparse-ready
+  mov rcx rbx
+  call job-writable-page
+  test rax
+  je sparse-failed
+  jmp sparse-ready
+label sparse-new
   test rdi
   je sparse-ready
   imm rdx 262152
@@ -8628,7 +8679,9 @@ end 1
 
 # A process gets its own image, core records and stack. Only occupied
 # indirect pages travel with the source. Count the dense extra table
-# and the sparse allocation chain, including directory nodes.
+# and the sparse allocation chain, including directory nodes. Return
+# the aligned source prefix separately in R9. The remaining bytes are
+# occupied 256 KiB pages from extra-store or sparse-page.
 frame job-frozen-size 0 0
   getrip rax size
   test rax
@@ -8637,6 +8690,7 @@ frame job-frozen-size 0 0
   test rax
   jle job-size-error
   andi rax -8
+  mov r9 rax
   lea rcx r14 26303640
   lea rdx r14 26324800
 label job-size-extra
@@ -8664,10 +8718,46 @@ label job-size-error
 label job-size-ready
 end 1
 
+# Each process owns its rebased sparse directories. Its arena leaves
+# start out shared read-only, as does the input. Materialize a leaf on
+# the first store through its unique directory slot. The compiler runs
+# one worker task per child and never serializes a child's arena.
+frame job-private-page 0 1 rbx
+  mov rbx rcx
+  imm rdx 262144
+  call win:reserve
+  test rax
+  je job-private-page-end
+  mov rcx rax
+  mov rdx rbx
+  imm r8 262144
+  call win:copy
+label job-private-page-end
+end 1
+
+# Only worker stores can reach this path. A missing page uses the
+# ordinary allocator. A private page is outside the mapped snapshot.
+frame job-writable-page 0 1 rbx
+  mov rbx rcx
+  ld rax rbx 0
+  getrip rcx input
+  cmp rax rcx
+  jb job-writable-end
+  getrip rcx job-limit
+  cmp rax rcx
+  jae job-writable-end
+  mov rcx rax
+  call job-private-page
+  test rax
+  je job-writable-end
+  st rax rbx 0
+label job-writable-end
+end 1
+
 # Walk the same slots in the same order in both processes. During
 # replay a nonzero inherited slot means only that a page is present.
-# Its old address is never followed. Bind it to a local COW page
-# before descending into that directory. Leaves are plain arena data.
+# Its old address is never followed. Rebase private directory nodes
+# before descending. A leaf needs no pointer fixups.
 frame job-pages 0 5 rbx rsi rdi r12 r13
   mov rbx rcx
   mov rsi rdx
@@ -8694,8 +8784,16 @@ label job-page-slot
   call win:copy
   jmp job-page-depth
 label job-page-bind
-  st r13 rbx 0
   mov r12 r13
+  cmpi rdi 1
+  je job-page-install
+  mov rcx r13
+  call job-private-page
+  test rax
+  je job-page-bad
+  mov r12 rax
+label job-page-install
+  st r12 rbx 0
 label job-page-depth
   cmpi rdi 1
   je job-page-skip
@@ -8856,8 +8954,10 @@ end 1
 
 # Admission is per build. Count the allowed bits, not the highest CPU ID.
 # Respect a hard CPU quota and the remaining job/process commit limit.
-# The private mapping is charged at its full COW commitment. In addition
-# reserve the peak private size for indirect pages and the worker stack.
+# Charge the core COW view per worker and the shared snapshot once.
+# Charge private directories per worker and reserve the current leaf
+# footprint once more for first stores across the whole batch. Retain
+# half-headroom and cap actual private commit of all workers together.
 frame job-budget 32 5 rbx rsi rdi r12 r13
   imm rcx -1
   lea rdx rsp 64
@@ -8995,7 +9095,12 @@ label job-charge
   # One 64-byte plan per worker and the exclusive end sentinel.
   lea rax rbx 1
   muli rax 64
+  addi rax 4095
+  andi rax -4096
   sub rsi rax
+  jle job-one
+  # Batch header and allocation-granularity rounding before the snapshot.
+  subi rsi 131071
   jle job-one
   test r14
   je job-worker-headroom
@@ -9004,10 +9109,39 @@ label job-charge
   call job-frozen-size
   test rax
   jle job-one
+  # Count the read-only payload by subtracting the aligned source,
+  # the sparse root and each occupied second-level directory. Only
+  # payload pages backed by current private commits are pooled.
+  mov rcx rax
+  sub rcx r9
+  jl job-one
+  ld rdx r14 8520112
+  test rdx
+  je job-leaf-charge
+  subi rcx 262144
+  jl job-one
+  imm r10 32768
+label job-directory-charge
+  ld r11 rdx 0
+  test r11
+  je job-directory-next
+  subi rcx 262144
+  jl job-one
+label job-directory-next
+  addi rdx 8
+  subi r10 1
+  jne job-directory-charge
+label job-leaf-charge
+  sub rdi rcx
+  jle job-one
+  addi rax 4095
+  test rax
+  jle job-one
+  andi rax -4096
   sub rsi rax
   jle job-one
-  add rdi rax
-  test rdi
+  putrip rsi job-private
+  sub rsi rcx
   jle job-one
   ld rax r14 8519776
   mov r11 rax
@@ -9023,6 +9157,10 @@ label job-charge
 label job-worker-headroom
   # 26849088 rounded to a page, the 2 MiB stack and 16 MiB records.
   addi rdi 45723648
+  test rdi
+  jle job-one
+  # Partial first and last pages of a worker's committed code range.
+  addi rdi 8192
   test rdi
   jle job-one
   mov rax rsi
@@ -9244,7 +9382,13 @@ frame job-keeper-open 18 0
   je job-no-fork
   putrip rax job-keeper
   mov rcx rax
-  imm rax 8192
+  # KILL_ON_JOB_CLOSE plus JOB_MEMORY. JobMemoryLimit is the byte
+  # ceiling remaining after shared workspace and batch charges.
+  getrip rax job-private
+  test rax
+  jle job-no-fork
+  st rax rsp 152
+  imm rax 8704
   st32 rax rsp 48
   imm rdx 9
   lea r8 rsp 32
@@ -9658,8 +9802,9 @@ frame job-child 0 5 rbx rsi rdi r12 r13
   ld rsi rdi 56
   test rsi
   jle job-child-error
+  # FILE_MAP_READ. A worker cannot modify the shared input or leaves.
   mov rcx r13
-  imm rdx 1
+  imm rdx 4
   mov r8 r12
   mov r9 rsi
   call job-map
@@ -10574,6 +10719,19 @@ label fn:link_self
 label fn:describe
   jmp guest:describe
 
+# Query names normally address source bytes. A checked entry has a public
+# ABI name in the shared message bank and still points to the source main.
+frame query:name 0 0
+  ld r8 r14 8520768
+  cmpi r8 -1
+  je query:entry-name
+  add r8 r12
+  jmp query:name-done
+label query:entry-name
+  addr r8 phrase-certified-entry
+label query:name-done
+end 1
+
 frame gate:peek 0 3 r12 r13 r14
   getrip r14 ctx
   getrip r12 input
@@ -11466,6 +11624,7 @@ end 1
 
 # The caller quotes arguments once. Join them in a private, mutable UTF-16
 # command line and pass the validated executable name separately.
+# Return -1 before launch, -2 on an unconfirmed exit, or the full DWORD.
 frame win:run 26 5 rbx rsi rdi r12 r13
   mov rbx rdx
   mov rsi r8
@@ -11475,7 +11634,8 @@ frame win:run 26 5 rbx rsi rdi r12 r13
   je win:spawn-failed
   mov r12 rax
   mov rdi rax
-  lea r13 rax 65534
+  # CreateProcessW allows 32767 UTF-16 units including the final NUL.
+  lea r13 rax 65532
 label win:arg
   ld r10 rsi 0
   test r10
@@ -11546,7 +11706,7 @@ label win:launch
   ld32 rbx rsp 208
   jmp win:close
 label win:wait-failed
-  imm rbx -1
+  imm rbx -2
 label win:close
   ld rcx rsp 184
   invoke iat:CloseHandle
@@ -12169,8 +12329,8 @@ text @582 {"ok":false,"code":"S505"}\0a\00
 text @583 {"ok":false,"code":"S401"}\0a\00
 text @584 {"ok":false,"code":"S507"}\0a\00
 text @585 {"ok":false,"code":"S508"}\0a\00
-text @586 0.2.0-rc.3\0a\00
-text @587 Gyeol\200.2.0-rc.3\20for\20Windows\20x64\0agyeol\20COMMAND\0a\20\20Default\20check/build/export/verify\20require\20an\20installed\20project\20policy.\0a\20\20Keep\20gyeol.policy.json,\20@spec,\20@machine_contract\20and\20nmh:data.\0a\20\20Each\20certified\20build\20replays\20five\20cases\20with\20independent\20gyeol-verify.\0a\20\20The\20v1\20project\20profile\20supports\20closed\20pure\20i64\20trees\20on\20hosted\20x64.\0a\20\20Install\20with\20bootstrap/certify.py\20from\20the\20matching\20tools\20archive.\0a\20\20Review\20docs/closed-project.md\20before\20approving\20a\20project\20policy.\0a\20\20Use\20dev\20only\20for\20explicit\20uncertified\20work.\20No\20automatic\20fallback.\0a\20\20Choose\20fresh\20relative\20paths.\20Verify\20the\20.gyeol.json\20receipt\20with\20its\20image.\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64)\20or\20windows-x64\20(COFF\20Microsoft\20x64).\0a\20\20Development\20options\20follow\20the\20command.\20Keep\20option\20values\20adjacent.\0a\20\20In\20development\20use\20--overwrite\20or\20--force\20once\20to\20replace\20regular\20outputs.\0a\20\20Without\20--target\20use\20the\20host\20for\20builds\20and\20Linux\20for\20standalone\20exports.\0a\20\20--version|--help\0a\20\20spec\20--json\0a\20\20capabilities\20--json\0a\20\20context\20--budget\20N\0a\20\20stdlib\20--json\0a\20\20examples\20--compact\0a\20\20explain\20array\0a\20\20explain\20S305\0a\20\20check\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20build\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\20[--incremental\20FILE]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\0a\20\20verify\20FILE\20-o\20IMAGE\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20dev\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20query\20FILE\20...\20--function\20NAME|@ID\0a\20\20extract\20FILE\20...\20--function\20NAME|@ID\0a\20\20dev\20run\20FILE\20[i64\20...]\0a\20\20dev\20run-text\20FILE\20[TEXT\20...]\0a\20\20dev\20test\20FILE\20...\0a\20\20Run\20rebuild\20from\20native/.\20The\20seed\20bootstraps\20the\20compiler.\0a\20\20Use\20dev\20for\20FFI,\20bare\20targets,\20general\20programs\20and\20standalone\20exports.\0a\20\20Standalone\20leaf\20reports\20and\20copied\20receipts\20do\20not\20certify\20a\20project.\0a\20\20For\20profile\20limits\20run\20capabilities\20--json\20and\20see\20docs/closed-project.md.\0a\20\20Development\20run,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\20\20Test\20accepts\201\20to\2064\20no-argument\20programs.\20A\20failing\20assert\20reports\20R008.\0a\00
+text @586 0.2.0\0a\00
+text @587 Gyeol\200.2.0\20for\20Windows\20x64\0agyeol\20COMMAND\0a\20\20Default\20check/build/export/verify\20require\20an\20installed\20project\20policy.\0a\20\20Keep\20gyeol.policy.json,\20@spec,\20@machine_contract\20and\20nmh:data.\0a\20\20Each\20certified\20build\20replays\20five\20cases\20with\20independent\20gyeol-verify.\0a\20\20Version\202\20binds\20named\20constants\20and\20calls\20in\20closed\20pure\20i64\20trees\20on\20hosted\20x64.\0a\20\20Install\20with\20bootstrap/certify.py\20from\20the\20matching\20platform\20or\20tools\20archive.\0a\20\20Review\20docs/closed-project.md\20before\20approving\20a\20project\20policy.\0a\20\20Use\20dev\20only\20for\20explicit\20uncertified\20work.\20No\20automatic\20fallback.\0a\20\20Choose\20fresh\20UTF-8\20relative\20paths.\20Verify\20the\20.gyeol.json\20receipt\20with\20its\20artifact.\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64)\20or\20windows-x64\20(COFF\20Microsoft\20x64).\0a\20\20Development\20options\20follow\20the\20command.\20Keep\20option\20values\20adjacent.\0a\20\20In\20development\20use\20--overwrite\20or\20--force\20once\20to\20replace\20regular\20outputs.\0a\20\20Without\20--target\20use\20the\20host\20for\20builds\20and\20Linux\20for\20standalone\20exports.\0a\20\20--version|--help\0a\20\20spec\20--json\0a\20\20capabilities\20--json\0a\20\20context\20--budget\20N\0a\20\20stdlib\20--json\0a\20\20examples\20--compact\0a\20\20explain\20array\0a\20\20explain\20S305\0a\20\20check\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20build\20FILE\20-o\20NEW\20[--json]\20[--target\20linux-x64|windows-x64]\20[--incremental\20FILE]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20verify\20FILE\20-o\20IMAGE\20[--artifact\20executable|object|header|proof]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20check|build|object|header|proof|verify\20--help\20[--json]\0a\20\20dev\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20dev\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20dev\20evidence\20FILE\20-o\20NEW\20--target\20linux-x64|windows-x64\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20query\20FILE\20...\20--function\20NAME|@ID\0a\20\20extract\20FILE\20...\20--function\20NAME|@ID\0a\20\20dev\20run\20FILE\20[i64\20...]\0a\20\20dev\20run-text\20FILE\20[TEXT\20...]\0a\20\20dev\20test\20FILE\20...\0a\20\20Run\20rebuild\20from\20native/.\20The\20seed\20bootstraps\20the\20compiler.\0a\20\20Use\20dev\20for\20FFI,\20bare\20targets,\20general\20programs\20and\20standalone\20exports.\0a\20\20Standalone\20leaf\20reports\20and\20copied\20receipts\20do\20not\20certify\20a\20project.\0a\20\20For\20profile\20limits\20run\20capabilities\20--json\20and\20see\20docs/closed-project.md.\0a\20\20Development\20run,\20run-text\20and\20test\20use\20a\20new\20temporary\20EXE\20in\20the\20current\20directory.\0a\20\20Test\20accepts\201\20to\2064\20no-argument\20programs.\20A\20failing\20assert\20reports\20R008.\0a\00
 text @590 {"ok":true,"ir":{"version":1\00
 text @591 ,"functions":\00
 text @592 ,"blocks":\00
@@ -12269,9 +12429,12 @@ text @887 {"ok":true,"total":%d,"failed":%d}\0a\00
 text @888 {"ok":false,"total":%d,"failed":%d}\0a\00
 wordabi packed-prologue packed-epilogue
 wide cert:dev dev\00
+wide cert:evidence evidence\00
 wide cert:verify verify\00
 wide cert:gate gyeol-cert.exe\00
 text cert:unavailable {"ok":false,"certified":false,"reason":"certifier_unavailable","mode":"policy"}\0a\00
+text cert:wait-message {"ok":false,"certified":false,"reason":"certifier_wait_failed","mode":"policy"}\0a\00
+text cert:abnormal-message {"ok":false,"certified":false,"reason":"certifier_abnormal_exit","mode":"policy","exitCode":%d}\0a\00
 text cert:dev-ok {"ok":true,"certified":false,"mode":"development"}\0a\00
 wide W0 --version\00
 wide W1 --help\00
@@ -12432,6 +12595,7 @@ bss output-stage 416
 # Explicit consent survives the transition to exclusive creation for a fresh name.
 bss output-request 424
 bss cert:development 432
+bss job-private 440
 entry entry internal-fault
 gate 1 gate:peek
 gate 2 gate:pattern

@@ -177,7 +177,7 @@ def windows_artifacts(compiler, source, directory, reference):
     label = source.stem
     paths = [directory/(label+ext) for ext in ('.obj', '.h', '.json')]
     for verb, output in zip(('object', 'header', 'proof'), paths):
-        invoke([compiler,verb,source,'-o',output,'--target','windows-x64'],directory,timeout=300)
+        invoke([compiler,'dev',verb,source,'-o',output,'--target','windows-x64'],directory,timeout=300)
     obj, header, report = paths
     entries = validate_coff(obj.read_bytes(), json.loads(report.read_bytes()),
                             header.read_text('ascii'), reference)
@@ -198,7 +198,7 @@ def regression(work):
     original = scalar+register+buf+additional+many
     source.write_bytes(original.encode())
     for target in ['linux-x64','windows-x64']:
-        invoke([cc,'check','--export',source,'--json','--target',target],work)
+        invoke([cc,'dev','check','--export',source,'--json','--target',target],work)
         passed += 1
     # No target inference from host, extension, or unsupported targets.
     invalid = work/'invalid.obj'
@@ -206,14 +206,14 @@ def regression(work):
         commands = [['check','--export',source,'--json']]+[
             [verb,source,'-o',invalid] for verb in ('object','header','proof')]
         for args in commands:
-            failure = invoke([cc,*args,'--target',target],work,1)
+            failure = invoke([cc,'dev',*args,'--target',target],work,1)
             assert json.loads(failure.stdout)['code'] == code and not invalid.exists()
             passed += 1
     for verb in ['proof','object','header']:
         base = work/(verb+'-default.obj')
         elf = work/(verb+'-elf')
-        invoke([cc,verb,source,'-o',base],work)
-        invoke([cc,verb,source,'-o',elf,'--target','linux-x64'],work)
+        invoke([cc,'dev',verb,source,'-o',base],work)
+        invoke([cc,'dev',verb,source,'-o',elf,'--target','linux-x64'],work)
         assert base.read_bytes() == elf.read_bytes()
         paths[verb] = base
         passed += 1
@@ -240,7 +240,7 @@ def regression(work):
         else:
             raise AssertionError(('undetected COFF mutation',i))
     for verb in ('object','proof','header'):
-        invoke([cc,verb,source,'-o',obj,'--target','windows-x64'],work,1)
+        invoke([cc,'dev',verb,source,'-o',obj,'--target','windows-x64'],work,1)
         assert obj.read_bytes() == data
         passed += 1
 
@@ -250,7 +250,7 @@ def regression(work):
         src = work/('many'+str(count)+'.gy')
         src.write_bytes(''.join(word.replace('NAME', 'x'+str(i)) for i in range(count)).encode())
         dest = src.with_suffix('.obj')
-        invoke([cc,'object',src,'-o',dest,'--target','windows-x64'],work,timeout=180)
+        invoke([cc,'dev','object',src,'-o',dest,'--target','windows-x64'],work,timeout=180)
         raw = dest.read_bytes()
         reloc, = unpack_from('<I',raw,124)
         stored, _, flags = unpack_from('<HHI',raw,132)
@@ -294,7 +294,7 @@ def regression(work):
     def reject(text, compiler, code):
         source.write_bytes(text.encode())
         for verb in ('object','proof','header'):
-            p = invoke([compiler,verb,source,'-o',bad,'--target','windows-x64'],work,1)
+            p = invoke([compiler,'dev',verb,source,'-o',bad,'--target','windows-x64'],work,1)
             assert not bad.exists() and json.loads(p.stdout)['code'] == code, p.stdout
         return json.loads(p.stdout)
     for i in range(len(faults)):

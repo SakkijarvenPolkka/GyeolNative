@@ -9,7 +9,7 @@ import json,zipfile,sys,re,os,io
 if not __debug__:raise RuntimeError('Python assertions must be enabled')
 def digest(b):return sha256(b).hexdigest()
 def j(f):return json.loads(f.read_bytes())
-def audit(repo,run,partial=False):
+def audit(repo,run,partial=False,*,lineage=None):
     inputs=j(repo/'inputs.json')
     products=j(repo/'tools.json')
     base=j(repo/'baseline.json')
@@ -43,7 +43,13 @@ def audit(repo,run,partial=False):
     assert len(observed)+len(fail)+len(separate)==len(selected)==session['completed']
     assert set(selected)==set(observed)|set(fail)|set(separate)
     assert set(separate)<=set(released['separate'])
-    deltas={k:[released['suites'][k],v]for k,v in observed.items()if v!=released['suites'][k]}
+    expected=released['suites'].copy()
+    if lineage is not None:
+        assert lineage['currentDiagnostics'].items()>=lineage['oldDiagnostics'].items()
+        assert lineage['added']==sorted(set(lineage['currentDiagnostics'])-set(lineage['oldDiagnostics']))
+        assert len(lineage['added'])==7 and lineage['checksPerMessage']==2
+        expected['state_layout']+=len(lineage['added'])*lineage['checksPerMessage']
+    deltas={k:[expected[k],v]for k,v in observed.items()if v!=expected[k]}
     events=[json.loads(x)for x in data['timeline.jsonl'].splitlines()]
     assert len(events)==2*len(selected)
     traces={key[7:-5]:json.loads(value)for key,value in data.items()if key.startswith('traces/')and key.endswith('.json')}
@@ -102,7 +108,7 @@ def audit(repo,run,partial=False):
             assert extra['ok'] and not data['logs/cli-146.err']
             assert extra['commands']==sum(len(c['commands'])for c in extra['cases'])==146
             assert json.loads(data['logs/cli-146.out'].splitlines()[-1])['commands']==146
-    strict=not fail and not deltas and not partial and selected==order and summary['suites']==released['suites'] and separate==released['separate']
+    strict=not fail and not deltas and not partial and selected==order and summary['suites']==expected and separate==released['separate']
     return dict(host=host,mode=mode,tool=tool,runner=next(iter(scripts)),partial=partial,
                 baselineChecks=released['checks'],baselineSuites=174,baselineSeparate=released['separate'],
                 attempted=len(selected),suites=len(observed),checks=summary['checks'],separate=separate,failed=fail,changes=deltas,

@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_success
 
 
 def check_cases(work, compiler):
@@ -15,7 +15,7 @@ def check_cases(work, compiler):
     counts = dict(passed=0, noArtifact=0, values=0, traps=0)
 
     def cli(*args, status=1):
-        return json.loads(invoke([compiler, *args], work, status).stdout)
+        return json.loads(invoke([compiler, 'dev', *args], work, status).stdout)
 
     def refused(first, *args):
         assert cli(*args) == first and not out.exists(), (first, args)
@@ -96,8 +96,8 @@ fn main(i:i64)->i64{
 '''
     unit.write_bytes(raw)
     live = work/('live'+suffix)
-    assert cli('check', unit, '--json', status=0) == {'ok': True}
-    assert cli('build', unit, '-o', live, status=0) == {'ok': True}
+    assert cli('check', unit, '--json', status=0) == dev_success()
+    assert cli('build', unit, '-o', live, status=0) == dev_success()
     for i in (-1, 0, 1, 2):
         if 0 <= i < 2:
             p = invoke([live, str(i)], work)

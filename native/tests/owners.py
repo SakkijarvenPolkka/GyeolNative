@@ -3,7 +3,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,win,suffix,invoke,host
+from variants import root,cc,win,suffix,invoke,host,dev_success
 passed=0
 def check(ok,why):
     global passed
@@ -15,12 +15,12 @@ with TemporaryDirectory(dir=root/'build') as folder:
     def build(src,*extra,err=None):
         path.write_bytes(src.encode())
         out=work/(str(passed)+suffix)
-        p=invoke([cc,'build',path,'-o',out,*extra],work,1 if err else 0)
+        p=invoke([cc,'dev','build',path,'-o',out,*extra],work,1 if err else 0)
         d=json.loads(p.stdout)
         if err:
             check(d.get('code')==err and not out.exists(),(d,src))
             return d
-        check(d=={'ok':True} and out.is_file(),(d,src))
+        check(d==dev_success() and out.is_file(),(d,src))
         return out
     def run(src,out,*args,err=None):
         exe=build(src) if type(src)==str else src

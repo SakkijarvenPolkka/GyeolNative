@@ -17,7 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, win
+from variants import cc, host, invoke, root, win, dev_success
 
 
 def check(ok, detail):
@@ -97,11 +97,11 @@ def executable_bytes(path):
     return tuple(data[start:start+length] for start, length in regions)
 
 
-def build(compiler, source, directory, name, target, timeout=90):
+def build(compiler, source, directory, name, target, timeout=90, *, historical=False):
     output = directory / (name + ('.exe' if target == 'windows-x64' else '.elf'))
-    args = [compiler, 'build', source, '-o', output, '--target', target]
+    args = [compiler, *([] if historical else ['dev']), 'build', source, '-o', output, '--target', target]
     result = invoke(args, directory, timeout=timeout)
-    check(json.loads(result.stdout) == {'ok': True} and output.is_file(), (args, result.stdout))
+    check(json.loads(result.stdout) == ({'ok': True} if historical else dev_success()) and output.is_file(), (args, result.stdout))
     return output
 
 
@@ -225,8 +225,8 @@ def program(counts, tails=None):
 
 
 def check_source(compiler, src, directory):
-    result = json.loads(invoke([compiler, 'check', src, '--json'], directory).stdout)
-    check(result == {'ok': True}, (src, result))
+    result = json.loads(invoke([compiler, 'dev', 'check', src, '--json'], directory).stdout)
+    check(result == dev_success(), (src, result))
     return result
 
 
@@ -270,7 +270,7 @@ fn twice(y:i64)->i64{return y*2;}''', 23, 46),
         # Both hosts execute the artifact above. The additional run verb
         # is only part of the Windows CLI in Preview 37.
         if win:
-            pair['run'] = value(directory, [compiler, 'run', src, str(arg)], expected)
+            pair['run'] = value(directory, [compiler, 'dev', 'run', src, str(arg)], expected)
         report[name] = pair
     return report
 
@@ -311,7 +311,7 @@ def outputs(directory, exe, counts, flips):
 
 
 def same_release(compiler, directory, src, name, target, exe):
-    peer = build(compiler, src, directory, name+'-baseline', target, timeout=600)
+    peer = build(compiler, src, directory, name+'-baseline', target, timeout=600, historical=True)
     before, _ = inspect(peer)
     check(executable_bytes(exe) == executable_bytes(peer), (name, target, 'machine bytes'))
     check(exe.read_bytes() == peer.read_bytes(), (name, target, 'file bytes'))
@@ -345,7 +345,7 @@ def functions(compiler, baseline, directory):
                 if os == host:
                     item['results'] = outputs(directory, exe, [count], flips)
             if win:
-                item['run'] = value(directory, [compiler, 'run', src, '1'], item['results'][1])
+                item['run'] = value(directory, [compiler, 'dev', 'run', src, '1'], item['results'][1])
             report.append(item)
     return report
 
@@ -383,7 +383,7 @@ def selected_body(compiler, directory):
                         y += table[y % len(table)]
                     results.append(value(directory, [path, str(x)], y+adds*503))
                 if win:
-                    value(directory, [compiler, 'run', src, '19'], results[1])
+                    value(directory, [compiler, 'dev', 'run', src, '19'], results[1])
                 record['results'] = results
             record[target] = image
         results_by_size.append(record)

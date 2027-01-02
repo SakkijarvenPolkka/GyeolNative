@@ -67,6 +67,29 @@ def messages(root,s,lib):
     source=(root/'host/program.gya').read_text('utf8')
     return '\n'.join(rows)+'\n'+source[source.index('# Optional diagnostic fields.'):]
 
+
+def menu(source,spec,windows):
+    # Render the contiguous command list from the same rows that supply
+    # spec and capabilities. Preserve the surrounding host ABI and help text.
+    lines=source.splitlines(keepends=True)
+    rows=[i for i,line in enumerate(lines) if re.match(r'^(?:bytes|text) \S+ Gyeol\\20',line)]
+    if len(rows)!=1:raise ValueError('expected one native help message')
+    index=rows[0]
+    section=lines[index].split(r'\0a')
+    usage=[i for i,x in enumerate(section) if re.match(r'^\\20\\20(?:[a-z]|--)',x)]
+    if not usage or usage!=list(range(usage[0],usage[-1]+1)):
+        raise ValueError('expected one contiguous command list')
+    commands=list(spec['cli']['both'])
+    if windows: commands.extend(spec['cli']['windowsOnly'])
+    if commands[:2]!=['--version','--help'] or len(set(commands))!=len(commands):
+        raise ValueError('invalid or repeated usage forms')
+    if not all(re.fullmatch(r'[A-Za-z0-9 @._\[\]|\-]+',row) for row in commands):
+        raise ValueError('unencodable usage form')
+    forms=['|'.join(commands[:2]),*commands[2:]]
+    section[usage[0]:usage[-1]+1]=[('  '+row).replace(' ',r'\20') for row in forms]
+    lines[index]=r'\0a'.join(section)
+    return ''.join(lines)
+
 def banners(root, spec):
     # The CLI version and its target list belong to the same catalog as
     # --version and capabilities. Leave command decoding in the host source.
@@ -79,11 +102,32 @@ def banners(root, spec):
         raw,count=re.subn(r'(?<=TARGET\\20)[a-z0-9|-]+',names,raw)
         if count!=1:
             raise ValueError('expected target list in '+path)
-        yield path,raw.replace(previous,spec['version'])
+        yield path,menu(raw.replace(previous,spec['version']),spec,path=='host/windows.gya')
+
+
+def source_syntax(root,source):
+    # Preserve the one-file verifier build. Import pure syntax definitions
+    # through the bootstrap declaration parser. Never copy compiler state,
+    # lowering, proof decisions, machine decoding or policy acceptance.
+    from seed import NAME,Parser,tokens
+    unit=root/'src/source.gy'
+    functions={}
+    Parser(list(tokens(unit)),unit.name,{},{}).functions(functions)
+    shared=('digit','word_byte','paired','punctuation','priority')
+    for name in shared:
+        args,ty,body=functions[name]
+        allowed=set(args) | set(shared) | {'if','else','return','true','false'}
+        if any(NAME.fullmatch(word) and word not in allowed for word in body):
+            raise ValueError('unexpected compiler dependency in '+name)
+        params=','.join(k+':'+v for k,v in args.items())
+        definition=f'fn {name}({params})->{ty} ' + ' '.join(body)
+        source,count=re.subn(r'^fn '+name+r'\([^\n]*\}$',lambda _:definition,source,flags=re.M)
+        if count!=1: raise ValueError('expected a unique standalone syntax declaration for '+name)
+    return source
 
 
 def policy_sources(root,spec):
-    # Only public numeric policy declarations are generated. Arithmetic,
+    # Synchronize syntax and numeric policy declarations only. Arithmetic,
     # decoding, ABI constants and version selection stay independently coded.
     # The resulting standalone source files require no runtime catalog access.
     policy=spec['machine']['scalarChecks']
@@ -107,6 +151,7 @@ def policy_sources(root,spec):
         raise ValueError('default work must fit i64')
     for name,fields in declarations.items():
         source=(root/name).read_text('utf8')
+        if name=='verify_scalar.gy': source=source_syntax(root,source)
         for symbol,key in fields.items():
             prefix=('const ' if name.endswith('.gy') else '')+symbol+' = '
             suffix=';' if name.endswith('.gy') else ''
@@ -152,7 +197,7 @@ def docs(root=ROOT):
     locked=['docs/language.json','platform/words.txt','platform/sources.txt',
             'seed/sources.txt','host/history.gya','bootstrap/arena.py','bootstrap/catalog.py',
             'bootstrap/x64.py','bootstrap/seed.py','bootstrap/portable.py']
-    locked+=['bootstrap/certify.py','cert/driver.gy','cert/windows.gy','cert/linux.gy']
+    locked+=['bootstrap/certify.py','cert/driver.gy','cert/paths.gy','cert/sha256.gy','cert/windows.gy','cert/linux.gy']
     locked+=['examples/certified-bill/gyeol.policy.json','examples/certified-parcel/gyeol.policy.json']
     locked+=(root/'seed/sources.txt').read_text('ascii').splitlines()
     locked+=['platform/inputs.txt']+(root/'platform/inputs.txt').read_text('ascii').splitlines()

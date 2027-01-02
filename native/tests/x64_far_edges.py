@@ -54,7 +54,7 @@ def generate(directory):
     source = directory/'edge.gy'
     source.write_text('\n'.join(constants)+'\n'+body, 'utf8')
     out = directory/('edge'+suffix)
-    invoke([cc,'build',source,'-o',out],directory)
+    invoke([cc,'dev','build',source,'-o',out],directory)
     return out
 
 

@@ -22,13 +22,13 @@ with TemporaryDirectory(dir=root/'build',prefix='leaf-') as folder:
         src.write_bytes(s.encode())
         out=w/(str(n)+suffix)
         if err:
-            for cmd in ([exe,'check',src,'--json'],[exe,'build',src,'-o',out]):
+            for cmd in ([exe,'dev','check',src,'--json'],[exe,'dev','build',src,'-o',out]):
                 data=json.loads(invoke(cmd,w,1).stdout)
                 check(data.get('code')==err and not out.exists(),(s,data))
             return None
         data=json.loads(invoke([exe,'inspect',src,'--symbols'],w).stdout)
         check(data['functions'][0]['machine']['proof'] is None,data)
-        invoke([exe,'build',src,'-o',out],w)
+        invoke([exe,'dev','build',src,'-o',out],w)
         return out,data
     def verify(form,code,expected,header=contract):
         out,data=build(source(form,header))

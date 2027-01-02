@@ -33,7 +33,7 @@ with TemporaryDirectory(dir=root/'build',prefix='float-') as tmp:
         app.write_bytes(source.encode())
         serial+=1
         out=work/(str(serial)+suffix)
-        command=[cc,'build-many','-o',out,app,*extra]
+        command=[cc,'dev','build-many','-o',out,app,*extra]
         if target: command+=['--target',target]
         invoke(command,work)
         return out
@@ -46,7 +46,7 @@ with TemporaryDirectory(dir=root/'build',prefix='float-') as tmp:
         check(mismatch is None,(label,mismatch))
     def reject(source,code,span=None):
         app.write_bytes(source.encode())
-        p=invoke([cc,'check',app,'--json'],work,1)
+        p=invoke([cc,'dev','check',app,'--json'],work,1)
         d=json.loads(p.stdout)
         check(d['code']==code,d)
         if span:

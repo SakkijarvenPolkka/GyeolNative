@@ -29,6 +29,10 @@ def read_trace(where,lin):
         assert len({r['pid']for r in observed})==44
         broker=observed[1]
         assert all(broker['begin']<=r['begin']and r['end']<=broker['end']for r in observed[2:])
+    return responses(host,ext,meta,events,observed)
+
+
+def responses(host,ext,meta,events,observed):
     rejects={'no-spec':(1,'declaration_missing'),'no-contract':(1,'declaration_missing'),'no-nmh':(1,'nmh_required'),
              'no-verifier':(2,'tool_identity'),'no-policy':(2,'policy_missing'),'no-broker':(2,'certifier_unavailable')}
     verbs=['build','check','proof','header','object','verify']
@@ -49,6 +53,55 @@ def read_trace(where,lin):
     assert last['response']=={'ok':True,'certified':False,'mode':'development'}and last['changed']==['demo'+ext]
     return dict(host=host,verdict=meta,images=len(observed),pids=len({v['pid']for v in observed}),
                 installed=meta['trust']['sha256'],ordinary=6,denied=36,diagnostics=rejects)
+
+
+VERBS=('build','check','proof','header','object','verify')
+
+
+def pipeline(where,lin):
+    """Replay all six traces independently. Only verify reuses a supplied image."""
+    meta=j(where/'result.json')
+    events=j(where/'rows.json')
+    host='linux-x64' if lin else 'windows-x64'
+    cc='gyeol-linux-x64' if lin else 'gyeol.exe'
+    ext='' if lin else '.exe'
+    broker,verifier='gyeol-cert'+ext,'gyeol-verify'+ext
+    assert meta['ok'] and meta['host']==host and meta['emptyPath'] and meta['noArtifactsOnRefusal']
+    assert (meta['ordinary'],meta['refused'],meta['explicitDevelopment'],meta['devResult'])==(6,36,1,19)
+    assert len(events)==43 and set(VERBS)==meta['observed'].keys()==meta['compilerCalls'].keys()
+    for verb in VERBS:
+        observed=j(where/('trace-'+verb)/'executions.json')
+        count=19 if verb=='verify' else 20
+        assert meta['compilerCalls'][verb]==count
+        names=[row['image'] for row in observed]
+        assert names==[cc,broker,verifier]+[cc]*count+[verifier]
+        assert dict(collections.Counter(names))==meta['observed'][verb]
+        assert len({row['pid'] for row in observed})==len(names)-int(lin)
+        if lin:
+            assert observed[0]['pid']==observed[1]['pid']
+            assert [row['argv'][0] for row in observed if row['image']==verifier]==['--project-plan','--project-audit']
+            params=observed[2]['argv'][1:]
+            assert params==observed[-1]['argv'][1:]
+            stage=params[0]
+            assert stage.startswith('gyeol-stage-') and stage.removeprefix('gyeol-stage-').isdecimal()
+            expected=[]
+            for i in range(5):
+                a,b=f'{stage}/u{i}',f'{stage}/r{i}'
+                actions=[('evidence',a+'.gev'),('header',b+'.h')]
+                if i or verb!='verify':
+                    actions.append(('build',a+'.bin'))
+                actions.append(('build',b+'.bin'))
+                expected.extend(['dev',op,a+'.gy','--target',host,'-o',path] for op,path in actions)
+            assert expected==[row['argv'] for row in observed[3:-1]]
+        else:
+            assert all(r['sibling'] and r['exit']==0 and r['begin']<r['end'] for r in observed)
+            gate=observed[1]
+            assert all(gate['begin']<=r['begin'] and r['end']<=gate['end'] for r in observed[2:])
+        if verb=='build':
+            build=observed
+    return responses(host,ext,meta,events,build)
+
+
 def wire(doc,engine,reference):
     assert doc['ok'] and len(doc['forms'])==20
     assert doc['versions']['released']['sha256']==reference and doc['versions']['candidate']['sha256']==engine

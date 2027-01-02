@@ -172,7 +172,7 @@ def counterexamples(work,compiler):
         src = work/(name+'.gy')
         src.write_bytes(text.replace(old,new).encode('ascii'))
         out = work/(name+suffix)
-        invoke([compiler,'build',src,'-o',out],work)
+        invoke([compiler,'dev','build',src,'-o',out],work)
         data = struct.pack('<QQQqQ',*row)
         got = invoke([out],work,raw=data).stdout
         try:

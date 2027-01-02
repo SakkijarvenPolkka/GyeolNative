@@ -130,11 +130,11 @@ def main():
         work = Path(tmp)
         for target in ('linux-x64', 'windows-x64'):
             metrics[target] = metadata(cc, target, work)
-            invoke([cc, 'build', GY, '-o', work/target, '--target', target], work)
+            invoke([cc, 'dev', 'build', GY, '-o', work/target, '--target', target], work)
         compilers = {'default': cc, **policies(work, PROFILES)}
         for name, tool in compilers.items():
             out = work/('check-'+name+suffix)
-            invoke([tool, 'build', GY, '-o', out], work)
+            invoke([tool, 'dev', 'build', GY, '-o', out], work)
             digest = sha256()
             for case, expected in tests:
                 data = invoke([out, *map(str, case)], work).stdout

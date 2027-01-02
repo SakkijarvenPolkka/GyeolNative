@@ -578,6 +578,23 @@ label self-output
   st rsi rsp 56
   jmp multi
 label not-rebuild
+  # Evidence is development-only. Require an explicit hosted target so
+  # the export ABI and the application's symbol offsets agree.
+  ld rcx rbx 8
+  addr rdx cert:evidence
+  call same-string
+  test rax
+  je cert:other-command
+  getrip rax cert:development
+  test rax
+  je usage
+  cmpi rsi 7
+  jne usage
+  getrip r14 ctx
+  imm rax 7
+  st rax r14 8523720
+  jmp target-arg
+label cert:other-command
   cmpi rsi 5
   jb have-target
   ld rcx rbx 8
@@ -959,6 +976,10 @@ label @462
   st rax rsp 96
   jmp prepare
 label @464
+  getrip r14 ctx
+  ld rax r14 8523720
+  cmpi rax 7
+  je cert:export-path
   ld rcx rsp 40
   ld rcx rcx 8
   addr rdx @467
@@ -974,10 +995,11 @@ label @464
   getrip r14 ctx
   imm rax 3
   st rax r14 8523720
-  getrip rcx payload
-  putrip rcx workspace
   imm rax 0
   st rax rsp 112
+label cert:export-path
+  getrip rcx payload
+  putrip rcx workspace
   imm rax 2
   st rax rsp 48
   imm rax 3
@@ -1616,6 +1638,8 @@ label ic:ordinary-output
   imm r9 420
 label file-mode
   call publish-image
+  # A combined export still prints the ordinary source-based symbol map.
+  ld r12 r14 8520136
   jmp ok
 label diagnostic
   st rax r14 8520488
@@ -3523,8 +3547,7 @@ label @833
   imm r8 1
   call write
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   mov rcx r8
   imm r8 1
   call write
@@ -4345,8 +4368,7 @@ label @1070
   imm r8 1
   call write
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   mov rcx r8
   imm r8 1
   call write
@@ -4485,8 +4507,7 @@ label @1096
   imm r8 1
   call write
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   mov rcx r8
   imm r8 1
   call write
@@ -4625,8 +4646,7 @@ label @1122
   imm r8 1
   call write
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   mov rcx r8
   imm r8 1
   call write
@@ -4764,8 +4784,7 @@ label @1143
   imm r8 1
   call write
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   mov rcx r8
   imm r8 1
   call write
@@ -5583,8 +5602,7 @@ label @1372
   imm r8 1
   call write
   ld rdx r14 8520776
-  ld r8 r14 8520768
-  add r8 r12
+  call query:name
   mov rcx r8
   imm r8 1
   call write
@@ -6218,6 +6236,19 @@ label fn:link_self
   jmp guest:link_self
 label fn:describe
   jmp guest:describe
+
+# Query names normally address source bytes. A checked entry has a public
+# ABI name in the shared message bank and still points to the source main.
+frame query:name 0 0
+  ld r8 r14 8520768
+  cmpi r8 -1
+  je query:entry-name
+  add r8 r12
+  jmp query:name-done
+label query:entry-name
+  addr r8 phrase-certified-entry
+label query:name-done
+end 1
 
 frame gate:peek 0 3 r12 r13 r14
   getrip r14 ctx
@@ -11659,6 +11690,7 @@ end 1
 data
 imports 0 0
 text cert:dev dev\00
+text cert:evidence evidence\00
 text cert:verify verify\00
 text cert:gate gyeol-cert\00
 text cert:unavailable {"ok":false,"certified":false,"reason":"certifier_unavailable","mode":"policy"}\0a\00
@@ -11737,9 +11769,9 @@ text @479 platform/words.txt\00
 text @480 host/program.gya\00
 text @481 host/services.gya\00
 wordabi packed-prologue packed-epilogue
-bytes cli-version 0.2.0-rc.3\0a
+bytes cli-version 0.2.0\0a
 text cli-version-end \00
-bytes @6 Gyeol\200.2.0-rc.3\20Linux\20x64\0agyeol\20CMD\0a\20\20Default\20check/build/export/verify\20require\20an\20installed\20project\20policy.\0a\20\20Keep\20gyeol.policy.json,\20@spec,\20@machine_contract\20and\20nmh:data.\0a\20\20Each\20certified\20build\20replays\20five\20cases\20with\20independent\20gyeol-verify.\0a\20\20The\20v1\20project\20profile\20supports\20closed\20pure\20i64\20trees\20on\20hosted\20x64.\0a\20\20Install\20with\20bootstrap/certify.py\20from\20the\20matching\20tools\20archive.\0a\20\20Review\20docs/closed-project.md\20before\20approving\20a\20project\20policy.\0a\20\20Use\20dev\20only\20for\20explicit\20uncertified\20work.\20No\20automatic\20fallback.\0a\20\20Choose\20fresh\20relative\20paths.\20Verify\20the\20.gyeol.json\20receipt\20with\20its\20image.\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64)\20or\20windows-x64\20(COFF\20Microsoft\20x64).\0a\20\20Development\20options\20follow\20the\20command.\20Keep\20option\20values\20adjacent.\0a\20\20In\20development\20use\20--overwrite\20or\20--force\20once\20to\20replace\20regular\20outputs.\0a\20\20Without\20--target\20use\20the\20host\20for\20builds\20and\20Linux\20for\20standalone\20exports.\0a\20\20--version|--help\0a\20\20spec\20--json\0a\20\20capabilities\20--json\0a\20\20context\20--budget\20N\0a\20\20stdlib\20--json\0a\20\20examples\20--compact\0a\20\20explain\20array\0a\20\20explain\20S305\0a\20\20check\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20build\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\20[--incremental\20FILE]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\0a\20\20verify\20FILE\20-o\20IMAGE\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20dev\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20query\20FILE\20...\20--function\20NAME|@ID\0a\20\20extract\20FILE\20...\20--function\20NAME|@ID\0a\20\20Run\20rebuild\20from\20native/.\20The\20seed\20bootstraps\20the\20compiler.\0a\20\20Use\20dev\20for\20FFI,\20bare\20targets,\20general\20programs\20and\20standalone\20exports.\0a\20\20Standalone\20leaf\20reports\20and\20copied\20receipts\20do\20not\20certify\20a\20project.\0a\20\20For\20profile\20limits\20run\20capabilities\20--json\20and\20see\20docs/closed-project.md.\0a
+bytes @6 Gyeol\200.2.0\20Linux\20x64\0agyeol\20CMD\0a\20\20Default\20check/build/export/verify\20require\20an\20installed\20project\20policy.\0a\20\20Keep\20gyeol.policy.json,\20@spec,\20@machine_contract\20and\20nmh:data.\0a\20\20Each\20certified\20build\20replays\20five\20cases\20with\20independent\20gyeol-verify.\0a\20\20Version\202\20binds\20named\20constants\20and\20calls\20in\20closed\20pure\20i64\20trees\20on\20hosted\20x64.\0a\20\20Install\20with\20bootstrap/certify.py\20from\20the\20matching\20platform\20or\20tools\20archive.\0a\20\20Review\20docs/closed-project.md\20before\20approving\20a\20project\20policy.\0a\20\20Use\20dev\20only\20for\20explicit\20uncertified\20work.\20No\20automatic\20fallback.\0a\20\20Choose\20fresh\20UTF-8\20relative\20paths.\20Verify\20the\20.gyeol.json\20receipt\20with\20its\20artifact.\0a\20\20TARGET\20windows-x64|linux-x64|bare-x64|bare-rv64|bare-arm64|uefi-x64\0a\20\20OS\20linux-x64\20(ELF64\20System\20V\20AMD64)\20or\20windows-x64\20(COFF\20Microsoft\20x64).\0a\20\20Development\20options\20follow\20the\20command.\20Keep\20option\20values\20adjacent.\0a\20\20In\20development\20use\20--overwrite\20or\20--force\20once\20to\20replace\20regular\20outputs.\0a\20\20Without\20--target\20use\20the\20host\20for\20builds\20and\20Linux\20for\20standalone\20exports.\0a\20\20--version|--help\0a\20\20spec\20--json\0a\20\20capabilities\20--json\0a\20\20context\20--budget\20N\0a\20\20stdlib\20--json\0a\20\20examples\20--compact\0a\20\20explain\20array\0a\20\20explain\20S305\0a\20\20check\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20build\20FILE\20-o\20NEW\20[--json]\20[--target\20linux-x64|windows-x64]\20[--incremental\20FILE]\0a\20\20object|header|proof\20FILE\20-o\20NEW\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20verify\20FILE\20-o\20IMAGE\20[--artifact\20executable|object|header|proof]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20check|build|object|header|proof|verify\20--help\20[--json]\0a\20\20dev\20check\20FILE\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20check\20--export\20FILE\20[--json]\20--target\20bare-x64\0a\20\20dev\20check-many\20FILE\20...\20[--json\20[--fix-suggestions]]\20[--target\20TARGET]\0a\20\20dev\20build\20[--jobs\20N]\20FILE\20-o\20NEW\20[--timed]\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20build-many\20[--jobs\20N]\20[--timed]\20-o\20NEW\20FILE\20...\20[--target\20TARGET]\20[--incremental\20FILE]\0a\20\20dev\20object|header|proof\20FILE\20-o\20NEW\20[--target\20linux-x64|windows-x64]\0a\20\20dev\20proof\20FILE\20-o\20NEW\20--target\20bare-x64\0a\20\20dev\20evidence\20FILE\20-o\20NEW\20--target\20linux-x64|windows-x64\0a\20\20ir-pack|ir-dump\20FILE\20-o\20NEW\0a\20\20rebuild\20-o\20NEW\20[--target\20OS]\20[--incremental\20FILE]\0a\20\20rebuild-seed\20-o\20NEW\20[--target\20OS]\0a\20\20rebuild-history\20-o\20NEW.exe\0a\20\20inspect\20FILE\20...\20[--symbols]\20[--json]\20[--target\20linux-x64|windows-x64]\0a\20\20query\20FILE\20...\20--function\20NAME|@ID\0a\20\20extract\20FILE\20...\20--function\20NAME|@ID\0a\20\20Run\20rebuild\20from\20native/.\20The\20seed\20bootstraps\20the\20compiler.\0a\20\20Use\20dev\20for\20FFI,\20bare\20targets,\20general\20programs\20and\20standalone\20exports.\0a\20\20Standalone\20leaf\20reports\20and\20copied\20receipts\20do\20not\20certify\20a\20project.\0a\20\20For\20profile\20limits\20run\20capabilities\20--json\20and\20see\20docs/closed-project.md.\0a
 text job-help-end \00
 bytes @115 \0a
 bytes @485 {"ok":false,"diagnostics":[

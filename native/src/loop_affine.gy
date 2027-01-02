@@ -12,8 +12,18 @@ const AFFINE_LAST = 3;
 fn affine_invariant(id:i64)->bool {
     return id > 0 && (loop_flags(id) & LOOP_INVARIANT) != 0;
 }
-// Both offsets have already been proved invariant. Only match identical
-// leaves or a single identical arithmetic operation on such leaves.
+// Normalize the address as offset + counter * step, over wrapping i64.
+// One sparse row per invariant symbol, including the constant basis (0).
+// Planner rows occupy lane_aux(1..count). The disjoint suffix is scratch
+// for a single comparison, never a new IR value or a physical location.
+const AFFINE_SYMBOL = 0;
+const AFFINE_BIAS = 1;
+const AFFINE_RATE = 2;
+const AFFINE_TEST = 3;
+fn affine_cell(n:i64,h:LoopHeader)->i64 { return lane_aux(h.count+1+n); }
+
+// An invariant product of two non-literals can remain opaque. An exact
+// value ID or identical immutable inputs suffice. Runtime values do not.
 fn affine_leaf(a:i64,b:i64)->bool {
     if a == b { return true; }
     if a == 0 || b == 0 { return false; }
@@ -21,19 +31,168 @@ fn affine_leaf(a:i64,b:i64)->bool {
     let y:IRInst = ir_node(b);
     return (x.op == IR_READ || x.op == IR_CONST) && x.op == y.op && x.data == y.data;
 }
-fn same_offset(a:i64,b:i64)->bool {
+fn affine_atom(a:i64,b:i64)->bool {
     if affine_leaf(a,b) { return true; }
     if a == 0 || b == 0 { return false; }
     let x:IRInst = ir_node(a);
     let y:IRInst = ir_node(b);
-    return (x.op == IR_ADD || x.op == IR_SUB || x.op == IR_MUL) && x.op == y.op &&
+    return x.op == IR_MUL && y.op == IR_MUL &&
            affine_leaf(x.left,y.left) && affine_leaf(x.right,y.right);
+}
+fn affine_add_term(symbol:i64,col:i64,weight:i64,n:i64,h:LoopHeader)->i64 {
+    var i:i64 = 0;
+    while i < n {
+        let row:i64 = affine_cell(i,h);
+        if affine_atom(symbol,get(row+AFFINE_SYMBOL)) {
+            _ = put(row+col,get(row+col)+weight);
+            return n;
+        }
+        i = i+1;
+    }
+    if h.count+1+n >= K_REGION_VALUES { return -1; }
+    let row:i64 = affine_cell(n,h);
+    _ = put(row+AFFINE_SYMBOL,symbol);
+    _ = put(row+AFFINE_BIAS,0);
+    _ = put(row+AFFINE_RATE,0);
+    _ = put(row+col,weight);
+    return n+1;
+}
+// Each edge strictly decreases the postorder ID. Only private, total
+// counter arithmetic may disappear. Reject unknown terms even at weight 0.
+fn affine_collect(id:i64,col:i64,weight:i64,n:i64,h:LoopHeader)->i64 {
+    if n < 0 || id <= 0 || id > h.count { return -1; }
+    let q:IRInst = ir_node(id);
+    if q.ty != IR_I64 { return -1; }
+    if loop_index(id,h) {
+        if col != AFFINE_BIAS { return -1; }
+        return affine_add_term(0,AFFINE_RATE,weight,n,h);
+    }
+    let stable:bool = affine_invariant(id);
+    if !stable && (col != AFFINE_BIAS || ir_info(id).uses != 1) { return -1; }
+    if q.op == IR_CONST && stable { return affine_add_term(0,col,weight*q.data,n,h); }
+    if q.op == IR_READ && stable { return affine_add_term(id,col,weight,n,h); }
+    if q.left <= 0 || q.left >= id || q.right <= 0 || q.right >= id { return -1; }
+    // Do not recursively expand a shared invariant DAG. Its ID is sufficient.
+    if stable && ir_info(id).uses != 1 { return affine_add_term(id,col,weight,n,h); }
+    if q.op == IR_ADD || q.op == IR_SUB {
+        let used:i64 = affine_collect(q.left,col,weight,n,h);
+        var sign:i64 = weight;
+        if q.op == IR_SUB { sign = -weight; }
+        return affine_collect(q.right,col,sign,used,h);
+    }
+    if q.op != IR_MUL { return -1; }
+    let left:IRInst = ir_node(q.left);
+    let right:IRInst = ir_node(q.right);
+    if left.op == IR_CONST { return affine_collect(q.right,col,weight*left.data,n,h); }
+    if right.op == IR_CONST { return affine_collect(q.left,col,weight*right.data,n,h); }
+    if stable { return affine_add_term(id,col,weight,n,h); }
+    if loop_index(q.left,h) && affine_invariant(q.right) {
+        return affine_collect(q.right,AFFINE_RATE,weight,n,h);
+    }
+    if loop_index(q.right,h) && affine_invariant(q.left) {
+        return affine_collect(q.left,AFFINE_RATE,weight,n,h);
+    }
+    return -1;
+}
+// Project a coefficient vector onto an existing, live preheader operand.
+// No synthetic IDs. Zero denotes the implicit bias 0 or rate 1.
+fn affine_matches(id:i64,col:i64,n:i64,h:LoopHeader)->bool {
+    var i:i64 = 0;
+    while i < n {
+        _ = put(affine_cell(i,h)+AFFINE_TEST,0);
+        i = i+1;
+    }
+    var size:i64 = n;
+    if id != 0 {
+        // Include symbols unique to the trial, even if they cancel later.
+        size = affine_collect(id,AFFINE_TEST,1,n,h);
+        if size < 0 { return false; }
+    } else {
+        if col == AFFINE_RATE { _ = put(affine_cell(0,h)+AFFINE_TEST,1); }
+    }
+    i = 0;
+    while i < size {
+        let row:i64 = affine_cell(i,h);
+        if get(row+col) != get(row+AFFINE_TEST) { return false; }
+        i = i+1;
+    }
+    return true;
+}
+fn affine_find(id:i64,col:i64,n:i64,inside:bool,h:LoopHeader)->i64 {
+    let q:IRInst = ir_node(id);
+    let leaf:bool = q.op == IR_CONST || q.op == IR_READ;
+    let stable:bool = affine_invariant(id);
+    // Nested preheader temporaries can expire at their parent. Constants
+    // and stable slot reads remain available. Never resurrect a temporary.
+    if stable && (!inside || leaf) && affine_matches(id,col,n,h) { return id; }
+    if leaf || ir_info(id).uses != 1 || (q.op != IR_ADD && q.op != IR_SUB && q.op != IR_MUL) { return -1; }
+    let first:i64 = affine_find(q.left,col,n,stable,h);
+    if first >= 0 { return first; }
+    return affine_find(q.right,col,n,stable,h);
+}
+fn affine_private(id:i64)->i64 {
+    let q:IRInst = ir_node(id);
+    if affine_invariant(id) || q.op == IR_READ { return 0; }
+    _ = affine_private(q.left);
+    _ = affine_private(q.right);
+    return put(lane_aux(id)+AFFINE_BASE,-1);
+}
+// Unit-stride biases without a surviving operand can still be evaluated
+// from their immutable input slots and a literal. Retain the coefficients
+// on private index rows, disjoint from the rows of LD/ST and the scratch
+// table. Never reload an expired calculation or a mutable binding.
+const AFFINE_LINK = 1;
+const AFFINE_WEIGHT = 2;
+fn affine_save_bias(id:i64,n:i64,h:LoopHeader)->bool {
+    if ir_node(id).op == IR_READ || ir_info(id).uses != 1 { return false; }
+    var head:i64 = 0;
+    var i:i64 = 1;
+    while i < n {
+        let cell:i64 = affine_cell(i,h);
+        let weight:i64 = get(cell+AFFINE_BIAS);
+        if weight != 0 {
+            let sym:i64 = get(cell+AFFINE_SYMBOL);
+            if ir_node(sym).op != IR_READ || !loop_stable_source(sym,h.active) ||
+               ir_info(sym).uses != 1 { return false; }
+            _ = put(lane_aux(sym)+AFFINE_LINK,head);
+            _ = put(lane_aux(sym)+AFFINE_WEIGHT,weight);
+            head = sym;
+        }
+        i = i+1;
+    }
+    _ = put(lane_aux(id)+AFFINE_LINK,head);
+    _ = put(lane_aux(id)+AFFINE_WEIGHT,get(affine_cell(0,h)+AFFINE_BIAS));
+    return true;
+}
+// Use the existing preheader arithmetic scratch before forming either
+// endpoint. This leaves the interval guard and checked body untouched.
+fn affine_load_bias(ptr:i64,offset:i64)->i64 {
+    if affine_invariant(offset) { return loop_move(ptr,ir_place(offset),ir_node(offset).data); }
+    _ = loop_move(ptr,IR_IMMEDIATE,get(lane_aux(offset)+AFFINE_WEIGHT));
+    var sym:i64 = get(lane_aux(offset)+AFFINE_LINK);
+    while sym != 0 {
+        let weight:i64 = get(lane_aux(sym)+AFFINE_WEIGHT);
+        _ = loop_move(0,ir_place(sym),ir_node(sym).data);
+        if weight != 1 { _ = integer_imm(IR_MUL,0,weight); }
+        _ = integer_rr(IR_ADD,ptr,0);
+        sym = get(lane_aux(sym)+AFFINE_LINK);
+    }
+    return 0;
+}
+// Both cursors have proved unit stride. A saved bias is identified by
+// its private index root, so compare only the constant-in-counter part.
+fn same_offset(a:i64,b:i64,h:LoopHeader)->bool {
+    if a == b { return true; }
+    if a == 0 || b == 0 { return false; }
+    let n:i64 = affine_collect(a,AFFINE_BIAS,1,0,h);
+    let size:i64 = affine_collect(b,AFFINE_BIAS,-1,n,h);
+    return size > 0 && affine_matches(0,AFFINE_BIAS,size,h);
 }
 // Share a guarded unit-stride address, never the value read there.
 // loop_view restricts these owners to stable outer slots. Each access
 // still emits its own load or store in IR order. Only a leader owns a
 // guard/fixup. A negative offset is a follower, not an expression ID.
-fn affine_cursor(id:i64,access:IRInst,offset:i64)->i64 {
+fn affine_cursor(id:i64,access:IRInst,offset:i64,h:LoopHeader)->i64 {
     let owner:i64 = ir_node(access.left).data;
     var i:i64 = 1;
     while i < id {
@@ -41,45 +200,30 @@ fn affine_cursor(id:i64,access:IRInst,offset:i64)->i64 {
         let row:i64 = lane_aux(i);
         if loop_access(q.op) && q.ty == access.ty && ir_node(q.left).data == owner &&
            get(row+AFFINE_STRIDE) == 0 && get(row+AFFINE_OFFSET) >= 0 &&
-           same_offset(get(row+AFFINE_OFFSET),offset) { return get(row+AFFINE_BASE); }
+           same_offset(get(row+AFFINE_OFFSET),offset,h) { return get(row+AFFINE_BASE); }
         i = i+1;
     }
     return 0;
 }
-fn affine_constant(id:i64,value:i64)->bool {
-    let q:IRInst = ir_node(id);
-    return q.op == IR_CONST && q.ty == IR_I64 && q.data == value;
-}
-// A zero operand denotes the implicit offset 0 or stride 1. Only skip an
-// index operation if its sole user is this access or its private sum.
+// The checked path keeps the original expression. Commit skip marks only
+// after both columns have a representation in the cursor plan.
 fn affine_index(row:i64,id:i64,h:LoopHeader)->bool {
-    var scaled:i64 = id;
-    let index:IRInst = ir_node(id);
-    _ = put(row+AFFINE_OFFSET,0);
-    _ = put(row+AFFINE_STRIDE,0);
-    if index.op == IR_SUB && affine_constant(index.right,0) {
-        if ir_info(id).uses != 1 { return false; }
-        scaled = index.left;
-        _ = put(lane_aux(id)+AFFINE_BASE,-1);
+    if affine_invariant(id) { return false; }
+    let initial:i64 = affine_add_term(0,AFFINE_BIAS,0,0,h);
+    let n:i64 = affine_collect(id,AFFINE_BIAS,1,initial,h);
+    if n < 0 { return false; }
+    var offset:i64 = 0;
+    var step:i64 = 0;
+    if !affine_matches(0,AFFINE_BIAS,n,h) { offset = affine_find(id,AFFINE_BIAS,n,false,h); }
+    if !affine_matches(0,AFFINE_RATE,n,h) { step = affine_find(id,AFFINE_RATE,n,false,h); }
+    if step < 0 { return false; }
+    if offset < 0 {
+        if step != 0 || !affine_save_bias(id,n,h) { return false; }
+        offset = id;
     }
-    if index.op == IR_ADD {
-        if ir_info(id).uses != 1 { return false; }
-        var offset:i64 = index.left;
-        scaled = index.right;
-        if !affine_invariant(offset) { offset = index.right; scaled = index.left; }
-        if !affine_invariant(offset) { return false; }
-        if !affine_constant(offset,0) { _ = put(row+AFFINE_OFFSET,offset); }
-        _ = put(lane_aux(id)+AFFINE_BASE,-1);
-    }
-    if loop_index(scaled,h) { return true; }
-    let term:IRInst = ir_node(scaled);
-    if term.op != IR_MUL || ir_info(scaled).uses != 1 { return false; }
-    var step:i64 = term.left;
-    var variable:i64 = term.right;
-    if !affine_invariant(step) { step = term.right; variable = term.left; }
-    if !affine_invariant(step) || !loop_index(variable,h) { return false; }
-    if !affine_constant(step,1) { _ = put(row+AFFINE_STRIDE,step); }
-    _ = put(lane_aux(scaled)+AFFINE_BASE,-1);
+    _ = put(row+AFFINE_OFFSET,offset);
+    _ = put(row+AFFINE_STRIDE,step);
+    _ = affine_private(id);
     return true;
 }
 fn affine_scale(ty:i64)->i64 {
@@ -106,7 +250,7 @@ fn affine_plan(h:LoopHeader)->i64 {
                 if strided != 0 { return 0; }
                 strided = i;
             } else {
-                base = affine_cursor(i,q,get(row+AFFINE_OFFSET));
+                base = affine_cursor(i,q,get(row+AFFINE_OFFSET),h);
             }
             if base != 0 {
                 _ = put(row+AFFINE_OFFSET,-1);
@@ -122,8 +266,7 @@ fn affine_plan(h:LoopHeader)->i64 {
         } else {
             if q.op != IR_READ && q.op != IR_CONST && q.op != IR_STORE && q.op != IR_BIND &&
                q.op != IR_ADD && q.op != IR_SUB && q.op != IR_MUL && !(real_type(q.ty) && q.op == IR_DIV) &&
-               !((q.op == IR_TO_F32 || q.op == IR_FROM32 || q.op == IR_NEG) &&
-                 (loop_flags(i) & LOOP_PREHEADER) != 0) {
+               (loop_flags(i) & LOOP_PREHEADER) == 0 {
                 return 0;
             }
         }
@@ -148,7 +291,7 @@ fn affine_unit(h:LoopHeader,ptr:i64,base:i64,offset:i64,id:i64)->i64 {
     var start:i64 = slot_place(h.counter);
     var end:i64 = slot_place(h.limit);
     if offset != 0 {
-        _ = loop_move(ptr,ir_place(offset),ir_node(offset).data);
+        _ = affine_load_bias(ptr,offset);
         _ = move_word(0,start,true);
         _ = integer_rr(IR_ADD,0,ptr);
         _ = move_word(10,end,true);
@@ -233,10 +376,8 @@ fn affine_strided(h:LoopHeader,ptr:i64,base:i64,id:i64)->i64 {
 // precision. Reads are checked contiguous groups or stable XMM scalars.
 // A reduction, a spill or a scalar write always keeps scalar order.
 fn affine_broadcast(i:i64,q:IRInst,ty:i64)->bool {
-    if q.op == IR_TO_F32 || q.op == IR_FROM32 {
-        return ty == K_F32 && (loop_flags(i) & LOOP_PREHEADER) != 0;
-    }
-    return q.ty == ty && (q.op == IR_READ || q.op == IR_CONST);
+    if q.op != IR_READ && q.op != IR_CONST && (loop_flags(i) & LOOP_PREHEADER) == 0 { return false; }
+    return ir_node_result(q) == ty && !loop_preheader_only(i);
 }
 fn affine_packable(h:LoopHeader)->bool {
     let out:IRInst = ir_node(h.count);
@@ -331,7 +472,8 @@ fn affine_groups(h:LoopHeader)->i64 {
             _ = x64_scaled(X64_LD_128,ir_place(i)-IR_XMM,get(lane_aux(i)+AFFINE_BASE),counter,0,0,scale);
         }
         if q.op == IR_ST { _ = x64_scaled(X64_ST_128,ir_place(q.data)-IR_XMM,dest,counter,0,0,scale); }
-        if q.ty == ty && f64_op(q.op) {
+        // A lifted expression was computed once, then broadcast above.
+        if q.ty == ty && f64_op(q.op) && (loop_flags(i) & LOOP_PREHEADER) == 0 {
             _ = x64_real_lanes(q.op,q.ty,ir_place(i),loop_real(q.left),loop_real(q.right),true);
         }
         i = i+1;

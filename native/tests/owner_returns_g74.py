@@ -61,7 +61,7 @@ def suite(compiler, work):
         else:
             commands = [['check-many', *paths, '--json'], ['build-many', '-o', out, *paths]]
         for cmd in commands:
-            data = json.loads(invoke([compiler, *cmd], directory, int(bool(error))).stdout)
+            data = json.loads(invoke([compiler, 'dev', *cmd], directory, int(bool(error))).stdout)
             if error:
                 check(data.get('ok') is False and data.get('code') == error and not out.exists(),
                       (name, cmd[0], data))
@@ -91,8 +91,8 @@ def suite(compiler, work):
             if cross:
                 target = 'linux-x64' if WINDOWS else 'windows-x64'
                 peer = directory / ('other' if WINDOWS else 'other.exe')
-                data = json.loads(invoke([compiler, 'build', *paths, '-o', peer, '--target', target], directory).stdout)
-                check(data == {'ok': True} and peer.read_bytes().startswith(b'\x7fELF' if WINDOWS else b'MZ'), name)
+                data = json.loads(invoke([compiler, 'dev', 'build', *paths, '-o', peer, '--target', target], directory).stdout)
+                check(data == {'ok': True, 'certified': False, 'mode': 'development'} and peer.read_bytes().startswith(b'\x7fELF' if WINDOWS else b'MZ'), name)
                 row['crossBuildOnly'] = dict(target=target, imageSha256=digest(peer.read_bytes()))
         cases.append(row)
         if inspect:

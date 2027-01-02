@@ -8,7 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coff import validate_coff
 from exports import validate_elf
-from variants import ModuleBuilder, cc, host, invoke, root, suffix
+from variants import ModuleBuilder, cc, host, invoke, root, suffix, dev_success
 
 checks = 0
 
@@ -52,7 +52,7 @@ fn main()->i64 {
     for name, text in (('row', row+main), ('names', names)):
         (work/(name+'.gy')).write_bytes(text.encode())
     multi = work/('multi'+suffix)
-    invoke([cc, 'build-many', '--jobs', '2', '-o', multi, 'row.gy', 'names.gy'], work)
+    invoke([cc, 'dev', 'build-many', '--jobs', '2', '-o', multi, 'row.gy', 'names.gy'], work)
     check(invoke([multi], work).stdout.strip() == b'42', 'multi')
     for before, after, expected, actual in (
         ('Index(6)', 'Handle(6)', 'Index', 'Handle'),
@@ -163,7 +163,7 @@ def checked_program(src, name):
         proof = compile_one(src, 'proof', target=target)
         header = compile_one(src, 'header', target=target)
         args = ['unit.gy', '--target', target, '--json']
-        check(json.loads(invoke([cc, 'check', '--export', *args], work).stdout) == {'ok': True}, target)
+        check(json.loads(invoke([cc, 'dev', 'check', '--export', *args], work).stdout) == dev_success(), target)
         view = json.loads(invoke([cc, 'inspect', '--symbols', *args], work).stdout)
         fn, = (f for f in view['functions'] if f['name'] == name)
         symbol, = proof['exports']
@@ -329,7 +329,7 @@ def cache():
 
     def build(label, jobs, error=False):
         out = work/(label+suffix)
-        reply = json.loads(invoke([cc, 'build', path, '--jobs', str(jobs), '--incremental', cache,
+        reply = json.loads(invoke([cc, 'dev', 'build', path, '--jobs', str(jobs), '--incremental', cache,
                                    '-o', out], work, int(error)).stdout)
         if error:
             check(reply['code'] == 'S305' and not out.exists(), reply)

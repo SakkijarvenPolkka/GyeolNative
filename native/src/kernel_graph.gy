@@ -126,7 +126,14 @@ fn kg_scalar()->bool {
     let s:i64 = kg_state();
     return get(s+KG_ROW) == 0 && sc_word_type(get(get(s+KG_BASE)+2));
 }
+// Synthesized control operations have an anchor but no expression
+// range. Keep that distinction until compaction, then record the
+// normal emission site for every interned node.
+const KG_GENERATED = -1;
 fn kg_value(expr:IRInst,site:i64)->i64 {
+    return kg_capture(expr,site,site);
+}
+fn kg_capture(expr:IRInst,site:i64,first:i64)->i64 {
     if expr.left < 0 { return expr.left; }
     if expr.right < 0 { return expr.right; }
     let op:i64 = expr.op;
@@ -142,7 +149,7 @@ fn kg_value(expr:IRInst,site:i64)->i64 {
         _ = put(origin+1,0);
         _ = put(origin+2,0);
     }
-    _ = ir_record(p,expr,site,here(),site,0,p);
+    _ = ir_record(p,expr,first,here(),site,0,p);
     _ = ir_define(p,expr.ty,0,p);
     _ = put(ir_batch(p)+IR_BATCH_LIFT,0);
     if expr.ty == IR_V128 && op != IR_ARG && op != IR_READ && kg_uniform(expr.left) && kg_uniform(expr.right) {
@@ -196,6 +203,44 @@ fn kg_intern(expr:IRInst,site:i64)->i64 {
     return id;
 }
 
+// Right identities in the total i64 word algebra. Never erase a
+// nonconstant operand, infer a constant from its input range or change
+// floating operations. A left identity also requires commutativity.
+fn kg_neutral(op:i64,value:i64)->bool {
+    if value == 0 { return op == IR_ADD || op == IR_SUB || op == IR_OR || op == IR_XOR; }
+    if op == IR_MIN { return value == ~(1 << 63); }
+    if op == IR_MAX { return value == (1 << 63); }
+    return (op == IR_MUL && value == 1) || (op == IR_AND && value == -1);
+}
+
+// Resolve aliases only after reachability and the normal source checks.
+// Remapped operands include folded constants. The allocator will see no
+// use for the neutral value unless another operation really needs it.
+fn kg_reduce(q:IRInst,site:i64,source:bool)->i64 {
+    if q.ty != IR_I64 || !sc_operator(q.op) || q.left <= 0 || q.right <= 0 {
+        return kg_intern(q,site);
+    }
+    let a:IRInst = ir_node(q.left);
+    let b:IRInst = ir_node(q.right);
+    if lane_shift(q.op) && (b.op != IR_CONST || b.data < 0 || b.data >= 64) { return fail_at(350,site); }
+    if a.op == IR_CONST && b.op == IR_CONST {
+        let bits:i64 = ir_evaluate(q.op,a.data,b.data);
+        return kg_intern(IRInst(IR_CONST,0,0,bits,q.ty),site);
+    }
+    if lane_shift(q.op) {
+        if b.data == 0 { return q.left; }
+        return kg_intern(IRInst(q.op,q.left,0,b.data,q.ty),site);
+    }
+    // Identities belong to typed expressions. The guard and selector
+    // circuits built by IF conversion have a metered live DAG of their
+    // own. Preserve that lowering even when a bound is a neutral word.
+    if source && q.data == 0 && a.ty == IR_I64 && b.ty == IR_I64 {
+        if b.op == IR_CONST && kg_neutral(q.op,b.data) { return q.left; }
+        if a.op == IR_CONST && kg_commutes(q.op) && kg_neutral(q.op,a.data) { return q.right; }
+    }
+    return kg_intern(q,site);
+}
+
 // Preserve source occurrences until reachability is known. A dead let
 // must never donate a location to an equivalent live expression.
 // Operand IDs precede their users, so the compact graph fits in place.
@@ -228,20 +273,7 @@ fn kg_compact(root:i64)->i64 {
             let fact:IRConst = ir_known(i);
             let a:i64 = get(ir_batch(q.left)+IR_BATCH_HEAD);
             let b:i64 = get(ir_batch(q.right)+IR_BATCH_HEAD);
-            var id:i64 = 0;
-            if q.ty == IR_I64 && sc_operator(q.op) && get(ir_addr(a)) == IR_CONST && get(ir_addr(b)) == IR_CONST {
-                let bits:i64 = ir_evaluate(q.op,ir_node(a).data,ir_node(b).data);
-                id = kg_intern(IRInst(IR_CONST,0,0,bits,q.ty),site);
-            } else {
-                // A checked shift count is part of the operation itself.
-                // No register or dynamic CL operand is needed.
-                if lane_shift(q.op) {
-                    let count:IRInst = ir_node(b);
-                    if count.op != IR_CONST || count.data < 0 || count.data >= 64 { return fail_at(350,site); }
-                    if count.data == 0 { id = a; }
-                    else { id = kg_intern(IRInst(q.op,a,0,count.data,q.ty),site); }
-                } else { id = kg_intern(IRInst(q.op,a,b,q.data,q.ty),site); }
-            }
+            let id:i64 = kg_reduce(IRInst(q.op,a,b,q.data,q.ty),site,ir_info(i).first != KG_GENERATED);
             if id < 0 { return id; }
             if fact.known != 0 { _ = ir_fact(id,fact.value); }
             if q.op == IR_READ { _ = put(kg_state()+KG_INPUT,ir_info(id).site); }

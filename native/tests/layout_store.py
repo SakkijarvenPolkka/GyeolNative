@@ -170,11 +170,11 @@ def multiple_units():
     cache = work/'store.gic'
     for i, offset in enumerate((24, 24, 20, 20)):
         types.write_bytes(decl.replace('@offset(24)', f'@offset({offset})').replace('@layout(32,8)', '@layout').encode())
-        invoke([cc, 'check-many', entry, types, '--json'], work)
+        invoke([cc, 'dev', 'check-many', entry, types, '--json'], work)
         full = work/(f'full{i}'+suffix)
         cached = work/(f'cached{i}'+suffix)
-        invoke([cc, 'build-many', '-o', full, entry, types], work)
-        p = invoke([cc, 'build-many', '--jobs', str(2-i%2), '-o', cached, entry, types, '--incremental', cache], work)
+        invoke([cc, 'dev', 'build-many', '-o', full, entry, types], work)
+        p = invoke([cc, 'dev', 'build-many', '--jobs', str(2-i%2), '-o', cached, entry, types, '--incremental', cache], work)
         check(json.loads(p.stdout)['incremental']['cache'] == ('hit' if i%2 else 'written'), p.stdout)
         check(full.read_bytes() == cached.read_bytes(), (i, offset))
         out = bytearray(data)

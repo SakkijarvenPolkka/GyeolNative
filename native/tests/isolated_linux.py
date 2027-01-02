@@ -35,7 +35,7 @@ with TemporaryDirectory(prefix='offline-',dir=build) as tmp:
     assert compile_with(first,'rebuild','-o',first,code=1)=='S503'
     trial=work/'trial.gy'
     trial.write_bytes(b'fn main()->i64 { if 5 <> 7 { return 42; } return 0; }')
-    old=compile_with(first,'check',trial,code=1)
+    old=compile_with(first,'dev','check',trial,code=1)
     lex=work/'src'/'source.gy'
     token=b'fn paired(a: i64, b: i64) -> i64 {'
     original=lex.read_bytes()
@@ -45,7 +45,7 @@ with TemporaryDirectory(prefix='offline-',dir=build) as tmp:
     compile_with(second,'rebuild','-o',new)
     compile_with(new,'rebuild','-o',work/'new2')
     assert new.read_bytes()!=(cc.read_bytes()) and new.read_bytes()==(work/'new2').read_bytes()
-    compile_with(new,'build',trial,'-o',work/'program')
+    compile_with(new,'dev','build',trial,'-o',work/'program')
     assert invoke(work/'program').strip()==b'42'
     abi=work/'platform'/'abi.gy'
     abi.write_bytes(abi.read_bytes()+b'\n')

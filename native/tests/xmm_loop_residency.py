@@ -354,7 +354,7 @@ def check_traps(compiler, work):
     src = work/'bounds.gy'
     src.write_bytes(source.encode())
     exe = work/('bounds'+suffix)
-    invoke([compiler, 'build', src, '-o', exe], work)
+    invoke([compiler, 'dev', 'build', src, '-o', exe], work)
     assert int(invoke([exe, '0'], work).stdout) == bits(4.0)
     row = source.splitlines()[4]
     for arg, column in [(-1, row.index('[')+1), (1, row.rindex('[')+1), (2, row.rindex('[')+1)]:
@@ -383,7 +383,7 @@ ret f64 10
 end
 """)
     exe = work/('live'+suffix)
-    invoke([compiler, 'build', src, '-o', exe], work)
+    invoke([compiler, 'dev', 'build', src, '-o', exe], work)
     ir = json.loads(invoke([compiler, 'inspect', src, '--symbols'], work).stdout)['ir']
     assert ir['calls'] == 1 and ir['spills'] >= 1, ir
     for x, y in [(1.5, -2.25), (-0.0, 1.25), (3.125, 0.25), (10.5, -0.0)]:
@@ -400,11 +400,11 @@ def main():
         work = Path(tmp)
         src, exe = work/'residency.gy', work/('residency'+suffix)
         src.write_bytes(program)
-        assert json.loads(invoke([compiler, 'check', src, '--json'], work).stdout)['ok']
-        invoke([compiler, 'build', src, '-o', exe], work)
+        assert json.loads(invoke([compiler, 'dev', 'check', src, '--json'], work).stdout)['ok']
+        invoke([compiler, 'dev', 'build', src, '-o', exe], work)
         commands = {'build': [exe]}
         if win:
-            commands['run'] = [compiler, 'run', src]
+            commands['run'] = [compiler, 'dev', 'run', src]
         for name, command in commands.items():
             got = list(map(int, invoke(command, work).stdout.splitlines()))
             assert len(got) == len(expected), (name, len(got), len(expected))

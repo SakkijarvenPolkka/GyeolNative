@@ -23,7 +23,7 @@ def require(ok, note):
 
 
 def reject(compiler, folder, *args):
-    result = subprocess.run([compiler, *args], input=b'', env=ENV, cwd=folder,
+    result = subprocess.run([compiler, 'dev', *args], input=b'', env=ENV, cwd=folder,
                             capture_output=True, timeout=45)
     require(result.returncode == 1 and not result.stderr,
             (args, result.returncode, result.stdout[:240], result.stderr[:240]))

@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coff import validate_coff
 from exports import validate_elf
-from variants import ModuleBuilder, cc, host, invoke, root
+from variants import ModuleBuilder, cc, host, invoke, root, dev_success
 
 
 def source(text):
@@ -103,14 +103,14 @@ def run(compiler, work, control, only):
     def export_check(text, target, status):
         path = work/'export.gy'
         path.write_bytes(text.encode())
-        result = invoke([compiler, 'check', '--export', path, '--json', '--target', target], work, status)
+        result = invoke([compiler, 'dev', 'check', '--export', path, '--json', '--target', target], work, status)
         return json.loads(result.stdout)
 
     def positive(text, amount, runs, unchecked=None):
         src = source(text)
         for target in ('linux-x64', 'windows-x64'):
             build(src, 'check', target=target)
-            assert export_check(src, target, 0) == {'ok': True}
+            assert export_check(src, target, 0) == dev_success()
             app = build(src, target=target)
             obj = build(src, 'object', target=target)
             header = build(src, 'header', target=target).decode('ascii')

@@ -90,15 +90,21 @@ def controls(files, sources, binaries, version):
     # Refresh internal checksums even for a dishonest payload. The external
     # product set, byte comparison and distribution must reject it anyway.
     compiler, seed = ('native/build/'+n for n in PRODUCTS['win64'][:2])
-    for path, content in (('native/project.gic', b'cache'),
-                          ('native/build/worker.exe', files[compiler]),
-                          ('native/tests/oracle.py', b'pass\n'), (compiler, files[seed])):
+    cases = [('native/project.gic', b'cache'), ('native/build/worker.exe', files[compiler]),
+             ('native/tests/oracle.py', b'pass\n'), (compiler, files[seed]),
+             ('native/bootstrap/certify.py', b'pass\n'),
+             ('native/cert/sha256.gy', b'// missing implementation\n'),
+             ('native/cert/paths.gy', b'// removed path checks\n'),
+             ('native/bootstrap/missing.py', b'pass\n')]
+    for path, content in cases:
         changed = dict(files)
         changed[path] = content
+        info = json.loads(files['RELEASE.json'])
         if path.startswith('native/build/'):
-            info = json.loads(files['RELEASE.json'])
             info['binaries'][path] = digest(content)
-            changed['RELEASE.json'] = (json.dumps(info, sort_keys=True, indent=2)+'\n').encode()
+        elif path in sources:
+            info['sourceManifestSHA256'] = digest(manifest({**sources, path: content}))
+        changed['RELEASE.json'] = (json.dumps(info, sort_keys=True, indent=2)+'\n').encode()
         del changed['SHA256SUMS']
         changed['SHA256SUMS'] = manifest(changed)
         try:
@@ -106,7 +112,7 @@ def controls(files, sources, binaries, version):
         except ValueError:
             continue
         raise ValueError(f'accepted altered package {path}')
-    return 4
+    return len(cases)
 
 
 def check_receipt(raw, archives):
@@ -143,16 +149,20 @@ def verify(portable, archives, checksums=None):
     binaries = products(portable)
     version = canonical()['version']
     sources = source_files()
-    core = standalone(sources, version)
+    core = standalone(sources, version, include_issuer=True)
     tools = {k: v for k, v in sources.items() if k not in core}
     for name in sources:
         developer = name.startswith(('native/tests/', 'native/bootstrap/', 'native/bench/'))
         developer |= name.endswith(('.py', '.cpp', '.c', '.S'))
-        require((name in tools) == developer, name, 'wrong tool or standalone edition')
+        require((name in tools) == (developer and name != 'native/bootstrap/certify.py'),
+                name, 'wrong tool or standalone edition')
+    require({'native/bootstrap/certify.py', 'native/cert/sha256.gy', 'native/verify_scalar.gy',
+             'native/cert/driver.gy', 'native/cert/linux.gy', 'native/cert/windows.gy', 'native/cert/paths.gy'} <= core.keys(),
+            'src', 'incomplete standalone issuer')
     # This path does not call portable.pair(). Existing tests/packages.py
     # still runs its own two full builds and extracted seed round trips.
-    first, = packages(source_only=True)
-    second, = packages(source_only=True)
+    first, = packages(source_only=True, include_issuer=True)
+    second, = packages(source_only=True, include_issuer=True)
     require(first == second, 'src', 'nondeterministic source ZIP')
     report = dict(products={k: digest(v) for k, v in binaries.items()},
                   sourceZip=digest(first[1]), archives={}, packageControls=0)

@@ -91,6 +91,7 @@ fn result_name() -> i64 {
     return owning_name();
 }
 
+// The hosted entry uses the same word-argument register set on both hosts.
 fn read_formals(base:i64,id:i64)->i64 {
     _ = put(borrow_regions(base),0);
     let flavor:i64 = abi_kind(id);
@@ -99,7 +100,7 @@ fn read_formals(base:i64,id:i64)->i64 {
     var more:bool = true;
     while more {
         let param:i64 = here();
-        if id == 0 && get(C_SYSTEM_TARGET) == 0 && count == 4 { return fail_at(308, get(base)); }
+        if id == 0 && get(C_SYSTEM_TARGET) == 0 && count == WIN64_ARG_REGISTERS { return fail_at(308, get(base)); }
         let named:i64 = typed_name();
         if named < 0 { return named; }
         let start:i64 = here();
@@ -193,6 +194,46 @@ fn collect_body(id:i64,contract:i64,result_type:i64,name:i64)->i64 {
     }
     return 0;
 }
+// The runtime calls function zero. A specified main owns an ordinary
+// checked scalar ID and a second, compiler-owned ABI adapter at ID zero.
+// Both map to one source declaration. No source tokens are synthesized.
+fn sc_entry(id:i64)->bool {
+    return id > 0 && get(signature(0)) != 0 && get(signature(id)) == get(signature(0));
+}
+fn sc_entry_id()->i64 {
+    let name:i64 = get(signature(0));
+    if name == 0 { return 0; }
+    return function_id(name,0);
+}
+fn sc_entry_signature(id:i64)->i64 {
+    let src:i64 = signature(id);
+    let dst:i64 = signature(0);
+    let n:i64 = get(src+1);
+    if n < 1 || n > WIN64_ARG_REGISTERS || get(src+2) != IR_I64 { return fail_at(308,get(src)); }
+    var i:i64 = 0;
+    while i < n {
+        let param:i64 = formal(src,i);
+        if get(param+1) != IR_I64 { return fail_at(308,get(param)); }
+        _ = put(formal(dst,i),get(param));
+        _ = put(formal(dst,i)+1,IR_I64);
+        i = i+1;
+    }
+    _ = put(dst,get(src));
+    _ = put(dst+1,n);
+    _ = put(dst+2,IR_I64);
+    _ = put(dst+3,get(src+3));
+    _ = put(dst+23,get(src+23));
+    _ = put(metadata(0),get(metadata(id)));
+    return 0;
+}
+// Reserve two edge cells outside the parsed token sequence. The original
+// name and opening parenthesis retain their ABI and borrow metadata.
+fn sc_entry_site()->i64 { return get(C_END_TOKEN)+1; }
+fn call_origin(site:i64)->i64 {
+    if site == sc_entry_site() { return get(signature(0)); }
+    return site;
+}
+
 fn collect() -> i64 {
     var next: i64 = 1;
     var import_id:i64 = 0;
@@ -258,20 +299,25 @@ fn collect() -> i64 {
         let entry: i64 = name_slot(name, space);
         if get(entry) != 0 { return fail_at(301, name); }
         var id: i64 = 0;
-        if space != 0 || !keyword_at(pos(name), token_end(name), 11) {
+        let startup:bool = space == 0 && keyword_at(pos(name),token_end(name),11);
+        let guarded:bool = startup && contract != 0;
+        if guarded {
+            let row:i64 = obj_meta(next);
+            if get(C_SYSTEM_TARGET) != 0 || get(row+SP_TOKEN) == 0 ||
+               get(row+SP_STYLE) != SP_RESULT || get(row+SP_LAYOUT) == SC_PORTABLE {
+                return fail_at(324,contract);
+            }
+        }
+        if !startup || guarded {
             if !function_fits(next) { return fail_at(406, name); }
             id = next;
             next = next + 1;
-        } else {
-            // Application startup has no exportable function body. Report
-            // the declaration before consulting the next export's metadata.
-            if contract != 0 { return fail_at(324, contract); }
         }
         if get(C_SYSTEM_TARGET) != 0 && (tail_site != 0 ||
            (contract != 0 && (!scalar_only || !bare_scalar_contract(id)))) {
             return fail_at(362,declaration_start);
         }
-        if flavor != 0 && id == 0 { return fail_at(363,name); }
+        if flavor != 0 && startup { return fail_at(363,name); }
         let base: i64 = signature(id);
         _ = put(base, name);
         _ = put(auxiliary(name),get(C_UNSAFE));
@@ -328,6 +374,10 @@ fn collect() -> i64 {
             if status < 0 { return status; }
         }
         _ = put(base + 23, here() - 1);
+        if guarded {
+            let status:i64 = sc_entry_signature(id);
+            if status < 0 { return status; }
+        }
         if get(C_UNIT_COUNT) != 0 && source_index(pos(declaration_start)) != source_index(pos(here() - 1)) {
             return fail_at(316, name - 1);
         }
@@ -347,6 +397,13 @@ fn collect() -> i64 {
             if status < 0 { return status; }
         }
         import_id = import_id+1;
+    }
+    if sc_entry_id() > 0 {
+        var other:i64 = 1;
+        while other < next {
+            if sc_entry_name(get(signature(other))) { return syntax_detail(351,get(signature(other)),698); }
+            other = other+1;
+        }
     }
     if !object_output() && get(signature(0)) == 0 { return fail_at(308, here()); }
     if object_output() && get(C_EXPORT_COUNT) == 0 { return fail_at(350,here()); }

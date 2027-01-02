@@ -5,7 +5,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_command, dev_success
 
 
 def unique(pairs):
@@ -21,7 +21,7 @@ def test(work):
 
     def cli(*args, status=1):
         nonlocal calls
-        result = invoke([cc, *args], work, status)
+        result = invoke(dev_command(cc, *args), work, status)
         calls += 1
         return json.loads(result.stdout, object_pairs_hook=unique)
 
@@ -69,7 +69,7 @@ def test(work):
     offsets = [129, 130, 132, 136]
     assert [f['offsetBytes'] for f in rec['fields']] == offsets, rec
     assert rec['payloadBytes'] == 144 and rec['alignmentBytes'] == 8, rec
-    assert cli('build', path, '-o', exe, status=0) == {'ok': True}
+    assert cli('build', path, '-o', exe, status=0) == dev_success()
     assert list(map(int, invoke([exe], work).stdout.splitlines())) == offsets+[144]
     print(json.dumps(dict(passed=calls, host=host, executions=1)))
 

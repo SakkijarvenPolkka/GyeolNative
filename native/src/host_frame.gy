@@ -2,7 +2,7 @@
 const TXT_KERNEL32 = 99;
 const TXT_SHELL32 = 100;
 const TXT_DLL = 101;
-const TXT_IMPORTS = 139;
+const TXT_IMPORTS = 140;
 
 // Stack and unwind rules are derived from the same frame declaration.
 // A frame row holds (start, end, count, size, prolog, saved[8], unwind).
@@ -156,26 +156,39 @@ fn hs_unwind(compiler:bool)->i64 {
         id = id+1;
     }
     if !compiler { return 0; }
-    // The shared Gyeol word ABI pushes seven nonvolatile registers, then
-    // reserves 1056 bytes. The following register moves do not affect unwind.
+    // The unwind row ends at the stack adjustment. Incoming argument
+    // moves do not change the stack.
     let slot:i64 = hs_frame_row(id);
     if slot < 0 { return hs_fail(); }
-    _ = word_frame(slot);
+    if word_frame(slot) < 0 { return hs_fail(); }
     if hs_unwind_item(slot) < 0 { return hs_fail(); }
     return put(C_H_UW,get(slot+13));
 }
 
 fn word_frame(slot:i64)->i64 {
-    _ = put(slot+2,7);
-    _ = put(slot+3,1056);
-    _ = put(slot+4,17);
+    // Four input homes, two context registers and the frame pointer.
+    let count:i64 = WIN64_ARG_REGISTERS+3;
+    let size:i64 = x64_frame_size(x64_stack_end(K_RECORD_AREA,1),count);
+    if size < 0 || size+(count+1)*8 != K_CALLER_HOME { return hs_fail(); }
+    _ = put(slot+2,count);
+    _ = put(slot+3,size);
     _ = put(slot+5,3);
     _ = put(slot+6,6);
     _ = put(slot+7,7);
     _ = put(slot+8,12);
     _ = put(slot+9,13);
     _ = put(slot+10,14);
-    return put(slot+11,5);
+    _ = put(slot+11,5);
+    // One push per saved register, a REX prefix for high registers
+    // and a sign-extended imm8 or imm32 stack adjustment.
+    var bytes:i64 = 4+count;
+    if !x64_small(size) { bytes = bytes+3; }
+    var i:i64 = 0;
+    while i < count {
+        if get(slot+5+i) >= 8 { bytes = bytes+1; }
+        i = i+1;
+    }
+    return put(slot+4,bytes);
 }
 
 // Encode the caller/callee word ABI from the same register order and
@@ -183,7 +196,7 @@ fn word_frame(slot:i64)->i64 {
 fn hs_word_abi()->i64 {
     let row_id:i64 = hs_frame_row(get(C_H_FRAMES));
     if row_id < 0 { return hs_fail(); }
-    _ = word_frame(row_id);
+    if word_frame(row_id) < 0 { return hs_fail(); }
     let start:i64 = hs_align(8);
     _ = hs_bind(hs_symbol(),hs_rdata(start));
     var n:i64 = 0;
@@ -193,11 +206,12 @@ fn hs_word_abi()->i64 {
     }
     _ = x64_alu(5,4,get(row_id+3));
     if get(C_H_OUT)-start != get(row_id+4) { return hs_fail(); }
-    _ = x64_rr(137,get(row_id+5),1);
-    _ = x64_rr(137,get(row_id+6),2);
-    _ = x64_rr(137,get(row_id+7),8);
-    _ = x64_rr(137,get(row_id+8),9);
-    if get(C_H_OUT)-start != 29 { return hs_fail(); }
+    var j:i64 = 0;
+    while j < WIN64_ARG_REGISTERS {
+        _ = x64_rr(137,get(row_id+5+j),word_arg(j));
+        j = j+1;
+    }
+    if get(C_H_OUT)-start != get(row_id+4)+3*j { return hs_fail(); }
     let end:i64 = hs_align(8);
     _ = hs_bind(hs_symbol(),hs_rdata(end));
     _ = x64_alu(0,4,get(row_id+3));
@@ -206,7 +220,7 @@ fn hs_word_abi()->i64 {
         _ = hs_push(get(row_id+5+n),true);
     }
     _ = hs_b(195);
-    if get(C_H_OUT)-end != 18 { return hs_fail(); }
+    if get(C_H_OUT)-end != get(row_id+4)+1 { return hs_fail(); }
     return 0;
 }
 

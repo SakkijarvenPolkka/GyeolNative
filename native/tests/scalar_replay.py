@@ -600,8 +600,8 @@ class Scalar(unittest.TestCase):
                 self.verify(doc, "object_mismatch", obj)
 
     def command(self, args, folder):
-        p = launch([COMPILER, *args], folder)
-        self.assertEqual((p.returncode, p.stderr, json.loads(p.stdout)), (0, b"", {"ok": True}))
+        p = launch([COMPILER, 'dev', *args], folder)
+        self.assertEqual((p.returncode, p.stderr, json.loads(p.stdout)), (0, b"", {"ok": True, "certified": False, "mode": "development"}))
 
     def test_compiler_refusals(self):
         with TemporaryDirectory() as tmp:
@@ -621,7 +621,7 @@ class Scalar(unittest.TestCase):
                         exe = mode == "build" and target == "windows-x64"
                         args = (["check", "--export", path, "--json"] if mode == "check"
                                 else [mode, path, "-o", folder / ("product.exe" if exe else "product")])
-                        p = launch([COMPILER, *args, "--target", target], folder)
+                        p = launch([COMPILER, 'dev', *args, "--target", target], folder)
                         self.assertEqual((p.returncode, p.stderr), (1, b""), p.stdout)
                         diagnostic = json.loads(p.stdout)
                         self.assertEqual(diagnostic["code"], "S324")
@@ -649,8 +649,8 @@ if __name__ == "__main__":
             CHECKER = Path(tmp) / ("gyeol-verify" + SUFFIX)
             source = NATIVE / "verify_scalar.gy"
             for command in (["check", source, "--json"], ["build", source, "-o", CHECKER]):
-                result = launch([COMPILER, *command], tmp)
-                if result.returncode or result.stderr or json.loads(result.stdout) != {"ok": True}:
+                result = launch([COMPILER, 'dev', *command], tmp)
+                if result.returncode or result.stderr or json.loads(result.stdout) != {"ok": True, "certified": False, "mode": "development"}:
                     raise SystemExit((result.returncode, result.stdout, result.stderr))
         from io import StringIO
         report = StringIO()

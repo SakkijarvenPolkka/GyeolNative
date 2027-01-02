@@ -372,20 +372,25 @@ fn verify_leaf(id:i64, first:i64, end:i64, contract:i64)->i64 {
 // includes. A colon starts the COFF-only SDK macro names. Including
 // windows.h after the generated header can silently replace a call.
 const TXT_C_RESERVED = 102;
-fn check_export_name(t:i64)->i64 {
-    let first:i64 = pos(t);
-    let end:i64 = token_end(t);
-    if peek(first) == 95 || (end-first >= 6 && ascii_key(first,first+6) == KEY_gyeol_) { return fail_at(351,t); }
-    var i:i64 = first;
-    while i < end {
-        let c:i64 = peek(i);
-        if c > 127 || (c == 95 && peek(i+1) == 95) { return fail_at(351,t); }
+fn check_export_name(id:i64)->i64 {
+    let t:i64 = get(signature(id));
+    let name:ExportName = export_name(id);
+    if name.length <= 0 || export_byte(name,0) == 95 { return fail_at(351,t); }
+    var key:i64 = 0;
+    var i:i64 = 0;
+    while i < name.length {
+        let c:i64 = export_byte(name,i);
+        if c <= 0 || c > 127 || (c == 95 && i+1 < name.length && export_byte(name,i+1) == 95) {
+            return fail_at(351,t);
+        }
+        if i < 6 { key = (key << 8) | c; }
         i = i+1;
     }
+    if key == KEY_gyeol_ { return fail_at(351,t); }
     var p:i64 = image_start(TXT_C_RESERVED);
     if p < 0 { return fail_at(351,t); }
     var hint:i64 = 351;
-    i = first;
+    i = 0;
     while true {
         let ch:i64 = pattern(K_MESSAGE_TABLE,p);
         if ch < 0 { return fail_at(351,t); }
@@ -394,11 +399,11 @@ fn check_export_name(t:i64)->i64 {
             hint = 626;
         }
         if ch <= 32 || ch == 58 {
-            if i == end { return syntax_help(351,t,hint); }
+            if i == name.length { return syntax_help(351,t,hint); }
             if ch == 0 { return 0; }
-            i = first;
+            i = 0;
         } else {
-            if i >= first && i < end && peek(i) == ch { i = i+1; }
+            if i >= 0 && i < name.length && export_byte(name,i) == ch { i = i+1; }
             else { i = -1; }
         }
         p = p+1;

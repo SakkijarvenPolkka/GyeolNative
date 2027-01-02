@@ -1,0 +1,276 @@
+// Positive witnesses for nmh:data. Work on the pre-compaction data
+// graph. A control decision selects an arm, but is never itself a data
+// operand. The arithmetic checker still has to prove the entire domain.
+//
+// The first four columns also serve the existing structural walk. A
+// selector stores the original comparison, before it becomes a mask.
+const SW_TEST = 4;
+const SW_LEFT = 5;
+const SW_RIGHT = 6;
+const SW_ORDER = 7;
+const SW_VALUE = 8;
+const SW_ACTIVE = 9;
+const SW_WIDTH = 10;
+const SW_DONE = -1;
+const SW_NO_WITNESS = 699;
+const SW_UNSUPPORTED = 700;
+const SW_EXHAUSTED = 701;
+
+fn sw_link(id:i64,index:i64)->i64 {
+    let p:i64 = sc_origin(id);
+    if get(p) != 0 {
+        if index < 2 { return get(p+index); }
+        if index == 2 { return get(p+SW_LEFT); }
+        return get(p+SW_RIGHT);
+    }
+    if index == 0 { return ir_node(id).left; }
+    return ir_node(id).right;
+}
+
+// Expansion can leave forward references. Walk the live graph without
+// host recursion. A pending edge to a node on the stack is a cycle.
+fn sw_schedule(root:i64,n:i64)->i64 {
+    var i:i64 = 0;
+    while i <= n {
+        let p:i64 = sc_origin(i);
+        _ = put(p+2,0);
+        _ = put(p+SW_ACTIVE,0);
+        i = i+1;
+    }
+    _ = put(sc_origin(0)+SW_VALUE,0);
+    var depth:i64 = 1;
+    var count:i64 = 0;
+    _ = put(sc_origin(depth)+3,root);
+    while depth > 0 {
+        let id:i64 = get(sc_origin(depth)+3);
+        let p:i64 = sc_origin(id);
+        let next:i64 = get(p+2);
+        var size:i64 = 2;
+        if get(p) > 0 { size = 4; }
+        if next == size {
+            _ = put(p+2,SW_DONE);
+            count = count+1;
+            _ = put(sc_origin(count)+SW_ORDER,id);
+            depth = depth-1;
+        } else {
+            _ = put(p+2,next+1);
+            let child:i64 = sw_link(id,next);
+            if child < 0 || child > n { return 0; }
+            if child > 0 && get(sc_origin(child)+2) != SW_DONE {
+                if get(sc_origin(child)+2) != 0 || depth >= n { return 0; }
+                depth = depth+1;
+                _ = put(sc_origin(depth)+3,child);
+            }
+        }
+    }
+    return count;
+}
+
+fn sw_value(id:i64)->i64 { return get(sc_origin(id)+SW_VALUE); }
+fn sw_evaluate(count:i64)->bool {
+    var i:i64 = 1;
+    while i <= count {
+        let id:i64 = get(sc_origin(i)+SW_ORDER);
+        let p:i64 = sc_origin(id);
+        if get(p) > 0 {
+            let a:i64 = sw_value(get(p+SW_LEFT));
+            let b:i64 = sw_value(get(p+SW_RIGHT));
+            let test:i64 = ir_evaluate(get(p+SW_TEST),a,b);
+            _ = put(p+3,1-test);
+            _ = put(p+SW_VALUE,sw_value(get(p+1-test)));
+        } else {
+            let q:IRInst = ir_node(id);
+            if q.op == IR_CONST { _ = put(p+SW_VALUE,q.data); }
+            else if q.op == IR_UNKNOWN {
+                if q.left <= 0 { return false; }
+                _ = put(p+SW_VALUE,sw_value(q.left));
+            } else if q.op != IR_ARG {
+                if !sc_operator(q.op) { return false; }
+                let x:i64 = sw_value(q.left);
+                let y:i64 = sw_value(q.right);
+                if lane_shift(q.op) && (y < 0 || y >= 64) { return false; }
+                _ = put(p+SW_VALUE,ir_evaluate(q.op,x,y));
+            }
+        }
+        i = i+1;
+    }
+    return true;
+}
+
+// A binary trie interns exact sequences of active decisions. No hash
+// equality stands in for route equality. Given a root and a prefix,
+// reverse postorder determines the next live selector uniquely.
+fn sw_route(index:i64)->i64 {
+    return paged_row(Region(0,0,4),index,K_PAGE_SC_ROUTES);
+}
+fn sw_clear(index:i64)->i64 {
+    let p:i64 = sw_route(index);
+    if p < 0 { return p; }
+    _ = put(p,0);
+    _ = put(p+1,0);
+    return put(p+2,0);
+}
+fn sw_probe(root:i64,count:i64,epoch:i64)->i64 {
+    if !sw_evaluate(count) { return SW_UNSUPPORTED; }
+    _ = put(sc_origin(root)+SW_ACTIVE,epoch);
+    var cursor:i64 = 1;
+    var i:i64 = count;
+    while i > 0 {
+        let id:i64 = get(sc_origin(i)+SW_ORDER);
+        let p:i64 = sc_origin(id);
+        if get(p+SW_ACTIVE) == epoch {
+            if get(p) > 0 {
+                let edge:i64 = get(p+3);
+                let slot:i64 = sw_route(cursor)+edge;
+                if get(slot) == 0 {
+                    let fresh:i64 = get(sw_route(0))+1;
+                    if sw_clear(fresh) < 0 { return SW_EXHAUSTED; }
+                    _ = put(sw_route(0),fresh);
+                    _ = put(slot,fresh);
+                }
+                cursor = get(slot);
+                _ = put(sc_origin(get(p+edge))+SW_ACTIVE,epoch);
+            } else {
+                let q:IRInst = ir_node(id);
+                if q.left > 0 { _ = put(sc_origin(q.left)+SW_ACTIVE,epoch); }
+                if q.right > 0 { _ = put(sc_origin(q.right)+SW_ACTIVE,epoch); }
+            }
+        }
+        i = i-1;
+    }
+    let cell:i64 = sw_route(cursor);
+    let answer:i64 = sw_value(root);
+    if get(cell+2) == 0 {
+        _ = put(cell+2,1);
+        _ = put(cell+3,answer);
+    } else if get(cell+3) != answer { return 1; }
+    return 0;
+}
+
+fn sw_reset(row:i64,n:i64)->i64 {
+    var i:i64 = 0;
+    while i < n {
+        _ = put(sc_origin(i+1)+SW_VALUE,sc_bound_at(row,i,0));
+        i = i+1;
+    }
+    return i;
+}
+fn sw_advance(row:i64,n:i64)->bool {
+    var i:i64 = 0;
+    while i < n {
+        let p:i64 = sc_origin(i+1)+SW_VALUE;
+        if get(p) < sc_bound_at(row,i,1) {
+            _ = put(p,get(p)+1);
+            return true;
+        }
+        _ = put(p,sc_bound_at(row,i,0));
+        i = i+1;
+    }
+    return false;
+}
+
+// Use only varying coordinates in the scheduled expression, including
+// comparison operands. Count corners by division before doubling. No
+// dimension is used as a shift count or as a bound on an allocation.
+fn sw_varying(row:i64,index:i64)->bool {
+    return get(sc_origin(index+1)+2) == SW_DONE && sc_bound_at(row,index,0) < sc_bound_at(row,index,1);
+}
+fn sw_corner_count(row:i64,arity:i64,remaining:i64)->i64 {
+    // One point and one neighbor for each strict interior.
+    var cost:i64 = 1;
+    var corners:i64 = 1;
+    var i:i64 = 0;
+    while i < arity {
+        if sw_varying(row,i) {
+            if sc_bound_at(row,i,0)+1 < sc_bound_at(row,i,1) { cost = cost+1; }
+            if corners > remaining/cost/2 { return 0; }
+            corners = corners*2;
+        }
+        i = i+1;
+    }
+    if corners <= 1 { return 0; }
+    return corners;
+}
+fn sw_corner(row:i64,arity:i64,index:i64)->i64 {
+    var digits:i64 = index;
+    var i:i64 = 0;
+    while i < arity {
+        var upper:i64 = 0;
+        if sw_varying(row,i) {
+            upper = digits & 1;
+            digits = digits >>> 1;
+        }
+        _ = put(sc_origin(i+1)+SW_VALUE,sc_bound_at(row,i,upper));
+        i = i+1;
+    }
+    return i;
+}
+fn sw_attempt(row:i64,root:i64,count:i64,epoch:i64)->i64 {
+    let status:i64 = sw_probe(root,count,epoch);
+    if status == 1 { return root; }
+    if status != 0 { return syntax_detail(350,get(row+SP_BITS),status); }
+    return 0;
+}
+
+// Two distinct results under one decision sequence are sufficient.
+// Small boxes retain their enumeration order. A large box first uses
+// the chain of corners. When the remaining allowance fits a complete
+// boundary sweep, also try mixed corners and their adjacent interior
+// points. The ordinary sweep uses the unspent part of the same limit.
+fn sc_witness(row:i64,root:i64)->i64 {
+    let site:i64 = get(row+SP_BITS);
+    let arity:i64 = sc_axis_count();
+    let count:i64 = sw_schedule(root,get(C_IR_COUNT));
+    if count <= 0 { return syntax_detail(350,site,SW_UNSUPPORTED); }
+    if sw_clear(1) < 0 { return syntax_detail(350,site,SW_EXHAUSTED); }
+    _ = put(sw_route(0),1);
+    let width:i64 = count+arity;
+    let limit:i64 = sv_allowance(get(row+SP_MAX_BITS),width)/(width+count);
+    if limit < 1 { return syntax_detail(350,site,SW_EXHAUSTED); }
+    _ = sw_reset(row,arity);
+    var epoch:i64 = 0;
+    if get(row+SP_ELEMENT) > limit {
+        var edge:i64 = 0;
+        while edge <= arity && epoch < limit {
+            if edge > 0 { _ = put(sc_origin(edge)+SW_VALUE,sc_bound_at(row,edge-1,1)); }
+            epoch = epoch+1;
+            let chain:i64 = sw_attempt(row,root,count,epoch);
+            if chain != 0 { return chain; }
+            edge = edge+1;
+        }
+        let corners:i64 = sw_corner_count(row,arity,limit-epoch);
+        var corner:i64 = 0;
+        while corner < corners {
+            _ = sw_corner(row,arity,corner);
+            epoch = epoch+1;
+            let outer:i64 = sw_attempt(row,root,count,epoch);
+            if outer != 0 { return outer; }
+            var i:i64 = 0;
+            while i < arity {
+                let low:i64 = sc_bound_at(row,i,0);
+                let high:i64 = sc_bound_at(row,i,1);
+                if sw_varying(row,i) && low+1 < high {
+                    let slot:i64 = sc_origin(i+1)+SW_VALUE;
+                    let original:i64 = get(slot);
+                    if original == low { _ = put(slot,low+1); }
+                    else { _ = put(slot,high-1); }
+                    epoch = epoch+1;
+                    let inner:i64 = sw_attempt(row,root,count,epoch);
+                    _ = put(slot,original);
+                    if inner != 0 { return inner; }
+                }
+                i = i+1;
+            }
+            corner = corner+1;
+        }
+        _ = sw_reset(row,arity);
+        if !sw_advance(row,arity) { return syntax_detail(350,site,SW_NO_WITNESS); }
+    }
+    while epoch < limit {
+        epoch = epoch+1;
+        let status:i64 = sw_attempt(row,root,count,epoch);
+        if status != 0 { return status; }
+        if !sw_advance(row,arity) { return syntax_detail(350,site,SW_NO_WITNESS); }
+    }
+    return syntax_detail(350,site,SW_EXHAUSTED);
+}

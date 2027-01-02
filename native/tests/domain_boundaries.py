@@ -21,7 +21,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from distinct_assertions import change
 from layout_error_context import unique
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_command, dev_success
 
 
 @dataclass(frozen=True)
@@ -183,7 +183,7 @@ def run(compiler, folder, tests):
     totals = dict(passed=0, refusals=0, images=0, executions=0)
 
     def call(test, target, *args):
-        result = invoke([compiler, *args, '--target', target], folder, None)
+        result = invoke(dev_command(compiler, *args, '--target', target), folder, None)
         reply = json.loads(result.stdout, object_pairs_hook=unique)
         assert result.returncode == int('error' in test.expect), (test.name, target, args, reply)
         assert all((folder/n).read_bytes() == raw for n, raw in files(test).items()), test.name
@@ -202,7 +202,7 @@ def run(compiler, folder, tests):
                 hints = call(test, target, 'check-many', *INPUTS, '--json', '--fix-suggestions')
                 assert hints['complete'] is False and hints['diagnostics'][0] == reply, hints
             else:
-                assert reply == {'ok': True}, (test.name, reply)
+                assert reply == dev_success(), (test.name, reply)
             built = call(test, target, 'build-many', '-o', out, *INPUTS)
             assert built == reply, (test.name, target, reply, built)
             if error:

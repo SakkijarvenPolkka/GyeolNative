@@ -90,7 +90,7 @@ def main():
         for name,path in [('program','examples/bmp.gy'),('gir','examples/ir-sum.gir')]:
             for target,ext in [('windows-x64','.exe'),('linux-x64','-linux-x64')]:
                 out=work/(name+ext)
-                invoke([cc,'build',root/path,'-o',out,'--target',target],work)
+                invoke([cc,'dev','build',root/path,'-o',out,'--target',target],work)
                 images[out.name]=out.read_bytes()
     deps={}
     base={'kernel32.dll','shell32.dll'}

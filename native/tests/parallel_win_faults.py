@@ -210,18 +210,15 @@ label test-expect
 """)
     if name == 'partial':
         source = substitute(source, 'wide job-option ', 'bytes test-rendezvous P\nwide job-option ')
-        write = '  mov r8 rdi\n  call win:write-all\n  test rax\n  je publish-stop\n'
-        short = write.replace('  call win:write-all', '  shr r8 1\n  call win:write-all')
-        return substitute(source, write, '  getrip rax job-request\n  cmpi rax 1\n  je test-full\n'
-                          + short + """  imm rcx 2
+        from parallel_faults import interrupt_publication
+        return interrupt_publication(source, 'publish-stop', """  imm rcx 2
   addr rdx test-rendezvous
   imm r8 1
   call win:write
   imm rcx 30000
   invoke iat:Sleep
   jmp publish-stop
-label test-full
-""" + write)
+""")
     raise ValueError(name)
 
 

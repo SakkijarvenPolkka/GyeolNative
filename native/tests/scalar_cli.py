@@ -21,7 +21,7 @@ def selector(work, verify, recheck, raw):
 
     def call(mode, *args, status=0, reason=None, tool=None):
         flag, default = tools[mode]
-        data = raw(*cli, mode, *args, flag, tool or default, code=status)
+        data = raw(*cli, mode, *(['--dev'] if mode == 'source' else []), *args, flag, tool or default, code=status)
         result = json.loads(data)
         assert result['ok'] is (status == 0) and result['scope'] == scopes[mode], result
         assert result.get('reason') == reason, result
@@ -60,7 +60,7 @@ def selector(work, verify, recheck, raw):
     (work/'error.gy').write_text(unit.replace('return d;', 'return d-1;'), encoding='ascii')
     first = call('source', 'error.gy', status=1, reason='spec_mismatch')['diagnostic']['contractFailure']
     assert (first['inputs'], first['expected'], first['actual']) == (values, big, big - 1)
-    raw(*manifest, 'emit', 'edge.gy', '--compiler', cc, '--target', 'linux-x64', '-o', 'bundle')
+    raw(*manifest, 'emit', '--dev', 'edge.gy', '--compiler', cc, '--target', 'linux-x64', '-o', 'bundle')
     proof, obj, companion = ['bundle/'+name for name in ('proof.json', 'object.bin', 'manifest.json')]
     pair = [proof, '--object', obj]
     triple = [*pair, '--manifest', companion]
@@ -138,7 +138,7 @@ def check(work):
     verify = work / ('gyeol-verify' + suffix)
     recheck = work / ('gyeol-recheck' + suffix)
     for program, src in [(verify, 'verify_scalar.gy'), (recheck, 'recheck_scalar.gy')]:
-        reply(cc, 'build', root/src, '-o', program)
+        reply(cc, 'dev', 'build', root/src, '-o', program)
     proof = capabilities(verify)
     rows = capabilities(recheck)
     assert proof['tool'] == spec['proofTool'] == 'gyeol-verify' and proof['scope'] == 'scalar-arithmetic'
@@ -166,8 +166,8 @@ def check(work):
     reports = {}
     for target in ['linux-x64', 'windows-x64', 'bare-x64']:
         name = target + '.json'
-        reply(cc, 'check', '--export', src, '--json', '--target', target)
-        reply(cc, 'proof', src, '-o', name, '--target', target)
+        reply(cc, 'dev', 'check', '--export', src, '--json', '--target', target)
+        reply(cc, 'dev', 'proof', src, '-o', name, '--target', target)
         report = json.loads((work/name).read_bytes())
         item, = report['exports']
         assert len(item['inputRanges']) == 4 and item['spec']['cases'] == 65536
@@ -180,7 +180,7 @@ def check(work):
             refusal('unsupported_version', recheck, name, 'unused.jsonl')
         else:
             obj = target + '.bin'
-            reply(cc, 'object', src, '-o', obj, '--target', target)
+            reply(cc, 'dev', 'object', src, '-o', obj, '--target', target)
             verdict = reply(verify, name, '--object', obj)
             assert verdict['objectCompared'] and not verdict['manifestCompared']
             assert verdict['exports'] == [dict(symbol='pixelOffset', arithmetic='exhaustive', cases=65536)]
@@ -199,11 +199,11 @@ def check(work):
     unit = src.read_text(encoding='ascii')
     expanded = unit.replace('32 47', '32 48')
     (work/'expanded.gy').write_text(expanded, encoding='ascii')
-    reply(cc, 'check', 'expanded.gy', '--json', '--target', 'bare-x64')
+    reply(cc, 'dev', 'check', 'expanded.gy', '--json', '--target', 'bare-x64')
     for bad, reason in [(expanded.replace('result:', 'work:1 proof:exhaustive result:'), 'spec_budget'),
                         (unit.replace('column * pixelBytes;', 'column * pixelBytes + 1;'), 'spec_mismatch')]:
         (work/'bad.gy').write_bytes(bad.encode('ascii'))
-        doc = reply(cc, 'proof', 'bad.gy', '-o', 'bad.json', '--target', 'bare-x64', code=1)
+        doc = reply(cc, 'dev', 'proof', 'bad.gy', '-o', 'bad.json', '--target', 'bare-x64', code=1)
         assert doc['code'] == 'S324' and not (work/'bad.json').exists()
         error = doc['contractFailure']
         assert error['reason'] == reason, error
@@ -218,7 +218,7 @@ def check(work):
         prefix = f'// 결\r\n@spec {{ {bounds} result:add('.encode()
         case = prefix + f'x{axis}&x0,1)}}\nfn f(a:i64,b:i64,c:i64,d:i64)->i64{{return a;}}'.encode()
         (work/'missing.gy').write_bytes(case)
-        doc = reply(cc, 'check', 'missing.gy', '--json', code=1)
+        doc = reply(cc, 'dev', 'check', 'missing.gy', '--json', code=1)
         assert doc['code'] == 'S357' and doc['span'] == dict(start=len(prefix), end=len(prefix)+2), doc
         assert 'range' in doc['hint']
 
@@ -241,7 +241,7 @@ fn main()->unit {
 """
     (work/'sweep.gy').write_bytes(source.encode('ascii'))
     exe = work/('sweep'+suffix)
-    reply(cc, 'build', 'sweep.gy', '-o', exe)
+    reply(cc, 'dev', 'build', 'sweep.gy', '-o', exe)
     expected = b''.join(pack('<H', (y*pitch+x)*size)
                         for size in range(1, 5) for pitch in range(32, 48)
                         for y in range(32) for x in range(32))

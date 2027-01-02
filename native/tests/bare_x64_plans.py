@@ -104,10 +104,11 @@ def verify(compiler, work, emulate):
         src.write_bytes(('// 결\n'+body+'\n').encode())
         for jobs, state in ((2, 'written'), (3, 'hit')):
             out = work/f'{label}-{jobs}.bin'
-            cmd = [compiler, 'build', '--jobs', str(jobs), src, '-o', out,
+            cmd = [compiler, 'dev', 'build', '--jobs', str(jobs), src, '-o', out,
                    '--target', TARGET, '--incremental', cache]
             result = json.loads(invoke(cmd, work).stdout)
             assert result['ok'] and result['incremental']['cache'] == state, (label, result)
+            assert result['certified'] is False and result['mode'] == 'development'
             assert out.read_bytes() == ordinary, label
         rows[label] = sha256(ordinary).hexdigest()
         if emulate:
@@ -121,7 +122,7 @@ def verify(compiler, work, emulate):
     compile_for(compiler, work, 'float', TARGET, [text], 'S362')
     src.write_text(text, encoding='utf8')
     dest = work/'invalid.bin'
-    rejected = invoke([compiler, 'build', '--jobs', '2', src, '-o', dest,
+    rejected = invoke([compiler, 'dev', 'build', '--jobs', '2', src, '-o', dest,
                        '--target', TARGET, '--incremental', cache], work, 1)
     assert json.loads(rejected.stdout)['code'] == 'S362' and not dest.exists()
     assert cache.read_bytes() == prior

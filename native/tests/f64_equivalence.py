@@ -213,18 +213,18 @@ def main():
         work = Path(tmp)
         src, exe = work/'probe.gy', work/('probe'+suffix)
         src.write_bytes((HELPERS + ENTRY).encode('ascii'))
-        check = json.loads(invoke([compiler, 'check', src, '--json'], work).stdout)
+        check = json.loads(invoke([compiler, 'dev', 'check', src, '--json'], work).stdout)
         if not check.get('ok'):
             raise AssertionError(check)
-        invoke([compiler, 'build', src, '-o', exe], work)
+        invoke([compiler, 'dev', 'build', src, '-o', exe], work)
         helpers, entry = work/'helpers.gy', work/'entry.gy'
         helpers.write_bytes(HELPERS.encode('ascii'))
         entry.write_bytes(ENTRY.encode('ascii'))
         merged = work/('merged'+suffix)
-        invoke([compiler, 'build-many', '-o', merged, helpers, entry], work)
+        invoke([compiler, 'dev', 'build-many', '-o', merged, helpers, entry], work)
         commands = {'build': [exe], 'build-many': [merged]}
         if win:  # Only the Windows host provides the run command.
-            commands['run'] = [compiler, 'run', src]
+            commands['run'] = [compiler, 'dev', 'run', src]
         # Validate independently so different arithmetic NaN payloads are legal.
         results = None
         for name, command in commands.items():

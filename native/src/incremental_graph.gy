@@ -75,6 +75,16 @@ fn ic_same_boundary(at:i64,cell:i64,old:i64,now:i64)->bool {
     return prior >= 0 && current >= 0 && prior-old == current-now && ic_get(at+8) == get(cell+1);
 }
 
+// The generated adapter has no source body. Attribute the name to it
+// and the brace-delimited body to its leaf, counting each input byte once.
+fn ic_source_function(id:i64)->FunctionInfo {
+    let info:FunctionInfo = function_info(id);
+    if id == 0 && sc_entry_id() > 0 {
+        return FunctionInfo(info.name,info.arity,info.result,info.name,info.name);
+    }
+    return info;
+}
+
 // Compare every gap between function bodies as bytes. This is a conservative
 // module dependency on all signatures, attributes, constants, layouts and
 // imports. Even a change to an unreferenced declaration invalidates the set.
@@ -83,7 +93,7 @@ fn ic_declarations(count:i64)->bool {
     let prefix:i64 = get(C_IC_PREFIX);
     let old_bytes:i64 = ic_get(88);
     let new_bytes:i64 = get(C_IC_INPUT_BYTES);
-    let main_at:i64 = pos(get(signature(0)+3));
+    let main_at:i64 = pos(ic_source_function(0).body);
     var entry:bool = true;
     var next:i64 = 1;
     var old:i64 = 0;
@@ -95,7 +105,7 @@ fn ic_declarations(count:i64)->bool {
         if entry && (next >= count || main_at < pos(get(signature(next)+3))) { entry = false; }
         else { id = next; next = next+1; }
         let row:i64 = ic_row(id);
-        let info:FunctionInfo = function_info(id);
+        let info:FunctionInfo = ic_source_function(id);
         let start:i64 = pos(info.body);
         let end:i64 = token_end(info.finish);
         let first:i64 = ic_get(row+IC_BODY);
@@ -558,7 +568,7 @@ fn ic_replay(id:i64)->i64 {
 // of user code is needed. Every artifact still goes through ordinary link.
 fn ic_save_row(id:i64,row:i64)->i64 {
     let base:i64 = signature(id);
-    let info:FunctionInfo = function_info(id);
+    let info:FunctionInfo = ic_source_function(id);
     _ = ic_set(row+IC_BODY,pos(info.body));
     _ = ic_set(row+IC_LIMIT_POS,token_end(info.finish));
     _ = ic_set(row+IC_FILE,ic_file(info.name));

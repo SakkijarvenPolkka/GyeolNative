@@ -32,7 +32,7 @@ def snapshot(folder):
 def refused(output, reason, *flags, verb='build', inputs=('main.gy',), native=None, expected_stage=None):
     global checks
     before = snapshot(work)
-    args = [compiler, verb, *inputs, '-o', output, '--target', host, *flags]
+    args = [compiler, 'dev', verb, *inputs, '-o', output, '--target', host, *flags]
     p = invoke(args, work, 1)
     info = json.loads(p.stdout)
     assert not p.stderr and info['ok'] is False and info['code'] == 'S503', (args, p)
@@ -69,12 +69,12 @@ with TemporaryDirectory(prefix='refuse-', dir=root/'build') as tmp:
     ro = work/'readonly.exe'
     ro.write_bytes(b'read-only')
     os.link(work/'main.gy', work/'same.exe')
-    invoke([compiler, 'build', 'main.gy', '-o', 'first.exe', '--target', host,
+    invoke([compiler, 'dev', 'build', 'main.gy', '-o', 'first.exe', '--target', host,
             '--incremental', 'build.gic'], work)
     os.link(work/'build.gic', work/'cache-alias.exe')
     # The default occupied-name response is a stable CLI protocol.
     before = snapshot(work)
-    occupied = invoke([compiler, 'build', 'main.gy', '-o', old.name, '--target', host], work, 1)
+    occupied = invoke([compiler, 'dev', 'build', 'main.gy', '-o', old.name, '--target', host], work, 1)
     newline = b'\r\n' if windows else b'\n'
     assert not occupied.stderr and occupied.stdout == b'{"ok":false,"code":"S503"}' + newline
     assert before == snapshot(work)
@@ -99,7 +99,7 @@ with TemporaryDirectory(prefix='refuse-', dir=root/'build') as tmp:
                     native=(3, 267) if windows else (20,))
             refused('missing/a/b/c/app.exe', 'parent_not_found', switch,
                     native=(3,) if windows else (2,))
-            invoke([compiler, 'build', 'main.gy', '-o', old.name, switch, '--target', host,
+            invoke([compiler, 'dev', 'build', 'main.gy', '-o', old.name, switch, '--target', host,
                     '--incremental', 'build.gic'], work)
             assert old.read_bytes() == (work/'first.exe').read_bytes()
             assert invoke([old], work).stdout.strip() == b'42'

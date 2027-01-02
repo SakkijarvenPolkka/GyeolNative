@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys,json
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,host,suffix,invoke
+from variants import root,cc,host,suffix,invoke,dev_success
 count=0
 def run(*args,code=0):
     global count
@@ -16,11 +16,11 @@ def make(*units,err=None):
         path.write_bytes(body.encode())
         paths.append(path)
     exe=work/(str(count)+suffix)
-    info=json.loads(run(cc,'build-many','-o',exe,*paths,code=int(bool(err))).stdout)
+    info=json.loads(run(cc,'dev','build-many','-o',exe,*paths,code=int(bool(err))).stdout)
     if err:
         assert info.get('code')==err and not exe.exists(),(err,info,units)
         return info
-    assert info=={'ok':True}
+    assert info==dev_success()
     return exe
 def out(exe,*args,expected):
     actual=run(exe,*map(str,args)).stdout.decode().splitlines()

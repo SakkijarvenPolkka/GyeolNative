@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import json, sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, root, host, invoke, prologue, epilogue
+from variants import cc, root, host, invoke, prologue, epilogue, dev_command
 from exports import validate_elf
 from coff import validate_coff
 
@@ -14,7 +14,7 @@ def check_targets(work):
 
     def cli(*args, error=None):
         nonlocal passed
-        p = invoke([cc, *args], work, 1 if error else 0)
+        p = invoke(dev_command(cc, *args), work, 1 if error else 0)
         data = json.loads(p.stdout)
         if error:
             assert not data['ok'] and data['code'] == error and 'functions' not in data, data

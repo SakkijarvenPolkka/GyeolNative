@@ -5,7 +5,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_success
 
 checks = 0
 serial = 0
@@ -26,14 +26,14 @@ def build(source, error=None, target=None):
     opts = ['--target', target] if target else []
     dst = work/(str(serial) + ('.bin' if target else suffix))
     for args in (['check', path, '--json'], ['build', path, '-o', dst]):
-        row = json.loads(invoke([cc, *args, *opts], work, int(bool(error))).stdout)
+        row = json.loads(invoke([cc, 'dev', *args, *opts], work, int(bool(error))).stdout)
         if error:
             code, token = error
             span = row['span']
             got = path.read_bytes()[span['start']:span['end']]
             check(row['code'] == code and got == token.encode() and not dst.exists(), (row, got))
         else:
-            check(row == {'ok': True}, row)
+            check(row == dev_success(), row)
     return row if error else dst
 
 

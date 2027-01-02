@@ -84,7 +84,7 @@ class Capacity(Suite):
         for verb in ('proof', 'object', 'header', 'build'):
             suffix = '.exe' if host == 'windows-x64' and verb == 'build' else ''
             out = self.work/('absent.'+verb+suffix)
-            result = self.cmd([cc, verb, unit, '-o', out], 1)
+            result = self.cmd([cc, 'dev', verb, unit, '-o', out], 1)
             assert result['code'] == 'S359' and not out.exists(), result
             self.counts['refused'] += 1
 

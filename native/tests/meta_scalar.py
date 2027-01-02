@@ -83,7 +83,7 @@ class Gate:
         self.verify = work / ('gyeol-verify' + suffix)
         self.recheck = work / ('gyeol-recheck' + suffix)
         for checker, source in [(self.verify, 'verify_scalar.gy'), (self.recheck, 'recheck_scalar.gy')]:
-            self.call(compiler, 'build', root/source, '-o', checker)
+            self.call(compiler, 'dev', 'build', root/source, '-o', checker)
         self.proof_caps = exact(invoke([self.verify, 'capabilities', '--json'], work).stdout)
         self.io_caps = exact(invoke([self.recheck, 'capabilities', '--json'], work).stdout)
         assert self.io_caps['statementVersion'] == 1 and self.io_caps['maxInputs'] == 'statement'
@@ -108,7 +108,7 @@ class Gate:
         (self.work/'invalid.gy').write_text(src, encoding='ascii')
         path = self.work/'invalid.json'
         assert not path.exists()
-        error = self.call(self.cc, 'proof', 'invalid.gy', '--target', target, '-o', path, status=1)
+        error = self.call(self.cc, 'dev', 'proof', 'invalid.gy', '--target', target, '-o', path, status=1)
         assert not path.exists() and error['code'] == code, (target, src, error)
         for key, value in details.items():
             assert error['contractFailure'][key] == value, (target, src, error)
@@ -123,7 +123,7 @@ class Gate:
         stem = 'poly' if poly else 'full'
         (self.work/(stem+'.gy')).write_text(source+driver(bounds), encoding='ascii')
         exe = self.work / (stem + suffix)
-        self.call(self.cc, 'build', stem+'.gy', '-o', exe)
+        self.call(self.cc, 'dev', 'build', stem+'.gy', '-o', exe)
         image = exe.read_bytes()
         assert code in image
         info = self.call(self.cc, 'inspect', stem+'.gy', '--symbols', '--json', '--target', host)
@@ -216,11 +216,11 @@ class Gate:
         stem = target + ('-poly-' if grid else '-full-') + str(self.counts['accepted'])
         filename = stem + '.gy'
         (self.work/filename).write_text(source, encoding='ascii')
-        self.call(self.cc, 'check', '--export', filename, '--json', '--target', target)
+        self.call(self.cc, 'dev', 'check', '--export', filename, '--json', '--target', target)
 
         def emit(mode):
             out = stem + '.' + mode
-            self.call(self.cc, mode, filename, '--target', target, '-o', out)
+            self.call(self.cc, 'dev', mode, filename, '--target', target, '-o', out)
             return out
 
         file = emit('proof')

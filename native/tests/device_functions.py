@@ -59,7 +59,7 @@ def verify(compiler, work, target, reference, emulate):
         assert len(body) == size, (label, len(body))
         row = dict(bytes=size, image=sha256(raw).hexdigest(), text=sha256(body).hexdigest())
         if reference and size <= SMALL:
-            prior, _ = invoke_target(reference, work, target, label+'-ref', source)
+            prior, _ = invoke_target(reference, work, target, label+'-ref', source, historical=True)
             assert code(target, prior) == body and prior == raw, label
             row['referenceImage'] = sha256(prior).hexdigest()
         if emulate:

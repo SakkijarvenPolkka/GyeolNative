@@ -65,10 +65,10 @@ def generate(work, target):
     cases.extend('@spec {range0:0 31 result:x0}\nfn '+name+'(a:i64)->i64 {return a;}\n'
                  for name in names)
     src.write_bytes('\n'.join(cases).encode('ascii'))
-    invoke([cc, 'check', '--export', src, '--json', '--target', target], work)
+    invoke([cc, 'dev', 'check', '--export', src, '--json', '--target', target], work)
     ext = '.obj' if target == 'windows-x64' else '.o'
     for op, suffix in [('object', ext), ('header', '.h'), ('proof', '.json')]:
-        invoke([cc, op, src, '-o', src.with_suffix(suffix), '--target', target], work)
+        invoke([cc, 'dev', op, src, '-o', src.with_suffix(suffix), '--target', target], work)
     header = src.with_suffix('.h').read_text('ascii')
     obj = src.with_suffix(ext)
     data = obj.read_bytes()

@@ -81,7 +81,7 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     sample=w/'sample.gir'
     sample.write_bytes(b'gir1\nfn 0 i64\nbb 0 0\nimm i64 1 42\nret i64 1\nend\n')
     app=w/('answer'+suffix)
-    check(json.loads(run(second,'build',sample,'-o',app))=={'ok':True} and run(app)==b'42','changed host compiled program')
+    check(json.loads(run(second,'dev','build',sample,'-o',app))=={'ok': True, 'certified': False, 'mode': 'development'} and run(app)==b'42','changed host compiled program')
     own.write_bytes(original)
     remote.write_bytes(foreign.replace(version,version[:-3]+b'elf'))
     restored=w/('restored'+suffix)
@@ -119,7 +119,7 @@ with TemporaryDirectory(dir=root/'build',prefix='native-seed-') as tmp:
     build(cc,custom)
     sample=w/'hint.gy'
     sample.write_bytes(b'@spec { range0:2 1 result:x0} @machine_contract {target:x86_64 } fn f(x:i64)->i64{return x;}')
-    problem=json.loads(run(custom,'check',sample,'--json',code=1))
+    problem=json.loads(run(custom,'dev','check',sample,'--json',code=1))
     check(problem['code']=='S353' and new_hint.decode() in problem['hint'],problem)
     table.write_bytes(raw)
     for damaged in (raw.replace(b'frame entry ',b'badop entry ',1),

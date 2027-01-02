@@ -42,18 +42,40 @@ fn column_offset(id:i64,slot:i64)->i64 {
 struct ColumnScope {
     outer:i64, first:i64, start:i64, inner:i64, accumulator:i64
 }
+// The prefix was checked with loop_private_word. Resolve copies at
+// their use, since later bindings may reuse a dead local's home. The
+// cursor decreases across the entire chain, including initializers.
 fn column_definition(scope:ColumnScope,id:i64)->i64 {
-    if id <= 0 { return id; }
-    let q:IRInst = ir_node(id);
-    if q.op != IR_READ || q.data < scope.outer { return id; }
-    if q.ty != IR_I64 || q.data >= scope.inner || q.data == scope.accumulator { return -1; }
-    var i:i64 = scope.start;
-    while i > scope.first {
-        i = i-1;
-        let binding:IRInst = ir_node(i);
-        if binding.op == IR_BIND && binding.data == q.data { return binding.left; }
+    var value:i64 = id;
+    var before:i64 = scope.start;
+    while value > 0 {
+        let q:IRInst = ir_node(value);
+        if q.op != IR_READ || q.data < scope.outer { return value; }
+        if q.ty != IR_I64 || q.data >= scope.inner || q.data == scope.accumulator { return -1; }
+        if value < before { before = value; }
+        var rhs:i64 = 0;
+        while before > scope.first && rhs == 0 {
+            before = before-1;
+            let binding:IRInst = ir_node(before);
+            if binding.op == IR_BIND && binding.data == q.data {
+                if binding.ty != IR_I64 || binding.left < scope.first || binding.left >= before { return -1; }
+                rhs = binding.left;
+                if rhs == 0 { return -1; }
+            }
+        }
+        if rhs == 0 { return -1; }
+        value = rhs;
     }
-    return -1;
+    return value;
+}
+fn column_invariant(at:i64,id:i64,scope:ColumnScope)->bool {
+    return column_term(at,column_definition(scope,id),scope.outer);
+}
+// Keep the reduction count and row stride separate from the access
+// shape. These are node IDs. The emitter guards the values at runtime.
+fn column_dimensions(at:i64,scope:ColumnScope,count:i64,stride:i64)->bool {
+    return count > 0 && stride > 0 &&
+           column_invariant(at,count,scope) && column_invariant(at+2,stride,scope);
 }
 fn column_base(at:i64,index:i64,scope:ColumnScope)->bool {
     let outer:i64 = scope.outer;
@@ -63,7 +85,7 @@ fn column_base(at:i64,index:i64,scope:ColumnScope)->bool {
         let q:IRInst = ir_node(id);
         if q.ty == IR_I64 && (q.op == IR_ADD || q.op == IR_MUL || q.op == IR_SUB) {
             _ = put(at,q.op);
-            return column_term(at+1,q.left,outer) && column_term(at+3,q.right,outer);
+            return column_invariant(at+1,q.left,scope) && column_invariant(at+3,q.right,scope);
         }
     }
     _ = put(at,0);
@@ -86,7 +108,7 @@ fn column_owner(id:i64,outer:i64)->bool {
 
 // Match acc = acc + x[base+k] * y[j+k*step], with either product
 // order. The y step and both row bases are invariant in the nest.
-fn column_inputs(key:i64,product:IRInst,scope:ColumnScope,ty:i64)->bool {
+fn column_inputs(key:i64,product:IRInst,scope:ColumnScope,ty:i64,count:i64)->bool {
     let outer:i64 = scope.outer;
     let inner:i64 = scope.inner;
     let left:IRInst = ir_node(product.left);
@@ -105,7 +127,7 @@ fn column_inputs(key:i64,product:IRInst,scope:ColumnScope,ty:i64)->bool {
     }
     let x:IRInst = ir_node(unit);
     let y:IRInst = ir_node(walk);
-    if stride == 0 || !column_term(frozen(key+1)+2,stride,outer) ||
+    if !column_dimensions(frozen(key+1),scope,count,stride) ||
        !column_base(frozen(key+2),column_offset(x.right,inner),scope) { return false; }
     let at:i64 = frozen(key);
     _ = put(at+1,ir_node(x.left).data);
@@ -168,11 +190,11 @@ fn plan_columns(begin:i64,end:i64,key:i64,body:i64)->bool {
         }
         i = i+1;
     }
-    // Every remaining use must match a checked tree. A private row may
-    // only escape via column_base, where both operands must be invariant.
+    // Every remaining use must match a checked tree. Invariant bounds
+    // and bases are resolved at their reads before the plan is published.
     if child.left < first || child.right < first || !loop_tree(first,start,body,false) { return false; }
     let lo:IRInst = ir_node(child.left);
-    if lo.op != IR_CONST || lo.data != 0 || !column_term(frozen(key+1),child.right,outer) { return false; }
+    if lo.op != IR_CONST || lo.data != 0 { return false; }
     let middle:i64 = ir_info(start).block;
     let inside:i64 = ir_successor(middle,0);
     let after:i64 = ir_successor(middle,1);
@@ -195,7 +217,7 @@ fn plan_columns(begin:i64,end:i64,key:i64,body:i64)->bool {
     }
     let product:IRInst = ir_node(term);
     if product.op != IR_MUL || product.ty != ty ||
-       !column_inputs(key,product,scope,out.ty) ||
+       !column_inputs(key,product,scope,out.ty,child.right) ||
        !column_base(frozen(key+3),column_offset(out.right,outer),scope) { return false; }
     let plan:i64 = ir_lookup(ir_info(begin).site,PLAN_COLUMNS,true);
     if plan == 0 { return false; }

@@ -162,8 +162,8 @@ with TemporaryDirectory(prefix='spec-',dir=root/'build') as folder:
         src=work/'example.gy'
         src.write_bytes(item['source'].encode())
         exe=work/(str(i)+'.exe')
-        invoke(cc,'check',src,'--json')
-        invoke(cc,'build',src,'-o',exe)
+        invoke(cc,'dev','check',src,'--json')
+        invoke(cc,'dev','build',src,'-o',exe)
         result=invoke(exe,*item.get('args',[]),data=item.get('stdin','').encode())
         assert result.decode('utf8').replace('\r\n','\n').rstrip('\n')==item['output'],item
     checked=json.loads(invoke(sys.executable,'-I','-B','-S',root/'bootstrap/catalog.py','--check'))

@@ -10,11 +10,12 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from assemble import ARCHIVES, BILL, FULL, SEED, VERSION, digest, read, record, sha
-from check_packages import manifest, LABEL
-from export import FIXED, REPORTS
+from check_packages import manifest, LABEL, EDITIONS
+from export import FIXED, REPORTS, COMPAT
 from audit_run import audit as audit_suite
 from audit_workers import audit as audit_workers
-from audit_cli import read_trace, wire, nodes, decision_evidence
+from audit_cli import read_trace, pipeline, wire, nodes, decision_evidence
+import release_audit
 import field
 
 
@@ -30,7 +31,10 @@ def examples(folder, host, settings, stamp, tools):
     log = read(path)
     assert log['host'] == host and log['ok'] and log['installation'] == settings['installations'][host]
     count = len(log['tests'])
-    assert count == (150 if host == 'windows-x64' else 149)
+    assert count == (150 if host == 'windows-x64' else 149) + 8
+    archived = read(folder/'acceptance/archived.json')
+    assert archived['ok'] and archived['host']==host and archived['variants']==10
+    assert archived['receipts'].keys()==FULL.keys()
     reviewed = decision_evidence(path)
     base = read(folder/'acceptance/metered-bill-results.json')
     assert base == [[q,r,500+17*q-r] for q in range(51) for r in range(8)]
@@ -38,15 +42,19 @@ def examples(folder, host, settings, stamp, tools):
     assert parcels == [[w,d,z,v,1200+80*z+19*w+3*d-v] for w,d,z,v in
                        product((1,3,6), (0,8,9), range(-1,3), (0,3,5))]
     evidence = read(folder/'cert.json')
-    trace = read_trace(folder/'trace', host=='linux-x64')
+    trace = pipeline(folder/'pipeline', host=='linux-x64')
+    historical = read_trace(folder/'trace', host=='linux-x64')
+    assert historical['installed'][FULL[host]] == read(folder/'test/previous.json')[FULL[host]]
+    assert historical['images']==44 and trace['images']==24
     assert trace['installed'] == settings['installations'][host]['sha256']
     ref = read(folder/'test/issuers.json')[FULL[host]]
     diff = wire(read(folder/'wire/wire.json'), tools[FULL[host]], ref)
     declarations = nodes(read(folder/'nodes/coverage.json'))
-    assert evidence == json.loads(json.dumps(dict(commands=trace, functions=declarations,
+    assert evidence == json.loads(json.dumps(dict(commands=trace, historical=historical, functions=declarations,
                                                  differential=diff, decisions=reviewed)))
     return dict(acceptance=count, negativeDecisions=len(reviewed['negatives']), verified=trace['ordinary'],
-                denied=trace['denied'], images=trace['images'], omissions=declarations, wire=diff,
+                denied=trace['denied'], images=trace['images'], priorImages=historical['images'],
+                compilerCalls=trace['verdict']['compilerCalls'], omissions=declarations, wire=diff,
                 bill=len(base), parcel=len(parcels), guardedImagesIdentical=True,
                 medianNs=reviewed['medianNs'], coldNs=reviewed['cold'], warmNs=reviewed['warm'])
 
@@ -173,8 +181,11 @@ def diagnostics(folder, host, tools, issuers):
 def packages(folder, host, tools):
     reports = folder/'delivery'
     info = read(reports/'packages.json')
-    assert info['ok'] and info['version'] == VERSION and info['distribution'] == 683
-    assert info['toolDigests'] == tools and len(info['packages']) == 7
+    sources = {k:v for k,v in read(folder/'test/inputs.json').items() if k.startswith('native/')}
+    listing = ''.join(v+'  '+k+'\n' for k,v in sorted(sources.items())).encode('utf8')
+    assert info['ok'] and info['version']==VERSION and info['distribution']==len(sources)
+    assert info['sourceManifestSHA256']==sha(listing)
+    assert info['toolDigests']==tools and set(info['packages'])=={LABEL+x+'.zip' for x in EDITIONS}
     def pin(label):
         return info['packages'][LABEL+label+'.zip']['sha256']
     pairs = read(reports/'abi.json')
@@ -202,12 +213,21 @@ def packages(folder, host, tools):
     return info['packages']
 
 
-def integrity(folder, host, tools, previous):
+def integrity(folder, host, tools, previous, historical=False):
     from integrity import AUDITOR, LIN, WINHOST
-    report = read(folder/'integrity/report.json')
+    report = read(folder/('historic-integrity' if historical else 'integrity')/'report.json')
+    current = read(folder/'test/inputs.json')
     assert report['host'] == host and report['ok']
-    assert report['originalGate'] == AUDITOR == read(folder/'test/inputs.json')['native/tests/native_integrity.py']
-    assert report['role'] == digest(HERE/'broker_role.py')
+    assert report['originalGate'] == AUDITOR == read(folder/'compat/inputs.json')['native/tests/native_integrity.py']
+    if historical:
+        assert report['role'] == digest(HERE/'broker_role.py')
+    else:
+        assert report['role'] == current['native/tests/cert_broker_role.py']
+        deployed = read(folder/'integrity/direct.json')
+        assert deployed['brokerRejections'] == {LIN:11, WINHOST:15}
+        assert deployed['ok'] and deployed['standalone'] == report['actual']['standalone']
+        assert deployed['rejected'] == report['actual']['rejected']
+        assert deployed['workerRejections'] == report['actual']['workerRejections']
     assert report['originalHost'] == previous[FULL[host]] and report['candidateHost'] == tools[FULL[host]]
     assert 'unreviewed Linux syscall 89' in report['originalRefusals'][LIN]
     assert 'unexpected process reference call win:run' in report['originalRefusals'][WINHOST]
@@ -236,14 +256,15 @@ def integrity(folder, host, tools, previous):
 
 def boot(folder, host, tools, issuers):
     other = next(t for t in FULL if t != host)
-    one, two = [read(folder/(s+'.json')) for s in ('boot','matching')]
-    for repeat, row in enumerate([one,two]):
+    one, prior, two = [read(folder/(s+'.json')) for s in ('boot','prior','matching')]
+    for origin, row in [('rc2',one),('rc3',prior),('project/native/build',two)]:
+        repeat = origin=='project/native/build'
         assert row['host'] == host and row['ok'] and row['generations'] == 4
         assert row['matching'] == bool(repeat) and row['path'] == ''
         assert row['source'] == 'project/native'
-        assert row['issuers'] == ('project/native/build' if repeat else 'rc2')
+        assert row['issuers'] == origin
         assert row['peer'] == ('project/native/build' if repeat else None)
-        source = tools if repeat else issuers
+        source = tools if repeat else issuers if origin=='rc2' else read(folder/'test/previous.json')
         assert row['fullIssuer'] == source[FULL[host]] and row['seedIssuer'] == source[SEED[host]]
         assert len(row['uninstalledRefusals']) == 2
         for trial in row['uninstalledRefusals']:
@@ -252,8 +273,9 @@ def boot(folder, host, tools, issuers):
         assert p['full'] == p['optimized'] == tools[FULL[host]]
         assert p['seed'] == tools[SEED[host]] and p['history'] == tools['gyeol-history.exe']
         assert p['fullCross'] == tools[FULL[other]] and p['seedCross'] == tools[SEED[other]]
-    assert one['products'] == two['products']
-    return dict(generations=[one['generations'], two['generations']], calls=[one['calls'],two['calls']],
+    assert one['products'] == prior['products'] == two['products']
+    return dict(generations=[r['generations'] for r in (one,prior,two)],
+                calls=[r['calls'] for r in (one,prior,two)], issuers=['rc2','rc3','candidate'],
                 products=one['products'])
 
 
@@ -269,7 +291,9 @@ def provenance(folder, host, commit):
             assert digest(t/f) == digest(HERE/f)
     inputs = read(t/'inputs.json')
     original = read(HERE/'baseline.json')['publicTests']
-    assert len(original) == 336 and all(inputs[k] == v for k,v in original.items())
+    paired_inputs = read(folder/'compat/inputs.json')
+    assert len(original) == 336 and all(paired_inputs[k] == v for k,v in original.items())
+    release_audit.lineage(folder)
     settings = read(t/'post-freeze.json')
     assert settings['commit'] == commit and settings['policy'] == BILL
     assert settings['fixture'] == inputs['native/examples/certified-bill/bill.gy']
@@ -293,21 +317,25 @@ def gate(folder, host, commit):
     paths = {p.relative_to(folder).as_posix():p for p in folder.rglob('*') if p.is_file()}
     entries = {path:file.read_bytes() for path,file in paths.items() if path != 'SHA256SUMS'}
     assert paths['SHA256SUMS'].read_bytes() == manifest(entries)
-    allowed = set(REPORTS) | {'boot.json','matching.json'} | {'test/'+k for k in FIXED}
+    allowed = set(REPORTS) | {'boot.json','prior.json','matching.json'} | {'test/'+k for k in FIXED}
+    allowed.update('compat/'+k for k in COMPAT)
     if host == 'linux-x64':
-        allowed.update(f'workers/{t}-{i}.trace' for t in FULL for i in range(1,5))
+        allowed.update(f'{p}/{t}-{i}.trace' for p in ('workers','direct-workers') for t in FULL for i in range(1,5))
     assert allowed <= set(entries)
-    assert all(p.startswith('test/round/') for p in set(entries)-allowed)
-    suite = audit_suite(folder/'test', folder/'test/round')
+    assert all(p.startswith('compat/round/') for p in set(entries)-allowed)
+    suite = audit_suite(folder/'compat', folder/'compat/round', lineage=read(folder/'test/lineage.json'))
     assert suite['host'] == host and suite['allIncludingCLI'] and suite['mode'] == 'paired'
-    assert suite['checks'] == suite['baselineChecks'] and suite['suites'] == 174 and suite['cli'] == 146
+    assert suite['checks'] == suite['baselineChecks']+14 and suite['suites'] == 174 and suite['cli'] == 146
     if host == 'windows-x64':
-        assert read(folder/'test/round/summary.json')['suites']['binary'] == 637
-    workers = audit_workers(folder/'test', folder/'workers')
+        assert read(folder/'compat/round/summary.json')['suites']['binary'] == 637
+    workers = audit_workers(folder/'compat', folder/'workers')
     assert workers['passed'] and workers['host'] == host and workers['functions'] == 70000
     assert workers['matchedImages'] == 8 and workers['verifiedExecutions'] == 16
     assert [g['observed'] for g in workers['schedules'] if g['requested']==4] == [[4,4],[4,4]]
+    release = release_audit.evaluate(folder,host,tools,workers,settings)
+    assert release['publicCLI']['checks']==suite['checks']
     return dict(metadata=meta, manifest=digest(paths['SHA256SUMS']), products=tools, packages=packages(folder,host,tools),
+                release=release, priorIntegrity=integrity(folder,host,read(folder/'test/previous.json'),previous,True),
                 integrity=integrity(folder,host,tools,previous),
                 boot=boot(folder,host,tools,previous), regression=suite, workers=workers,
                 certification=examples(folder,host,settings,meta,tools), diagnostics=diagnostics(folder,host,tools,previous),
@@ -321,6 +349,11 @@ def qualify(windows, linux, commit):
     assert read(windows/'test/inputs.json') == read(linux/'test/inputs.json')
     assert read(windows/'test/post-freeze.json')['salt'] != read(linux/'test/post-freeze.json')['salt']
     assert first['metadata']['tree'] == second['metadata']['tree']
+    assert read(windows/'additional/report.json')['draw']!=read(linux/'additional/report.json')['draw']
+    assert first['release']['additional']==second['release']['additional']
+    assert first['release']['lineage']==second['release']['lineage']
+    assert read(windows/'test/lineage.json')==read(linux/'test/lineage.json')
+    assert read(windows/'delivery/packages.json')==read(linux/'delivery/packages.json')
     assert first['metadata']['run'] == second['metadata']['run']
     assert first['workers']['artifactHashes'] == second['workers']['artifactHashes']
     assert first['workers']['source'] == second['workers']['source']
@@ -331,7 +364,8 @@ def qualify(windows, linux, commit):
     return dict(version=VERSION, commit=commit, tree=first['metadata']['tree'],
                 run=first['metadata']['run'], rc2=read(HERE/'baseline.json')['rc2'],
                 products=read(windows/'test/tools.json'), packages=read(windows/'delivery/packages.json')['packages'],
-                scope='closed-scalar-v1', hosts=reports, ok=True)
+                sourceManifestSHA256=read(linux/'delivery/packages.json')['sourceManifestSHA256'],
+                scope='closed-scalar-v1', policyProfiles=['closed-i64-v1','closed-i64-v2'], hosts=reports, ok=True)
 
 
 if __name__ == '__main__':

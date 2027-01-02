@@ -1,6 +1,6 @@
 """Add a reviewed broker role to the RC2 source auditor, in a new test directory.
 
-The original 336 public test files stay byte-identical. The previous, pinned
+The control tree retains 336 byte-identical public test files. The previous, pinned
 auditor first checks the published RC2 host. The second profile is constructed
 by insertions alone. No original check or negative control can be dropped.
 """
@@ -148,7 +148,7 @@ def invoke(n, args):
     return data
 
 
-def fixture(n, work, archives, with_build):
+def fixture(n, work, archives, with_build, candidate=False, expected_role=None):
     work.mkdir(parents=True)
     previous = get_previous(work, archives)
     current = work/'candidate/native'
@@ -190,14 +190,20 @@ def fixture(n, work, archives, with_build):
     overlay = compose(original.text(n,test))
     with (current/test).open('xb') as f:
         f.write(overlay.encode('utf-8'))
-    shutil.copyfile(HERE/'broker_role.py', current/'tests/rc3_broker_role.py')
+    role = n/'tests/cert_broker_role.py' if candidate else HERE/'broker_role.py'
+    if candidate:
+        # The compatibility tree carries the exact extra role shipped in this release.
+        if expected_role is None:
+            expected_role = read(HERE/'inputs.json')['native/tests/cert_broker_role.py']
+        assert digest(role) == expected_role
+    shutil.copyfile(role, current/'tests/rc3_broker_role.py')
     spec = importlib.util.spec_from_file_location('candidate_integrity',current/test)
     scanner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(scanner)
     mutations = controls(scanner,current)
     legacy = HERE/'legacy.py'
     latest = invoke(current,[legacy,test,'--standalone'])
-    print('RC3 additional role',latest,mutations,flush=True)
+    print('Candidate role' if candidate else 'RC3 additional role',latest,mutations,flush=True)
     assert historical['rejected']==latest['rejected']==13
     assert historical['workerRejections']==latest['workerRejections']>0
     assert historical['standalone']==latest['standalone']
@@ -205,7 +211,7 @@ def fixture(n, work, archives, with_build):
     assert latest['sources']['workerFork'] and latest['sources']['workerImage']
     for name in PROLOGUES:
         assert digest(n/name) == digest(current/name)
-    result = dict(host=HOST,originalGate=AUDITOR,extension=digest(current/test),role=digest(HERE/'broker_role.py'),
+    result = dict(host=HOST,originalGate=AUDITOR,extension=digest(current/test),role=digest(role),
                   originalHost=digest(previous/'build'/FULL[HOST]),candidateHost=digest(current/'build'/FULL[HOST]),
                   original=historical,actual=latest,originalRefusals=refusals,mutations=mutations)
     if with_build:
@@ -216,11 +222,49 @@ def fixture(n, work, archives, with_build):
     record(work/'report.json',dict(result,ok=True))
 
 
+def checkout(n, work, archives, with_build):
+    """Compare the original test files against the current, pinned broker role."""
+    from assemble import ROOT
+    from retention import inventory, bytes_at, ORIGIN
+    from compat import write, install
+    assert n == ROOT/'native'
+    revision = subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip()
+    pins = inventory(revision)
+    tests = bytes_at(ORIGIN,'native/tests','.github/scripts/rc2_cli.py')
+    current = bytes_at(revision,'native/host','native/src','native/seed','native/platform',
+                       'native/bootstrap','native/examples/sum.gy','native/tests/cert_broker_role.py')
+    work.mkdir(parents=True)
+    scratch = work/'inputs'
+    for file,data in tests.items():
+        write(scratch,file,data)
+    for file,data in current.items():
+        assert digest(ROOT/file)==sha(data), file
+        write(scratch,file,data)
+    cc = n/'build'/FULL[HOST]
+    install(cc, scratch/'native/build'/cc.name)
+    approved = pins['current']['native/tests/cert_broker_role.py']
+    fixture(scratch/'native',work/'composed',archives,with_build,True,approved)
+    assert all(digest(ROOT/file)==value for file,value in pins['current'].items())
+    direct = invoke(n,['tests/native_integrity.py','--standalone'])
+    assert direct['brokerRejections']=={LIN:11,WINHOST:15}
+    composed = read(work/'composed/report.json')['actual']
+    for name in ('workerRejections','rejected','standalone'):
+        assert composed[name]==direct[name], name
+    record(work/'report.json', direct)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('native',type=Path)
     parser.add_argument('out',type=Path)
     parser.add_argument('--archives',type=Path)
     parser.add_argument('--build',action='store_true')
+    parser.add_argument('--candidate',action='store_true')
+    parser.add_argument('--checkout',action='store_true')
     args = parser.parse_args()
-    fixture(args.native.resolve(strict=True),args.out.resolve(),args.archives.resolve(strict=True) if args.archives else None,args.build)
+    paths = (args.native.resolve(strict=True),args.out.resolve(),args.archives.resolve(strict=True) if args.archives else None)
+    if args.checkout:
+        assert not args.candidate
+        checkout(*paths,args.build)
+    else:
+        fixture(*paths,args.build,args.candidate)

@@ -11,39 +11,71 @@
 @extern("libc.so.6","fread") fn read_stream(data:i64,width:i64,count:i64,fp:i64)->i64;
 @extern("libc.so.6","fclose") fn close_stream(fp:i64)->i32;
 @extern("libc.so.6","fileno") fn stream_fd(fp:i64)->i32;
+@extern("libc.so.6","dup") fn copy_descriptor(fd:i32)->i32;
 @extern("libc.so.6","dup2") fn duplicate(fd:i32,dest:i32)->i32;
+@extern("libc.so.6","signal") fn set_disposition(number:i32,action:i64)->i64;
+@extern("libc.so.6","__errno_location") fn thread_errno()->*u32;
 @extern("libc.so.6","fork") fn fork_child()->i32;
 @extern("libc.so.6","execv") fn exec_file(path:i64,args:i64)->i32;
 @extern("libc.so.6","waitpid") fn wait_child(child:i32,status:i64,options:i32)->i32;
 @extern("libc.so.6","_exit") fn fail_child(status:i32)->unit;
 
+// Linux x86-64 ABI limits and values.
+const SIGCHLD = 17;
+const EINTR = 4;
+const PATH_CAPACITY = 4096;
+
 fn system_target()->str { return "linux-x64"; }
 fn driver_name()->str { return "gyeol-linux-x64"; }
 fn check_name()->str { return "gyeol-verify"; }
+// str already contains valid Unicode scalars. Re-encode them without
+// normalization so libc sees the exact UTF-8 names used by read_bytes.
 fn narrow(s:str,buf:[]mut u8)->unit {
-    let n=codepoint_count(s);
-    assert(array_len(buf)==1*(n+1));
-    for i in 0..n {
+    assert(array_len(buf)==byte_len(s)+1);
+    var pos=0;
+    for i in 0..codepoint_count(s) {
         let c=codepoint_at(s,i);
-        assert(c>0 && c<128);
-        buf[i]=c;
+        assert(c!=0);
+        if c<128 {
+            buf[pos]=c;
+            pos=pos+1;
+            continue;
+        }
+        if c<2048 {
+            buf[pos]=192 | (c>>6);
+        } else {
+            if c<65536 {
+                buf[pos]=224 | (c>>12);
+            } else {
+                buf[pos]=240 | (c>>18);
+                pos=pos+1;
+                buf[pos]=128 | ((c>>12)&63);
+            }
+            pos=pos+1;
+            buf[pos]=128 | ((c>>6)&63);
+        }
+        pos=pos+1;
+        buf[pos]=128 | (c&63);
+        pos=pos+1;
     }
+    assert(pos==byte_len(s));
+    buf[pos]=0;
 }
-@unsafe fn sibling(name:str,buf:[]mut u8)->unit {
-    let self=bytes(1*(byte_len("/proc/self/exe")+1));
+@unsafe fn sibling(name:str,buf:[]mut u8)->bool {
+    let self=bytes(byte_len("/proc/self/exe")+1);
     narrow("/proc/self/exe",self);
-    assert(array_len(buf)==4096);
     var p=read_link(addr(self),addr(buf),array_len(buf));
-    assert(p>0 && p<array_len(buf));
+    if p<=0 || p>=array_len(buf) { return false; }
     while p>0 && buf[p-1]!=47 { p=p-1; }
-    let tail=bytes(1*(byte_len(name)+1));
+    let tail=bytes(byte_len(name)+1);
     narrow(name,tail);
-    assert(p>0 && p+array_len(tail)<=array_len(buf));
+    if p==0 || p+array_len(tail)>array_len(buf) { return false; }
     for i in 0..array_len(tail) { buf[p+i]=tail[i]; }
+    return true;
 }
 // st_mode is the 32-bit field at byte 24 of struct stat on this ABI.
 @unsafe fn file_type(path:str)->i64 {
-    let p=bytes(1*(byte_len(path)+1));
+    let p=bytes(byte_len(path)+1);
     narrow(path,p);
     let info=bytes(144);
     if path_status(addr(p),addr(info))!=0 { return -1; }
@@ -62,44 +94,65 @@ fn narrow(s:str,buf:[]mut u8)->unit {
 @unsafe fn directory_ok(path:str)->bool { return file_type(path)==64; }
 @unsafe fn occupied(path:str)->bool { return file_type(path)!=-1; }
 @unsafe fn make_stage(path:str)->bool {
-    let p=bytes(1*(byte_len(path)+1));
+    let p=bytes(byte_len(path)+1);
     narrow(path,p);
     return directory_new(addr(p),448)==0;
 }
 @unsafe fn drop_stage(path:str)->unit {
-    let p=bytes(1*(byte_len(path)+1));
+    let p=bytes(byte_len(path)+1);
     narrow(path,p);
     let ignored=directory_drop(addr(p));
 }
 @unsafe fn erase(path:str)->unit {
-    let p=bytes(1*(byte_len(path)+1));
+    let p=bytes(byte_len(path)+1);
     narrow(path,p);
     let ignored=remove_local(addr(p));
 }
 @unsafe fn publish(src:str,dst:str)->bool {
-    let a=bytes(1*(byte_len(src)+1));
+    let a=bytes(byte_len(src)+1);
     narrow(src,a);
-    let b=bytes(1*(byte_len(dst)+1));
+    let b=bytes(byte_len(dst)+1);
     narrow(dst,b);
     return link_new(addr(a),addr(b))==0;
 }
-@unsafe fn installed(name:str,size:i64,expected:str)->bool {
-    let bin=bytes(4096);
-    sibling(name,bin);
-    let mode=bytes(1*(byte_len("rb")+1));
+// A spare byte detects a sibling that grows during the read.
+@unsafe fn read_tool(name:str,data:[]mut u8)->bool {
+    let size=array_len(data)-1;
+    if size<=0 { return false; }
+    let bin=bytes(PATH_CAPACITY);
+    if !sibling(name,bin) { return false; }
+    let mode=bytes(byte_len("rb")+1);
     narrow("rb",mode);
     let h=open_stream(addr(bin),addr(mode));
     if h==0 { return false; }
-    let data=bytes(size+1);
-    let count=read_stream(addr(data),1,size+1,h);
-    if close_stream(h)!=0 || count!=size { return false; }
-    return file_digest(byte_slice(data,0,size))==expected;
+    let count=read_stream(addr(data),1,array_len(data),h);
+    return close_stream(h)==0 && count==size;
 }
+// Never consume another process's status. Only an interrupted wait is
+// retried. A stopped child or an unconfirmed wait must retain the stage.
+@unsafe fn wait_for_tool(pid:i64)->i64 {
+    if pid<=0 { return -1; }
+    let state=bytes(4);
+    let error=thread_errno();
+    var result=wait_child(pid,addr(state),0);
+    while result==-1 && error[0]==EINTR { result=wait_child(pid,addr(state),0); }
+    if result!=pid { return -1; }
+    if state[0]==0 { return state[1]; }
+    let sig=state[0]&127;
+    if sig>0 && sig<127 { return TOOL_SIGNAL_BASE-sig; }
+    return -1;
+}
+
 @unsafe fn child(tool:str,arguments:str,log:str)->i64 {
-    let bin=bytes(4096);
-    sibling(tool,bin);
-    let cmd=bytes(1*(byte_len(str_concat("gyeol ",arguments))+1));
-    narrow(str_concat("gyeol ",arguments),cmd);
+    let bin=bytes(PATH_CAPACITY);
+    if !sibling(tool,bin) { return TOOL_START_FAILED; }
+    // An explicit SIG_IGN can survive exec and discard the exit status.
+    if set_disposition(SIGCHLD,0)==-1 { return TOOL_START_FAILED; }
+    // Only broker-generated options and staging names enter this list.
+    // User paths, including those with spaces, stay in the broker.
+    let command=str_concat("gyeol ",arguments);
+    let cmd=bytes(byte_len(command)+1);
+    narrow(command,cmd);
     let mem=bytes((array_len(cmd)+1)*8);
     let argv=ptr(*mut i64,addr(mem));
     var n=1;
@@ -111,26 +164,32 @@ fn narrow(s:str,buf:[]mut u8)->unit {
             n=n+1;
         }
     }
-    let file=bytes(1*(byte_len(log)+1));
+    argv[n]=0;
+    let file=bytes(byte_len(log)+1);
     narrow(log,file);
-    let mode=bytes(1*(byte_len("wx")+1));
+    let mode=bytes(byte_len("wx")+1);
     narrow("wx",mode);
     let stream=open_stream(addr(file),addr(mode));
-    if stream==0 { return -1; }
+    if stream==0 { return TOOL_LOG_FAILED; }
     let fd=stream_fd(stream);
+    if fd<0 { let dropped=close_stream(stream); return TOOL_LOG_FAILED; }
     let pid=fork_child();
     if pid==0 {
         if duplicate(fd,1)==1 && duplicate(fd,2)==2 {
+            // dup2(fd,fd) is a no-op when a standard stream was closed.
+            if fd!=1 && fd!=2 { let ignored=close_descriptor(fd); }
             let failed=exec_file(addr(bin),addr(mem));
         }
         fail_child(127);
         exit(127);
     }
     let closed=close_stream(stream);
-    if pid<0 { return -1; }
-    let state=bytes(8);
-    if wait_child(pid,addr(state),0)!=pid || closed!=0 || state[0]!=0 { return -1; }
-    return state[1];
+    if pid<0 { return TOOL_START_FAILED; }
+    // Reap even if closing our copy of the log reported an error.
+    let status=wait_for_tool(pid);
+    if status==-1 { return -1; }
+    if closed!=0 { return TOOL_LOG_FAILED; }
+    return status;
 }
 
 // Keep the lease valid across fork and exec until the last participant
@@ -139,43 +198,73 @@ fn narrow(s:str,buf:[]mut u8)->unit {
 @extern("libc.so.6","flock") fn lease_lock(fd:i32,mode:i32)->i32;
 @extern("libc.so.6","fstat") fn lease_stat(fd:i32,info:i64)->i32;
 @extern("libc.so.6","read") fn lease_read(fd:i32,buf:i64,n:i64)->i64;
-@extern("libc.so.6","close") fn lease_close(fd:i32)->i32;
+@extern("libc.so.6","close") fn close_descriptor(fd:i32)->i32;
 @extern("libc.so.6","rename") fn stage_move(source:i64,destination:i64)->i32;
 
-// 1 holds the lease, 0 is busy or uncertain, -1 is unrelated data.
+// dup returns the lowest vacant descriptor. Keep each temporary slot
+// occupied until the lease is above stderr so redirection cannot drop it.
+// There are at most three standard descriptors to move past.
+@unsafe fn inherited_descriptor(fd:i64)->i64 {
+    if fd<0 || fd>2 { return fd; }
+    let saved=inherited_descriptor(copy_descriptor(fd));
+    let ignored=close_descriptor(fd);
+    return saved;
+}
+
+@extern("libc.so.6","usleep") fn lease_sleep(micros:u32)->i32;
+@unsafe fn stage_pause(ms:i64)->bool { return lease_sleep(ms*1000)==0; }
+// Linux x86-64 errno is a little-endian 32-bit int. Read it before close.
+@unsafe fn lease_error_is(code:i64)->bool {
+    let e=thread_errno();
+    return e[0]==code;
+}
+// Reopen for contention, a vanished guard or a marker still being written.
 @unsafe fn stage_lease(path:str,marker:str)->i64 {
     let name=bytes(byte_len(path)+1);
     narrow(path,name);
     // O_RDONLY | O_NOFOLLOW | O_NONBLOCK. Never acquire a pipe or follow a link.
-    let fd=lease_open(addr(name),133120);
-    if fd<0 { return 0; }
+    let fd=inherited_descriptor(lease_open(addr(name),133120));
+    if fd<0 {
+        if lease_error_is(2) { return LEASE_RETRY; } // ENOENT
+        return LEASE_UNCERTAIN;
+    }
     // LOCK_EX | LOCK_NB. The descriptor is intentionally inherited.
     if lease_lock(fd,6)!=0 {
-        let closed=lease_close(fd);
-        return 0;
+        let busy=lease_error_is(11); // EWOULDBLOCK
+        let closed=close_descriptor(fd);
+        if busy && closed==0 { return LEASE_RETRY; }
+        return LEASE_UNCERTAIN;
     }
     let file=bytes(144);
     let link=bytes(144);
     let a=ptr(*mut i64,addr(file));
     let b=ptr(*mut i64,addr(link));
     // Compare st_dev, st_ino, st_nlink and file type with a fresh lstat.
-    if lease_stat(fd,addr(file))!=0 || path_status(addr(name),addr(link))!=0 ||
+    if lease_stat(fd,addr(file))!=0 {
+        let ignored=close_descriptor(fd);
+        return LEASE_UNCERTAIN;
+    }
+    if a[2]==0 {
+        // Opened immediately before the owner unlinked its guard.
+        if close_descriptor(fd)==0 { return LEASE_RETRY; }
+        return LEASE_UNCERTAIN;
+    }
+    if path_status(addr(name),addr(link))!=0 ||
        a[0]!=b[0] || a[1]!=b[1] || a[2]!=1 || (file[25]&240)!=128 {
-        let ignored=lease_close(fd);
-        return 0;
+        let ignored=close_descriptor(fd);
+        return LEASE_UNCERTAIN;
     }
     let n=byte_len(marker);
     let raw=bytes(n+1);
     let count=lease_read(fd,addr(raw),n+1);
-    var valid=count==n;
-    for i in 0..n { if raw[i]!=codepoint_at(marker,i) { valid=false; } }
-    if !valid {
-        let dropped=lease_close(fd);
-        return -1;
+    let status=marker_status(raw,count,marker);
+    if status!=LEASE_OWNED {
+        if close_descriptor(fd)!=0 { return LEASE_UNCERTAIN; }
+        return status;
     }
     // A single invocation acquires at most one lease. The kernel closes
     // it on exit, including a forced exit of the broker or its children.
-    return 1;
+    return LEASE_OWNED;
 }
 @unsafe fn park_stage(src:str,dst:str)->bool {
     let a=bytes(byte_len(src)+1);
@@ -184,4 +273,47 @@ fn narrow(s:str,buf:[]mut u8)->unit {
     narrow(dst,b);
     // The destination is inside a newly reserved, owner-only directory.
     return stage_move(addr(a),addr(b))==0;
+}
+
+@unsafe fn same_destination(a:str,b:str)->bool { return a==b; }
+
+// Linux path identity is the exact UTF-8 spelling, without normalization.
+@unsafe fn cache_identity(cache:str)->str {
+    let name=bytes(byte_len(cache)+1);
+    narrow(cache,name);
+    return file_digest(byte_slice(name,0,byte_len(cache)));
+}
+
+// Check the opened file and the directory entry again under a cooperative
+// writer lock. An empty candidate only checks the generation used for a hit.
+@unsafe fn held_cache(fd:i64,name:[]u8,prior:[]u8,candidate:str)->str {
+    let file=bytes(144);
+    let link=bytes(144);
+    let a=ptr(*mut i64,addr(file));
+    let b=ptr(*mut i64,addr(link));
+    let n=array_len(prior);
+    if lease_stat(fd,addr(file))!=0 || (file[25]&240)!=128 || a[6]!=n { return "changed"; }
+    let raw=bytes(n+1);
+    if lease_read(fd,addr(raw),n+1)!=n || !identical_bytes(prior,byte_slice(raw,0,n)) ||
+       path_status(addr(name),addr(link))!=0 || a[0]!=b[0] || a[1]!=b[1] || b[6]!=n { return "changed"; }
+    if candidate=="" { return "hit"; }
+    // st_nlink == 1 and S_IWUSR. No unlink or cross-filesystem copy.
+    if b[2]!=1 || (link[24]&128)==0 { return "unavailable"; }
+    let from=bytes(byte_len(candidate)+1);
+    narrow(candidate,from);
+    if stage_move(addr(from),addr(name))==0 { return "updated"; }
+    return "unavailable";
+}
+@unsafe fn current_cache(path:str,prior:[]u8,candidate:str)->str {
+    let name=bytes(byte_len(path)+1);
+    narrow(path,name);
+    // The same no-follow, non-blocking open as the stage lease.
+    let fd=lease_open(addr(name),133120);
+    if fd<0 { return "unavailable"; }
+    var status="unavailable";
+    if candidate=="" || lease_lock(fd,6)==0 {
+        status=held_cache(fd,name,prior,candidate);
+    }
+    let closed=close_descriptor(fd);
+    return status;
 }

@@ -18,7 +18,7 @@ def make(source,err=None):
     file=work/'test.gy'
     file.write_bytes(source.encode())
     out=work/(str(count)+'.exe')
-    d=json.loads(call(cc,'build',file,'-o',out,code=int(err is not None)))
+    d=json.loads(call(cc,'dev','build',file,'-o',out,code=int(err is not None)))
     if err: assert d.get('code')==err and not out.exists(),(source,d)
     else: assert d['ok'],d
     return out

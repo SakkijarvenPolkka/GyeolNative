@@ -72,9 +72,9 @@ with tempfile.TemporaryDirectory(prefix='size-g03-',dir=root/'build') as d:
     invoke([cc,'rebuild','-o',probe],work,timeout=150)
     path=work/'sample.gy'
     path.write_bytes(b'fn main()->i64{return 42;}')
-    assert json.loads(invoke([probe,'check',path,'--json'],work).stdout)['ok']
+    assert json.loads(invoke([probe,'dev','check',path,'--json'],work).stdout)['ok']
     app=work/('app'+suffix)
-    assert json.loads(invoke([probe,'build',path,'-o',app],work).stdout)['ok']
+    assert json.loads(invoke([probe,'dev','build',path,'-o',app],work).stdout)['ok']
     assert invoke([app],work).stdout.strip()==b'42'
     # Damage the overflow boundary of the copied helper. Reject exact fit.
     arena=work/'src/arena.gy'
@@ -85,6 +85,6 @@ with tempfile.TemporaryDirectory(prefix='size-g03-',dir=root/'build') as d:
     damaged=work/('mutant'+suffix)
     invoke([cc,'rebuild','-o',damaged],work,timeout=150)
     artifact=work/('rejected'+suffix)
-    report=json.loads(invoke([damaged,'build',path,'-o',artifact],work,1).stdout)
+    report=json.loads(invoke([damaged,'dev','build',path,'-o',artifact],work,1).stdout)
     assert report['code']=='S501' and not artifact.exists()
 print(json.dumps(dict(passed=len(checks)+len(mutations)+2,host=host,arithmetic=len(checks),mutations=len(mutations),counterexample=report['code'],executed=42)))

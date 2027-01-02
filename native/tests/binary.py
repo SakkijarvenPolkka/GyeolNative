@@ -21,9 +21,9 @@ def build(source,err=None,timed=False):
     path.write_bytes(source.encode())
     out=work/(str(serial)+suffix)
     if not timed:
-        info=json.loads(invoke([cc,'check',path,'--json'],work,int(bool(err))).stdout)
+        info=json.loads(invoke([cc,'dev','check',path,'--json'],work,int(bool(err))).stdout)
         check(info.get('code')==err,info)
-    cmd=[cc,'build',path,'-o',out]+(['--timed'] if timed else [])
+    cmd=[cc,'dev','build',path,'-o',out]+(['--timed'] if timed else [])
     result=json.loads(invoke(cmd,work,int(bool(err))).stdout)
     check(result.get('code')==err and out.exists()==(err is None),result)
     return out
@@ -272,7 +272,7 @@ def tables():
     check(run(native)==[b'5',b'-42',b'255',b'-3'],'extended literal references')
     other='windows-x64' if host=='linux-x64' else 'linux-x64'
     cross=work/'tables.cross'
-    invoke([cc,'build',work/'input.gy','-o',cross,'--target',other],work)
+    invoke([cc,'dev','build',work/'input.gy','-o',cross,'--target',other],work)
     expected=struct.pack('<Q',n)+struct.pack('<q',5)*(n-1)+struct.pack('<qQ8sQqq',-42,5,bytes([1,2,3,0,255]),2,10,-3)
     for target,path in ((host,native),(other,cross)):
         raw=path.read_bytes()
@@ -313,8 +313,8 @@ def tables():
     a=work/'a.gy'; b=work/'b.gy'; exe=work/('many'+suffix)
     a.write_bytes(b'fn main()->i64 { return T[1]+value(0); }')
     b.write_bytes(b'const T=[2,40];fn value(i:i64)->i64 { return T[i]; }')
-    invoke([cc,'check-many',a,b,'--json'],work)
-    invoke([cc,'build-many','-o',exe,a,b],work)
+    invoke([cc,'dev','check-many',a,b,'--json'],work)
+    invoke([cc,'dev','build-many','-o',exe,a,b],work)
     check(run(exe)==[b'42'],'cross-unit table')
 
 def literals():
@@ -345,7 +345,7 @@ def literals():
     both+=struct.pack('<I',120)*(len(word)-2)+struct.pack('<II',ord(word[-2]),ord(word[-1]))
     both+=bytes(-len(both)%8)+struct.pack('<Q8sQqq',3,bytes([7,0,255]),2,-42,1000)
     cross=work/'literals.cross'
-    invoke([cc,'build',work/'input.gy','-o',cross,'--target',
+    invoke([cc,'dev','build',work/'input.gy','-o',cross,'--target',
             'linux-x64' if host=='windows-x64' else 'windows-x64'],work)
     for path in (exe,cross):
         raw=path.read_bytes()

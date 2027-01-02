@@ -139,7 +139,7 @@ def syntax(suite):
             ("x0", "return step(x);", "S350")]:
         src = "fn step(x:i64)->i64 {return x << 0;}\n" + unary(ref, body)
         path.write_text(src.replace("proof:auto", "proof:poly"), encoding="ascii")
-        err = suite.cmd([cc, "proof", path, "-o", out], 1)
+        err = suite.cmd([cc, "dev", "proof", path, "-o", out], 1)
         assert err["code"] == code and "poly" in err["hint"] and not out.exists(), err
         suite.counts["rejectedPoly"] += 1
     for term in ("-0", "-1", "64", "0x40", "x0", "add(1,1)"):
@@ -147,7 +147,7 @@ def syntax(suite):
         for text, code in [(unary(f"shl(x0,{term})", "return x;"), "S357"),
                            (unary("x0", f"return x << {body};"), "S350")]:
             path.write_text(text, encoding="ascii")
-            err = suite.cmd([cc, "proof", path, "-o", out], 1)
+            err = suite.cmd([cc, "dev", "proof", path, "-o", out], 1)
             assert err["code"] == code and "0 to 63" in err["hint"] and not out.exists(), err
             suite.counts["rejectedCounts"] += 1
 

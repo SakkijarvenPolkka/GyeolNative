@@ -185,8 +185,8 @@ def run(compiler, work, tool, seed):
     specs, text = program(symbols_for)
     src, app = work/'constant.gy', work/('constant'+suffix)
     src.write_bytes(text.encode('ascii'))
-    assert json.loads(invoke([compiler, 'check', src, '--json'], work).stdout)['ok']
-    invoke([compiler, 'build', src, '-o', app], work)
+    assert json.loads(invoke([compiler, 'dev', 'check', src, '--json'], work).stdout)['ok']
+    invoke([compiler, 'dev', 'build', src, '-o', app], work)
     image = app.read_bytes()
     info = json.loads(invoke([compiler, 'inspect', src, '--symbols'], work).stdout)
     assert info['target'] == host

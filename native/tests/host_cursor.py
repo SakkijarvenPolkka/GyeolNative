@@ -120,5 +120,5 @@ if __name__ == '__main__':
         work = Path(folder)
         src, exe = work/'cursor.gy', work/('cursor'+suffix)
         src.write_text(text, encoding='utf8')
-        invoke([cc, 'build', src, '-o', exe], work)
+        invoke([cc, 'dev', 'build', src, '-o', exe], work)
         print(json.dumps(dict(passed=exercise(exe, constants))))

@@ -12,7 +12,7 @@ from coff import validate_coff
 from exports import validate_elf
 from native_integrity import image_check
 from parallel_codegen_g07 import command, digest, image_rows, same
-from variants import cc, host, invoke, root
+from variants import cc, host, invoke, root, dev_success
 
 AFFINE = 'f43d4c8a14f6ac6f140fbbda698a793e477e4d7fdefc1c63293dc41ec68b844f'
 EXPORTS = ('check', 'export', 'object', 'header', 'proof')
@@ -57,7 +57,7 @@ def verify_exports(products, windows):
                    for i in range(starts[-1], end-4)), phase
 
 
-def exercise(compiler, target, work, original, trace):
+def exercise(compiler, target, work, original, trace, *, historical=False):
     windows = target == 'windows-x64'
     suffix = '.exe' if windows else '.elf'
     src = work/'module.gy'
@@ -67,6 +67,8 @@ def exercise(compiler, target, work, original, trace):
 
     def cli(verb, jobs=None, output=None, cache=None):
         args = command(compiler, verb, [src.name], target, jobs, output)
+        if not historical:
+            args.insert(1, 'dev')
         return args + (['--incremental', cache.name] if cache else [])
 
     def build(label, value, jobs=None, cache=None, expected=None):
@@ -82,7 +84,7 @@ def exercise(compiler, target, work, original, trace):
         else:
             stdout = invoke(args, work).stdout
         reply = json.loads(stdout)
-        want = {'ok': True}
+        want = {'ok': True} if historical else dev_success()
         if cache:
             want['incremental'] = expected
         assert reply == want and reply['ok'] is True, (target, label, reply)
@@ -148,7 +150,7 @@ def exercise(compiler, target, work, original, trace):
     src.write_bytes(original)
     for verb in EXPORTS:
         raw = invoke(cli(verb), work).stdout
-        assert json.loads(raw) == {'ok': True}, (verb, raw)
+        assert json.loads(raw) == ({'ok': True} if historical else dev_success()), (verb, raw)
         if verb in ('object', 'header', 'proof'):
             products[verb] = (work/verb).read_bytes()
     verify_exports(products, windows)
@@ -176,7 +178,7 @@ def main():
         result = summary[role] = dict(sha256=digest(compiler.read_bytes()))
         for target in ('linux-x64', 'windows-x64'):
             with TemporaryDirectory(dir=root/'build', prefix='determinism-') as folder:
-                products, result[target] = exercise(compiler, target, Path(folder), original, args.observe_workers)
+                products, result[target] = exercise(compiler, target, Path(folder), original, args.observe_workers, historical=role == 'reference')
             if role == 'reference':
                 baseline[target] = products
             elif baseline:

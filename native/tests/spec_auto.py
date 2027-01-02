@@ -30,7 +30,7 @@ class Suite:
         self.work = work
         self.counts = Counter()
         self.checker = work / ("verify" + suffix)
-        self.cmd([cc, "build", root / "verify_scalar.gy", "-o", self.checker])
+        self.cmd([cc, "dev", "build", root / "verify_scalar.gy", "-o", self.checker])
 
     def cmd(self, command, status=0):
         p = invoke(command, self.work, status, timeout=90)
@@ -49,7 +49,7 @@ class Suite:
                 args = ["check", unit, "--json"] + (["--export"] if mode == "export" else [])
             else:
                 args = [mode, unit, "-o", out]
-            result = self.cmd([cc, *args, "--target", target], int(reason is not None))
+            result = self.cmd([cc, 'dev', *args, "--target", target], int(reason is not None))
             if reason:
                 assert result["code"] == "S324" and not out.exists(), (mode, result)
                 failure = result["contractFailure"]
@@ -201,7 +201,7 @@ class Suite:
         source.write_text(DEMO, encoding="ascii")
         for state in ("written", "hit", "rejected"):
             out = self.work / (state + suffix)
-            args = [cc, "build", source, "--incremental", cache, "-o", out]
+            args = [cc, "dev", "build", source, "--incremental", cache, "-o", out]
             if state == "rejected":
                 before = cache.read_bytes()
                 source.write_text(DEMO.replace("max(delta,-delta)", "max(delta,0)"), encoding="ascii")

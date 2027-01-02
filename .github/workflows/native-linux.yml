@@ -1,8 +1,8 @@
 name: Gyeol native x64
 on:
   push:
-    branches: [rc3-release, native-next, rc2-verified-8f53100, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main, preview42-5-main, preview43-main, preview44-main, preview44-1-main, rc1-main]
-    paths: ['.github/scripts/rc3/**', '.github/workflows/rc3.yml', 'native/**', '.github/generalization-reviews/**', '.github/workflows/native-linux.yml', '.github/scripts/rc2_bootstrap.py', '.github/scripts/rc2_cli.py']
+    branches: [rc3-release, stable-020-g01, native-next, rc2-verified-8f53100, preview38-main, preview39-main, preview40-main, preview41-main, preview41-5-main, preview42-main, preview42-5-main, preview43-main, preview44-main, preview44-1-main, rc1-main]
+    paths: ['.github/scripts/stable/**', '.github/scripts/rc3/**', '.github/workflows/rc3.yml', 'native/**', '.github/generalization-reviews/**', '.github/workflows/native-linux.yml', '.github/scripts/rc2_bootstrap.py', '.github/scripts/rc2_cli.py']
   workflow_dispatch:
     inputs:
       windows_large_data:
@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check out the original RC1 regression harness and compiler sources
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -299,7 +300,7 @@ jobs:
           install -D -m 644 tests/transition_37_38.py "$source38/tests/transition_37_38.py"
           python3 -I -B -S "$source38/tests/transition_37_38.py" --issuer "$old/build" --stages "$t/p38"
           install -m 755 "$source38/build/gyeol-linux-x64" build/p38
-      - name: Rebuild both RC3 issuers four times from RC1 on Linux
+      - name: Rebuild both release issuers four times from RC1 on Linux
         run: |
           set -euo pipefail
           python3 -I -B -S ../.github/scripts/rc2_bootstrap.py
@@ -318,30 +319,30 @@ jobs:
           python3 -IBS ../.github/scripts/rc3/legacy.py tests/byte_domain.py build/compare/rc1 "$cc"
       - name: Check native dependencies, edited builds and bare-x64 output on Linux
         run: |
-          python3 -I -B -S ../.github/scripts/rc3/integrity.py . "${{ runner.temp }}/reviewed-broker" --build
+          python3 -I -B -S ../.github/scripts/rc3/integrity.py . "${{ runner.temp }}/reviewed-broker" --build --checkout
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/incremental_policy.py --compiler build/gyeol-linux-x64 --out build/layout-transitions
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/cache_limits_linux.py
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p39
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p40
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p41
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p415
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p42
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p425
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p43
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p44
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p441
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p39
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p40
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p41
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p415
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p42
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p425
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p43
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p44
+          python3 -I -B -S tests/scalar_owner_builds.py --peer build/p441
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/parallel_partition.py build/gyeol-linux-x64
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/parallel_weights.py build/gyeol-linux-x64
           python3 -I -B -S ../historical-rc1/native/tests/parallel_edits.py --compiler build/compare/rc1 --reference build/p38 --out build/rc1-parallel-edits --cache --steps 500
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/parallel_edits.py --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/parallel-edits --cache --steps 500
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/bare_x64_plans.py
+          python3 -I -B -S tests/bare_x64_plans.py
       - name: Check CLI, arithmetic placement and integer loops on Linux
         run: |
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/array_help.py
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/cli_option_order.py --all-orders
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/cli_output_replace.py
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/cli_paths.py
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_placement.py
+          python3 -I -B -S tests/scalar_placement.py
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/vector_fill.py
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/loop_divmod.py
       - name: Exercise conditionals in the bootstrapped Linux seed
@@ -385,25 +386,25 @@ jobs:
             sha256sum gyeol-seed-linux-x64 stack optimized next history.exe
           )
       - name: Relink both native compilers from a single checked compiler core
-        run: python3 -I -B -S ../.github/scripts/rc3/legacy.py bootstrap/portable.py --write
+        run: python3 -I -B -S bootstrap/portable.py --write
       - name: Link and run the exported System V kernels with C and C++
         run: |
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/link_abi.py
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/link_header_pairs.py --peer build/legacy --out build/binding
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/link_export_generations.py --legacy build/legacy --p36 build/prev --candidate build/gyeol-linux-x64 --out build/generations
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/export_header_names.py --cc
+          python3 -I -B -S tests/export_header_names.py --cc
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/export_import_scope.py --out build/import-scope
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/export_cli_matrix.py --out build/export-matrix
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/os_layout.py --cc cc
+          python3 -I -B -S tests/os_layout.py --cc cc
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/link_kernels.py --out build/linked-linux --luma --mutations --all-pixels
           sha256sum build/portable/gyeol-linux-x64 build/portable/gyeol.exe build/linked-linux/{rgba8,affine,offset,luma}.o
           cat build/linked-linux/measurements.json
       - name: Compare exact floating-point words, call boundaries and target isolation
         run: |
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/f64_rounding_oracle.py --cc gcc --counterexamples --sweep-exponents
+          python3 -I -B -S tests/f64_rounding_oracle.py --cc gcc --counterexamples --sweep-exponents
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/fp_call_liveness.py
           python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/fp_loop_audit.py --compiler build/prev --candidate build/gyeol-linux-x64 --out build/loop-audit
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/fp_target_isolation.py --reference build/prev
+          python3 -I -B -S tests/fp_target_isolation.py --reference build/prev
       - name: Run an independent PNG reader and compare against Cairo
         shell: bash
         run: |
@@ -442,7 +443,7 @@ jobs:
           python3 -I -B -S tests/review.py --baseline "$GITHUB_WORKSPACE/review/native/build/gyeol-linux-x64"
           python3 -I -B -S bench/replay.py --peer "$GITHUB_WORKSPACE/peer/native/build/gyeol-linux-x64"
       - name: Run regressions, matched sources, portable archives and rebuilds
-        run: python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/run.py --pre-fix "$GITHUB_WORKSPACE/baseline/native/build/gyeol-linux-x64" --peer build/prev
+        run: python3 -I -B -S tests/run.py --mode dev --pre-fix "$GITHUB_WORKSPACE/baseline/native/build/gyeol-linux-x64" --peer build/prev
       - name: Recheck scalar objects, physical limits and hosted images independently
         run: |
           ./build/gyeol-linux-x64 dev build verify_scalar.gy -o build/gyeol-verify
@@ -476,8 +477,8 @@ jobs:
             sudo apt-get install -y --no-install-recommends strace
           fi
           python3 -I -B -S ../historical-rc1/native/tests/parallel_large.py --compiler build/compare/rc1 --reference build/p42 --out build/rc1-parallel-large
-          python3 -I -B -S ../.github/scripts/rc3/legacy.py tests/parallel_large.py --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/parallel-large
-      - name: Check original and balanced G07 for RC1 and RC3 on Linux
+          python3 -I -B -S tests/parallel_large.py --reference-mode dev --compiler build/gyeol-linux-x64 --reference build/compare/serial --out build/parallel-large
+      - name: Check original and balanced G07 for RC1 and the candidate on Linux
         id: linux_g07
         if: ${{ !cancelled() && (steps.linux_large.outcome == 'success' || steps.linux_large.outcome == 'failure') }}
         run: |
@@ -513,6 +514,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Check out the original RC1 regression harness and compiler sources
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -755,7 +757,7 @@ jobs:
           path: native/build/native-cache-replay.json
           if-no-files-found: error
           retention-days: 7
-      - name: Rebuild both RC3 issuers four times from RC1 on Windows
+      - name: Rebuild both release issuers four times from RC1 on Windows
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S ../.github/scripts/rc2_bootstrap.py
@@ -769,24 +771,24 @@ jobs:
       - name: Check native dependencies, edited builds and bare-x64 output on Windows
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python -I -B -S ../.github/scripts/rc3/integrity.py . "${{ runner.temp }}/reviewed-broker" --build
+          python -I -B -S ../.github/scripts/rc3/integrity.py . "${{ runner.temp }}/reviewed-broker" --build --checkout
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/publish_readers.py --compiler build/gyeol.exe
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/worker_admission.py --compiler build/gyeol.exe
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/incremental_policy.py --compiler build/gyeol.exe --out build/layout-transitions
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p39.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p40.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p41.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p415.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p42.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p425.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p43.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p44.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_owner_builds.py --peer build/p441.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p39.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p40.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p41.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p415.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p42.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p425.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p43.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p44.exe
+          python -I -B -S tests/scalar_owner_builds.py --peer build/p441.exe
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/parallel_partition.py build/gyeol.exe
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/parallel_weights.py build/gyeol.exe
           python -I -B -S ../historical-rc1/native/tests/parallel_edits.py --compiler build/compare/rc1.exe --reference build/p38.exe --out build/rc1-parallel-edits --cache --steps 500
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/parallel_edits.py --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/parallel-edits --cache --steps 500
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/bare_x64_plans.py
+          python -I -B -S tests/bare_x64_plans.py
       - name: Check CLI, arithmetic placement and integer loops on Windows
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -794,7 +796,7 @@ jobs:
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/cli_option_order.py --all-orders
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/cli_output_replace.py
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/cli_paths.py
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/scalar_placement.py
+          python -I -B -S tests/scalar_placement.py
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/vector_fill.py
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/loop_divmod.py
       - name: Exercise conditionals in the bootstrapped Windows seed
@@ -809,22 +811,22 @@ jobs:
           if (!$vs) { throw 'Missing MSVC x64 tools' }
           & (Join-Path $vs 'Common7\Tools\Launch-VsDevShell.ps1') -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           Set-Location -LiteralPath $source
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/coff.py --msvc
+          python -I -B -S tests/coff.py --msvc
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/msvc_fastfail.py
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/link_abi.py --msvc
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/link_header_pairs.py --msvc --peer build/legacy.exe --out build/binding
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/msvc_export_ltcg.py --legacy build/legacy.exe --p36 build/previous.exe --out build/ltcg
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/msvc_export_callbacks.py --out build/callbacks
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/export_header_names.py --msvc
+          python -I -B -S tests/export_header_names.py --msvc
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/export_import_scope.py --out build/import-scope
           python -I -B -S ../.github/scripts/rc3/legacy.py tests/export_cli_matrix.py --out build/export-matrix
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/fp_target_isolation.py --reference build/previous.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/os_layout.py --msvc
+          python -I -B -S tests/fp_target_isolation.py --reference build/previous.exe
+          python -I -B -S tests/os_layout.py --msvc
       - name: Run the Windows suite and compare the ELF and PE outputs
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/run.py --peer build/previous.exe
-          python -I -B -S ../.github/scripts/rc3/legacy.py bootstrap/portable.py
+          python -I -B -S tests/run.py --mode dev --peer build/previous.exe
+          python -I -B -S bootstrap/portable.py
       - name: Recheck scalar objects, physical limits and hosted images independently
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -852,8 +854,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -I -B -S ../historical-rc1/native/tests/parallel_large.py --compiler build/compare/rc1.exe --reference build/p42.exe --out build/rc1-parallel-large
-          python -I -B -S ../.github/scripts/rc3/legacy.py tests/parallel_large.py --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/parallel-large
-      - name: Check original and balanced G07 for RC1 and RC3 on Windows
+          python -I -B -S tests/parallel_large.py --reference-mode dev --compiler build/gyeol.exe --reference build/compare/serial.exe --out build/parallel-large
+      - name: Check original and balanced G07 for RC1 and the candidate on Windows
         id: windows_g07
         if: ${{ !cancelled() && (steps.windows_large.outcome == 'success' || steps.windows_large.outcome == 'failure') }}
         run: |

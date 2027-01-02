@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from hashlib import sha256
 import argparse,base64,json,re,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'))
-from variants import root,cc,host,suffix,invoke
+from variants import root,cc,host,suffix,invoke,dev_success
 
 # Exact ASCII restriction of the o200k_base split expression. These are
 # ordinary code strings. Do not generalize these counts to a model session.
@@ -39,7 +39,9 @@ def encode(s,ranks):
         result.extend(ranks[t] for t in tokens)
     return result
 
-def measure(cases,ranks,work,compiler):
+def measure(cases,ranks,work,compiler,*,historical=False):
+    command=[compiler] if historical else [compiler,'dev']
+    expected={'ok':True} if historical else dev_success()
     rows=[]
     passed=0
     for index,case in enumerate(cases):
@@ -47,7 +49,7 @@ def measure(cases,ranks,work,compiler):
         src=work/'case.gy'
         src.write_bytes(source.encode('ascii'))
         exe=work/(str(index)+suffix)
-        assert json.loads(invoke([compiler,'build',src,'-o',exe],work).stdout)=={'ok':True}
+        assert json.loads(invoke([*command,'build',src,'-o',exe],work).stdout)==expected
         passed+=1
         for args,want in case['tests']:
             run=invoke([exe,*map(str,args)],work)
@@ -66,8 +68,11 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--vocab',type=Path,help='optional local o200k_base.tiktoken file')
     parser.add_argument('--peer',type=Path,help='also run these exact sources on the reference compiler')
+    parser.add_argument('--peer-mode',choices=('legacy','dev'),help='legacy (default) or explicit dev for --peer')
     parser.add_argument('--save',type=Path)
     args=parser.parse_args()
+    if args.peer_mode and not args.peer:
+        parser.error('--peer-mode requires --peer')
     ranks=vocabulary(args.vocab) if args.vocab else None
     if ranks:
         assert len(ranks)==199998
@@ -79,7 +84,7 @@ def main():
         result=measure(cases,ranks,Path(folder),cc)
     if args.peer:
         with TemporaryDirectory(dir=root/'build',prefix='control-') as folder:
-            other=measure(cases,ranks,Path(folder),args.peer.resolve())
+            other=measure(cases,ranks,Path(folder),args.peer.resolve(),historical=args.peer_mode!='dev')
         assert other['summary']==result['summary']
         for a,b in zip(other['rows'],result['rows'],strict=True):
             assert a['sourceSHA256']==b['sourceSHA256']

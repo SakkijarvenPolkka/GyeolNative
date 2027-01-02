@@ -178,11 +178,12 @@ class Suite:
         gy.write_bytes(source.encode())
         self.programs = {}
         for label, compiler in self.compilers.items():
+            command = [compiler] if label == 'baseline' else [compiler, 'dev']
             for target in TARGETS if label == 'candidate' else (host,):
                 out = self.work/(name+'-'+label+'-'+target+suffix)
                 opts = ['--target', target]
-                assert json.loads(invoke([compiler, 'check', gy, '--json', *opts], self.work).stdout)['ok']
-                invoke([compiler, 'build', gy, '-o', out, *opts], self.work)
+                assert json.loads(invoke([*command, 'check', gy, '--json', *opts], self.work).stdout)['ok']
+                invoke([*command, 'build', gy, '-o', out, *opts], self.work)
                 if target == host:
                     self.programs[label] = out
                 if label != 'candidate':
@@ -218,8 +219,8 @@ class Suite:
         for target in TARGETS:
             output = self.work/'unavailable'
             opts = ['--target', target]
-            error = json.loads(invoke([cc, 'check', gy, '--json', *opts], self.work, 1).stdout)
-            failed = json.loads(invoke([cc, 'build', gy, '-o', output, *opts], self.work, 1).stdout)
+            error = json.loads(invoke([cc, 'dev', 'check', gy, '--json', *opts], self.work, 1).stdout)
+            failed = json.loads(invoke([cc, 'dev', 'build', gy, '-o', output, *opts], self.work, 1).stdout)
             assert not output.exists() and error['code'] == failed['code'] and not error['ok']
             self.counts['rejections'] += 1
 

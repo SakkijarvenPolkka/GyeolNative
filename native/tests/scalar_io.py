@@ -29,8 +29,8 @@ def execute(args, folder):
 
 def build(source, exe, folder):
     for args in (["check", source, "--json"], ["build", source, "-o", exe]):
-        p = execute([COMPILER, *args], folder)
-        if p.returncode or p.stderr or json.loads(p.stdout) != {"ok": True}:
+        p = execute([COMPILER, 'dev', *args], folder)
+        if p.returncode or p.stderr or json.loads(p.stdout) != {"ok": True, "certified": False, "mode": "development"}:
             raise AssertionError((p.returncode, p.stdout, p.stderr))
 
 

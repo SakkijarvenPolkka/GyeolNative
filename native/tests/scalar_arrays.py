@@ -19,7 +19,7 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-') as tmp:
         serial+=1
         source.write_bytes(text.encode())
         out=work/(str(serial)+suffix)
-        invoke([cc,'build',source,'-o',out],work)
+        invoke([cc,'dev','build',source,'-o',out],work)
         return out
     def properties():
         obj=json.loads(invoke([cc,'inspect',source,'--symbols'],work).stdout)
@@ -32,7 +32,7 @@ with TemporaryDirectory(dir=root/'build',prefix='scalar-') as tmp:
         if err: check(p.stderr.startswith(err.encode()+b' '),p.stderr)
     def bad(text,code):
         source.write_bytes(text.encode())
-        diag=json.loads(invoke([cc,'check',source,'--json'],work,1).stdout)
+        diag=json.loads(invoke([cc,'dev','check',source,'--json'],work,1).stdout)
         check(diag['code']==code,(text,diag))
         return diag
 

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coff import validate_coff
 from exports import validate_elf
-from variants import ModuleBuilder, cc, host, invoke, root
+from variants import ModuleBuilder, cc, host, invoke, root, dev_success
 
 
 def require(condition, detail):
@@ -30,7 +30,7 @@ def verify(work):
     for target in ('linux-x64', 'windows-x64'):
         flags = ['--target', target]
         compile_one(source, 'check', target=target)
-        assert json.loads(invoke([cc, 'check', '--export', unit, '--json', *flags], work).stdout) == {'ok': True}
+        assert json.loads(invoke([cc, 'dev', 'check', '--export', unit, '--json', *flags], work).stdout) == dev_success()
         program = compile_one(source, target=target)
         report = compile_one(source, 'proof', target=target)
         obj = compile_one(source, 'object', target=target)

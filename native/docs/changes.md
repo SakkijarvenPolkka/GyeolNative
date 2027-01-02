@@ -1,3 +1,13 @@
+# 0.2.0
+
+[Install and migrate](rc4.md) · [Supported project profile](closed-project.md) · [Release checks](release-readiness.md)
+
+- The default hosted commands require independent project approval, a specification and a machine contract for every function, NMH checks and separate replay of the finished product. Keep existing general programs on the explicitly uncertified `dev` path. Review the JSON status and the exit code together.
+- Contracted entry functions and constant table lookups use the same compiler front end on both paths. The verifier still checks the original policy and program independently. Policy version 2 distinguishes named values, table entries, literals and results of direct calls. An ambiguous older policy requires manual review, approval of the new digest and a fresh installation.
+- Integer identities can disappear from generated code without increasing the declared limits. Physical budgets still apply to the actual product. Normalization covers bounded families of expressions. A refusal can indicate an unsupported proof, a mismatch or an exhausted limit.
+- Use `verify FILE -o OUTPUT --artifact object`, `--artifact header` or `--artifact proof` for the matching receipt. Executable verification remains the default. A receipt for one kind cannot substitute for another.
+- The offline kit contains the compiler, seed, sources, issuer, examples and tests. Use the installation instructions at the root of the kit. Source upgrades start with the public RC3 compiler and seed. Earlier entries below describe their own versions.
+
 # 0.2.0 RC3
 
 [Installation and migration](rc3.md) · [Profile and evidence](closed-project.md) · [Release gates](release-readiness.md)

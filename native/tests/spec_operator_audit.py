@@ -16,7 +16,7 @@ from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, suffix
+from variants import cc, host, invoke, suffix, dev_success
 
 if not __debug__:
     raise SystemExit('The native test helpers require assertions.')
@@ -160,7 +160,7 @@ class Audit:
             else: args=[mode,*units,'-o',output]
             if target: args+=['--target',target]
             try:
-                p=invoke([exe,*args],folder,None,timeout=60)
+                p=invoke([exe,*([] if reference else ['dev']),*args],folder,None,timeout=60)
                 msg=json.loads(p.stdout)
                 if not isinstance(msg,dict): raise ValueError('expected a JSON object')
             except (AssertionError,OSError,ValueError,TimeoutExpired) as exc:
@@ -306,14 +306,14 @@ class Audit:
                 row['issues'].append('multi-file output differs from independent arithmetic')
             if self.reference:
                 _,baseline,old=self.launch('pair-many',mode,units,reference=True)
-                if data!=old or reply!=baseline:
+                if data!=old or baseline!={'ok':True} or reply!=dev_success():
                     row['issues'].append('multi-file output differs from reference')
 
     def verify(self,name,raw,formula,values,oracle):
         row,checked,_=self.launch(name,'check',[raw])
         if self.reference:
             _,baseline,_=self.launch(name,'check',[raw],reference=True)
-            if checked!=baseline: row['issues'].append('check output differs from reference')
+            if baseline!={'ok':True} or checked!=dev_success(): row['issues'].append('check output differs from reference')
         for target in (host, 'linux-x64' if host=='windows-x64' else 'windows-x64'):
             results={}
             outputs={}

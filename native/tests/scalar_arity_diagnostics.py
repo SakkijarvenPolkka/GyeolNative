@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke
+from variants import cc, host, invoke, dev_command
 
 TARGETS = ('linux-x64', 'windows-x64')
 WRITERS = ('build', 'object', 'header', 'proof')
@@ -43,7 +43,7 @@ class Suite:
             args = ['check', *(['--export'] if mode == 'export' else []), unit, '--json']
             if mode == 'fix':
                 args.append('--fix-suggestions')
-        proc = invoke([self.compiler, *args, '--target', target], self.work, int(bool(error)))
+        proc = invoke(dev_command(self.compiler, *args, '--target', target), self.work, int(bool(error)))
         reply = json.loads(proc.stdout)
         assert unit.read_bytes() == source.encode() and reply['ok'] is (not error), reply
         assert out.exists() == (mode in WRITERS and not error), (mode, reply)
@@ -78,7 +78,7 @@ class Suite:
 
     def published_limits(self):
         def cli(*args):
-            result = invoke([self.compiler, *args], self.work)
+            result = invoke(dev_command(self.compiler, *args), self.work)
             self.counts['reference'] += 1
             return result.stdout
 

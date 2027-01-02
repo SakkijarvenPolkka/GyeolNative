@@ -5,7 +5,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, copy_compiler, host, invoke, root, suffix
+from variants import cc, copy_compiler, host, invoke, root, suffix, dev_success
 
 passed = 0
 
@@ -69,9 +69,9 @@ with TemporaryDirectory(dir=root/'build', prefix='seed-else-if-') as tmp:
     app.write_bytes(b'fn main(n:i64)->i64{if n<0{return 12345;}else if n==0{return 67890;}else{return n;}}')
     out = work/('caller'+suffix)
     for args in (['check', app, '--json'], ['build', app, '-o', out]):
-        row = json.loads(invoke([changed, *args], work, 1).stdout)
+        row = json.loads(invoke([changed, 'dev', *args], work, 1).stdout)
         check(row['code'] == 'S507' and not out.exists(), row)
-        check(json.loads(invoke([stack, *args], work).stdout) == {'ok': True}, args)
+        check(json.loads(invoke([stack, 'dev', *args], work).stdout) == dev_success(), args)
     for n, want in [(-1, 12345), (0, 67890), (19, 19)]:
         check(invoke([out, str(n)], work).stdout.splitlines() == [str(want).encode()], n)
 

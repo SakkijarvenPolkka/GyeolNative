@@ -15,7 +15,7 @@ from g15_binary_formats import read, spans
 from incremental_g03_audit import snapshot
 from native_integrity import image_check
 from parallel_codegen_g07 import command, digest, image_rows, same
-from variants import cc, host, invoke, root
+from variants import cc, host, invoke, root, dev_success
 
 UNITS = ['main.gy', 'module.gy']
 CASES = 32 * 32 * 64
@@ -94,7 +94,7 @@ def verify_export(files, target):
         verify_image(files[label], target == 'windows-x64', leaf)
 
 
-def exercise(compiler, target, work, trace):
+def exercise(compiler, target, work, trace, *, historical=False):
     caller, module = (work/name for name in UNITS)
     source = fixture()
     caller.write_bytes(CALLER % b'z')
@@ -106,6 +106,8 @@ def exercise(compiler, target, work, trace):
 
     def cli(verb, jobs=None, output=None, state=None):
         args = command(compiler, verb, UNITS, target, jobs, output)
+        if not historical:
+            args.insert(1, 'dev')
         return args + (['--incremental', state.name] if state else [])
 
     def build(label, expected, jobs=None, state=None, stats=None):
@@ -120,7 +122,9 @@ def exercise(compiler, target, work, trace):
         else:
             raw = invoke(args, work).stdout
         reply = json.loads(raw)
-        want = {'ok': True} if not state else {'ok': True, 'incremental': stats}
+        want = {'ok': True} if historical else dev_success()
+        if state:
+            want['incremental'] = stats
         assert reply == want and reply['ok'] is True, (label, reply)
         if state:
             assert all(type(v) is int for k, v in reply['incremental'].items() if k != 'cache')
@@ -165,7 +169,7 @@ def exercise(compiler, target, work, trace):
         text = CALLER % (b'63 - z' if reverse else b'z')
         replace_input(caller, text)
         expected = answers(reverse)
-        assert json.loads(invoke(cli('check'), work).stdout) == {'ok': True}
+        assert json.loads(invoke(cli('check'), work).stdout) == ({'ok': True} if historical else dev_success())
         plain = files[label] = build(label, expected)
         same(build(label+'-parallel', expected, 2), plain, label)
         cold = label == 'original'
@@ -197,7 +201,7 @@ def exercise(compiler, target, work, trace):
     same(build('bypass', expected, 2, other, dict(HIT, cache='bypass')), plain, 'bypass')
     assert snapshot(other) == unrelated and snapshot(cache) == before
     for verb in EXPORTS[1:]:
-        assert json.loads(invoke(cli(verb), work).stdout) == {'ok': True}
+        assert json.loads(invoke(cli(verb), work).stdout) == ({'ok': True} if historical else dev_success())
         if verb != 'export':
             files[verb] = (work/verb).read_bytes()
     verify_export(files, target)
@@ -223,7 +227,7 @@ def main():
         result = summary[role] = dict(sha256=digest(compiler.read_bytes()))
         for target in ('linux-x64', 'windows-x64'):
             with TemporaryDirectory(dir=root/'build', prefix='bounds-') as folder:
-                files, result[target] = exercise(compiler, target, Path(folder), args.observe_workers)
+                files, result[target] = exercise(compiler, target, Path(folder), args.observe_workers, historical=role == 'reference')
             if role == 'reference':
                 baseline[target] = files
             elif baseline:

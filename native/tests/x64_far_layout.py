@@ -34,7 +34,7 @@ def run():
             invoke([cc,'rebuild','-o',compiler],work,timeout=120)
             for target in ('linux-x64','windows-x64'):
                 img = work/(target+'-'+str(shift)+'.exe')
-                args = [compiler,'build',unit,'--target',target,'-o',img]
+                args = [compiler,'dev','build',unit,'--target',target,'-o',img]
                 if shift==63 or (target=='windows-x64' and shift>=32):
                     err = json.loads(invoke(args,work,1).stdout)
                     assert err['code']=='S411' and not img.exists(),err
@@ -66,7 +66,7 @@ def run():
                 ffi = root/'examples/ffi'
                 osname = target.split('-')[0]
                 thread = work/(target+str(shift)+'-thread.exe')
-                invoke([compiler,'build-many','-o',thread,ffi/'thread.gy',
+                invoke([compiler,'dev','build-many','-o',thread,ffi/'thread.gy',
                         ffi/('thread-'+osname+'.gy'),'--target',target],work)
                 checked += 1
                 if target=='linux-x64' and not win:

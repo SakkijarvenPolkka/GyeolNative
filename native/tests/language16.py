@@ -17,7 +17,7 @@ with TemporaryDirectory(dir=root/'build',prefix='language16-') as folder:
     def build(s,more=()):
         src.write_bytes(s.encode())
         out=w/(str(count)+suffix)
-        args=[cc,'build',src,'-o',out] if not more else [cc,'build-many','-o',out,src,*more]
+        args=[cc,'dev','build',src,'-o',out] if not more else [cc,'dev','build-many','-o',out,src,*more]
         invoke(args,w)
         index=json.loads(invoke([cc,'inspect',src,*more,'--symbols'],w).stdout)
         check(index['ok'],s)
@@ -32,7 +32,7 @@ with TemporaryDirectory(dir=root/'build',prefix='language16-') as folder:
     def reject(s,code,span=None,hint='',one=False):
         src.write_bytes(s.encode())
         out=w/(str(count)+suffix)
-        data=json.loads(invoke([cc,'check',src,'--json','--fix-suggestions'],w,1).stdout)
+        data=json.loads(invoke([cc,'dev','check',src,'--json','--fix-suggestions'],w,1).stdout)
         if one: check(len(data['diagnostics'])==1,data)
         first=data['diagnostics'][0]
         check(first['code']==code,(s,first))
@@ -40,7 +40,7 @@ with TemporaryDirectory(dir=root/'build',prefix='language16-') as folder:
             sl=first['span']
             check(s.encode()[sl['start']:sl['end']]==span.encode(),(s,first))
         if hint: check(hint in first.get('hint',''),first)
-        check(json.loads(invoke([cc,'build',src,'-o',out],w,1).stdout)['code']==code and not out.exists(),s)
+        check(json.loads(invoke([cc,'dev','build',src,'-o',out],w,1).stdout)['code']==code and not out.exists(),s)
     # Exercise both an allocation at the current scope and one hidden
     # behind an allocating call. The arithmetic counts decimal digits.
     total=sum(9*10**(i-1)*i for i in range(1,7))+1+2000000*7

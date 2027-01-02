@@ -82,7 +82,7 @@ def reject_source(suite, src, code):
     unit=suite.work/'bad.gy'
     unit.write_text(src,'ascii')
     out=suite.work/'absent.json'
-    data=suite.cmd([cc,'proof',unit,'-o',out],1)
+    data=suite.cmd([cc,'dev','proof',unit,'-o',out],1)
     assert data['code']==code and not out.exists(),data
     suite.counts['refused']+=1
 
@@ -131,7 +131,7 @@ def independent_runtime(suite):
     for label, folder in [('baseline',root), ('permuted',isolated)]:
         output = work / (label + suffix)
         result = suite.cmd([sys.executable, '-IBS', folder / 'bootstrap/portable_scalar.py',
-                            source, '--compiler', cc, '--checker', suite.checker, '-o', output])
+                            source, '--dev', '--compiler', cc, '--checker', suite.checker, '-o', output])
         assert result['ok'] and result['scope']=='portable-image' and not result['objectCompared']
         actual = invoke([output], work).stdout
         if label=='baseline':

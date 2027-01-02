@@ -355,8 +355,11 @@ fn sc_merge(top:i64,saved:i64,mask:i64,site:i64)->i64 {
         let cell:i64 = sc_scratch(top+j);
         var next:i64 = get(ir_local(j));
         if mask != 0 && next != get(cell) {
-            next = sc_choose(mask,next,get(cell),site);
-            if next < 0 { return next; }
+            let chosen:i64 = sc_choose(mask,next,get(cell),site);
+            if chosen < 0 { return chosen; }
+            let row:i64 = obj_meta(get(C_IR_FN));
+            let origin:SCFlow = sc_arms(row,SCFlow(chosen,0),next,get(cell),SCTest(site,IR_NE,mask,0));
+            next = origin.value;
         }
         _ = put(cell,next);
         j = j+1;
@@ -597,7 +600,7 @@ fn sc_run_job(row:i64,job:i64,saved:i64)->i64 {
     return put(ir_addr(get(job))+1,flow.value);
 }
 fn sc_copy(i:i64)->i64 {
-    return paged_row(Region(0,0,8),i,K_PAGE_SC_REORDER);
+    return paged_row(Region(0,0,9),i,K_PAGE_SC_REORDER);
 }
 // Resolve forward edges by an explicit postorder walk. Keep argument
 // indices stable and let the normal compactor perform liveness and CSE.
@@ -613,6 +616,7 @@ fn sc_reorder(root:i64)->i64 {
             j = j+1;
         }
         _ = put(dest+5,get(src+7));
+        _ = put(dest+8,ir_info(i).first);
         _ = put(dest+6,0);
         i = i+1;
     }
@@ -640,7 +644,7 @@ fn sc_reorder(root:i64)->i64 {
                     var result:i64 = x;
                     if get(p) != IR_UNKNOWN {
                         let q:IRInst = IRInst(get(p),x,y,get(p+3),get(p+4));
-                        result = kg_value(q,get(p+5));
+                        result = kg_capture(q,get(p+5),get(p+8));
                     }
                     if result < 0 { return result; }
                     if result == 0 { return fail_at(350,get(p+5)); }

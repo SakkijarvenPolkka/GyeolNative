@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,host,suffix,invoke
+from variants import root,cc,host,suffix,invoke,dev_success
 
 n=0
 
@@ -25,7 +25,7 @@ def check(src,many=False):
     paths=inputs(src)
     cmd=['check-many' if len(paths)>1 else 'check',*paths,'--json']
     if many: cmd+=['--fix-suggestions']
-    row=call(cc,*cmd,code=1)
+    row=call(cc,'dev',*cmd,code=1)
     if many:
         assert not row['complete']
         return row['diagnostics']
@@ -35,11 +35,11 @@ def compile_one(src,code=None,*opts):
     cmd=(['build-many','-o',dst,*paths] if len(paths)>1 else ['build',paths[0],'-o',dst])
     if '--timed' in opts and len(paths)>1:
         cmd.insert(1,'--timed');opts=tuple(v for v in opts if v!='--timed')
-    data=call(cc,*cmd,*opts,code=int(bool(code)))
+    data=call(cc,'dev',*cmd,*opts,code=int(bool(code)))
     if code:
         assert data.get('code')==code and not dst.exists(),data
         return data
-    assert data=={'ok':True} and dst.is_file(),data
+    assert data==dev_success() and dst.is_file(),data
     return call(dst,program=True)
 def piece(src,d):
     return src.encode()[d['span']['start']:d['span']['end']].decode()

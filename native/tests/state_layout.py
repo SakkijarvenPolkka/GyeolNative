@@ -147,12 +147,12 @@ with TemporaryDirectory(dir=root/'build') as d:
     def save(program): path.write_bytes(program.encode())
     def reject(program,err):
         save(program)
-        diag=json.loads(invoke([cc,'check',path,'--json'],w,1).stdout)
+        diag=json.loads(invoke([cc,'dev','check',path,'--json'],w,1).stdout)
         check(diag['code']==err,diag)
     def run(program,expected):
         save(program)
         exe=w/(str(count)+suffix)
-        invoke([cc,'build',path,'-o',exe],w)
+        invoke([cc,'dev','build',path,'-o',exe],w)
         check(invoke([exe],w).stdout.splitlines()==[str(expected).encode()])
     run('const A=12; fn main()->i64{let A=7; return A*B;} const B=6;',42)
     run('const LOW=-9223372036854775808; fn main()->i64 { return LOW; }',-2**63)

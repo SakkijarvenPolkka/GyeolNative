@@ -1,23 +1,23 @@
 # 결(Gyeol) 프로그래밍 언어
 
-**0.2.0-rc.3** · [변경 내역](native/docs/changes.md) · [0.2.0 RC3 배포본](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0-rc.3) · [MIT](LICENSE)
+**0.2.0** · [변경 내역](native/docs/changes.md) · [배포 파일](https://github.com/SakkijarvenPolkka/GyeolNative/releases/tag/v0.2.0) · [MIT](LICENSE)
 
 **결**(Gyeol)은 Windows와 Linux의 x86-64 환경에서 실행되는 저수준 프로그래밍 언어이자 네이티브 컴파일러입니다. 두 환경에서 모두 x86-64 실행 파일과 오브젝트, x86-64·AArch64·RV64IM용 보드 이미지, x64 UEFI 응용 프로그램을 만들 수 있습니다. 시드와 컴파일러를 결 자체와 결 어셈블리로 구현했습니다. 목표는 이 기반 위에 고수준 언어를 처음부터 쌓는 것입니다. AI가 작성한 저수준 코드를 사람이 검토할 수 있도록, 지원하는 함수에서는 `@spec`으로 계산 결과를 지정하고 `@machine_contract`로 기계어 자원을 제한합니다. 새 문법을 늘리기 전에 일반 코드에서 같은 계산을 다르게 써도 결과와 오류 위치가 유지되는지 확인합니다.
 
 *Gyeol (결) is a low-level language with a self-hosted compiler for Windows and Linux x86-64. It also emits flat images for x86-64, AArch64 and RV64IM. [Read this in English](native/README.md).*
 
-## 0.2.0 RC3에서 시작하기
+## 0.2.0 시작하기
 
 기본 `check`, `build`, `proof`, `object`, `header`, `verify`는 검토한 정책이 있는 프로젝트용입니다.
 모든 함수의 `@spec`, `@machine_contract`, `nmh:data`를 확인하고 독립 실행 파일 `gyeol-verify`가 완성된 기계어와 증거를 대조합니다.
-필수 파일이나 선언이 빠지면 거절합니다. 일반 빌드에 필요한 프로젝트 도구는 [설치와 이전 안내](native/docs/rc3.md)에서 확인하세요.
+필수 파일이나 선언이 빠지면 거절합니다. 인증에 필요한 프로젝트 도구는 [설치와 이전 안내](native/docs/rc4.md)에서 확인하세요.
 
 첫 인증 프로필은 Windows와 Linux x64의 단일 파일 순수 i64 호출 트리에 한정됩니다.
 반복문, FFI, 재귀, 부동소수점, 동적 표 조회와 여러 파일은 명시적인 미인증 개발 모드에서 사용하세요.
 기존 코드를 시험하려면 `native` 폴더에서 Windows는 `.\build\gyeol.exe dev build examples\sum.gy -o build\sum.exe`, Linux는 `./build/gyeol-linux-x64 dev build examples/sum.gy -o build/sum`을 실행하세요.
 실행 인수 `99`의 결과는 `4950`입니다. 개발 성공에는 인증 영수증이 없습니다.
 
-[인증 범위와 신뢰 경계](native/docs/closed-project.md) · [RC3 검증과 정식 출시 조건](native/docs/release-readiness.md)
+[인증 범위와 신뢰 경계](native/docs/closed-project.md) · [검증 및 출시 기준](native/docs/release-readiness.md)
 아래의 이전 기능별 예제는 개발 모드를 사용합니다. 단독 산술 검증의 지원 범위와 프로젝트 인증의 지원 범위는 다릅니다.
 
 ## 0.2.0 RC2 통합판
@@ -171,13 +171,13 @@ cmp build/a build/b
 
 출력에는 새 파일 이름을 쓰세요. [증분 캐시](native/docs/incremental.md)에는 원본 코드와 실행 파일이 들어가므로 본인만 관리하는 디렉터리에 두세요. [병렬 빌드](native/docs/parallel.md)의 `--jobs` 값은 작업자 수의 상한입니다. 단일 함수나 장치용 코드는 직렬로 생성합니다. [`bare-x64` 예제](native/docs/changes.md#flat-x64-images)는 같은 알고리즘을 운영체제 없이 호출할 수 있는 코드로 만듭니다.
 
-## 0.2.0 RC3 다운로드
+## 0.2.0 다운로드
 
-Windows와 Linux용 ZIP에는 실행 파일과 결 소스가 들어 있습니다. 정책 설치에는 같은 버전의 개발 도구가 필요합니다. [설치 및 RC2에서 재빌드](native/docs/rc3.md)를 참고하세요.
+처음 사용한다면 실행 파일, 소스, 발급기, 자체 시험이 들어 있는 [Windows x64 오프라인 ZIP](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-win64-offline.zip) 또는 [Linux x64 오프라인 ZIP](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-linux-x64-offline.zip)을 선택하세요. 체크섬을 대조하고 빈 폴더에 푼 뒤 첫 화면의 README를 따라가세요. 아래의 작은 플랫폼 ZIP은 전체 시험을 실행하려면 같은 버전의 개발 도구 ZIP을 합쳐야 합니다. [설치와 정책 이전](native/docs/rc4.md)에는 기존 코드와 새 정책을 구분하는 방법이 나옵니다.
 
-[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-bmp.zip)
+[Windows x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-win64.zip) · [Linux x64](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-linux-x64.zip) · [소스](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-src.zip) · [BMP 필터](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-bmp.zip)
 
-[독립 검증기 2종](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-verifiers.zip) · [커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/Gyeol-0.2.0-rc.3-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0-rc.3/SHA256SUMS)
+[독립 검증기 2종](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-verifiers.zip) · [커널과 헤더](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-kernels.zip) · [선택형 개발 도구](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-tools.zip) · [재검증 자료](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/Gyeol-0.2.0-verification.zip) · [검증 기록](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/verification.json) · [SHA256SUMS](https://github.com/SakkijarvenPolkka/GyeolNative/releases/download/v0.2.0/SHA256SUMS)
 
 ## 대상 선택하기
 

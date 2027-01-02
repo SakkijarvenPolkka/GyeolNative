@@ -53,12 +53,12 @@ def isolated(compiler='gyeol.exe',history='gyeol-history.exe'):
 $version=Invoke-GyeolChecked '.\cc.exe' @('--version')
 $null=Invoke-GyeolChecked '.\cc.exe' @('rebuild','-o','one.exe')
 $null=Invoke-GyeolChecked '.\one.exe' @('rebuild','-o','two.exe')
-$null=Invoke-GyeolChecked '.\two.exe' @('check','sum.gy')
-$null=Invoke-GyeolChecked '.\two.exe' @('build','sum.gy','-o','sum.exe')
-$null=Invoke-GyeolChecked '.\two.exe' @('build','format.gy','-o','format.exe')
-$tests=Invoke-GyeolChecked '.\two.exe' @('test','streamtest.gy')
+$null=Invoke-GyeolChecked '.\two.exe' @('dev','check','sum.gy')
+$null=Invoke-GyeolChecked '.\two.exe' @('dev','build','sum.gy','-o','sum.exe')
+$null=Invoke-GyeolChecked '.\two.exe' @('dev','build','format.gy','-o','format.exe')
+$tests=Invoke-GyeolChecked '.\two.exe' @('dev','test','streamtest.gy')
 if(!(($tests[-1]|ConvertFrom-Json).ok)){throw 'native test'}
-$sum=Invoke-GyeolChecked '.\one.exe' @('run','sum.gy','100')
+$sum=Invoke-GyeolChecked '.\one.exe' @('dev','run','sum.gy','100')
 if($sum -ne '5050'){throw 'wrong sum'}
 $null=Invoke-GyeolChecked '.\history.exe' @('init')
 $null=Invoke-GyeolChecked '.\history.exe' @('commit','first','sum.gy')
@@ -66,7 +66,7 @@ $null=Invoke-GyeolChecked '.\history.exe' @('commit','second','sum.gy','format.g
 $log=Invoke-GyeolChecked '.\history.exe' @('log')
 $verified=Invoke-GyeolChecked '.\history.exe' @('verify')
 $null=Invoke-GyeolChecked '.\history.exe' @('restore','1','sum.gy','restored.gy')
-$restored=Invoke-GyeolChecked '.\two.exe' @('run','restored.gy','10')
+$restored=Invoke-GyeolChecked '.\two.exe' @('dev','run','restored.gy','10')
 if($restored -ne '55'){throw 'restore failed'}
 if(Get-ChildItem -LiteralPath . -Filter 'gyeol-local-*.exe'){throw 'unclean runner'}
 [ordered]@{absent=$absent;version=$version;sum=$sum;history=$log;verified=$verified;restored=$restored;nativeTests=1} | ConvertTo-Json -Compress
@@ -105,10 +105,10 @@ try {
         lex.write_text(old.replace(marker,marker+'\n    if a == 60 && b == 62 { return 258; }'),encoding='utf-8',newline='\n')
         (stage/'new.gy').write_text('fn main()->i64 { if 5 <> 7 { return 42; } return 0; }',encoding='ascii')
         changed=fresh(stage,r"""
-$initial=& .\cc.exe check new.gy
+$initial=& .\cc.exe dev check new.gy
 if($LASTEXITCODE -ne 1){throw 'old grammar accepted the change'}
 $null=Invoke-GyeolChecked '.\two.exe' @('rebuild','-o','experimental.exe')
-$answer=Invoke-GyeolChecked '.\experimental.exe' @('run','new.gy')
+$answer=Invoke-GyeolChecked '.\experimental.exe' @('dev','run','new.gy')
 if($answer -ne '42'){throw 'new grammar did not take effect'}
 $null=Invoke-GyeolChecked '.\experimental.exe' @('rebuild','-o','experimental2.exe')
 [ordered]@{absent=$absent;oldError=($initial|ConvertFrom-Json).code;newAnswer=$answer} | ConvertTo-Json -Compress

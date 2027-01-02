@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,host,suffix,invoke
+from variants import root,cc,host,suffix,invoke,dev_success
 
 checks=0
 def check(ok,why):
@@ -19,18 +19,18 @@ def commands():
         path=root/'examples'/(name+'.gy')
         for args in ([path,'--json'],['--export',path],['--export',path,'--json'],
                      [path,'--export','--json'],[path,'--json','--export']):
-            got=json.loads(invoke([cc,'check',*args],work).stdout)
-            check(got=={'ok':True} and not list(work.iterdir()),(args,got))
+            got=json.loads(invoke([cc,'dev','check',*args],work).stdout)
+            check(got==dev_success() and not list(work.iterdir()),(args,got))
     unit=work/'check.gy'
     unit.write_text('fn main()->i64 { return 0; }',encoding='ascii')
-    check(json.loads(invoke([cc,'check','--export',unit],work,1).stdout)['code']=='S350','no exports')
+    check(json.loads(invoke([cc,'dev','check','--export',unit],work,1).stdout)['code']=='S350','no exports')
     example=root/'examples'/'pcm_double.gy'
-    check(json.loads(invoke([cc,'build',example,'-o','bad'+suffix],work,1).stdout)['code']=='S308','no entry')
+    check(json.loads(invoke([cc,'dev','build',example,'-o','bad'+suffix],work,1).stdout)['code']=='S308','no entry')
     bad=example.read_text('utf8').replace('add_sat(','add_wrap(')
     unit.write_bytes(bad.encode())
     for args in (['check',unit],['check','--export',unit],['proof',unit,'-o','unexpected'],
                  ['object',unit,'-o','unexpected'],['header',unit,'-o','unexpected']):
-        result=json.loads(invoke([cc,*args],work,1).stdout)
+        result=json.loads(invoke([cc,'dev',*args],work,1).stdout)
         check(result['code']=='S324' and result['contractFailure']['actual']==-32768,result)
     check(list(work.iterdir())==[unit],'check or a rejected artifact wrote a file')
 
@@ -53,7 +53,7 @@ fn lift(data:*mut u8,n:usize)->i32 {{
         path=work/'order.gy'
         path.write_bytes(source.encode())
         target=work/'proof.json'
-        invoke([cc,'proof',path,'-o',target],work)
+        invoke([cc,'dev','proof',path,'-o',target],work)
         result=json.loads(target.read_bytes())['exports'][0]
         target.unlink()
         check(result['proof']['spills']==0,result)
@@ -79,7 +79,7 @@ def manual():
         src=work/'sample.gy'
         src.write_bytes(text.encode())
         out=work/'test.json'
-        invoke([cc,'proof',src,'-o',out],work)
+        invoke([cc,'dev','proof',src,'-o',out],work)
         record=json.loads(out.read_bytes())['exports'][0]
         out.unlink()
         check(record['arithmetic']=='exhaustive',record)
@@ -118,7 +118,7 @@ fn unchanged(buf:*mut u8, n:usize)->i32 {
         delta='div('+term+',mul(65025,255))'
         src.write_bytes(pattern.replace('DIFF',delta).encode())
         out=work/'bad.o'
-        failure=json.loads(invoke([cc,'object',src,'-o',out],work,1).stdout)
+        failure=json.loads(invoke([cc,'dev','object',src,'-o',out],work,1).stdout)
         fact=failure['contractFailure']
         check(failure['code']=='S324' and fact['reason']=='spec_mismatch',failure)
         check(fact['inputs']==[255,b,255] and fact['laneMask']==7,failure)
@@ -134,7 +134,7 @@ def packed_allowance():
                        '@machine_contract {target:x86_64 max_bytes:400 max_branches:8 require_simd:true}\n'
                        f'fn identity(data:*mut u8,n:usize)->i32 {{kernel {shape} {{{body}}}}}',encoding='ascii')
         proof.unlink(missing_ok=True)
-        result=json.loads(invoke([cc,'proof',src,'-o',proof],work,int(reason is not None)).stdout)
+        result=json.loads(invoke([cc,'dev','proof',src,'-o',proof],work,int(reason is not None)).stdout)
         check(result['ok']==(reason is None) and proof.exists()==result['ok'],result)
         if reason is None: return json.loads(proof.read_bytes())['exports'][0]['spec']
         failure=result['contractFailure']
@@ -193,8 +193,8 @@ fn main()->i64 {
         src=work/'bright.gy'
         src.write_text(source+'} return 0; }\n',encoding='ascii')
         exe=work/(f'b{i}'+suffix)
-        status=json.loads(invoke([cc,'build',src,'-o',exe],work).stdout)
-        check(status=={'ok':True},(i,status))
+        status=json.loads(invoke([cc,'dev','build',src,'-o',exe],work).stdout)
+        check(status==dev_success(),(i,status))
         check(invoke([exe],work).stdout.strip()==b'0',i)
     return len(funcs)
 

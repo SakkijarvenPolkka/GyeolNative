@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import json, re, struct, sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import copy_compiler,root,cc,host,suffix,invoke
+from variants import copy_compiler,root,cc,host,suffix,invoke,dev_success
 
 count=0
 def check(ok,why):
@@ -90,12 +90,12 @@ def kernel(body,simd=False,limit=320):
 def artifact(source,verb='object',err=None,compiler=cc):
     src=work/'input.gy'; src.write_text(source,encoding='utf8',newline='\n')
     output=work/('artifact-%d'%count)
-    r=invoke([compiler,verb,src,'-o',output],work,1 if err else 0)
+    r=invoke([compiler,'dev',verb,src,'-o',output],work,1 if err else 0)
     d=json.loads(r.stdout)
     if err:
         check(d.get('code')==err and not output.exists(),(d,err,source[:125]))
         return d
-    check(d=={'ok':True} and output.is_file(),r.stdout)
+    check(d==dev_success() and output.is_file(),r.stdout)
     return output.read_bytes()
 
 if __name__=='__main__':
@@ -250,7 +250,7 @@ if __name__=='__main__':
     # Never overwrite a pre-existing file, even when all verification succeeds.
     sent=work/'preserved'; sent.write_bytes(b'unchanged')
     for verb in ('object','header','proof'):
-        invoke([cc,verb,work/'input.gy','-o',sent],work,1)
+        invoke([cc,'dev',verb,work/'input.gy','-o',sent],work,1)
         check(sent.read_bytes()==b'unchanged','exclusive output '+verb)
     # Build one isolated diagnostic compiler. Damage the finished object
     # after encoding, with individual budgets selecting each corruption.

@@ -7,7 +7,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import cc, host, invoke, root, suffix
+from variants import cc, host, invoke, root, suffix, dev_command, dev_success
 from fp_target_isolation import compile_for, targets
 
 HOSTS = ('linux-x64', 'windows-x64')
@@ -71,7 +71,7 @@ def contracts(work, target, counts):
             if verb in WRITERS:
                 opts = ['-o', dest]
             code = 'S350' if label == 'ordinary' and verb in EXPORTS else error
-            cmd = [cc, *verb.split(), src, *opts, '--target', target]
+            cmd = dev_command(cc, *verb.split(), src, *opts, '--target', target)
             reply = json.loads(invoke(cmd, work, int(bool(code))).stdout)
             assert reply['ok'] == (not code), (label, verb, reply)
             assert dest.exists() == (not code and verb in WRITERS)
@@ -134,7 +134,7 @@ def boundaries(work, counts):
     for target in HOSTS:
         out = work/('initializer-'+target)
         for args in (['check', constant, '--json'], ['build', constant, '-o', out]):
-            err = json.loads(invoke([cc, *args, '--target', target], work, 1).stdout)
+            err = json.loads(invoke(dev_command(cc, *args, '--target', target), work, 1).stdout)
             assert err['code'] == 'S335' and err['offset'] == 8 and not out.exists(), err
         counts['typePairs'] += 1
         for i, (code, body) in enumerate(bad):
@@ -160,10 +160,10 @@ def cache(work, target, counts):
                                                   (LIB, 'hit', 0x40e00000),
                                                   (LIB.replace('+to_f32', '-to_f32'), 'written', 0x40a00000))):
         lib.write_bytes(text.encode())
-        cmd = [cc, 'check-many', app, lib, '--json', '--target', target]
-        assert json.loads(invoke(cmd, work).stdout) == {'ok': True}
+        cmd = [cc, 'dev', 'check-many', app, lib, '--json', '--target', target]
+        assert json.loads(invoke(cmd, work).stdout) == dev_success()
         out = work/(target+str(index)+suffix)
-        cmd = [cc, 'build-many', app, lib, '-o', out, '--jobs', '2', '--target', target,
+        cmd = [cc, 'dev', 'build-many', app, lib, '-o', out, '--jobs', '2', '--target', target,
                '--incremental', cache]
         info = json.loads(invoke(cmd, work).stdout)
         assert info['ok'] and info['incremental']['cache'] == status, info

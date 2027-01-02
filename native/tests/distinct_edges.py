@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import ModuleBuilder, cc, host, invoke, root, suffix
+from variants import ModuleBuilder, cc, host, invoke, root, suffix, dev_command
 
 
 def require(ok, detail):
@@ -26,7 +26,7 @@ def compile_one(source, verb='build', code=''):
 
 
 def cli(*args, status=0):
-    return json.loads(invoke([compiler, *args], work, status).stdout)
+    return json.loads(invoke(dev_command(compiler, *args), work, status).stdout)
 
 
 def reject(text, code, token):

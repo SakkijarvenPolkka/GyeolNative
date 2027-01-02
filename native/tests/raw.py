@@ -6,7 +6,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import root, cc, host, suffix, invoke
+from variants import root, cc, host, suffix, invoke, dev_success
 
 checks = 0
 serial = 0
@@ -26,12 +26,12 @@ def build(source, error=None):
     exe = work/(unit.stem+suffix)
     for verb in ('check', 'build'):
         args = ['--json'] if verb == 'check' else ['-o', exe]
-        cmd = [cc, verb, unit, *args]
+        cmd = [cc, 'dev', verb, unit, *args]
         info = json.loads(invoke(cmd, work, int(error is not None)).stdout)
         if error:
             check(info['code'] in error and not exe.exists(), (source, info))
         else:
-            check(info == {'ok': True}, info)
+            check(info == dev_success(), info)
     if error:
         return None, None
     result = json.loads(invoke([cc, 'inspect', unit, '--json'], work).stdout)

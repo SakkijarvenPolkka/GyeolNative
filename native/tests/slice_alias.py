@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import ModuleBuilder, cc, host, invoke, root, suffix
+from variants import ModuleBuilder, cc, host, invoke, root, suffix, dev_success
 
 SOURCE = Path(__file__).with_suffix('.gy').read_text('utf8')
 TARGETS = ('linux-x64', 'windows-x64')
@@ -135,7 +135,7 @@ def edits(compiler, target, work, counts):
         nonlocal serial
         serial += 1
         out = folder/(str(serial)+suffix)
-        cmd = [compiler, 'build-many']
+        cmd = [compiler, 'dev', 'build-many']
         if jobs:
             cmd += ['--jobs', str(jobs)]
         cmd += ['-o', out, lib, entry, '--target', target]
@@ -154,8 +154,8 @@ def edits(compiler, target, work, counts):
         helper = pre.replace('src[i]+i+1', f'src[i]+i+{bias}')
         lib.write_bytes(helper.encode())
         entry.write_bytes(main.encode())
-        cmd = [compiler, 'check-many', lib, entry, '--json', '--target', target]
-        assert json.loads(invoke(cmd, folder).stdout) == {'ok': True}
+        cmd = [compiler, 'dev', 'check-many', lib, entry, '--json', '--target', target]
+        assert json.loads(invoke(cmd, folder).stdout) == dev_success()
         clean = compile_pair().read_bytes()
         assert compile_pair(2, 'written').read_bytes() == clean
         before = cache.read_bytes()
@@ -209,7 +209,7 @@ def main():
                 assert got == output(bytes([10, 11, 13, 16, 20])), got
             counts['buildTargets'] += 1
             # The fixture has no contracted export.
-            command = [compiler, 'check', '--export', work/'unit.gy', '--json', '--target', target]
+            command = [compiler, 'dev', 'check', '--export', work/'unit.gy', '--json', '--target', target]
             unavailable = json.loads(invoke(command, work, 1).stdout)
             for verb in ('object', 'header', 'proof'):
                 info = build(SOURCE, verb, 'S350', target)

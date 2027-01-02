@@ -535,9 +535,9 @@ def controls(compiler, folder):
         for target in TARGETS:
             app = folder/(src.stem+'-'+target+suffix)
             opts = ['--target', target]
-            checked = invoke([compiler, 'check', src, '--json', *opts], folder)
+            checked = invoke([compiler, 'dev', 'check', src, '--json', *opts], folder)
             assert json.loads(checked.stdout)['ok']
-            invoke([compiler, 'build', src, '-o', app, *opts], folder)
+            invoke([compiler, 'dev', 'build', src, '-o', app, *opts], folder)
             assert list(executable_ranges(app.read_bytes(), target))
             counts['accepted'] += 1
             if target != host:
@@ -590,9 +590,9 @@ def exercise(compiler, folder, owner_only):
         for target in TARGETS:
             opts = ['--target', target]
             app = folder/(name+'-'+target+suffix)
-            result = invoke([compiler, 'check', src, '--json', *opts], folder)
+            result = invoke([compiler, 'dev', 'check', src, '--json', *opts], folder)
             assert json.loads(result.stdout)['ok']
-            invoke([compiler, 'build', src, '-o', app, *opts], folder)
+            invoke([compiler, 'dev', 'build', src, '-o', app, *opts], folder)
             result = invoke([compiler, 'inspect', src, '--symbols', *opts], folder)
             info = json.loads(result.stdout)
             assert info['target'] == target
@@ -643,8 +643,8 @@ def exercise(compiler, folder, owner_only):
                 for target in TARGETS:
                     out = folder/(name+'-'+code+'-'+target+suffix)
                     opts = ['--target', target]
-                    chk = invoke([compiler, 'check', bad, '--json', *opts], folder, 1)
-                    bld = invoke([compiler, 'build', bad, '-o', out, *opts], folder, 1)
+                    chk = invoke([compiler, 'dev', 'check', bad, '--json', *opts], folder, 1)
+                    bld = invoke([compiler, 'dev', 'build', bad, '-o', out, *opts], folder, 1)
                     a, b = json.loads(chk.stdout), json.loads(bld.stdout)
                     assert not out.exists() and not a['ok'] and not b['ok']
                     assert a['code'] == b['code'] == code, (name, target, code, a, b)

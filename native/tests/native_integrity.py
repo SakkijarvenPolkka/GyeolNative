@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 import argparse, json, re, shutil, sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from cert_broker_role import broker_sites, LIN, WINHOST
 # The compiler and seed manifests use hs_sources. Assembly, the lexicon
 # and the standalone history tool enter through separate inputs.
 UNITS = ('platform/sources.txt', 'seed/sources.txt')
@@ -104,6 +106,9 @@ def windows_worker(name, rows, apis, invokes):
                 require(JOB_APIS[symbol] == frame, name, f'unexpected {symbol} in {frame}')
                 seen.add(symbol)
             if symbol == 'GetModuleFileNameW':
+                if frame == "entry" and label == "cert:enter":
+                    require(sum(r == "invoke iat:GetModuleFileNameW" and lab == "cert:enter" for _,lab,r in rows) == 1, name, "sibling identity")
+                    continue
                 require(frame in ('job-launch', 'ic:compiler'), name, 'unexpected module path query')
         if row == 'call job-launch':
             require(frame == 'job-execute', name, 'worker caller')
@@ -165,6 +170,7 @@ def windows_worker(name, rows, apis, invokes):
 def assembly(name, data):
     # hs_messages consumes > and | records as literal catalog, diagnostics
     # and C header templates (including __clang__). They are not instructions.
+    approved = broker_sites(name, data)
     message = name == 'host/program.gya'
     dll = frame = label = ''
     mode = 'all'
@@ -201,6 +207,8 @@ def assembly(name, data):
         if op == 'label':
             label = fields[1]
         if name == 'host/windows.gya':
+            if fields == ["invoke","iat:GetModuleFileNameW"] and label == "cert:enter":
+                require((line,"module") in approved, where, "unreviewed identity query")
             windows.append((frame, label, ' '.join(fields)))
         if op == 'dll':
             require(len(fields) == 3 and fields[1].lower() in LIBRARIES.get(name, ()), where, row)
@@ -229,6 +237,8 @@ def assembly(name, data):
             if op == 'call' and fields == ['call','win:run'] and label == 'have-spawn-argv':
                 require(caller_path == [['lea', 'rdx', 'rsp']], where, 'review the generated program path')
                 runner.append('call')
+            elif fields == ["call", "win:run"] and (line, "sibling") in approved:
+                require(frame == "entry" and label == "cert:append", where, "sibling launcher")
             elif op == 'frame' and fields[1] == 'win:run':
                 runner.append('frame')
             elif fields in (['je','win:launch'], ['label','win:launch']) and frame == 'win:run':
@@ -257,6 +267,8 @@ def assembly(name, data):
                 if number == 25:
                     require(name == 'host/linux.gya' and frame == 'buffer-space' and label == 'buffer-grow',
                             where, 'unexpected remap outside owned buffer growth')
+                elif name == "host/linux.gya" and (line, number) in approved:
+                    require(number in (89, 59) and label == ("cert:enter" if number == 89 else "cert:append"), where, "sibling syscall")
                 elif number in WORKER:
                     require(name == 'host/linux.gya' and frame == 'job-execute' and label == WORKER[number],
                             where, 'unexpected worker operation')
@@ -284,6 +296,8 @@ def audit(root):
     asm = {}
     for name in sorted(units):
         data = text(root, name)
+        if name in ("host/linux.gya","host/windows.gya"):
+            require(len(broker_sites(name, data)) == 2, name, "required sibling dispatch")
         if name.endswith('.gya'):
             asm[name] = assembly(name, data)
         elif name.endswith('.gy'):
@@ -293,6 +307,51 @@ def audit(root):
         require(invoked <= asm[table][0], name, f'unreviewed invokes {sorted(invoked - asm[table][0])}')
     return dict(gy=sum(s.endswith('.gy') for s in units), gya=len(asm),
                 workerFork=asm['host/linux.gya'][2], workerImage=asm['host/windows.gya'][2])
+
+
+def broker_controls(root):
+    changes = {
+        LIN: [
+            ('addr rdi ic:self','addr rdi cert:gate'), ('mov rsi r13','mov rsi r12'),
+            ('mov rdi rsp','mov rdi r13'), ('muli rdx 8','muli rdx 16'),
+            ('imm rax 89','imm rax 59'), ('imm rax 59','imm rax 322'),
+            (r'text ic:self /proc/self/exe\00',r'text ic:self /proc/1/exe\00'),
+            (r'text cert:gate gyeol-cert\00',r'text cert:gate other\00'),
+            ('label cli-more','label cli-more\n  imm rax 89\n  syscall'),
+            ('label cli-more','label cli-more\n  imm rax 59\n  syscall'),
+            ('label cli-more','label cli-more\n  jmp cert:append'),
+        ],
+        WINHOST: [
+            ('invoke iat:GetModuleFileNameW','invoke iat:GetCommandLineW'),
+            ('mov rdx r12\n  lea r8 rsp 160','mov rdx r13\n  lea r8 rsp 160'),
+            ('lea r8 rsp 160','lea r8 rsp 168'), ('cmp rax r13','cmp rax r12'),
+            ('call win:run','call job-launch'), ('invoke iat:GetCommandLineW\n  st rax rsp 160','imm rax 0\n  st rax rsp 160'),
+            (r'wide cert:gate gyeol-cert.exe\00',r'wide cert:gate other.exe\00'),
+            ('ja cert:abnormal', 'ja cert:no-gate'),
+            ('label win:wait-failed\n  imm rbx -2', 'label win:wait-failed\n  imm rbx -1'),
+            ('ld32 rbx rsp 208\n  jmp win:close', 'ld8 rbx rsp 208\n  jmp win:close'),
+            ('certifier_abnormal_exit', 'certifier_unavailable'),
+            ('label options\n','label options\n  call win:run\n'),
+            ('label options\n','label options\n  invoke iat:GetModuleFileNameW\n'),
+            ('label options\n','label options\n  jmp cert:append\n'),
+            ('mov rcx rbx\n  mov rdx r12\n  imm r8 0\n  imm r9 0\n  invoke iat:CreateProcessW',
+             'imm rcx 0\n  mov rdx r12\n  imm r8 0\n  imm r9 0\n  invoke iat:CreateProcessW'),
+        ],
+    }
+    refused = {}
+    for name, cases in changes.items():
+        data = text(root,name)
+        assembly(name,data)
+        for before, after in cases:
+            assert before in data, before
+            changed = data.replace(before,after,1)
+            try:
+                assembly(name,changed)
+            except ValueError:
+                continue
+            raise ValueError('Accepted a broker mutation in '+name+': '+before)
+        refused[name] = len(cases)
+    return refused
 
 
 def controls():
@@ -439,7 +498,7 @@ def standalone():
         shutil.copyfile(ROOT/'examples/sum.gy', src)
         out = work/('sum.exe' if win else 'sum')
         for args in (('check', src, '--json'), ('build', src, '-o', out)):
-            require(json.loads(invoke([host, *args], work).stdout) == {'ok': True}, src, args)
+            require(json.loads(invoke([host, 'dev', *args], work).stdout) == {'ok': True, 'certified': False, 'mode': 'development'}, src, args)
         image_check(out.read_bytes(), 'program', win)
         inputs = (0, 7, 100)
         for count in inputs:
@@ -448,8 +507,8 @@ def standalone():
 
         def imported(dep, target):
             image = work/('foreign.exe' if target == 'windows-x64' else 'foreign')
-            reply = invoke([host, 'build', dep, '-o', image, '--target', target], work)
-            require(json.loads(reply.stdout) == {'ok': True}, dep, 'control build failed')
+            reply = invoke([host, 'dev', 'build', dep, '-o', image, '--target', target], work)
+            require(json.loads(reply.stdout) == {'ok': True, 'certified': False, 'mode': 'development'}, dep, 'control build failed')
             return [image.read_bytes()]
 
         negative = foreign_controls(work, imported)
@@ -458,8 +517,8 @@ def standalone():
         pe = out.read_bytes()
         if not win:
             other = work/'sum.exe'
-            result = invoke([host, 'build', src, '-o', other, '--target', 'windows-x64'], work)
-            require(json.loads(result.stdout) == {'ok': True}, src, 'cross PE control')
+            result = invoke([host, 'dev', 'build', src, '-o', other, '--target', 'windows-x64'], work)
+            require(json.loads(result.stdout) == {'ok': True, 'certified': False, 'mode': 'development'}, src, 'cross PE control')
             pe = other.read_bytes()
             image_check(pe, 'program', True)
         changed = pe.replace(b'CloseHandle\0', b'DeleteFileW\0')
@@ -478,7 +537,7 @@ def main():
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError('verification requires assertions')
-    result = dict(sources=audit(ROOT), rejected=controls())
+    result = dict(sources=audit(ROOT), rejected=controls(), brokerRejections=broker_controls(ROOT))
     result['workerRejections'] = worker_controls(result['sources'])
     if args.standalone:
         result['standalone'] = standalone()

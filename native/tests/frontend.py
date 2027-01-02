@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from random import Random
 import json,re,sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,host,suffix,invoke
+from variants import root,cc,host,suffix,invoke,dev_command
 
 checks=serial=executions=0
 sizes=[]
@@ -40,14 +40,14 @@ def lower(text,large=False):
     dest=translate(text)
     raw=dest.read_bytes()
     exe=work/f'app{serial}{suffix}'
-    invoke([cc,'build',dest,'-o',exe],work)
+    invoke([cc,'dev','build',dest,'-o',exe],work)
     packed=dest.with_suffix('.gib')
     dumped=work/f'dump{serial}.gir'
     invoke([cc,'ir-pack',dest,'-o',packed],work)
     invoke([cc,'ir-dump',packed,'-o',dumped],work)
     check(dumped.read_bytes()==raw,'canonical GIR')
     other=work/f'packed{serial}{suffix}'
-    invoke([cc,'build',packed,'-o',other],work)
+    invoke([cc,'dev','build',packed,'-o',other],work)
     check(other.read_bytes()==exe.read_bytes(),'GIR and GIB executable bytes')
     if large:
         sizes=[f.stat().st_size for f in (src,dest,packed,exe)]
@@ -187,10 +187,10 @@ def ranges_and_bits():
     text='fn mix(a:0..31,b:0..31) @spec (a|b)^(a&b) {return a^b;}fn main(x){return mix(x,15);}'
     src=translate(text,True)
     exe=work/('bits'+suffix)
-    invoke([cc,'build',src,'-o',exe],work)
+    invoke([cc,'dev','build',src,'-o',exe],work)
     for x in (0,7,15,28,31):result(exe,x,x^15)
     wrong=translate(text.replace('return a^b','return a|b'),True)
-    info=json.loads(invoke([cc,'check',wrong,'--json'],work,1).stdout)
+    info=json.loads(invoke([cc,'dev','check',wrong,'--json'],work,1).stdout)
     check(info['code']=='S324' and info['contractFailure']['inputs']==[1,1],info)
     reject('fn main(n){for i in 0..n {i=1;}return n;}','i')
     reject('fn main(n){for i in 0..n {}return i;}','i')
@@ -203,13 +203,13 @@ def linked_contract():
     source=(root/'examples/contrast.txt').read_text('ascii')
     entry=translate(source,True)
     proof=work/'distance.json'
-    invoke([cc,'proof',entry,'-o',proof],work)
+    invoke([cc,'dev','proof',entry,'-o',proof],work)
     symbol,=json.loads(proof.read_bytes())['exports']
     body=bytes.fromhex(symbol['hex'])
     check(symbol['spec']['cases']==65536 and 'maxBytes' not in symbol['proof'],symbol)
     for target in ('linux-x64','windows-x64'):
         out=work/('distance-'+target+suffix)
-        invoke([cc,'build',entry,'-o',out,'--target',target],work)
+        invoke([cc,'dev','build',entry,'-o',out,'--target',target],work)
         check(out.read_bytes().count(body)==1,target)
         if host==target:
             for x in [-1,0,1,255,256,257,10752,65280,65535,2**63-1,0x300B427BA0135]:
@@ -218,7 +218,7 @@ def linked_contract():
                 result(out,x,expected)
     for mode in ('object','header'):
         out=work/('distance.'+mode)
-        invoke([cc,mode,entry,'-o',out],work)
+        invoke(dev_command(cc,mode,entry,'-o',out),work)
         check((body if mode=='object' else b'distance') in out.read_bytes(),mode)
     # Transport the entire entry through LF/CRLF conversion, including
     # the multi-line source map payload. The names are in the binary
@@ -247,11 +247,11 @@ def linked_contract():
     check(dumped.read_bytes()==raw,'canonical linked GIR')
     for target in ('windows-x64','linux-x64'):
         out=work/('binary-'+target+suffix)
-        invoke([cc,'build',packed,'-o',out,'--target',target],work)
+        invoke([cc,'dev','build',packed,'-o',out,'--target',target],work)
         check(out.read_bytes()==(work/('distance-'+target+suffix)).read_bytes(),target)
     for mode in ('object','header','proof'):
         out=work/('linked.'+mode)
-        invoke([cc,mode,packed,'-o',out],work)
+        invoke(dev_command(cc,mode,packed,'-o',out),work)
         check(out.read_bytes()==(proof if mode=='proof' else work/('distance.'+mode)).read_bytes(),mode)
     invalid=work/'invalid.gib'
     # Truncated and overflowed lengths, an unbound name, invalid text,
@@ -268,7 +268,7 @@ def linked_contract():
         invalid.write_bytes(bad)
         for mode in ('build','ir-dump','proof'):
             out=work/('bad-binary-'+mode+suffix)
-            info=json.loads(invoke([cc,mode,invalid,'-o',out],work,1).stdout)
+            info=json.loads(invoke(dev_command(cc,mode,invalid,'-o',out),work,1).stdout)
             check(info['code']==code and not out.exists(),(mode,info))
     for before,after,why in [('a - b','a + b','spec_mismatch'),('a: 0..255','a: -9223372036854775808..255','spec_domain')]:
         text='// 검증 🌱\n'+source.replace(before,after)
@@ -276,7 +276,7 @@ def linked_contract():
         dest.write_bytes(dest.read_bytes().replace(b'\n',b'\r\n'))
         for mode in ('check','build','object','header','proof','ir-pack'):
             out=work/('bad-'+mode+suffix)
-            cmd=[cc,mode,dest]+(['--json'] if mode=='check' else ['-o',out])
+            cmd=dev_command(cc,mode,dest)+(['--json'] if mode=='check' else ['-o',out])
             info=json.loads(invoke(cmd,work,1).stdout)
             check(info['code']=='S324' and not out.exists(),info)
             err=info['contractFailure']
@@ -295,7 +295,7 @@ def linked_contract():
         other.write_bytes(b'gir1\r\nlink '+str(n).encode()+b'\r\n'+tail)
         out=work/('boundary'+suffix)
         code=int(n!=count)
-        reply=json.loads(invoke([cc,'build',other,'-o',out],work,code).stdout)
+        reply=json.loads(invoke([cc,'dev','build',other,'-o',out],work,code).stdout)
         if code:
             check(reply['code']=='S343' and not out.exists(),reply)
         else:
@@ -309,7 +309,7 @@ def linked_contract():
         text='@spec { range0: 0 1 result: add(x0,1) } fn outer(x:i64)->i64{return x'+sign+'1;}'
         external.write_bytes(f'//%gy1 1\n//% 0 {len(text)} 19 100 123\n{text}'.encode())
         out=work/('external'+suffix)
-        info=json.loads(invoke([cc,'build-many','-o',out,link,external],work,int(sign=='-')).stdout)
+        info=json.loads(invoke([cc,'dev','build-many','-o',out,link,external],work,int(sign=='-')).stdout)
         if sign=='-':
             check(info['code']=='S324' and not out.exists() and
                   info['origin']==dict(file=19,start=100,end=123),info)
@@ -319,16 +319,16 @@ def linked_contract():
     # Accept the entire reference, then detect a wrong value at its deepest leaf.
     text='fn f(a:0..1) @spec a'+'+0'*50000+' {return a;}fn main(x){return f(x);}'
     huge=translate(text,True)
-    info=json.loads(invoke([cc,'check',huge,'--json'],work).stdout)
+    info=json.loads(invoke([cc,'dev','check',huge,'--json'],work).stdout)
     check(info['ok'],info)
     wrong=translate(text.replace('@spec a+0','@spec a+1'),True)
-    info=json.loads(invoke([cc,'check',wrong,'--json'],work,1).stdout)
+    info=json.loads(invoke([cc,'dev','check',wrong,'--json'],work,1).stdout)
     check(info['code']=='S324' and 'origin' in info and
           info['contractFailure']['reason']=='spec_mismatch',info)
     text='fn f(a:-4..4) @spec -(a*2+1) {return -a-a-1;}fn main(x){return f(x);}'
     neg=translate(text,True)
     out=work/('neg'+suffix)
-    invoke([cc,'build',neg,'-o',out],work)
+    invoke([cc,'dev','build',neg,'-o',out],work)
     for a in range(-4,5):result(out,a,-a*2-1)
     # Preserve ranges for every call including forward and nested calls.
     text="""fn main(x){if x==99{return 42;}return twice(shift(x));}
@@ -336,7 +336,7 @@ fn twice(z:-5..5) @spec z*2 {return z+z;}
 fn shift(x:-10..10) @spec x-1 {return x+(-1);}"""
     dest=translate(text,True)
     exe=work/('linked'+suffix)
-    invoke([cc,'build',dest,'-o',exe],work)
+    invoke([cc,'dev','build',dest,'-o',exe],work)
     for x in (-4,1,6,99):result(exe,x,42 if x==99 else (x-1)*2)
     for x,op in [(-5,'twice'),(7,'twice'),(-11,'shift'),(11,'shift')]:
         start=text.index(op)
@@ -347,7 +347,7 @@ fn shift(x:-10..10) @spec x-1 {return x+(-1);}"""
     broken.write_bytes(dest.read_bytes().replace(b'ret i64',b'bad i64',1))
     for mode in ('build','proof','object','header','ir-pack'):
         out=work/('invalid-'+mode+suffix)
-        info=json.loads(invoke([cc,mode,broken,'-o',out],work,1).stdout)
+        info=json.loads(invoke(dev_command(cc,mode,broken,'-o',out),work,1).stdout)
         check(info['code']=='S343' and not out.exists(),info)
 
 with TemporaryDirectory(prefix='frontend-',dir=root/'build') as tmp:
@@ -356,7 +356,7 @@ with TemporaryDirectory(prefix='frontend-',dir=root/'build') as tmp:
     (work/'build').mkdir()
     src=work/'src'/'app.lang'
     compiler=work/('translate'+suffix)
-    invoke([cc,'build',root/'examples/frontend.gy','-o',compiler],work)
+    invoke([cc,'dev','build',root/'examples/frontend.gy','-o',compiler],work)
     usage=invoke([compiler],work,2)
     check(not usage.stdout and usage.stderr.splitlines()==[b'expected input and output paths'],usage)
     demo="""// The original UTF-8 offsets include this comment. 결 🌱
@@ -376,13 +376,13 @@ fn twice(x) { return x * 2; }
     entry=translate(level)
     gy=root/'examples/brightness.gy'
     proof=work/'adjust.json'
-    invoke([cc,'proof',gy,'-o',proof],work)
+    invoke([cc,'dev','proof',gy,'-o',proof],work)
     symbol=json.loads(proof.read_bytes())['exports'][0]
     body=bytes.fromhex(symbol['hex'])
     check(symbol['spec']['cases']==65536 and symbol['proof']['instructions']<=10,symbol)
     for target in ('linux-x64','windows-x64'):
         out=work/('ramp-'+target+suffix)
-        invoke([cc,'build-many','-o',out,entry,gy,'--target',target],work)
+        invoke([cc,'dev','build-many','-o',out,entry,gy,'--target',target],work)
         check(out.read_bytes().count(body)==1,target)
         if host==target:
             for delta in range(-128,128):
@@ -396,7 +396,7 @@ fn twice(x) { return x * 2; }
                        ('max_instructions: 10','max_instructions: 8','max_instructions')]:
         broken.write_bytes(gy.read_bytes().replace(a.encode(),b.encode()))
         out=work/(reason+suffix)
-        reject_link=json.loads(invoke([cc,'build-many','-o',out,entry,broken],work,1).stdout)
+        reject_link=json.loads(invoke([cc,'dev','build-many','-o',out,entry,broken],work,1).stdout)
         check(reject_link.get('code')=='S324' and not out.exists()
               and reject_link['contractFailure']['reason']==reason,reject_link)
     # Syntax permits signed indexes. The independent GIR checker rejects
@@ -405,7 +405,7 @@ fn twice(x) { return x * 2; }
     offset=bad.rindex('b')
     dest=translate(bad)
     out=work/('negative'+suffix)
-    error=json.loads(invoke([cc,'build',dest,'-o',out],work,1).stdout)
+    error=json.loads(invoke([cc,'dev','build',dest,'-o',out],work,1).stdout)
     check(error.get('code')=='S347' and error['origin']==dict(file=1,start=offset,end=offset+1)
           and not out.exists(),error)
     exe=lower(demo)

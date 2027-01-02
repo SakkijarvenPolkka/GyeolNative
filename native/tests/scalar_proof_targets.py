@@ -45,10 +45,10 @@ def run(compiler, work, native_only, selector):
             checks[key]["diagnostic"] = value
         return value
 
-    call("build-checker", [compiler, "build", ROOT / "verify_scalar.gy", "-o", checker])
-    call("bare-export", [compiler, "check", "--export", SAMPLE, "--json", "--target", "bare-x64"], 1, "S362")
+    call("build-checker", [compiler, "dev", "build", ROOT / "verify_scalar.gy", "-o", checker])
+    call("bare-export", [compiler, "dev", "check", "--export", SAMPLE, "--json", "--target", "bare-x64"], 1, "S362")
     if not native_only:
-        call("bare-emit", [*helper, "emit", SAMPLE, "--compiler", compiler, "--target", "bare-x64",
+        call("bare-emit", [*helper, "emit", "--dev", SAMPLE, "--compiler", compiler, "--target", "bare-x64",
                            "-o", "absent"], 2, "syntax")
         assert not (work / "absent").exists()
 
@@ -64,7 +64,7 @@ def run(compiler, work, native_only, selector):
             return call(target + "/" + label, command, *expected, cwd=folder)
 
         for verb, dest in (("proof", proof), ("object", obj)):
-            test(verb, [compiler, verb, SAMPLE, "-o", dest, "--target", target])
+            test(verb, [compiler, 'dev', verb, SAMPLE, "-o", dest, "--target", target])
         raw, binary = proof.read_bytes(), obj.read_bytes()
         report = json.loads(raw)
         assert (report["format"], report["abi"]) == pair
@@ -85,9 +85,9 @@ def run(compiler, work, native_only, selector):
             continue
 
         bundle = folder / "bundle"
-        emitted = test("emit", [*helper, "emit", SAMPLE, "--compiler", compiler, "--target", target,
+        emitted = test("emit", [*helper, "emit", "--dev", SAMPLE, "--compiler", compiler, "--target", target,
                                 "-o", bundle])
-        assert emitted["independentReplay"] is False
+        assert emitted["independentReplay"] is False and emitted["certified"] is False
         assert (bundle / "proof.json").read_bytes() == raw and (bundle / "object.bin").read_bytes() == binary
         companion = (bundle / "manifest.json").read_bytes()
         manifest.write_bytes(companion)
@@ -138,7 +138,8 @@ def run(compiler, work, native_only, selector):
             test(mode + "-missing", missing, 1, "checker_unavailable")
             assert not output.exists()
             result = test(mode, valid)
-            assert result == dict(emitted, independentReplay=True)
+            assert result["independentReplay"] is True and {"mode", "certified"}.isdisjoint(result)
+            assert emitted == dict(result, independentReplay=False, certified=False, mode="development")
             if mode == "create":
                 assert output.read_bytes() == companion
                 output.unlink()

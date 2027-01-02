@@ -5,7 +5,7 @@ import json
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from variants import ModuleBuilder, cc, host, invoke, root, suffix
+from variants import ModuleBuilder, cc, host, invoke, root, suffix, dev_command
 from exports import validate_elf
 from coff import validate_coff
 
@@ -24,7 +24,7 @@ def check(ok, details):
 
 
 def cli(*args, error=None):
-    data = json.loads(invoke([cc, *args], work, int(error is not None)).stdout)
+    data = json.loads(invoke(dev_command(cc, *args), work, int(error is not None)).stdout)
     check(data['ok'] == (error is None) and data.get('code') == error, data)
     return data
 

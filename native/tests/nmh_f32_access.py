@@ -121,8 +121,8 @@ def run(compiler, work, seed):
     text = source(symbols, specs)
     src, app = work/'reuse.gy', work/('reuse'+suffix)
     src.write_bytes(text.encode('ascii'))
-    assert json.loads(invoke([compiler, 'check', src, '--json'], work).stdout)['ok']
-    invoke([compiler, 'build', src, '-o', app], work)
+    assert json.loads(invoke([compiler, 'dev', 'check', src, '--json'], work).stdout)['ok']
+    invoke([compiler, 'dev', 'build', src, '-o', app], work)
     info = json.loads(invoke([compiler, 'inspect', src, '--symbols'], work).stdout)
     assert info['target'] == host
     machine = {f['name']: f['machine'] for f in info['functions']}

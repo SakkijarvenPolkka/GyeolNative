@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys, json
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root, profiles, variants, host, suffix, invoke, inspect_loop
+from variants import root, profiles, variants, host, suffix, invoke, inspect_loop, dev_success
 count=0
 ops=bytes.fromhex('660fd9c1660fd9c2')
 modes=['kernel u16x8{return sub_sat(sub_sat(a,b),c);}',
@@ -39,9 +39,9 @@ def build(text,tag,system=None):
     global count
     src=work/'in.gy'; src.write_bytes(text.encode())
     out=work/(str(count)+suffix)
-    args=[tools[tag],'build',src,'-o',out]
+    args=[tools[tag],'dev','build',src,'-o',out]
     if system: args+=['--target',system]
-    assert json.loads(invoke(args,work).stdout)=={'ok':True}
+    assert json.loads(invoke(args,work).stdout)==dev_success()
     count+=1
     return out
 def result(out,n):

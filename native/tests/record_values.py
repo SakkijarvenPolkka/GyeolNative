@@ -18,11 +18,11 @@ with TemporaryDirectory(dir=root/'build',prefix='rows-') as folder:
         src.write_bytes((head+s).encode())
         out=w/(str(count)+suffix)
         if error and error.startswith('S'):
-            for command in ([cc,'check',src,'--json'],[cc,'build',src,'-o',out]):
+            for command in ([cc,'dev','check',src,'--json'],[cc,'dev','build',src,'-o',out]):
                 data=json.loads(invoke(command,w,1).stdout)
                 check(data['code']==error and not out.exists(),(s,data))
             return
-        invoke([cc,'build',src,'-o',out],w)
+        invoke([cc,'dev','build',src,'-o',out],w)
         p=invoke([out],w,2 if error else 0)
         check(p.stdout.replace(b'\r\n',b'\n')==expected.encode(),(s,p.stdout))
         check(p.stderr.startswith(error.encode()+b' ') if error else not p.stderr,(s,p.stderr))

@@ -31,7 +31,7 @@ def compile_ir(text,roundtrip=False,stats=False):
     seen.update(line.split()[0] for line in text.splitlines() if line.strip())
     src.write_bytes(text.encode())
     exe=w/f'p{serial}.exe'
-    invoke('build',src,'-o',exe)
+    invoke('dev','build',src,'-o',exe)
     if roundtrip:
         bits=w/f'p{serial}.gib'
         inv=w/f'p{serial}.gir'
@@ -44,7 +44,7 @@ def compile_ir(text,roundtrip=False,stats=False):
             data=[]
             for item in (src,bits):
                 out=w/(target+str(serial)+item.suffix+('.exe' if target=='windows-x64' else '.bin'))
-                invoke('build',item,'-o',out,*(() if (target=='windows-x64')==win else ('--target',target)))
+                invoke('dev','build',item,'-o',out,*(() if (target=='windows-x64')==win else ('--target',target)))
                 data.append(out.read_bytes())
             check(data[0].startswith(magic) and data[0]==data[1],(target,text))
             if (target=='windows-x64')==win: check(data[0]==exe.read_bytes(),target)
@@ -62,13 +62,13 @@ def trap(prefix,*args):
 def reject(text,code,span=None):
     raw=text.encode() if isinstance(text,str) else text
     src.write_bytes(raw)
-    p=run(cc,'check',src,'--json',code=1)
+    p=run(cc,'dev','check',src,'--json',code=1)
     error=json.loads(p.stdout)
     check(not error['ok'] and error['code']==code,(code,error,raw[:240]))
     if span is not None: check(error.get('origin')==span,error)
     for action in ('ir-pack','build'):
         bad=w/('refused.exe' if action=='build' else 'refused.gib')
-        run(cc,action,src,'-o',bad,code=1)
+        run(cc,*(['dev'] if action=='build' else []),action,src,'-o',bad,code=1)
         check(not bad.exists(),(action,raw[:100]))
 MIN=-(1<<63)
 MAX=(1<<63)-1
@@ -428,7 +428,7 @@ ret i64 4''')
         failed=subprocess.run([exe,'42'],cwd=w,env=env,capture_output=True,timeout=15,preexec_fn=small_stack)
         check(failed.returncode==2 and not failed.stdout and failed.stderr.startswith(b'R004 '),failed)
         pe=w/'large-frame.exe'
-        invoke('build',src,'-o',pe,'--target','windows-x64')
+        invoke('dev','build',src,'-o',pe,'--target','windows-x64')
     sizes=list(large_allocations(pe.read_bytes()))
     check(len(sizes)==1 and (n-11)*8<=sizes[0]<=(n+16)*8 and sizes[0]%8==0,sizes)
     reject(unit(1,'jmp 1 2147483647 1'),'S343')
@@ -550,10 +550,10 @@ ret i64 3'''),True)
     check(struct.unpack_from('<II',leaf_elf,120)==(0x6474e551,6),'stack')
     compile_ir(total)
     timed=w/'timed.exe'
-    invoke('build',src,'-o',timed,'--timed')
+    invoke('dev','build',src,'-o',timed,'--timed')
     value,ticks,freq=map(int,run(timed,'1000000').stdout.split())
     check(value==499999500000 and ticks>0 and freq>0,(value,ticks,freq))
-    if win: check(run(cc,'run',src,'100').stdout.strip()==b'4950','local run')
+    if win: check(run(cc,'dev','run',src,'100').stdout.strip()==b'4950','local run')
     for bad in [(),('1','2'),('+',),('123x',),('9223372036854775808',),('-9223372036854775809',)]:
         trap('R002',*bad)
     expected=set('free check_u8 imm rol ror add sub mul div rem and or xor not shl sar shr eq ne lt le gt ge to_f64 to_i64 to_u8 bits frombits alloc ld st call jmp br ret neg sqrt'.split())

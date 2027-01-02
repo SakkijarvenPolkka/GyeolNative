@@ -3,22 +3,22 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys,json
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from variants import root,cc,host,suffix,invoke
+from variants import root,cc,host,suffix,invoke,dev_success
 n=0
 def make(body,err=None,lib=None):
     global n
     path=work/'program.gy'; path.write_bytes(body.encode())
     exe=work/(str(n)+suffix)
-    cmd=[cc,'build',path,'-o',exe]
+    cmd=[cc,'dev','build',path,'-o',exe]
     if lib:
         helper=work/'lib.gy'; helper.write_bytes(lib.encode())
-        cmd=[cc,'build-many','-o',exe,path,helper]
+        cmd=[cc,'dev','build-many','-o',exe,path,helper]
     info=json.loads(invoke(cmd,work,int(bool(err))).stdout)
     n+=1
     if err:
         assert not exe.exists() and info['code']==err,(body[:240],info,err)
         return info
-    assert info=={'ok':True}
+    assert info==dev_success()
     return exe
 
 def expect(exe,out,*args,err=None):

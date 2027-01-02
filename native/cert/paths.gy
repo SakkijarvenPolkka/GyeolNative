@@ -1,0 +1,61 @@
+// The host interprets CLI names. A cross-compilation target never selects
+// the path grammar. Slice positions are Unicode scalars, limits are bytes.
+const PROJECT_PATH_BYTES = 180;
+
+fn suffix(s:str,tail:str)->bool {
+    let n=codepoint_count(s);
+    let k=codepoint_count(tail);
+    return n>=k && str_slice(s,n-k,n)==tail;
+}
+
+fn safe_component(s:str)->bool {
+    let n=codepoint_count(s);
+    if n==0 { return false; }
+    let first=codepoint_at(s,0);
+    let last=codepoint_at(s,n-1);
+    if first=='.' || first=='-' || first==' ' || last=='.' || last==' ' { return false; }
+
+    // Match the runtime's reserved device stems, including space padding
+    // before an extension. Fold ASCII only for this comparison.
+    var end=0;
+    while end<n && codepoint_at(s,end)!='.' { end=end+1; }
+    while end>0 && codepoint_at(s,end-1)==' ' { end=end-1; }
+    if end!=3 && end!=4 { return true; }
+    builder b;
+    for i in 0..3 {
+        let c=codepoint_at(s,i);
+        if c>='A' && c<='Z' { append(b,char_text(c+32)); } else { append(b,char_text(c)); }
+    }
+    let name=finish(b);
+    if end==3 { return name!="con" && name!="prn" && name!="aux" && name!="nul"; }
+    let digit=codepoint_at(s,3);
+    return !((name=="com" || name=="lpt") &&
+             ((digit>='0' && digit<='9') || digit=='¹' || digit=='²' || digit=='³'));
+}
+
+// Empty denotes rejection. Rebuild only separators and the optional
+// initial current-directory prefix. Preserve the spelling of each name.
+fn project_path(s:str,windows:bool)->str {
+    let size=byte_len(s);
+    if size==0 || size>PROJECT_PATH_BYTES { return ""; }
+    let n=codepoint_count(s);
+    var first=0;
+    builder path;
+    for i in 0..n {
+        let c=codepoint_at(s,i);
+        if c=='/' || (windows && c=='\\') {
+            let part=str_slice(s,first,i);
+            let dot=first==0 && part==".";
+            if !dot && !safe_component(part) { return ""; }
+            if !dot { append(path,part); append(path,"/"); }
+            first=i+1;
+        } else if !(c>='A' && c<='Z' || c>='a' && c<='z' || c>='0' && c<='9' ||
+                    c=='.' || c=='_' || c=='-' || c==' ' || c>=0xa0) {
+            return "";
+        }
+    }
+    let tail=str_slice(s,first,n);
+    if !safe_component(tail) { return ""; }
+    append(path,tail);
+    return finish(path);
+}

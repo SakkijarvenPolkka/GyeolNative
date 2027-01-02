@@ -27,7 +27,7 @@ def sequence(cc, ref, folder, target, proof=False, many=False):
     def call(compiler, n, output, state=None):
         if many:
             args = [] if n is None else ['--jobs', str(n)]
-            args = [compiler, 'build-many', *args, '--timed', '-o', output, 'live.gy',
+            args = [compiler, 'dev', 'build-many', *args, '--timed', '-o', output, 'live.gy',
                     'last.gy', '--target', target]
         else:
             args = command(compiler, n, output, 'live.gy', target)

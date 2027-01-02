@@ -70,7 +70,7 @@ def run(work):
     (work / 'probe.gy').write_text(source.partition('fn main()->unit {')[0] + DRIVER,
                                    encoding='utf8', newline='\n')
     exe = work / ('probe' + suffix)
-    invoke([cc, 'build', 'probe.gy', '-o', exe.name], work)
+    invoke([cc, 'dev', 'build', 'probe.gy', '-o', exe.name], work)
     passed = rejected = 0
 
     def check(kind, record, ok=False):

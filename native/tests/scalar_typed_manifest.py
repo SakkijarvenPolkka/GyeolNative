@@ -160,5 +160,5 @@ if __name__ == '__main__':
             checker = args.checker.resolve(strict=True)
         else:
             checker = work/('verify' + suffix)
-            invoke([cc, 'build', root/'verify_scalar.gy', '-o', checker], work)
+            invoke([cc, 'dev', 'build', root/'verify_scalar.gy', '-o', checker], work)
         print(json.dumps(run(work, checker)))
